@@ -1,12 +1,9 @@
-use crate::{
-    gateway::{
-        Gateway, Routes,
-        http::{self, Listed},
-    },
-    gateway_transfer,
-    worker::Worker,
-};
+use crate::{gateway_transfer, worker::Worker};
 use axum::Router;
+use meh_gateway::{
+    Gateway, Routes,
+    http::{self, Listed},
+};
 use std::{io, net::SocketAddr};
 
 fn routes(worker: Option<Worker>) -> Routes {
@@ -36,7 +33,7 @@ mod tests {
     use std::{fs, path::Path};
 
     const WRITE: &str = "MEH_WRITE_TYPES";
-    const LIST: &str = "src/gateway/workflows/requests.txt";
+    const LIST: &str = "../meh-gateway/src/workflows/requests.txt";
 
     #[test]
     fn the_list_has_each_request_with_its_scope() {

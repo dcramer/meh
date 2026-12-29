@@ -1,9 +1,9 @@
+use meh_gateway::github::{self, GitHub, Places};
 use meh_link::api::Hidden;
 use meh_proto::{
     event::PrState,
     pr::{PrDetail, PrId},
 };
-use mehd::gateway::github::{self, GitHub, Places};
 use std::process::Command;
 
 fn listed(state: &str) -> Vec<serde_json::Value> {

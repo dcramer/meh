@@ -1,0 +1,574 @@
+use super::super::{AgentGateway, answers};
+use crate::{
+    bench::{Adds, hello},
+    components::github::{self, tests::Desk},
+    now_ms,
+};
+use meh_daemon_common::mcp::skills::tests::Files;
+use meh_link::{
+    api::{
+        Ask, Finished, ForThread, Order, Report, StartThread, SuggestionAct, ThreadCommand, What,
+        WorkerInfo, ask, for_thread,
+        mismatches::{Mismatch, NumberedMismatch, Was},
+        order,
+        threads::{SearchThreads, UsePanel},
+        usage::{Ended, TurnUsed},
+    },
+    load::Load,
+    shared::{AskedFor, Export, ExportTo, McpServer, SkillsFrom, State, Where},
+};
+use meh_proto::{
+    content::Block,
+    event::{ModelChoice, Sender},
+    extension::{CODE, MANIFEST, Package},
+    folder::{Found, Look, Seen},
+    id::{
+        ConnectorId, DeviceId, EditId, MessageId, ProfileId, ProjectId, QuestionId,
+        SecretRequestId, SuggestionId, ThreadId, WaitId,
+    },
+    pr::{NewPr, PULL_REQUEST_PANEL, PrChange, PrId},
+    profile::{Account, Harness},
+};
+use meh_testing::soon;
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, sync::LazyLock};
+
+const TOY: &str = "own:toy";
+const SKILL: &str = "skill://notes/weekly/SKILL.md";
+const REFUNDS: &str = "skill://refunds/SKILL.md";
+
+fn parent() -> ThreadId {
+    static ID: LazyLock<ThreadId> = LazyLock::new(|| ThreadId::made_at(1));
+    *ID
+}
+
+fn child() -> ThreadId {
+    static ID: LazyLock<ThreadId> = LazyLock::new(|| ThreadId::made_at(2));
+    *ID
+}
+
+fn alone() -> ThreadId {
+    static ID: LazyLock<ThreadId> = LazyLock::new(|| ThreadId::made_at(3));
+    *ID
+}
+
+fn profile() -> ProfileId {
+    static ID: LazyLock<ProfileId> = LazyLock::new(|| ProfileId::made_at(1));
+    *ID
+}
+
+fn from_the_parent() -> Sender {
+    Sender {
+        thread: parent(),
+        title: "Parent".into(),
+    }
+}
+
+fn comment() -> PrChange {
+    PrChange::Comment {
+        text: "Looks good".into(),
+    }
+}
+
+fn pull_request() -> PrId {
+    PrId::new("acme/api", 7).unwrap()
+}
+
+fn next_command(last: Option<&ThreadCommand>) -> Option<ThreadCommand> {
+    use ThreadCommand as To;
+    let from = from_the_parent;
+    let message = MessageId::made_at(1);
+    let question = QuestionId::made_at(1);
+    Some(match last {
+        None => To::Send {
+            id: Some(message),
+            content: vec![Block::text("Look again")],
+            from: Some(from()),
+            seen: None,
+            saw: Default::default(),
+        },
+        Some(To::Send { .. }) => To::Edit {
+            message,
+            content: vec![],
+            edit: None,
+        },
+        Some(To::Edit { .. }) => To::Remove { message },
+        Some(To::Remove { .. }) => To::BeginEdit {
+            message,
+            edit: EditId::made_at(1),
+        },
+        Some(To::BeginEdit { .. }) => To::LeaveEdit {
+            message,
+            edit: EditId::made_at(1),
+        },
+        Some(To::LeaveEdit { .. }) => To::SendPaused { message },
+        Some(To::SendPaused { .. }) => To::Move {
+            message,
+            before: None,
+        },
+        Some(To::Move { .. }) => To::CancelWait {
+            wait: WaitId::made_at(1),
+        },
+        Some(To::CancelWait { .. }) => To::EditGoal {
+            goal: message,
+            text: "Ship it".into(),
+        },
+        Some(To::EditGoal { .. }) => To::ResumeGoal { goal: message },
+        Some(To::ResumeGoal { .. }) => To::ClearGoal { goal: message },
+        Some(To::ClearGoal { .. }) => To::StopTask { task: "1".into() },
+        Some(To::StopTask { .. }) => To::Stop,
+        Some(To::Stop) => To::InterruptTurn {
+            messages: vec![],
+            keeps_what_runs: false,
+        },
+        Some(To::InterruptTurn { .. }) => To::Answer {
+            question,
+            answer: "Left".into(),
+        },
+        Some(To::Answer { .. }) => To::DismissQuestion { question },
+        Some(To::DismissQuestion { .. }) => To::GiveSecret {
+            request: SecretRequestId::made_at(1),
+            value: None,
+        },
+        Some(To::GiveSecret { .. }) => To::AnswerAsThread {
+            question,
+            answer: "Left".into(),
+            from: from(),
+        },
+        Some(To::AnswerAsThread { .. }) => To::Suggestion {
+            suggestion: SuggestionId::made_at(1),
+            act: SuggestionAct::Start,
+        },
+        Some(To::Suggestion { .. }) => To::Choose {
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+        },
+        Some(To::Choose { .. }) => To::Rename {
+            title: "Child".into(),
+        },
+        Some(To::Rename { .. }) => To::RenameAsThread {
+            title: "Child".into(),
+            from: from(),
+        },
+        Some(To::RenameAsThread { .. }) => To::SetParent { parent: None },
+        Some(To::SetParent { parent: None }) => To::SetParent {
+            parent: Some(from()),
+        },
+        Some(To::SetParent { parent: Some(_) }) => To::DontResume { until_ms: None },
+        Some(To::DontResume { .. }) => To::Pin { pinned: true },
+        Some(To::Pin { .. }) => To::Read { upto: 1 },
+        Some(To::Read { .. }) => To::Unread,
+        Some(To::Unread) => To::Archive,
+        Some(To::Archive) => To::Expire { archived_at_ms: 1 },
+        Some(To::Expire { .. }) => To::Restore,
+        Some(To::Restore) => To::Keep,
+        Some(To::Keep) => To::LetRun { mark: "1".into() },
+        Some(To::LetRun { .. }) => To::StopTrying,
+        Some(To::StopTrying) => To::Note {
+            by: TOY.into(),
+            note: Value::Null,
+        },
+        Some(To::Note { .. }) => To::Delete,
+        Some(To::Delete) => To::ArchiveAsThread { from: from() },
+        Some(To::ArchiveAsThread { .. }) => return None,
+    })
+}
+
+fn is_for_agents(command: &ThreadCommand) -> bool {
+    matches!(
+        command,
+        ThreadCommand::Send { .. }
+            | ThreadCommand::AnswerAsThread { .. }
+            | ThreadCommand::RenameAsThread { .. }
+            | ThreadCommand::Stop
+            | ThreadCommand::ArchiveAsThread { .. }
+            | ThreadCommand::SetParent { parent: Some(_) }
+    )
+}
+
+fn commands() -> impl Iterator<Item = (ThreadId, ThreadCommand)> {
+    let all = std::iter::successors(next_command(None), |last| next_command(Some(last)));
+    all.map(|command| match command {
+        ThreadCommand::SetParent { .. } => (alone(), command),
+        command => (child(), command),
+    })
+}
+
+fn starts(project: ProjectId, on: DeviceId) -> StartThread {
+    StartThread {
+        id: ThreadId::made_at(4),
+        on: Where::Computer { id: on },
+        project,
+        profile: profile(),
+        choice: ModelChoice {
+            model: "m".into(),
+            effort: None,
+        },
+        content: vec![Block::text("Fix the race")],
+        parent: Some(parent()),
+        sender: Some(from_the_parent()),
+        title: None,
+        notes: Default::default(),
+        message: Some(MessageId::made_at(2)),
+        may_wait: false,
+        habitat: None,
+        prompt_source: None,
+    }
+}
+
+fn turn(project: ProjectId) -> TurnUsed {
+    TurnUsed {
+        number: 1,
+        thread: child(),
+        parent: Some(parent()),
+        seq: 1,
+        project,
+        profile: profile(),
+        choice: ModelChoice {
+            model: "m".into(),
+            effort: None,
+        },
+        began_ms: now_ms(),
+        ended_ms: now_ms(),
+        end: Ended::Finished,
+        usage: Default::default(),
+        by_itself: false,
+        rests: vec![],
+        pull_request: None,
+        did: None,
+        made: None,
+    }
+}
+
+fn next(last: Option<&Ask>, project: ProjectId, by: DeviceId) -> Vec<Ask> {
+    let one = match last {
+        None => ask::Computers { project }.into(),
+        Some(Ask::Computers(_)) => {
+            let only = None;
+            ask::Profiles { project, only }.into()
+        }
+        Some(Ask::Profiles(_)) => ask::Projects { project }.into(),
+        Some(Ask::Projects(_)) => ask::Threads {
+            project,
+            only: None,
+            in_its_group: true,
+            with_families: true,
+        }
+        .into(),
+        Some(Ask::Threads(_)) => ask::Start {
+            start: Box::new(starts(project, by)),
+            from: None,
+            parcel: None,
+        }
+        .into(),
+        Some(Ask::Start(_)) => {
+            let told = commands().map(|(thread, command)| ask::Thread {
+                thread,
+                command,
+                parcel: None,
+            });
+            return told.map(Ask::from).collect();
+        }
+        Some(Ask::Thread(_)) => ask::Search {
+            search: SearchThreads {
+                words: "race".into(),
+                project: Some(project),
+                file: None,
+            },
+        }
+        .into(),
+        Some(Ask::Search(_)) => ask::OpenPr {
+            new: Box::new(NewPr {
+                repository: "acme/api".into(),
+                from: "acme/api".into(),
+                branch: "meh/fix-it".into(),
+                title: "Fix it".into(),
+                body: String::new(),
+                draft: false,
+            }),
+        }
+        .into(),
+        Some(Ask::OpenPr(_)) => ask::Pushed {
+            thread: parent(),
+            repository: "acme/api".into(),
+            branch: "meh/fix-it".into(),
+        }
+        .into(),
+        Some(Ask::Pushed(_)) => ask::Pr {
+            pr: pull_request(),
+            at_most_ms: 0,
+        }
+        .into(),
+        Some(Ask::Pr(_)) => ask::ChangePr {
+            pr: pull_request(),
+            change: comment(),
+        }
+        .into(),
+        Some(Ask::ChangePr(_)) => {
+            let wanted = [format!("notes:{SKILL}"), format!("shop:{REFUNDS}")];
+            let wanted = wanted.map(|skill| ask::WantSkill {
+                thread: parent(),
+                skill,
+                was_found: true,
+            });
+            return wanted.map(Ask::from).into();
+        }
+        Some(Ask::WantSkill(_)) => ask::GitHubToken {}.into(),
+        Some(Ask::GitHubToken(_)) => ask::TurnsUsed {
+            ledger: "ledger".into(),
+            turns: vec![turn(project)],
+        }
+        .into(),
+        Some(Ask::TurnsUsed(_)) => {
+            let from = SkillsFrom::Repository("acme/skills".into());
+            let what = Mismatch::of_files(from, "weekly", [("SKILL.md".to_owned(), Was::Changed)]);
+            let found = vec![NumberedMismatch { number: 1, what }];
+            ask::Mismatches { found }.into()
+        }
+        Some(Ask::Mismatches(_)) => ask::Measured {
+            load: Load::default(),
+            moments: vec![],
+            memory: BTreeMap::new(),
+            cpu: None,
+            taken: None,
+            own: None,
+            cleaned: None,
+        }
+        .into(),
+        Some(Ask::Measured(_)) => ask::TryExtension {
+            thread: parent(),
+            folder: "panels/toy".into(),
+        }
+        .into(),
+        Some(Ask::TryExtension(_)) => ask::ReadPanel {
+            thread: parent(),
+            panel: TOY.into(),
+        }
+        .into(),
+        Some(Ask::ReadPanel(_)) => ask::Permission {
+            thread: parent(),
+            call: "1".into(),
+            change: "rename_device".into(),
+            with: json!({"device": "atlas", "name": "Den"}),
+        }
+        .into(),
+        Some(Ask::Permission(_)) => ask::ReadSettings {
+            thread: parent(),
+            about: "extensions".into(),
+        }
+        .into(),
+        Some(Ask::ReadSettings(_)) => order::Describe {
+            thread: child(),
+            limit: 1000,
+            at: None,
+            text_offset: None,
+        }
+        .into(),
+        Some(Ask::Describe(_)) => order::Commits { thread: child() }.into(),
+        Some(Ask::Commits(_)) => order::Finished {
+            finished: Finished {
+                thread: child(),
+                parent: parent(),
+                title: "Child".into(),
+                summary: "Done".into(),
+                end: Default::default(),
+                waits_for_you: false,
+                line: Some(5),
+                question: None,
+                from_project: None,
+                shown: None,
+            },
+        }
+        .into(),
+        Some(Ask::Finished(_)) => return vec![],
+    };
+    vec![one]
+}
+
+fn every_request(project: ProjectId, by: DeviceId) -> Vec<Ask> {
+    let mut all: Vec<Ask> = vec![];
+    loop {
+        let more = next(all.last(), project, by);
+        if more.is_empty() {
+            return all;
+        }
+        all.extend(more);
+    }
+}
+
+fn toy() -> Package {
+    let manifest = json!({
+        "name": "toy", "description": "",
+        "extensions": {"tools.meh": {"api": 11, "panel": {"name": "Toy", "icon": "box"}}},
+    });
+    let code = "import { extension, ui } from \"meh\";
+        export default extension({ panel: { render: () => ui.text(\"One\") } });";
+    Package::new(manifest.to_string(), code)
+}
+
+fn in_folder(look: &Look) -> Seen {
+    let Package { manifest, code, .. } = toy();
+    let found = match look {
+        Look::Read { path } if path.ends_with(MANIFEST) => Found::Answer(json!({"text": manifest})),
+        Look::Read { path } if path.ends_with(CODE) => Found::Answer(json!({"text": code})),
+        _ => Found::Failed("no such file".to_owned()),
+    };
+    let stamp = json!(found).to_string();
+    Seen { stamp, found }
+}
+
+fn reply(what: What) -> Value {
+    match what {
+        What::Start(order::Start { start, .. })
+        | What::StartInSandbox(order::StartInSandbox {
+            start: order::Start { start, .. },
+        }) => json!(start.id),
+        What::Search(_) => json!([]),
+        What::Describe(_) => json!("Fix the race"),
+        What::Commits(_) => json!({"branch": "meh/fix-it", "commit": "abc", "bundle": ""}),
+        What::Thread(order::Thread {
+            command: ForThread::LookInFolder(for_thread::LookInFolder { look }),
+            ..
+        }) => json!(in_folder(&look)),
+        _ => Value::Null,
+    }
+}
+
+async fn changes_no_setting_or_key(is_the_gateway: bool) {
+    let mut desk = Desk::for_a_project_at("acme/api").await;
+    let gateway = desk.bench.gateway.clone();
+    if is_the_gateway {
+        desk.worker.id = gateway.id();
+        desk.worker.comes_back(&gateway);
+    }
+    let (by, link) = (desk.worker.id, desk.worker.link);
+    let project = *gateway.index().state.projects.keys().next().unwrap();
+    let account = Account::Subscription {
+        email: None,
+        plan: None,
+        organization: None,
+    };
+    let codex = Adds::Profile {
+        id: profile(),
+        harness: Harness::Codex,
+        account,
+    };
+    gateway.set(codex).unwrap();
+    gateway.keeps(TOY, toy());
+    let [notes_id, shop_id] = [1, 2].map(ConnectorId::made_at);
+    let notes = Adds::Connector {
+        id: notes_id,
+        name: "Notes".into(),
+        server: McpServer::Command {
+            command: "notes".into(),
+            args: vec![],
+            secrets: vec![],
+        },
+    };
+    gateway.set(notes).unwrap();
+    let shop = Adds::Connector {
+        id: shop_id,
+        name: "Shop".into(),
+        server: McpServer::Http {
+            url: Files::with_refunds().serve().await,
+            secrets: BTreeMap::new(),
+            sign_in: false,
+        },
+    };
+    gateway.set(shop).unwrap();
+    let shop = SkillsFrom::Connector(shop_id.into());
+    let mut wanted = [
+        (SkillsFrom::Connector(notes_id.into()), SKILL),
+        (shop.clone(), REFUNDS),
+    ]
+    .into_iter();
+    let export = Export {
+        to: ExportTo::OpenTelemetry {
+            address: "https://traces.example.com".into(),
+            header: None,
+        },
+        since_ms: 0,
+    };
+    let exports = |state: &mut State| state.export = Some(export);
+    desk.bench.edits(exports).unwrap();
+    let mut info = WorkerInfo {
+        online: true,
+        ..WorkerInfo::default()
+    };
+    info.agents.profiles.insert(profile());
+    info.agents.installed = vec![Harness::Codex.name().into()];
+    info.projects.has.insert(project);
+    info.threads.hears_once = true;
+    info.threads.tells_of_each = true;
+    info.threads.sets_parents = true;
+    let has = |parent, pr| {
+        let mut its = github::tests::with(pr, None);
+        its.parent = parent;
+        (project, its)
+    };
+    let threads = [
+        (parent(), has(None, 7)),
+        (child(), has(Some(parent()), 8)),
+        (alone(), has(None, 9)),
+    ];
+    desk.worker.reports(&gateway, hello(info, threads));
+    let (its, mut orders) = (gateway.clone(), desk.worker.orders);
+    tokio::spawn(async move {
+        while let Some(Order {
+            id: order, what, ..
+        }) = orders.recv().await
+        {
+            let result = Ok(reply(what));
+            let _ = its.report(by, link, vec![Report::Answer { order, result }]);
+        }
+    });
+    let click = UsePanel {
+        thread: parent(),
+        panel: PULL_REQUEST_PANEL.into(),
+        action: json!(comment()),
+    };
+    gateway.with(|core| github::note_click(&mut core.view(), by, &click));
+
+    let asks = AgentGateway::new(gateway.clone(), by);
+    assert_eq!(gateway.index().skill_source(&shop), None);
+    let mut before = desk.bench.settings_and_secrets();
+    for what in every_request(project, by) {
+        let is_a_wanted_skill = matches!(what, Ask::WantSkill(_));
+        let is_refused =
+            matches!(&what, Ask::Thread(ask::Thread { command, .. }) if !is_for_agents(command));
+        let said = format!("{what:?}");
+        let answer = soon(answers(&asks, what)).await;
+        match is_refused {
+            true => {
+                let why = answer.unwrap_err().to_string();
+                assert!(why.contains("an agent can't do that"), "{said}: {why}");
+            }
+            false => assert!(answer.is_ok(), "{said} went only halfway: {answer:?}"),
+        }
+        let now = desk.bench.settings_and_secrets();
+        if is_a_wanted_skill {
+            let (from, which) = wanted.next().unwrap();
+            for ((before, _), (now, _)) in before.iter_mut().zip(&now) {
+                let at_ms = now.asked_skills[&from][which].at_ms;
+                let asked = before.asks_for_skill(from.clone(), which, at_ms);
+                assert_eq!(asked, AskedFor::TheFirstTime);
+            }
+        }
+        assert_eq!(now, before, "{said}");
+    }
+    assert_eq!(wanted.next(), None);
+    let found = gateway.index().skill_source(&shop).cloned().unwrap();
+    assert_eq!(found.skills[0].id, REFUNDS, "it was looked up there");
+}
+
+#[tokio::test]
+async fn no_request_of_a_worker_changes_a_setting_or_a_key() {
+    changes_no_setting_or_key(false).await;
+}
+
+#[tokio::test]
+async fn no_request_of_the_gateways_own_device_changes_a_setting_or_a_key() {
+    changes_no_setting_or_key(true).await;
+}

@@ -1,5 +1,4 @@
 use crate::{
-    gateway::{Gateway, GatewayError},
     gateway_transfer::{pause, reachability::reachable, refusal, request_restart, resume},
     now_ms,
     worker::Worker,
@@ -10,6 +9,7 @@ use meh_daemon_common::{
     machine_id,
     private::remove_or_report,
 };
+use meh_gateway::{Gateway, GatewayError};
 use meh_link::{
     api::moving::JoinGateway,
     client,

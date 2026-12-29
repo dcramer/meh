@@ -8,9 +8,11 @@ files:
   - 'crates/meh-link/src/**'
   - 'crates/meh-client/src/**'
   - 'crates/meh-phone/src/**'
+  - 'crates/meh-daemon-common/src/**'
+  - 'crates/meh-gateway/src/**'
   - 'crates/mehd/src/**'
 ignores:
-  - 'crates/mehd/src/gateway/components/extensions/offers.rs'
+  - 'crates/meh-gateway/src/components/extensions/offers.rs'
 rule:
   any:
     - pattern: $ITS.shown_as()

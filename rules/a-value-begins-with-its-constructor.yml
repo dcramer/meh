@@ -26,8 +26,8 @@ severity: error
 message: >-
   A device's hello that only has its info and threads is hello(info, threads) from gateway/bench.rs. Write out
   Report::Hello only to fill the other fields.
-files: ['crates/mehd/src/gateway/**']
-ignores: ['crates/mehd/src/gateway/bench.rs']
+files: ['crates/meh-gateway/src/**']
+ignores: ['crates/meh-gateway/src/bench.rs']
 rule:
   kind: struct_expression
   all:

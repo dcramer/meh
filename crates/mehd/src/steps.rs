@@ -1,5 +1,6 @@
-use crate::{gateway, store};
+use crate::store;
 use meh_daemon_common::migrate::{Step, short_sum};
+use meh_gateway as gateway;
 use rusqlite::Connection;
 
 const ALL: [(&str, &[Step]); 3] = [

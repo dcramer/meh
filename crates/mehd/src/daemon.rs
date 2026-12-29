@@ -2,9 +2,7 @@ use crate::{
     adapter::agents::Agents,
     agent_socket::{AgentSocket, OwnerHandler},
     cli::with_itself,
-    doctor,
-    gateway::{Elsewhere, Gateway, programs, updates},
-    gateway_server,
+    doctor, gateway_server,
     gateway_transfer::{self, join, move_out},
     habitat::sandbox::{Grounds, OnDevice, isolation},
     harness::on_device,
@@ -34,6 +32,7 @@ use meh_daemon_common::{
         rollback::{self, Trial},
     },
 };
+use meh_gateway::{Elsewhere, Gateway, programs, updates};
 use meh_link::{
     client::{Client, Paired},
     keys::DeviceKey,

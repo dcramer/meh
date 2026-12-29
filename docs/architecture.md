@@ -64,7 +64,7 @@ What doesn't do this yet is in [#476](https://github.com/dcramer/meh/issues/476)
 
 ## Where code goes in the gateway
 
-Into one of these folders in `mehd/src/gateway`. Each uses only itself and what's below it:
+Into one of these folders in `meh-gateway/src`. Each uses only itself and what's below it:
 
 | | Has |
 | --- | --- |
@@ -128,13 +128,13 @@ for what it passes on to a device, `file` and `live` for files and streams. Its 
 Call `gateway.ask_device` outside of `gateway.with`. The same request twice has to change nothing more, because a client
 asks again when it got no answer.
 
-[`requests.txt`](../crates/mehd/src/gateway/workflows/requests.txt) lists them all.
+[`requests.txt`](../crates/meh-gateway/src/workflows/requests.txt) lists them all.
 `MEH_WRITE_TYPES=1 mise x -- cargo nextest run --locked --workspace -E 'package(mehd) & test(the_list_has)'` writes it.
 
 ## What's true of one agent
 
 Nothing outside these names an agent. One of meh's own implements the traits of `meh-harness` in a crate in its extension, and
-`NATIVE_AGENTS` in `mehd/src/native_agents.rs` lists it.
+`NATIVE_AGENTS` in `meh-daemon-common/src/native_agents.rs` lists it.
 
 | | Where | Says |
 | --- | --- | --- |
@@ -164,7 +164,7 @@ can follow.
 
 ## Handing something to an agent
 
-When meh starts a thread to get something done for the person, it's an `Errand` in `gateway/workflows/errands.rs`. Say what to do on which
+When meh starts a thread to get something done for the person, it's an `Errand` in `meh-gateway/src/workflows/errands.rs`. Say what to do on which
 devices. It writes the prompt, picks the profile and device, and says what the agent may do without asking. From there it's a thread
 like any other.
 
@@ -212,7 +212,7 @@ What meh deletes on a device without being asked, so nobody has to look after th
 | **Archiving what's finished** | `janitor/archiving.rs` |
 | **Worktrees** | `janitor/worktrees.rs`, whatever the reason. Their snapshots in `janitor/snapshots.rs` |
 | **What an extension made** | `mehd/src/local_device/extensions/tidying.rs` |
-| **When an archived thread expires, and an expired one is deleted** | Not a `Chore`: the gateway decides, `gateway/workflows/threads/expiring/by_itself.rs` with `meh-thread/src/retention.rs`. The worker refuses to expire one that was restored meanwhile. Deleting is the same as by hand |
+| **When an archived thread expires, and an expired one is deleted** | Not a `Chore`: the gateway decides, `meh-gateway/src/workflows/threads/expiring/by_itself.rs` with `meh-thread/src/retention.rs`. The worker refuses to expire one that was restored meanwhile. Deleting is the same as by hand |
 | **An expired thread's output and attachments** | Not a `Chore`: `mehd/src/worker/output.rs`, which moves output between databases anyway |
 | **Which threads a chore is about** | `mehd/src/store/tidying.rs`, so no chore reads all of them every minute |
 | **How big it is, and what went** | `janitor/measuring.rs` and `janitor/cleanup_log.rs` |

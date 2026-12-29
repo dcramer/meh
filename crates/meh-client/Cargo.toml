@@ -42,6 +42,7 @@ ts-rs.workspace = true
 futures-core.workspace = true
 mehd = { path = "../mehd" }
 meh-daemon-common.workspace = true
+meh-gateway.workspace = true
 meh-telemetry = { workspace = true, features = ["test"] }
 axum.workspace = true
 tokio-rustls.workspace = true

@@ -5,7 +5,6 @@ pub mod commands;
 mod connector_cache;
 pub mod daemon;
 mod doctor;
-pub mod gateway;
 mod gateway_client;
 pub mod gateway_server;
 pub mod gateway_transfer;

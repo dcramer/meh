@@ -2197,10 +2197,10 @@ async fn tool_calls_are_deleted_on_delivery_and_dropped_if_not_pending_at_attach
 
 #[tokio::test(flavor = "multi_thread")]
 async fn replayed_connector_and_unsafe_tool_calls_never_run_twice() {
+    use meh_gateway::Gateway;
     use meh_link::{keys::DeviceKey, shared::McpServer};
     use mehd::{
         agent_socket::AgentSocket,
-        gateway::Gateway,
         gateway_server, link,
         local_device::LocalDevice,
         runner::{engine::Engine, server::runner_socket},

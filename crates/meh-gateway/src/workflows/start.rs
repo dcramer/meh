@@ -1,0 +1,114 @@
+use super::{connectors_skills, counting, follow, permissions, tidying};
+use crate::{
+    Components, Core, Keep, Result, View, While,
+    base::Tx,
+    components::{
+        agents::{self, OpenAi},
+        connectors, exports, extensions, github, members, notifications, programs, projects,
+        skills, threads, todos, updates, usage, views,
+    },
+    now_ms,
+    shared::{account, flags, permissions::forget_packages_without_request, sign_ins, streams},
+};
+use meh_daemon_common::{agent_releases::ReleaseSources, internet::Internet};
+use meh_link::keys::DeviceKey;
+use std::path::Path;
+
+pub struct From {
+    pub internet: Internet,
+    pub openai: OpenAi,
+    pub newest: ReleaseSources,
+    pub apps: extensions::Apps,
+    pub key: DeviceKey,
+}
+
+pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Components> {
+    let From {
+        internet,
+        openai,
+        newest,
+        apps,
+        key,
+    } = from;
+    Ok(Components {
+        account: account::State::default(),
+        agents: agents::load(tx, openai)?,
+        connectors: connectors::load(tx, internet.clone())?,
+        exports: exports::load()?,
+        extensions: extensions::load(tx, &apps, home)?,
+        github: github::load(tx)?,
+        members: members::load(tx)?,
+        flags: flags::load(tx)?,
+        notifications: notifications::load(tx, key)?,
+        programs: programs::load(tx, newest)?,
+        projects: projects::load(tx)?,
+        sign_ins: sign_ins::State::load(tx, internet, apps.with_a_secret())?,
+        skills: skills::load(tx, home, connectors_skills::PROVIDER)?,
+        streams: streams::State::default(),
+        threads: threads::load(tx)?,
+        updates: updates::load(tx, home)?,
+        usage,
+        todos: todos::load(tx)?,
+        views: views::load(tx)?,
+    })
+}
+
+pub fn settle(core: &mut Core) {
+    let settled = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        updates::picks_a_channel(step)?;
+        extensions::put_in(step)?;
+        extensions::forget_what_acts_while_off(step)?;
+        sign_ins::forget(step)?;
+        forget_packages_without_request(step.tx())?;
+        exports::forget(step)
+    });
+    if let Err(error) = settled {
+        meh_telemetry::report!(
+            error,
+            "couldn't pick a channel, put in what ships, and forget the sign-ins of what's gone"
+        );
+    }
+}
+
+pub fn show(view: &mut View) {
+    let Components {
+        account: _,
+        agents: _,
+        connectors: _,
+        exports: _,
+        extensions: _,
+        github: _,
+        members: _,
+        flags: _,
+        notifications: _,
+        programs: _,
+        projects: _,
+        sign_ins: _,
+        skills: _,
+        streams: _,
+        threads: _,
+        updates: _,
+        usage: _,
+        todos: _,
+        views: _,
+    } = view.parts();
+    agents::show(view);
+    follow::sign_ins(view);
+    connectors::show(view);
+    exports::follow(view);
+    extensions::show(view);
+    extensions::follow(view);
+    extensions::sync_databases(view);
+    github::show(view);
+    notifications::show(view, now_ms());
+    skills::follow(view);
+    tidying::follow(view);
+    super::threads::expiring::by_itself::follow(view);
+    counting::follow(view);
+    programs::follow(view);
+    updates::changed(view);
+    permissions::show(view);
+    todos::follow(view, now_ms());
+    views::show(view);
+    super::views::plan_glances(view);
+}

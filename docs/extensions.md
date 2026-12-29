@@ -18,7 +18,7 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
 - **Or with HTML of its own (experimental),** which each app shows in the same closed frame. Only that page's script runs in an app, never `main.ts`. Whoever adds it trusts
   its code, so the frame is there for what a thread or a service says: that never runs, or loads anything. What threads did is added by the gateway after `main.ts` is done, so neither that nor an agent gets it. HTML views (`ui.html`, `view.html`, `view.ts`) and the related API 19 capabilities (`pages`, per-extension SQLite `database`, and `meh.open({ prompt })`) are experimental while the Sentry extension tests them, so their shapes can still change before they stabilize.
 - **A page only gets the values that its `api` has.** A new `state`, `kind` or `status` in `meh-link/src/api/thread_activity.rs` comes with a new `api`, and
-  the gateway turns it into the closest older one for pages from before, all in `gateway/workflows/views/thread_activity.rs`. A test in
+  the gateway turns it into the closest older one for pages from before, all in `meh-gateway/src/workflows/views/thread_activity.rs`. A test in
   `meh-client/src/page_types.rs` has the list for 17.
 - **It sends and starts only after a click.** Only a page with HTML can save something without one, and two open apps then both do it. An agent
   that reads a panel does nothing with it. `main.ts` has no timers. When every app is closed, only an agent's read or `extension_try` runs it.
@@ -66,16 +66,16 @@ looking. It ends when `mcp.json` or a file the program brings changes.
 | **Packing those into `mehd`** | `crates/meh-bundle` lists their files |
 | **The engine and `meh.d.ts`,** the starter and the examples | `crates/meh-extensions` |
 | **What one may do and runs,** read without the engine | `meh-proto/src/extension.rs` and its folder |
-| **What's offered, kept and updated,** and what the apps say and ask about each | `gateway/components/extensions/`, its words in `view_model/` |
-| **Reading from an account's hosts** | `gateway/shared/account.rs` |
+| **What's offered, kept and updated,** and what the apps say and ask about each | `meh-gateway/src/components/extensions/`, its words in `view_model/` |
+| **Reading from an account's hosts** | `meh-gateway/src/shared/account.rs` |
 | **Its commands on a device,** and the door they go through | `mehd/src/local_device/commands.rs`, `mehd/src/commands.rs` and its folder |
-| **The door's other end,** which checks each request and adds the sign-in | `gateway/components/connectors/service_proxy.rs` |
-| **What a device lacks, and an agent that gets it** | `program_lookup.rs` in `mehd` finds the programs, `gateway/workflows/setting_up.rs` hands over what's missing |
-| **Sending threads** | `gateway/components/exports.rs` and its folder |
+| **The door's other end,** which checks each request and adds the sign-in | `meh-gateway/src/components/connectors/service_proxy.rs` |
+| **What a device lacks, and an agent that gets it** | `program_lookup.rs` in `mehd` finds the programs, `meh-gateway/src/workflows/setting_up.rs` hands over what's missing |
+| **Sending threads** | `meh-gateway/src/components/exports.rs` and its folder |
 | **Its server, and trying one** | `mehd/src/local_device/extensions.rs`, `local_device/extension_trials.rs` |
 | **Live screens** | `crates/meh-screens`: `host` speaks to the program, `viewer` is what every app uses |
 | **Cards in the conversation** | `crates/meh-cards`: `card_meta.rs` checks what a tool said. `mehd/src/mcp_proxy/result_card.rs` reads its files. `web/conversation/src/cards/` draws them |
-| **Running its views, and what a click does** | `gateway/workflows/views/` |
+| **Running its views, and what a click does** | `meh-gateway/src/workflows/views/` |
 | **Asking for them** | `meh-client/src/views` |
 | **Showing them** | `meh-app/src/cards/panel.rs`, `panel/clicks.rs`, `panel/view.rs`, `panel/its_view.rs` |
 | **Showing its HTML** | `meh-client/src/html_page.rs` reads what a page asks for, for every app. `web/conversation/src/frame/` has the closed frame, and `bridge.ts`, which connects `meh` in it |

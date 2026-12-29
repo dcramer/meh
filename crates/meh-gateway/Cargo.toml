@@ -1,0 +1,59 @@
+[package]
+name = "meh-gateway"
+description = "The meh gateway state machine, store, components, workflows, and HTTP API"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+test = ["meh-daemon-common/test", "dep:meh-testing"]
+
+[dependencies]
+meh-bundle.workspace = true
+meh-daemon-common.workspace = true
+meh-extension-db.workspace = true
+meh-extensions.workspace = true
+meh-harness.workspace = true
+meh-link.workspace = true
+meh-proto.workspace = true
+meh-telemetry.workspace = true
+meh-testing = { workspace = true, optional = true }
+meh-thread.workspace = true
+aws-lc-rs.workspace = true
+axum.workspace = true
+base64.workspace = true
+futures-core.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+image.workspace = true
+jiff.workspace = true
+percent-encoding.workspace = true
+prost.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+resvg.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tower-service.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+meh-daemon-common = { workspace = true, features = ["test"] }
+meh-gateway = { workspace = true, features = ["test"] }
+meh-harness = { workspace = true, features = ["test"] }
+meh-telemetry = { workspace = true, features = ["test"] }
+meh-testing.workspace = true
+proptest.workspace = true
+tar.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+toml.workspace = true

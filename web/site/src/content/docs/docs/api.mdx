@@ -5,7 +5,7 @@ description: HTTP and SSE API for building a client or script.
 
 The desktop app, mobile apps, and CLI all talk to your [gateway](/docs/gateway/) over this API, and your own client or script can
 too. This page covers pairing, authentication, streaming updates, and working with threads. For the complete route list and exact
-Rust types, read the source. [`requests.txt`](https://github.com/dcramer/meh/blob/main/crates/mehd/src/gateway/workflows/requests.txt)
+Rust types, read the source. [`requests.txt`](https://github.com/dcramer/meh/blob/main/crates/meh-gateway/src/workflows/requests.txt)
 lists every HTTP route and required scope, [`meh-link/src/api`](https://github.com/dcramer/meh/tree/main/crates/meh-link/src/api)
 has the request and response payloads, [`meh-proto`](https://github.com/dcramer/meh/tree/main/crates/meh-proto) defines threads,
 events, messages, and settings, and [`meh-client`](https://github.com/dcramer/meh/tree/main/crates/meh-client) is the reference
@@ -158,7 +158,7 @@ Common thread actions live under `/v2/threads/{thread}`:
 | `POST …/read` | `upto` | Mark events read up to `upto` |
 | `POST …/archive` | *(none)* | Stop and archive the thread and its subthreads |
 
-See [`requests.txt`](https://github.com/dcramer/meh/blob/main/crates/mehd/src/gateway/workflows/requests.txt) for all remaining
+See [`requests.txt`](https://github.com/dcramer/meh/blob/main/crates/meh-gateway/src/workflows/requests.txt) for all remaining
 routes.
 
 ### Following a thread

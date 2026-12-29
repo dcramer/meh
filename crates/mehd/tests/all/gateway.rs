@@ -7,6 +7,7 @@ use meh_daemon_common::{
     home::Home,
     internet::Internet,
 };
+use meh_gateway::{App, Apps, Elsewhere, Gateway, github::Places, updates};
 use meh_link::{
     answer::FailureKind,
     api::{
@@ -52,7 +53,6 @@ use meh_proto::{
 use meh_testing::soon;
 use mehd::{
     adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply, Work},
-    gateway::{App, Apps, Elsewhere, Gateway, github::Places, updates},
     gateway_server, install, link,
     local_device::{LocalDevice, ServerTarget},
     problem::{Exit, Problem},

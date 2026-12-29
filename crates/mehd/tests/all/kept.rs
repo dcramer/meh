@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const OLD: &str = include_str!("../../src/gateway/store/from_changes/old.sql");
+const OLD: &str = meh_gateway::OLD_GATEWAY_SQL;
 
 pub fn secrets(gateway: &Path) -> BTreeMap<String, String> {
     let only_reads = OpenFlags::SQLITE_OPEN_READ_ONLY;

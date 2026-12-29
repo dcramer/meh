@@ -42,8 +42,10 @@ use tracing_subscriber::{
     prelude::*,
 };
 
-const OWN: [&str; 8] = [
+const OWN: [&str; 10] = [
     "mehd",
+    "meh_gateway",
+    "meh_daemon_common",
     "meh_app",
     "meh_link",
     "meh_client",

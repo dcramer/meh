@@ -1,0 +1,67 @@
+#[cfg(test)]
+mod tests;
+
+use crate::shared::access::is_for;
+use meh_link::{api::Index, place, shared::State};
+use meh_proto::{
+    id::{DeviceId, ProjectId},
+    pr::{PrDetail, PrId},
+};
+use std::collections::BTreeSet;
+
+const MADE_BY_MEH: &str = "meh/";
+
+pub(super) fn repository_in(
+    settings: &State,
+    worker: DeviceId,
+    project: ProjectId,
+) -> Option<String> {
+    let its = settings.projects.get(&project);
+    its.filter(|_| is_for(settings, worker, project))?
+        .on_github()
+}
+
+pub(super) fn is_among(
+    its: &[String],
+    names: &[&str],
+    now_called: impl Fn(&str) -> String,
+) -> bool {
+    its.iter().any(|its| {
+        let now = now_called(its);
+        let is_it = |name: &&str| name.eq_ignore_ascii_case(its) || name.eq_ignore_ascii_case(&now);
+        names.iter().any(is_it)
+    })
+}
+
+pub(super) fn repository_of(id: &PrId) -> String {
+    id.repository().to_string()
+}
+
+pub(super) fn knows_its_pr(
+    settings: &State,
+    worker: DeviceId,
+    id: &PrId,
+    pr: &PrDetail,
+    now_called: impl Fn(&str) -> String,
+) -> bool {
+    let its = settings.repositories_for(worker);
+    is_among(&its, &[&repository_of(id), &pr.from], now_called)
+}
+
+pub(super) fn works_on(index: &Index, worker: DeviceId, repository: &str) -> bool {
+    index.state.projects.iter().any(|(id, project)| {
+        let its = project.on_github();
+        its.is_some_and(|its| its.eq_ignore_ascii_case(repository))
+            && place::runs(index, worker, *id).is_ok()
+    })
+}
+
+pub(super) fn may_push(index: &Index, worker: DeviceId, names: &[String]) -> bool {
+    let its = index.threads.values().filter(|its| its.worker == worker);
+    let its = its.filter_map(|its| its.there.branch.as_deref());
+    let its: BTreeSet<_> = its.collect();
+    names.iter().all(|name| {
+        let branch = name.strip_prefix("refs/heads/");
+        branch.is_some_and(|name| name.starts_with(MADE_BY_MEH) && its.contains(name))
+    })
+}

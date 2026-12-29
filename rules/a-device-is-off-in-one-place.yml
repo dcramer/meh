@@ -5,7 +5,9 @@ message: >-
   A device can be off before it's asked, or go off before it answers. Ask error.is_off(), which knows both, and keep what
   someone wants of it for when it's back.
 files:
-  - 'crates/mehd/src/gateway/**'
+  - 'crates/meh-gateway/src/**'
+ignores:
+  - 'crates/meh-gateway/src/lib.rs'
 rule:
   any:
     - kind: or_pattern

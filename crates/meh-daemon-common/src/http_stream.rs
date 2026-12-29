@@ -179,6 +179,12 @@ type BoxedByteStream = Pin<Box<dyn Stream<Item = io::Result<Bytes>> + Send>>;
 #[derive(Clone)]
 pub struct ActivityTracker(Arc<Mutex<Instant>>);
 
+impl Default for ActivityTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ActivityTracker {
     pub fn new() -> Self {
         Self(Arc::new(Mutex::new(Instant::now())))

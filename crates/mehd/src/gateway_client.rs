@@ -1,7 +1,3 @@
-use crate::gateway::{
-    AgentGateway, Gateway, agent_file, ask_connector, enclosed, github, hand_on_stream,
-    proxy_service_request,
-};
 use axum::{
     body::Body,
     http::{HeaderMap, Method, StatusCode},
@@ -12,6 +8,10 @@ use meh_daemon_common::{
     http_response::text_response,
     mcp::{Answer, answer_of_the_gateway, gateway_lost},
     service_request::ServiceRequest,
+};
+use meh_gateway::{
+    AgentGateway, Gateway, agent_file, ask_connector, enclosed, github, hand_on_stream,
+    proxy_service_request,
 };
 use meh_link::{
     answer::{Failure, FailureKind},

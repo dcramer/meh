@@ -1,3 +1,4 @@
+use meh_gateway::Gateway;
 use meh_link::{
     api::{
         Hidden,
@@ -20,7 +21,7 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
 };
-use mehd::{gateway::Gateway, local_device::LocalDevice};
+use mehd::local_device::LocalDevice;
 use std::path::Path;
 
 const ENDS_AT_ONCE: &str = "true";

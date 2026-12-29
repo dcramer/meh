@@ -11,7 +11,7 @@ import * as radius from './radius.mjs';
 import * as sentry from './sentry.mjs';
 import { answers } from './tickets.mjs';
 
-const LIST = resolve(import.meta.dirname, '../../crates/mehd/src/gateway/components/connectors/known.rs');
+const LIST = resolve(import.meta.dirname, '../../crates/meh-gateway/src/components/connectors/known.rs');
 const PROVIDERS = [openrouter, opencodeGo, radius];
 const LETS_EVERYBODY_IN = ['mcp.context7.com', 'mcp.deepwiki.com'];
 const SAYS_NO = 'mcp.notion.com';

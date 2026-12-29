@@ -5,14 +5,7 @@ mod requests;
 
 pub use requests::routes;
 
-use crate::{
-    gateway::{
-        Gateway, GatewayError, delete_extension_databases, delete_unfinished_copies, empty_secrets,
-    },
-    gateway_client::GatewayClient,
-    log_error,
-    worker::Worker,
-};
+use crate::{gateway_client::GatewayClient, log_error, worker::Worker};
 use meh_daemon_common::{
     config::{self, Before, Config, Role},
     database_copy::DatabaseCopy,
@@ -23,6 +16,9 @@ use meh_daemon_common::{
     ports::{self, PORTS},
     private::{self, remove_or_report},
     update::{self, rollback},
+};
+use meh_gateway::{
+    Gateway, GatewayError, delete_extension_databases, delete_unfinished_copies, empty_secrets,
 };
 use meh_link::{
     api::{ErrorCode, Index, Moved, devices::GetIndex, for_worker, order::TakeOver},
@@ -617,7 +613,7 @@ pub fn delete_gateway_data(home: &Home, points: bool) {
     }
     if !points {
         rollback::delete_gateway_backups(home);
-        let _ = std::fs::remove_dir_all(crate::gateway::updates::folder(&home.0));
+        let _ = std::fs::remove_dir_all(meh_gateway::updates::folder(&home.0));
     }
 }
 
@@ -796,7 +792,7 @@ mod tests {
         let db_dir = home.0.join("extension-dbs");
         let pool = gateway.extension_databases();
         let ext: meh_proto::extension::ExtensionId = "own:open-db".parse().unwrap();
-        let db_key = crate::gateway::DbKey::account(ext, "inst".to_owned(), "gen".to_owned());
+        let db_key = meh_gateway::DbKey::account(ext, "inst".to_owned(), "gen".to_owned());
         pool.sync_live([(db_key.clone(), "rev1".to_owned())].into(), true);
         let migration = meh_proto::extension::Migration {
             name: "001_init.sql".to_owned(),

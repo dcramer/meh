@@ -14,6 +14,7 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
+use meh_gateway::github;
 use meh_link::api::{
     GitHubRepository, Hidden, KnownProject, ProjectsThere, Report, WorkerInfo, ask,
     github::{
@@ -27,7 +28,7 @@ use meh_proto::{
     pr::{NewPr, PrCard, PrChange, PrId},
 };
 use meh_testing::{GitQuery, GitReply, GitServer};
-use mehd::{gateway::github, local_device::Opened};
+use mehd::local_device::Opened;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},

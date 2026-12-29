@@ -11,7 +11,7 @@ files:
   - 'crates/meh-link/src/place.rs'
   - 'crates/meh-phone/src/**'
   - 'crates/mehd/src/cli/**'
-  - 'crates/mehd/src/gateway/**'
+  - 'crates/meh-gateway/src/**'
   - 'crates/mehd/src/tools.rs'
   - 'crates/mehd/src/local_device/waits.rs'
 rule:

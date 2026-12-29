@@ -4,6 +4,7 @@ use meh_client::{
     reconnect::{self, Connected},
 };
 use meh_daemon_common::home::Home;
+use meh_gateway::Gateway;
 use meh_link::{
     api::{
         Endpoint, Index,
@@ -26,7 +27,6 @@ use meh_proto::{
 use meh_testing::Timeline;
 use mehd::{
     adapter::{Catalog, Inspected, Launch, NotStarted, Prepared, Reply},
-    gateway::Gateway,
     gateway_server, link,
     local_device::LocalDevice,
     runner::{

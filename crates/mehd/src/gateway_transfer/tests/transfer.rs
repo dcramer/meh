@@ -1,14 +1,5 @@
 use super::super::{check, delete_gateway_data, move_out, transfer};
-use crate::{
-    gateway::{
-        Gateway, GatewayError, OpenStore, STEPS,
-        bench::{
-            Bench, Laptop, Worker, expect_transfer, expects_ticket, is_moving,
-            is_waiting_for_start, stops_answering,
-        },
-    },
-    gateway_server, store, test_worker,
-};
+use crate::{gateway_server, store, test_worker};
 use axum::{body::Body, extract::Request};
 use meh_daemon_common::{
     config::{Config, Role},
@@ -16,6 +7,13 @@ use meh_daemon_common::{
     migrate::migrate,
     operation_lock::OperationLock,
     update::rollback::{self, Trial},
+};
+use meh_gateway::{
+    Gateway, GatewayError, OpenStore, STEPS,
+    bench::{
+        Bench, Laptop, OldGatewayHouse, Worker, expect_transfer, expects_ticket, hold_work,
+        is_moving, is_waiting_for_start, old_gateway_secrets, stops_answering,
+    },
 };
 use meh_link::{
     api::{
@@ -35,6 +33,7 @@ use rusqlite::Connection;
 use std::{
     fs,
     path::{Path, PathBuf},
+    task::{Context, Waker},
     time::Duration,
 };
 use tokio::net::TcpListener;
@@ -380,14 +379,7 @@ fn going_back_from_the_new_shape_brings_back_each_database_by_itself() {
 
 #[test]
 fn going_back_works_after_a_move_settled_on_trial() {
-    let home = test_home();
-    let database = home.0.join("gateway.db");
-    let mut db = Connection::open(&database).unwrap();
-    db.pragma_update(None, "journal_mode", "WAL").unwrap();
-    migrate(&mut db, None, &STEPS[..STEPS.len() - 1]).unwrap();
-    drop(db);
-    let was = everything_in(&database);
-    let (own_bin, trial) = on_trial(&home);
+    let house = OldGatewayHouse::old();
     let own = DeviceId::made_at(1);
     let from = DeviceId::made_at(9);
     let config = serde_json::json!({
@@ -395,24 +387,51 @@ fn going_back_works_after_a_move_settled_on_trial() {
         "name": "atlas",
         "taken": { "from": from, "name_before": "atlas", "started": true },
     });
-    fs::write(home.0.join("meh.json"), config.to_string()).unwrap();
+    fs::write(house.file("meh.json"), config.to_string()).unwrap();
     let key = DeviceKey::generate();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _in = runtime.enter();
-    let gateway = Gateway::open(&home.0, own, key, "atlas").unwrap();
-    let pending = Config::load(&home).unwrap();
+    let gateway = Gateway::open(&house.home.0, own, key, "atlas").unwrap();
+    let pending = Config::load(&house.home).unwrap();
     assert!(pending.taken.is_some());
-    assert!(rollback::is_on_trial(&home));
-    let kept = home
-        .0
-        .join(format!("updates/before-{}/gateway.db", Version::own()));
+    assert!(rollback::is_on_trial(&house.home));
+    let kept = house.file(&format!("updates/before-{}/gateway.db", Version::own()));
     assert!(kept.exists());
     move_out::settle(&gateway, from, true).unwrap();
-    let settled = Config::load(&home).unwrap();
+    let settled = Config::load(&house.home).unwrap();
     assert_eq!(settled.taken, None);
     drop(gateway);
     assert!(kept.exists());
-    trial.give_up(&home, &own_bin, "crashed").unwrap();
-    assert_eq!(everything_in(&database), was);
+    house.goes_back().unwrap();
+    house.the_old_one_reads_it(&old_gateway_secrets(), "after a move settled");
     assert!(!kept.exists());
+}
+
+#[tokio::test]
+async fn a_gateway_whose_sender_gave_up_while_this_one_waited_isnt_taken() {
+    let bench = Bench::new();
+    let release = hold_work(&bench.gateway).await;
+    let (app, from) = (bench.gateway.id(), DeviceId::made_at(2));
+    let ticket = expect_transfer(&bench.gateway, app, from);
+    let name = "atlas".to_owned();
+    let sent = endpoint::write(&SendGateway {
+        from,
+        name,
+        size: None,
+    })
+    .unwrap();
+    let request = Request::put(sent.path)
+        .header("authorization", format!("Bearer {}", ticket.0))
+        .body(Body::from("a database"))
+        .unwrap();
+    let mut router = gateway_server::router(bench.gateway.clone(), None);
+    let mut asking = Box::pin(router.call(request));
+    let mut nothing_wakes = Context::from_waker(Waker::noop());
+    let answer = asking.as_mut().poll(&mut nothing_wakes);
+    assert!(answer.is_pending(), "it waits for the renewal");
+    drop(asking);
+    let _ = release.send(());
+    drop(bench.gateway.pause_work().await.unwrap());
+    assert!(expects_ticket(&bench.gateway, &ticket));
+    assert!(!is_moving(&bench.gateway));
 }

@@ -1,5 +1,4 @@
 use crate::{
-    gateway::{Gateway, GatewayError, IncomingTransfer},
     gateway_transfer::{
         PreviousRole, abort, check_not_on_trial, pause, reachability, redirect_devices, refusal,
         request_restart, resume, save_as_worker, save_target, wait_for_start,
@@ -15,6 +14,7 @@ use meh_daemon_common::{
     private::remove_or_report,
     update::rollback,
 };
+use meh_gateway::{Gateway, GatewayError, IncomingTransfer};
 use meh_link::{
     api::{
         Hidden, Moved,

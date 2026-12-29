@@ -5,8 +5,7 @@ message: >-
   What waits between the gateway and a device has a limit, or one that never reads fills the memory. Use mpsc::channel,
   and say what happens when it's full.
 files:
-  - 'crates/mehd/src/gateway.rs'
-  - 'crates/mehd/src/gateway/**'
+  - 'crates/meh-gateway/src/**'
   - 'crates/mehd/src/local_device.rs'
   - 'crates/mehd/src/local_device/**'
   - 'crates/mehd/src/link.rs'

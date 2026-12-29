@@ -1,0 +1,488 @@
+use super::{
+    State,
+    databases::validate_migrations,
+    finding::is_visible,
+    keeping::{CHANGED, add, keep, refused, remove_same_name_from_elsewhere, turn_on},
+    repositories::{self, Catalog, ISNT_THERE, ToList},
+    store,
+    view_model::{
+        ApprovalOutcome, NEEDS_SIGN_IN, approval_digest, display_name, has_it_there,
+        install_prompt, is_hidden, offered_prompt, whats_missing,
+    },
+};
+use crate::{
+    Result, Step, View,
+    shared::github::github_id,
+    shared::permissions::{
+        Approval, AskedBy, GuardedAction, HEARS_OF_IT, Look, Moot, Outcome, Prompt, asked_by,
+        asked_ms, package_of_a_request,
+    },
+};
+use meh_link::{
+    api::{
+        Scope,
+        extensions::{AddExtension, AddFromRepository, ExtensionFrom},
+        permissions::Question,
+    },
+    shared::{self, ExtensionRepository, SignInUse, Whose},
+};
+use meh_proto::{
+    extension::{GitSource, InstalledExtension, Origin, Package, name_of},
+    formatting::capital,
+    id::ProjectId,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+const ISNT_OFFERED: &str = "meh doesn't offer that any more";
+const CANT_BE_USED: &str = "this meh can't use it. It may need an update";
+const IS_ANOTHER: &str = "another repository may have that name now";
+const NOT_USED_THERE: &str = "The one you have isn't used in the project this was asked in. This doesn't change that. You can, under Settings > Extensions.";
+const HAVE_IT: &str = "you have it already";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstallExtension {
+    pub extension: String,
+    pub package: String,
+    pub source: GitSource,
+    #[serde(default)]
+    pub has_skills: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_in: Option<ProjectId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstallOffered {
+    pub extension: String,
+    pub package: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_in: Option<ProjectId>,
+}
+
+#[derive(Debug)]
+pub struct CheckedPackage {
+    mark: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ToInstall {
+    Now(InstallExtension),
+    IsThere,
+    Another,
+}
+
+fn has_it(settings: &shared::State, extension: &str, package: &str, origin: Origin) -> bool {
+    let kept = settings.extensions.get(extension);
+    let is_it = |kept: &InstalledExtension| kept.mark == package && kept.origin() == origin;
+    settings.has_on(extension) && kept.is_some_and(is_it)
+}
+
+fn is_hidden_there(settings: &shared::State, asked_in: Option<ProjectId>, extension: &str) -> bool {
+    asked_in.is_some_and(|project| is_hidden(settings, project, name_of(extension)))
+}
+
+fn have_it(settings: &shared::State, extension: &str) -> Moot {
+    let kept = settings.extensions.get(extension);
+    Moot::Done(Outcome {
+        says: HAVE_IT.to_owned(),
+        renews_agent: kept.is_some_and(InstalledExtension::brings_tools),
+        awaits: None,
+    })
+}
+
+pub fn to_install(
+    state: &State,
+    settings: &shared::State,
+    asked: &AddFromRepository,
+) -> Result<ToInstall> {
+    let AddFromRepository {
+        repository,
+        extension,
+        mark,
+        agrees_to,
+    } = asked;
+    if has_it(settings, extension, mark, Origin::Repository(*repository)) {
+        return Ok(ToInstall::IsThere);
+    }
+    let has_skills = repositories::has_skills(state, *repository);
+    let offers = repositories::offers(state, settings).into_iter();
+    let mut its = offers.filter(|its| its.id == *extension);
+    let its = its.find_map(|its| Some((its.mark, its.source.filter(|its| its.id == *repository)?)));
+    let (package, source) = its.ok_or_else(|| refused(ISNT_THERE))?;
+    if package != *mark || approval_digest(settings, extension, mark) != *agrees_to {
+        return Ok(ToInstall::Another);
+    }
+    Ok(ToInstall::Now(InstallExtension {
+        extension: extension.clone(),
+        package,
+        source,
+        has_skills,
+        asked_in: None,
+    }))
+}
+
+fn is_on(step: &Step, extension: &str, name: &str, by: Option<AskedBy>) -> Outcome {
+    let kept = step.settings().extensions.get(extension);
+    let missing = whats_missing(step.index(), step.settings(), extension, by);
+    let has_it = by.is_none_or(|by| has_it_there(step.index(), step.settings(), by, extension));
+    let renews_agent = has_it && kept.is_some_and(InstalledExtension::brings_tools);
+    let whose = extension.parse().ok().map(Whose::Extension);
+    let awaits = whose.filter(|_| renews_agent && missing == Some(NEEDS_SIGN_IN));
+    Outcome {
+        says: match missing {
+            Some(missing) if awaits.is_some() => {
+                format!("{name} is on, but {missing}. {HEARS_OF_IT}")
+            }
+            Some(missing) => format!("{name} is on, but {missing}"),
+            None => format!("{name} is on"),
+        },
+        renews_agent,
+        awaits,
+    }
+}
+
+pub fn is_there(view: &View, by: AskedBy, extension: &str, says: String) -> Outcome {
+    let index = view.index();
+    let settings = &index.state;
+    let kept = settings.extensions.get(extension);
+    let renews_agent = has_it_there(index, settings, by, extension)
+        && kept.is_some_and(InstalledExtension::brings_tools);
+    let missing = whats_missing(index, settings, extension, Some(by));
+    let whose = extension.parse().ok().map(Whose::Extension);
+    let awaits = whose.filter(|_| renews_agent && missing == Some(NEEDS_SIGN_IN));
+    Outcome {
+        says: match awaits {
+            Some(_) => format!("{says} {HEARS_OF_IT}"),
+            None => says,
+        },
+        renews_agent,
+        awaits,
+    }
+}
+
+struct Verbs {
+    does: &'static str,
+    doing: &'static str,
+    did: &'static str,
+}
+
+impl Verbs {
+    fn of(question: &Question, is_hidden: bool) -> Self {
+        let (does, doing, did) = match &*question.button {
+            _ if is_hidden => ("add", "Adding", "added"),
+            "Update" => ("update", "Updating", "updated"),
+            "Replace" => ("replace", "Replacing", "replaced"),
+            _ => ("add", "Adding", "added"),
+        };
+        Self { does, doing, did }
+    }
+
+    fn prompt(&self, name: &str, from: &str, question: Question, basis: String) -> Prompt {
+        let Self { does, doing, did } = self;
+        let title = capital(does);
+        Prompt {
+            title: format!("{title} {name} from {from}"),
+            doing: format!("{doing} {name}"),
+            done: format!("You {did} {name} from {from}"),
+            declined: format!("You didn't {does} {name}"),
+            basis,
+            question,
+        }
+    }
+}
+
+impl InstallExtension {
+    fn origin(&self) -> Origin {
+        Origin::Repository(self.source.id)
+    }
+
+    fn repository(&self) -> String {
+        self.source.repository.to_ascii_lowercase()
+    }
+
+    fn as_listed(&self, state: &State, settings: &shared::State) -> Option<Self> {
+        let mut all = state.catalogs.values();
+        if all.any(|its| its.id == self.source.id) {
+            return Some(self.clone());
+        }
+        let are_known = |id| github_id(id).is_some() && github_id(self.source.id).is_some();
+        let mut same = self.of_that_name(state);
+        let same = same.find(|(_, its)| its.commit == self.source.commit && !are_known(its.id));
+        let mut its = self.clone();
+        if let Some((_, same)) = same {
+            its.source.id = same.id;
+            return Some(its);
+        }
+        let is_visible = |listed: &String| {
+            let project = self.asked_in;
+            project.is_none_or(|project| is_visible(settings, project, listed))
+        };
+        let mut others = self.of_that_name(state);
+        let has_another = others.any(|(listed, _)| is_visible(listed));
+        (!has_another).then_some(its)
+    }
+
+    fn of_that_name<'a>(
+        &self,
+        state: &'a State,
+    ) -> impl Iterator<Item = (&'a String, &'a Catalog)> {
+        let repository = self.repository();
+        let all = state.catalogs.iter();
+        all.filter_map(move |(listed, its)| {
+            let is_it = *listed == repository || its.name.eq_ignore_ascii_case(&repository);
+            is_it.then_some((listed, &**its))
+        })
+    }
+
+    fn is_beside_another(&self, state: &State, settings: &shared::State) -> bool {
+        let repository = self.repository();
+        let has_only_skills_listed = settings.skills.contains_key(&repository)
+            && !settings.extension_repositories.contains_key(&repository);
+        let mut listed = self.listed_as(state);
+        listed.next().is_none()
+            && (has_only_skills_listed || self.of_that_name(state).next().is_some())
+    }
+
+    fn listed_as<'a>(&self, state: &'a State) -> impl Iterator<Item = &'a String> {
+        let id = self.source.id;
+        let named = state.catalogs.iter().filter(move |(_, its)| its.id == id);
+        named.map(|(name, _)| name)
+    }
+
+    fn is_listed(&self, state: &State, settings: &shared::State) -> bool {
+        let all = &settings.extension_repositories;
+        let mut listed_as = self.listed_as(state);
+        all.contains_key(&self.repository()) || listed_as.any(|its| all.contains_key(its))
+    }
+
+    fn basis(&self, state: &State, settings: &shared::State) -> String {
+        let has = approval_digest(settings, &self.extension, &self.package);
+        let named = self.listed_as(state);
+        let listed = named.map(|name| {
+            let for_extensions = settings.extension_repositories.contains_key(name);
+            (name, for_extensions)
+        });
+        let listed: Vec<_> = listed.collect();
+        let is_beside_another = self.is_beside_another(state, settings);
+        json!((
+            has,
+            listed,
+            self.is_listed(state, settings),
+            is_beside_another
+        ))
+        .to_string()
+    }
+
+    fn listing(&self, state: &State, settings: &shared::State) -> Option<String> {
+        if self.is_listed(state, settings) {
+            return None;
+        }
+        let repository = &self.source.repository;
+        if self.is_beside_another(state, settings) {
+            return Some(format!(
+                "Your repositories have one called {repository} already, and this may be another, \
+                 so it isn't added and no updates are found."
+            ));
+        }
+        let adds = format!("Also adds {repository} to your repositories, so updates are found.");
+        let has_new_skills = self.has_skills && !settings.skills.contains_key(&self.repository());
+        Some(match has_new_skills {
+            true => format!("{adds} Its skills are listed too, all off."),
+            false => adds,
+        })
+    }
+
+    pub fn package_in_request(&self, view: &View) -> Option<Package> {
+        let kept = view.read(|db| package_of_a_request(db, &self.package));
+        kept.ok().flatten()
+    }
+}
+
+impl GuardedAction for InstallExtension {
+    const NAME: &'static str = "extension_install";
+    const SCOPES: &'static [Scope] = &[Scope::Admin];
+    type Prepared = CheckedPackage;
+
+    fn subject(&self) -> String {
+        format!("{} {}", self.repository(), self.extension)
+    }
+
+    fn is_same(&self, other: &Self) -> bool {
+        let mut other = other.clone();
+        if github_id(self.source.id).is_none() || github_id(other.source.id).is_none() {
+            other.source.id = self.source.id;
+        }
+        *self == other
+    }
+
+    fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot> {
+        let (state, settings) = (view.mine::<State>(), &view.index().state);
+        let its = self.as_listed(state, settings);
+        let its = its.ok_or_else(|| Moot::Gone(IS_ANOTHER.to_owned()))?;
+        let is_hidden = is_hidden_there(settings, its.asked_in, &its.extension);
+        let is_there = has_it(settings, &its.extension, &its.package, its.origin());
+        if is_there && !is_hidden {
+            return Err(have_it(settings, &its.extension));
+        }
+        let asks = install_prompt(view, &its);
+        let (name, question) = asks.ok_or_else(|| {
+            let is_there = its.package_in_request(view).is_some();
+            Moot::Gone(if is_there { CANT_BE_USED } else { ISNT_THERE }.to_owned())
+        })?;
+        let mut question = question;
+        if is_hidden && !is_there {
+            question.text = format!("{} {NOT_USED_THERE}", question.text);
+        }
+        if !is_there
+            && let Some(listing) = its.listing(state, settings)
+            && let Some(source) = &mut question.source
+        {
+            source.detail = format!("{}. {listing}", source.detail);
+        }
+        let basis = its.basis(state, settings);
+        Ok(Verbs::of(&question, is_hidden).prompt(&name, &its.source.repository, question, basis))
+    }
+
+    async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<CheckedPackage> {
+        let mark = approval.action().package.clone();
+        let kept = look.package_of_a_request(&mark)?;
+        let migrations = kept.map(|its| its.migrations).or_else(|| {
+            look.data::<State, _>(|packages| {
+                let loaded = packages.get(&mark);
+                loaded.map(|loaded| loaded.migrations.clone())
+            })
+        });
+        let migrations = migrations.ok_or_else(|| refused(ISNT_THERE))?;
+        if !migrations.is_empty() {
+            meh_telemetry::blocking(move || validate_migrations(&migrations))
+                .await
+                .map_err(|why| refused(&why.to_string()))?
+                .map_err(|why| refused(&why))?;
+        }
+        Ok(CheckedPackage { mark })
+    }
+
+    fn apply(
+        step: &mut Step,
+        approval: Approval<Self>,
+        checked: CheckedPackage,
+    ) -> Result<Outcome> {
+        let by = asked_by(step, &approval)?;
+        let asked_ms = asked_ms(step, &approval)?;
+        let action = approval.into_action();
+        let action = action.as_listed(step.mine(), step.settings());
+        let action = action.ok_or_else(|| refused(IS_ANOTHER))?;
+        if checked.mark != action.package {
+            return Err(refused(CHANGED));
+        }
+        let package = match package_of_a_request(step.tx(), &action.package)? {
+            Some(package) => Some(package),
+            None => store::package(step.tx(), &action.package)?,
+        };
+        let package = package.filter(|package| package.mark() == action.package);
+        let package = package.ok_or_else(|| refused(ISNT_THERE))?;
+        let name = display_name(
+            &action.extension,
+            &InstalledExtension::without_files(&package),
+        );
+        if has_it(
+            step.settings(),
+            &action.extension,
+            &action.package,
+            action.origin(),
+        ) {
+            return Ok(is_on(step, &action.extension, &name, by));
+        }
+        list_its_repository(step, &action, &package)?;
+        let origin = action.origin();
+        let InstallExtension {
+            extension, source, ..
+        } = action;
+        if let Some(asked_ms) = asked_ms {
+            repositories::is_installed(step, (source.id, &extension), asked_ms)?;
+        }
+        remove_same_name_from_elsewhere(step, &extension, origin)?;
+        keep(step, extension.clone(), package, Some(source))?;
+        turn_on(step, &extension)?;
+        Ok(is_on(step, &extension, &name, by))
+    }
+}
+
+fn list_its_repository(
+    step: &mut Step,
+    action: &InstallExtension,
+    package: &Package,
+) -> Result<()> {
+    if action.is_beside_another(step.mine(), step.settings()) {
+        return Ok(());
+    }
+    let listed_as: Vec<_> = action.listed_as(step.mine()).cloned().collect();
+    if listed_as.is_empty() {
+        let its = ToList::with_one(&action.source, action.has_skills, package)?;
+        return repositories::list(step, &action.repository(), SignInUse::Never, its);
+    }
+    if action.is_listed(step.mine(), step.settings()) {
+        return Ok(());
+    }
+    step.edit(|state| {
+        for repository in listed_as {
+            let sign_in = state.sign_in_use(&repository);
+            let all = &mut state.extension_repositories;
+            all.entry(repository)
+                .or_insert(ExtensionRepository { sign_in });
+        }
+        Ok(())
+    })
+}
+
+impl GuardedAction for InstallOffered {
+    const NAME: &'static str = "extension_install_offered";
+    const SCOPES: &'static [Scope] = &[Scope::Admin];
+    type Prepared = ();
+
+    fn subject(&self) -> String {
+        self.extension.clone()
+    }
+
+    fn prompt(&self, view: &View) -> std::result::Result<Prompt, Moot> {
+        let settings = &view.index().state;
+        let is_hidden = is_hidden_there(settings, self.asked_in, &self.extension);
+        let is_there = has_it(settings, &self.extension, &self.package, Origin::Meh);
+        if is_there && !is_hidden {
+            return Err(have_it(settings, &self.extension));
+        }
+        let asks = offered_prompt(view, &self.extension, &self.package);
+        let (name, mut question) = asks.ok_or_else(|| Moot::Gone(ISNT_OFFERED.to_owned()))?;
+        if is_hidden && !is_there {
+            question.text = format!("{} {NOT_USED_THERE}", question.text);
+        }
+        let basis = approval_digest(settings, &self.extension, &self.package);
+        Ok(Verbs::of(&question, is_hidden).prompt(&name, "meh", question, basis))
+    }
+
+    async fn prepare(_: &Look, _: &Approval<Self>) -> Result<()> {
+        Ok(())
+    }
+
+    fn apply(step: &mut Step, approval: Approval<Self>, (): ()) -> Result<Outcome> {
+        let by = asked_by(step, &approval)?;
+        let Self {
+            extension, package, ..
+        } = approval.into_action();
+        let agrees_to = Some(approval_digest(step.settings(), &extension, &package));
+        let from = ExtensionFrom::Offer {
+            extension: extension.clone(),
+            mark: package,
+        };
+        match add(step, AddExtension { from, agrees_to })? {
+            ApprovalOutcome::Stale => Err(refused(CHANGED)),
+            ApprovalOutcome::Accepted => {
+                let kept = step.settings().extensions.get(&extension);
+                let name = kept.map_or(extension.clone(), |its| display_name(&extension, its));
+                Ok(is_on(step, &extension, &name, by))
+            }
+        }
+    }
+}

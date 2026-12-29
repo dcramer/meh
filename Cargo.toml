@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "extensions/*/native"]
 exclude = ["crates/meh-extensions/engine"]
-default-members = ["crates/meh-acp", "crates/meh-bundle", "crates/meh-cards", "crates/meh-client", "crates/meh-daemon-common", "crates/meh-desktop", "crates/meh-extension-db", "crates/meh-extensions", "crates/meh-harness", "crates/meh-link", "crates/meh-proto", "crates/meh-screens", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd", "extensions/antigravity/native", "extensions/claude/native", "extensions/codex/native"]
+default-members = ["crates/meh-acp", "crates/meh-bundle", "crates/meh-cards", "crates/meh-client", "crates/meh-daemon-common", "crates/meh-desktop", "crates/meh-extension-db", "crates/meh-extensions", "crates/meh-gateway", "crates/meh-harness", "crates/meh-link", "crates/meh-proto", "crates/meh-screens", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd", "extensions/antigravity/native", "extensions/claude/native", "extensions/codex/native"]
 
 [workspace.package]
 version = "0.0.0"
@@ -83,6 +83,7 @@ meh-codex = { path = "extensions/codex/native" }
 meh-harness = { path = "crates/meh-harness" }
 meh-extension-db = { path = "crates/meh-extension-db" }
 meh-extensions = { path = "crates/meh-extensions" }
+meh-gateway = { path = "crates/meh-gateway" }
 meh-link = { path = "crates/meh-link" }
 meh-mac-room = { path = "crates/meh-mac-room" }
 meh-pages = { path = "crates/meh-pages" }

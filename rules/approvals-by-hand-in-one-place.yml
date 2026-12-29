@@ -4,10 +4,10 @@ severity: error
 message: >-
   approve_by_hand is a yes without a question from the gateway, so only what answers a client's own request may name it:
   a component's requests.rs. Anything else needs a yes to a request.
-files: ['crates/mehd/src/**']
+files: ['crates/meh-daemon-common/src/**', 'crates/meh-gateway/src/**', 'crates/mehd/src/**']
 ignores:
-  - 'crates/mehd/src/gateway/shared/permissions.rs'
-  - 'crates/mehd/src/gateway/components/*/requests.rs'
+  - 'crates/meh-gateway/src/shared/permissions.rs'
+  - 'crates/meh-gateway/src/components/*/requests.rs'
   - '**/tests.rs'
   - '**/tests/**'
 rule:

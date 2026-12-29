@@ -1,6 +1,7 @@
 use super::*;
 use axum::{Router, body::Body, extract::Request, http::Response};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use meh_gateway::icons::popular_sites;
 use meh_link::{
     api::{
         extensions::GetDrawing,
@@ -10,7 +11,6 @@ use meh_link::{
     listen::encrypt,
     tls,
 };
-use mehd::gateway::icons::popular_sites;
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::SocketAddr,

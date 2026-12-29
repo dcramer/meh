@@ -1,0 +1,255 @@
+use super::{archiving, delivering, reported, threads_changed};
+use crate::{
+    Core, Gateway, Keep, Result, View, While,
+    base::work::Did,
+    components::{
+        notifications, permissions,
+        threads::{self, Changed},
+    },
+    now_ms,
+    shared::{
+        access::Caller,
+        api::{isnt_expired, tells, where_it_runs},
+    },
+};
+use meh_daemon_common::thread_validation::{ThreadValidationError, validate_goal};
+use meh_link::{
+    answer::Failure,
+    api::{
+        ThreadCommand, agents, order,
+        threads::{
+            AsksAThread as _, CancelWait, ChooseModel, ClearGoal, DismissQuestion, DontResume,
+            EditGoal, KeepNote, MarkUnread, PinThread, RenameThread, ResumeGoal,
+        },
+        work::Kind,
+    },
+    place,
+};
+use meh_proto::{
+    excerpt,
+    extension::may_note,
+    id::{DeviceId, ThreadId},
+    thread::Summary,
+};
+use std::time::Duration;
+
+const CHANGES_WITHIN: Duration = Duration::from_secs(2 * 60);
+
+pub async fn pin_thread(gateway: Gateway, caller: Caller, asked: PinThread) -> Result<()> {
+    changes(gateway, caller, asked.thread, asked.command()).await
+}
+
+pub async fn rename_thread(gateway: Gateway, caller: Caller, asked: RenameThread) -> Result<()> {
+    if excerpt::given(&asked.title).is_none() {
+        return Err(Failure::from(ThreadValidationError::EmptyMessage).into());
+    }
+    gateway.with(|core| {
+        let title = asked.title.trim();
+        isnt_decided_since(&core.view(), asked.thread, "renamed", |now| {
+            let is_new = asked.was.as_ref().is_some_and(|was| *was != now.title);
+            is_new && now.title != title
+        })
+    })?;
+    changes(gateway, caller, asked.thread, asked.command()).await
+}
+
+pub async fn choose_model(gateway: Gateway, caller: Caller, asked: ChooseModel) -> Result<()> {
+    let ChooseModel {
+        thread,
+        choice,
+        was,
+    } = asked;
+    let choice = gateway.with(|core| {
+        let view = core.view();
+        let index = view.index();
+        let device = where_it_runs(&view, thread)?;
+        let profile = index.threads[&thread].summary.profile;
+        place::takes_model(index, device, profile, &choice.model).map_err(Failure::from)?;
+        let choice = agents::resolved(index, device, profile, choice);
+        isnt_decided_since(&view, thread, "given another model", |now| {
+            let is_new = was.as_ref().is_some_and(|was| *was != now.choice);
+            is_new && now.choice != choice
+        })?;
+        Result::Ok(choice)
+    })?;
+    changes(gateway, caller, thread, ThreadCommand::Choose { choice }).await
+}
+
+pub(super) fn isnt_decided_since(
+    view: &View,
+    thread: ThreadId,
+    what: &str,
+    is_new: impl FnOnce(&Summary) -> bool,
+) -> Result<()> {
+    let listed = view.index().threads.get(&thread);
+    match listed.is_some_and(|listed| is_new(&listed.summary)) {
+        true => Err(Failure::from(format!("it was {what} since")).into()),
+        false => Ok(()),
+    }
+}
+
+pub async fn mark_unread(gateway: Gateway, caller: Caller, asked: MarkUnread) -> Result<()> {
+    let thread = asked.thread;
+    let is_done = gateway.with(|core| {
+        let view = core.view();
+        let device = where_it_runs(&view, thread)?;
+        isnt_expired(&view, thread)?;
+        let is_archived = view.index().threads[&thread].summary.archived.is_some();
+        if !is_archived && !view.is_linked(device) {
+            return Ok(false);
+        }
+        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            threads::owes_no_read(step, thread)?;
+            notifications::put_back(step, thread)
+        })
+    })?;
+    match is_done {
+        true => Ok(()),
+        false => changes(gateway, caller, thread, asked.command()).await,
+    }
+}
+
+pub async fn cancel_wait(gateway: Gateway, caller: Caller, asked: CancelWait) -> Result<()> {
+    changes(gateway, caller, asked.thread, asked.command()).await
+}
+
+pub async fn edit_goal(gateway: Gateway, caller: Caller, asked: EditGoal) -> Result<()> {
+    validate_goal(&asked.text).map_err(Failure::from)?;
+    changes(gateway, caller, asked.thread, asked.command()).await
+}
+
+pub async fn resume_goal(gateway: Gateway, caller: Caller, asked: ResumeGoal) -> Result<()> {
+    changes(gateway, caller, asked.thread, asked.command()).await
+}
+
+pub async fn clear_goal(gateway: Gateway, caller: Caller, asked: ClearGoal) -> Result<()> {
+    changes(gateway, caller, asked.thread, asked.command()).await
+}
+
+pub async fn dismiss_question(
+    gateway: Gateway,
+    caller: Caller,
+    asked: DismissQuestion,
+) -> Result<()> {
+    changes(gateway, caller, asked.thread, asked.command()).await
+}
+
+pub async fn dont_resume(gateway: Gateway, caller: Caller, asked: DontResume) -> Result<()> {
+    let (to, is_too_late) = gateway.with(|core| {
+        let view = core.view();
+        where_it_runs(&view, asked.thread)?;
+        let summary = &view.index().threads[&asked.thread].summary;
+        let to = asked.seen_in(summary).command();
+        let is_too_late = to.is_too_late(summary);
+        Result::Ok((to, is_too_late))
+    })?;
+    match is_too_late {
+        true => Ok(()),
+        false => changes(gateway, caller, asked.thread, to).await,
+    }
+}
+
+pub async fn keep_note(gateway: Gateway, caller: Caller, asked: KeepNote) -> Result<()> {
+    gateway.with(|core| {
+        let view = core.view();
+        where_it_runs(&view, asked.thread)?;
+        let notes = &view.index().threads[&asked.thread].summary.notes;
+        may_note(notes, &asked.by, &asked.note).map_err(Failure::from)?;
+        Result::Ok(())
+    })?;
+    let thread = asked.thread;
+    changes(gateway, caller, thread, asked.command()).await
+}
+
+async fn changes(
+    gateway: Gateway,
+    caller: Caller,
+    thread: ThreadId,
+    to: ThreadCommand,
+) -> Result<()> {
+    let at_ms = now_ms();
+    let changed = Changed { to, at_ms };
+    let device = gateway.with(|core| {
+        let device = where_it_runs(&core.view(), thread)?;
+        if !matches!(
+            changed.to,
+            ThreadCommand::Rename { .. } | ThreadCommand::Pin { .. }
+        ) {
+            isnt_expired(&core.view(), thread)?;
+        }
+        if threads::waits_with(&core.view(), thread, &changed) {
+            waits(core, thread, changed.clone())?;
+        }
+        Result::Ok(device)
+    })?;
+    let what = order::Thread::new(thread, changed.to.clone()).into();
+    let told = tells(&gateway, &caller, device, what, CHANGES_WITHIN).await;
+    gateway.with(|core| match told {
+        Err(error) if error.is_off() => waits(core, thread, changed),
+        told => {
+            told?;
+            did_change(core, thread, &changed)
+        }
+    })
+}
+
+pub(super) fn waits(core: &mut Core, thread: ThreadId, changed: Changed) -> Result<()> {
+    let turned = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        let is_unread = changed.to == ThreadCommand::Unread;
+        let is_detached = changed.to == ThreadCommand::SetParent { parent: None };
+        let turned = threads::changes(step, thread, changed)?;
+        if is_unread && turned.is_some() {
+            threads::owes_no_read(step, thread)?;
+            notifications::is_marked_unread(step, turned.as_slice())?;
+        } else {
+            threads_changed(step, turned.as_slice())?;
+        }
+        if is_detached {
+            permissions::set_subthread(step, thread, false)?;
+        }
+        Ok(turned)
+    })?;
+    reported::have_changed(core, turned.as_slice());
+    let device = where_it_runs(&core.view(), thread)?;
+    changes_there(&mut core.view(), device);
+    Ok(())
+}
+
+fn did_change(core: &mut Core, thread: ThreadId, changed: &Changed) -> Result<()> {
+    if !threads::still_changes(&core.view(), thread, changed) {
+        return Ok(());
+    }
+    core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        threads::did_change(step, thread, changed)
+    })?;
+    delivering::delivers(&mut core.view(), thread);
+    Ok(())
+}
+
+pub fn changes_there(view: &mut View, on: DeviceId) {
+    if !threads::changes_on(view, on).is_empty() {
+        threads::schedule_device_job_after_hello(view, Kind::Changes, on, does_whats_changed);
+    }
+}
+
+async fn does_whats_changed(gateway: Gateway, on: DeviceId) -> Did {
+    let pending = gateway.with(|core| threads::changes_on(&core.view(), on));
+    let order = |thread, changed: &Changed| {
+        gateway.with(|core| {
+            let view = core.view();
+            if !threads::still_changes(&view, thread, changed) {
+                return Ok(None);
+            }
+            if threads::is_too_late(&view, thread, changed) {
+                did_change(core, thread, changed)?;
+                return Ok(None);
+            }
+            let what = order::Thread::new(thread, changed.to.clone()).into();
+            Ok(Some((what, CHANGES_WITHIN)))
+        })
+    };
+    let did = |thread, changed: &Changed| gateway.with(|core| did_change(core, thread, changed));
+    let told = threads::dispatch_each(&gateway, (None, on), pending, order, did).await;
+    gateway.with(|core| archiving::archives_there(&mut core.view(), on));
+    told
+}

@@ -174,7 +174,8 @@ async fn handle(State(state): State<ProxyState>, received: Request) -> Response 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{gateway::Gateway, gateway_server};
+    use crate::gateway_server;
+    use meh_gateway::Gateway;
     use meh_link::{
         client::{Client, pair},
         keys::DeviceKey,

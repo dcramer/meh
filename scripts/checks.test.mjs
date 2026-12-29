@@ -119,11 +119,11 @@ test('mehd is linked for a Mac again only when what it links differs, whichever 
 });
 
 test('the real agents run when what meh does with them changes, or nobody says what did', () => {
-  for (const file of ['agents/claude.mjs', 'crates/mehd/src/adapter.rs', 'crates/mehd/src/adapter/agents.rs', 'crates/mehd/src/harness/adapted.rs', 'crates/meh-harness/src/rpc.rs', 'extensions/codex/native/src/session.rs', 'crates/mehd/src/worker/actor/session_probe.rs', 'crates/mehd/src/worker/actor/idle.rs', 'crates/mehd/src/gateway/components/connectors/service_proxy.rs', 'crates/mehd/tests/all/harness/mind.rs', 'crates/mehd/tests/all/adapted.rs', 'extensions/pi/session.mjs']) {
+  for (const file of ['agents/claude.mjs', 'crates/mehd/src/adapter.rs', 'crates/mehd/src/adapter/agents.rs', 'crates/mehd/src/harness/adapted.rs', 'crates/meh-harness/src/rpc.rs', 'extensions/codex/native/src/session.rs', 'crates/mehd/src/worker/actor/session_probe.rs', 'crates/mehd/src/worker/actor/idle.rs', 'crates/meh-gateway/src/components/connectors/service_proxy.rs', 'crates/meh-daemon-common/src/mcp.rs', 'crates/mehd/tests/all/harness/mind.rs', 'crates/mehd/tests/all/adapted.rs', 'extensions/pi/session.mjs']) {
     assert.ok(existsSync(join(root, file)) && touchesAHarness(['README.md', file]), file);
   }
   assert.ok(touchesAHarness(undefined));
-  assert.ok(!touchesAHarness(['crates/mehd/src/gateway.rs', 'crates/mehd/src/worker/actor.rs', 'crates/mehd/tests/all/moving.rs', 'web/conversation/src/turns.ts']));
+  assert.ok(!touchesAHarness(['crates/meh-gateway/src/lib.rs', 'crates/mehd/src/worker/actor.rs', 'crates/mehd/tests/all/moving.rs', 'web/conversation/src/turns.ts']));
 });
 
 test('an extension is packed again when it changes, and tested when it or what its tests read does', () => {
@@ -160,7 +160,8 @@ test('only the gateway has our extensions built in, and no app has the gateway',
     const sections = readFileSync(join(folderOf(folder), 'Cargo.toml'), 'utf8').split(/^(?=\[)/m);
     return sections.some((section) => /^\[(.*\.)?(build-)?dependencies\]/.test(section) && new RegExp(`^${crate}\\b`, 'm').test(section));
   });
-  assert.deepEqual(builtInto('meh-bundle'), ['mehd'], 'an app asks the gateway, and a test takes it from [dev-dependencies]');
+  assert.deepEqual(builtInto('meh-bundle').sort(), ['meh-gateway', 'mehd'], 'an app asks the gateway, and a test takes it from [dev-dependencies]');
+  assert.deepEqual(builtInto('meh-gateway'), ['mehd']);
   assert.deepEqual(builtInto('mehd'), []);
 });
 

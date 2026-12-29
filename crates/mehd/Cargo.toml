@@ -13,6 +13,7 @@ workspace = true
 meh-bundle.workspace = true
 meh-cards.workspace = true
 meh-daemon-common.workspace = true
+meh-gateway.workspace = true
 meh-harness.workspace = true
 meh-extension-db.workspace = true
 meh-extensions.workspace = true
@@ -29,7 +30,6 @@ hyper.workspace = true
 hyper-util.workspace = true
 image.workspace = true
 mdns-sd.workspace = true
-tokio-rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 similar.workspace = true
@@ -46,10 +46,8 @@ clap.workspace = true
 toml.workspace = true
 alacritty_terminal.workspace = true
 portable-pty.workspace = true
-prost.workspace = true
 regex.workspace = true
 reqwest.workspace = true
-resvg.workspace = true
 sha2.workspace = true
 flate2.workspace = true
 tar.workspace = true
@@ -57,13 +55,13 @@ zip.workspace = true
 shlex.workspace = true
 tower-service.workspace = true
 url.workspace = true
-percent-encoding.workspace = true
 jiff.workspace = true
 
 [dev-dependencies]
 meh-acp.workspace = true
 meh-client.workspace = true
 meh-daemon-common = { workspace = true, features = ["test"] }
+meh-gateway = { workspace = true, features = ["test"] }
 meh-harness = { workspace = true, features = ["test"] }
 meh-link = { workspace = true, features = ["typescript"] }
 meh-thread = { workspace = true, features = ["typescript"] }
@@ -72,6 +70,7 @@ meh-testing.workspace = true
 flate2.workspace = true
 rcgen.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+tokio-rustls.workspace = true
 meh-telemetry = { workspace = true, features = ["test"] }
 proptest.workspace = true
 

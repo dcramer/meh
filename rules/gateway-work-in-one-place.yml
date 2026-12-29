@@ -5,8 +5,8 @@ message: >-
   A component doesn't start anything by itself, or wait for a time. It wants a job from view.work, which runs it when it's
   due, a few at once, and stops it: "A job" in docs/architecture.md.
 files:
-  - 'crates/mehd/src/gateway/components.rs'
-  - 'crates/mehd/src/gateway/components/**'
+  - 'crates/meh-gateway/src/components.rs'
+  - 'crates/meh-gateway/src/components/**'
 ignores: ['**/tests.rs', '**/tests/**']
 rule:
   kind: call_expression

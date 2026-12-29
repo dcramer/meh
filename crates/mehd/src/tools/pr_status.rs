@@ -1,4 +1,5 @@
-use crate::{formatting::truncate, problem::Problem};
+use crate::problem::Problem;
+use meh_daemon_common::formatting::truncate;
 use meh_proto::{
     cached::Cached,
     pr::{Check, CheckState, Comment, Dropped, Mergeable, PrDetail, Review, Verdict},

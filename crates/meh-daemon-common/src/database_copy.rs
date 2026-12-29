@@ -111,6 +111,12 @@ pub struct SendProgress {
     is_whole: Arc<AtomicBool>,
 }
 
+impl Default for SendProgress {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SendProgress {
     pub fn new() -> Self {
         Self {
