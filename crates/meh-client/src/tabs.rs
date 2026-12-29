@@ -966,7 +966,6 @@ impl Tabs {
                 None => closed.push(at),
             }
         }
-        let mut closed_main = vec![];
         for tab in &mut self.main {
             if !matches!(tab.key, Key::Screen { .. }) {
                 continue;
@@ -975,12 +974,8 @@ impl Tabs {
                 Some(live) => {
                     (tab.name, tab.icon) = (live.name.clone(), live.icon.clone());
                 }
-                None => closed_main.push(tab.key.clone()),
+                None => closed.push(tab.key.clone()),
             }
-        }
-        for key in closed_main {
-            self.close_main(&key);
-            closed.push(key);
         }
         closed
     }
@@ -1273,6 +1268,15 @@ mod tests {
         assert_eq!(tabs.shows(&[on("a", "2 to-dos")]), vec![]);
         assert_eq!(names(&tabs), ["2 to-dos"]);
         assert_eq!(tabs.shows(&[]), vec![key("a")]);
+
+        tabs.open_in_main(Tab::screen(&on("b", "Docs")));
+        assert_eq!(tabs.shows(&[on("b", "Docs v2")]), vec![key("a")]);
+        assert_eq!(tabs.main[0].name, "Docs v2");
+        assert_eq!(tabs.shows(&[]), vec![key("a"), key("b")]);
+        assert!(
+            tabs.has_main(&key("b")),
+            "caller closes the tab so UI state and cards refresh together"
+        );
     }
 
     #[test]
