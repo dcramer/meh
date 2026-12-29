@@ -65,6 +65,15 @@ impl Shell {
         let active_drag = self.active_tab_drag(cx);
         let split_slot = active_drag.and_then(|active| match active.target {
             Some(DropTarget::SplitBar(slot)) => Some(slot),
+            Some(DropTarget::Side) => match &active.drag.kind {
+                crate::tab_drag::DragKind::Tab { owner, tab }
+                    if Some(*owner) == self.side.thread
+                        && !tabs.iter().any(|t| is_same_key(&t.key, &tab.key)) =>
+                {
+                    Some(tabs.len())
+                }
+                _ => None,
+            },
             _ => None,
         });
         let dragged_idx = active_drag.and_then(|active| match &active.drag.kind {
@@ -94,19 +103,30 @@ impl Shell {
         };
         let extra_action =
             if card_action.is_some() { 30. } else { 0. } + if why_old.is_some() { 26. } else { 0. };
-        let slot_reserve = if split_slot.is_some() {
-            SLOT_WIDTH + TAB_GAP
-        } else {
-            0.
-        };
         let controls = if active_key.is_some() {
             CONTROLS_WITH_PROMOTE
         } else {
             CONTROLS_ONLY_ADD
         };
-        let strip_budget =
-            (available_width - 16. - overview_w - TAB_GAP - controls - extra_action - slot_reserve)
-                .max(PANE_TAB_MIN);
+        let free = (available_width - 16. - overview_w - TAB_GAP - controls - extra_action).max(0.);
+        let min_for_tabs = if remaining.len() > 1 {
+            PANE_TAB_MIN + TAB_GAP + OVERFLOW_BUTTON_WIDTH
+        } else if remaining.len() == 1 {
+            PANE_TAB_MIN
+        } else {
+            0.
+        };
+        let slot_w = if split_slot.is_some() {
+            (free - min_for_tabs - TAB_GAP).clamp(16., SLOT_WIDTH)
+        } else {
+            0.
+        };
+        let slot_reserve = if split_slot.is_some() {
+            slot_w + TAB_GAP
+        } else {
+            0.
+        };
+        let strip_budget = (free - slot_reserve).max(PANE_TAB_MIN);
         let placed = layout_pane_tabs(
             strip_budget,
             &ideal_widths,
@@ -151,13 +171,13 @@ impl Shell {
             let mut slot_emitted = false;
             for (vis_pos, &rem_idx) in placed.visible.iter().enumerate() {
                 if !slot_emitted && slot == vis_pos {
-                    strip_children.push(render_split_slot(cx));
+                    strip_children.push(render_split_slot(slot_w, cx));
                     slot_emitted = true;
                 }
                 strip_children.push(render_tab(remaining[rem_idx], self, window, cx));
             }
             if !slot_emitted {
-                strip_children.push(render_split_slot(cx));
+                strip_children.push(render_split_slot(slot_w, cx));
             }
         } else {
             for &rem_idx in &placed.visible {
@@ -544,12 +564,13 @@ impl Shell {
     }
 }
 
-fn render_split_slot(cx: &App) -> AnyElement {
+fn render_split_slot(width: f32, cx: &App) -> AnyElement {
     let look = look(cx);
     div()
         .id("split-drop-slot")
-        .flex_none()
-        .w(px(SLOT_WIDTH))
+        .flex_shrink(1.)
+        .min_w(px(12.))
+        .w(px(width))
         .h(px(TAB_HEIGHT))
         .rounded(px(6.))
         .bg(look.raise_2)

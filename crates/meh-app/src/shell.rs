@@ -2601,12 +2601,12 @@ impl Render for Shell {
                         .when(!square_tl, |pane| pane.rounded_tl(px(10.)))
                         .overflow_hidden()
                         .child(self.render_main(window, cx))
-                        .children(right_pane),
+                        .children(right_pane)
+                        .children(self.render_split_drop_preview(window, cx)),
                 )
                 .into_any_element()
         };
-        let side_beside_main =
-            !alone && (self.is_right_pane_visible(window) || self.is_side_drop_lit(window, cx));
+        let side_beside_main = !alone && self.is_right_pane_visible(window);
         let place = {
             let (region, holes) = (self.region.clone(), self.holes.clone());
             let (page, under) = (self.page.clone(), self.under.clone());

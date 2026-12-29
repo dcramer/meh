@@ -1198,7 +1198,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.is_right_pane_visible(window) {
-            return self.render_split_drop_preview(window, cx);
+            return None;
         }
         self.side.newest.are_drawn();
         self.side.panels.are_drawn();
@@ -1258,7 +1258,7 @@ impl Shell {
             .size_full()
             .flex()
             .flex_col()
-            .bg(if lit { look.raise_2 } else { look.panel })
+            .bg(look.panel)
             .rounded(px(8.))
             .overflow_hidden()
             .child(header)
@@ -1271,6 +1271,11 @@ impl Shell {
                 .w(px(width + GAP * 2.))
                 .h_full()
                 .p(px(GAP))
+                .when(lit, |wrap| {
+                    wrap.bg(look.raise_2)
+                        .rounded_tr(px(10.))
+                        .rounded_br(px(10.))
+                })
                 .child(inner)
                 .child(self.render_edge(ResizeEdge::Split, cx))
                 .into_any_element(),
@@ -1278,23 +1283,41 @@ impl Shell {
     }
 
     pub fn render_split_drop_preview(&self, window: &Window, cx: &App) -> Option<AnyElement> {
-        if !self.is_side_drop_lit(window, cx) {
+        if self.is_right_pane_visible(window) || !self.is_side_drop_lit(window, cx) {
             return None;
         }
         let look = look(cx);
         let split_w = self.widths(window).right_pane();
         Some(
             div()
-                .flex_none()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
                 .w(px(split_w + GAP * 2.))
-                .h_full()
                 .p(px(GAP))
+                .bg(look.ink)
+                .rounded_tr(px(10.))
+                .rounded_br(px(10.))
+                .child(self.holes.record())
                 .child(
                     div()
                         .id("side-drop-zone")
                         .size_full()
                         .rounded(px(8.))
-                        .bg(look.raise_2),
+                        .bg(look.raise_2)
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(8.))
+                        .child(ui::icon("columns-2").size(px(20.)).text_color(look.quiet))
+                        .child(
+                            div()
+                                .text_size(px(14.))
+                                .text_color(look.text)
+                                .child("Move beside chat"),
+                        ),
                 )
                 .into_any_element(),
         )

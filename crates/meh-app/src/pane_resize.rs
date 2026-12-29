@@ -116,6 +116,15 @@ impl Widths {
         (usable * self.split_ratio()).clamp(NARROWEST_SPLIT, max_split)
     }
 
+    pub fn side_drop_width(self, pane_open: bool) -> f32 {
+        let full = self.right_pane() + GAP * 3.;
+        if pane_open {
+            full
+        } else {
+            full.min(self.beside_sidebar() * 0.5 + GAP * 1.5)
+        }
+    }
+
     #[cfg(test)]
     pub fn has_room_for_both(self) -> bool {
         self.tier() == WorkspaceTier::Standard
@@ -270,7 +279,7 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{ResizeEdge, Widths, WorkspaceTier, prefs};
+    use super::{GAP, ResizeEdge, Widths, WorkspaceTier, prefs};
 
     fn window(window: f32) -> Widths {
         Widths {
@@ -324,6 +333,27 @@ mod tests {
         assert!((0.25..=0.70).contains(&ratio));
         let min_ratio = w.dragged_split_ratio(280., 900., 1400.);
         assert!((min_ratio * (900. - 16.) - 300.).abs() < 1.0);
+    }
+
+    #[test]
+    fn side_drop_width_matches_open_pane_and_caps_closed_preview() {
+        for ratio in [0.25, 0.44, 0.70] {
+            let w = Widths {
+                split_ratio: Some(ratio),
+                ..window(1400.)
+            };
+            assert_eq!(w.side_drop_width(true), w.right_pane() + GAP * 3.);
+            let pane_left = w.sidebar();
+            let pane_right = w.window - GAP;
+            let midpoint = (pane_left + pane_right) * 0.5;
+            let closed_left = w.window - w.side_drop_width(false);
+            assert!(closed_left >= midpoint - 0.01);
+        }
+        let wide = Widths {
+            split_ratio: Some(0.70),
+            ..window(1400.)
+        };
+        assert!(wide.side_drop_width(true) > wide.side_drop_width(false));
     }
 
     #[test]

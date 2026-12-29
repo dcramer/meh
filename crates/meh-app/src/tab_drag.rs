@@ -26,7 +26,7 @@ const GHOST_OFFSET_X: f32 = 8.;
 const GHOST_OFFSET_Y: f32 = 6.;
 const ROW_TOP_SLACK: f32 = 12.;
 const ROW_BOTTOM_SLACK: f32 = 6.;
-const SIDE_DROP_TRIGGER: f32 = 280.;
+const CLOSED_SIDE_TOP_SLACK: f32 = 24.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragFrom {
@@ -591,13 +591,15 @@ impl Shell {
         let composer = (!self.is_side_alone(window) && self.expired(cx).is_none())
             .then(|| self.composer_bounds.get())
             .flatten();
+        let pane_open = self.is_right_pane_visible(window);
         let allow_split_bar = drag.can_drop_split_bar(self.side.thread, !narrow);
         let allow_side = drag.can_drop_side(self.side.thread, !narrow);
         let side_zone = allow_side.then(|| {
             let viewport = window.viewport_size();
-            let width = px(SIDE_DROP_TRIGGER);
+            let width = px(self.widths(window).side_drop_width(pane_open));
+            let top = px(titlebar::HEADER + if pane_open { 0. } else { CLOSED_SIDE_TOP_SLACK });
             Bounds::from_corners(
-                point((viewport.width - width).max(px(0.)), px(titlebar::HEADER)),
+                point((viewport.width - width).max(px(0.)), top),
                 point(viewport.width, viewport.height),
             )
         });
