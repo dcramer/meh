@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError, TryLockError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError},
     time::Duration,
 };
 
@@ -39,13 +39,18 @@ const TABLES: &str = "
     ) STRICT;
 ";
 
-static LATEST_OPENED: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+static OPENED: Mutex<Opened> = Mutex::new(BTreeMap::new());
+
+type Opened = BTreeMap<PathBuf, Arc<Connections>>;
+
+struct Connections {
+    writes: Mutex<Connection>,
+    reads: [Mutex<Option<Connection>>; 2],
+}
 
 pub struct Database {
     all: Option<PathBuf>,
-    opened: u64,
-    writes: Mutex<Connection>,
-    reads: [Mutex<Option<Connection>>; 2],
+    connections: Arc<Connections>,
 }
 
 type Connected = (Connection, [Option<Connection>; 2]);
@@ -134,48 +139,80 @@ fn or_in_memory(connected: io::Result<Connected>) -> Connected {
     })
 }
 
+impl Connections {
+    fn new((writes, reads): Connected) -> Self {
+        Self {
+            writes: Mutex::new(writes),
+            reads: reads.map(Mutex::new),
+        }
+    }
+
+    fn replace(&self, (new, others): Connected) {
+        let mut writes = lock(&self.writes);
+        let mut reads = self.reads.each_ref().map(lock);
+        *writes = new;
+        for (reads, other) in reads.iter_mut().zip(others) {
+            **reads = other;
+        }
+    }
+}
+
+impl Drop for Database {
+    fn drop(&mut self) {
+        let mut opened = lock(&OPENED);
+        if let Some(folder) = self.owned_folder(&opened) {
+            opened.remove(&folder);
+            self.connections.replace(in_memory());
+        }
+    }
+}
+
 impl Database {
     pub fn open(all: &Path) -> Self {
         let folder = all.join(LAYOUT);
-        let mut latest = lock(&LATEST_OPENED);
-        let opened = latest.entry(folder.clone()).or_default();
-        *opened += 1;
-        let connected = or_in_memory(open(&folder));
-        Self {
-            opened: *opened,
-            ..Self::with(Some(all.to_owned()), connected)
+        let mut opened = lock(&OPENED);
+        if let Some(before) = opened.remove(&folder) {
+            before.replace(in_memory());
         }
+        let its = Self::with(Some(all.to_owned()), or_in_memory(open(&folder)));
+        opened.insert(folder, its.connections.clone());
+        its
     }
 
     pub fn memory() -> Self {
         Self::with(None, in_memory())
     }
 
-    fn with(all: Option<PathBuf>, (writes, reads): Connected) -> Self {
+    fn with(all: Option<PathBuf>, connected: Connected) -> Self {
         Self {
             all,
-            opened: 0,
-            writes: Mutex::new(writes),
-            reads: reads.map(Mutex::new),
+            connections: Arc::new(Connections::new(connected)),
         }
     }
 
+    fn owned_folder(&self, opened: &Opened) -> Option<PathBuf> {
+        let folder = self.folder()?;
+        let its = opened.get(&folder)?;
+        Arc::ptr_eq(its, &self.connections).then_some(folder)
+    }
+
     pub fn writes<T>(&self, write: impl FnOnce(&mut Connection) -> T) -> T {
-        write(&mut lock(&self.writes))
+        write(&mut lock(&self.connections.writes))
     }
 
     pub fn reads<T>(&self, read: impl FnOnce(&Connection) -> T) -> T {
-        let free = self.reads.iter().find_map(|reads| match reads.try_lock() {
+        let Connections { writes, reads } = &*self.connections;
+        let free = reads.iter().find_map(|reads| match reads.try_lock() {
             Ok(free) => Some(free),
             Err(TryLockError::Poisoned(free)) => Some(free.into_inner()),
             Err(TryLockError::WouldBlock) => None,
         });
-        let reads = free.unwrap_or_else(|| lock(&self.reads[0]));
-        if let Some(db) = &*reads {
+        let free = free.unwrap_or_else(|| lock(&reads[0]));
+        if let Some(db) = &*free {
             return read(db);
         }
-        drop(reads);
-        read(&lock(&self.writes))
+        drop(free);
+        read(&lock(writes))
     }
 
     fn folder(&self) -> Option<PathBuf> {
@@ -188,8 +225,9 @@ impl Database {
     }
 
     pub fn is_to_be_cleared(&self) {
+        let opened = lock(&OPENED);
         let marked = self
-            .folder()
+            .owned_folder(&opened)
             .map(|folder| fs::write(folder.join(TO_CLEAR), ""));
         if let Some(Err(error)) = marked {
             tracing::warn!("exception.message" = %error, "couldn't mark the local store");
@@ -197,21 +235,11 @@ impl Database {
     }
 
     pub fn begins_again(&self) {
-        let mut writes = lock(&self.writes);
-        let mut reads = self.reads.each_ref().map(lock);
-        let mut put = |(new, others): Connected| {
-            *writes = new;
-            for (reads, other) in reads.iter_mut().zip(others) {
-                **reads = other;
-            }
-        };
-        put(in_memory());
-        let Some(folder) = self.folder() else {
-            return;
-        };
-        let latest = lock(&LATEST_OPENED);
-        if latest.get(&folder) == Some(&self.opened) {
-            put(or_in_memory(begin_empty(&folder)));
+        let opened = lock(&OPENED);
+        self.connections.replace(in_memory());
+        if let Some(folder) = self.owned_folder(&opened) {
+            let connected = or_in_memory(begin_empty(&folder));
+            self.connections.replace(connected);
         }
     }
 

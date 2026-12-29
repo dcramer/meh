@@ -363,6 +363,32 @@ fn a_store_that_still_clears_leaves_the_files_of_the_next_one_alone() {
 }
 
 #[test]
+fn a_store_that_closes_late_leaves_the_log_of_the_next_one_alone() {
+    for clears_late in [false, true] {
+        let place = Place::new();
+        let before = place.open();
+        before.items::<Icons>().put(&"red".into(), vec![1]);
+        before.waits();
+        let next = place.open();
+        next.items::<Icons>().put(&"blue".into(), vec![1]);
+        next.waits();
+        let log = place.0.join("2/local.db-wal");
+        let bytes = fs::metadata(&log).unwrap().len();
+        assert!(bytes > 0);
+        if clears_late {
+            before.clear();
+            before.waits();
+        }
+        before.db.begins_again();
+        drop(before);
+        assert_eq!(fs::metadata(&log).unwrap().len(), bytes);
+        assert!(!place.0.join("2/to-clear").exists());
+        let again = place.open();
+        assert_eq!(again.items::<Icons>().get(&"blue".into()), Some(vec![1]));
+    }
+}
+
+#[test]
 fn a_damaged_file_is_replaced_and_a_busy_one_isnt() {
     let place = Place::new();
     let file = place.0.join("2/local.db");
