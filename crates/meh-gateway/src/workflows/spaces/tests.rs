@@ -965,7 +965,8 @@ async fn a_space_is_found_again_on_the_device_after_the_next() {
 async fn an_older_app_finds_words_only_where_it_can_look() {
     let mut office = Office::with_a_space_that_began().await;
     let (space, child) = (office.is().thread_id, office.has_a_child());
-    for (knows_spaces, on_near) in [(false, vec![]), (true, vec![space])] {
+    let is_search = |what: &GatewayRequest| matches!(what, GatewayRequest::Search(_));
+    for knows_spaces in [false, true] {
         let search = SearchThreads {
             chat: None,
             knows_chats: true,
@@ -978,12 +979,14 @@ async fn an_older_app_finds_words_only_where_it_can_look() {
         };
         let mut answers = searches(&office.gateway, &office.someone().into(), &search);
         let hit = |thread| json!([{"thread": thread, "seq": 1, "at_ms": 1, "line": "the race"}]);
-        for (worker, thread) in [(&mut office.near, space), (&mut office.far, child)] {
-            let order = worker.is_asked(|what| matches!(what, GatewayRequest::Search(_)));
-            let order = order.await;
-            worker.answers(&office.gateway, order, &hit(thread));
+        if knows_spaces {
+            let order = office.near.is_asked(is_search).await;
+            office.near.answers(&office.gateway, order, &hit(space));
         }
-        for _ in 0..2 {
+        let order = office.far.is_asked(is_search).await;
+        office.far.answers(&office.gateway, order, &hit(child));
+        let expected_replies = if knows_spaces { 2 } else { 1 };
+        for _ in 0..expected_replies {
             let Some(Results::Hits {
                 worker,
                 hits,
@@ -996,10 +999,14 @@ async fn an_older_app_finds_words_only_where_it_can_look() {
             let expected = if worker == office.far.id {
                 vec![child]
             } else {
-                on_near.clone()
+                vec![space]
             };
             assert_eq!(found, expected);
             assert!(knows_spaces || !threads.contains_key(&space));
+        }
+        assert!(soon(answers.recv()).await.is_none());
+        if !knows_spaces {
+            assert!(office.near.wasnt_asked(is_search));
         }
     }
 }
