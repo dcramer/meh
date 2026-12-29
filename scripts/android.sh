@@ -33,6 +33,7 @@ mise android shot <screen> <look>   build it, render a screen to target/android-
                                     '' is the menu itself, 'Device/All devices' the full screen
   --say words                       send these in the thread before the shot
   --size 890x626                    the screen size in dp, instead of a Pixel 8's
+  --text 2.0                        the system font scale, instead of the default 1.0
 USAGE
 }
 
@@ -78,6 +79,9 @@ boot() {
   device shell settings put global transition_animation_scale 0
   if [ -n "$size" ]; then
     device shell wm size "${size%x*}dpx${size#*x}dp"
+  fi
+  if [ -n "$text" ]; then
+    device shell settings put system font_scale "$text"
   fi
 }
 
@@ -184,7 +188,7 @@ case "$command" in
       *) fail "don't know the look $2" ;;
     esac
     shift 2
-    size='' part=''
+    size='' text='' part=''
     scenario=typical
     case "$screens" in
       reachability) scenario=offline ;;
@@ -210,6 +214,11 @@ case "$command" in
         --size)
           echo "$value" | grep -Eq '^[0-9]+x[0-9]+$' || fail 'give a size like 890x626'
           size=$value
+          ;;
+        --text)
+          case "$value" in *[!0-9.]* | '' | .* | *. | *.*.*) fail 'give a font scale between 0 and 5, like 2.0' ;; esac
+          awk -v v="$value" 'BEGIN { exit !(v + 0 > 0 && v + 0 <= 5) }' || fail 'give a font scale between 0 and 5, like 2.0'
+          text=$value
           ;;
         *) fail "don't know $flag. mise android says what there is" ;;
       esac

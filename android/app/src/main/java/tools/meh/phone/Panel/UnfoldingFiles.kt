@@ -186,9 +186,9 @@ private fun FileHeading(file: ChangedFile, unfolded: Boolean, toggle: () -> Unit
 fun FilterField(words: String, typed: String, go: (() -> Unit)? = null, type: (String) -> Unit) {
     val look = LocalLook.current
     BasicTextField(
-        typed, type, Modifier.fillMaxWidth().height(Size.row)
+        typed, type, Modifier.fillMaxWidth().heightIn(min = Size.row.grown)
             .background(look.raise2, RoundedCornerShape(Rounded.control))
-            .padding(horizontal = 12.dp).semantics { contentDescription = words },
+            .padding(horizontal = 12.dp, vertical = 8.dp).semantics { contentDescription = words },
         textStyle = Type.control.copy(color = look.text), cursorBrush = SolidColor(look.text),
         keyboardOptions = KeyboardOptions(
             autoCorrectEnabled = false, imeAction = if (go == null) ImeAction.Default else ImeAction.Go

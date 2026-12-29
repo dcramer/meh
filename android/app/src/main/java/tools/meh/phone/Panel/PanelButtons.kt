@@ -105,9 +105,9 @@ fun PanelButton(
     val primary = button.bool("primary")
     val isOn = isLocal || !on.isBusy
     Box(
-        Modifier.alpha(if (isOn) 1f else 0.5f).then(if (isWide) Modifier.fillMaxWidth() else Modifier).height(Size.row)
+        Modifier.alpha(if (isOn) 1f else 0.5f).then(if (isWide) Modifier.fillMaxWidth() else Modifier).heightIn(min = Size.row.grown)
             .background(if (primary) look.text else look.raise2, RoundedCornerShape(Rounded.control))
-            .press(isOn && (isLocal || !on.waits), press).padding(horizontal = 14.dp),
+            .press(isOn && (isLocal || !on.waits), press).padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         val weight = if (isWide && primary) FontWeight.SemiBold else FontWeight.Normal

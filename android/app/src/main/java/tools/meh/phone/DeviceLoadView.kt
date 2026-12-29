@@ -16,6 +16,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as DrawSize
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -198,16 +201,21 @@ private fun MeterSegment(
 private fun DayPaneView(pane: JSONObject) {
     val look = LocalLook.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(pane.str("title"), style = Type.note, color = look.quiet, maxLines = 1)
-            Spacer(Modifier.weight(1f))
-            if (pane.bool("has_split")) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    LegendItem(look.quiet, "Threads", pane.str("threads_label"))
-                    LegendItem(look.bar, "Other", pane.str("others_label"))
+        BesideOrBelow(
+            spacing = 8.dp,
+            first = { Text(pane.str("title"), style = Type.note, color = look.quiet) },
+            second = {
+                if (pane.bool("has_split")) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        LegendItem(look.quiet, "Threads", pane.str("threads_label"))
+                        LegendItem(look.bar, "Other", pane.str("others_label"))
+                    }
                 }
             }
-        }
+        )
         if (!pane.bool("has_data")) {
             Box(Modifier.fillMaxWidth().height(126.dp)) {
                 Text("Not measured yet", style = Type.control, color = look.quiet)
@@ -219,7 +227,7 @@ private fun DayPaneView(pane: JSONObject) {
         val steps = pane.getJSONArray("steps")
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(
-                Modifier.width(40.dp).height(104.dp),
+                Modifier.width(40.dp.grown).height(104.dp),
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -279,14 +287,16 @@ private fun LegendItem(colour: Color, name: String, value: String) {
 private fun DiskPaneView(pane: JSONObject) {
     val look = LocalLook.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(pane.str("title"), style = Type.note, color = look.quiet)
-            Spacer(Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(pane.str("total"), style = Type.sans(Size.note, FontWeight.SemiBold), color = look.text)
-                Text(pane.str("of_used"), style = Type.note, color = look.quiet)
+        BesideOrBelow(
+            spacing = 6.dp,
+            first = { Text(pane.str("title"), style = Type.note, color = look.quiet) },
+            second = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(pane.str("total"), style = Type.sans(Size.note, FontWeight.SemiBold), color = look.text)
+                    Text(pane.str("of_used"), style = Type.note, color = look.quiet)
+                }
             }
-        }
+        )
         val parts = pane.rows("parts")
         if (parts.isEmpty()) {
             Box(Modifier.fillMaxWidth().height(126.dp)) {
@@ -294,37 +304,64 @@ private fun DiskPaneView(pane: JSONObject) {
             }
             return@Column
         }
-        Column(Modifier.heightIn(min = 126.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val isLarge = LocalDensity.current.fontScale > 1f
+        Column(
+            Modifier.heightIn(min = 126.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isLarge) 10.dp else 6.dp)
+        ) {
             for (part in parts) {
+                val name = part.str("name")
+                val size = part.str("size")
                 val share = part.optDouble("share", 0.0).toFloat()
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        part.str("name"),
-                        Modifier.width(92.dp),
-                        style = Type.note,
-                        color = look.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Box(Modifier.weight(1f).height(8.dp)) {
-                        Spacer(
-                            Modifier
-                                .fillMaxWidth(share.coerceAtLeast(0.02f))
-                                .fillMaxHeight()
-                                .background(look.quiet, RoundedCornerShape(2.dp))
+                if (isLarge) {
+                    Column(
+                        Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "$name, $size" },
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        BesideOrBelow(
+                            spacing = 10.dp,
+                            first = { Text(name, style = Type.note, color = look.text) },
+                            second = { Text(size, style = Type.note, color = look.quiet) }
+                        )
+                        Box(Modifier.fillMaxWidth().height(8.dp)) {
+                            Spacer(
+                                Modifier
+                                    .fillMaxWidth(share.coerceAtLeast(0.02f))
+                                    .fillMaxHeight()
+                                    .background(look.quiet, RoundedCornerShape(2.dp))
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "$name, $size" },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            name,
+                            Modifier.width(92.dp),
+                            style = Type.note,
+                            color = look.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Box(Modifier.weight(1f).height(8.dp)) {
+                            Spacer(
+                                Modifier
+                                    .fillMaxWidth(share.coerceAtLeast(0.02f))
+                                    .fillMaxHeight()
+                                    .background(look.quiet, RoundedCornerShape(2.dp))
+                            )
+                        }
+                        Text(
+                            size,
+                            Modifier.width(56.dp),
+                            style = Type.note,
+                            color = look.quiet,
+                            maxLines = 1
                         )
                     }
-                    Text(
-                        part.str("size"),
-                        Modifier.width(56.dp),
-                        style = Type.note,
-                        color = look.quiet,
-                        maxLines = 1
-                    )
                 }
             }
         }

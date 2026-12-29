@@ -146,23 +146,48 @@ private fun Cell(
 fun PanelShares(node: JSONObject) {
     val look = LocalLook.current
     val shares = node.rows("shares")
+    val isLarge = LocalDensity.current.fontScale > 1f
     val high = 32.dp.grown
     Card {
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column(Modifier.width(112.dp)) {
+        if (isLarge) {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 for (its in shares) {
-                    Cell(its.str("label"), Type.control, high, says = "${its.str("label")}, ${its.str("says")}")
-                }
-            }
-            Column(Modifier.weight(1f)) {
-                for (its in shares) Box(Modifier.height(high), contentAlignment = Alignment.CenterStart) {
-                    val end = RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)
+                    val label = its.str("label")
+                    val says = its.str("says")
                     val share = its.optDouble("share", 0.0).toFloat()
-                    Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(share).height(12.dp).background(look.bar, end))
+                    val end = RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)
+                    Column(
+                        Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "$label, $says" },
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        BesideOrBelow(
+                            spacing = 10.dp,
+                            first = { Text(label, style = Type.control, color = look.text) },
+                            second = { Text(says, style = Type.figures, color = look.text) }
+                        )
+                        Box(Modifier.fillMaxWidth().height(12.dp)) {
+                            Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(share).fillMaxHeight().background(look.bar, end))
+                        }
+                    }
                 }
             }
-            Column(Modifier.widthIn(min = 46.dp).width(IntrinsicSize.Max)) {
-                for (its in shares) Cell(its.str("says"), Type.figures, high, align = TextAlign.End)
+        } else {
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.width(112.dp)) {
+                    for (its in shares) {
+                        Cell(its.str("label"), Type.control, high, says = "${its.str("label")}, ${its.str("says")}")
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    for (its in shares) Box(Modifier.height(high), contentAlignment = Alignment.CenterStart) {
+                        val end = RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)
+                        val share = its.optDouble("share", 0.0).toFloat()
+                        Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(share).height(12.dp).background(look.bar, end))
+                    }
+                }
+                Column(Modifier.widthIn(min = 46.dp).width(IntrinsicSize.Max)) {
+                    for (its in shares) Cell(its.str("says"), Type.figures, high, align = TextAlign.End)
+                }
             }
         }
     }
@@ -449,6 +474,7 @@ fun PanelChart(node: JSONObject) {
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            val yAxisWidth = 52.dp.grown
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Canvas(Modifier.weight(1f).height(148.dp).then(semantics).then(finger)) {
                     val count = labels.size.coerceAtLeast(1)
@@ -497,7 +523,7 @@ fun PanelChart(node: JSONObject) {
                 }
                 if (yTicks.size == 3) {
                     Column(
-                        Modifier.width(52.dp).height(148.dp),
+                        Modifier.width(yAxisWidth).height(148.dp),
                         verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.End
                     ) {
@@ -511,7 +537,7 @@ fun PanelChart(node: JSONObject) {
             if (xTicks.isNotEmpty()) {
                 val tickStyle = Type.code.copy(fontSize = 11.sp)
                 Layout(
-                    modifier = Modifier.fillMaxWidth().padding(end = 60.dp),
+                    modifier = Modifier.fillMaxWidth().padding(end = if (yTicks.size == 3) yAxisWidth + 8.dp else 0.dp),
                     content = {
                         for (tick in xTicks) {
                             Text(tick.label, style = tickStyle, color = look.quiet, maxLines = 1)

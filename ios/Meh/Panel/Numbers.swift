@@ -398,6 +398,9 @@ struct PanelChartView: View {
     @State private var selected: Int?
     @State private var plotWidth: CGFloat = 1
     @Environment(\.look) private var look
+    @Environment(\.textScale) private var scale
+
+    private var yAxis: CGFloat { scale.holds(Self.yAxisWidth) }
 
     private var active: Int {
         let maxIndex = max(chart.labels.count - 1, 0)
@@ -527,7 +530,7 @@ struct PanelChartView: View {
                     }
                     .font(.mono(11))
                     .foregroundStyle(look.quiet)
-                    .frame(width: Self.yAxisWidth, height: Self.height, alignment: .trailing)
+                    .frame(width: yAxis, height: Self.height, alignment: .trailing)
                 }
             }
             if !chart.xTicks.isEmpty {
@@ -539,7 +542,7 @@ struct PanelChartView: View {
                             .lineLimit(1)
                     }
                 }
-                .padding(.trailing, Self.yAxisWidth + 8)
+                .padding(.trailing, chart.yTicks.count == 3 ? yAxis + 8 : 0)
             }
         }
         .padding(.horizontal, 16)

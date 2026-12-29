@@ -39,6 +39,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
@@ -49,6 +50,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -432,6 +434,44 @@ fun CornerSpinner(working: Boolean, size: Dp = 9.5.dp) {
                 )
             }
     )
+}
+
+@Composable
+fun BesideOrBelow(
+    spacing: Dp = 10.dp,
+    verticalSpacing: Dp = 6.dp,
+    first: @Composable () -> Unit,
+    second: @Composable () -> Unit
+) {
+    Layout(content = {
+        Box { first() }
+        Box { second() }
+    }) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val firstPlace = measurables[0].measure(loose)
+        val secondPlace = measurables[1].measure(loose)
+        val gap = spacing.roundToPx()
+        val maxW = constraints.maxWidth
+        val firstEmpty = firstPlace.width == 0 && firstPlace.height == 0
+        val secondEmpty = secondPlace.width == 0 && secondPlace.height == 0
+        if (firstEmpty || secondEmpty || maxW == Constraints.Infinity || firstPlace.width + gap + secondPlace.width <= maxW) {
+            val width = if (maxW == Constraints.Infinity) {
+                if (firstEmpty || secondEmpty) firstPlace.width + secondPlace.width else firstPlace.width + gap + secondPlace.width
+            } else maxW
+            val height = maxOf(firstPlace.height, secondPlace.height, constraints.minHeight)
+            layout(width, height) {
+                if (!firstEmpty) firstPlace.place(0, (height - firstPlace.height) / 2)
+                if (!secondEmpty) secondPlace.place(width - secondPlace.width, (height - secondPlace.height) / 2)
+            }
+        } else {
+            val verticalGap = verticalSpacing.roundToPx()
+            val height = maxOf(firstPlace.height + verticalGap + secondPlace.height, constraints.minHeight)
+            layout(maxW, height) {
+                firstPlace.place(0, 0)
+                secondPlace.place(0, firstPlace.height + verticalGap)
+            }
+        }
+    }
 }
 
 @Composable
