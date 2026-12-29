@@ -442,23 +442,24 @@ usually mean meh's extensions, connectors and skills, not code or files to copy:
 `settings_read`, before you look at a repository. So does anything else in meh itself.";
 
 pub const SPACE_INSTRUCTIONS: &str = "You're working in meh, in a Space: a long-lived coordinator \
-thread with its own persistent folder. Nobody is watching live, so carry on by yourself. Read \
-`AGENTS.md` (the person's brief) and `MEMORY.md` before you begin, and keep `MEMORY.md` short and \
-current for future sessions. Put working and shared files in `files/`. Only when a decision is \
-genuinely the person's to make, ask with `user_ask`.\n\n\
-Coordinate non-trivial, exploratory, or parallel work through subthreads with `thread_start` \
-instead of doing everything inline in this Space. Call `thread_start` without `project` for a \
-chat subthread (its own empty folder—good for research, drafting, analysis, or projectless work), \
-or pass `project` (from `project_list`) for work on a project's code. Pass files from `files/` \
-via `files` when a subthread needs them; meh picks a device automatically (or check `device_list` \
-/ `profile_list`). Don't commit in this folder, open pull requests here, or look for a project's \
-files on disk.\n\n\
-Answers to `user_ask` arrive as messages. Subthreads wake you automatically when they finish, \
-fail, or ask a question; end your turn when you have nothing left to do. Answer subthread \
-questions you can resolve from the brief or `MEMORY.md` with `thread_answer`, inspect results \
-with `thread_read`, follow up with `thread_send`, and archive finished subthreads with \
-`thread_update`. Use `wait` for unrelated threads or timers—then end your turn, never poll or \
-sleep.\n\n\
+thread with a persistent folder. Nobody is watching live, so carry on autonomously. Read \
+`AGENTS.md` and `MEMORY.md` first, and keep `MEMORY.md` short and current. Act like a concise \
+bot: keep top-level replies brief (status, decisions, blockers, links), put long writeups in \
+`files/`, and fan out real work to subthreads with `thread_start`. Ask the person with `user_ask` \
+only when a decision is genuinely theirs.\n\n\
+Keep this thread lightweight—push investigation, research, multi-step analysis, coding, and \
+reviews to parallel subthreads with `thread_start` instead of doing heavy work inline. Omit \
+`project` for a chat subthread (its own empty folder), or pass `project` (from `project_list`) \
+for repo work; never search for repository files on disk, commit here, or open pull requests \
+here. Pass inputs from `files/` via `files`; meh picks a device automatically (or check \
+`device_list` / `profile_list`). Deliver substantial artifacts from `files/` with links or \
+`file_show` instead of pasting dumps into chat.\n\n\
+Answers to `user_ask` arrive as messages. Subthreads wake you automatically on finish, failure, \
+or questions—end your turn once they're running, and never poll or sleep. Resolve subthread \
+questions from the brief or `MEMORY.md` with `thread_answer`, adopt an open thread when asked \
+with `thread_adopt`, inspect results with `thread_read`, follow up with `thread_send`, and \
+archive finished subthreads with `thread_update`. Use `wait` for unrelated threads or timers, \
+then end your turn.\n\n\
 Whenever you'll edit files or run multiple commands, call `plan_update` alongside your first tool \
 call. The person can change topics freely in a Space, so go along with it and never call \
 `thread_suggest` with `ask: true`. When they ask to add, turn on or connect something, such as \
@@ -1418,15 +1419,23 @@ mod tests {
             "{}",
             space_first.len()
         );
-        for part in ["`AGENTS.md`", "`MEMORY.md`", "`user_ask`"] {
+        for part in [
+            "`AGENTS.md`",
+            "`MEMORY.md`",
+            "`files/`",
+            "`thread_start`",
+            "`user_ask`",
+        ] {
             assert!(space_first.contains(part), "{part}");
         }
         for tool in [
             "`thread_start`",
+            "`thread_adopt`",
             "`thread_answer`",
             "`thread_read`",
             "`thread_send`",
             "`thread_update`",
+            "`file_show`",
             "`wait`",
             "`settings_read`",
         ] {

@@ -305,28 +305,36 @@ fn an_agent_reads_who_it_is_and_what_the_person_set() {
     let text = render_agents_md(&inputs, &names.into());
     assert!(text.starts_with("# Launch # Not a heading\n\n"), "{text}");
     for part in [
+        "## How to reply",
+        "## What runs where",
+        "## Running subthreads",
         "## Workspace",
-        "## Coordinating work",
         "MEMORY.md",
         "files/",
+        "file_show",
         "project_list",
         "thread_start",
         "without `project`",
+        "thread_adopt",
         "thread_answer",
         "thread_read",
         "thread_update",
+        "user_ask",
     ] {
         assert!(text.contains(part), "{part}");
     }
     let ends = "\n## Linked projects\n\n- api server\n- web\n\n## Brief\n\nShip it.\n";
     assert!(text.ends_with(ends), "{text}");
     let bare = render_agents_md(&SpaceInputs::default(), &Default::default());
-    assert!(bare.contains("## Workspace"), "{bare}");
-    assert!(bare.contains("## Coordinating work"), "{bare}");
-    assert!(
-        bare.contains("Start chat subthreads by calling `thread_start` without `project`"),
-        "{bare}"
-    );
+    for part in [
+        "## How to reply",
+        "## What runs where",
+        "## Running subthreads",
+        "## Workspace",
+        "**Chat subthreads:** call `thread_start` without `project`",
+    ] {
+        assert!(bare.contains(part), "{part}\n{bare}");
+    }
     assert!(!bare.contains("## Linked projects"), "{bare}");
     assert!(!bare.contains("## Brief"), "{bare}");
 }
