@@ -1,23 +1,31 @@
-use super::{Asked, Review};
+use super::{Asked, Dialog, Review};
 use crate::{
     app_state::Status,
     linux::mock_shell::{draws, runs_in_a_window, until},
     overlays::{
         Overlay,
         confirmation::{Confirmation, ReadingTime},
-        then,
     },
     shell::Shell,
 };
 use gpui_kit::*;
 use meh_client::{
+    link::Since,
     permissions::{PermissionRow, PermissionStage},
-    skills::details::Which,
 };
 use meh_client_mock::Scenario;
-use meh_link::api::{News, permissions::PermissionState};
-use meh_proto::id::{PermissionId, ThreadId};
-use std::time::{Duration, Instant};
+use meh_link::api::{
+    News, ThreadNews,
+    permissions::{FORMAT, PermissionQuestion, PermissionRequest, PermissionState},
+};
+use meh_proto::{
+    event::EventKind,
+    id::{PermissionId, ThreadId},
+};
+use std::{
+    prelude::v1::test,
+    time::{Duration, Instant},
+};
 
 const READ: Duration = Duration::from_millis(700);
 const IS_STILL_READING: Duration = Duration::from_secs(3600);
@@ -37,13 +45,16 @@ fn review(shell: &Shell) -> Option<&Review> {
     shell.over.as_ref()?.confirmation()?.review.as_ref()
 }
 
-fn can_approve(shell: &Shell) -> bool {
-    let its = shell.over.as_ref().and_then(Overlay::confirmation);
-    its.is_some_and(Confirmation::is_ready)
+fn can_approve(shell: &Shell, cx: &App) -> bool {
+    match &shell.over {
+        Some(Overlay::Skill(dialog)) => dialog.is_ready(cx),
+        Some(over) => over.confirmation().is_some_and(Confirmation::is_ready),
+        None => false,
+    }
 }
 
-fn can_turn_on(shell: &Shell) -> bool {
-    matches!(&shell.over, Some(Overlay::Skill(dialog)) if dialog.is_ready())
+fn is_drawn(shell: &Shell) -> bool {
+    reading(shell).is_some_and(|its| its.drawn.get().is_some())
 }
 
 fn reading(shell: &Shell) -> Option<&ReadingTime> {
@@ -51,10 +62,26 @@ fn reading(shell: &Shell) -> Option<&ReadingTime> {
     its.read_first.as_ref()
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 enum Shows {
     Dialog,
     Skill,
+}
+
+impl Shows {
+    fn words(self, words: &str) -> &str {
+        match (self, words) {
+            (Self::Dialog, _) => words,
+            (Self::Skill, "Postgres") => "Turn on release-notes from",
+            (Self::Skill, "Warehouse") => "Turn on triage from",
+            (Self::Skill, "Calendar") => "Turn on look-closely from",
+            (Self::Skill, "Everything") => "Turn on check-everything from",
+            (Self::Skill, "Add Postgres?") => "Turn on release-notes from acme/skills?",
+            (Self::Skill, "Add Warehouse?") => "Turn on triage from acme/skills?",
+            (Self::Skill, "Replace Warehouse?") => "Turn on changelog from acme/skills?",
+            (Self::Skill, _) => words,
+        }
+    }
 }
 
 struct Its {
@@ -97,6 +124,7 @@ impl Its {
     }
 
     fn request(&self, name: &str, cx: &mut AsyncApp) -> (ThreadId, PermissionId) {
+        let name = self.shows.words(name);
         self.does(cx, |shell, _, cx| {
             let index = &shell.hub.read(cx).index;
             let mut all = index.permissions.iter();
@@ -112,29 +140,7 @@ impl Its {
         self.does(cx, |shell, window, cx| {
             shell.review_permission(thread, permission, window, cx);
         });
-        if self.shows == Shows::Skill && self.is_asking(cx) {
-            self.moves_into_a_skill(permission, cx).await;
-        }
         permission
-    }
-
-    async fn moves_into_a_skill(&self, permission: PermissionId, cx: &mut AsyncApp) {
-        self.does(cx, |shell, window, cx| {
-            let source = shell.hub.read(cx).index.skill_sources[0].clone();
-            let skill = &source.skills[0];
-            let of = Which::Shared {
-                from: source.from.clone(),
-                id: skill.id.clone(),
-                name: skill.name.clone(),
-            };
-            let nothing = then(|_, _, _| {});
-            shell.show_skill(of, Some(nothing), window, cx);
-        });
-        self.waits("the skill's text", cx, |shell, _| can_turn_on(shell))
-            .await;
-        self.does(cx, |shell, window, cx| {
-            shell.starts_review(permission, None, window, cx);
-        });
     }
 
     async fn is_sent(&self, input: PlatformInput, cx: &mut AsyncApp) {
@@ -157,8 +163,11 @@ impl Its {
     }
 
     async fn shows(&self, title: &str, cx: &mut AsyncApp) {
-        self.waits(title, cx, |shell, _| title_of(shell) == Some(title))
-            .await;
+        let title = self.shows.words(title);
+        self.waits(title, cx, |shell, _| {
+            title_of(shell) == Some(title) && is_drawn(shell)
+        })
+        .await;
     }
 
     fn title(&self, cx: &mut AsyncApp) -> Option<String> {
@@ -194,13 +203,29 @@ impl Its {
         draws(2, self.window, cx).await;
     }
 
+    async fn types(&self, key: &'static str, cx: &mut AsyncApp) {
+        self.presses(key, cx).await;
+        let keystroke = Keystroke::parse(key).unwrap();
+        self.is_sent(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx)
+            .await;
+    }
+
     fn is_asking(&self, cx: &mut AsyncApp) -> bool {
         self.does(cx, |shell, _, _| shell.over.is_some())
     }
 
     fn can_approve(&self, cx: &mut AsyncApp) -> bool {
-        self.does(cx, |shell, _, _| can_approve(shell))
+        self.does(cx, |shell, _, cx| can_approve(shell, cx))
     }
+}
+
+fn click_beside() -> PlatformInput {
+    PlatformInput::MouseDown(MouseDownEvent {
+        button: MouseButton::Left,
+        position: point(px(4.), px(4.)),
+        click_count: 1,
+        ..MouseDownEvent::default()
+    })
 }
 
 macro_rules! in_both_dialogs {
@@ -240,14 +265,6 @@ fn a_held_enter_and_a_click_beside_it_do_nothing_yet(name: &str, shows: Shows) {
         let permission = its.reviews("Postgres", cx).await;
         its.shows("Add Postgres?", cx).await;
         let stage = |cx: &mut AsyncApp| its.row(permission, cx).map(|row| row.stage);
-        let beside = || {
-            PlatformInput::MouseDown(MouseDownEvent {
-                button: MouseButton::Left,
-                position: point(px(4.), px(4.)),
-                click_count: 1,
-                ..MouseDownEvent::default()
-            })
-        };
         let held = || {
             PlatformInput::KeyDown(KeyDownEvent {
                 keystroke: Keystroke::parse("enter").unwrap(),
@@ -269,14 +286,14 @@ fn a_held_enter_and_a_click_beside_it_do_nothing_yet(name: &str, shows: Shows) {
 
         its.is_reading_it(cx);
         stays_down(cx);
-        its.is_sent(beside(), cx).await;
+        its.is_sent(click_beside(), cx).await;
         its.does(cx, |shell, window, cx| shell.a_page_was_pressed(window, cx));
         assert!(its.is_asking(cx), "nobody has read it");
         its.has_read_it(cx);
         its.is_sent(held(), cx).await;
         assert_eq!(stage(cx), Some(PermissionStage::Waiting), "it's still held");
         assert!(its.is_asking(cx));
-        its.is_sent(beside(), cx).await;
+        its.is_sent(click_beside(), cx).await;
         assert!(!its.is_asking(cx), "it closes once it's read");
         assert_eq!(stage(cx), Some(PermissionStage::Waiting));
     });
@@ -333,7 +350,8 @@ fn a_page_opens_the_dialog_and_answers_nothing(name: &str, shows: Shows) {
                 shell.review_permission(thread, other, window, cx);
             });
             draws(3, window, cx).await;
-            assert_eq!(its.title(cx).as_deref(), Some("Add Postgres?"), "{key}");
+            let title = its.shows.words("Add Postgres?");
+            assert_eq!(its.title(cx).as_deref(), Some(title), "{key}");
         }
         let row = its.row(permission, cx).unwrap();
         assert_eq!(row.stage, PermissionStage::Waiting);
@@ -412,8 +430,7 @@ fn an_answer_from_elsewhere_takes_the_yes_away(name: &str, shows: Shows) {
 
         says(Some(PermissionState::Waiting), cx);
         its.shows("Add Postgres?", cx).await;
-        its.waits("it can be read", cx, |shell, _| can_approve(shell))
-            .await;
+        its.waits("it can be read", cx, can_approve).await;
         let words = |cx: &mut AsyncApp| {
             its.does(cx, |shell, _, _| match &review(shell)?.asked {
                 Asked::Over { words, .. } => Some(words.clone()),
@@ -430,8 +447,7 @@ fn an_answer_from_elsewhere_takes_the_yes_away(name: &str, shows: Shows) {
 
         its.presses("escape", cx).await;
         let permission = its.reviews("Everything", cx).await;
-        its.waits("its question", cx, |shell, _| can_approve(shell))
-            .await;
+        its.waits("its question", cx, can_approve).await;
         its.does(cx, |shell, _, cx| {
             shell.hub.update(cx, |hub, cx| {
                 let request = None;
@@ -458,7 +474,7 @@ fn what_it_cant_draw_gets_no_yes(name: &str, shows: Shows) {
             let dialog = shell.over.as_mut().and_then(Overlay::confirmation_mut);
             let review = dialog.unwrap().review.as_mut().unwrap();
             if let Asked::Shown(asked) = &mut review.asked {
-                asked.format += 1;
+                asked.format = FORMAT + 1;
             }
         });
         its.has_read_it(cx);
@@ -500,8 +516,7 @@ fn without_the_gateway_theres_no_yes_until_its_back(name: &str, shows: Shows) {
             assert_eq!(row.stage, PermissionStage::Waiting);
         }
         becomes(Status::Online, cx);
-        its.waits("it's back", cx, |shell, _| can_approve(shell))
-            .await;
+        its.waits("it's back", cx, can_approve).await;
 
         its.presses("escape", cx).await;
         becomes(Status::Connecting, cx);
@@ -509,7 +524,326 @@ fn without_the_gateway_theres_no_yes_until_its_back(name: &str, shows: Shows) {
         let _ = its.reviews("Postgres", cx).await;
         its.waits("it opens without an answer", cx, is_away).await;
         becomes(Status::Online, cx);
-        its.waits("it loads by itself", cx, |shell, _| can_approve(shell))
-            .await;
+        its.waits("it loads by itself", cx, can_approve).await;
     });
+}
+
+fn runs_skills(test: &str, does: impl AsyncFnOnce(Its, AnyWindowHandle, &mut AsyncApp) + 'static) {
+    let name = format!("overlays::permission::tests::{test}");
+    runs(&name, Shows::Dialog, does);
+}
+
+fn leaves_out(shell: &Shell) -> Vec<&str> {
+    let left = review(shell).into_iter().flat_map(|its| &its.leaves_out);
+    left.map(|id| &**id).collect()
+}
+
+fn list(shell: &Shell) -> Option<&Dialog> {
+    match &shell.over {
+        Some(Overlay::Dialog(dialog)) => Some(dialog),
+        _ => None,
+    }
+}
+
+const SEVERAL: &str = "Turn on skills from acme/skills?";
+
+#[test]
+fn a_yes_leaves_out_exactly_what_isnt_ticked() {
+    runs_skills(
+        "a_yes_leaves_out_exactly_what_isnt_ticked",
+        async |its, _, cx| {
+            let permission = its.reviews("Turn on 4 skills", cx).await;
+            its.shows(SEVERAL, cx).await;
+            its.has_read_it(cx);
+            let (thread, _) = its.request("Turn on 4 skills", cx);
+            let mut follows = its.does(cx, |shell, _, cx| {
+                let link = shell.link(cx).unwrap();
+                link.follow_thread(thread, Since::Start)
+            });
+            let ticks = |ids: &[&str], cx: &mut AsyncApp| {
+                its.does(cx, |shell, _, cx| {
+                    ids.iter().for_each(|id| shell.ticks_requested(id, cx));
+                });
+            };
+            ticks(&["release-notes", "changelog", "triage", "db-migrate"], cx);
+            assert!(!its.can_approve(cx), "nothing is ticked");
+            its.presses("enter", cx).await;
+            its.does(cx, |shell, window, cx| shell.agree(window, cx));
+            its.does(cx, |shell, window, cx| shell.answer_review(window, cx));
+            let waits = its.does(cx, |shell, _, _| list(shell).unwrap().confirmation.waits);
+            assert!(!waits, "nothing was sent");
+            let stage = its.row(permission, cx).unwrap().stage;
+            assert_eq!(stage, PermissionStage::Waiting);
+
+            ticks(&["changelog", "triage", "db-migrate"], cx);
+            its.does(cx, |shell, window, cx| shell.list_focus.focus(window, cx));
+            for key in ["tab", "tab", "space"] {
+                its.types(key, cx).await;
+            }
+            let left = its.does(cx, |shell, _, _| leaves_out(shell).join(" "));
+            assert_eq!(left, "", "the first box is ticked from the keyboard");
+            its.does(cx, |shell, window, cx| shell.list_focus.focus(window, cx));
+            ticks(&["release-notes", "triage"], cx);
+            let left = its.does(cx, |shell, _, _| leaves_out(shell).join(" "));
+            assert_eq!(left, "release-notes triage");
+            its.presses("enter", cx).await;
+            its.waits("it closes", cx, |shell, _| shell.over.is_none())
+                .await;
+            let says = loop {
+                let news = follows.news.recv().await.expect("it goes on");
+                if let ThreadNews::Event { event } = news
+                    && let EventKind::Note { text, .. } = event.kind
+                    && text.starts_with("You")
+                {
+                    break text;
+                }
+            };
+            assert_eq!(
+                says,
+                "You turned on changelog and db-migrate from acme/skills"
+            );
+        },
+    );
+}
+
+#[test]
+fn reading_one_keeps_the_ticks_and_the_place_and_is_no_yes() {
+    runs_skills(
+        "reading_one_keeps_the_ticks_and_the_place_and_is_no_yes",
+        async |its, window, cx| {
+            let permission = its.reviews("Turn on 20 skills", cx).await;
+            its.shows(SEVERAL, cx).await;
+            let place = point(px(0.), px(-120.));
+            its.does(cx, |shell, _, cx| {
+                shell.ticks_requested("changelog", cx);
+                list(shell).unwrap().scroll.set_offset(place);
+            });
+            draws(2, window, cx).await;
+            for way in ["button", "escape", "beside", "page"] {
+                its.has_read_it(cx);
+                its.does(cx, |shell, window, cx| shell.list_focus.focus(window, cx));
+                its.types("tab", cx).await;
+                its.types("enter", cx).await;
+                its.waits(
+                    "the skill's text",
+                    cx,
+                    |shell, cx| matches!(&shell.over, Some(Overlay::Skill(its)) if its.is_ready(cx)),
+                )
+                .await;
+                its.presses("enter", cx).await;
+                its.does(cx, |shell, window, cx| {
+                    assert!(list(shell).is_none(), "Enter does nothing here");
+                    shell.turn_open_skill_on(window, cx);
+                    match way {
+                        "button" => shell.dismiss(window, cx),
+                        "page" => shell.a_page_was_pressed(window, cx),
+                        _ => {}
+                    }
+                });
+                match way {
+                    "escape" => its.presses("escape", cx).await,
+                    "beside" => its.is_sent(click_beside(), cx).await,
+                    _ => draws(2, window, cx).await,
+                }
+                its.does(cx, |shell, _, _| {
+                    let list = list(shell).expect(way);
+                    assert_eq!(list.scroll.offset(), place, "{way}");
+                    assert_eq!(leaves_out(shell), ["changelog"], "{way}");
+                    assert!(shell.blocks_prompt_enter(), "Enter may still be down");
+                });
+                let stage = its.row(permission, cx).unwrap().stage;
+                assert_eq!(stage, PermissionStage::Waiting, "{way}");
+            }
+        },
+    );
+}
+
+#[test]
+fn a_change_opens_the_dialog_that_fits_and_has_to_be_read_again() {
+    runs_skills(
+        "a_change_opens_the_dialog_that_fits_and_has_to_be_read_again",
+        async |its, _, cx| {
+            let permission = its.reviews("Turn on 3 skills", cx).await;
+            its.shows(SEVERAL, cx).await;
+            its.does(cx, |shell, _, cx| shell.ticks_requested("triage", cx));
+            its.has_read_it(cx);
+            let before = Instant::now();
+            its.presses("enter", cx).await;
+            its.shows("Turn on changelog from acme/skills?", cx).await;
+            let starts =
+                |cx: &mut AsyncApp| its.does(cx, |shell, _, _| reading(shell).unwrap().drawn.get());
+            assert!(starts(cx).unwrap() >= before, "it's new");
+            its.does(cx, |shell, _, _| {
+                let Some(Overlay::Skill(its)) = &shell.over else {
+                    panic!("one skill opens its own dialog");
+                };
+                assert_eq!(its.of.name(), "changelog");
+                assert!(its.confirmation.trouble.is_some(), "it says why");
+                assert!(leaves_out(shell).is_empty());
+            });
+
+            its.has_read_it(cx);
+            let before = Instant::now();
+            its.presses("enter", cx).await;
+            its.shows(SEVERAL, cx).await;
+            assert!(starts(cx).unwrap() >= before, "it's new again");
+            its.is_reading_it(cx);
+            its.presses("enter", cx).await;
+            its.does(cx, |shell, _, _| {
+                assert!(list(shell).is_some(), "several are a list");
+                assert!(leaves_out(shell).is_empty(), "all are ticked");
+            });
+            let stage = its.row(permission, cx).unwrap().stage;
+            assert_eq!(stage, PermissionStage::Waiting);
+        },
+    );
+}
+
+#[test]
+fn an_end_while_you_read_one_brings_the_list_back() {
+    runs_skills(
+        "an_end_while_you_read_one_brings_the_list_back",
+        async |its, window, cx| {
+            let permission = its.reviews("Turn on 4 skills", cx).await;
+            its.shows(SEVERAL, cx).await;
+            its.does(cx, |shell, window, cx| {
+                shell.reads_one_requested("triage", window, cx);
+                assert!(list(shell).is_none());
+                shell.hub.update(cx, |hub, cx| {
+                    let request = None;
+                    let news = News::Permission {
+                        permission,
+                        request,
+                    };
+                    hub.board.index.beneath(|index| index.apply(news));
+                    cx.notify();
+                });
+            });
+            draws(3, window, cx).await;
+            its.does(cx, |shell, window, cx| {
+                assert!(list(shell).unwrap().confirmation.is_over());
+                shell.reads_one_requested("triage", window, cx);
+                assert!(list(shell).is_some(), "there's nothing to read any more");
+                shell.ticks_requested("triage", cx);
+                assert!(leaves_out(shell).is_empty());
+            });
+        },
+    );
+}
+
+#[test]
+fn theres_no_yes_until_the_text_is_there() {
+    runs_skills(
+        "theres_no_yes_until_the_text_is_there",
+        async |its, _, cx| {
+            let permission = its.reviews("Turn on draw-charts", cx).await;
+            its.waits("it can't be read", cx, |shell, _| {
+                review(shell).is_some_and(Review::has_failed)
+            })
+            .await;
+            let agree = its.does(cx, |shell, _, _| {
+                let its = shell.over.as_ref().and_then(Overlay::confirmation);
+                its.unwrap().agree("Turn on".into())
+            });
+            assert_eq!(agree.as_deref(), Some("Try again"));
+            its.has_read_it(cx);
+            its.presses("enter", cx).await;
+            its.shows("Turn on draw-charts from acme/skills?", cx).await;
+            let is_waiting = |cx: &mut AsyncApp| {
+                let row = its.row(permission, cx).unwrap();
+                assert_eq!(row.stage, PermissionStage::Waiting);
+            };
+            is_waiting(cx);
+            its.does(cx, |shell, window, cx| {
+                let Asked::Shown(asked) = &review(shell).unwrap().asked else {
+                    panic!("it's shown");
+                };
+                let question = asked.question.clone();
+                let hash = "another".into();
+                let asked = PermissionQuestion {
+                    question,
+                    hash,
+                    ..**asked
+                };
+                shell.shows_question(asked, window, cx);
+                reading(shell)
+                    .unwrap()
+                    .drawn
+                    .set(Instant::now().checked_sub(READ));
+                assert!(!can_approve(shell, cx), "its text is on its way");
+                shell.turn_open_skill_on(window, cx);
+                let its = shell.over.as_ref().and_then(Overlay::confirmation);
+                assert!(!its.unwrap().waits, "nothing was sent");
+            });
+            is_waiting(cx);
+        },
+    );
+}
+
+fn becomes(shell: &Shell, title: &str, permission: PermissionId, cx: &mut Context<Shell>) {
+    shell.hub.update(cx, |hub, cx| {
+        let request = hub.index.permissions.get(&permission).cloned();
+        let request = request.map(|request| {
+            Box::new(PermissionRequest {
+                title: title.into(),
+                ..request
+            })
+        });
+        let news = News::Permission {
+            permission,
+            request,
+        };
+        hub.board.index.beneath(|index| index.apply(news));
+        cx.notify();
+    });
+}
+
+#[test]
+fn a_request_that_changes_while_it_waits_is_looked_at_again() {
+    runs_skills(
+        "a_request_that_changes_while_it_waits_is_looked_at_again",
+        async |its, window, cx| {
+            let permission = its.reviews("Turn on 4 skills", cx).await;
+            its.shows(SEVERAL, cx).await;
+            let asked = its.does(cx, |shell, window, cx| {
+                shell.ticks_requested("changelog", cx);
+                let Asked::Shown(asked) = &review(shell).unwrap().asked else {
+                    panic!("it's shown");
+                };
+                let asked = (**asked).clone();
+                shell.reads_one_requested("triage", window, cx);
+                assert!(list(shell).is_none());
+                becomes(shell, "Turn on skills?", permission, cx);
+                asked
+            });
+            draws(3, window, cx).await;
+            its.waits("the list", cx, can_approve).await;
+            its.does(cx, |shell, _, _| {
+                assert!(list(shell).is_some());
+                assert_eq!(leaves_out(shell), ["changelog"], "it asks the same");
+            });
+            draws(2, window, cx).await;
+            its.does(cx, |shell, window, cx| shell.list_focus.focus(window, cx));
+            its.types("tab", cx).await;
+            its.has_read_it(cx);
+            let before = Instant::now();
+            its.does(cx, |shell, window, cx| {
+                assert!(!shell.list_focus.is_focused(window), "a row has it");
+                becomes(shell, "Turn on them?", permission, cx);
+            });
+            draws(3, window, cx).await;
+            its.waits("it's back", cx, can_approve).await;
+            its.does(cx, |shell, window, cx| {
+                assert!(!shell.list_focus.is_focused(window), "it still has it");
+                let starts_over = reading(shell).unwrap().drawn.get();
+                assert!(starts_over.unwrap() >= before, "it's to be read again");
+                let hash = "another".into();
+                shell.shows_question(PermissionQuestion { hash, ..asked }, window, cx);
+                assert!(leaves_out(shell).is_empty());
+                let trouble = &list(shell).unwrap().confirmation.trouble;
+                assert_eq!(trouble.as_deref(), Some(super::HAS_CHANGED));
+                assert!(shell.has_just_opened_over());
+            });
+        },
+    );
 }

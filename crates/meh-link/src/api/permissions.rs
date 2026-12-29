@@ -11,7 +11,7 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -484,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn a_question_with_skills_needs_an_app_that_shows_them() {
+    fn a_question_with_skills_needs_the_second_format() {
         let question = Question {
             skills: vec![RequestedSkill::default()],
             ..Question::default()
@@ -495,7 +495,7 @@ mod tests {
         let mut its = request();
         its["format"] = json!(question.format());
         let its: PermissionRequest = serde_json::from_value(its).unwrap();
-        assert_eq!(its.may_approve(|_| true), MayApprove::NeedsANewerApp);
+        assert_eq!(its.may_approve(|_| true), MayApprove::Yes);
     }
 
     #[test]
@@ -534,6 +534,7 @@ mod tests {
             }],
             source: Some(Source::default()),
             asker: Some(Asker::default()),
+            skills: vec![RequestedSkill::default()],
             ..Question::default()
         };
         assert_eq!(question.format(), FORMAT);

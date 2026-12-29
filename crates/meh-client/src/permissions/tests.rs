@@ -1,5 +1,8 @@
 use super::*;
-use meh_link::{api::permissions::Question, keys::DeviceKey};
+use meh_link::{
+    api::permissions::{Question, RequestedSkill},
+    keys::DeviceKey,
+};
 use serde_json::{Value, json};
 
 const WHERE: &str = "Review it in the desktop app.";
@@ -139,8 +142,36 @@ fn a_yes_carries_the_hash_and_there_is_none_to_what_cant_be_shown() {
         hash: "0f".into(),
         format,
     };
-    let yes = approval(id, &asked(FORMAT)).unwrap();
+    let none = BTreeSet::new();
+    let yes = approval(id, &asked(FORMAT), &none).unwrap();
     assert_eq!((yes.hash.as_str(), yes.format), ("0f", FORMAT));
     assert!(can_show(&asked(FORMAT)));
-    assert_eq!(approval(id, &asked(FORMAT + 1)), None);
+    assert_eq!(approval(id, &asked(FORMAT + 1), &none), None);
+}
+
+#[test]
+fn a_yes_names_what_is_left_out_and_there_is_none_to_nothing() {
+    let skill = |id: &str| RequestedSkill {
+        id: id.into(),
+        ..RequestedSkill::default()
+    };
+    let asked = PermissionQuestion {
+        question: Question {
+            skills: vec![skill("a"), skill("b")],
+            ..Question::default()
+        },
+        hash: "0f".into(),
+        format: FORMAT,
+    };
+    let yes = |leaves_out: &[&str]| {
+        let leaves_out = leaves_out.iter().map(|id| (*id).to_owned()).collect();
+        approval(PermissionId::made_at(1), &asked, &leaves_out)
+    };
+    assert!(yes(&[]).unwrap().leaves_out.is_empty());
+    let one = yes(&["b"]).unwrap();
+    assert_eq!(
+        (one.hash.as_str(), one.leaves_out),
+        ("0f", ["b".into()].into())
+    );
+    assert_eq!(yes(&["a", "b"]), None);
 }

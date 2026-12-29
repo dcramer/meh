@@ -29,11 +29,15 @@ impl Confirmation {
 
     pub fn is_ready(&self) -> bool {
         let review = self.review.as_ref();
-        !self.waits && review.is_none_or(|its| its.can_approve() || its.has_failed())
+        !self.waits && review.is_none_or(|its| its.has_a_yes() || its.has_failed())
     }
 
     pub fn is_review(&self) -> bool {
         self.review.is_some()
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.review.as_ref().is_none_or(Review::can_approve)
     }
 
     pub fn has_failed(&self) -> bool {

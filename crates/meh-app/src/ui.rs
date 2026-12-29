@@ -11,7 +11,7 @@ use gpui_kit::{
         Sizable as _, Size,
         input::{Input, InputState},
         scroll::ScrollableElement as _,
-        text::{TextView, TextViewStyle},
+        text::{TextView, TextViewState, TextViewStyle},
     },
     *,
 };
@@ -1081,6 +1081,27 @@ pub fn markdown(
     cx: &App,
     follow: impl Fn(&str, &mut Window, &mut App) + Send + Sync + 'static,
 ) -> AnyElement {
+    let view = TextView::markdown(id, text.into());
+    styled_markdown(view, heading, under_code, cx, follow)
+}
+
+pub fn parsed_markdown(
+    state: &Entity<TextViewState>,
+    heading: fn(u8) -> Pixels,
+    under_code: Option<Rgba>,
+    cx: &App,
+    follow: impl Fn(&str, &mut Window, &mut App) + Send + Sync + 'static,
+) -> AnyElement {
+    styled_markdown(TextView::new(state), heading, under_code, cx, follow)
+}
+
+fn styled_markdown(
+    view: TextView,
+    heading: fn(u8) -> Pixels,
+    under_code: Option<Rgba>,
+    cx: &App,
+    follow: impl Fn(&str, &mut Window, &mut App) + Send + Sync + 'static,
+) -> AnyElement {
     let look = look(cx);
     let code = StyleRefinement::default().border_0();
     let code = match under_code {
@@ -1095,8 +1116,7 @@ pub fn markdown(
             ..Default::default()
         })
         .table_head(StyleRefinement::default().text_color(look.quiet));
-    TextView::markdown(id, text.into())
-        .image_source(|_| ImageSource::Custom(Arc::new(|_, _| None)))
+    view.image_source(|_| ImageSource::Custom(Arc::new(|_, _| None)))
         .style(style)
         .on_link_click(move |url, _, window, cx| follow(url, window, cx))
         .selectable(true)

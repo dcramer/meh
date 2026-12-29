@@ -1,4 +1,4 @@
-use super::{LATER, Mock, Pacing, World, fixtures::ThreadLog, parse, reply};
+use super::{LATER, Mock, Pacing, World, fixtures::ThreadLog, parse, reply, skills};
 use meh_client::link::{Told, unavailable};
 use meh_link::{
     api::{
@@ -6,7 +6,7 @@ use meh_link::{
         permissions::{
             ApprovalAnswer, ApprovePermission, Asked, Asker, ChangedPermission, DeclinePermission,
             FORMAT, GetPermission, Line, PermissionQuestion, PermissionRequest, PermissionState,
-            Question, Source,
+            Question, ReadRequestedSkill, ReadRequestedSkillFile, RequestedSkill, Source,
         },
     },
     client::ClientError,
@@ -18,7 +18,7 @@ use meh_proto::{
     profile::Harness,
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MINUTE: u64 = 60_000;
 const CHANGED: &str = "It isn't the same as when you opened this, so nothing was done.";
@@ -32,10 +32,18 @@ enum Goes {
     Ended(PermissionEnd, &'static str),
 }
 
+#[derive(Clone, Copy)]
+enum AsksFor {
+    Extension,
+    Skills(&'static [&'static [&'static str]]),
+}
+
 pub(super) struct Asks {
     request: PermissionRequest,
     question: PermissionQuestion,
+    asks_for: AsksFor,
     goes: Goes,
+    fails_to_read: bool,
 }
 
 pub(super) type Permissions = BTreeMap<PermissionId, Asks>;
@@ -43,26 +51,151 @@ pub(super) type Permissions = BTreeMap<PermissionId, Asks>;
 struct Sample {
     title: &'static str,
     name: &'static str,
+    asks_for: AsksFor,
     goes: Goes,
     change: fn(&mut PermissionRequest, &mut PermissionQuestion),
 }
 
-const SAMPLES: [Sample; 12] = [
+const REPOSITORY: &str = "acme/skills";
+const UNREADABLE: &str = "draw-charts";
+const SKILLS: [(&str, &str, &str); 22] = [
+    (
+        "release-notes",
+        "Writes release notes from what was merged since the last tag.",
+        "3 files, 1 script",
+    ),
+    ("changelog", "Keeps CHANGELOG.md up to date.", ""),
+    (
+        "triage",
+        "Sorts new issues, and finds those that were reported before.",
+        "3 files, 1 script",
+    ),
+    (
+        "db-migrate",
+        "Writes and checks a database migration.",
+        "3 files, 1 script",
+    ),
+    (
+        skills::LONG,
+        "Goes through a change from the first line to the last, compares it with what was asked for, looks for what nobody mentioned, and only then says whether it can be merged, with a reason for each thing it found on the way.",
+        "3 files, 1 script",
+    ),
+    (
+        "look-closely",
+        "Checks a document before publishing.",
+        "3 files",
+    ),
+    (
+        UNREADABLE,
+        "Draws a chart from a table.",
+        "3 files, 1 script",
+    ),
+    (
+        "review-pr",
+        "Checks a pull request for regressions and missing tests.",
+        "",
+    ),
+    (
+        "write-docs",
+        "Writes a page for a new feature.",
+        "3 files, 1 script",
+    ),
+    (
+        "ship-it",
+        "Releases the version that's on main.",
+        "3 files, 1 script",
+    ),
+    ("name-things", "Finds names that an engineer can guess.", ""),
+    (
+        "find-duplicates",
+        "Finds code that does the same thing twice.",
+        "",
+    ),
+    (
+        "profile-page",
+        "Finds out why a page is slow.",
+        "3 files, 1 script",
+    ),
+    (
+        "translate",
+        "Translates the app's words and checks their length.",
+        "",
+    ),
+    (
+        "screenshots",
+        "Takes a picture of every screen, light and dark.",
+        "3 files, 1 script",
+    ),
+    (
+        "fix-flaky",
+        "Finds the cause of a test that fails now and then.",
+        "",
+    ),
+    (
+        "bump-packages",
+        "Updates packages one by one, with their notes.",
+        "3 files, 1 script",
+    ),
+    (
+        "check-links",
+        "Finds links in the docs that lead nowhere.",
+        "3 files, 1 script",
+    ),
+    (
+        "plan-work",
+        "Splits a feature into parts that can land alone.",
+        "",
+    ),
+    ("read-logs", "Finds what went wrong in a long log.", ""),
+    ("ask-first", "Lists what to ask before starting.", ""),
+    (
+        "tidy-branches",
+        "Deletes branches that were merged.",
+        "3 files, 1 script",
+    ),
+];
+const TWENTY: &[&str] = &[
+    "release-notes",
+    "changelog",
+    "triage",
+    "db-migrate",
+    skills::LONG,
+    "look-closely",
+    "review-pr",
+    "write-docs",
+    "ship-it",
+    "name-things",
+    "find-duplicates",
+    "profile-page",
+    "translate",
+    "screenshots",
+    "fix-flaky",
+    "bump-packages",
+    "check-links",
+    "plan-work",
+    "read-logs",
+    "ask-first",
+];
+
+const SAMPLES: [Sample; 20] = [
     Sample {
         title: "Fix the slow query",
         name: "Postgres",
+        asks_for: AsksFor::Extension,
         goes: Goes::Well,
         change: |_, _| {},
     },
     Sample {
         title: "Move the reports to a new database",
         name: "Warehouse",
+        asks_for: AsksFor::Extension,
         goes: Goes::Changes,
         change: |_, _| {},
     },
     Sample {
         title: "Draw the release calendar",
         name: "Calendar",
+        asks_for: AsksFor::Extension,
         goes: Goes::Well,
         change: |request, _| {
             request.trouble = Some("GitHub didn't answer, so nothing was added.".into());
@@ -71,6 +204,7 @@ const SAMPLES: [Sample; 12] = [
     Sample {
         title: "Go through every permission",
         name: "Everything",
+        asks_for: AsksFor::Extension,
         goes: Goes::Well,
         change: |request, asked| {
             request.title = "Add Everything you could ever want from \
@@ -85,6 +219,7 @@ const SAMPLES: [Sample; 12] = [
     Sample {
         title: "Set up the build server",
         name: "Builds",
+        asks_for: AsksFor::Extension,
         goes: Goes::Stays,
         change: |request, _| {
             request.state = PermissionState::Approved;
@@ -95,6 +230,7 @@ const SAMPLES: [Sample; 12] = [
     Sample {
         title: "Sort the inbox",
         name: "Mail",
+        asks_for: AsksFor::Extension,
         goes: Goes::Stays,
         change: |request, asked| {
             (request.format, asked.format) = (FORMAT + 1, FORMAT + 1);
@@ -103,6 +239,7 @@ const SAMPLES: [Sample; 12] = [
     Sample {
         title: "Rotate the keys",
         name: "Vault",
+        asks_for: AsksFor::Extension,
         goes: Goes::Stays,
         change: |request, _| {
             request.scopes.insert("own".into());
@@ -112,6 +249,7 @@ const SAMPLES: [Sample; 12] = [
     Sample {
         title: "Plan the week",
         name: "Notes",
+        asks_for: AsksFor::Extension,
         goes: Goes::Stays,
         change: |request, _| {
             request.state = PermissionState::Done;
@@ -121,6 +259,7 @@ const SAMPLES: [Sample; 12] = [
     Sample {
         title: "Sum up the meeting",
         name: "Minutes",
+        asks_for: AsksFor::Extension,
         goes: Goes::Stays,
         change: |request, _| {
             request.state = PermissionState::Declined;
@@ -130,19 +269,82 @@ const SAMPLES: [Sample; 12] = [
     Sample {
         title: "Publish the changelog",
         name: "Releases",
+        asks_for: AsksFor::Extension,
         goes: Goes::Ended(PermissionEnd::Done, "You added Releases from acme/tools"),
         change: |_, _| {},
     },
     Sample {
         title: "Check the schedule",
         name: "Events",
+        asks_for: AsksFor::Extension,
         goes: Goes::Ended(PermissionEnd::Over, "The request to add Events expired"),
         change: |_, _| {},
     },
     Sample {
         title: "Back up the photos",
         name: "Photos",
+        asks_for: AsksFor::Extension,
         goes: Goes::Away,
+        change: |_, _| {},
+    },
+    Sample {
+        title: "Ship the next version",
+        name: "release-notes",
+        asks_for: AsksFor::Skills(&[&["release-notes"]]),
+        goes: Goes::Well,
+        change: |_, _| {},
+    },
+    Sample {
+        title: "Set up the new repository",
+        name: "four skills",
+        asks_for: AsksFor::Skills(&[&["release-notes", "changelog", "triage", "db-migrate"]]),
+        goes: Goes::Well,
+        change: |_, _| {},
+    },
+    Sample {
+        title: "Sort the backlog",
+        name: "a skill that changes",
+        asks_for: AsksFor::Skills(&[&["triage"], &["changelog"]]),
+        goes: Goes::Changes,
+        change: |_, _| {},
+    },
+    Sample {
+        title: "Move the old notes",
+        name: "skills that change",
+        asks_for: AsksFor::Skills(&[
+            &["release-notes", "changelog", "triage"],
+            &["changelog"],
+            &["triage", "db-migrate"],
+        ]),
+        goes: Goes::Changes,
+        change: |_, _| {},
+    },
+    Sample {
+        title: "Go through the whole change",
+        name: "a long skill",
+        asks_for: AsksFor::Skills(&[&[skills::LONG]]),
+        goes: Goes::Well,
+        change: |_, _| {},
+    },
+    Sample {
+        title: "Use everything there is",
+        name: "twenty skills",
+        asks_for: AsksFor::Skills(&[TWENTY]),
+        goes: Goes::Well,
+        change: |_, _| {},
+    },
+    Sample {
+        title: "Check the contract",
+        name: "a skill with hidden characters",
+        asks_for: AsksFor::Skills(&[&["look-closely"]]),
+        goes: Goes::Well,
+        change: |_, _| {},
+    },
+    Sample {
+        title: "Chart last month",
+        name: "a skill that can't be read at first",
+        asks_for: AsksFor::Skills(&[&[UNREADABLE]]),
+        goes: Goes::Well,
         change: |_, _| {},
     },
 ];
@@ -163,9 +365,12 @@ pub(super) fn threads(
         for kind in [
             EventKind::UserMessage {
                 id: MessageId::made_at(at),
-                content: says(&format!(
-                    "Can you install the {name} extension from acme/tools?"
-                )),
+                content: says(&match sample.asks_for {
+                    AsksFor::Extension => {
+                        format!("Can you install the {name} extension from acme/tools?")
+                    }
+                    AsksFor::Skills(_) => format!("Can you add {name} from {REPOSITORY}?"),
+                }),
                 device: Some(app),
                 queued: false,
                 from: None,
@@ -178,10 +383,16 @@ pub(super) fn threads(
             note(
                 permission,
                 None,
-                format!(
-                    "{} needs your permission to add {name} from acme/tools.",
-                    agent()
-                ),
+                match sample.asks_for {
+                    AsksFor::Extension => format!(
+                        "{} needs your permission to add {name} from acme/tools.",
+                        agent()
+                    ),
+                    AsksFor::Skills(_) => format!(
+                        "{} needs your permission to turn on {name} from {REPOSITORY}.",
+                        agent()
+                    ),
+                },
             ),
             EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
         ] {
@@ -217,25 +428,42 @@ fn note(permission: PermissionId, end: Option<PermissionEnd>, text: String) -> E
 impl Sample {
     fn asks(&self, thread: ThreadId, at_ms: u64) -> Asks {
         let Self {
-            title, name, goes, ..
+            title,
+            name,
+            asks_for,
+            goes,
+            ..
         } = *self;
         let mut request = PermissionRequest {
             thread,
             state: PermissionState::Waiting,
             scopes: ["admin".to_owned()].into(),
-            format: FORMAT,
+            format: 1,
             title: format!("Add {name} from acme/tools?"),
             says: format!("{} needs your permission", agent()),
             trouble: None,
             where_to_answer: "Review it in the desktop app.".into(),
             asked_ms: at_ms,
         };
-        let mut question = question(name, title);
+        let mut question = match asks_for {
+            AsksFor::Extension => question(name, title),
+            AsksFor::Skills(versions) => {
+                let asked = question_about_skills(versions, 0, title);
+                request.format = asked.format;
+                request.title = match versions[0] {
+                    [_] => asked.question.title.clone(),
+                    names => format!("Turn on {} skills from {REPOSITORY}?", names.len()),
+                };
+                asked
+            }
+        };
         (self.change)(&mut request, &mut question);
         Asks {
             request,
             question,
+            asks_for,
             goes,
+            fails_to_read: matches!(asks_for, AsksFor::Skills([[UNREADABLE]])),
         }
     }
 }
@@ -251,6 +479,121 @@ impl Asks {
 
     pub(super) fn is_waiting(&self) -> bool {
         self.request.state == PermissionState::Waiting
+    }
+
+    fn next(&self) -> Option<PermissionQuestion> {
+        if self.goes != Goes::Changes {
+            return None;
+        }
+        match self.asks_for {
+            AsksFor::Extension => (self.question.hash == "first").then(|| replaces(self)),
+            AsksFor::Skills(versions) => {
+                let now = (0..versions.len()).find(|at| hash_of(*at) == self.question.hash)?;
+                let asker = self.question.question.asker.as_ref()?;
+                (now + 1 < versions.len())
+                    .then(|| question_about_skills(versions, now + 1, &asker.thread_title))
+            }
+        }
+    }
+
+    fn skill(&self, id: &str, sum: &str) -> Option<&RequestedSkill> {
+        let mut skills = self.question.question.skills.iter();
+        let skill = skills.find(|skill| skill.id == id && skill.sum == sum);
+        skill.filter(|_| self.is_waiting())
+    }
+
+    fn can_leave_out(&self, leaves_out: &BTreeSet<String>) -> bool {
+        let skills = &self.question.question.skills;
+        let is_there = |id: &String| skills.iter().any(|skill| skill.id == *id);
+        leaves_out.iter().all(is_there)
+            && (leaves_out.is_empty() || leaves_out.len() < skills.len())
+    }
+
+    fn what(&self, leaves_out: &BTreeSet<String>) -> String {
+        let skills = self.question.question.skills.iter();
+        let chosen = skills.filter(|skill| !leaves_out.contains(&skill.id));
+        let chosen: Vec<_> = chosen.map(|skill| &*skill.name).collect();
+        match self.asks_for {
+            AsksFor::Extension => {
+                let title = self.request.title.trim_end_matches('?');
+                title.trim_start_matches("Add ").to_owned()
+            }
+            AsksFor::Skills(_) => format!("{} from {REPOSITORY}", in_words(&chosen)),
+        }
+    }
+
+    fn verbs(&self) -> [&'static str; 3] {
+        match self.asks_for {
+            AsksFor::Extension => ["Adding", "You added", "You didn't add"],
+            AsksFor::Skills(_) => ["Turning on", "You turned on", "You didn't turn on"],
+        }
+    }
+}
+
+fn in_words(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+fn hash_of(version: usize) -> String {
+    format!("version {version}")
+}
+
+fn question_about_skills(
+    versions: &[&[&str]],
+    at: usize,
+    thread_title: &str,
+) -> PermissionQuestion {
+    let names = versions[at];
+    let skill = |name: &&str| {
+        let found = SKILLS.iter().find(|(id, _, _)| id == name);
+        let (name, about, contents) = *found.unwrap_or(&(name, "", ""));
+        RequestedSkill {
+            id: name.into(),
+            name: name.into(),
+            about: about.into(),
+            sum: format!("{name} in {}", hash_of(at)),
+            contents: contents.into(),
+        }
+    };
+    let (what, text, others) = match names {
+        [one] => (
+            *one,
+            "Your agents can use it in every project.",
+            "Its other skills stay off.",
+        ),
+        _ => (
+            "skills",
+            "Your agents can use them in every project. Open one to read it.",
+            "What you leave out is listed there, off.",
+        ),
+    };
+    let question = Question {
+        title: format!("Turn on {what} from {REPOSITORY}?"),
+        text: text.into(),
+        button: "Turn on".into(),
+        skills: names.iter().map(skill).collect(),
+        source: Some(Source {
+            repository: REPOSITORY.into(),
+            detail: format!(
+                "Commit 0a1b2c3. Also adds {REPOSITORY} to your repositories. {others}"
+            ),
+            words: format!("{REPOSITORY} at 0a1b2c3"),
+            url: format!("https://github.com/{REPOSITORY}/tree/0a1b2c3"),
+        }),
+        asker: Some(Asker {
+            agent: agent().into(),
+            thread_title: thread_title.into(),
+        }),
+        ..Question::default()
+    };
+    PermissionQuestion {
+        format: question.format(),
+        question,
+        hash: hash_of(at),
     }
 }
 
@@ -302,7 +645,7 @@ fn question(name: &str, thread_title: &str) -> PermissionQuestion {
     PermissionQuestion {
         question,
         hash: "first".into(),
-        format: FORMAT,
+        format: 1,
     }
 }
 
@@ -362,20 +705,48 @@ impl Mock {
                 let asks = world.permissions.get(&permission).ok_or_else(unavailable)?;
                 reply(&asks.question)
             }
+            ReadRequestedSkill::NAME => {
+                let ReadRequestedSkill {
+                    permission,
+                    id,
+                    sum,
+                } = parse(body)?;
+                let mut world = self.lock();
+                let asks = world.permissions.get_mut(&permission);
+                let asks = asks.ok_or_else(unavailable)?;
+                if std::mem::take(&mut asks.fails_to_read) {
+                    return Err(unavailable());
+                }
+                let skill = asks.skill(&id, &sum).ok_or_else(unavailable)?;
+                reply(&skills::read_requested(skill))
+            }
+            ReadRequestedSkillFile::NAME => {
+                let ReadRequestedSkillFile {
+                    permission,
+                    id,
+                    sum,
+                    path,
+                } = parse(body)?;
+                let world = self.lock();
+                let asks = world.permissions.get(&permission);
+                let skill = asks.and_then(|asks| asks.skill(&id, &sum));
+                skill.ok_or_else(unavailable)?;
+                reply(&skills::read_file(&path))
+            }
             ApprovePermission::NAME => {
                 let ApprovePermission {
                     permission,
                     hash,
                     format,
-                    leaves_out: _,
+                    leaves_out,
                 } = parse(body)?;
                 let mut world = self.lock();
                 let asks = world.permissions.get_mut(&permission);
                 let asks = asks
                     .filter(|its| its.is_waiting())
                     .ok_or_else(unavailable)?;
-                if asks.goes == Goes::Changes && asks.question.hash == "first" {
-                    asks.question = replaces(asks);
+                if let Some(next) = asks.next() {
+                    asks.question = next;
                 }
                 if hash != asks.question.hash || format < asks.question.format {
                     let changed = Some(ChangedPermission {
@@ -384,16 +755,19 @@ impl Mock {
                     });
                     return reply(&ApprovalAnswer { changed });
                 }
-                let what = asks.request.title.trim_end_matches('?').to_owned();
+                if !asks.can_leave_out(&leaves_out) {
+                    return Err(unavailable());
+                }
+                let (what, [doing, done, _]) = (asks.what(&leaves_out), asks.verbs());
                 asks.request.state = PermissionState::Approved;
                 asks.request.says = "You allowed this".into();
-                asks.request.title = what.replacen("Add", "Adding", 1);
+                asks.request.title = format!("{doing} {what}");
                 asks.request.trouble = None;
                 let thread = asks.request.thread;
                 changes(&mut world, thread, permission);
                 drop(world);
                 let mock = self.clone();
-                let says = what.replacen("Add", "You added", 1);
+                let says = format!("{done} {what}");
                 let ends = move || mock.ends_permission(permission, PermissionEnd::Done, &says);
                 match self.pacing() {
                     Pacing::Instant => ends(),
@@ -412,10 +786,12 @@ impl Mock {
                     let world = self.lock();
                     let asks = world.permissions.get(&permission);
                     let asks = asks.filter(|its| its.is_waiting());
-                    asks.map(|its| its.request.title.trim_end_matches('?').to_owned())
+                    asks.map(|its| {
+                        let [_, _, declined] = its.verbs();
+                        format!("{declined} {}", its.what(&BTreeSet::new()))
+                    })
                 };
-                if let Some(what) = asks {
-                    let says = what.replacen("Add", "You didn't add", 1);
+                if let Some(says) = asks {
                     self.ends_permission(permission, PermissionEnd::Declined, &says);
                 }
                 reply(&())

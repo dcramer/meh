@@ -3,7 +3,7 @@ use meh_link::{
         Index, Scope,
         permissions::{
             ApprovePermission, FORMAT, MayApprove, PermissionQuestion, PermissionRequest,
-            PermissionState,
+            PermissionState, Question,
         },
     },
     pairing::DeviceKind,
@@ -137,11 +137,21 @@ pub fn can_show(asked: &PermissionQuestion) -> bool {
     asked.format.max(asked.question.format()) <= FORMAT
 }
 
-pub fn approval(permission: PermissionId, asked: &PermissionQuestion) -> Option<ApprovePermission> {
-    can_show(asked).then(|| ApprovePermission {
+pub fn leaves_all_out(question: &Question, leaves_out: &BTreeSet<String>) -> bool {
+    let skills = &question.skills;
+    !skills.is_empty() && skills.iter().all(|skill| leaves_out.contains(&skill.id))
+}
+
+pub fn approval(
+    permission: PermissionId,
+    asked: &PermissionQuestion,
+    leaves_out: &BTreeSet<String>,
+) -> Option<ApprovePermission> {
+    let can_approve = can_show(asked) && !leaves_all_out(&asked.question, leaves_out);
+    can_approve.then(|| ApprovePermission {
         permission,
         hash: asked.hash.clone(),
         format: FORMAT,
-        leaves_out: BTreeSet::new(),
+        leaves_out: leaves_out.clone(),
     })
 }

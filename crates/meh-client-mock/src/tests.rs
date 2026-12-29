@@ -12,7 +12,7 @@ use meh_link::{
         agents::Presence,
         devices::GetLoad,
         notifications::ListNotifications,
-        permissions::PermissionState,
+        permissions::{PermissionState, ReadRequestedSkill},
         profiles::{AddProfile, ProfileSource},
         settings::{Change, ChangeSettings, Named},
         views::{LookAtPage, LookAtPanel, PageOf, PageScope, ReadThreadDetails, Saw},
@@ -28,6 +28,7 @@ use meh_proto::{
 };
 use meh_testing::{hears, soon};
 use serde_json::json;
+use std::collections::BTreeSet;
 
 #[tokio::test]
 async fn every_scenario_builds_and_streams_its_initial_state() {
@@ -525,10 +526,10 @@ async fn a_changed_permission_needs_a_second_yes_and_then_its_outcome_is_a_note(
     assert_eq!(index.threads[&thread].status.needs, Some(Needs::Answer));
     assert!(index.notifications.unread.contains_key(&thread));
     let asked = link.ask(GetPermission { permission }).await.unwrap();
-    let yes = approval(permission, &asked).unwrap();
+    let yes = approval(permission, &asked, &BTreeSet::new()).unwrap();
     let changed = link.tell(yes).await.unwrap().changed.expect("it changed");
     assert_ne!(changed.now.hash, asked.hash);
-    let yes = approval(permission, &changed.now).unwrap();
+    let yes = approval(permission, &changed.now, &BTreeSet::new()).unwrap();
     assert_eq!(link.tell(yes).await.unwrap().changed, None);
     let world = mock.lock();
     assert!(!world.index.permissions.contains_key(&permission));
@@ -627,4 +628,36 @@ async fn a_connector_is_signed_in_once_its_page_comes_back() {
     }
     assert_eq!(doing.ended().await, Some(Ok(Arc::new(SignedIn::Yes))));
     assert_eq!(connector_in(&link.index().await.unwrap()), None);
+}
+
+#[tokio::test]
+async fn a_yes_to_some_skills_names_them_and_only_what_was_asked_can_be_read() {
+    let mock = Mock::new(Scenario::Permissions, Pacing::Instant);
+    let link = mock.link(Handle::current());
+    let index = link.index().await.unwrap();
+    let title = "Turn on 4 skills from acme/skills?";
+    let found = index.permissions.iter().find(|(_, its)| its.title == title);
+    let (permission, thread) = found.map(|(id, its)| (*id, its.thread)).unwrap();
+    let asked = link.ask(GetPermission { permission }).await.unwrap();
+    let skill = &asked.question.skills[0];
+    let reads = |id: &str, sum: &str| ReadRequestedSkill {
+        permission,
+        id: id.to_owned(),
+        sum: sum.to_owned(),
+    };
+    let read = link.ask(reads(&skill.id, &skill.sum)).await.unwrap();
+    assert_eq!((&read.name, &read.sum), (&skill.name, &skill.sum));
+    assert!(link.ask(reads(&skill.id, "another")).await.is_err());
+    assert!(link.ask(reads("another", &skill.sum)).await.is_err());
+
+    let unknown = ["another".to_owned()].into();
+    let yes = approval(permission, &asked, &unknown).unwrap();
+    assert!(link.tell(yes).await.is_err());
+    let left = ["changelog".to_owned(), "triage".to_owned()].into();
+    let yes = approval(permission, &asked, &left).unwrap();
+    assert_eq!(link.tell(yes).await.unwrap().changed, None);
+    let world = mock.lock();
+    let last = &world.threads[&thread].events.last().unwrap().kind;
+    let says = "You turned on release-notes and db-migrate from acme/skills";
+    assert!(matches!(last, EventKind::Note { text, .. } if text == says));
 }

@@ -363,7 +363,7 @@ const OPENS_AFTER: Duration = Duration::from_millis(80);
 const WAITS_ON_THE_WAY_IN: Duration = Duration::from_millis(250);
 
 pub struct Dialog {
-    confirmation: Confirmation,
+    pub confirmation: Confirmation,
     pub title: String,
     pub text: String,
     question: Option<Box<Question>>,
@@ -374,6 +374,24 @@ pub struct Dialog {
     removes: bool,
     pub button: String,
     pub then: Submit,
+}
+
+impl Dialog {
+    fn new(confirmation: Confirmation, title: impl Into<String>) -> Self {
+        Self {
+            confirmation,
+            title: title.into(),
+            text: String::new(),
+            question: None,
+            commands: vec![],
+            scroll: ScrollHandle::new(),
+            field: None,
+            other: Other::Cancel,
+            removes: false,
+            button: String::new(),
+            then: Rc::new(|_, _, _, _| Answer::Done),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -797,20 +815,14 @@ impl Shell {
         self.make_way(window, cx);
         self.list_focus.focus(window, cx);
         self.over = Some(Overlay::Dialog(Dialog {
-            confirmation: Confirmation::new(self.next_opened()),
-            title: title.into(),
             text: text.into(),
-            question: None,
             commands,
-            scroll: ScrollHandle::new(),
-            field: None,
-            other: Other::Cancel,
-            removes: false,
             button: button.into(),
             then: Rc::new(move |shell, _, window, cx| {
                 run(shell, window, cx);
                 Answer::Done
             }),
+            ..Dialog::new(Confirmation::new(self.next_opened()), title)
         }));
         cx.notify();
     }
@@ -906,17 +918,10 @@ impl Shell {
             field.select_all(window, cx);
         });
         self.over = Some(Overlay::Dialog(Dialog {
-            confirmation: Confirmation::new(self.next_opened()),
-            title: title.into(),
-            text: String::new(),
-            question: None,
-            commands: vec![],
-            scroll: ScrollHandle::new(),
             field: Some(field),
-            other: Other::Cancel,
-            removes: false,
             button: button.into(),
             then: Rc::new(move |shell, typed, window, cx| run(shell, typed, window, cx).into()),
+            ..Dialog::new(Confirmation::new(self.next_opened()), title)
         }));
         cx.notify();
     }
@@ -924,6 +929,9 @@ impl Shell {
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_server_list_open() {
             return self.close_servers(cx);
+        }
+        if self.returns_to_request(window, cx) {
+            return;
         }
         self.leave_skills(cx);
         if self.over.is_some() {
@@ -1766,7 +1774,10 @@ impl Shell {
             details,
             button,
         } = match dialog.question.as_deref() {
-            Some(question) => DrawnQuestion::of(question, window, cx),
+            Some(question) => {
+                let skills = self.requested_skills(its, question, cx);
+                DrawnQuestion::of(question, skills, window, cx)
+            }
             None => DrawnQuestion::plain(&dialog.title, &dialog.text, &dialog.button, window, cx),
         };
         let commands = dialog.commands.iter().map(|(label, command)| {

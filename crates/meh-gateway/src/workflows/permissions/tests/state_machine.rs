@@ -54,7 +54,7 @@ async fn an_agent_asks_once_for_each_call_and_hears_that_it_waits() {
     assert_eq!(shown.title, "Rename gpu-2 to Den?");
     assert_eq!(shown.says, "An agent needs your permission");
     assert_eq!(shown.scopes, ["admin".to_owned()].into());
-    assert_eq!((shown.format, shown.thread), (FORMAT, office.thread));
+    assert_eq!((shown.format, shown.thread), (1, office.thread));
     assert_eq!(office.asks("1", "Shed").await.unwrap(), answer);
     assert_eq!(office.gateway.index().permissions.len(), 1);
     assert_eq!(office.name(), "gpu-2", "nothing was done yet");

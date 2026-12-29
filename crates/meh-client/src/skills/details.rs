@@ -9,6 +9,7 @@ use meh_link::{
     api::{
         Index,
         connector_skills::{Difference, FileToReview, NotShown, SkillFile, SkillToReview},
+        permissions::{ReadRequestedSkill, ReadRequestedSkillFile},
         project_guide::{GetGuideFile, GetGuidePart},
         skill_sources::{ReadSkill, ReadSkillFile, SetSkills},
     },
@@ -16,7 +17,7 @@ use meh_link::{
     shared::SkillOrigin,
     text_sanitize,
 };
-use meh_proto::id::ProjectId;
+use meh_proto::id::{PermissionId, ProjectId};
 use std::{collections::BTreeMap, panic::catch_unwind, pin::Pin};
 
 pub const SHEET: &str = "SKILL.md";
@@ -41,18 +42,25 @@ pub enum Which {
         path: String,
         name: String,
     },
+    Requested {
+        permission: PermissionId,
+        id: String,
+        sum: String,
+        name: String,
+    },
 }
 
 impl Which {
     pub fn name(&self) -> &str {
-        let (Self::Shared { name, .. } | Self::Project { name, .. }) = self;
+        let (Self::Shared { name, .. } | Self::Project { name, .. } | Self::Requested { name, .. }) =
+            self;
         name
     }
 
     pub fn path(&self) -> Option<&str> {
         match self {
             Self::Project { path, name, .. } => Some(&**path).filter(|path| path != name),
-            Self::Shared { .. } => None,
+            Self::Shared { .. } | Self::Requested { .. } => None,
         }
     }
 
@@ -77,6 +85,7 @@ impl Which {
         match self {
             Self::Shared { from, id, .. } => format!("{from}:{id}"),
             Self::Project { project, path, .. } => format!("{project}:{path}"),
+            Self::Requested { permission, id, .. } => format!("{permission}:{id}"),
         }
     }
 
@@ -113,6 +122,16 @@ impl Which {
                 sum: sum.clone(),
                 path: path.clone(),
             })),
+            Self::Requested {
+                permission,
+                id,
+                sum,
+                ..
+            } => Box::pin(link.ask(ReadRequestedSkill {
+                permission: *permission,
+                id: id.clone(),
+                sum: sum.clone(),
+            })),
         }
     }
 
@@ -134,6 +153,12 @@ impl Which {
                 sum,
                 path: within.clone(),
                 file: path,
+            })),
+            Self::Requested { permission, id, .. } => Box::pin(link.ask(ReadRequestedSkillFile {
+                permission: *permission,
+                id: id.clone(),
+                sum,
+                path,
             })),
         }
     }

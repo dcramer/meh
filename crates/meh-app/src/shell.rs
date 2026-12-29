@@ -1735,6 +1735,9 @@ impl Shell {
     }
 
     pub fn a_page_was_pressed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.returns_to_request(window, cx) {
+            return;
+        }
         if !self.has_just_opened_over() && self.leave_over(window, cx) {
             cx.notify();
         }

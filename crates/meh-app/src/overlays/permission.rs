@@ -1,25 +1,36 @@
-use super::{Overlay, confirmation::Confirmation, then};
+use super::{Dialog, Overlay, confirmation::Confirmation};
 use crate::{
     page_keys::KeySource,
+    question::only_skill,
+    rows::{self, Row},
     shell::Shell,
     ui::{self, sentence},
 };
-use gpui_kit::*;
-use meh_client::permissions::{self, NEEDS_A_NEWER_APP, PermissionRow, PermissionStage};
-use meh_link::api::permissions::{GetPermission, PermissionQuestion, PermissionState};
+use gpui_kit::{prelude::FluentBuilder as _, *};
+use meh_client::{
+    permissions::{self, NEEDS_A_NEWER_APP, PermissionRow, PermissionStage},
+    skills::details::Which,
+};
+use meh_link::api::permissions::{
+    GetPermission, PermissionQuestion, PermissionRequest, PermissionState, Question, RequestedSkill,
+};
 use meh_proto::id::{PermissionId, ThreadId};
-use std::time::Instant;
+use std::{collections::BTreeSet, time::Instant};
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
 const IS_ANSWERED: &str = "This doesn't wait for an answer any more.";
+const HAS_CHANGED: &str = "This changed while it was open, so look at it again.";
 const COULDNT: &str = "Couldn't allow that";
 
 pub struct Review {
     permission: PermissionId,
     load: usize,
     asked: Asked,
+    leaves_out: BTreeSet<String>,
+    request: Option<PermissionRequest>,
+    last_hash: Option<String>,
 }
 
 enum Asked {
@@ -35,6 +46,16 @@ impl Review {
         match &self.asked {
             Asked::Shown(asked) => permissions::can_show(asked),
             Asked::Loading | Asked::Failed | Asked::Away | Asked::Over { .. } => false,
+        }
+    }
+
+    pub(super) fn has_a_yes(&self) -> bool {
+        match &self.asked {
+            Asked::Shown(asked) => {
+                self.can_approve()
+                    && !permissions::leaves_all_out(&asked.question, &self.leaves_out)
+            }
+            _ => false,
         }
     }
 
@@ -87,19 +108,21 @@ fn why_over(row: Option<&PermissionRow>) -> String {
 }
 
 impl Overlay {
-    fn shows_question(&mut self, asked: PermissionQuestion) {
-        if let Self::Dialog(dialog) = self {
-            dialog.title.clone_from(&asked.question.title);
-            let can_show = permissions::can_show(&asked);
-            dialog.question = can_show.then(|| Box::new(asked.question.clone()));
+    fn into_confirmation(self) -> Option<Confirmation> {
+        match self {
+            Self::Dialog(dialog) => Some(dialog.confirmation),
+            Self::Skill(dialog) => Some(dialog.confirmation),
+            Self::List(_) | Self::Notifications(_) => None,
         }
-        if let Some(its) = self.confirmation_mut() {
-            its.waits = false;
-            if let Some(review) = &mut its.review {
-                review.asked = Asked::Shown(Box::new(asked));
-            }
-        }
-        self.needs_a_new_look();
+    }
+}
+
+fn requested(permission: PermissionId, skill: &RequestedSkill) -> Which {
+    Which::Requested {
+        permission,
+        id: skill.id.clone(),
+        sum: skill.sum.clone(),
+        name: skill.name.clone(),
     }
 }
 
@@ -129,30 +152,21 @@ impl Shell {
             return;
         };
         self.prompt_enter_guard.arm(Instant::now());
-        let nothing = then(|_, _, _| {});
-        self.confirm_with(row.title, "", vec![], "", nothing, window, cx);
-        self.starts_review(permission, row.trouble, window, cx);
-    }
-
-    fn starts_review(
-        &mut self,
-        permission: PermissionId,
-        trouble: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(over) = &mut self.over else { return };
-        let Some(its) = over.confirmation_mut() else {
-            return;
-        };
+        self.make_way(window, cx);
+        self.list_focus.focus(window, cx);
+        let opened = self.next_opened();
+        let mut its = Confirmation::new(opened);
         its.review = Some(Review {
             permission,
             load: 0,
             asked: Asked::Loading,
+            leaves_out: BTreeSet::new(),
+            request: None,
+            last_hash: None,
         });
-        its.trouble = trouble;
-        let opened = its.opened;
-        over.needs_a_new_look();
+        its.trouble = row.trouble;
+        its.starts_reading();
+        self.over = Some(Overlay::Dialog(Dialog::new(its, row.title)));
         self.load_permission(opened, window, cx);
         self.follow_review(window, cx);
     }
@@ -160,17 +174,22 @@ impl Shell {
     fn load_permission(&mut self, opened: usize, window: &mut Window, cx: &mut Context<Self>) {
         let link = self.link(cx);
         let its = self.confirmation_of_review(opened);
+        let Some(permission) = its.and_then(|its| Some(its.review.as_ref()?.permission)) else {
+            return;
+        };
+        let index = &self.hub.read(cx).index;
+        let request = index.permissions.get(&permission).cloned();
+        let its = self.confirmation_of_review(opened);
         let Some(review) = its.and_then(|its| its.review.as_mut()) else {
             return;
         };
         let Some(link) = link else {
-            review.asked = Asked::Failed;
-            return self.follow_review(window, cx);
+            return self.review_failed(opened, None, window, cx);
         };
         review.asked = Asked::Loading;
+        review.request = request;
         review.load += 1;
         let load = review.load;
-        let permission = review.permission;
         cx.notify();
         let asked = link.ask(GetPermission { permission });
         self.ask_either(asked, window, cx, move |shell, answer, window, cx| {
@@ -187,14 +206,213 @@ impl Shell {
                 return;
             }
             match answer {
-                Ok(asked) => over.shows_question(asked),
-                Err(why) => {
-                    review.asked = Asked::Failed;
-                    its.trouble = Some(sentence(&why));
-                    shell.follow_review(window, cx);
-                }
+                Ok(asked) => shell.shows_question(asked, window, cx),
+                Err(why) => shell.review_failed(opened, Some(why), window, cx),
             }
         });
+    }
+
+    pub fn review_failed(
+        &mut self,
+        opened: usize,
+        why: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(its) = self.confirmation_of_review(opened) else {
+            return;
+        };
+        let review = its.review.as_mut();
+        let is_open =
+            |review: &&mut Review| matches!(review.asked, Asked::Loading | Asked::Shown(_));
+        let Some(review) = review.filter(is_open) else {
+            return;
+        };
+        review.asked = Asked::Failed;
+        its.trouble = why.as_deref().map(sentence);
+        cx.notify();
+        self.follow_review(window, cx);
+    }
+
+    fn shows_question(
+        &mut self,
+        asked: PermissionQuestion,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let link = self.link(cx);
+        let Some(over) = &mut self.over else { return };
+        let is_all_there = match over {
+            Overlay::Dialog(dialog) => dialog.question.is_some(),
+            Overlay::Skill(dialog) => dialog.has_been_read(),
+            Overlay::List(_) | Overlay::Notifications(_) => false,
+        };
+        let Some(its) = over.confirmation_mut() else {
+            return;
+        };
+        let Some(review) = &mut its.review else {
+            return;
+        };
+        cx.notify();
+        its.waits = false;
+        let last_hash = review.last_hash.replace(asked.hash.clone());
+        let is_the_same = last_hash.as_ref() == Some(&asked.hash);
+        let question = permissions::can_show(&asked).then(|| asked.question.clone());
+        let title = asked.question.title.clone();
+        review.asked = Asked::Shown(Box::new(asked));
+        if is_the_same && is_all_there && question.is_some() {
+            its.starts_reading();
+            return;
+        }
+        review.leaves_out.clear();
+        if last_hash.is_some() && !is_the_same && its.trouble.is_none() {
+            its.trouble = Some(HAS_CHANGED.to_owned());
+        }
+        let permission = review.permission;
+        its.starts_reading();
+        let Some(its) = self.over.take().and_then(Overlay::into_confirmation) else {
+            return;
+        };
+        let opened = its.opened;
+        let skill = question.as_ref().and_then(only_skill);
+        let of = skill.map(|skill| requested(permission, skill));
+        let is_unread = of.is_some();
+        if let (Some(question), Some(link), Some(of)) = (&question, &link, of) {
+            return self.show_requested_skill(link, its, of, question.clone(), window, cx);
+        }
+        self.over = Some(Overlay::Dialog(Dialog {
+            question: question.map(Box::new),
+            ..Dialog::new(its, title)
+        }));
+        self.list_focus.focus(window, cx);
+        if is_unread {
+            self.review_failed(opened, None, window, cx);
+        }
+    }
+
+    pub fn returns_to_request(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(Overlay::Skill(skill)) = &mut self.over else {
+            return false;
+        };
+        let Some(mut list) = skill.list.take() else {
+            return false;
+        };
+        self.prompt_enter_guard.arm(Instant::now());
+        list.confirmation.starts_reading();
+        self.over = Some(Overlay::Dialog(*list));
+        self.list_focus.focus(window, cx);
+        cx.notify();
+        true
+    }
+
+    fn reads_one_requested(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let link = self.link(cx);
+        let Some(Overlay::Dialog(dialog)) = &self.over else {
+            return;
+        };
+        let review = dialog.confirmation.review.as_ref();
+        let Some(review) = review.filter(|_| !dialog.confirmation.waits) else {
+            return;
+        };
+        let Asked::Shown(asked) = &review.asked else {
+            return;
+        };
+        let skill = asked.question.skills.iter().find(|skill| skill.id == id);
+        let of = skill.map(|skill| requested(review.permission, skill));
+        let Some((link, of)) = link.zip(of) else {
+            return;
+        };
+        if let Some(Overlay::Dialog(dialog)) = self.over.take() {
+            self.show_skill_of_list(&link, dialog, of, window, cx);
+        }
+    }
+
+    fn ticks_requested(&mut self, id: &str, cx: &mut Context<Self>) {
+        let its = self.over.as_mut().and_then(Overlay::confirmation_mut);
+        let Some(its) = its.filter(|its| !its.waits && its.is_shown()) else {
+            return;
+        };
+        if let Some(review) = &mut its.review {
+            if !review.leaves_out.remove(id) {
+                review.leaves_out.insert(id.to_owned());
+            }
+            cx.notify();
+        }
+    }
+
+    pub(super) fn requested_skills(
+        &self,
+        its: &Confirmation,
+        question: &Question,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let review = its.review.as_ref()?;
+        if question.skills.is_empty() {
+            return None;
+        }
+        let is_loading = matches!(review.asked, Asked::Loading);
+        let is_dim = its.waits || !(its.is_shown() || is_loading);
+        let skills = question.skills.iter();
+        let rows: Vec<_> = skills
+            .map(|skill| {
+                let is_on = !review.leaves_out.contains(&skill.id);
+                let row = self.requested_skill(skill, is_on, its.is_over(), cx);
+                row.when(is_dim, |row| row.opacity(0.5))
+            })
+            .collect();
+        let rows = div()
+            .flex_none()
+            .pt(px(4.))
+            .pb(px(6.))
+            .child(rows::group(rows));
+        Some(rows.into_any_element())
+    }
+
+    fn requested_skill(
+        &self,
+        skill: &RequestedSkill,
+        is_on: bool,
+        is_over: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let RequestedSkill {
+            id,
+            name,
+            about,
+            sum: _,
+            contents,
+        } = skill;
+        let contents = (!contents.is_empty()).then(|| {
+            ui::quiet(contents.clone(), cx)
+                .flex_none()
+                .text_size(px(12.))
+                .font_weight(FontWeight::NORMAL)
+        });
+        let row = Row::new(name.clone())
+            .beside(contents)
+            .detail(about.clone())
+            .in_brief()
+            .a_thing();
+        let tick_id = SharedString::from(format!("tick-{id}"));
+        if is_over {
+            let tick = ui::tick_box(tick_id, is_on, cx);
+            return row.lead(tick).render(cx);
+        }
+        let (ticked, opened) = (id.clone(), id.clone());
+        let tick = ui::checkbox(tick_id, name.clone(), is_on, cx)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
+                shell.ticks_requested(&ticked, cx);
+            }));
+        row.lead(tick)
+            .opens(
+                SharedString::from(format!("read-{id}")),
+                cx.listener(move |shell, _, window, cx| {
+                    shell.reads_one_requested(&opened, window, cx)
+                }),
+            )
+            .render(cx)
     }
 
     pub fn answer_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -215,7 +433,7 @@ impl Shell {
         let Asked::Shown(asked) = &review.asked else {
             return;
         };
-        let approval = permissions::approval(review.permission, asked);
+        let approval = permissions::approval(review.permission, asked, &review.leaves_out);
         let Some((link, approval)) = link.zip(approval) else {
             return;
         };
@@ -242,7 +460,7 @@ impl Shell {
                 Ok(None) => return shell.dismiss(window, cx),
                 Ok(Some(changed)) => {
                     its.trouble = Some(sentence(&changed.why));
-                    over.shows_question(changed.now);
+                    shell.shows_question(changed.now, window, cx);
                 }
                 Err(why) => its.trouble = Some(sentence(&why)),
             }
@@ -251,7 +469,26 @@ impl Shell {
         });
     }
 
+    fn can_still_review_list(&self, cx: &App) -> bool {
+        let Some(Overlay::Skill(skill)) = &self.over else {
+            return true;
+        };
+        let list = skill.list.as_ref();
+        let Some(review) = list.and_then(|list| list.confirmation.review.as_ref()) else {
+            return true;
+        };
+        let hub = self.hub.read(cx);
+        let row = hub.board.permission(review.permission);
+        let request = hub.board.index.permissions.get(&review.permission);
+        hub.why_not_online().is_none()
+            && row.is_some_and(|row| row.can_review)
+            && request == review.request.as_ref()
+    }
+
     pub fn follow_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_still_review_list(cx) {
+            self.returns_to_request(window, cx);
+        }
         let Some(over) = &mut self.over else { return };
         let Some(its) = over.confirmation_mut() else {
             return;
@@ -269,9 +506,15 @@ impl Shell {
                 cx.notify();
             }
         } else if row.as_ref().is_some_and(|row| row.can_review) {
+            let request = hub.board.index.permissions.get(&review.permission);
+            let has_changed = request != review.request.as_ref();
             if matches!(review.asked, Asked::Over { .. } | Asked::Away) {
                 its.trouble = row.and_then(|row| row.trouble);
                 over.needs_a_new_look();
+                self.load_permission(opened, window, cx);
+            } else if has_changed {
+                let trouble = row.and_then(|row| row.trouble);
+                its.trouble = trouble.or(its.trouble.take());
                 self.load_permission(opened, window, cx);
             }
         } else if row.is_some() || !review.has_ended() {

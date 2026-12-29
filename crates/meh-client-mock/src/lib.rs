@@ -48,7 +48,10 @@ use meh_link::{
             ReadNotifications, SeeNotifications,
         },
         panel_unseen::MarkPanelSeen,
-        permissions::{ApprovePermission, DeclinePermission, GetPermission},
+        permissions::{
+            ApprovePermission, DeclinePermission, GetPermission, ReadRequestedSkill,
+            ReadRequestedSkillFile,
+        },
         profiles::{AddProfile, GetAccounts, ProfileSource},
         projects::{AddProject, AddProjectFrom, AddedProject, RemoveProject},
         provider_keys::{GetKeysCredit, GetKeysModels, TurnKeysAgent, TurnKeysModels},
@@ -823,7 +826,11 @@ impl Mock {
                 drop(world);
                 self.start(parse(body)?)
             }
-            GetPermission::NAME | ApprovePermission::NAME | DeclinePermission::NAME => {
+            GetPermission::NAME
+            | ReadRequestedSkill::NAME
+            | ReadRequestedSkillFile::NAME
+            | ApprovePermission::NAME
+            | DeclinePermission::NAME => {
                 drop(world);
                 self.handle_permission_ask(name, body)
             }

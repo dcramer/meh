@@ -1,20 +1,33 @@
 use crate::{
-    overlays::{Overlay, Then, centred, confirmation::Confirmation, confirmation_says, scroll_bar},
+    overlays::{
+        Dialog, Overlay, Then, centred, confirmation::Confirmation, confirmation_says, dialog_body,
+        scroll_bar,
+    },
+    question,
     shell::Shell,
     theme::{button_ground, button_pointed_at, faint_ground, look},
     ui::{self, Ring as _, Weight},
     ui_inspector::{self, Named as _},
 };
-use gpui_kit::{component::FocusTrapElement as _, prelude::FluentBuilder as _, *};
+use gpui_kit::{
+    component::{FocusTrapElement as _, text::TextViewState},
+    prelude::FluentBuilder as _,
+    *,
+};
 use meh_client::actions::InWords as _;
+use meh_client::link::Link;
 use meh_client::skills::details::{
     File, SHEET, Which, as_markdown, folders, is_a_page, leads_to, notices, sheet_path,
 };
 use meh_link::api::{
     connector_skills::{NotShown, SkillToReview},
+    permissions::Question,
     skill_sources::{SetSkills, SkillIsNow, SourceSkill},
 };
 use std::collections::BTreeMap;
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
 
 const WIDTH: Pixels = px(980.);
 const BESIDE: Pixels = px(48.);
@@ -22,44 +35,107 @@ const ABOVE: Pixels = px(48.);
 const BELOW: Pixels = px(48.);
 const TALL: Pixels = px(900.);
 const FILES: Pixels = px(210.);
+const LEAST_TEXT: Pixels = px(110.);
 const BESIDE_THE_BAR: Pixels = px(14.);
 const IN_A_THREAD: &str = "Edit in a thread";
 
+struct ReadText {
+    markdown: String,
+    notices: Vec<String>,
+}
+
+impl ReadText {
+    fn of(path: &str, text: &str, above: [&str; 2], not_shown: &NotShown) -> Self {
+        let has_hidden = not_shown.hidden_characters > 0;
+        Self {
+            markdown: as_markdown(path, text, above, has_hidden),
+            notices: notices(path, not_shown),
+        }
+    }
+}
+
 struct Text {
-    markdown: SharedString,
+    view: Entity<TextViewState>,
+    is_empty: bool,
     notices: Vec<String>,
 }
 
 impl Text {
-    fn of(path: &str, text: &str, above: [&str; 2], not_shown: &NotShown) -> Self {
-        let has_hidden = not_shown.hidden_characters > 0;
+    fn new(read: ReadText, cx: &mut Context<Shell>) -> Self {
+        let ReadText { markdown, notices } = read;
+        let view = cx.new(|cx| TextViewState::markdown(&markdown, cx));
+        cx.observe(&view, |_, _, cx| cx.notify()).detach();
         Self {
-            markdown: as_markdown(path, text, above, has_hidden).into(),
-            notices: notices(path, not_shown),
+            view,
+            is_empty: markdown.is_empty(),
+            notices,
         }
     }
 }
 
 pub struct SkillDialog {
     pub confirmation: Confirmation,
-    of: Which,
+    read: usize,
+    pub of: Which,
+    question: Option<Box<Question>>,
+    pub list: Option<Box<Dialog>>,
     once_its_on: Option<Then>,
     whole: Option<SkillToReview>,
     open: String,
     texts: BTreeMap<String, Result<Text, String>>,
     files: ScrollHandle,
+    above: ScrollHandle,
     pub text: ScrollHandle,
     asks: Option<Asks>,
 }
 
 impl SkillDialog {
-    pub fn is_ready(&self) -> bool {
-        let its = &self.confirmation;
-        its.is_ready() && (self.whole.is_some() || its.has_failed())
+    fn new(confirmation: Confirmation, of: Which) -> Self {
+        Self {
+            confirmation,
+            read: 0,
+            of,
+            question: None,
+            list: None,
+            once_its_on: None,
+            whole: None,
+            open: SHEET.to_owned(),
+            texts: BTreeMap::new(),
+            files: ScrollHandle::new(),
+            above: ScrollHandle::new(),
+            text: ScrollHandle::new(),
+            asks: None,
+        }
     }
 
-    fn shows_text(&self) -> bool {
-        self.whole.is_some() && matches!(self.texts.get(&self.open), Some(Ok(_)))
+    pub fn is_ready(&self, cx: &App) -> bool {
+        let its = &self.confirmation;
+        let is_there = match its.is_review() {
+            true => self.shows_text(cx),
+            false => self.has_been_read(),
+        };
+        its.is_ready() && (is_there || its.has_failed())
+    }
+
+    pub fn has_been_read(&self) -> bool {
+        self.whole.is_some()
+    }
+
+    fn shows_text(&self, cx: &App) -> bool {
+        let text = self.texts.get(&self.open);
+        let text = text.and_then(|text| text.as_ref().ok());
+        self.has_been_read() && text.is_some_and(|text| !text.view.read(cx).is_parsing())
+    }
+
+    fn above(&self, about: Option<AnyElement>, cx: &App) -> Option<AnyElement> {
+        let Some(question) = &self.question else {
+            return about;
+        };
+        let its = question::above_a_skill(question, cx).flex_none();
+        let its = its.into_any_element();
+        let all: Vec<_> = about.into_iter().chain([its]).collect();
+        let body = dialog_body("above-skill", all, &self.above, cx);
+        Some(body.flex_grow(0.).into_any_element())
     }
 }
 
@@ -126,48 +202,109 @@ impl Shell {
     ) {
         let Some(link) = self.link(cx) else { return };
         self.make_way(window, cx);
+        let listed = of.listed(&self.hub.read(cx).index);
+        let asks = listed.and_then(|(its, id)| Asks::about(its.is.skill(id)?));
+        let asks = asks.or_else(|| once_its_on.is_some().then_some(Asks::TurnOn));
+        let dialog = SkillDialog {
+            once_its_on,
+            asks,
+            ..SkillDialog::new(Confirmation::new(self.next_opened()), of)
+        };
+        self.reads_skill(&link, dialog, window, cx);
+    }
+
+    pub fn show_requested_skill(
+        &mut self,
+        link: &Link,
+        confirmation: Confirmation,
+        of: Which,
+        question: Question,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dialog = SkillDialog {
+            question: Some(Box::new(question)),
+            asks: Some(Asks::TurnOn),
+            ..SkillDialog::new(confirmation, of)
+        };
+        self.reads_skill(link, dialog, window, cx);
+    }
+
+    pub fn show_skill_of_list(
+        &mut self,
+        link: &Link,
+        list: Dialog,
+        of: Which,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dialog = SkillDialog {
+            list: Some(Box::new(list)),
+            ..SkillDialog::new(Confirmation::new(self.next_opened()), of)
+        };
+        self.reads_skill(link, dialog, window, cx);
+    }
+
+    fn reads_skill(
+        &mut self,
+        link: &Link,
+        dialog: SkillDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.list_focus.focus(window, cx);
-        let opened = self.next_opened();
-        let asked = of.reads(&link);
+        let (read, of) = (self.next_opened(), dialog.of.clone());
+        self.over = Some(Overlay::Skill(SkillDialog { read, ..dialog }));
+        cx.notify();
+        let asked = of.reads(link);
         let name = of.name().to_owned();
         let asked = cx.background_spawn(async move {
             let whole = asked.await?;
             let above = [&*name, &*whole.about];
             let path = sheet_path(&whole.files);
-            let text = Text::of(path, &whole.sheet, above, &whole.not_shown);
+            let text = ReadText::of(path, &whole.sheet, above, &whole.not_shown);
             Ok((text, whole))
         });
-        let listed = of.listed(&self.hub.read(cx).index);
-        let asks = listed.and_then(|(its, id)| Asks::about(its.is.skill(id)?));
-        let asks = asks.or_else(|| once_its_on.is_some().then_some(Asks::TurnOn));
-        self.over = Some(Overlay::Skill(SkillDialog {
-            confirmation: Confirmation::new(opened),
-            of,
-            once_its_on,
-            whole: None,
-            open: SHEET.to_owned(),
-            texts: BTreeMap::new(),
-            files: ScrollHandle::new(),
-            text: ScrollHandle::new(),
-            asks,
-        }));
-        cx.notify();
-        self.ask_either(asked, window, cx, move |shell, read, window, cx| {
-            let Some(dialog) = shell.skill_dialog(opened) else {
-                return;
-            };
-            match read {
-                Ok((text, whole)) => {
-                    dialog.texts.insert(SHEET.to_owned(), Ok(text));
-                    dialog.whole = Some(whole);
-                }
-                Err(why) => {
-                    let failed = format!("Couldn't read {}", dialog.of.name());
-                    shell.dismiss(window, cx);
-                    shell.failed(failed, &why, cx);
+        self.ask_either(asked, window, cx, move |shell, answer, window, cx| {
+            shell.skill_was_read(read, answer, window, cx);
+        });
+    }
+
+    fn skill_was_read(
+        &mut self,
+        read: usize,
+        answer: Result<(ReadText, SkillToReview), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dialog) = self.skill_dialog_of(read) else {
+            return;
+        };
+        match answer {
+            Ok((text, whole)) => {
+                let text = Text::new(text, cx);
+                dialog.texts.insert(SHEET.to_owned(), Ok(text));
+                dialog.whole = Some(whole);
+            }
+            Err(why) if dialog.confirmation.is_review() => {
+                let opened = dialog.confirmation.opened;
+                if dialog.confirmation.is_shown() {
+                    self.review_failed(opened, Some(why), window, cx);
                 }
             }
-        });
+            Err(why) => {
+                let failed = format!("Couldn't read {}", dialog.of.name());
+                self.dismiss(window, cx);
+                self.failed(failed, &why, cx);
+            }
+        }
+    }
+
+    fn skill_dialog_of(&mut self, read: usize) -> Option<&mut SkillDialog> {
+        match &mut self.over {
+            Some(Overlay::Skill(dialog)) if dialog.read == read => Some(dialog),
+            _ => None,
+        }
     }
 
     fn skill_dialog(&mut self, opened: usize) -> Option<&mut SkillDialog> {
@@ -184,6 +321,9 @@ impl Shell {
         };
         path.clone_into(&mut dialog.open);
         dialog.text = ScrollHandle::new();
+        if dialog.confirmation.is_review() {
+            dialog.confirmation.starts_reading();
+        }
         cx.notify();
         let is_read = matches!(dialog.texts.get(path), Some(Ok(_)));
         let (Some(link), Some(whole)) = (link.filter(|_| !is_read), &dialog.whole) else {
@@ -191,16 +331,22 @@ impl Shell {
         };
         dialog.texts.remove(path);
         let asked = dialog.of.reads_file(&link, &whole.sum, path);
-        let (opened, path) = (dialog.confirmation.opened, path.to_owned());
+        let (read, path) = (dialog.read, path.to_owned());
         let its = path.clone();
         let (name, about) = (dialog.of.name().to_owned(), whole.about.clone());
         let asked = cx.background_spawn(async move {
             let file = asked.await?;
-            Ok(Text::of(&its, &file.text, [&name, &about], &file.not_shown))
+            Ok(ReadText::of(
+                &its,
+                &file.text,
+                [&name, &about],
+                &file.not_shown,
+            ))
         });
-        self.ask_either(asked, window, cx, move |shell, read, _, _| {
-            if let Some(dialog) = shell.skill_dialog(opened) {
-                dialog.texts.insert(path, read);
+        self.ask_either(asked, window, cx, move |shell, answer, _, cx| {
+            if let Some(dialog) = shell.skill_dialog_of(read) {
+                let text = answer.map(|text| Text::new(text, cx));
+                dialog.texts.insert(path, text);
             }
         });
     }
@@ -209,7 +355,7 @@ impl Shell {
         let Some(Overlay::Skill(dialog)) = &mut self.over else {
             return;
         };
-        if !dialog.is_ready() || dialog.confirmation.just_opened() {
+        if !dialog.is_ready(cx) || dialog.confirmation.just_opened() {
             return;
         }
         if dialog.confirmation.is_review() {
@@ -261,7 +407,7 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if dialog.shows_text() {
+        if dialog.shows_text(cx) || !dialog.confirmation.is_shown() {
             dialog.confirmation.is_drawn();
         }
         let look = look(cx);
@@ -295,17 +441,28 @@ impl Shell {
             .child(close);
         let inside = match &dialog.whole {
             Some(whole) => self.inside_of_skill(dialog, whole, cx),
-            None => div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(ui::busy("Reading", cx)),
+            None => {
+                let is_coming = dialog.confirmation.is_shown();
+                let reading = div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .children(is_coming.then(|| ui::busy("Reading", cx)));
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .children(dialog.above(None, cx))
+                    .child(reading)
+            }
         };
         let box_ = ui::popup(cx)
             .focus_trap("over", &self.list_focus)
             .key_context("List")
             .role(Role::Dialog)
+            .aria_label(dialog.of.name().to_owned())
             .w(WIDTH.min(seen.width - BESIDE))
             .h(TALL.min(seen.height - ABOVE - BELOW))
             .p(px(18.))
@@ -333,18 +490,25 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Div {
         let about = (!whole.about.is_empty()).then(|| {
-            ui::quiet(whole.about.clone(), cx)
-                .id("about-skill")
-                .flex_none()
-                .max_h(px(105.))
-                .overflow_y_scroll()
-                .line_height(relative(1.5))
+            let about = ui::quiet(whole.about.clone(), cx).line_height(relative(1.5));
+            match dialog.question {
+                Some(_) => about.flex_none().pb(px(8.)).into_any_element(),
+                None => about
+                    .id("about-skill")
+                    .flex_none()
+                    .max_h(px(105.))
+                    .overflow_y_scroll()
+                    .into_any_element(),
+            }
         });
         let files = (whole.files.len() > 1).then(|| self.files_of_skill(dialog, whole, cx));
         let body = div()
             .flex()
             .flex_1()
-            .min_h_0()
+            .min_h(match dialog.question {
+                Some(_) => LEAST_TEXT,
+                None => px(0.),
+            })
             .gap(px(24.))
             .pt(px(6.))
             .children(files)
@@ -355,7 +519,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .children(about)
+            .children(dialog.above(about, cx))
             .child(body)
     }
 
@@ -483,7 +647,8 @@ impl Shell {
         let shown = match dialog.texts.get(&dialog.open) {
             None => ui::busy("Reading", cx),
             Some(Err(why)) => ui::quiet(ui::sentence(why), cx).into_any_element(),
-            Some(Ok(text)) if text.markdown.is_empty() => {
+            Some(Ok(text)) if text.view.read(cx).is_parsing() => ui::busy("Reading", cx),
+            Some(Ok(text)) if text.is_empty => {
                 ui::quiet("There's nothing in it", cx).into_any_element()
             }
             Some(Ok(text)) => {
@@ -491,16 +656,8 @@ impl Shell {
                 let follow = move |url: &str, window: &mut Window, cx: &mut App| {
                     let _ = shell.update(cx, |shell, cx| shell.follow_in_skill(url, window, cx));
                 };
-                let id = SharedString::from(format!("skill-text-{}", dialog.open));
                 let under_code = is_a_page(&dialog.open).then(|| faint_ground(&look));
-                ui::markdown(
-                    id,
-                    text.markdown.clone(),
-                    heading_size,
-                    under_code,
-                    cx,
-                    follow,
-                )
+                ui::parsed_markdown(&text.view, heading_size, under_code, cx, follow)
             }
         };
         let read = dialog.texts.get(&dialog.open);
@@ -546,6 +703,8 @@ impl Shell {
         let of = leaves_off.then(|| dialog.of.clone());
         let its = &dialog.confirmation;
         let [leave, does] = asks.words();
+        let question = dialog.question.as_ref();
+        let does = question.map_or(does, |question| &question.button);
         let leave = if its.is_over() { "Close" } else { leave };
         let leave = ui::button("leave-skill", leave, Weight::Plain, cx);
         let leave = leave.on_click(cx.listener(move |shell, _, window, cx| {
@@ -560,7 +719,7 @@ impl Shell {
                 shell.turn_skill(name, turn, cx);
             }
         }));
-        let is_ready = dialog.is_ready();
+        let is_ready = dialog.is_ready(cx);
         let turn = its.agree(does.to_owned()).map(|does| {
             ui::button("turn-skill-on", does, Weight::Main, cx)
                 .when(!is_ready, |button| button.opacity(0.5))

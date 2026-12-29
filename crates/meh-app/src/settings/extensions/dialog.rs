@@ -389,7 +389,7 @@ impl Shell {
                     text,
                     details,
                     button,
-                } = DrawnQuestion::of(asks, window, cx);
+                } = DrawnQuestion::of(asks, None, window, cx);
                 let text = text.map(|text| text.pb(px(10.)).into_any_element());
                 (heading, text.into_iter().chain(details).collect(), button)
             }

@@ -5,7 +5,7 @@ use crate::{
     ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use meh_link::api::permissions::{Asked, Asker, Line, Question, Source};
+use meh_link::api::permissions::{Asked, Asker, Line, Question, RequestedSkill, Source};
 
 const COLUMN: Pixels = px(220.);
 const LINES_OF_TITLE: usize = 3;
@@ -186,6 +186,65 @@ fn extension(it: &Asked, is_named: bool, cx: &App) -> Div {
         .children(groups(brings, may, runs.as_deref(), cx))
 }
 
+fn asked_from(source: &Source, cx: &App) -> Div {
+    let its = section("From", cx).child(source_link(source, false, cx));
+    its.flex_none().pt(px(12.)).pb(px(20.))
+}
+
+pub fn only_skill(question: &Question) -> Option<&RequestedSkill> {
+    let Question {
+        title: _,
+        text: _,
+        is_experimental,
+        button: _,
+        adds_an_agent,
+        extensions,
+        source: _,
+        asker: _,
+        skills,
+    } = question;
+    let has_more = *is_experimental || *adds_an_agent || !extensions.is_empty();
+    match &skills[..] {
+        [skill] if !has_more => Some(skill),
+        _ => None,
+    }
+}
+
+pub fn above_a_skill(question: &Question, cx: &App) -> Div {
+    let Question {
+        title: _,
+        text,
+        is_experimental: _,
+        button: _,
+        adds_an_agent: _,
+        extensions: _,
+        source,
+        asker,
+        skills: _,
+    } = question;
+    let text = (!text.is_empty()).then(|| {
+        ui::quiet(text.clone(), cx)
+            .line_height(relative(1.5))
+            .flex_none()
+    });
+    let asker = asker.iter().map(|it| asked_by(it, cx).py(px(0.)));
+    let source = source.iter().map(|it| asked_from(it, cx).py(px(0.)));
+    let columns = asker.chain(source);
+    let columns = columns.map(|its| its.flex_1().min_w(COLUMN));
+    let columns = div()
+        .flex()
+        .flex_wrap()
+        .gap_x(px(24.))
+        .gap_y(px(8.))
+        .children(columns);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .children(text)
+        .child(columns)
+}
+
 pub struct DrawnQuestion {
     pub heading: Div,
     pub text: Option<Div>,
@@ -194,7 +253,7 @@ pub struct DrawnQuestion {
 }
 
 impl DrawnQuestion {
-    pub fn of(question: &Question, window: &Window, cx: &App) -> Self {
+    pub fn of(question: &Question, skills: Option<AnyElement>, window: &Window, cx: &App) -> Self {
         let Question {
             title,
             text,
@@ -213,13 +272,11 @@ impl DrawnQuestion {
             |it: &Asked| extensions.len() > 1 || !it.name.is_empty() && !title.contains(&it.name);
         let asker = asker.iter().map(|it| asked_by(it, cx));
         let each = extensions.iter().map(|it| extension(it, is_named(it), cx));
-        let source = source.iter().map(|source| {
-            let its = section("From", cx).child(source_link(source, false, cx));
-            its.flex_none().pt(px(12.)).pb(px(20.))
-        });
+        let source = source.iter().map(|source| asked_from(source, cx));
         let details = asker.chain(each).chain(source);
+        let details = details.map(IntoElement::into_any_element);
         Self {
-            details: details.map(IntoElement::into_any_element).collect(),
+            details: skills.into_iter().chain(details).collect(),
             heading: heading(title).children(tags.map(|tag| tag.font_weight(FontWeight::NORMAL))),
             ..Self::plain(title, text, button, window, cx)
         }

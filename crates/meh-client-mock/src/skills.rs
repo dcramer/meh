@@ -2,7 +2,8 @@ use super::ClientError;
 use meh_link::{
     api::{
         Index, OffSkill, SkillsThere,
-        connector_skills::{Difference, FileToReview, NotShown, SkillToReview},
+        connector_skills::{Difference, FileToReview, NotShown, SkillFile, SkillToReview},
+        permissions::RequestedSkill,
         skill_sources::{ReadSkill, SetSkills, SkillIsNow, SkillSource, SourceSkill},
     },
     shared::SkillOrigin,
@@ -13,6 +14,8 @@ use meh_proto::{
     id::ThreadId,
     skills::Skill,
 };
+
+pub const LONG: &str = "check-everything";
 
 pub fn source(repository: &str) -> SkillSource {
     let skill = |name: &str, about: &str, is: SkillIsNow| SourceSkill {
@@ -122,7 +125,41 @@ pub fn there(index: &Index, thread: Option<ThreadId>) -> SkillsThere {
 pub fn read(index: &Index, asked: &ReadSkill) -> Result<SkillToReview, ClientError> {
     let source = index.skill_source(&asked.from);
     let skill = source.and_then(|source| source.skill(&asked.id));
-    let skill = skill.ok_or_else(super::unavailable)?;
+    Ok(review_of(skill.ok_or_else(super::unavailable)?))
+}
+
+pub fn read_requested(asked: &RequestedSkill) -> SkillToReview {
+    let mut review = review_of(&SourceSkill {
+        id: asked.id.clone(),
+        name: asked.name.clone(),
+        about: asked.about.clone(),
+        sum: Some(asked.sum.clone()),
+        ..SourceSkill::default()
+    });
+    if asked.contents.is_empty() {
+        review.files.truncate(1);
+        review.sheet = format!("# {}\n\nStop and ask if it fails.\n", asked.name);
+    }
+    if asked.id == LONG {
+        let step =
+            "\n## Check it again\n\nRead the whole change once more, and say what's missing.\n";
+        review.sheet.push_str(&step.repeat(80));
+    }
+    review
+}
+
+pub fn read_file(path: &str) -> SkillFile {
+    let text = match path.ends_with(".sh") {
+        true => "#!/bin/sh\nset -eu\ngit log --merges --format=%s \"$1\"..HEAD\n",
+        false => "- Leave out what nobody notices.\n- Link the pull request at the end.\n",
+    };
+    SkillFile {
+        text: text.into(),
+        ..SkillFile::default()
+    }
+}
+
+fn review_of(skill: &SourceSkill) -> SkillToReview {
     let review = SkillToReview {
         name: skill.name.clone(),
         about: skill.about.clone(),
@@ -149,7 +186,7 @@ pub fn read(index: &Index, asked: &ReadSkill) -> Result<SkillToReview, ClientErr
             cut_bytes: 12_000,
             ..NotShown::default()
         };
-        return Ok(SkillToReview {
+        return SkillToReview {
             sheet: format!(
                 "---\nname: {}\ndescription: {}\n---\n\nRead the draft.[U+202E] Then check…",
                 skill.name, skill.about
@@ -161,7 +198,7 @@ pub fn read(index: &Index, asked: &ReadSkill) -> Result<SkillToReview, ClientErr
                 file("references/long.md", long),
             ],
             ..review
-        });
+        };
     }
     let file = |path: &str, since_last_time| FileToReview {
         path: path.into(),
@@ -172,7 +209,7 @@ pub fn read(index: &Index, asked: &ReadSkill) -> Result<SkillToReview, ClientErr
         true => (Difference::Changed, Difference::New),
         false => (Difference::default(), Difference::default()),
     };
-    Ok(SkillToReview {
+    SkillToReview {
         files: vec![
             file("SKILL.md", sheet),
             file("references/checklist.md", Difference::default()),
@@ -183,7 +220,7 @@ pub fn read(index: &Index, asked: &ReadSkill) -> Result<SkillToReview, ClientErr
             skill.name, skill.about
         ),
         ..review
-    })
+    }
 }
 
 pub fn set(index: &mut Index, asked: &SetSkills) {
