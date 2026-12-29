@@ -34,24 +34,33 @@ const attribute = (name: string): Attribute => {
   return /^[\w.]+$/.test(name) ? { name, kind: BUILT_IN[name] ?? "string" } : refuse(`${name} isn't an attribute`);
 };
 
-const read = ({ name, kind }: Attribute) => (span: Span) => {
-  if (name === "timestamp") return new Date(span.at).toISOString();
-  return typeof span[name] === kind ? span[name] : undefined;
-};
+const read = ({ name, kind }: Attribute) =>
+  name === "timestamp"
+    ? (span: Span) => new Date(span.at).toISOString()
+    : (span: Span) => {
+        const v = span[name];
+        return typeof v === kind ? v : undefined;
+      };
 
 const bare = (value: string) => value.replace(/^"([\s\S]*)"$/, "$1").replace(/\\(.)/g, "$1");
 
 const matches = (value: string) => {
   const all = value.startsWith("[") ? value.slice(1, -1).split(",").map((one) => bare(one.trim())) : [bare(value)];
-  return (one: string | number | undefined) => one !== undefined && (all.length === 1 ? String(one) === all[0] : all.includes(String(one)));
+  if (all.length === 1) {
+    const target = all[0]!;
+    return (one: string | number | undefined) => one !== undefined && (typeof one === "string" ? one === target : String(one) === target);
+  }
+  const set = new Set(all);
+  return (one: string | number | undefined) => one !== undefined && set.has(typeof one === "string" ? one : String(one));
 };
 
 const lexed = (query: string) => {
+  const trimmed = query.trim();
   const words: Word[] = [];
   const each = /\s*(?:(\(|\)|OR(?=\s))|(!?)has:((?:tags\[[^\]]+\]|[\w.])+)|(!?)((?:tags\[[^\]]+\]|[\w.])+):(\[[^\]]*\]|"(?:\\.|[^"\\])*"|[^\s()]+))/y;
-  while (query.slice(each.lastIndex).trim()) {
+  while (each.lastIndex < trimmed.length) {
     const from = each.lastIndex;
-    const [, mark, hasnt, had, isnt, key, value] = each.exec(query) ?? refuse(`Invalid query near ${query.slice(from)}`);
+    const [, mark, hasnt, had, isnt, key, value] = each.exec(trimmed) ?? refuse(`Invalid query near ${trimmed.slice(from)}`);
     if (mark) words.push(mark as "(");
     else if (had) words.push({ is: (one) => one !== undefined, of: attribute(had), not: Boolean(hasnt) });
     else words.push({ is: matches(value!), of: attribute(key!), not: Boolean(isnt) });
@@ -61,78 +70,201 @@ const lexed = (query: string) => {
 
 const filter = (query: string): Fits => {
   const words = lexed(query);
+  let pos = 0;
   const every = (): Fits => {
     const parts: Fits[] = [];
-    for (let word = words[0]; word && word !== ")" && word !== "OR"; word = words[0]) {
-      words.shift();
+    while (pos < words.length && words[pos] !== ")" && words[pos] !== "OR") {
+      const word = words[pos++]!;
       if (word === "(") {
         parts.push(some());
-        if (words.shift() !== ")") refuse("Invalid query: a parenthesis is open");
-      } else {
+        if (words[pos++] !== ")") refuse("Invalid query: a parenthesis is open");
+      } else if (typeof word === "object") {
         const { is, of, not } = word;
         const value = read(of);
         parts.push((span) => not !== is(value(span)));
       }
     }
-    return parts.length ? parts.reduce((one, other) => (span) => one(span) && other(span)) : () => true;
+    if (parts.length === 0) return () => true;
+    if (parts.length === 1) return parts[0]!;
+    return (span) => {
+      for (let i = 0; i < parts.length; i += 1) {
+        if (!parts[i]!(span)) return false;
+      }
+      return true;
+    };
   };
   const some = (): Fits => {
     const parts = [every()];
-    while (words[0] === "OR") {
-      words.shift();
+    while (words[pos] === "OR") {
+      pos += 1;
       parts.push(every());
     }
-    return parts.reduce((one, other) => (span) => one(span) || other(span));
+    if (parts.length === 1) return parts[0]!;
+    return (span) => {
+      for (let i = 0; i < parts.length; i += 1) {
+        if (parts[i]!(span)) return true;
+      }
+      return false;
+    };
   };
   const all = some();
-  return words.length ? refuse("Invalid query: a parenthesis too many") : all;
+  return pos < words.length ? refuse("Invalid query: a parenthesis too many") : all;
 };
 
 const sum = (all: number[]) => all.reduce((one, other) => one + other, 0);
 const times = ({ n = 1 }: Span) => n;
 
 const quantileOf = (all: [value: number, n: number][], share: number) => {
-  const sorted = [...all].sort(([a], [b]) => a - b);
-  const total = sum(sorted.map(([, n]) => n));
+  if (all.length === 1) return all[0]![0];
+  all.sort((a, b) => a[0] - b[0]);
+  let total = 0;
+  for (let i = 0; i < all.length; i += 1) total += all[i]![1];
   let left = Math.floor((total - 1) * share);
-  return sorted.find(([, n]) => (left -= n) < 0)![0];
-};
-
-const unique = (all: [value: string | number, n: number][]) => {
-  const each = new Map<string | number, number>();
-  for (const [value, n] of all) each.set(value, Math.max(n, each.get(value) ?? 0));
-  return sum([...each.values()]);
+  for (let i = 0; i < all.length; i += 1) {
+    left -= all[i]![1];
+    if (left < 0) return all[i]![0];
+  }
+  return all[all.length - 1]![0];
 };
 
 const measured = (field: string, exactUnique = false): ((spans: Span[]) => number | string | null) => {
-  if (field === "count()") return (spans) => sum(spans.map(times));
-  if (field === "min(timestamp)") return (spans) => (spans.length ? new Date(Math.min(...spans.map((s) => s.at))).toISOString() : null);
-  if (field === "max(timestamp)") return (spans) => (spans.length ? new Date(Math.max(...spans.map((s) => s.at))).toISOString() : null);
+  if (field === "count()") {
+    return (spans) => {
+      let total = 0;
+      for (let i = 0; i < spans.length; i += 1) total += spans[i]!.n ?? 1;
+      return total;
+    };
+  }
+  if (field === "min(timestamp)") {
+    return (spans) => {
+      if (!spans.length) return null;
+      let best = spans[0]!.at;
+      for (let i = 1; i < spans.length; i += 1) {
+        if (spans[i]!.at < best) best = spans[i]!.at;
+      }
+      return new Date(best).toISOString();
+    };
+  }
+  if (field === "max(timestamp)") {
+    return (spans) => {
+      if (!spans.length) return null;
+      let best = spans[0]!.at;
+      for (let i = 1; i < spans.length; i += 1) {
+        if (spans[i]!.at > best) best = spans[i]!.at;
+      }
+      return new Date(best).toISOString();
+    };
+  }
   const [, how, what] = field.match(/^(p50|p75|p95|p99|avg|sum|count_unique)\((.+)\)$/) ?? refuse(`${field} isn't a function`);
   const its = attribute(what!);
   if (how !== "count_unique" && its.kind !== "number") refuse(`${what} is invalid for parameter 1 in ${how}. It's a string type field`);
   const value = read(its);
   const shares: Record<string, number> = { p50: 0.5, p75: 0.75, p95: 0.95, p99: 0.99 };
+  if (how === "sum") {
+    return (spans) => {
+      let total = 0;
+      for (let i = 0; i < spans.length; i += 1) {
+        const s = spans[i]!;
+        const v = value(s);
+        if (v !== undefined) total += (v as number) * (s.n ?? 1);
+      }
+      return total;
+    };
+  }
+  if (how === "avg") {
+    return (spans) => {
+      let total = 0;
+      let count = 0;
+      for (let i = 0; i < spans.length; i += 1) {
+        const s = spans[i]!;
+        const v = value(s);
+        if (v !== undefined) {
+          const n = s.n ?? 1;
+          total += (v as number) * n;
+          count += n;
+        }
+      }
+      return count ? total / count : null;
+    };
+  }
+  if (how === "count_unique") {
+    if (exactUnique || what !== "trace") {
+      return (spans) => {
+        const seen = new Set<string | number>();
+        for (let i = 0; i < spans.length; i += 1) {
+          const v = value(spans[i]!);
+          if (v !== undefined) seen.add(v);
+        }
+        return seen.size;
+      };
+    }
+    return (spans) => {
+      const each = new Map<string | number, number>();
+      for (let i = 0; i < spans.length; i += 1) {
+        const s = spans[i]!;
+        const v = value(s);
+        if (v !== undefined) {
+          const n = s.n ?? 1;
+          const prev = each.get(v) ?? 0;
+          if (n > prev) each.set(v, n);
+        }
+      }
+      let total = 0;
+      for (const n of each.values()) total += n;
+      return total;
+    };
+  }
+  const share = shares[how!]!;
   return (spans) => {
-    const all = spans.flatMap((span): [any, number][] => (value(span) === undefined ? [] : [[value(span), times(span)]]));
-    if (!all.length) return how === "sum" || how === "count_unique" ? 0 : null;
-    if (how! in shares) return quantileOf(all, shares[how!]!);
-    if (how === "avg") return sum(all.map(([v, n]) => v * n)) / sum(all.map(([, n]) => n));
-    if (how === "sum") return sum(all.map(([v, n]) => v * n));
-    return exactUnique || what !== "trace" ? new Set(all.map(([v]) => v)).size : unique(all);
+    const all: [number, number][] = [];
+    for (let i = 0; i < spans.length; i += 1) {
+      const s = spans[i]!;
+      const v = value(s);
+      if (v !== undefined) all.push([v as number, s.n ?? 1]);
+    }
+    return all.length ? quantileOf(all, share) : null;
   };
 };
 
 const isAFunction = (field: string) => field.endsWith(")");
 
 const grouped = (spans: Span[], names: string[]) => {
-  const reads = names.map((name) => read(attribute(name)));
   const groups = new Map<string, Group>();
-  for (const span of spans) {
-    const of = reads.map((its) => its(span) ?? null);
-    const key = JSON.stringify(of);
-    if (!groups.has(key)) groups.set(key, { of, spans: [] });
-    groups.get(key)!.spans.push(span);
+  if (names.length === 0) {
+    return spans.length ? [{ of: [], spans }] : [];
+  }
+  if (names.length === 1) {
+    const r0 = read(attribute(names[0]!));
+    for (let i = 0; i < spans.length; i += 1) {
+      const span = spans[i]!;
+      const v = r0(span) ?? null;
+      const key = v === null ? "\0" : typeof v === "number" ? `\x01${v}` : `\x02${v}`;
+      let g = groups.get(key);
+      if (!g) {
+        g = { of: [v], spans: [] };
+        groups.set(key, g);
+      }
+      g.spans.push(span);
+    }
+    return [...groups.values()];
+  }
+  const reads = names.map((name) => read(attribute(name)));
+  for (let i = 0; i < spans.length; i += 1) {
+    const span = spans[i]!;
+    const of: (string | number | null)[] = new Array(reads.length);
+    let key = "";
+    for (let j = 0; j < reads.length; j += 1) {
+      const v = reads[j]!(span) ?? null;
+      of[j] = v;
+      key += j ? "\x1f" : "";
+      key += v === null ? "\0" : typeof v === "number" ? `\x01${v}` : `\x02${v}`;
+    }
+    let g = groups.get(key);
+    if (!g) {
+      g = { of, spans: [] };
+      groups.set(key, g);
+    }
+    g.spans.push(span);
   }
   return [...groups.values()];
 };
@@ -190,10 +322,15 @@ const lines = (spans: Span[], params: Params, from: number, to: number, dataScan
   for (let ts = Math.floor(from / step) * step; ts < to; ts += step) buckets.push(ts);
   const byBucket = (list: Span[]) => {
     const map = new Map<number, Span[]>();
-    for (const span of list) {
+    for (let i = 0; i < list.length; i += 1) {
+      const span = list[i]!;
       const ts = Math.floor(span.at / step) * step;
-      if (!map.has(ts)) map.set(ts, []);
-      map.get(ts)!.push(span);
+      let bucket = map.get(ts);
+      if (!bucket) {
+        bucket = [];
+        map.set(ts, bucket);
+      }
+      bucket.push(span);
     }
     return map;
   };
@@ -201,7 +338,10 @@ const lines = (spans: Span[], params: Params, from: number, to: number, dataScan
     const map = byBucket(spans);
     const timeSeries = axes.map((yAxis) => {
       const value = measured(yAxis, exactUnique);
-      const values = buckets.map((timestamp) => ({ timestamp, value: Number(value(map.get(timestamp) ?? []) ?? 0) }));
+      const values = buckets.map((timestamp) => {
+        const bucket = map.get(timestamp);
+        return { timestamp, value: bucket ? Number(value(bucket) ?? 0) : 0 };
+      });
       return { yAxis, groupBy: null, meta: { interval: step, isOther: false, order: 0, dataScanned }, values };
     });
     return { timeSeries, meta: { dataset: "spans", start: from, end: to } };
@@ -212,7 +352,10 @@ const lines = (spans: Span[], params: Params, from: number, to: number, dataScan
     const groupBy = names.map((key, at) => ({ key, value: of[at] }));
     return axes.map((yAxis) => {
       const value = measured(yAxis, exactUnique);
-      const values = buckets.map((timestamp) => ({ timestamp, value: Number(value(map.get(timestamp) ?? []) ?? 0) }));
+      const values = buckets.map((timestamp) => {
+        const bucket = map.get(timestamp);
+        return { timestamp, value: bucket ? Number(value(bucket) ?? 0) : 0 };
+      });
       return { yAxis, groupBy, meta: { interval: step, isOther: false, order, dataScanned }, values };
     });
   });
@@ -322,10 +465,40 @@ const HISTORIES: Record<string, () => Span[]> = {
 };
 const FAILS: Record<string, number> = { gateway: 429, payments: 503, "not-there": 404 };
 
+const HISTORY_CACHE = new Map<string, Span[]>();
+const historyOf = (slug: string): Span[] => {
+  let spans = HISTORY_CACHE.get(slug);
+  if (!spans) {
+    spans = HISTORIES[slug]!();
+    HISTORY_CACHE.set(slug, spans);
+  }
+  return spans;
+};
+
 const paramsOf = (url: string): Params => {
-  const all = url.slice(url.indexOf("?") + 1).split("&").map((pair) => pair.split("=").map(decodeURIComponent) as [string, string]);
-  const getAll = (name: string) => all.filter(([its]) => its === name).map(([, value]) => value);
-  return { getAll, get: (name) => getAll(name)[0] ?? null, keys: () => all.map(([name]) => name) };
+  const byName = new Map<string, string[]>();
+  const q = url.indexOf("?");
+  if (q >= 0) {
+    const raw = url.slice(q + 1);
+    if (raw) {
+      for (const pair of raw.split("&")) {
+        const eq = pair.indexOf("=");
+        const name = decodeURIComponent(eq >= 0 ? pair.slice(0, eq) : pair);
+        const value = decodeURIComponent(eq >= 0 ? pair.slice(eq + 1) : "");
+        let list = byName.get(name);
+        if (!list) {
+          list = [];
+          byName.set(name, list);
+        }
+        list.push(value);
+      }
+    }
+  }
+  return {
+    getAll: (name) => byName.get(name) ?? [],
+    get: (name) => byName.get(name)?.[0] ?? null,
+    keys: () => byName.keys(),
+  };
 };
 
 const explored = (slug: string, isPartly: (query: string) => boolean = () => false, membersResp: MockResponse = { status: 403 }) => {
@@ -337,7 +510,7 @@ const explored = (slug: string, isPartly: (query: string) => boolean = () => fal
     const params = paramsOf(url);
     const [, what] = url.match(/^https:\/\/us\.sentry\.io\/api\/0\/organizations\/acme\/(events|events-timeseries)\/\?/)!;
     assert.equal(params.get("project"), "101");
-    spans ??= HISTORIES[slug]!();
+    spans ??= historyOf(slug);
     const { status, body } = explores(what!, spans, params, isPartly(params.get("query")!));
     assert.equal(status, 200, JSON.stringify(body));
     return { json: body };
@@ -366,29 +539,32 @@ const makeTracesResponder = (fixture: TraceFixture) => {
   const projects = fixture.projects ?? { acme: [{ id: "101", slug: "api", name: "API", platform: "rust" }] };
   const envs = fixture.envs ?? { "acme/api": ["prod", "staging"] };
   const spans = fixture.spans ?? [];
+  const staticResponses = new Map<string, MockResponse>();
+  staticResponses.set("https://sentry.io/api/0/organizations/", {
+    json: orgs.map((o) => ({
+      slug: o.slug,
+      links: { regionUrl: o.region, ...(o.organizationUrl !== undefined ? { organizationUrl: o.organizationUrl } : {}) },
+    })),
+  });
+  for (const org of orgs) {
+    const orgEnc = encodeURIComponent(org.slug);
+    staticResponses.set(`${org.region}/api/0/organizations/${orgEnc}/projects/?collapse=latestDeploys&collapse=unusedFeatures`, {
+      json: projects[org.slug] ?? [],
+    });
+  }
   return (url: string): MockResponse | undefined => {
     const custom = fixture.onRequest?.(url);
     if (custom) return custom;
     if (fixture.failStatus) return { status: fixture.failStatus };
-    if (url === "https://sentry.io/api/0/organizations/") {
-      return {
-        json: orgs.map((o) => ({
-          slug: o.slug,
-          links: { regionUrl: o.region, ...(o.organizationUrl !== undefined ? { organizationUrl: o.organizationUrl } : {}) },
-        })),
-      };
-    }
-    for (const org of orgs) {
-      if (url === `${org.region}/api/0/organizations/${encodeURIComponent(org.slug)}/projects/?collapse=latestDeploys&collapse=unusedFeatures`) {
-        return { json: projects[org.slug] ?? [] };
-      }
-      for (const proj of projects[org.slug] ?? []) {
-        if (url === `${org.region}/api/0/projects/${encodeURIComponent(org.slug)}/${encodeURIComponent(proj.slug)}/environments/`) {
-          const entry = envs[`${org.slug}/${proj.slug}`] ?? [];
-          if (typeof entry === "number") return { status: entry };
-          return { json: entry.map((name) => ({ name })) };
-        }
-      }
+    const hit = staticResponses.get(url);
+    if (hit) return hit;
+    const envMatch = url.match(/\/api\/0\/projects\/([^/]+)\/([^/]+)\/environments\/$/);
+    if (envMatch) {
+      const orgSlug = decodeURIComponent(envMatch[1]!);
+      const projSlug = decodeURIComponent(envMatch[2]!);
+      const entry = envs[`${orgSlug}/${projSlug}`] ?? [];
+      if (typeof entry === "number") return { status: entry };
+      return { json: entry.map((name) => ({ name })) };
     }
     const m = url.match(/\/api\/0\/organizations\/[^/]+\/(events|events-timeseries)\/\?/);
     if (m) {
@@ -927,20 +1103,58 @@ test("transcripts degrades cleanly on API 18 without ui.prompt, ui.stats, or ui.
   }
 });
 
+type DirectResponder = (url: string, req: { method: "GET" | "POST"; body?: Json; pages?: number }) => MockResponse | undefined;
+const directGet = (responder: DirectResponder, requests: string[]) => async <T = Json>(url: string, more?: { pages?: number }): Promise<T> => {
+  requests.push(url);
+  const res = responder(url, { method: "GET", pages: more?.pages });
+  if (!res) throw Object.assign(new Error(`unexpected ${url}`), { status: 404 });
+  if (res.status && res.status >= 400) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+  return res.json as T;
+};
+const callPage = async (
+  pageId: "transcripts" | "investigations" | "traces",
+  opts: { db?: any; responses: DirectResponder; at?: any; reload?: boolean; user_id?: string; sends_to?: any },
+): Promise<Rendered> => {
+  const requests: string[] = [];
+  const testDb = opts.db ?? (await db.open());
+  const target = pageId === "transcripts" ? (sentryExt.page as any) : (sentryExt.pages![pageId] as any);
+  const ctx: any = {
+    account: { signed_in: true, ...(opts.user_id !== undefined ? { user_id: opts.user_id } : {}) },
+    ...(opts.sends_to !== undefined ? { sends_to: opts.sends_to } : {}),
+    db: testDb,
+    get: directGet(opts.responses, requests),
+  };
+  const data = await target.render(ctx, opts.at ?? null, opts.reload ? { reload: true } : undefined);
+  return { data, requests, text: JSON.stringify(data) } as unknown as Rendered;
+};
+const callGlance = async (opts: { db?: any; responses: DirectResponder }) => {
+  const requests: string[] = [];
+  const testDb = opts.db ?? (await db.open());
+  return await (sentryExt.pages!["investigations"] as any).glance({
+    account: { signed_in: true },
+    db: testDb,
+    get: directGet(opts.responses, requests),
+  });
+};
+
 test("transcripts detail attributes each turn to its own author and hides Open local thread on mixed-author conversations", async () => {
   const spans: Span[] = [
     { at: recentAt(3), trace: "mix-t1", "user.id": "1", "meh.project": "app", "gen_ai.conversation.id": "c-shared", "gen_ai.operation.name": "invoke_agent", "gen_ai.request.model": "opus", "meh.thread.title": "Handed-off thread", "span.duration": 10_000, "gen_ai.input.messages": JSON.stringify([{ role: "user", parts: [{ type: "text", content: "Start work" }] }]) },
     { at: recentAt(1), trace: "mix-t2", "user.id": "2", "user.name": "Maya Chen", "meh.project": "app", "gen_ai.conversation.id": "c-shared", "gen_ai.operation.name": "invoke_agent", "gen_ai.request.model": "opus", "meh.thread.title": "Handed-off thread", "span.duration": 10_000, "gen_ai.input.messages": JSON.stringify([{ role: "user", parts: [{ type: "text", content: "Maya follow-up" }] }]) },
   ];
-  const filteredToMaya = await render.page({
-    account: { user_id: "1", sends_to: sendsTo("app"), responses: transcriptsResponder(spans) },
+  const filteredToMaya = await callPage("transcripts", {
+    user_id: "1",
+    sends_to: sendsTo("app"),
+    responses: transcriptsResponder(spans),
     at: { view: "detail", conversationId: "c-shared", from: { view: "conversations", person: "2", range: "month" } } as TranscriptsAt,
   });
   assert.equal(findRowByTitle(filteredToMaya, "Open local thread"), undefined, "must not expose Open local thread on mixed-author conversation");
   assert.ok(findRowByTitle(filteredToMaya, "Me") && findRowByTitle(filteredToMaya, "Maya Chen"), "each turn keeps its own author");
 
-  const unfiltered = await render.page({
-    account: { user_id: "1", sends_to: sendsTo("app"), responses: transcriptsResponder(spans) },
+  const unfiltered = await callPage("transcripts", {
+    user_id: "1",
+    sends_to: sendsTo("app"),
+    responses: transcriptsResponder(spans),
     at: { view: "detail", conversationId: "c-shared", from: { view: "conversations", range: "month" } } as TranscriptsAt,
   });
   assert.equal(findRowByTitle(unfiltered, "Open local thread"), undefined, "mixed-author conversation never exposes Open local thread");
@@ -961,8 +1175,10 @@ test("transcripts detail fetches the 50 most recent turns and Continue in new th
     "gen_ai.input.messages": JSON.stringify([{ role: "user", parts: [{ type: "text", content: `USER_TURN_${i + 1} ` + "x".repeat(350) }] }]),
     "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: `ASSISTANT_TURN_${i + 1} ` + "y".repeat(900) }] }]),
   }));
-  const det = await render.page({
-    account: { user_id: "1", sends_to: sendsTo("app"), responses: transcriptsResponder(spans) },
+  const det = await callPage("transcripts", {
+    user_id: "1",
+    sends_to: sendsTo("app"),
+    responses: transcriptsResponder(spans),
     at: { view: "detail", conversationId: "c-55" } as TranscriptsAt,
   });
   assert.ok(quietsOf(det).includes("Showing the 50 most recent turns."));
@@ -985,8 +1201,10 @@ test("transcripts scopes failing command denominators past top-100 other command
     { at: recentAt(2), n: 4, "user.id": "2", "meh.project": "app", "gen_ai.conversation.id": "c-fc-2", "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "Bash", "meh.command": "flaky-check", "meh.commands.count": 1, "span.duration": 200 },
     { at: recentAt(2), n: 1, "user.id": "2", "meh.project": "app", "gen_ai.conversation.id": "c-fc-2", "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "Bash", "meh.command": "flaky-check", "meh.commands.count": 1, "error.type": "tool_failed", "span.duration": 200 },
   ];
-  const team = await render.page({
-    account: { user_id: "1", sends_to: sendsTo("app"), responses: transcriptsResponder(spans) },
+  const team = await callPage("transcripts", {
+    user_id: "1",
+    sends_to: sendsTo("app"),
+    responses: transcriptsResponder(spans),
   });
   const cmdRow = findRowByTitle(team, "flaky-check failed for 2 of 2 people");
   assert.ok(cmdRow, "flaky-check pattern should render");
@@ -1002,8 +1220,10 @@ test("transcripts warns on partial table scans, sorts drill-downs newest-first, 
     { at: recentAt(0.05), n: 1, trace: "d-new", "user.id": "2", "user.name": "Maya", "meh.project": "app", "gen_ai.conversation.id": "d-conv-newest", "gen_ai.operation.name": "invoke_agent", "gen_ai.request.model": "opus", "meh.thread.title": "Newest failure", "span.duration": 5000 },
     { at: recentAt(0.05), n: 1, "user.id": "2", "meh.project": "app", "gen_ai.conversation.id": "d-conv-newest", "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "Bash", "meh.command": "pnpm test", "meh.commands.count": 1, "error.type": "tool_failed", "span.duration": 200 },
   ];
-  const drilled = await render.page({
-    account: { user_id: "1", sends_to: sendsTo("app"), responses: transcriptsResponder(spans, { status: 403 }, () => true) },
+  const drilled = await callPage("transcripts", {
+    user_id: "1",
+    sends_to: sendsTo("app"),
+    responses: transcriptsResponder(spans, { status: 403 }, () => true),
     at: { view: "conversations", range: "month", drill: { kind: "command", project: "app", command: "pnpm test", label: "pnpm test failed (app)" } } as TranscriptsAt,
   });
   assert.ok(quietsOf(drilled).includes("Showing partial results from Sentry."));
@@ -1026,8 +1246,10 @@ test("transcripts preserves fresh single-turn conversation metadata despite >100
       "meh.thread.title": "Fresh single-turn thread", "span.duration": 8000,
     },
   ];
-  const view = await render.page({
-    account: { user_id: "1", sends_to: sendsTo("app"), responses: transcriptsResponder(spans) },
+  const view = await callPage("transcripts", {
+    user_id: "1",
+    sends_to: sendsTo("app"),
+    responses: transcriptsResponder(spans),
     at: { view: "conversations", range: "month" } as TranscriptsAt,
   });
   const first = sectionNode(view, "Recent conversations")?.rows[0];
@@ -1039,12 +1261,13 @@ test("transcripts never double-counts dual-field root cost across Team, Conversa
   const spans: Span[] = [
     { at: recentAt(2), trace: "df-1", "user.id": "1", "meh.project": "app", "gen_ai.conversation.id": "c-df", "gen_ai.operation.name": "invoke_agent", "gen_ai.request.model": "opus", "meh.thread.title": "Dual field turn", "span.duration": 10_000, "gen_ai.cost.total_tokens": 0.42, "meh.cost_usd": 0.42 },
   ];
-  const team = await render.page({ account: { user_id: "1", sends_to: sendsTo("app"), responses: transcriptsResponder(spans) } });
+  const resp = transcriptsResponder(spans);
+  const team = await callPage("transcripts", { user_id: "1", sends_to: sendsTo("app"), responses: resp });
   assert.ok(under(team, "By person")![0].says.endsWith("$0.42"), `Team must show $0.42, got ${under(team, "By person")![0].says}`);
-  const convs = await render.page({ account: { user_id: "1", sends_to: sendsTo("app"), responses: transcriptsResponder(spans) }, at: { view: "conversations", range: "month" } as TranscriptsAt });
+  const convs = await callPage("transcripts", { user_id: "1", sends_to: sendsTo("app"), responses: resp, at: { view: "conversations", range: "month" } as TranscriptsAt });
   assert.equal(statBy(convs, "Spend")?.value, "$0.42");
   assert.ok(sectionNode(convs, "Recent conversations")?.rows[0].says.endsWith("$0.42"));
-  const det = await render.page({ account: { user_id: "1", sends_to: sendsTo("app"), responses: transcriptsResponder(spans) }, at: { view: "detail", conversationId: "c-df" } as TranscriptsAt });
+  const det = await callPage("transcripts", { user_id: "1", sends_to: sendsTo("app"), responses: resp, at: { view: "detail", conversationId: "c-df" } as TranscriptsAt });
   assert.ok(quietsOf(det)[0]!.endsWith("$0.42"));
 });
 
@@ -1057,10 +1280,11 @@ test("transcripts cost-shift drill-down preserves agent constraint and excludes 
       { at: atMs, n: 6, trace: `cs-claude-${ago}`, "user.id": "1", "meh.project": "app", "gen_ai.conversation.id": "conv-claude", "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "claude", "gen_ai.request.model": "shared-model", "meh.thread.title": "Claude thread", "span.duration": 10_000, "gen_ai.cost.total_tokens": 0.50 * wave(ago) },
     ];
   });
-  const team = await render.page({ account: { user_id: "1", sends_to: sendsTo("app"), responses: transcriptsResponder(spans) } });
+  const resp = transcriptsResponder(spans);
+  const team = await callPage("transcripts", { user_id: "1", sends_to: sendsTo("app"), responses: resp });
   const shiftRow = findRowByTitle(team, "shared-model costs less per turn");
   assert.ok(shiftRow && shiftRow.open.drill.agent === "codex");
-  const drilled = await team.open("shared-model costs less per turn");
+  const drilled = await callPage("transcripts", { user_id: "1", sends_to: sendsTo("app"), responses: resp, at: shiftRow.open });
   const convTitles = titles(sectionNode(drilled, "Recent conversations")?.rows) ?? [];
   assert.deepEqual(convTitles, ["Codex thread"]);
 });
@@ -1070,12 +1294,10 @@ test("transcripts ignores org membership id collisions, fits 2-page members with
     { at: recentAt(2), trace: "col-1", "user.id": "2", "user.name": "Span Maya", "meh.project": "app", "gen_ai.conversation.id": "c-col-1", "gen_ai.operation.name": "invoke_agent", "gen_ai.request.model": "opus", "meh.thread.title": "Maya thread", "span.duration": 5000 },
     { at: recentAt(2), trace: "col-2", "user.id": "3", "user.name": "Leo Park", "meh.project": "app", "gen_ai.conversation.id": "c-col-2", "gen_ai.operation.name": "invoke_agent", "gen_ai.request.model": "opus", "meh.thread.title": "Leo thread", "span.duration": 5000 },
   ];
-  const team = await render.page({
-    account: {
-      user_id: "1",
-      sends_to: sendsTo("app"),
-      responses: transcriptsResponder(spans, { json: [{ id: "3", name: "Maya Org", user: { id: "2", name: "Maya Reyes" } }] }),
-    },
+  const team = await callPage("transcripts", {
+    user_id: "1",
+    sends_to: sendsTo("app"),
+    responses: transcriptsResponder(spans, { json: [{ id: "3", name: "Maya Org", user: { id: "2", name: "Maya Reyes" } }] }),
   });
   const names = titles(under(team, "By person"))!;
   assert.ok(names.includes("Maya Reyes") && names.includes("Leo Park"), `membership id 3 must not overwrite user.id 3: ${JSON.stringify(names)}`);
@@ -1096,7 +1318,11 @@ test("transcripts ignores org membership id collisions, fits 2-page members with
     assert.ok(label.startsWith("User ") && !hasLoneSurrogate(label), `lone surrogate in ${JSON.stringify(label)}`);
   }
 
-  const coldFull = await render.page(at("calculator"));
+  const coldFull = await callPage("transcripts", {
+    user_id: "1",
+    sends_to: sendsTo("calculator"),
+    responses: explored("calculator"),
+  });
   assert.ok(coldFull.requests.length <= 18, `cold Team requests (${coldFull.requests.length}) must leave room for 2-page members within 20-request cap`);
 });
 
@@ -1108,8 +1334,10 @@ test("transcripts detail hides Open local thread on 51-turn conversation when tu
       "gen_ai.operation.name": "invoke_agent", "gen_ai.request.model": "opus", "meh.thread.title": "Long mixed thread", "span.duration": 10_000,
     })),
   ];
-  const det = await render.page({
-    account: { user_id: "1", sends_to: sendsTo("app"), responses: transcriptsResponder(spans) },
+  const det = await callPage("transcripts", {
+    user_id: "1",
+    sends_to: sendsTo("app"),
+    responses: transcriptsResponder(spans),
     at: { view: "detail", conversationId: "c-51-mixed" } as TranscriptsAt,
   });
   assert.equal(findRowByTitle(det, "Open local thread"), undefined, "older turn 1 by teammate must suppress Open local thread");
@@ -1125,8 +1353,10 @@ test("transcripts scopes legacy cost past 101 contributors and 11 models without
     { at: recentAt(4), n: 6, trace: "me-leg", "user.id": "1", "meh.project": "app", "gen_ai.conversation.id": "c-me", "gen_ai.operation.name": "invoke_agent", "gen_ai.request.model": "opus", "meh.thread.title": "Me legacy", "span.duration": 5000, "meh.cost_usd": 0.4 },
     { at: recentAt(3), n: 6, trace: "me-new", "user.id": "1", "meh.project": "app", "gen_ai.conversation.id": "c-me", "gen_ai.operation.name": "invoke_agent", "gen_ai.request.model": "opus", "meh.thread.title": "Me new", "span.duration": 5000, "gen_ai.cost.total_tokens": 0.6 },
   ];
-  const team101 = await render.page({
-    account: { user_id: "1", sends_to: sendsTo("app"), responses: transcriptsResponder(spans101) },
+  const team101 = await callPage("transcripts", {
+    user_id: "1",
+    sends_to: sendsTo("app"),
+    responses: transcriptsResponder(spans101),
   });
   const meRow = findRowByTitle(team101, "Me");
   assert.ok(meRow && meRow.says.endsWith("$6.00"), `Me spend must include both legacy $2.40 and new $3.60 = $6.00, got ${meRow?.says}`);
@@ -1146,8 +1376,10 @@ test("transcripts scopes legacy cost past 101 contributors and 11 models without
         ];
     return [...filler, ...steadyMixed];
   });
-  const team11 = await render.page({
-    account: { user_id: "1", sends_to: sendsTo("app"), responses: transcriptsResponder(spans11Models) },
+  const team11 = await callPage("transcripts", {
+    user_id: "1",
+    sends_to: sendsTo("app"),
+    responses: transcriptsResponder(spans11Models),
   });
   assert.equal(findRowByTitle(team11, "steady-mixed costs less per turn"), undefined, "mixed-version model outside global legacy top-10 must not fabricate $1.00 -> $0.50 drop");
 });
@@ -1171,14 +1403,12 @@ test("transcripts fetches 2-page members sequentially before Team parallel batch
     ],
   });
   const seenOrder: { url: string; pages?: number }[] = [];
-  const team = await render.page({
-    account: {
-      user_id: "1",
-      sends_to: sendsTo("app"),
-      responses: (url, request) => {
-        seenOrder.push({ url, pages: request.pages });
-        return base(url);
-      },
+  const team = await callPage("transcripts", {
+    user_id: "1",
+    sends_to: sendsTo("app"),
+    responses: (url, request) => {
+      seenOrder.push({ url, pages: request.pages });
+      return base(url);
     },
   });
   assert.ok(seenOrder[0]?.url.endsWith("/organizations/acme/members/"), "members must run sequentially before parallel Team queries");
@@ -2974,7 +3204,7 @@ test("investigations uses 15s TTL when running/processing/pending and 2m TTL whe
       "acme/s1": sampleInvItem({ id: "s1", workflowStatus: "completed" }),
     },
   };
-  await render.page({ page: "investigations", db: testDb, account: { responses: makeInvResponder(runningFixture) } });
+  await callPage("investigations", { db: testDb, responses: makeInvResponder(runningFixture) });
   const ovRunningRow = (await testDb.query("SELECT fetched_ms, expires_ms FROM cache WHERE cache_key=?", ["inv_ov|acme|active"]))[0];
   assert.equal(Number(ovRunningRow?.["expires_ms"]) - Number(ovRunningRow?.["fetched_ms"]), 15_000, "running overview must use 15s TTL");
 
@@ -2982,23 +3212,21 @@ test("investigations uses 15s TTL when running/processing/pending and 2m TTL whe
     active: { acme: [sampleInvItem({ id: "s1", workflowStatus: "completed" }), sampleInvItem({ id: "s2", workflowStatus: "failed" })] },
     details: runningFixture.details,
   };
-  await render.page({ page: "investigations", db: testDb, reload: true, account: { responses: makeInvResponder(settledFixture) } });
+  await callPage("investigations", { db: testDb, reload: true, responses: makeInvResponder(settledFixture) });
   const ovSettledRow = (await testDb.query("SELECT fetched_ms, expires_ms FROM cache WHERE cache_key=?", ["inv_ov|acme|active"]))[0];
   assert.equal(Number(ovSettledRow?.["expires_ms"]) - Number(ovSettledRow?.["fetched_ms"]), 120_000, "settled overview must use 2m TTL");
 
-  await render.page({
-    page: "investigations",
+  await callPage("investigations", {
     db: testDb,
-    account: { responses: makeInvResponder(runningFixture) },
+    responses: makeInvResponder(runningFixture),
     at: { view: "detail", org: "acme", status: "active", id: "r1" },
   });
   const dtRunningRow = (await testDb.query("SELECT fetched_ms, expires_ms FROM cache WHERE cache_key=?", ["inv_dt2|acme|r1"]))[0];
   assert.equal(Number(dtRunningRow?.["expires_ms"]) - Number(dtRunningRow?.["fetched_ms"]), 15_000, "running detail must use 15s TTL");
 
-  await render.page({
-    page: "investigations",
+  await callPage("investigations", {
     db: testDb,
-    account: { responses: makeInvResponder(runningFixture) },
+    responses: makeInvResponder(runningFixture),
     at: { view: "detail", org: "acme", status: "active", id: "s1" },
   });
   const dtSettledRow = (await testDb.query("SELECT fetched_ms, expires_ms FROM cache WHERE cache_key=?", ["inv_dt2|acme|s1"]))[0];
@@ -3413,58 +3641,36 @@ test("investigations glance invalidates cached overview and detail when a high-s
     },
   };
 
-  const ov1 = await render.page({
-    page: "investigations",
-    db: testDb,
-    account: { responses: makeInvResponder(v1Fixture) },
-  });
+  const ov1 = await callPage("investigations", { db: testDb, responses: makeInvResponder(v1Fixture) });
   assert.ok(findRowByTitle(ov1, "Initial incident"));
 
-  const dt1 = await render.page({
-    page: "investigations",
+  const dt1 = await callPage("investigations", {
     db: testDb,
-    account: { responses: makeInvResponder(v1Fixture) },
+    responses: makeInvResponder(v1Fixture),
     at: { view: "detail", org: "acme", status: "active", id: "inv-1" },
   });
   assert.match(markdownOf(dt1), /First summary/);
 
-  const warmOv = await render.page({
-    page: "investigations",
-    db: testDb,
-    account: { responses: makeInvResponder(v2Fixture) },
-  });
+  const warmOv = await callPage("investigations", { db: testDb, responses: makeInvResponder(v2Fixture) });
   assert.equal(warmOv.requests.length, 0);
   assert.equal(findRowByTitle(warmOv, "New critical incident"), undefined);
 
-  const glanced = await render.glance({
-    page: "investigations",
-    db: testDb,
-    account: { responses: makeInvResponder(v2Fixture) },
-  });
+  const glanced = await callGlance({ db: testDb, responses: makeInvResponder(v2Fixture) });
   assert.deepEqual(glanced, { latest: "inv:acme@1", tone: "bad" });
 
-  const reopened = await render.page({
-    page: "investigations",
-    db: testDb,
-    account: { responses: makeInvResponder(v2Fixture) },
-  });
+  const reopened = await callPage("investigations", { db: testDb, responses: makeInvResponder(v2Fixture) });
   assert.ok(reopened.requests.length > 0, "opening overview after new glance event must bypass stale cache");
   assert.ok(findRowByTitle(reopened, "New critical incident"));
 
-  const reopenedDt = await render.page({
-    page: "investigations",
+  const reopenedDt = await callPage("investigations", {
     db: testDb,
-    account: { responses: makeInvResponder(v2Fixture) },
+    responses: makeInvResponder(v2Fixture),
     at: { view: "detail", org: "acme", status: "active", id: "inv-1" },
   });
   assert.ok(reopenedDt.requests.length > 0, "previous top investigation detail cache should also be invalidated");
   assert.match(markdownOf(reopenedDt), /Updated summary/);
 
-  const warmAgain = await render.page({
-    page: "investigations",
-    db: testDb,
-    account: { responses: makeInvResponder(v2Fixture) },
-  });
+  const warmAgain = await callPage("investigations", { db: testDb, responses: makeInvResponder(v2Fixture) });
   assert.equal(warmAgain.requests.length, 0, "overview hits cache again once state matches");
 });
 
@@ -3487,19 +3693,14 @@ test("investigations sorts orgs deterministically, avoids persisting 404 orgs, a
     onRequest,
   });
 
-  const cold = await render.page({
-    page: "investigations",
-    db: testDb,
-    account: { responses: makeInvResponder(makeUnsorted()) },
-  });
+  const cold = await callPage("investigations", { db: testDb, responses: makeInvResponder(makeUnsorted()) });
   assert.deepEqual(labels(pickOf(cold, "Org")), ["alpha", "mid", "zeta"]);
   assert.equal(pickOf(cold, "Org")?.chosen.org, "alpha");
   assert.ok(findRowByTitle(cold, "Alpha issue"));
 
-  const switched404 = await render.page({
-    page: "investigations",
+  const switched404 = await callPage("investigations", {
     db: testDb,
-    account: { responses: makeInvResponder(makeUnsorted()) },
+    responses: makeInvResponder(makeUnsorted()),
     at: { view: "overview", org: "mid", status: "active" },
   });
   assert.match(nothingOf(switched404)?.title ?? "", /Investigations aren't enabled for mid/);
@@ -3509,17 +3710,14 @@ test("investigations sorts orgs deterministically, avoids persisting 404 orgs, a
   await testDb.batch([{ sql: "INSERT OR REPLACE INTO kv VALUES ('inv_org', 'mid', ?)", params: [now] }]);
   const seenUrls: string[] = [];
   alphaItems = [sampleInvItem({ id: "a1", title: "Alpha issue", workflowStatus: "completed", dateUpdated: t2 })];
-  const fellThrough = await render.glance({
-    page: "investigations",
+  const fellThrough = await callGlance({
     db: testDb,
-    account: {
-      responses: makeInvResponder(
-        makeUnsorted((url) => {
-          seenUrls.push(url);
-          return undefined;
-        }),
-      ),
-    },
+    responses: makeInvResponder(
+      makeUnsorted((url) => {
+        seenUrls.push(url);
+        return undefined;
+      }),
+    ),
   });
   assert.deepEqual(fellThrough, { latest: "inv:alpha@1" });
   assert.ok(seenUrls[0]?.includes("/organizations/mid/notebooks/"));
@@ -3528,11 +3726,7 @@ test("investigations sorts orgs deterministically, avoids persisting 404 orgs, a
   assert.equal(repairedOrg[0]?.["value"], "alpha", "glance must update inv_org when preferred org is 404");
 
   await testDb.batch([{ sql: "INSERT OR REPLACE INTO kv VALUES ('inv_org', 'removed-org', ?)", params: [now] }]);
-  const removedGlance = await render.glance({
-    page: "investigations",
-    db: testDb,
-    account: { responses: makeInvResponder(makeUnsorted()) },
-  });
+  const removedGlance = await callGlance({ db: testDb, responses: makeInvResponder(makeUnsorted()) });
   assert.deepEqual(removedGlance, { latest: "inv:alpha@1" });
 });
 
@@ -3566,21 +3760,16 @@ test("investigations rejects malformed list items, empty detail payloads, and co
     },
   };
 
-  const ov = await render.page({
-    page: "investigations",
-    db: testDb,
-    account: { responses: makeInvResponder(fixture) },
-  });
+  const ov = await callPage("investigations", { db: testDb, responses: makeInvResponder(fixture) });
   const listNode = viewNodes(ov).find((n: any) => n.view === "rows" && n.find === "Filter investigations");
   assert.equal(listNode?.rows.length, 1);
   assert.equal(listNode?.rows[0]?.title, "Real investigation");
   assert.ok(!ov.text.includes("[object Object]"));
 
   for (const badId of ["empty", "bad-id"]) {
-    const dt = await render.page({
-      page: "investigations",
+    const dt = await callPage("investigations", {
       db: testDb,
-      account: { responses: makeInvResponder(fixture) },
+      responses: makeInvResponder(fixture),
       at: { view: "detail", org: "acme", status: "active", id: badId },
     });
     assert.equal(nothingOf(dt)?.title, "Nothing to show");
@@ -3589,10 +3778,9 @@ test("investigations rejects malformed list items, empty detail payloads, and co
     assert.equal(cachedBad.length, 0, "malformed detail must not be cached");
   }
 
-  const goodDt = await render.page({
-    page: "investigations",
+  const goodDt = await callPage("investigations", {
     db: testDb,
-    account: { responses: makeInvResponder(fixture) },
+    responses: makeInvResponder(fixture),
     at: { view: "detail", org: "acme", status: "active", id: "good-1" },
   });
   const actionRows = sectionNode(goodDt, "Suggested actions")?.rows ?? [];
@@ -3621,27 +3809,25 @@ test("investigations 404 fallback agrees between glance and default render, and 
       details: { "beta/b-1": detailVersion, "beta/wrong-id": { ...baseDetail, id: "b-999" } },
     });
 
-  const g = await render.glance({ page: "investigations", db: testDb, account: { responses: responder() } });
+  const g = await callGlance({ db: testDb, responses: responder() });
   assert.equal(g, undefined, "initial glance baseline on beta must be silent");
 
-  const defaultOv = await render.page({ page: "investigations", db: testDb, account: { responses: responder() } });
+  const defaultOv = await callPage("investigations", { db: testDb, responses: responder() });
   assert.ok(defaultOv.text.includes("Beta outage"), "default render must show the same fallback org glance acknowledged");
 
-  const explicitAlpha = await render.page({
-    page: "investigations",
+  const explicitAlpha = await callPage("investigations", {
     db: testDb,
-    account: { responses: responder() },
+    responses: responder(),
     at: { view: "overview", org: "alpha", status: "active" },
   });
   assert.equal(nothingOf(explicitAlpha)?.title, "Investigations aren't enabled for alpha");
 
-  const stillBeta = await render.page({ page: "investigations", db: testDb, account: { responses: responder() } });
+  const stillBeta = await callPage("investigations", { db: testDb, responses: responder() });
   assert.ok(stillBeta.text.includes("Beta outage"), "explicitly viewing a 404 org must not overwrite inv_org");
 
-  const dt1 = await render.page({
-    page: "investigations",
+  const dt1 = await callPage("investigations", {
     db: testDb,
-    account: { responses: responder() },
+    responses: responder(),
     at: { view: "detail", org: "beta", status: "active", id: "b-1" },
   });
   assert.ok(dt1.text.includes("Initial root cause v1"));
@@ -3649,26 +3835,19 @@ test("investigations 404 fallback agrees between glance and default render, and 
   activeVersion = [sampleInvItem({ id: "b-1", title: "Beta outage", dateUpdated: "2026-12-27T12:00:00Z", workflowStatus: "failed" })];
   detailVersion = { ...baseDetail, dateUpdated: "2026-12-27T12:00:00Z", summaryDescription: "Updated root cause v2" };
 
-  const refreshedOv = await render.page({
-    page: "investigations",
-    db: testDb,
-    reload: true,
-    account: { responses: responder() },
-  });
+  const refreshedOv = await callPage("investigations", { db: testDb, reload: true, responses: responder() });
   assert.ok(refreshedOv.requests.length > 0);
 
-  const dt2 = await render.page({
-    page: "investigations",
+  const dt2 = await callPage("investigations", {
     db: testDb,
-    account: { responses: responder() },
+    responses: responder(),
     at: { view: "detail", org: "beta", status: "active", id: "b-1" },
   });
   assert.ok(dt2.text.includes("Updated root cause v2"), "overview reload must invalidate cached detail");
 
-  const wrongIdDt = await render.page({
-    page: "investigations",
+  const wrongIdDt = await callPage("investigations", {
     db: testDb,
-    account: { responses: responder() },
+    responses: responder(),
     at: { view: "detail", org: "beta", status: "active", id: "wrong-id" },
   });
   assert.equal(nothingOf(wrongIdDt)?.title, "Nothing to show");
@@ -3849,21 +4028,20 @@ test("investigations acknowledges unread events per-org with distinct latest for
   };
   const responder = () => makeInvResponder({ orgs, active });
 
-  assert.equal(await render.glance({ page: "investigations", db: testDb, account: { responses: responder() } }), undefined);
+  assert.equal(await callGlance({ db: testDb, responses: responder() }), undefined);
 
   active["alpha"] = [sampleInvItem({ id: "a1", workflowStatus: "awaiting_input", dateUpdated: t2 })];
   active["beta"] = [sampleInvItem({ id: "b1", workflowStatus: "failed", dateUpdated: t2 })];
-  const bothUnread = await render.glance({ page: "investigations", db: testDb, account: { responses: responder() } });
+  const bothUnread = await callGlance({ db: testDb, responses: responder() });
   assert.deepEqual(bothUnread, { latest: "inv:alpha@1,beta@1", tone: "bad" });
 
-  await render.page({
-    page: "investigations",
+  await callPage("investigations", {
     db: testDb,
-    account: { responses: responder() },
+    responses: responder(),
     at: { view: "overview", org: "alpha", status: "active" },
   });
 
-  const onlyBetaUnread = await render.glance({ page: "investigations", db: testDb, account: { responses: responder() } });
+  const onlyBetaUnread = await callGlance({ db: testDb, responses: responder() });
   assert.deepEqual(
     onlyBetaUnread,
     { latest: "inv:beta@1", tone: "bad" },
@@ -3871,45 +4049,42 @@ test("investigations acknowledges unread events per-org with distinct latest for
   );
   assert.ok(onlyBetaUnread?.latest !== bothUnread?.latest);
 
-  await render.page({
-    page: "investigations",
+  await callPage("investigations", {
     db: testDb,
-    account: { responses: responder() },
+    responses: responder(),
     at: { view: "overview", org: "alpha", status: "active" },
   });
   assert.deepEqual(
-    await render.glance({ page: "investigations", db: testDb, account: { responses: responder() } }),
+    await callGlance({ db: testDb, responses: responder() }),
     { latest: "inv:beta@1", tone: "bad" },
     "reopening alpha must keep latest deterministic so it never loops",
   );
 
   active["alpha"] = [sampleInvItem({ id: "a1", workflowStatus: "completed", dateUpdated: t3 })];
   assert.deepEqual(
-    await render.glance({ page: "investigations", db: testDb, account: { responses: responder() } }),
+    await callGlance({ db: testDb, responses: responder() }),
     { latest: "inv:alpha@2,beta@1", tone: "bad" },
     "new completed event in alpha must still preserve unacknowledged bad tone from beta",
   );
 
-  await render.page({
-    page: "investigations",
+  await callPage("investigations", {
     db: testDb,
-    account: { responses: responder() },
+    responses: responder(),
     at: { view: "overview", org: "beta", status: "active" },
   });
   assert.deepEqual(
-    await render.glance({ page: "investigations", db: testDb, account: { responses: responder() } }),
+    await callGlance({ db: testDb, responses: responder() }),
     { latest: "inv:alpha@2" },
     "opening beta clears beta's bad tone while keeping alpha's new completed dot visible",
   );
 
-  await render.page({
-    page: "investigations",
+  await callPage("investigations", {
     db: testDb,
-    account: { responses: responder() },
+    responses: responder(),
     at: { view: "overview", org: "alpha", status: "active" },
   });
   assert.equal(
-    await render.glance({ page: "investigations", db: testDb, account: { responses: responder() } }),
+    await callGlance({ db: testDb, responses: responder() }),
     undefined,
     "once all orgs are opened and acknowledged, glance returns undefined to clear the dot cleanly",
   );
@@ -3932,7 +4107,7 @@ test("investigations glance keeps shared orgs cache untouched on cold pages: 1 d
     return { json: [sampleInvItem({ id: "a1", workflowStatus: "running" })] };
   };
 
-  await render.glance({ page: "investigations", db: testDb, account: { responses: orgResponder } });
+  await callGlance({ db: testDb, responses: orgResponder });
   const orgReq = seen.find((r) => r.url === "https://sentry.io/api/0/organizations/");
   assert.equal(orgReq?.pages, 1, "cold glance org discovery must pass { pages: 1 }");
   assert.ok(seen.length <= 5, `cold glance must stay within 5-request budget, got ${seen.length}`);
@@ -3940,11 +4115,11 @@ test("investigations glance keeps shared orgs cache untouched on cold pages: 1 d
   assert.equal((await testDb.query("SELECT slug FROM orgs")).length, 0, "cold glance must NOT overwrite shared orgs table");
 
   seen.length = 0;
-  await render.glance({ page: "investigations", db: testDb, account: { responses: orgResponder } });
+  await callGlance({ db: testDb, responses: orgResponder });
   assert.equal(seen.filter((r) => r.url === "https://sentry.io/api/0/organizations/").length, 0, "warm glance must reuse inv_glance_orgs without refetching");
 
   seen.length = 0;
-  const ov = await render.page({ page: "investigations", db: testDb, account: { responses: orgResponder } });
+  const ov = await callPage("investigations", { db: testDb, responses: orgResponder });
   assert.deepEqual(labels(pickOf(ov, "Org")), ["alpha", "beta"], "overview must still discover page-2 orgs after cold glance");
 
   const rotDb = await db.open();
@@ -3974,11 +4149,11 @@ test("investigations glance keeps shared orgs cache untouched on cold pages: 1 d
       return undefined;
     },
   });
-  await render.glance({ page: "investigations", db: rotDb, account: { responses: rotResponder } });
+  await callGlance({ db: rotDb, responses: rotResponder });
   assert.ok(rotUrls.some((u) => u.includes("/organizations/beta/")) && rotUrls.some((u) => u.includes("/organizations/gamma/")));
 
   rotUrls.length = 0;
-  await render.glance({ page: "investigations", db: rotDb, account: { responses: rotResponder } });
+  await callGlance({ db: rotDb, responses: rotResponder });
   assert.ok(rotUrls.some((u) => u.includes("/organizations/zeta/")), "persistent 503 on beta/gamma must still advance rotation to reach healthy zeta");
 
   const budgetDb = await db.open();
@@ -4030,18 +4205,18 @@ test("investigations glance ignores old running/failed items sliding into top-10
   let current: unknown[] = initialTen;
   const responder = () => makeInvResponder({ active: { acme: current } });
 
-  assert.equal(await render.glance({ page: "investigations", db: testDb, account: { responses: responder() } }), undefined);
+  assert.equal(await callGlance({ db: testDb, responses: responder() }), undefined);
 
   current = [oldRunning11, ...initialTen.slice(1)];
   assert.equal(
-    await render.glance({ page: "investigations", db: testDb, account: { responses: responder() } }),
+    await callGlance({ db: testDb, responses: responder() }),
     undefined,
     "old 11th running item receiving a heartbeat must not fire a false unread event",
   );
 
   current = [oldRunning11, ...initialTen.slice(2), oldFailed12];
   assert.equal(
-    await render.glance({ page: "investigations", db: testDb, account: { responses: responder() } }),
+    await callGlance({ db: testDb, responses: responder() }),
     undefined,
     "old 11th failed item sliding into top 10 must not fire a false unread event",
   );
@@ -4051,7 +4226,7 @@ test("investigations glance ignores old running/failed items sliding into top-10
     ...initialTen.slice(2),
   ];
   assert.deepEqual(
-    await render.glance({ page: "investigations", db: testDb, account: { responses: responder() } }),
+    await callGlance({ db: testDb, responses: responder() }),
     { latest: "inv:acme@1" },
     "once silently recorded in seen, a subsequent running -> completed transition must fire",
   );
@@ -4064,13 +4239,13 @@ test("investigations glance ignores old running/failed items sliding into top-10
   });
   current = [failedNew, ...initialTen.slice(1)];
   assert.deepEqual(
-    await render.glance({ page: "investigations", db: testDb, account: { responses: responder() } }),
+    await callGlance({ db: testDb, responses: responder() }),
     { latest: "inv:acme@2", tone: "bad" },
   );
 
   current = [...initialTen.slice(1)];
   assert.deepEqual(
-    await render.glance({ page: "investigations", db: testDb, account: { responses: responder() } }),
+    await callGlance({ db: testDb, responses: responder() }),
     { latest: "inv:acme@2" },
     "archiving/deleting the failed investigation must clear the stale bad tone",
   );
@@ -4088,31 +4263,29 @@ test("investigations detail reload invalidates stale cached overview and prevent
       details: { "acme/inv-1": sampleInvItem({ id: "inv-1", title: "Live query check", workflowStatus: status, dateUpdated: updated }) },
     });
 
-  const ov1 = await render.page({ page: "investigations", db: testDb, account: { responses: responder() } });
+  const ov1 = await callPage("investigations", { db: testDb, responses: responder() });
   assert.equal(findRowByTitle(ov1, "Live query check")?.icon, "running");
 
-  await render.page({
-    page: "investigations",
+  await callPage("investigations", {
     db: testDb,
-    account: { responses: responder() },
+    responses: responder(),
     at: { view: "detail", org: "acme", status: "active", id: "inv-1" },
   });
 
   status = "completed";
   updated = t2;
-  await render.page({
-    page: "investigations",
+  await callPage("investigations", {
     db: testDb,
     reload: true,
-    account: { responses: responder() },
+    responses: responder(),
     at: { view: "detail", org: "acme", status: "active", id: "inv-1" },
   });
 
-  const ovBack = await render.page({ page: "investigations", db: testDb, account: { responses: responder() } });
+  const ovBack = await callPage("investigations", { db: testDb, responses: responder() });
   assert.ok(ovBack.requests.length > 0, "going back after reloaded detail saw status change must invalidate stale overview cache");
   assert.equal(findRowByTitle(ovBack, "Live query check")?.icon, "passed");
 
-  const glanced = await render.glance({ page: "investigations", db: testDb, account: { responses: responder() } });
+  const glanced = await callGlance({ db: testDb, responses: responder() });
   assert.equal(glanced, undefined, "glance must not fire a duplicate event after user already saw completed status");
 });
 
@@ -4833,24 +5006,21 @@ test("traces ignores incomplete error and cost buckets, scopes regressions to to
       ...(err ? [{ at, n: err, is_transaction: 1, transaction: "POST /inc-err", "span.op": "http.server", "span.status": "internal_error", "span.duration": 40 }] : []),
     );
   }
-  const incErrOv = await render.page({
-    page: "traces",
-    account: {
-      responses: makeTracesResponder({
-        spans: incErrSpans,
-        onRequest: (url) => {
-          if (url.includes("/events-timeseries/") && (paramsOf(url).get("query") ?? "").includes("!span.status:")) {
-            const { body } = explores("events-timeseries", incErrSpans, paramsOf(url), false, true);
-            for (const sr of (body as any).timeSeries ?? []) {
-              const vals = sr.values ?? [];
-              for (let j = Math.max(0, vals.length - 10); j < vals.length; j += 1) vals[j].incomplete = true;
-            }
-            return { json: body };
+  const incErrOv = await callPage("traces", {
+    responses: makeTracesResponder({
+      spans: incErrSpans,
+      onRequest: (url) => {
+        if (url.includes("/events-timeseries/") && (paramsOf(url).get("query") ?? "").includes("!span.status:")) {
+          const { body } = explores("events-timeseries", incErrSpans, paramsOf(url), false, true);
+          for (const sr of (body as any).timeSeries ?? []) {
+            const vals = sr.values ?? [];
+            for (let j = Math.max(0, vals.length - 10); j < vals.length; j += 1) vals[j].incomplete = true;
           }
-          return undefined;
-        },
-      }),
-    },
+          return { json: body };
+        }
+        return undefined;
+      },
+    }),
     at: { range: "7d" },
   });
   const incStand = sectionNode(incErrOv, "What stands out among the 10 busiest routes");
@@ -4872,9 +5042,8 @@ test("traces ignores incomplete error and cost buckets, scopes regressions to to
       );
     }
   }
-  const topScopeOv = await render.page({
-    page: "traces",
-    account: { responses: makeTracesResponder({ spans: topScopeSpans }) },
+  const topScopeOv = await callPage("traces", {
+    responses: makeTracesResponder({ spans: topScopeSpans }),
     at: { range: "7d" },
   });
   const errTsReq = topScopeOv.requests.find((u) => u.includes("/events-timeseries/") && (paramsOf(u).get("query") ?? "").includes("!span.status:"));
@@ -4891,9 +5060,8 @@ test("traces ignores incomplete error and cost buckets, scopes regressions to to
       { at, n: 10, is_transaction: 0, "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "zero-base-bot", "span.status": "ok", "span.duration": 5000, "gen_ai.cost.total_tokens": after ? 0.15 : 0 },
     );
   }
-  const zeroCostOv = await render.page({
-    page: "traces",
-    account: { responses: makeTracesResponder({ spans: zeroCostSpans }) },
+  const zeroCostOv = await callPage("traces", {
+    responses: makeTracesResponder({ spans: zeroCostSpans }),
     at: { range: "7d" },
   });
   const zeroFinding = sectionNode(zeroCostOv, "What stands out among the 10 busiest agents")?.rows?.[0];
@@ -4920,9 +5088,8 @@ test("traces ignores incomplete error and cost buckets, scopes regressions to to
       ...(i >= shiftAt + 1 ? { release: "next-bucket-rel" } : {}),
     });
   }
-  const fourOv = await render.page({
-    page: "traces",
-    account: { responses: makeTracesResponder({ spans: fourRegSpans }) },
+  const fourOv = await callPage("traces", {
+    responses: makeTracesResponder({ spans: fourRegSpans }),
     at: { range: "7d" },
   });
   const top3 = sectionNode(fourOv, "What stands out among the 10 busiest routes")?.rows ?? [];
@@ -5033,9 +5200,8 @@ test("traces catches fast busy route outside top-100 by duration, scopes errors 
       "span.status": "ok", "span.duration": i >= shiftAt ? 100 : 1,
     })),
   ];
-  const fastOv = await render.page({
-    page: "traces",
-    account: { responses: makeTracesResponder({ spans: fastBusySpans }) },
+  const fastOv = await callPage("traces", {
+    responses: makeTracesResponder({ spans: fastBusySpans }),
     at: { range: "7d" },
   });
   const fastRows = sectionNode(fastOv, "What stands out among the 10 busiest routes")?.rows ?? [];
@@ -5059,9 +5225,8 @@ test("traces catches fast busy route outside top-100 by duration, scopes errors 
       );
     }
   }
-  const sharedOv = await render.page({
-    page: "traces",
-    account: { responses: makeTracesResponder({ spans: sharedTxSpans }) },
+  const sharedOv = await callPage("traces", {
+    responses: makeTracesResponder({ spans: sharedTxSpans }),
     at: { range: "7d" },
   });
   const sharedErrReq = sharedOv.requests.find((u) => u.includes("/events-timeseries/") && (paramsOf(u).get("query") ?? "").includes("!span.status:"));
@@ -5073,25 +5238,22 @@ test("traces catches fast busy route outside top-100 by duration, scopes errors 
     at, n: 10, is_transaction: 0, "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "steady-inv-bot",
     "span.status": "ok", "span.duration": 5000, "gen_ai.cost.total_tokens": 0.15,
   }));
-  const missingHistOv = await render.page({
-    page: "traces",
-    account: {
-      responses: makeTracesResponder({
-        spans: steadyInvSpans,
-        onRequest: (url) => {
-          if (url.includes("/events-timeseries/") && paramsOf(url).getAll("yAxis").includes("sum(gen_ai.cost.total_tokens)")) {
-            const { body } = explores("events-timeseries", steadyInvSpans, paramsOf(url), false, true);
-            for (const sr of (body as any).timeSeries ?? []) {
-              if (sr.yAxis === "sum(gen_ai.cost.total_tokens)") {
-                sr.values = (sr.values ?? []).slice(-9);
-              }
+  const missingHistOv = await callPage("traces", {
+    responses: makeTracesResponder({
+      spans: steadyInvSpans,
+      onRequest: (url) => {
+        if (url.includes("/events-timeseries/") && paramsOf(url).getAll("yAxis").includes("sum(gen_ai.cost.total_tokens)")) {
+          const { body } = explores("events-timeseries", steadyInvSpans, paramsOf(url), false, true);
+          for (const sr of (body as any).timeSeries ?? []) {
+            if (sr.yAxis === "sum(gen_ai.cost.total_tokens)") {
+              sr.values = (sr.values ?? []).slice(-9);
             }
-            return { json: body };
           }
-          return undefined;
-        },
-      }),
-    },
+          return { json: body };
+        }
+        return undefined;
+      },
+    }),
     at: { range: "7d" },
   });
   const missingStand = sectionNode(missingHistOv, "What stands out among the 10 busiest agents");
