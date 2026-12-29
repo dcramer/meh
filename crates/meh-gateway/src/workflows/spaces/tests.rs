@@ -857,6 +857,15 @@ async fn a_space_cant_be_pinned() {
     )
     .await;
     assert_eq!(why(renamed).1, "rename the space instead");
+    let agent = AgentGateway::new(office.gateway.clone(), office.near.id);
+    let from = meh_proto::event::Sender {
+        thread: office.is().thread_id,
+        title: "Home".into(),
+    };
+    let agent_renamed = agent
+        .rename_thread(office.is().thread_id, "Other".into(), from)
+        .await;
+    assert_eq!(why(agent_renamed).1, "rename the space instead");
 }
 
 #[tokio::test]

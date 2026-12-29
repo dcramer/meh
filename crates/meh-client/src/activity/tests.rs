@@ -1,5 +1,5 @@
 use super::*;
-use meh_link::api::activity::Details;
+use meh_link::api::activity::{Details, PartCounts};
 use std::{fmt::Debug, str::FromStr};
 
 const NOW: u64 = 1_797_976_000_000;
@@ -436,47 +436,66 @@ fn an_answer_is_old_once_a_thread_moved() {
 #[test]
 fn hidden_space_threads_are_left_out_of_thread_breakdown() {
     let mut bench = crate::sidebar::tests::Bench::new();
-    let regular = bench.thread("Regular", |_| ());
-    let space = meh_proto::id::SpaceId::made_at(7);
-    let space_thread = ThreadId::made_at(8);
-    let summary = meh_testing::thread_summary("Home", ProfileId::made_at(1), 1);
-    bench.index.threads.insert(
-        space_thread,
-        meh_link::api::Listed::new(bench.worker, space, summary),
-    );
-    bench.index.spaces.insert(
-        space,
-        meh_link::api::SpaceSummary {
-            thread_id: space_thread,
-            owner_device_id: bench.worker,
-            name: "Home".into(),
-            group: None,
-            icon: None,
-            linked_projects: Default::default(),
-            inputs_rev: 1,
-            has_begun: true,
-            unavailable: false,
-            deleting: false,
+    let regulars: Vec<_> = (1..=5)
+        .map(|n| bench.thread(&format!("Regular {n}"), |_| ()))
+        .collect();
+    let mut add_space = |space_n: u64, thread_n: u64, name: &str| {
+        let space = meh_proto::id::SpaceId::made_at(space_n);
+        let thread = ThreadId::made_at(thread_n);
+        let summary = meh_testing::thread_summary(name, ProfileId::made_at(1), 1);
+        bench.index.threads.insert(
+            thread,
+            meh_link::api::Listed::new(bench.worker, space, summary),
+        );
+        bench.index.spaces.insert(
+            space,
+            meh_link::api::SpaceSummary {
+                thread_id: thread,
+                owner_device_id: bench.worker,
+                name: name.into(),
+                group: None,
+                icon: None,
+                linked_projects: Default::default(),
+                inputs_rev: 1,
+                has_begun: true,
+                unavailable: false,
+                deleting: false,
+            },
+        );
+        (space, thread)
+    };
+    let (home_space, home) = add_space(7, 8, "Home");
+    let (_, launch) = add_space(9, 10, "Launch");
+    let mut threads = vec![
+        Part {
+            id: home,
+            name: Some("Home".into()),
+            amounts: amounts(100, 0),
         },
-    );
+        Part {
+            id: launch,
+            name: Some("Launch".into()),
+            amounts: amounts(80, 0),
+        },
+    ];
+    for (idx, id) in regulars.iter().enumerate() {
+        threads.push(Part {
+            id: *id,
+            name: Some(format!("Regular {}", idx + 1)),
+            amounts: amounts(10, 0),
+        });
+    }
     let found = Activity {
         has_bounds: true,
-        all: amounts(110, 0),
-        threads: vec![
-            Part {
-                id: space_thread,
-                name: Some("Home".into()),
-                amounts: amounts(100, 0),
-            },
-            Part {
-                id: regular,
-                name: Some("Regular".into()),
-                amounts: amounts(10, 0),
-            },
-        ],
+        part_counts: PartCounts {
+            threads: 7,
+            ..PartCounts::default()
+        },
+        all: amounts(230, 0),
+        threads,
         ..Activity::default()
     };
-    let names = |index: &Index| {
+    let run = |index: &Index| {
         breakdown(
             &found,
             &Asked::default(),
@@ -486,14 +505,33 @@ fn hidden_space_threads_are_left_out_of_thread_breakdown() {
             false,
             "",
         )
-        .rows
-        .into_iter()
-        .map(|row| row.name)
-        .collect::<Vec<_>>()
     };
-    assert_eq!(names(&bench.index), ["Regular"]);
+    let off = run(&bench.index);
+    assert_eq!(off.total_rows, 5);
+    assert_eq!(off.toggle_label, None);
+    assert!(off.rows.iter().all(|row| !row.is_other));
+    let off_names: Vec<_> = off.rows.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(
+        off_names,
+        [
+            "Regular 1",
+            "Regular 2",
+            "Regular 3",
+            "Regular 4",
+            "Regular 5"
+        ]
+    );
+
     bench.index.state.advanced.spaces = true;
-    assert_eq!(names(&bench.index), ["Home", "Regular"]);
-    bench.index.spaces.get_mut(&space).unwrap().deleting = true;
-    assert_eq!(names(&bench.index), ["Regular"]);
+    let on = run(&bench.index);
+    assert_eq!(on.total_rows, 7);
+    assert_eq!(on.rows[0].name, "Home");
+    assert_eq!(on.rows[1].name, "Launch");
+    assert!(on.rows.last().is_some_and(|row| row.is_other));
+
+    bench.index.spaces.get_mut(&home_space).unwrap().deleting = true;
+    let deleting = run(&bench.index);
+    assert_eq!(deleting.total_rows, 6);
+    assert_eq!(deleting.rows[0].name, "Launch");
+    assert!(deleting.rows.iter().all(|row| !row.is_other));
 }

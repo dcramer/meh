@@ -690,8 +690,9 @@ impl AppState {
             Told::News(News::DoorAlert { device }) => self.alert_at_the_door(device, cx),
             Told::News(news) => {
                 let settings = matches!(news, News::All { .. } | News::State { .. });
+                let spaces_changed = matches!(news, News::Space { .. });
                 let is_back = matches!(news, News::All { .. });
-                let has_icons = settings || matches!(news, News::Icons { .. });
+                let has_icons = settings || spaces_changed || matches!(news, News::Icons { .. });
                 if is_back && self.shut_out.is_shut_out() {
                     self.shut_out.set(None);
                 }
@@ -707,6 +708,8 @@ impl AppState {
                 if settings {
                     self.limit_copies();
                     self.follow_settings(cx);
+                } else if spaces_changed {
+                    self.follow_diagnostics(cx);
                 }
                 if is_back {
                     cx.emit(AppStateEvent::Back);

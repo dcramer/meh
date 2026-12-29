@@ -12,11 +12,20 @@ files:
   - 'crates/meh-desktop/src/**'
   - 'crates/meh-phone/src/**'
 rule:
-  kind: call_expression
-  has:
-    field: function
-    kind: field_expression
-    has:
-      field: field
-      kind: field_identifier
-      regex: '^is_shown_if$'
+  any:
+    - kind: call_expression
+      has:
+        field: function
+        kind: field_expression
+        has:
+          field: field
+          kind: field_identifier
+          regex: '^is_shown_if$'
+    - kind: call_expression
+      has:
+        field: function
+        kind: scoped_identifier
+        has:
+          field: name
+          kind: identifier
+          regex: '^is_shown_if$'

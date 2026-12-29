@@ -337,12 +337,13 @@ impl Actor {
                     _ => {}
                 }
                 let learns = matches!(news, News::All { .. } | News::State { .. });
+                let spaces_changed = matches!(news, News::Space { .. });
                 let is_back = matches!(news, News::All { .. });
                 self.board.hears(news);
                 let sign_in = self.sign_ins.follow(&self.board.index);
                 self.tell_each(sign_in);
                 self.keep_up_with_skills();
-                if learns {
+                if learns || spaces_changed {
                     self.follow_diagnostics();
                 }
                 if is_back {
@@ -355,7 +356,7 @@ impl Actor {
                         self.sign_in(to);
                     }
                 }
-                if learns {
+                if learns || spaces_changed {
                     self.bring_project_icons();
                 }
                 if let Some(link) = &self.board.link {

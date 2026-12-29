@@ -849,17 +849,17 @@ impl Shell {
         }
         self.finds_your_place(window, cx);
         self.follow_search(cx);
-        if !self.hub.read(cx).index.state.advanced.spaces {
-            if matches!(
+        if !self.hub.read(cx).index.state.advanced.spaces
+            && matches!(
                 self.setup.as_ref().map(|setup| &setup.step),
                 Some(Step::Space(_))
-            ) {
-                self.close_setup(window, cx);
-            }
-            if self.at.is_disabled_space(&self.hub.read(cx).index) {
-                self.at = At::Nothing;
-                self.starts_with_a_new_thread(window, cx);
-            }
+            )
+        {
+            self.close_setup(window, cx);
+        }
+        if self.at.is_disabled_space(&self.hub.read(cx).index) {
+            self.at = At::Nothing;
+            self.starts_with_a_new_thread(window, cx);
         }
         self.sync_tabs_from_prefs(window, cx);
         if let At::Thread(thread) = self.at

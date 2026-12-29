@@ -626,13 +626,30 @@ pub struct Breakdown {
     pub total_rows: usize,
 }
 
-fn known_part_count(found: &Activity, by: By, returned: usize) -> usize {
+fn is_hidden_thread(index: &Index, thread: ThreadId) -> bool {
+    index
+        .threads
+        .get(&thread)
+        .is_some_and(|listed| crate::spaces::is_hidden(index, listed.target))
+}
+
+fn hidden_threads(found: &Activity, index: &Index, measure: Measure) -> (usize, u64) {
+    found
+        .threads
+        .iter()
+        .filter(|part| is_hidden_thread(index, part.id))
+        .fold((0, 0), |(count, sum), part| {
+            (count + 1, sum.saturating_add(measure.of(&part.amounts)))
+        })
+}
+
+fn known_part_count(found: &Activity, by: By, returned: usize, hidden: usize) -> usize {
     let reported = match by {
         By::Project => found.part_counts.projects + found.part_counts.chats,
         By::Profile => found.part_counts.profiles,
         By::Model => found.part_counts.models,
         By::Device => found.part_counts.devices,
-        By::Thread => found.part_counts.threads,
+        By::Thread => found.part_counts.threads.saturating_sub(hidden as u64),
     } as usize;
     reported.max(returned)
 }
@@ -647,9 +664,13 @@ pub fn breakdown(
     search: &str,
 ) -> Breakdown {
     let heading = format!("{} by {}", measure.name(), by.singular());
+    let (hidden_count, hidden_sum) = match by {
+        By::Thread => hidden_threads(found, index, measure),
+        _ => (0, 0),
+    };
     let all_rows = raw_rows(found, asked, index, by, measure);
     let returned_rows = all_rows.len();
-    let total_rows = known_part_count(found, by, returned_rows);
+    let total_rows = known_part_count(found, by, returned_rows, hidden_count);
     let can_search = is_many(total_rows);
     let total = measure.of(&found.all);
     let is_partition = measure.is_additive() || matches!(by, By::Project | By::Thread);
@@ -745,7 +766,7 @@ pub fn breakdown(
         .collect();
 
     let remainder = if is_partition {
-        total.saturating_sub(shown_sum)
+        total.saturating_sub(hidden_sum).saturating_sub(shown_sum)
     } else {
         0
     };
@@ -860,12 +881,7 @@ fn raw_rows(
             let shown: Vec<_> = found
                 .threads
                 .iter()
-                .filter(|part| {
-                    index
-                        .threads
-                        .get(&part.id)
-                        .is_none_or(|listed| crate::spaces::is_shown(index, listed.target))
-                })
+                .filter(|part| !is_hidden_thread(index, part.id))
                 .cloned()
                 .collect();
             sorted_parts(&shown, measure, "Deleted thread", |part| match part.name {
