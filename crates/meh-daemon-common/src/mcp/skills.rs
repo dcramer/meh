@@ -520,7 +520,10 @@ pub mod tests {
         response::{IntoResponse, Response},
         routing::post,
     };
-    use std::sync::{Arc, Mutex};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
     use tokio::net::TcpListener;
 
     pub const REFUNDS: &str = "---\nname: refunds\ndescription: \"Refunds: how to\"\n\
@@ -530,6 +533,8 @@ pub mod tests {
     pub struct Files {
         all: Arc<Mutex<BTreeMap<String, String>>>,
         listed: Arc<Mutex<BTreeMap<String, String>>>,
+        others: Arc<Mutex<BTreeMap<String, String>>>,
+        sheets_read: Arc<AtomicUsize>,
     }
 
     impl Files {
@@ -548,6 +553,42 @@ pub mod tests {
         pub fn lists(&self, uri: &str, content: &str) {
             let mut listed = self.listed.lock().unwrap();
             listed.insert(uri.to_owned(), content.to_owned());
+        }
+
+        pub fn adds_skill(&self, name: &str, text: &str) {
+            let sheet = format!("---\nname: {name}\ndescription: x\n---\n{text}");
+            let mut others = self.others.lock().unwrap();
+            others.insert(format!("skill://{name}/SKILL.md"), sheet);
+        }
+
+        pub fn count(&self) -> usize {
+            1 + self.others.lock().unwrap().len()
+        }
+
+        pub fn sheets_read(&self) -> usize {
+            self.sheets_read.load(Ordering::Relaxed)
+        }
+
+        fn other(&self, uri: &str) -> Option<Value> {
+            let others = self.others.lock().unwrap();
+            let sheet = others.get(uri)?;
+            let name = uri.split('/').nth(2)?;
+            Some(
+                json!({"uri": uri, "frontmatter": {"name": name, "description": "x"},
+                "resources": [resource(uri, sheet)]}),
+            )
+        }
+
+        fn entries(&self) -> Vec<Value> {
+            let others: Vec<_> = self.others.lock().unwrap().keys().cloned().collect();
+            let others = others.iter().filter_map(|uri| self.other(uri));
+            [self.entry()].into_iter().chain(others).collect()
+        }
+
+        fn sheet_of_another(&self, uri: &str) -> Option<String> {
+            let sheet = self.others.lock().unwrap().get(uri).cloned()?;
+            self.sheets_read.fetch_add(1, Ordering::Relaxed);
+            Some(sheet)
         }
 
         pub fn has_none(&self) {
@@ -596,11 +637,14 @@ pub mod tests {
                     "serverInfo": {"name": "tracker", "version": "1"}}),
                 "tools/list" => json!({"tools": []}),
                 LIST if self.all.lock().unwrap().is_empty() => json!({"skills": []}),
-                LIST => json!({"skills": [self.entry()]}),
+                LIST => json!({"skills": self.entries()}),
                 GET if self.all.lock().unwrap().is_empty() => return None,
-                GET => json!({"skill": self.entry()}),
-                "resources/read" => json!({"contents": [
-                    {"uri": uri, "text": self.all.lock().unwrap().get(uri)?}]}),
+                GET => json!({"skill": self.other(uri).unwrap_or_else(|| self.entry())}),
+                "resources/read" => {
+                    let of_first = self.all.lock().unwrap().get(uri).cloned();
+                    let text = of_first.or_else(|| self.sheet_of_another(uri))?;
+                    json!({"contents": [{"uri": uri, "text": text}]})
+                }
                 _ => return None,
             })
         }

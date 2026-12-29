@@ -66,7 +66,7 @@ impl Library {
 
     pub fn push(&self, names: &[&str], text: &str) {
         let files = names.iter().map(|name| {
-            let sheet = format!("---\nname: {name}\ndescription: For {name}\n---\n{text}");
+            let sheet = format!("---\nname: {name}\ndescription: For {name}\n---\nStep {text}");
             (format!("skills/{name}/SKILL.md"), sheet)
         });
         let files: Vec<_> = files.collect();
@@ -237,6 +237,12 @@ async fn two_of_four_are_unticked_and_a_restart_turns_on_only_the_others() {
         ..
     } = &looked.question;
     assert_eq!(looked.format, 2);
+    assert_eq!(library.office.shown(id).unwrap().format, 2);
+    let by_an_older_app = library
+        .office
+        .yes_by(library.office.laptop, id, &looked.hash, 1);
+    let why = by_an_older_app.unwrap_err().to_string();
+    assert!(why.contains("Update meh"), "{why}");
     assert_eq!(title, "Turn on skills from Acme/skills?");
     assert_eq!(
         text,
@@ -330,20 +336,27 @@ async fn the_question_says_what_a_review_cant_show() {
 
 #[tokio::test]
 async fn an_unticked_one_that_changes_after_the_yes_doesnt_stop_the_others() {
-    let library = Library::with(&["a", "b"]).await;
-    let id = library.asked("1", &["a", "b"]).await;
+    let library = Library::with(&["a", "b", "c"]).await;
+    let id = library.asked("1", &["a", "b", "c"]).await;
     library.says_yes(id, &["b"]);
     let sum = library.shown().skill("b").unwrap().sum.clone().unwrap();
     let turned = skills::tests::turns(&library.office.gateway, &library.from, "b", Some(&sum));
     turned.await.unwrap();
+    library.push(&["a", "b", "c"], "2");
+    library.looks().await;
     library.office.works();
-    library.hears(id).await;
-    assert!(library.on().contains(&"a".to_owned()));
+    let (note, _) = library.hears(id).await;
+    assert_eq!(note, "You turned on a and c from Acme/skills");
+    for name in ["a", "c"] {
+        assert_eq!(library.is(name).0, SkillIsNow::On);
+    }
 }
 
 #[tokio::test]
 async fn only_what_was_in_the_question_can_be_left_out_and_never_all_of_it() {
     let library = Library::with(&["a", "b", "c"]).await;
+    let part = library.asked("0", &["a"]).await;
+    let hash_of_a_part = library.office.question(part).unwrap().hash;
     let id = library.asked("1", &["a", "b"]).await;
     for (leaves_out, says) in [
         (&["c"] as &[_], "isn't in this question"),
@@ -355,11 +368,13 @@ async fn only_what_was_in_the_question_can_be_left_out_and_never_all_of_it() {
     }
     let looked = library.office.question(id).unwrap();
     let of_a_part = PermissionQuestion {
-        hash: "0f".to_owned(),
+        hash: hash_of_a_part.clone(),
         ..looked.clone()
     };
-    let changed = library.says_yes_without(id, &of_a_part, &["a"]).unwrap();
-    assert_eq!(changed.unwrap().now, looked);
+    for leaves_out in [&[][..], &["b"]] {
+        let changed = library.says_yes_without(id, &of_a_part, leaves_out);
+        assert_eq!(changed.unwrap().unwrap().now, looked);
+    }
     assert_eq!(library.office.state(id), Some(PermissionState::Waiting));
     library.person_writes();
     let rename = library.office.asked("2", "Den").await;
@@ -499,6 +514,38 @@ async fn a_disk_that_fails_at_any_write_turns_on_nothing() {
     };
     assert!(library.office.bench.refused_at_each_write(does) > 2);
     assert_eq!(library.on(), ["a", "b"]);
+}
+
+#[tokio::test]
+async fn a_gateway_that_dies_before_it_saves_turns_them_on_after_a_restart() {
+    let done = Library::with(&["a", "b"]).await;
+    let id = done.asked("1", &["a", "b"]).await;
+    done.office.works();
+    done.says_yes(id, &[]);
+    done.hears(id).await;
+    let mut library = Library::with(&["a", "b"]).await;
+    let id = library.asked("1", &["a", "b"]).await;
+    library.says_yes(id, &[]);
+    let [from, to] = [&done, &library].map(|its| its.office.gateway.folder().join("skills/copies"));
+    let source = fs::read_dir(&from).unwrap().next().unwrap().unwrap();
+    let to = to.join(source.file_name());
+    fs::create_dir_all(&to).unwrap();
+    for file in fs::read_dir(source.path()).unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), to.join(file.file_name())).unwrap();
+    }
+    library.office.restarts();
+    assert_eq!((library.on(), library.files()), (vec![], 2));
+    assert_eq!(library.approved_files(), 2, "they were renamed already");
+    library.office.works();
+    library.hears(id).await;
+    assert_eq!(library.on(), ["a", "b"]);
+    assert_eq!((library.approved_files(), library.files()), (2, 0));
+    let worker = library.office.worker.id;
+    for name in ["a", "b"] {
+        let sum = library.sum_now(name);
+        assert!(skills::tests::gets(&library.office.gateway, worker, &sum).await);
+    }
 }
 
 #[tokio::test]
@@ -645,6 +692,10 @@ async fn whats_asked_about_is_read_only_by_who_may_say_yes_and_while_it_waits() 
         assert!(why.unwrap_err().contains("nothing to read"));
     }
     assert!(library.reads(phone, id, ("a", &sum)).await.is_err());
+    let who = library.office.who(phone);
+    let gateway = library.office.gateway.clone();
+    let read = read_requested_skill_file(gateway, who, asked("SKILL.md")).await;
+    assert!(read.is_err());
     library.office.says_no(id).unwrap();
     assert!(library.reads(laptop, id, ("a", &sum)).await.is_err());
 }

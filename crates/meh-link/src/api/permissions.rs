@@ -380,6 +380,7 @@ mod tests {
         let mut wire = json!({"title": "Add Toy?", "text": "", "is_experimental": false,
             "button": "Add", "adds_an_agent": false, "extensions": [], "source": null});
         assert_eq!(serde_json::to_value(&question).unwrap(), wire);
+        assert_eq!(question.format(), 1);
         wire["asker"] = json!({"agent": "Claude", "thread_title": "Fix it", "mood": "bored"});
         wire["script"] = json!("rm");
         let asker = Asker {

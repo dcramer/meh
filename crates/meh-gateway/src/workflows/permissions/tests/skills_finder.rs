@@ -15,7 +15,13 @@ use meh_link::{
 use meh_testing::Committed;
 
 const ITS: &str = "acme/skills";
-const SECRET: &str = "For ";
+const TEXT_OF_SKILLS: [&str; 4] = ["For ", "Step ", "Refunds: how to", "Read `more"];
+
+pub fn quotes_no_skill(said: &str) {
+    for text in TEXT_OF_SKILLS {
+        assert!(!said.contains(text), "{said}");
+    }
+}
 
 impl Library {
     pub async fn wants(&self, with: Value) -> std::result::Result<PermissionAnswer, String> {
@@ -38,13 +44,13 @@ impl Library {
             }
             Err(why) => why,
         };
-        assert!(!said.contains(SECRET), "{said}");
+        quotes_no_skill(&said);
         said
     }
 
     pub async fn wants_and_is_asked(&self, with: Value) -> PermissionId {
         let answer = self.wants(with).await.unwrap();
-        assert!(!answer.for_the_agent.contains(SECRET));
+        quotes_no_skill(&answer.for_the_agent);
         let id = answer.permission;
         id.unwrap_or_else(|| panic!("{}", answer.for_the_agent))
     }
@@ -61,7 +67,7 @@ impl Library {
             was_found: false,
         };
         let said = answers(&agent, asked.into()).await.unwrap();
-        assert!(!said.to_string().contains(SECRET), "{said}");
+        quotes_no_skill(&said.to_string());
         serde_json::from_value(said).unwrap()
     }
 
@@ -202,7 +208,7 @@ async fn settings_read_lists_names_and_states_but_never_what_a_skill_says() {
         ])
     );
     assert_eq!(said["changes"][0]["change"], "skills_add");
-    assert!(!said.to_string().contains(SECRET));
+    quotes_no_skill(&said.to_string());
     library.is_for_another_group();
     assert_eq!(library.settings("skills")["skills"], json!([]));
 }
@@ -321,7 +327,7 @@ async fn a_private_one_joins_only_the_group_of_the_project_that_asked() {
     library.says_yes(id, &[]);
     let (_, heard) = library.hears(id).await;
     assert!(heard.contains("It has a and b."), "{heard}");
-    assert!(!heard.contains(SECRET), "{heard}");
+    quotes_no_skill(&heard);
     assert_eq!(library.group(), Some(Some("Home".to_owned())));
     assert!(
         library
@@ -435,6 +441,11 @@ async fn one_thats_approved_but_isnt_there_yet_isnt_asked_for_again() {
     let says = "It's on: acme/skills:a. Get what you need with skill_load. It's approved, but the \
                 files aren't there yet: b.";
     assert!(said.contains(says), "{said}");
+    library.office.works();
+    let held_up = async || library.shown().skill("b")?.held_up_by.clone();
+    let why = meh_testing::until(held_up, Option::is_some).await.unwrap();
+    let said = library.hears_at_once(json!({"skills": ["b"]})).await;
+    assert!(said.contains(&format!("Because: {why}")), "{said}");
     assert_eq!(
         library.settings("skills")["skills"][1]["state"],
         "approved, but its files aren't there yet"
@@ -465,7 +476,57 @@ async fn many_skills_are_listed_and_only_asked_for_by_name() {
 }
 
 #[tokio::test]
-async fn a_source_without_its_account_or_that_was_never_read_says_so() {
+async fn a_source_without_its_account_says_so_and_asks_nobody() {
+    let library = Library::unlisted(&["a"]).await;
+    let signs_in = |who: &str, number| {
+        let bench = &library.office.bench;
+        bench.is_in_github(who, number, u64::MAX);
+    };
+    library
+        .repository
+        .is_only_readable_with(&[("x-access-token", "gho-1")]);
+    signs_in("dana", 1);
+    library.office.works();
+    let id = library.wants_and_is_asked(json!({"from": ITS})).await;
+    library.says_yes(id, &[]);
+    library.hears(id).await;
+    let id = library.wants_and_is_asked(json!({"from": ITS})).await;
+    library.office.says_no(id).unwrap();
+    library.person_writes();
+    signs_in("sam", 2);
+    let said = library.hears_at_once(json!({"from": ITS})).await;
+    assert!(
+        said.contains("can't be read with the account that's signed in to GitHub"),
+        "{said}"
+    );
+    assert!(said.contains("can change that under Settings"), "{said}");
+    assert_eq!(library.files(), 0);
+}
+
+#[tokio::test]
+async fn one_whose_download_failed_is_asked_for_once_its_files_can_be_read() {
+    let library = Library::with(&["a"]).await;
+    let folder = library.office.gateway.folder();
+    for its in ["skills/newest", "clones"] {
+        std::fs::remove_dir_all(folder.join(its)).unwrap();
+    }
+    library.repository.loses_its_history();
+    library.push(&["a"], "2");
+    library.turns_on("a").await;
+    let failed = library.shown().skill("a").unwrap().clone();
+    assert_eq!(failed.is, SkillIsNow::Off, "{failed:?}");
+    library.office.works();
+    library.hears_at_once(json!({"skills": ["a"]})).await;
+    assert_eq!(library.files(), 0);
+    library.looks().await;
+    let id = library.wants_and_is_asked(json!({"skills": ["a"]})).await;
+    library.says_yes(id, &[]);
+    library.hears(id).await;
+    assert_eq!(library.is("a"), (SkillIsNow::On, None));
+}
+
+#[tokio::test]
+async fn a_source_that_was_never_read_or_has_no_skills_says_so() {
     let library = Library::unlisted(&["a"]).await;
     library.is_listed_for(None);
     let said = library.hears_at_once(json!({"from": ITS})).await;
@@ -540,7 +601,9 @@ async fn the_bell_leaves_out_what_a_request_asks_for() {
         .wants_and_is_asked(json!({"skills": ["a", "c"]}))
         .await;
     assert_eq!(library.in_the_bell(), ["b"]);
+    assert_eq!(library.files(), 2);
     library.wants_and_is_asked(json!({"skills": ["c"]})).await;
+    assert_eq!(library.files(), 1, "the files of the replaced one are gone");
     assert_eq!(library.in_the_bell(), ["a", "b"], "it was replaced");
     assert_ne!(library.office.state(id), Some(PermissionState::Waiting));
     let id = library
@@ -578,6 +641,7 @@ async fn a_no_answers_the_bell_and_a_request_that_only_ends_doesnt() {
         }
         let left: &[&str] = if is_answered { &[] } else { &["a"] };
         assert_eq!(library.in_the_bell(), left);
+        assert_eq!(library.files(), 0);
     }
 }
 

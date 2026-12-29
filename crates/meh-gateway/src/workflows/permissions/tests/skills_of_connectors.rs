@@ -1,4 +1,4 @@
-use super::{skills_add::Library, *};
+use super::{skills_add::Library, skills_finder::quotes_no_skill, *};
 use crate::{
     base::secrets::SecretId,
     components::{
@@ -63,7 +63,8 @@ impl Service {
                 .skill_source(&service.library.from)
                 .map_or(0, |its| its.skills.len())
         };
-        meh_testing::until(read, |count| *count == 1).await;
+        let all = service.files.count();
+        meh_testing::until(read, |count| *count == all).await;
         service
     }
 
@@ -122,6 +123,7 @@ async fn a_connectors_skill_is_found_by_each_of_its_names_and_loads_after_a_yes(
     let says = library.settings("skills");
     let listed = json!([{"name": "refunds", "from": "shop", "state": "off"}]);
     assert_eq!(says["skills"], listed);
+    quotes_no_skill(&says.to_string());
     library.says_yes(id, &[]);
     let (note, heard) = library.hears(id).await;
     assert_eq!(note, "You turned on refunds from Shop");
@@ -402,6 +404,24 @@ async fn a_script_of_a_connector_is_in_the_question() {
     let library = &service.library;
     let id = library.wants_and_is_asked(json!({"from": "shop"})).await;
     assert_eq!(library.says(id).skills[0].contents, "3 files, 1 script");
+}
+
+#[tokio::test]
+async fn twenty_large_ones_stop_at_the_limit_and_the_rest_isnt_read() {
+    let files = Files::with_refunds();
+    let names: Vec<_> = (10..30).map(|at| format!("s{at}")).collect();
+    for name in &names {
+        files.adds_skill(name, &name.repeat(700 * 1024));
+    }
+    let service = Service::with(files).await;
+    let library = &service.library;
+    assert_eq!(service.files.sheets_read(), 0);
+    let with = json!({"from": "shop", "skills": names});
+    let said = library.hears_at_once(with).await;
+    assert!(said.contains("over 32 MB together"), "{said}");
+    assert_eq!(service.files.sheets_read(), 16);
+    assert_eq!(library.files(), 0);
+    assert!(library.office.gateway.index().permissions.is_empty());
 }
 
 #[tokio::test]

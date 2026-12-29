@@ -1252,6 +1252,21 @@ async fn too_many_extensions_dont_stop_skills_in_the_same_look() {
 }
 
 #[tokio::test]
+async fn a_broken_extension_doesnt_stop_skills_in_the_same_look() {
+    let files = toy_and_ship()
+        .extension("ball")
+        .file("extensions/ball/plugin.json", "{");
+    let shop = Shop::with(files).await;
+    shop.needs_a_sign_in(true);
+    let look = shop.asked("1", json!({"repository": PUBLIC})).await;
+    let heard = shop.says_yes_and_hears(look).await;
+    assert!(heard.contains("Its extensions: toy."), "{heard}");
+    assert!(!heard.contains("Its extensions: ball"), "{heard}");
+    assert_eq!(shop.skills_there(), ["ship"]);
+    assert_eq!(shop.count("repository_looks"), 1);
+}
+
+#[tokio::test]
 async fn too_many_skills_dont_stop_an_extension_in_the_same_look() {
     let mut files = Files::new().extension("toy");
     for at in 0..=1000 {
