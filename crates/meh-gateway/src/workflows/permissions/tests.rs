@@ -61,7 +61,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::json;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::atomic::{AtomicUsize, Ordering},
 };
 use tokio::sync::Semaphore;
@@ -371,6 +371,7 @@ impl Office {
             permission,
             hash: hash.to_owned(),
             format,
+            leaves_out: BTreeSet::new(),
         };
         let who = self.who(device);
         let answer = at_once(approve_permission(self.gateway.clone(), who, asked))?;

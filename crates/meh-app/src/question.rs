@@ -204,6 +204,7 @@ impl DrawnQuestion {
             extensions,
             source,
             asker,
+            skills: _,
         } = question;
         let agent = adds_an_agent.then(|| ui::tag("Agent", false, cx));
         let experimental = is_experimental.then(|| ui::experimental(cx));

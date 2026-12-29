@@ -34,9 +34,10 @@ use delivering::delivers;
 use meh_link::{
     api::{
         Listed, News,
+        connector_skills::{SkillFile, SkillToReview},
         permissions::{
             ApprovalAnswer, ApprovePermission, ChangedPermission, DeclinePermission, GetPermission,
-            PermissionQuestion, PermissionState,
+            PermissionQuestion, PermissionState, ReadRequestedSkill, ReadRequestedSkillFile,
         },
     },
     rpc::RpcError,
@@ -47,11 +48,14 @@ use signed_in::follow_sign_ins;
 
 const NEWER: &str = "This needs a newer meh on your gateway";
 const CHANGED: &str = "This changed since you looked at it";
+const NOTHING_TO_READ: &str = "there's nothing to read";
 const IS_BEING_DONE: &str = "somebody said yes already, and it's being done";
 
 pub fn routes() -> Routes {
     Routes::default()
         .on(get_permission)
+        .on(read_requested_skill)
+        .on(read_requested_skill_file)
         .on(approve_permission)
         .on(decline_permission)
 }
@@ -152,6 +156,22 @@ async fn get_permission(
             }
         }
     })
+}
+
+async fn read_requested_skill(
+    _: Gateway,
+    _: Caller,
+    _: ReadRequestedSkill,
+) -> Result<SkillToReview> {
+    Err(refused(NOTHING_TO_READ))
+}
+
+async fn read_requested_skill_file(
+    _: Gateway,
+    _: Caller,
+    _: ReadRequestedSkillFile,
+) -> Result<SkillFile> {
+    Err(refused(NOTHING_TO_READ))
 }
 
 async fn approve_permission(

@@ -111,6 +111,8 @@ PUT    /v2/panels/{panel}/opened        operate  NoteOpened
 GET    /v2/permissions/{permission}     read     GetPermission
 POST   /v2/permissions/{permission}/approve operate  ApprovePermission
 POST   /v2/permissions/{permission}/decline operate  DeclinePermission
+GET    /v2/permissions/{permission}/skill operate  ReadRequestedSkill
+GET    /v2/permissions/{permission}/skill/file operate  ReadRequestedSkillFile
 POST   /v2/profiles                     manage   AddProfile
 DELETE /v2/profiles/{profile}           manage   RemoveProfile
 PUT    /v2/profiles/{profile}/group     manage   GroupProfile

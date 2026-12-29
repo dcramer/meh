@@ -1,4 +1,8 @@
-use super::{Scope, endpoint::endpoint};
+use super::{
+    Scope,
+    connector_skills::{SkillFile, SkillToReview},
+    endpoint::endpoint,
+};
 use meh_proto::{
     event::PermissionEnd,
     id::{PermissionId, ThreadId},
@@ -143,6 +147,8 @@ pub struct ApprovePermission {
     pub hash: String,
     #[serde(default)]
     pub format: u32,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub leaves_out: BTreeSet<String>,
 }
 
 endpoint!(
@@ -170,6 +176,31 @@ pub struct DeclinePermission {
 
 endpoint!(DeclinePermission: POST "/v2/permissions/{permission}/decline" (permission), Operate => ());
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadRequestedSkill {
+    pub permission: PermissionId,
+    pub id: String,
+    pub sum: String,
+}
+
+endpoint!(
+    ReadRequestedSkill: GET "/v2/permissions/{permission}/skill" (permission), Operate
+        => SkillToReview
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadRequestedSkillFile {
+    pub permission: PermissionId,
+    pub id: String,
+    pub sum: String,
+    pub path: String,
+}
+
+endpoint!(
+    ReadRequestedSkillFile: GET "/v2/permissions/{permission}/skill/file" (permission), Operate
+        => SkillFile
+);
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Question {
@@ -182,6 +213,18 @@ pub struct Question {
     pub source: Option<Source>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asker: Option<Asker>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<RequestedSkill>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RequestedSkill {
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    pub sum: String,
+    pub contents: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,12 +293,27 @@ impl Question {
             extensions,
             source,
             asker,
+            skills,
         } = self;
         let extensions = extensions.iter().map(Asked::format);
         let source = source.iter().map(Source::format);
         let asker = asker.iter().map(Asker::format);
-        let parts = extensions.chain(source).chain(asker);
+        let skills = skills.iter().map(RequestedSkill::format);
+        let parts = extensions.chain(source).chain(asker).chain(skills);
         parts.fold(1, u32::max)
+    }
+}
+
+impl RequestedSkill {
+    fn format(&self) -> u32 {
+        let Self {
+            id: _,
+            name: _,
+            about: _,
+            sum: _,
+            contents: _,
+        } = self;
+        2
     }
 }
 
@@ -403,7 +461,41 @@ mod tests {
         let yes = json!({"permission": PermissionId::made_at(1), "hash": "0f"});
         let yes: ApprovePermission = serde_json::from_value(yes).unwrap();
         assert_eq!(yes.format, 0);
+        assert!(yes.leaves_out.is_empty());
         assert!(yes.format < Question::default().format());
+    }
+
+    #[test]
+    fn a_yes_to_everything_looks_as_it_did_and_another_names_what_it_leaves_out() {
+        let permission = PermissionId::made_at(1);
+        let mut yes = ApprovePermission {
+            permission,
+            hash: "0f".to_owned(),
+            format: 1,
+            leaves_out: BTreeSet::new(),
+        };
+        let mut wire = json!({"permission": permission, "hash": "0f", "format": 1});
+        assert_eq!(serde_json::to_value(&yes).unwrap(), wire);
+        yes.leaves_out.insert("release-notes".to_owned());
+        wire["leaves_out"] = json!(["release-notes"]);
+        assert_eq!(serde_json::to_value(&yes).unwrap(), wire);
+        let read: ApprovePermission = serde_json::from_value(wire).unwrap();
+        assert_eq!(read, yes);
+    }
+
+    #[test]
+    fn a_question_with_skills_needs_an_app_that_shows_them() {
+        let question = Question {
+            skills: vec![RequestedSkill::default()],
+            ..Question::default()
+        };
+        assert_eq!(question.format(), 2);
+        let wire = serde_json::to_value(&question).unwrap();
+        assert_eq!(serde_json::from_value::<Question>(wire).unwrap(), question);
+        let mut its = request();
+        its["format"] = json!(question.format());
+        let its: PermissionRequest = serde_json::from_value(its).unwrap();
+        assert_eq!(its.may_approve(|_| true), MayApprove::NeedsANewerApp);
     }
 
     #[test]

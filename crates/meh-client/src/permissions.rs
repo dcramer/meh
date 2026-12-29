@@ -11,6 +11,7 @@ use meh_link::{
 };
 use meh_proto::id::{DeviceId, PermissionId, ThreadId};
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 #[cfg(test)]
 mod tests;
@@ -141,5 +142,6 @@ pub fn approval(permission: PermissionId, asked: &PermissionQuestion) -> Option<
         permission,
         hash: asked.hash.clone(),
         format: FORMAT,
+        leaves_out: BTreeSet::new(),
     })
 }

@@ -367,6 +367,7 @@ impl Mock {
                     permission,
                     hash,
                     format,
+                    leaves_out: _,
                 } = parse(body)?;
                 let mut world = self.lock();
                 let asks = world.permissions.get_mut(&permission);

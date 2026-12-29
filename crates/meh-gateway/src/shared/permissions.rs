@@ -42,6 +42,7 @@ use meh_proto::{
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
+const NOTHING_TO_LEAVE_OUT: &str = "nothing of this can be left out";
 const TOO_OLD_TO_SHOW: &str = "this app can't show all of it. Update meh to answer";
 
 pub trait GuardedAction: Serialize + DeserializeOwned + Send + Sync + 'static {
@@ -272,6 +273,9 @@ pub fn approve<A: GuardedAction>(
     }
     if asked.hash != now.hash {
         return Ok(Approved::Changed(now));
+    }
+    if !asked.leaves_out.is_empty() {
+        return Err(RpcError::from(NOTHING_TO_LEAVE_OUT).into());
     }
     Ok(Approved::Is(approved.with_approval(&approval, hash)))
 }

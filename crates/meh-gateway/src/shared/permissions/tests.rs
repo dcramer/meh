@@ -101,7 +101,25 @@ fn looked(view: &View, request: &StoredRequest) -> ApprovePermission {
         permission: request.id(),
         hash: question.hash,
         format: question.format,
+        leaves_out: BTreeSet::new(),
     }
+}
+
+#[test]
+fn a_yes_that_leaves_something_out_of_an_undivided_action_is_refused() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let laptop = joins(gateway, 9, "laptop", DeviceKind::App);
+    let caller = gateway.lets_in(laptop, &[Scope::Manage]).unwrap();
+    gateway.with(|core| {
+        let view = core.view();
+        let request = asked(&view);
+        let mut looked = looked(&view, &request);
+        looked.leaves_out.insert("release-notes".to_owned());
+        assert!(approve::<Rename>(&view, &caller, &request, &looked).is_err());
+        looked.leaves_out.clear();
+        says_yes_to(&view, &caller, &request, &looked).unwrap();
+    });
 }
 
 #[test]

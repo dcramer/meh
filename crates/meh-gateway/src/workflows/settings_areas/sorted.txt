@@ -95,6 +95,8 @@ Yours alone
   OfferBuilds
   PutOff
   ReadNotifications
+  ReadRequestedSkill
+  ReadRequestedSkillFile
   ReadSkill
   ReadSkillFile
   RemoveConnectorKey
