@@ -2,6 +2,7 @@ use super::Result;
 use crate::private_files::{create_folder, remove};
 use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError, TryLockError},
@@ -38,8 +39,11 @@ const TABLES: &str = "
     ) STRICT;
 ";
 
+static LATEST_OPENED: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+
 pub struct Database {
     all: Option<PathBuf>,
+    opened: u64,
     writes: Mutex<Connection>,
     reads: [Mutex<Option<Connection>>; 2],
 }
@@ -132,8 +136,15 @@ fn or_in_memory(connected: io::Result<Connected>) -> Connected {
 
 impl Database {
     pub fn open(all: &Path) -> Self {
-        let connected = or_in_memory(open(&all.join(LAYOUT)));
-        Self::with(Some(all.to_owned()), connected)
+        let folder = all.join(LAYOUT);
+        let mut latest = lock(&LATEST_OPENED);
+        let opened = latest.entry(folder.clone()).or_default();
+        *opened += 1;
+        let connected = or_in_memory(open(&folder));
+        Self {
+            opened: *opened,
+            ..Self::with(Some(all.to_owned()), connected)
+        }
     }
 
     pub fn memory() -> Self {
@@ -143,6 +154,7 @@ impl Database {
     fn with(all: Option<PathBuf>, (writes, reads): Connected) -> Self {
         Self {
             all,
+            opened: 0,
             writes: Mutex::new(writes),
             reads: reads.map(Mutex::new),
         }
@@ -194,7 +206,11 @@ impl Database {
             }
         };
         put(in_memory());
-        if let Some(folder) = self.folder() {
+        let Some(folder) = self.folder() else {
+            return;
+        };
+        let latest = lock(&LATEST_OPENED);
+        if latest.get(&folder) == Some(&self.opened) {
             put(or_in_memory(begin_empty(&folder)));
         }
     }

@@ -345,6 +345,24 @@ fn a_clear_that_was_cut_short_is_finished_at_the_next_start() {
 }
 
 #[test]
+fn a_store_that_still_clears_leaves_the_files_of_the_next_one_alone() {
+    let place = Place::new();
+    let before = place.open();
+    before.items::<Icons>().put(&"red".into(), vec![1]);
+    before.waits();
+    before.db.is_to_be_cleared();
+    let next = place.open();
+    next.items::<Icons>().put(&"blue".into(), vec![1]);
+    next.waits();
+    before.db.begins_again();
+    before.items::<Icons>().put(&"red".into(), vec![1]);
+    before.waits();
+    let again = place.open();
+    assert_eq!(again.items::<Icons>().get(&"blue".into()), Some(vec![1]));
+    assert_eq!(again.items::<Icons>().get(&"red".into()), None);
+}
+
+#[test]
 fn a_damaged_file_is_replaced_and_a_busy_one_isnt() {
     let place = Place::new();
     let file = place.0.join("2/local.db");
