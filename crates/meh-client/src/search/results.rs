@@ -121,7 +121,7 @@ fn before_you_type(
     let recent = open.into_iter().take(MOST_THREADS);
     let nothing = Looking::default();
     let recent = recent.map(|(id, listed)| found_thread(index, &nothing, *id, listed, None, now));
-    let has_chats = index.state.chats().next().is_some();
+    let has_chats = !index.state.chats.is_empty();
     let places = [
         Some(Place::NewThread),
         has_chats.then_some(Place::NewChat),
@@ -133,8 +133,8 @@ fn before_you_type(
     ];
     let places = places.into_iter().flatten();
     let places = places.map(|place| elsewhere(index, place, ""));
-    let here = pages.here.filter(|id| !index.state.is_for_chats(*id));
-    let here = here.into_iter().flat_map(|project| {
+    let here = pages.here.into_iter();
+    let here = here.flat_map(|project| {
         let pages = pages.all.iter();
         pages.map(move |page| of_a_project(index, project, page))
     });
@@ -166,7 +166,7 @@ fn threads_named(index: &Index, looking: &Looking, read: &Typed, now: u64) -> Ve
     }
     let all = looking.knows(index).all();
     let all = all.filter(|(_, its)| !is_in_a_hidden_space(index, its.target));
-    let all = all.filter(|(_, its)| read.project.is_none_or(|only| its.target.is_in(only)));
+    let all = all.filter(|(_, its)| read.target.is_none_or(|only| its.target == only));
     let matches = all.filter_map(|(id, listed)| {
         let SearchMatch { score, recent } = title_fits(&index.state, &read.words, listed)?;
         Some(Match {
@@ -249,7 +249,7 @@ fn pages_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
         let its = last_active.entry(listed.target).or_default();
         *its = (*its).max(listed.summary.last_active_ms);
     }
-    let of_each = index.state.real_projects().flat_map(|(&project, shared)| {
+    let of_each = index.state.projects.iter().flat_map(|(&project, shared)| {
         let is_here = pages.here == Some(project);
         let recent = (
             is_here,
@@ -286,10 +286,10 @@ fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
         Place::Notifications => (place, "", "notifications security"),
         _ => (place, "", ""),
     };
-    let chat = state.chats().next().map(|_| Place::NewChat);
+    let chat = (!state.chats.is_empty()).then_some(Place::NewChat);
     let space = can_create(index).then_some(Place::NewSpace);
-    let projects = state.real_projects();
-    let projects = projects.flat_map(|(&id, _)| [Place::Project(id), Place::ProjectSettings(id)]);
+    let projects = state.projects.keys();
+    let projects = projects.flat_map(|&id| [Place::Project(id), Place::ProjectSettings(id)]);
     let doing = [
         Place::NewThread,
         Place::Notifications,

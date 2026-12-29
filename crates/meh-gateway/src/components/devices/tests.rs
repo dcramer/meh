@@ -49,6 +49,7 @@ fn says(gateway: &Gateway, device: DeviceId, its: &Measured) -> Result<()> {
 async fn load_of(gateway: &Gateway, device: DeviceId) -> LoadReport {
     let caller = gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap();
     let asked = GetLoad {
+        knows_chats: true,
         device,
         knows_spaces: true,
     };

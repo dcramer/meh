@@ -29,6 +29,7 @@ impl DeviceLoad {
                     board.shows(GetLoad {
                         device,
                         knows_spaces: true,
+                        knows_chats: true,
                     })
                 })
             }

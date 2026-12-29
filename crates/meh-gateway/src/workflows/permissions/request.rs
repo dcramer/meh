@@ -22,7 +22,8 @@ use meh_link::{
 };
 use meh_proto::{
     event::PermissionEnd,
-    id::{PermissionId, ProjectId, ThreadId},
+    id::{PermissionId, ThreadId},
+    thread::ThreadTarget,
 };
 
 const LONGEST_CALL: usize = 200;
@@ -99,7 +100,7 @@ fn known(view: &mut View, thread: ThreadId, call: &str) -> Result<Option<Permiss
     Ok(request.map(|its| answer(view, &its, call)))
 }
 
-fn may_ask(view: &View, thread: ThreadId) -> Result<ProjectId> {
+fn may_ask(view: &View, thread: ThreadId) -> Result<ThreadTarget> {
     view.still_works()?;
     let listed = view.index().threads.get(&thread);
     let listed = listed.ok_or(GatewayError::NoThread)?;
@@ -109,8 +110,10 @@ fn may_ask(view: &View, thread: ThreadId) -> Result<ProjectId> {
     if is_subthread(view, thread)? {
         return Err(refused(FROM_A_SUBTHREAD));
     }
-    let project = listed.target.as_project_or(NOT_IN_A_PROJECT);
-    project.map_err(refused)
+    match listed.target {
+        ThreadTarget::Space(_) => Err(refused(NOT_IN_A_PROJECT)),
+        target @ (ThreadTarget::Project(_) | ThreadTarget::Chat(_)) => Ok(target),
+    }
 }
 
 pub async fn ask(gateway: &Gateway, asked: worker_rpc::Permission) -> Result<PermissionAnswer> {
@@ -123,23 +126,20 @@ pub async fn ask(gateway: &Gateway, asked: worker_rpc::Permission) -> Result<Per
     if call.is_empty() || call.len() > LONGEST_CALL {
         return Err(refused(NO_CALL));
     }
-    let project = gateway.with(|core| {
+    let target = gateway.with(|core| {
         let mut view = core.view();
         match known(&mut view, thread, &call)? {
             Some(answer) => Ok(Err(answer)),
             None => may_ask(&view, thread).map(Ok),
         }
     })?;
-    let project = match project {
-        Ok(project) => project,
+    let target = match target {
+        Ok(target) => target,
         Err(answer) => return Ok(answer),
     };
     let change = change_called(&change).ok_or_else(|| refused("there's no change of that name"))?;
     let look = Look::new(gateway.clone());
-    match change
-        .leads(look, AskedBy { thread, project }, with)
-        .await?
-    {
+    match change.leads(look, AskedBy { thread, target }, with).await? {
         Leads::Answers(text) => Ok(answered(text)),
         Leads::IsDone(outcome) => gateway.with(|core| {
             may_ask(&core.view(), thread)?;

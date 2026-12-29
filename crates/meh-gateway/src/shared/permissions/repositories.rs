@@ -8,7 +8,7 @@ use crate::{
     },
 };
 use meh_link::{rpc::RpcError, shared::SignInUse};
-use meh_proto::id::{ProjectId, ThreadId};
+use meh_proto::{id::ThreadId, thread::ThreadTarget};
 use rusqlite::{Connection, OptionalExtension as _, params};
 
 pub const LOOKS: &str = "CREATE TABLE repository_looks (
@@ -32,7 +32,7 @@ const TOO_MANY_IN_AN_HOUR: &str =
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AskedBy {
     pub thread: ThreadId,
-    pub project: ProjectId,
+    pub target: ThreadTarget,
 }
 
 pub fn asked_by<A>(step: &Step, approval: &Approval<A>) -> Result<Option<AskedBy>> {
@@ -43,8 +43,9 @@ pub fn asked_by<A>(step: &Step, approval: &Approval<A>) -> Result<Option<AskedBy
         return Ok(None);
     };
     let listed = step.index().threads.get(&thread);
-    let project = listed.and_then(|its| its.target.project());
-    Ok(project.map(|project| AskedBy { thread, project }))
+    let target = listed.map(|its| its.target);
+    let target = target.filter(|its| its.space().is_none());
+    Ok(target.map(|target| AskedBy { thread, target }))
 }
 
 pub fn asked_ms<A>(step: &Step, approval: &Approval<A>) -> Result<Option<u64>> {

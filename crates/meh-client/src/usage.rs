@@ -52,6 +52,7 @@ pub fn each_day_kept(now: u64) -> GetUsage {
     GetUsage {
         since,
         knows_spaces: true,
+        knows_chats: true,
     }
 }
 

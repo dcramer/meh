@@ -94,6 +94,8 @@ fn read_id(thread: &str) -> ThreadId {
 
 fn search(reads: Reads<'_>, words: &str) -> Vec<Hit> {
     let search = SearchThreads {
+        chat: None,
+        knows_chats: true,
         words: words.into(),
         project: None,
         file: None,

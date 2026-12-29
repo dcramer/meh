@@ -205,7 +205,7 @@ impl Shell {
     pub fn go_to_found(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         match place {
             Place::Thread(thread) => self.go(At::Thread(thread), window, cx),
-            Place::Project(project) => self.go(At::New(Some(project)), window, cx),
+            Place::Project(project) => self.go(At::New(Some(project.into())), window, cx),
             Place::NewThread => self.new_thread(window, cx),
             Place::NewSpace => self.new_space(window, cx),
             Place::NewChat => self.new_chat(window, cx),

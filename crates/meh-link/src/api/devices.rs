@@ -46,6 +46,8 @@ pub struct GetIndex {
     pub knows_extensions: u32,
     #[serde(default)]
     pub knows_spaces: bool,
+    #[serde(default)]
+    pub knows_chats: bool,
 }
 
 impl GetIndex {
@@ -54,6 +56,7 @@ impl GetIndex {
         asks_for_facts: true,
         knows_extensions: API,
         knows_spaces: true,
+        knows_chats: true,
     };
 }
 
@@ -69,6 +72,8 @@ pub struct FollowNews {
     pub knows_extensions: u32,
     #[serde(default)]
     pub knows_spaces: bool,
+    #[serde(default)]
+    pub knows_chats: bool,
 }
 
 impl FollowNews {
@@ -77,6 +82,7 @@ impl FollowNews {
         asks_for_facts: true,
         knows_extensions: API,
         knows_spaces: true,
+        knows_chats: true,
     };
 }
 
@@ -89,6 +95,8 @@ pub struct GetLoad {
     pub device: DeviceId,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub knows_spaces: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub knows_chats: bool,
 }
 
 endpoint!(GetLoad: GET "/v2/devices/{device}/load" (device), Read => LoadReport);

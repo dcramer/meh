@@ -100,9 +100,9 @@ impl Reads<'_> {
     }
 
     pub fn all(&self) -> Result<BTreeMap<ThreadId, (ThreadTarget, Summary)>> {
-        let all = "SELECT id, project, space, summary FROM threads";
+        let all = "SELECT id, project, space, chat, summary FROM threads";
         let all = self.each(all, [], |row| {
-            Ok((id(row)?, (target(row, 1)?, json(row, 3)?)))
+            Ok((id(row)?, (target(row, 1)?, json(row, 4)?)))
         })?;
         Ok(all.into_iter().collect())
     }

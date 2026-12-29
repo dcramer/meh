@@ -9,6 +9,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     client_state::ClientState,
+    compose,
     drafts::Of,
     html_page::{
         GATEWAY_IS_AWAY, PAGE_IS_COVERED, PAGE_IS_GONE, Page, PageAction, PageHost, PageKey,
@@ -337,17 +338,12 @@ impl Shell {
             let hub = self.hub.read(cx);
             let state = &hub.index.state;
             let prompt_source = source.and_then(|(ext, src)| state.prompt_source(ext, src));
-            let resolved = project
-                .filter(|project| state.projects.contains_key(project))
-                .or_else(|| match self.at {
-                    At::Thread(thread) => hub.index.threads.get(&thread)?.target.project(),
-                    _ => None,
-                })
-                .or_else(|| {
-                    prompt_source
-                        .as_ref()
-                        .and_then(|ps| state.prompt_project(ps.extension, &ps.source))
-                });
+            let thread = match self.at {
+                At::Thread(thread) => Some(thread),
+                _ => None,
+            };
+            let resolved =
+                compose::prompt_target(&hub.index, project, thread, prompt_source.as_ref());
             (resolved, prompt_source)
         };
         let has_draft = {

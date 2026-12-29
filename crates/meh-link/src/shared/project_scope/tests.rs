@@ -5,10 +5,13 @@ use crate::{
         projects::RemoveProject,
         settings::{Change, Grouped, Named},
     },
-    shared::{McpServer, setting::Setting},
+    shared::{ChatRoom, McpServer, setting::Setting},
 };
 use Which::{Chats, Group, In, Projects};
-use meh_proto::extension::{ExtensionId, InstalledExtension, Package};
+use meh_proto::{
+    extension::{ExtensionId, InstalledExtension, Package},
+    id::ChatId,
+};
 use serde_json::{Value, json};
 
 const WEB: &str = "web";
@@ -33,6 +36,17 @@ struct All {
 fn project(name: &str) -> ProjectId {
     let at = ALL.iter().position(|it| *it == name).unwrap();
     format!("{at:026}").parse().unwrap()
+}
+
+fn chat(name: &str) -> ChatId {
+    ChatId::from_project(project(name))
+}
+
+fn target(name: &str) -> ThreadTarget {
+    match name.starts_with(CHATS) {
+        true => chat(name).into(),
+        false => project(name).into(),
+    }
 }
 
 fn work() -> LegacyScope {
@@ -74,20 +88,21 @@ fn refused(did: Result<(), CantSet>) -> String {
 impl All {
     fn new() -> Self {
         let mut state = State::default();
-        for (name, group) in [
-            (WEB, Some("Work")),
-            (API, Some("Work")),
-            (CALC, None),
-            (CHATS, None),
-            (WORK_CHATS, Some("Work")),
-        ] {
+        for (name, group) in [(WEB, Some("Work")), (API, Some("Work")), (CALC, None)] {
             let its = Project {
                 name: name.to_owned(),
                 group: group.map(str::to_owned),
-                is_for_chats: name.starts_with(CHATS),
                 ..Project::default()
             };
             state.projects.insert(project(name), its);
+        }
+        for (name, group) in [(CHATS, None), (WORK_CHATS, Some("Work"))] {
+            let its = ChatRoom {
+                group: group.map(str::to_owned),
+                ..ChatRoom::default()
+            };
+            assert_eq!(its.name(), name);
+            state.chats.insert(chat(name), its);
         }
         Self { state }
     }
@@ -135,8 +150,8 @@ impl All {
     }
 
     fn of(&self, name: &str) -> Vec<ConnectorId> {
-        let its = &self.state.projects[&project(name)].connectors;
-        its.iter().copied().collect()
+        let its = self.state.connectors_for(target(name));
+        its.into_iter().collect()
     }
 
     fn who_has(&self, connector: ConnectorId) -> Vec<&'static str> {
@@ -571,7 +586,7 @@ fn one_with_only_a_command_is_off_in_every_group_until_its_turned_on_there() {
     let id: ExtensionId = "own:acme".parse().unwrap();
     let has = |all: &All| {
         let names = ALL.into_iter();
-        let names = names.filter(|name| all.state.uses(project(name), "own:acme"));
+        let names = names.filter(|name| all.state.uses(target(name), "own:acme"));
         names.collect::<Vec<_>>()
     };
     assert_eq!(has(&all), [CALC, CHATS]);
@@ -624,7 +639,7 @@ fn an_extensions_tools_follow_the_same_rule_and_the_extension_stays_on() {
     let id = extension(&mut all, "own:acme", server);
     let has = |all: &All| {
         let names = ALL.into_iter();
-        let names = names.filter(|name| all.state.uses(project(name), "own:acme"));
+        let names = names.filter(|name| all.state.uses(target(name), "own:acme"));
         names.collect::<Vec<_>>()
     };
     assert_eq!(has(&all), ALL);
@@ -694,18 +709,15 @@ fn what_an_agent_adds_is_only_where_it_is() {
     let all = All::new();
     let json_of = |its: &ProjectScope| serde_json::to_string(its).unwrap();
     for name in ALL {
-        let id = project(name);
-        let used_in = ProjectScope::only_in(id, &all.state.projects[&id]);
+        let used_in = all.state.only_in(target(name)).unwrap();
         let used_in: ProjectScope = serde_json::from_str(&json_of(&used_in)).unwrap();
         let used_in = used_in.found_in(&all.state, None).unwrap();
         for other in ALL {
-            let project = &all.state.projects[&project(other)];
-            let is_on = used_in.includes(super::tests::project(other), project);
+            let is_on = all.state.includes_target(&used_in, target(other));
             assert_eq!(is_on, name == other, "{name} in {other}");
         }
     }
-    let work = &all.state.projects[&project(WORK_CHATS)];
-    let its = json_of(&ProjectScope::only_in(project(WORK_CHATS), work));
+    let its = json_of(&all.state.only_in(target(WORK_CHATS)).unwrap());
     assert!(!its.contains("mixed"), "older ones read it: {its}");
 }
 
@@ -713,14 +725,11 @@ fn what_an_agent_adds_is_only_where_it_is() {
 fn one_that_is_only_elsewhere_isnt_told_from_one_that_isnt_there() {
     use ProjectAccess::{Elsewhere, Off, On};
     let all = All::new();
-    let access = |its: &ProjectScope, name: &str| {
-        its.access_of(project(name), &all.state.projects[&project(name)])
-    };
+    let access = |its: &ProjectScope, name: &str| all.state.access_of(its, target(name));
     let mut without_web = ProjectScope::default();
     turns(In(WEB), false)(&mut without_web, &all.state);
     let mut only_chats = ProjectScope::NOWHERE;
     only_chats.turn_chats(true);
-    let chats = &all.state.projects[&project(CHATS)];
     let mut not_work = ProjectScope::default();
     not_work.turn_group("Work", false);
     for (used_in, expected) in [
@@ -743,7 +752,7 @@ fn one_that_is_only_elsewhere_isnt_told_from_one_that_isnt_there() {
         (ProjectScope::NOWHERE, [Elsewhere; 5]),
         (only_chats, [Elsewhere, Elsewhere, Elsewhere, On, On]),
         (
-            ProjectScope::only_in(project(CHATS), chats),
+            ProjectScope::only_in_chats(None),
             [Elsewhere, Elsewhere, Elsewhere, On, Elsewhere],
         ),
     ] {

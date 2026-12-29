@@ -7,7 +7,7 @@ use meh_link::{
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{
-        Connector, Destination, Device, Export, ExtensionRepository, McpServer, Profile,
+        Connector, Destination, Device, Export, ExtensionRepository, McpServer, Profile, Project,
         ProjectScope, PromptProjects, Skills, vocabulary::VocabularyEntry,
     },
 };

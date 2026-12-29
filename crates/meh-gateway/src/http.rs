@@ -370,6 +370,7 @@ async fn orders(
     let linked = Linked {
         link,
         threads_at_once: Some(THREADS_AT_ONCE),
+        knows_chats: true,
     };
     tokio::spawn(async move {
         let follow = async {

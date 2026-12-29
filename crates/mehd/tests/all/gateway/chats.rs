@@ -1,7 +1,7 @@
 use super::*;
 use meh_link::api::{
     SkillsThere,
-    skills::{GetProjectSkills, On},
+    skills::{GetChatSkills, On},
 };
 use mehd::{
     runner::SessionSetup as _,
@@ -11,21 +11,17 @@ use std::{fs, time::SystemTime};
 
 struct Chats {
     remote: Remote,
+    chat: ChatId,
 }
 
 async fn chats() -> Chats {
     let mut remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
-    let project = index.state.chats_of(remote.profile).unwrap();
-    let can_have = |index: &Index| {
-        index.workers[&remote.worker]
-            .projects
-            .has
-            .contains(&project)
-    };
+    let chat = index.state.chat_of(remote.profile).unwrap();
+    let can_have = |index: &Index| index.workers[&remote.worker].takes_chat(chat);
     until(&mut news, &mut index, can_have).await;
-    remote.project = project;
-    Chats { remote }
+    remote.chat = Some(chat);
+    Chats { remote, chat }
 }
 
 impl Chats {
@@ -54,8 +50,8 @@ impl Chats {
     }
 
     async fn skills(&self) -> SkillsThere {
-        let of = GetProjectSkills {
-            project: self.remote.project,
+        let of = GetChatSkills {
+            chat: self.chat,
             profile: self.remote.profile,
             on: On(Where::Computer {
                 id: self.remote.worker,
@@ -98,13 +94,13 @@ async fn each_chat_has_an_empty_folder_and_a_repository_of_its_own() {
         git(&other, "branch --format '%(refname)'").lines().count(),
         2
     );
-    assert_eq!(c.worker().project(one).unwrap(), c.remote.project);
+    assert_eq!(c.worker().target(one).unwrap(), c.chat.into());
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn where_meh_keeps_chats_cant_be_changed_or_removed() {
     let c = chats().await;
-    let id = c.remote.project;
+    let id = c.chat.as_project();
     let name = "Mine".to_owned();
     let group = Some("Work".to_owned());
     for op in [
@@ -140,10 +136,10 @@ async fn a_new_group_gets_chats_that_only_its_profiles_can_use() {
     )
     .await;
     let state = c.remote.net.gateway.index().state.clone();
-    let of_work = state.chats_of(id).unwrap();
-    assert_ne!(of_work, c.remote.project);
-    assert_eq!(state.projects[&of_work].group.as_deref(), Some("Work"));
-    assert_eq!(state.projects[&of_work].name, "Chats in Work");
+    let of_work = state.chat_of(id).unwrap();
+    assert_ne!(of_work, c.chat);
+    assert_eq!(state.chats[&of_work].group.as_deref(), Some("Work"));
+    assert_eq!(state.chats[&of_work].name(), "Chats in Work");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -743,7 +743,7 @@ async fn a_space_starts_a_project_wherever_that_runs() {
     let start = StartThread {
         id: ThreadId::made_at(60),
         on: Where::Anywhere,
-        project: office.api,
+        target: office.api.into(),
         profile: office.profile,
         choice: ModelChoice {
             model: "m".into(),
@@ -947,6 +947,8 @@ async fn an_older_app_finds_words_only_where_it_can_look() {
     let (space, child) = (office.is().thread_id, office.has_a_child());
     for (knows_spaces, on_near) in [(false, vec![]), (true, vec![space])] {
         let search = SearchThreads {
+            chat: None,
+            knows_chats: true,
             words: "race".into(),
             project: None,
             file: None,

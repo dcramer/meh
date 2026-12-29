@@ -183,7 +183,8 @@ impl Unsent {
             To::Thread { thread, .. } => is_known(index, *thread),
             To::Space { space, .. } => has_space(index, *space),
             To::NewThread(start) => {
-                is_known(index, start.id) || index.state.projects.contains_key(&start.project)
+                let target = index.state.resolve_target(start.target);
+                is_known(index, start.id) || index.state.has_target(target)
             }
         }
     }
@@ -1565,7 +1566,8 @@ fn named(on: &Where) -> Option<DeviceId> {
 
 fn shows_on(index: &Index, start: &StartThread) -> Option<DeviceId> {
     named(&start.on).or_else(|| {
-        let may = placement::may(index, start.project, &start.on);
+        let target = index.state.resolve_target(start.target);
+        let may = placement::may(index, target, &start.on);
         let first = may.ok().and_then(|may| may.first().copied());
         first.or_else(|| index.workers.keys().next().copied())
     })
@@ -1597,5 +1599,6 @@ fn listed(
     };
     let mut summary = Summary::not_created_yet(&created, goes).ok()?;
     summary.notes.clone_from(&start.notes);
-    Some(Listed::new(worker, start.project, summary))
+    let target = index.state.resolve_target(start.target);
+    Some(Listed::new(worker, target, summary))
 }

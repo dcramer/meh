@@ -11,6 +11,7 @@ use meh_link::{
         Commits, Listed, There, Threads, WorkerRequest, gateway_rpc, with_families,
         worker_rpc::{self, KnownThread},
     },
+    legacy_chats::Retarget,
     rpc::{RpcError, RpcErrorKind, RpcRequest, RpcResult, read},
 };
 use meh_proto::{
@@ -144,7 +145,15 @@ impl LocalDevice {
             in_its_group,
             with_families: false,
         };
-        Ok(self.ask(asked).await?.remove(&thread))
+        Ok(self.ask_threads(asked).await?.remove(&thread))
+    }
+
+    async fn ask_threads(&self, asked: worker_rpc::Threads) -> Result<KnownThreads, RpcError> {
+        let mut known = self.ask(asked).await?;
+        let held = self.0.held.lock().unwrap();
+        let state = held.settings.state();
+        known.retarget(&|target: ThreadTarget| state.resolve_target(target));
+        Ok(known)
     }
 
     pub async fn ask<R: RpcRequest + Into<WorkerRequest>>(
@@ -229,7 +238,7 @@ impl LocalDevice {
         target: impl Into<ThreadTarget>,
     ) -> Result<ProjectThreads, WorkerError> {
         let target = target.into();
-        let known = self.ask(threads_query(target, false)).await;
+        let known = self.ask_threads(threads_query(target, false)).await;
         let local = self.local_project_threads(target)?;
         Ok(self.merge_project_threads(local, known))
     }
@@ -239,7 +248,7 @@ impl LocalDevice {
         target: impl Into<ThreadTarget>,
     ) -> Result<ProjectThreads, WorkerError> {
         let target = target.into();
-        let known = self.ask(threads_query(target, true)).await;
+        let known = self.ask_threads(threads_query(target, true)).await;
         let mut local = self.worker().all()?;
         for (id, its) in known.iter().flatten() {
             if let Some((_, summary)) = local.get_mut(id) {

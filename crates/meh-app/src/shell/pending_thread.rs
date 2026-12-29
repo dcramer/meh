@@ -62,7 +62,7 @@ impl Shell {
         let to = SessionRestore::goes_to(&mut self.returning, &hub.board, hub.device, open, now);
         match to {
             Some(Place::Thread(thread)) => self.moves_to(At::Thread(thread), window, cx),
-            Some(Place::New(project)) => self.moves_to(At::New(Some(project)), window, cx),
+            Some(Place::New(target)) => self.moves_to(At::New(Some(target)), window, cx),
             None => {}
         }
     }

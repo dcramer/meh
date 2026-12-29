@@ -1,7 +1,6 @@
 use super::{
-    asks, device_was_removed, group_of, is_a_worker, put,
+    asks, device_was_removed, group_of, is_a_worker, may_be_added, put,
     store::{want_icon, was_made_on},
-    was_removed,
 };
 use crate::{
     Gateway, Keep, Result, Step,
@@ -52,9 +51,7 @@ pub async fn start_project(
     };
     let on = gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
-            if step.is_gone(project) {
-                return Err(was_removed());
-            }
+            may_be_added(step, project)?;
             let is_there = step.settings().projects.contains_key(&project);
             let on = (!is_there).then(|| is_a_worker(step.settings(), device));
             on.transpose()
@@ -107,6 +104,7 @@ fn start(
     if step.settings().projects.contains_key(&project) {
         return Ok(());
     }
+    may_be_added(step, project)?;
     if !step.settings().devices.contains_key(&device) {
         return Err(device_was_removed());
     }

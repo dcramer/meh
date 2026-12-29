@@ -146,11 +146,13 @@ impl Shell {
                 let ask = Chip::new("project", Lead::Icon("folder"), "Choose a project".into());
                 return vec![ask.opens(Kind::Projects)];
             }
-            At::New(Some(project)) => {
-                let lead = project_icon::of(&hub.index.state.projects, project)
-                    .map(Lead::Project)
-                    .unwrap_or_else(|| Lead::Icon(meh_client::project_icon(&hub.index, project)));
-                Some((lead, compose::starts_in(&hub.index, project)))
+            At::New(Some(target)) => {
+                let icon = project_icon::of_target(&hub.index.state.projects, target);
+                let lead = icon.map_or_else(
+                    || Lead::Icon(meh_client::target_icon(target)),
+                    Lead::Project,
+                );
+                Some((lead, compose::starts_in(&hub.index, target)))
             }
             _ => None,
         };

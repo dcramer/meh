@@ -15,6 +15,7 @@ fn needs(change: &Change) -> Needs {
         Change::Name { .. }
         | Change::SetUpWorktrees { .. }
         | Change::ProjectChoice { .. }
+        | Change::ChatChoice { .. }
         | Change::RemoveExtension { .. }
         | Change::TurnExtension { .. }
         | Change::RunExtensionOn { .. }

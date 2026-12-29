@@ -46,7 +46,8 @@ use meh_link::{
 };
 use meh_proto::{
     content::words,
-    id::{DeviceId, EditId, FileId, MessageId, PermissionId, ProjectId, SpaceId, ThreadId},
+    id::{DeviceId, EditId, FileId, MessageId, PermissionId, SpaceId, ThreadId},
+    thread::ThreadTarget,
 };
 use serde::Serialize;
 use std::{
@@ -227,7 +228,7 @@ impl Problem {
 #[derive(Debug, PartialEq)]
 pub struct FilledIn {
     pub thread: ThreadId,
-    pub project: ProjectId,
+    pub target: ThreadTarget,
     pub start: Start,
     pub text: String,
 }
@@ -235,7 +236,7 @@ pub struct FilledIn {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Changed {
     Stays,
-    NeverStarted(ProjectId),
+    NeverStarted(ThreadTarget),
     GoesBack(MessageId),
 }
 
@@ -950,6 +951,7 @@ impl ClientState {
                 link.ask(GetThread {
                     thread,
                     knows_spaces: true,
+                    knows_chats: true,
                 }),
                 self.happens.clone(),
             );
@@ -1222,7 +1224,7 @@ impl ClientState {
         let outbox = &mut self.outbox;
         let unsent = outbox.get(id).filter(|_| outbox.holds(id))?;
         let starts_in = match &unsent.to {
-            To::NewThread(start) => Some(start.project),
+            To::NewThread(start) => Some(self.index.state.resolve_target(start.target)),
             To::Thread { .. } | To::Space { .. } => None,
         };
         let thread = unsent.thread();
@@ -1271,7 +1273,7 @@ impl ClientState {
         };
         let back = FilledIn {
             thread: start.id,
-            project: start.project,
+            target: self.index.state.resolve_target(start.target),
             start: again,
             text: words(&unsent.content),
         };
@@ -1302,7 +1304,7 @@ impl ClientState {
     }
 
     pub fn continues(&mut self, thread: ThreadId) -> Option<FilledIn> {
-        let (project, start) = Start::after(&self.index, thread)?;
+        let (target, start) = Start::after(&self.index, thread)?;
         let title = &self.index.threads.get(&thread)?.summary.title;
         let mut text = compose::continues(thread, title);
         match self.drafts.text(&Of::New).contains(&text) {
@@ -1311,7 +1313,7 @@ impl ClientState {
         }
         Some(FilledIn {
             thread,
-            project,
+            target,
             start,
             text,
         })
@@ -1779,6 +1781,7 @@ pub(crate) mod tests {
         let shown = board.shows(GetLoad {
             device,
             knows_spaces: true,
+            knows_chats: true,
         });
         shown.now();
         while let Ok(happened) = happened.try_recv() {

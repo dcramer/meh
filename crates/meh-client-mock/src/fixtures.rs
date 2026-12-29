@@ -1895,6 +1895,7 @@ pub fn activity(index: &Index, asked: &GetActivity) -> Activity {
             models: models.len() as u64,
             devices: devices.len() as u64,
             threads: threads.len() as u64,
+            ..PartCounts::default()
         },
         all: sample(420),
         details: Details {
@@ -1925,6 +1926,7 @@ pub fn activity(index: &Index, asked: &GetActivity) -> Activity {
         models,
         devices,
         threads,
+        ..Activity::default()
     }
 }
 

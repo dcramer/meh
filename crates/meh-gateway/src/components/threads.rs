@@ -7,7 +7,7 @@ mod listing;
 mod pending_work;
 mod placement_history;
 mod queued_messages;
-mod reading;
+pub mod reading;
 mod replicas;
 mod requests;
 mod screens;

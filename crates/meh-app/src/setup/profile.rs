@@ -240,10 +240,9 @@ impl Shell {
     ) {
         let index = &self.hub.read(cx).index;
         let group = match self.at {
-            At::New(Some(project)) => index.state.projects.get(&project),
+            At::New(Some(target)) => index.state.group_of(target).cloned().flatten(),
             _ => None,
-        }
-        .and_then(|project| project.group.clone());
+        };
         let its = index.device(worker);
         let used = |harness: &Harness| its.presence(*harness) == Presence::Here;
         let on = index.state.agents();

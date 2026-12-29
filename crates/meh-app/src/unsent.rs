@@ -4,7 +4,10 @@ use meh_client::{
     answers::Answer,
     client_state::{Changed, FilledIn, Problem},
 };
-use meh_proto::id::{MessageId, ProjectId, ThreadId};
+use meh_proto::{
+    id::{MessageId, ThreadId},
+    thread::ThreadTarget,
+};
 
 impl Shell {
     pub fn see_if_it_started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -56,7 +59,7 @@ impl Shell {
     ) {
         match changed {
             Changed::Stays => {}
-            Changed::NeverStarted(project) => self.leave_unstarted(thread, *project, window, cx),
+            Changed::NeverStarted(target) => self.leave_unstarted(thread, *target, window, cx),
             Changed::GoesBack(message) => self.change_start(*message, window, cx),
         }
     }
@@ -65,26 +68,26 @@ impl Shell {
         let back = self.hub.update(cx, |hub, cx| hub.takes_back(message, cx));
         let Some(FilledIn {
             thread,
-            project,
+            target,
             start,
             ..
         }) = back
         else {
             return;
         };
-        self.leave_unstarted(thread, project, window, cx);
+        self.leave_unstarted(thread, target, window, cx);
         self.start_with(|its| *its = start, window, cx);
     }
 
     fn leave_unstarted(
         &mut self,
         thread: ThreadId,
-        project: ProjectId,
+        target: ThreadTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.at == At::Thread(thread) {
-            self.go_back_to(At::New(Some(project)), window, cx);
+            self.go_back_to(At::New(Some(target)), window, cx);
         }
     }
 }

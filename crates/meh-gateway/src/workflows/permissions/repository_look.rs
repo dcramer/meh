@@ -16,6 +16,7 @@ use crate::{
 };
 use meh_link::{
     api::{Scope, permissions::Question, settings::Change},
+    legacy_chats::as_project,
     rpc::RpcError,
     shared::{SignInUse, State, shares},
     text_sanitize::on_one_line,
@@ -78,7 +79,7 @@ pub async fn install(look: Look, by: AskedBy, wanted: ExtensionWanted) -> Result
     };
     let asks_next = AnyAction::new(&LookForRepository {
         repository: repository.clone(),
-        asked_in: Some(by.project),
+        asked_in: as_project(by.target).project(),
         for_skills: false,
     });
     let reads = async |visited: Visited| ToList::read(&visited).await;
@@ -112,14 +113,19 @@ impl LookForRepository {
 
     fn asks_for_skills(&self, settings: &State) -> std::result::Result<Prompt, Moot> {
         let repository = &self.repository;
-        let project = self.asked_in.and_then(|its| settings.projects.get(&its));
-        let project = project.ok_or_else(|| Moot::Gone(PROJECT_IS_GONE.to_owned()))?;
+        let target = self.asked_in.map(|its| settings.resolve_target(its));
+        let target_group = target
+            .and_then(|its| settings.group_of(its))
+            .ok_or_else(|| Moot::Gone(PROJECT_IS_GONE.to_owned()))?;
+        let target_name = target
+            .and_then(|its| settings.target_name(its))
+            .unwrap_or_default();
         let its_group = self.skills_group(settings);
         let title = format!("Look for {repository} with your git sign-in");
         let declined = format!("You didn't let meh look for {repository}");
-        let basis = json!(["skills", project.group, its_group]).to_string();
+        let basis = json!(["skills", target_group, its_group]).to_string();
         let Some(group) = its_group else {
-            let whose = group_of(project.group.as_ref());
+            let whose = group_of(target_group.as_ref());
             return Ok(Prompt {
                 title,
                 doing: format!("Looking for {repository}"),
@@ -137,12 +143,12 @@ impl LookForRepository {
                 basis,
             });
         };
-        if shares(&project.group, &group.cloned()) {
+        if shares(target_group, &group.cloned()) {
             return Err(Moot::Done(only_says(format!(
                 "{repository} is one of their skill sources already. Ask for skills_add again"
             ))));
         }
-        let (whose, project) = (group_of(group), on_one_line(&project.name));
+        let (whose, project) = (group_of(group), on_one_line(&target_name));
         Ok(Prompt {
             title,
             doing: format!("Saying that you have {repository}"),
@@ -178,16 +184,17 @@ impl LookForRepository {
                 on_one_line(why)
             )));
         }
-        let project = self
+        let group = self
             .asked_in
-            .and_then(|its| step.settings().projects.get(&its));
-        let project = project.ok_or_else(|| RpcError::from(PROJECT_IS_GONE))?;
+            .map(|its| step.settings().resolve_target(its))
+            .and_then(|its| step.settings().group_of(its).cloned())
+            .ok_or_else(|| RpcError::from(PROJECT_IS_GONE))?;
         if repositories::may_be_another(step.tx(), repository, &known)? {
             return Ok(only_says(MAY_BE_ANOTHER.to_owned()));
         }
         step.set(&Change::AddSkills {
             repository: repository.clone(),
-            group: project.group.clone(),
+            group,
         })?;
         step.edit(|state| {
             state.allows_sign_in(repository, SignInUse::ForThisName);

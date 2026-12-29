@@ -269,8 +269,8 @@ impl Shell {
         let draft = hub.drafts().text(&of).to_owned();
         if let At::New(project) = self.at {
             self.composer.added = None;
-            self.composer.start = project.map_or_else(Start::default, |project| {
-                Start::usual(&hub.index, project, hub.prefs.last_place.get(&project))
+            self.composer.start = project.map_or_else(Start::default, |target| {
+                Start::usual(&hub.index, target, hub.prefs.last_place_of(target))
             });
         }
         let fewest_rows = if matches!(self.at, At::New(_)) { 3 } else { 1 };
@@ -321,27 +321,27 @@ impl Shell {
     }
 
     fn remember_project(&self, target: ThreadTarget, cx: &mut Context<Self>) {
-        let Some(project) = target.project() else {
+        let Some(id) = meh_client::id_across_versions(target) else {
             return;
         };
         self.hub.update(cx, |hub, cx| {
-            hub.remember(cx, |prefs| prefs.last_project = Some(project));
+            hub.remember(cx, |prefs| prefs.last_project = Some(id));
         });
     }
 
     pub fn change_project(
         &mut self,
-        project: ProjectId,
+        target: ThreadTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let hub = self.hub.read(cx);
-        let last = hub.prefs.last_place.get(&project);
-        let start = self.composer.start.for_project(&hub.index, project, last);
-        self.at = At::New(Some(project));
+        let last = hub.prefs.last_place_of(target);
+        let start = self.composer.start.for_project(&hub.index, target, last);
+        self.at = At::New(Some(target));
         self.composer.added = None;
         self.start_with(|its| *its = start, window, cx);
-        self.remember_project(project.into(), cx);
+        self.remember_project(target, cx);
         self.side_opened(window, cx);
         self.tell_pages_whats_around(cx);
         self.focus_main(window, cx);
@@ -351,10 +351,10 @@ impl Shell {
     pub fn start_on_if_it_can(&mut self, on: Where, window: &mut Window, cx: &mut Context<Self>) {
         let mut start = self.composer.start.clone();
         start.pick_place(on);
-        if let At::New(Some(project)) = self.at {
+        if let At::New(Some(target)) = self.at {
             let hub = self.hub.read(cx);
-            let last = hub.prefs.last_place.get(&project);
-            start = start.for_project(&hub.index, project, last);
+            let last = hub.prefs.last_place_of(target);
+            start = start.for_project(&hub.index, target, last);
         }
         self.start_with(|its| *its = start, window, cx);
     }
@@ -383,11 +383,12 @@ impl Shell {
         self.start_with(|start| start.pick_profile(profile), window, cx);
         let state = &self.hub.read(cx).index.state;
         let its_chats = match self.at {
-            At::New(Some(project)) if state.is_for_chats(project) => state.chats_of(profile),
+            At::New(Some(ThreadTarget::Chat(_))) => state.chat_of(profile),
             _ => None,
         };
-        if let Some(chats) = its_chats.filter(|chats| self.at != At::New(Some(*chats))) {
-            self.change_project(chats, window, cx);
+        let its_chats = its_chats.map(ThreadTarget::from);
+        if let Some(chat) = its_chats.filter(|chat| self.at != At::New(Some(*chat))) {
+            self.change_project(chat, window, cx);
         }
     }
 
@@ -455,13 +456,13 @@ impl Shell {
         if let Some(id) = added.and_then(|id| could_start_with(index, id)) {
             self.pick_profile(id, window, cx);
         }
-        let At::New(Some(project)) = self.at else {
+        let At::New(Some(target)) = self.at else {
             return;
         };
         let hub = self.hub.read(cx);
-        let last = hub.prefs.last_place.get(&project);
+        let last = hub.prefs.last_place_of(target);
         let mut start = self.composer.start.clone();
-        if start.complete(&hub.index, project, last) {
+        if start.complete(&hub.index, target, last) {
             self.start_with(|its| *its = start, window, cx);
         }
     }
@@ -706,7 +707,7 @@ impl Shell {
 
     fn start_thread(
         &mut self,
-        project: ProjectId,
+        target: ThreadTarget,
         text: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -725,7 +726,7 @@ impl Shell {
             return self.cant("Choose a device to run this on.", cx);
         };
         let index = &self.hub.read(cx).index;
-        let wanted = (project, Wanted::AS_PICKED);
+        let wanted = (target, Wanted::AS_PICKED);
         let signs_in_on = compose::signs_in_on(index, wanted, profile, &choice.model, &on);
         let signs_in_on = match signs_in_on {
             Ok(signs_in_on) => signs_in_on,
@@ -738,14 +739,14 @@ impl Shell {
         let last = on.clone();
         let prompt_source = {
             let hub = self.hub.read(cx);
-            (!hub.index.state.is_for_chats(project))
+            (!target.is_chat())
                 .then(|| hub.drafts().prompt_source(&Of::New).cloned())
                 .flatten()
         };
         let start = StartThread {
             id: ThreadId::made_at(meh_client::now_ms()),
             on,
-            project,
+            target,
             profile,
             choice,
             content: vec![],
@@ -760,7 +761,7 @@ impl Shell {
         };
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| {
-                prefs.last_place.insert(project, last);
+                prefs.remember_place(target, last);
             });
         });
         self.launch(start, written, signs_in_on, window, cx);
@@ -792,7 +793,7 @@ impl Shell {
     pub fn open_prompt(
         &mut self,
         text: String,
-        project: Option<ProjectId>,
+        target: Option<ThreadTarget>,
         source: Option<PromptSource>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -804,7 +805,7 @@ impl Shell {
         self.hub
             .update(cx, |hub, cx| hub.replace_prompt(&text, source, cx));
         self.composer.untouched = None;
-        self.go(At::New(project), window, cx);
+        self.go(At::New(target), window, cx);
         if !matches!(self.at, At::New(_)) {
             return;
         }
@@ -829,8 +830,9 @@ impl Shell {
         }
         self.hub
             .update(cx, |hub, cx| hub.clear_prompt_source(&Of::New, cx));
-        self.go(At::New(Some(project)), window, cx);
-        if self.at != At::New(Some(project)) {
+        let at = At::New(Some(project.into()));
+        self.go(at, window, cx);
+        if self.at != at {
             return;
         }
         let typed = self.composer.field.read(cx).value();
@@ -1349,12 +1351,12 @@ impl Shell {
 
     fn goes_on_after(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
         let filled = self.hub.update(cx, |hub, cx| hub.continues(thread, cx));
-        let Some(FilledIn { project, start, .. }) = filled else {
+        let Some(FilledIn { target, start, .. }) = filled else {
             return;
         };
         self.hub
             .update(cx, |hub, cx| hub.clear_prompt_source(&Of::New, cx));
-        self.go(At::New(Some(project)), window, cx);
+        self.go(At::New(Some(target)), window, cx);
         self.start_with(|its| *its = start, window, cx);
     }
 

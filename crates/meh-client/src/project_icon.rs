@@ -2,7 +2,7 @@ use meh_link::{
     icons::Icon,
     shared::{Project, ProjectIconOverride},
 };
-use meh_proto::id::ProjectId;
+use meh_proto::{id::ProjectId, thread::ThreadTarget};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,9 +22,6 @@ pub enum ProjectIcon {
 
 impl ProjectIcon {
     pub fn for_project(project: &Project) -> Self {
-        if project.is_for_chats {
-            return Self::Chat;
-        }
         let tokens = tokenize(&project.name);
         let label = custom_label(project).unwrap_or_else(|| primary_label(&tokens, &project.name));
         let tint = tint(project.icon.as_ref(), &project.name);
@@ -55,14 +52,23 @@ pub fn of(projects: &BTreeMap<ProjectId, Project>, id: ProjectId) -> Option<Proj
     all(projects).remove(&id)
 }
 
+pub fn of_target(
+    projects: &BTreeMap<ProjectId, Project>,
+    target: impl Into<ThreadTarget>,
+) -> Option<ProjectIcon> {
+    match target.into() {
+        ThreadTarget::Project(id) => of(projects, id),
+        ThreadTarget::Chat(_) => Some(ProjectIcon::Chat),
+        ThreadTarget::Space(_) => None,
+    }
+}
+
 pub fn all(projects: &BTreeMap<ProjectId, Project>) -> BTreeMap<ProjectId, ProjectIcon> {
-    let real = projects.iter().filter(|(_, its)| !its.is_for_chats);
-    let named = real.map(|(id, its)| (*id, its.name.as_str(), custom_label(its)));
+    let named = projects.iter();
+    let named = named.map(|(id, its)| (*id, its.name.as_str(), custom_label(its)));
     let mut labels = labels(named);
     let icon = |(id, project): (&ProjectId, &Project)| {
-        let Some(label) = labels.remove(id) else {
-            return (*id, ProjectIcon::Chat);
-        };
+        let label = labels.remove(id).unwrap_or_default();
         let tint = tint(project.icon.as_ref(), &project.name);
         let image = project.icon.as_ref().and_then(|it| it.image.clone());
         (*id, ProjectIcon::Monogram { label, tint, image })
@@ -197,25 +203,16 @@ mod tests {
     #[test]
     fn collisions_expand_later_projects_without_digits() {
         let mut projects = BTreeMap::new();
-        let (p1, p2, p3, p4, p5) = (
+        let (p1, p2, p3, p4) = (
             ProjectId::made_at(1),
             ProjectId::made_at(2),
             ProjectId::made_at(3),
             ProjectId::made_at(4),
-            ProjectId::made_at(5),
         );
         projects.insert(p1, project("meh"));
         projects.insert(p2, project("metrics"));
         projects.insert(p3, project("metrics-api"));
         projects.insert(p4, project("my-app"));
-        projects.insert(
-            p5,
-            Project {
-                name: "Chats".into(),
-                is_for_chats: true,
-                ..Project::default()
-            },
-        );
         let icons = all(&projects);
         let code = |id| match &icons[&id] {
             ProjectIcon::Monogram { label, .. } => label.as_str(),
@@ -225,7 +222,6 @@ mod tests {
         assert_eq!(code(p2), "ME");
         assert_eq!(code(p3), "MA");
         assert_eq!(code(p4), "MY");
-        assert_eq!(code(p5), "CHAT");
     }
 
     #[test]

@@ -45,11 +45,14 @@ use meh_proto::{
         StepKind, StepStatus, Suggestion, SuggestionEnd, TurnEnd, Usage, Wait,
     },
     extension::Works,
-    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, SuggestionId, ThreadId, WaitId},
+    id::{
+        ChatId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, SuggestionId, ThreadId,
+        WaitId,
+    },
     pr::{Check, CheckState, MergeMethod, Mergeable, Merging, PrDetail, Review, Verdict},
     profile::{Account, Harness, Model},
     step_summary::{StepSummary, TestCounts},
-    thread::{Mark, Summary},
+    thread::{Mark, Summary, ThreadTarget},
 };
 use meh_testing::soon;
 use mehd::{
@@ -770,6 +773,7 @@ struct Remote {
     link: JoinHandle<Moved>,
     client: Client,
     project: ProjectId,
+    chat: Option<ChatId>,
     profile: ProfileId,
 }
 
@@ -817,11 +821,16 @@ async fn remote_of(net: Net, clones: Option<String>) -> Remote {
         link,
         client,
         project,
+        chat: None,
         profile,
     }
 }
 
 impl Remote {
+    fn target(&self) -> ThreadTarget {
+        self.chat.map_or(self.project.into(), ThreadTarget::from)
+    }
+
     async fn ready(&self) -> (Stream<News>, Index) {
         let checkout = self.net.repository();
         self.has_a_checkout(self.worker, &checkout).await
@@ -1092,7 +1101,7 @@ async fn a_project_is_cloned_once_into_the_folder_you_chose() {
     let ops = [Asks::Cloned { id, name, remote }];
     change(&r.app, ops).await;
     let start = StartThread {
-        project: id,
+        target: id.into(),
         ..r.new_thread("three")
     };
     let gone = r.app.ask(start).await;

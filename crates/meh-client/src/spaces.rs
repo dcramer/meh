@@ -92,7 +92,7 @@ pub fn groups(index: &Index, device: DeviceId) -> Vec<String> {
 }
 
 pub fn linkable(index: &Index, group: Option<&String>) -> Vec<(ProjectId, String)> {
-    let projects = index.state.real_projects();
+    let projects = index.state.projects.iter();
     let its = projects.filter(|(id, _)| can_link(&index.state, group, **id));
     let mut its: Vec<_> = its.map(|(id, its)| (*id, its.name.clone())).collect();
     its.sort_by_key(|(_, name)| name.to_lowercase());

@@ -13,7 +13,11 @@ use meh_link::{
     client::ClientError,
     thread_search::score,
 };
-use meh_proto::id::{DeviceId, ProfileId, ProjectId, ThreadId};
+use meh_proto::{
+    id::{DeviceId, ProfileId, ThreadId},
+    thread::ThreadTarget,
+};
+use std::borrow::Cow;
 
 const MINUTE: u64 = 60 * 1000;
 const HOUR: u64 = 60 * MINUTE;
@@ -348,7 +352,7 @@ pub struct Asked {
     pub granularity: Granularity,
     pub day_ms: Option<u64>,
     pub focus: Option<Interval>,
-    pub project: Option<ProjectId>,
+    pub project: Option<ThreadTarget>,
     pub profile: Option<ProfileId>,
     pub model: Option<String>,
     pub device: Option<DeviceId>,
@@ -374,10 +378,12 @@ impl Asked {
             until_ms,
             focus_from_ms: self.focus.map(|it| it.from_ms),
             focus_until_ms: self.focus.map(|it| it.until_ms),
-            project: self.project,
+            project: self.project.and_then(|it| it.project()),
+            chat: self.project.and_then(|it| it.chat()),
             profile: self.profile,
             model: self.model.clone(),
             device: self.device,
+            knows_chats: true,
         }
     }
 
@@ -514,11 +520,8 @@ impl Asked {
         let state = &index.state;
         let removed = || "Removed".to_owned();
         let project = self.project.map(|id| {
-            let its = state.projects.get(&id);
-            (
-                By::Project,
-                its.map_or_else(removed, |its| its.name.clone()),
-            )
+            let its = state.target_name(id);
+            (By::Project, its.map_or_else(removed, Cow::into_owned))
         });
         let profile = self.profile.map(|id| {
             let its = state.profiles.get(&id);
@@ -625,7 +628,7 @@ pub struct Breakdown {
 
 fn known_part_count(found: &Activity, by: By, returned: usize) -> usize {
     let reported = match by {
-        By::Project => found.part_counts.projects,
+        By::Project => found.part_counts.projects + found.part_counts.chats,
         By::Profile => found.part_counts.profiles,
         By::Model => found.part_counts.models,
         By::Device => found.part_counts.devices,
@@ -835,7 +838,7 @@ fn raw_rows(
         Opens::Only(Box::new(next), pivot)
     };
     match by {
-        By::Project => sorted_parts(&found.projects, measure, "Removed", |part| {
+        By::Project => sorted_parts(&found.projects_and_chats(), measure, "Removed", |part| {
             only(&|next| next.project = Some(part.id))
         }),
         By::Profile => sorted_parts(&found.profiles, measure, "Removed", |part| {

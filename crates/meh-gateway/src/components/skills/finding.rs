@@ -27,6 +27,8 @@ use meh_daemon_common::{
 };
 use meh_link::{
     api::{background_jobs::JobStatus, skill_sources::SkillIsNow},
+    legacy_chats::as_project,
+    placement::NOT_IN_A_PROJECT,
     shared::SkillOrigin,
     text_sanitize::on_one_line,
 };
@@ -352,7 +354,7 @@ impl VisibleSource {
 }
 
 fn visible(view: &View, by: AskedBy) -> Vec<VisibleSource> {
-    let all = list_skill_sources(view.index(), by.project).into_iter();
+    let all = list_skill_sources(view.index(), by.target).into_iter();
     let all = all.map(|its| VisibleSource {
         is_signed_out: its.serving.is_some() && its.is_signed_out,
         from: its.from,
@@ -658,7 +660,10 @@ impl SkillsToTurnOn {
             }
             skills.insert(id, version);
         }
-        let action = AddSkills::new((from, mark), repository, by.project, skills);
+        let asked_in = as_project(by.target)
+            .project()
+            .ok_or_else(|| refused(NOT_IN_A_PROJECT))?;
+        let action = AddSkills::new((from, mark), repository, asked_in, skills);
         Ok(Leads::Asks(
             AnyAction::new(&action)
                 .with_skills(files.written())

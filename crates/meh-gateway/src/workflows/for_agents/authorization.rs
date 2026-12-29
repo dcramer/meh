@@ -2,6 +2,7 @@ use crate::{GatewayError, Result, shared::access::is_for};
 use meh_link::{
     api::{Index, StartThread, ThreadCommand, WorkerRequest, ancestors, worker_rpc},
     placement,
+    rpc::RpcError,
 };
 use meh_proto::{
     id::{DeviceId, SpaceId, ThreadId},
@@ -76,13 +77,13 @@ impl Rights<'_> {
     }
 
     fn may_start(&self, start: &StartThread) -> Result<()> {
-        self.may_have(start.project)?;
+        self.may_have(start.target)?;
         let parent = start.parent.filter(|parent| self.runs(*parent));
         let parent = parent.and_then(|parent| self.index.threads.get(&parent));
         let state = &self.index.state;
         let is_beside = parent.is_none_or(|parent| {
-            let is_beside = || placement::is_beside(state, parent.target, start.project);
-            parent.target.is_in(start.project) || !parent.summary.is_sandboxed && is_beside()
+            let is_beside = || placement::is_beside(state, parent.target, start.target);
+            parent.target == start.target || !parent.summary.is_sandboxed && is_beside()
         });
         let sender = start.sender.as_ref();
         let speaks_for_it = sender.is_none_or(|sender| Some(sender.thread) == start.parent);
@@ -142,8 +143,8 @@ impl Rights<'_> {
             WorkerRequest::Profiles(its) => self.may_have(its.target),
             WorkerRequest::Projects(its) => self.may_have(its.target),
             WorkerRequest::Threads(its) => self.may_have(its.target),
-            WorkerRequest::Search(its) => match its.search.project {
-                Some(project) => self.may_have(project),
+            WorkerRequest::Search(its) => match its.search.target() {
+                Some(target) => self.may_have(target),
                 None => only_if(false, NOT_FOR_IT),
             },
             WorkerRequest::Start(its) => self.may_start(&its.start),
@@ -160,8 +161,7 @@ impl Rights<'_> {
                 let index = self.index;
                 let is_known = index.threads.contains_key(&news.thread);
                 only_if(!is_known || self.runs(news.thread), NOT_ITS_OWN)?;
-                let from = news.from_project.map(ThreadTarget::Project);
-                let from = from.or(news.from_space.map(ThreadTarget::Space));
+                let from = news.from_target().map_err(RpcError::from)?;
                 let both = from.zip(index.threads.get(&news.parent));
                 let said_where = both.is_none_or(|(from, parent)| {
                     placement::may_reach(&index.state, from, parent.target)

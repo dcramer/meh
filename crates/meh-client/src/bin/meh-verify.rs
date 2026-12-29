@@ -124,7 +124,7 @@ async fn start(link: &Link, device: &str, repository: &str, words: &str) -> Resu
     let start = StartThread {
         id,
         on: Where::Computer { id: device },
-        project,
+        target: project.into(),
         profile,
         choice,
         content: vec![Block::Text { text: words.into() }],

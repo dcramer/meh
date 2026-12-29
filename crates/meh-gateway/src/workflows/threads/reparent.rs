@@ -110,7 +110,7 @@ fn may_adopt(
             has_a_parent.is_some_and(|parent| index.threads.contains_key(&parent)),
             CantAdopt::HasAParent,
         ),
-        (index.state.is_for_chats(its.target), CantAdopt::IsAChat),
+        (its.target.is_chat(), CantAdopt::IsAChat),
         (its.target.space().is_some(), CantAdopt::IsASpace),
         (
             !is_in_its_project && !placement::is_beside(&index.state, own.target, its.target),

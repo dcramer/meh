@@ -15,7 +15,7 @@ use meh_link::{
     api::{
         SkillsThere, Whose,
         skill_sources::{SetSkills, SetSource},
-        skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On},
+        skills::{CheckSkills, GetChatSkills, GetProjectSkills, GetThreadSkills, On},
     },
     shared::SkillOrigin,
 };
@@ -27,6 +27,7 @@ pub fn routes() -> Routes {
     Routes::default()
         .on(get_thread_skills)
         .on(get_project_skills)
+        .on(get_chat_skills)
         .on(read_skill)
         .on(read_skill_file)
         .on(set_skills)
@@ -53,8 +54,28 @@ async fn get_project_skills(
         on: On(on),
         wait,
     } = asked;
+    let target = gateway.with(|core| core.view().index().state.resolve_target(project));
     let of = Whose::New {
-        project,
+        target,
+        profile,
+        on,
+    };
+    query_skills(gateway, caller, of, wait).await
+}
+
+async fn get_chat_skills(
+    gateway: Gateway,
+    caller: Caller,
+    asked: GetChatSkills,
+) -> Result<SkillsThere> {
+    let GetChatSkills {
+        chat,
+        profile,
+        on: On(on),
+        wait,
+    } = asked;
+    let of = Whose::New {
+        target: chat.into(),
         profile,
         on,
     };

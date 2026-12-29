@@ -71,7 +71,7 @@ impl LocalDevice {
     }
 
     async fn lays_out_guide(&self, project: ProjectId) -> Result<Laid, String> {
-        let folder = self.as_a_new_thread_has_it(project).await?;
+        let folder = self.as_a_new_thread_has_it(project.into()).await?;
         let name = folder.file_name().and_then(|name| name.to_str());
         let sum = name.and_then(|name| name.strip_prefix(LAID_OUT));
         let sum = sum.filter(|_| !self.is_folder(project));

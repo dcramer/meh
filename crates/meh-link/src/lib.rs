@@ -16,6 +16,7 @@ pub mod habitat;
 pub mod hardware;
 pub mod icons;
 pub mod keys;
+pub mod legacy_chats;
 pub mod listen;
 pub mod notice;
 pub mod oauth_callback;

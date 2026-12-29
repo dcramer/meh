@@ -49,9 +49,9 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{Archived, Event, EventKind, Live, ModelChoice},
-    id::{DeviceId, EditId, MessageId, ParcelId, ProfileId, ProjectId, ThreadId},
+    id::{ChatId, DeviceId, EditId, MessageId, ParcelId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
-    thread::{ActivityLog, Summary},
+    thread::{ActivityLog, Summary, ThreadTarget},
 };
 use meh_testing::soon;
 use rusqlite::Connection;
@@ -116,7 +116,7 @@ impl Home {
         let start = StartThread {
             id: ThreadId::made_at(1),
             on: Where::Anywhere,
-            project,
+            target: project.into(),
             profile,
             choice: ModelChoice {
                 model: "m".into(),
@@ -146,6 +146,10 @@ impl Home {
         home
     }
 
+    fn project(&self) -> ProjectId {
+        self.start.target.project().unwrap()
+    }
+
     fn says_hello(&self, worker: &Worker, has_checkout: bool) {
         let mut info = WorkerInfo {
             online: true,
@@ -164,7 +168,7 @@ impl Home {
         info.agents.profiles.insert(self.start.profile);
         info.agents.installed = vec![Harness::Codex.name().into()];
         if has_checkout {
-            info.projects.has.insert(self.start.project);
+            info.projects.has.insert(self.project());
         }
         worker.reports(&self.gateway, hello(info, []));
     }
@@ -251,7 +255,7 @@ impl Home {
         let index = self.gateway.index();
         let info = index.workers.get(&on.id);
         let info = info.cloned().unwrap_or_default();
-        let its = its.map(|(id, its)| (id, (self.start.project, its)));
+        let its = its.map(|(id, its)| (id, (self.project(), its)));
         on.reports(&self.gateway, hello(info, its.collect::<BTreeMap<_, _>>()));
     }
 
@@ -1307,12 +1311,12 @@ async fn a_trail_nobody_ever_saw_isnt_said_to_be_empty_while_its_device_is_off()
 #[tokio::test]
 async fn accepted_start_thread_learns_prompt_project_only_for_matching_account_and_real_project() {
     use crate::{Keep, While, base::secrets::SecretId, workflows::threads::start_thread};
-    use meh_link::shared::{Project, PromptSource, SignedIn, ToolOwner};
+    use meh_link::shared::{ChatRoom, PromptSource, SignedIn, ToolOwner};
     use meh_proto::extension::{ExtensionId, Package};
 
     let mut home = Home::new();
-    let project = home.start.project;
-    let chats = ProjectId::made_at(77);
+    let project = home.project();
+    let chat = ChatId::made_at(77);
     let extension: ExtensionId = "own:acme".parse().unwrap();
     home.gateway
         .keeps("own:acme", Package::new(r#"{"name":"Acme"}"#, "a"));
@@ -1333,14 +1337,7 @@ async fn accepted_start_thread_learns_prompt_project_only_for_matching_account_a
                         is_over: false,
                     },
                 );
-                state.projects.insert(
-                    chats,
-                    Project {
-                        name: "Chats".into(),
-                        is_for_chats: true,
-                        ..Project::default()
-                    },
-                );
+                state.chats.insert(chat, ChatRoom::default());
                 Ok(())
             })
         })
@@ -1374,10 +1371,10 @@ async fn accepted_start_thread_learns_prompt_project_only_for_matching_account_a
     let to_chats_id = ThreadId::made_at(101);
     let mut to_chats = home.start.clone();
     to_chats.id = to_chats_id;
-    to_chats.project = chats;
+    to_chats.target = chat.into();
     to_chats.prompt_source = Some(captured.clone());
     let mut info = home.gateway.index().workers[&home.near.id].clone();
-    info.projects.has.insert(chats);
+    info.threads.knows_chats = true;
     home.near
         .reports(&home.gateway, hello(info, BTreeMap::new()));
     let going = tokio::spawn(start_thread(home.gateway.clone(), home.someone(), to_chats));

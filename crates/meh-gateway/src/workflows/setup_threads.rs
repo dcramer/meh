@@ -11,7 +11,7 @@ use meh_proto::{
     event::ModelChoice,
     extension::ExtensionMetadata,
     formatting,
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{ChatId, DeviceId, ProfileId, ThreadId},
 };
 
 const ONE_FOR_EACH: &str = "Start a subthread on each of these devices with thread_start, all at \
@@ -53,7 +53,7 @@ pub enum Handed {
 enum Goes {
     To {
         device: DeviceId,
-        project: ProjectId,
+        chat: ChatId,
         profile: ProfileId,
         choice: ModelChoice,
     },
@@ -91,30 +91,30 @@ impl Errand {
     fn goes(&self, index: &Index) -> Goes {
         let state = &index.state;
         let usual = recent_defaults::chats(index, None);
-        let others = state.chats().filter(|id| Some(*id) != usual);
-        let projects: Vec<_> = usual.into_iter().chain(others).collect();
+        let others = state.chats.keys().copied().filter(|id| Some(*id) != usual);
+        let chats: Vec<_> = usual.into_iter().chain(others).collect();
         let could = || {
             self.jobs.iter().flat_map(|job| {
-                let projects = projects.iter().copied();
-                projects.flat_map(move |project| {
-                    let last = recent_defaults::profile(index, project);
-                    let all = placement::allowed(state, project).into_iter();
-                    let all = all.filter(move |id| placement::suits(state, project, *id));
+                let chats = chats.iter().copied();
+                chats.flat_map(move |chat| {
+                    let last = recent_defaults::profile(index, chat);
+                    let all = placement::allowed(state, chat).into_iter();
+                    let all = all.filter(move |id| placement::suits(state, chat, *id));
                     let others = all.filter(move |id| Some(*id) != last);
                     let all = last.into_iter().chain(others);
-                    all.map(move |profile| (job.device, project, profile))
+                    all.map(move |profile| (job.device, chat, profile))
                 })
             })
         };
         let mut why = None;
-        for (device, project, profile) in could() {
+        for (device, chat, profile) in could() {
             let on = Where::Computer { id: device };
-            let choice = agents::usual(index, project, profile, &on);
-            match placement::pick(index, project, profile, Some(&choice.model), &on) {
+            let choice = agents::usual(index, chat, profile, &on);
+            match placement::pick(index, chat, profile, Some(&choice.model), &on) {
                 Ok(device) => {
                     return Goes::To {
                         device,
-                        project,
+                        chat,
                         profile,
                         choice,
                     };
@@ -144,20 +144,20 @@ pub async fn hands_over(
         let view = core.view();
         (errand.goes(view.index()), errand.asks(view.index()))
     });
-    let (device, project, profile, choice) = match goes {
+    let (device, chat, profile, choice) = match goes {
         Goes::To {
             device,
-            project,
+            chat,
             profile,
             choice,
-        } => (device, project, profile, choice),
+        } => (device, chat, profile, choice),
         Goes::Not(why) => return Ok(why),
         Goes::Cant(why) => return Err(RpcError::from(why).into()),
     };
     let start = StartThread {
         id: thread,
         on: Where::Computer { id: device },
-        project,
+        target: chat.into(),
         profile,
         choice,
         content: vec![Block::text(asks)],

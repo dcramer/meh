@@ -70,7 +70,7 @@ fn is_pending_project(index: &Index, state: &State, project: ProjectId) -> bool 
     let Some(its) = index.state.projects.get(&project) else {
         return false;
     };
-    !its.is_for_chats && its.icon.is_none()
+    its.icon.is_none()
 }
 
 fn eligible_workers(
@@ -241,7 +241,7 @@ async fn discover_pending_icon(gateway: Gateway, which: String) -> Did {
                     let Some(its) = step.settings().projects.get(&project) else {
                         return store::clear_pending_icon(step, project);
                     };
-                    if its.is_for_chats || its.icon.is_some() {
+                    if its.icon.is_some() {
                         return store::clear_pending_icon(step, project);
                     }
                     store::apply_icon(step, project, drawn)?;
@@ -401,12 +401,11 @@ pub(super) async fn discover_project_icon(
 }
 
 fn can_have_icon(state: &meh_link::shared::State, project: ProjectId) -> Result<()> {
-    let its = state
-        .projects
-        .get(&project)
-        .ok_or(CantSet::Gone("project"))?;
-    if its.is_for_chats {
+    if state.is_legacy_chat(project) {
         return Err(CantSet::is_for_chats().into());
     }
-    Ok(())
+    match state.projects.contains_key(&project) {
+        true => Ok(()),
+        false => Err(CantSet::Gone("project").into()),
+    }
 }

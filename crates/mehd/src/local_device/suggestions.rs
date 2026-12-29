@@ -16,6 +16,7 @@ use meh_proto::{
     event::{EventKind, Offer, Suggestion, SuggestionEnd},
     extension::ExtensionMetadata,
     id::{DeviceId, QuestionId, SuggestionId, ThreadId},
+    thread::ThreadTarget,
 };
 use std::{fmt::Display, str::FromStr};
 
@@ -117,26 +118,27 @@ impl LocalDevice {
         let worker = self.worker();
         let own = worker.summary(thread).map_err(error_string)?;
         let its_own = worker.target(thread).map_err(error_string)?;
-        let project = match &task.project {
+        let target = match &task.project {
             Some(other) if !placement::is_beside(&self.state(), its_own, other.id) => {
                 let name = &other.name;
                 return Err(format!(
                     "{name} was removed, or isn't in this project's group anymore"
                 ));
             }
-            Some(other) => other.id,
-            None => its_own.as_project_or(SAY_WHICH_PROJECT)?,
+            Some(other) => other.id.into(),
+            None if its_own.space().is_some() => return Err(SAY_WHICH_PROJECT.to_owned()),
+            None => its_own,
         };
         if task.subthread {
             return self
-                .start_suggested_subthread(thread, key, project, task, person)
+                .start_suggested_subthread(thread, key, target, task, person)
                 .await;
         }
         let least = match worker.is_sandboxed(thread).map_err(error_string)? {
             true => HabitatKind::Sandbox,
             false => HabitatKind::Worktree,
         };
-        let habitat = Wanted::AtLeast(least).on(&self.state(), project, self.own());
+        let habitat = Wanted::AtLeast(least).on(&self.state(), target, self.own());
         let id = worker
             .planned_start(thread, &key, person)
             .await
@@ -144,7 +146,7 @@ impl LocalDevice {
         let new = StartThread {
             id,
             on: Where::Computer { id: self.own() },
-            project,
+            target,
             profile: own.profile,
             choice: own.choice,
             content: vec![Block::text(task.prompt)],
@@ -173,24 +175,24 @@ impl LocalDevice {
         &self,
         thread: ThreadId,
         key: String,
-        project: meh_proto::id::ProjectId,
+        target: ThreadTarget,
         task: Offer,
         person: DeviceId,
     ) -> Result<ThreadId, String> {
         let worker = self.worker();
         let own = worker.summary(thread).map_err(error_string)?;
-        let its_own = worker.project(thread).map_err(error_string)?;
+        let its_own = worker.target(thread).map_err(error_string)?;
         if own.archived.is_some() {
             return Err("restore this thread before starting a subthread".to_owned());
         }
-        let is_in_another = project != its_own;
+        let is_in_another = target != its_own;
         if is_in_another && worker.is_sandboxed(thread).map_err(error_string)? {
             return Err(
                 "a thread in a sandbox can't start subthreads in another project".to_owned(),
             );
         }
         if is_in_another {
-            tools::can_start_there(self, project)
+            tools::can_start_there(self, target)
                 .await
                 .map_err(|problem| problem.to_string())?;
         }
@@ -229,7 +231,7 @@ impl LocalDevice {
         let new = StartThread {
             id,
             on: Where::Computer { id: self.own() },
-            project,
+            target,
             profile: own.profile,
             choice: own.choice,
             content: vec![Block::text(task.prompt)],

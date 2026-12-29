@@ -170,7 +170,7 @@ fn breakdown_computes_shares_summary_other_expanded_and_search() {
 
     let first = &shown.rows[0];
     let only = Asked {
-        project: Some(fixed(1)),
+        project: Some(fixed::<meh_proto::id::ProjectId>(1).into()),
         ..asked.clone()
     };
     assert_eq!(first.opens, Opens::Only(Box::new(only), By::Thread));

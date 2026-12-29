@@ -30,7 +30,7 @@ impl Shell {
             .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx)));
         let state = &self.hub.read(cx).index.state;
         let icons = project_icon::all(&state.projects);
-        let projects = state.real_projects();
+        let projects = state.projects.iter();
         let mut projects: Vec<_> = projects.map(|(id, its)| (*id, its.clone())).collect();
         projects.sort_by_key(|(_, project)| project.name.to_lowercase());
         let search = self.search_page(Page::Projects, projects.len(), window, cx);
@@ -154,7 +154,7 @@ impl Shell {
         };
         let activity = Line::new("Activity", move |shell, window, cx| {
             let its = Asked {
-                project: Some(id),
+                project: Some(id.into()),
                 ..Asked::default()
             };
             shell.show_activity(its, window, cx);

@@ -32,6 +32,7 @@ impl Subscriptions {
             states,
             holds_messages: true,
             knows_extensions: API,
+            knows_chats: true,
             ..index
         };
         Self {

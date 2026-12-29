@@ -45,12 +45,12 @@ struct Goes {
 
 pub fn is_below_another_project(index: &Index, start: &StartThread) -> bool {
     let above = start.parent.and_then(|parent| index.threads.get(&parent));
-    above.is_some_and(|above| !above.target.is_in(start.project))
+    above.is_some_and(|above| above.target != start.target)
 }
 
 fn placing(view: &View, start: &StartThread) -> Result<PlacementRequest> {
     Ok(PlacementRequest {
-        project: start.project,
+        target: start.target,
         habitat: wanted(view, start)?,
         is_below_another_project: is_below_another_project(view.index(), start),
     })
@@ -99,7 +99,7 @@ fn places(
         }
     };
     let placing = placing(&view, &start)?;
-    let habitat_on = |device| placing.habitat.on(&index.state, start.project, device);
+    let habitat_on = |device| placing.habitat.on(&index.state, start.target, device);
     let (device, habitat) = match known {
         Some(device) => {
             if listed.is_none() {
@@ -205,10 +205,11 @@ pub async fn start_thread(
     start: StartThread,
 ) -> Result<StartedThread> {
     let prompt_source = start.prompt_source.clone();
-    let project = start.project;
+    let target = gateway.with(|core| core.view().index().state.resolve_target(start.target));
     let (thread, start) = (
         start.id,
         StartThread {
+            target,
             sender: None,
             prompt_source: None,
             ..start
@@ -218,7 +219,7 @@ pub async fn start_thread(
     gateway.with(|core| {
         let view = core.view();
         let above = start.parent.map(|parent| view.index().threads.get(&parent));
-        if above.is_some_and(|above| above.is_none_or(|above| !above.target.is_in(start.project))) {
+        if above.is_some_and(|above| above.is_none_or(|above| above.target != start.target)) {
             return Err(RpcError::from(NOT_BELOW).into());
         }
         core.act(&caller, Keep::Soon, |step| {
@@ -227,7 +228,7 @@ pub async fn start_thread(
         })
     })?;
     let device = starts_or_waits(&gateway, caller.device(), start).await?;
-    if let Some(prompt_source) = prompt_source {
+    if let Some((prompt_source, project)) = prompt_source.zip(target.project()) {
         let learned = gateway.with(|core| {
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
                 step.edit(|state| {
@@ -252,7 +253,7 @@ async fn starts_or_waits(
         if threads::is_starting(&view, thread) {
             return Ok(None);
         }
-        let least = placement::surely_lives_in(view.index(), start.project, &start.on);
+        let least = placement::surely_lives_in(view.index(), start.target, &start.on);
         Ok::<_, GatewayError>(Some(wanted(&view, &start)?.given(least)))
     })?;
     let Some(habitat) = habitat else {
@@ -344,7 +345,7 @@ pub fn waits_for_a_check(view: &View, start: &StartThread) -> bool {
         return false;
     };
     let state = &view.index().state;
-    let is_for_one = |id: &DeviceId| wanted.on(state, start.project, *id) == HabitatKind::Sandbox;
+    let is_for_one = |id: &DeviceId| wanted.on(state, start.target, *id) == HabitatKind::Sandbox;
     let mut workers = view.index().workers.iter();
     let is_checking = |(id, info): (&DeviceId, &WorkerInfo)| {
         let checks_for_sandboxes = info.is_checking_for_sandboxes() && is_for_one(id);

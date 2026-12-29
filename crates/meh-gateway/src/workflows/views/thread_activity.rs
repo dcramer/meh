@@ -425,6 +425,7 @@ pub fn revision<'a>(
         match target {
             ThreadTarget::Project(id) => id.hash(&mut all),
             ThreadTarget::Space(id) => ("space", id).hash(&mut all),
+            ThreadTarget::Chat(id) => ("chat", id).hash(&mut all),
         }
         let node = ThreadNode {
             thread,

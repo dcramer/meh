@@ -15,8 +15,9 @@ use crate::{
 };
 use meh_proto::{
     event::ModelChoice,
-    id::{DeviceId, ProfileId, ProjectId},
+    id::{DeviceId, ProfileId},
     profile::{Harness, Model, Organization},
+    thread::ThreadTarget,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -165,14 +166,20 @@ pub fn name(index: &Index, profile: ProfileId, model: &str) -> String {
     its.map_or(model, |its| &its.model.name).to_owned()
 }
 
-pub fn offered(index: &Index, project: ProjectId, profile: ProfileId, on: &Where) -> Vec<Offered> {
+pub fn offered(
+    index: &Index,
+    target: impl Into<ThreadTarget>,
+    profile: ProfileId,
+    on: &Where,
+) -> Vec<Offered> {
+    let target = target.into();
     let Some(models) = index.models.get(&profile) else {
         return vec![];
     };
-    let could_run = placement::may(index, project, on).unwrap_or_default();
+    let could_run = placement::may(index, target, on).unwrap_or_default();
     let could_run = could_run.into_iter();
     let could_run = could_run.filter(|id| {
-        placement::can_start(index, *id, project).is_ok()
+        placement::can_start(index, *id, target).is_ok()
             && placement::why_off(index, Some(*id), profile).is_none()
     });
     let said_it: BTreeSet<_> = could_run.filter(|id| models.said_by.contains(id)).collect();
@@ -249,14 +256,20 @@ pub fn resolved(
     }
 }
 
-pub fn usual(index: &Index, project: ProjectId, profile: ProfileId, on: &Where) -> ModelChoice {
-    let last = recent_defaults::choice(index, project, profile);
+pub fn usual(
+    index: &Index,
+    target: impl Into<ThreadTarget>,
+    profile: ProfileId,
+    on: &Where,
+) -> ModelChoice {
+    let target = target.into();
+    let last = recent_defaults::choice(index, target, profile);
     let Some(models) = index.models.get(&profile) else {
         return last.unwrap_or_else(whatever_the_agent_picks);
     };
     let is_there = |its: &Offered| {
         let model = Some(&*its.model.id);
-        let picked = placement::pick_or_wait_for_a_sign_in(index, project, profile, model, on);
+        let picked = placement::pick_or_wait_for_a_sign_in(index, target, profile, model, on);
         !picked.is_err_and(|its| its.why == PlacementErrorKind::NoModel)
     };
     let again = last.as_ref().and_then(|last| {
@@ -265,7 +278,7 @@ pub fn usual(index: &Index, project: ProjectId, profile: ProfileId, on: &Where) 
         is_there(same).then(|| (same.clone(), last.effort.clone()))
     });
     let first = || {
-        let offered = offered(index, project, profile, on);
+        let offered = offered(index, target, profile, on);
         Some((first_choice(&offered, is_there)?.clone(), None))
     };
     let Some((its, effort)) = again.or_else(first) else {
@@ -289,7 +302,7 @@ mod tests {
     };
     use meh_proto::{
         event::{Event, EventKind},
-        id::ThreadId,
+        id::{ProjectId, ThreadId},
         profile::{Account, Harness},
         thread::Summary,
     };

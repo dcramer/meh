@@ -349,7 +349,6 @@ impl Said<'_> {
 fn in_short(its: &Project) -> Project {
     Project {
         name: its.name.clone(),
-        is_for_chats: its.is_for_chats,
         group: its.group.clone(),
         ..Project::default()
     }

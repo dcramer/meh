@@ -185,10 +185,7 @@ fn is_live_page(state: &shared::State, key: PageKey) -> bool {
     }
     match key {
         PageKey::Account { extension, .. } => state.is_signed_in(extension),
-        PageKey::Project { project, .. } => state
-            .projects
-            .get(&project)
-            .is_some_and(|its| !its.is_for_chats),
+        PageKey::Project { project, .. } => state.projects.contains_key(&project),
     }
 }
 

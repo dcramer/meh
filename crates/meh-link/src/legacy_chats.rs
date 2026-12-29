@@ -1,0 +1,347 @@
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    api::{
+        Finished, GatewayRequest, Index, Listed, News, Report, StartThread, Starting,
+        WorkerCommand, WorkerInfo, WorkerRequest,
+        activity::{Activity, GetActivity, Part},
+        gateway_rpc,
+        threads::{ArchivedThread, ListThreads, ListedThread, SearchThreads, SearchTitles},
+        usage::{TurnUsed, Used},
+        worker_commands,
+        worker_rpc::KnownThread,
+    },
+    search::Results,
+    shared::{ChatRoom, Project, State},
+};
+use meh_proto::{
+    id::{ChatId, ProjectId},
+    thread::ThreadTarget,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub trait Retarget {
+    fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget);
+}
+
+pub fn as_project(target: ThreadTarget) -> ThreadTarget {
+    match target {
+        ThreadTarget::Chat(id) => id.as_project().into(),
+        ThreadTarget::Project(_) | ThreadTarget::Space(_) => target,
+    }
+}
+
+pub fn as_chat_in(chats: &BTreeSet<ChatId>) -> impl Fn(ThreadTarget) -> ThreadTarget {
+    |target| {
+        let chat = target.project().map(ChatId::from_project);
+        let chat = chat.filter(|id| chats.contains(id));
+        chat.map_or(target, ThreadTarget::Chat)
+    }
+}
+
+impl From<ChatRoom> for Project {
+    fn from(chat: ChatRoom) -> Self {
+        Self {
+            name: chat.name(),
+            is_for_chats: true,
+            group: chat.group,
+            limits: chat.limits,
+            connectors: chat.connectors,
+            choices: chat.choices,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<Project> for ChatRoom {
+    fn from(project: Project) -> Self {
+        Self {
+            group: project.group,
+            limits: project.limits,
+            connectors: project.connectors,
+            choices: project.choices,
+        }
+    }
+}
+
+impl State {
+    pub fn is_legacy_chat(&self, project: ProjectId) -> bool {
+        !self.projects.contains_key(&project)
+            && self.chats.contains_key(&ChatId::from_project(project))
+    }
+
+    pub fn resolve_target(&self, target: impl Into<ThreadTarget>) -> ThreadTarget {
+        let target = target.into();
+        let chat = target.project().filter(|id| self.is_legacy_chat(*id));
+        chat.map_or(target, |id| ChatId::from_project(id).into())
+    }
+
+    pub fn chat_ids(&self) -> BTreeSet<ChatId> {
+        let chats = self.chats.keys().copied();
+        chats
+            .filter(|id| !self.projects.contains_key(&id.as_project()))
+            .collect()
+    }
+
+    pub fn chats_to_projects(&mut self) {
+        for (id, chat) in std::mem::take(&mut self.chats) {
+            self.projects
+                .entry(id.as_project())
+                .or_insert_with(|| chat.into());
+        }
+    }
+
+    pub fn projects_to_chats(&mut self) {
+        let legacy = self.projects.extract_if(.., |_, its| its.is_for_chats);
+        for (id, project) in legacy {
+            self.chats
+                .entry(ChatId::from_project(id))
+                .or_insert_with(|| project.into());
+        }
+    }
+}
+
+impl WorkerInfo {
+    pub fn takes_chat(&self, chat: ChatId) -> bool {
+        self.threads.knows_chats || self.projects.has.contains(&chat.as_project())
+    }
+
+    pub fn chats_to_projects(&mut self, chats: &BTreeSet<ChatId>) {
+        if self.threads.knows_chats {
+            let chats = chats.iter().map(|id| id.as_project());
+            self.projects.has.extend(chats);
+        }
+    }
+}
+
+impl Index {
+    pub fn chats_to_projects(&mut self) {
+        let chats = self.state.chat_ids();
+        for info in self.workers.values_mut() {
+            info.chats_to_projects(&chats);
+        }
+        self.state.chats_to_projects();
+        self.threads.retarget(&as_project);
+        self.starting.retarget(&as_project);
+        self.knows_chats = false;
+    }
+}
+
+impl Activity {
+    pub fn chats_to_projects(&mut self) {
+        self.part_counts.projects += std::mem::take(&mut self.part_counts.chats);
+        let chats = std::mem::take(&mut self.chats).into_iter();
+        self.projects.extend(chats.map(|part| Part {
+            id: part.id.as_project(),
+            name: part.name,
+            amounts: part.amounts,
+        }));
+    }
+}
+
+impl<T: Retarget> Retarget for Box<T> {
+    fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+        (**self).retarget(change);
+    }
+}
+
+impl<T: Retarget> Retarget for Option<T> {
+    fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+        self.iter_mut().for_each(|its| its.retarget(change));
+    }
+}
+
+impl<T: Retarget> Retarget for Vec<T> {
+    fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+        self.iter_mut().for_each(|its| its.retarget(change));
+    }
+}
+
+impl<K, V: Retarget> Retarget for BTreeMap<K, V> {
+    fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+        self.values_mut().for_each(|its| its.retarget(change));
+    }
+}
+
+impl<T> Retarget for (ThreadTarget, T) {
+    fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+        self.0.retarget(change);
+    }
+}
+
+impl Retarget for ThreadTarget {
+    fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+        *self = change(*self);
+    }
+}
+
+macro_rules! has_a_target {
+    ($($holder:ty),+ $(,)?) => {$(
+        impl Retarget for $holder {
+            fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+                self.target.retarget(change);
+            }
+        }
+    )+};
+}
+
+has_a_target!(
+    Listed,
+    StartThread,
+    TurnUsed,
+    Used,
+    ArchivedThread,
+    worker_commands::Skills,
+);
+
+macro_rules! has_a_target_filter {
+    ($($holder:ty),+ $(,)?) => {$(
+        impl Retarget for $holder {
+            fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+                let target = self.target().map(change);
+                self.project = target.and_then(|its| its.project());
+                self.chat = target.and_then(|its| its.chat());
+            }
+        }
+    )+};
+}
+
+has_a_target_filter!(ListThreads, SearchThreads, SearchTitles, GetActivity);
+
+impl Retarget for Starting {
+    fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+        self.start.retarget(change);
+    }
+}
+
+impl Retarget for Finished {
+    fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+        let project = self.from_project.map(|id| change(id.into()));
+        let chat = self.from_chat.map(|id| change(id.into()));
+        if let Some(target) = project.xor(chat) {
+            self.from_project = target.project();
+            self.from_chat = target.chat();
+        }
+    }
+}
+
+macro_rules! has_a_listed {
+    ($($holder:ty),+ $(,)?) => {$(
+        impl Retarget for $holder {
+            fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+                self.listed.retarget(change);
+            }
+        }
+    )+};
+}
+
+has_a_listed!(ListedThread, KnownThread);
+
+impl Retarget for Results {
+    fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+        if let Self::Hits { threads, .. } = self {
+            threads.retarget(change);
+        }
+    }
+}
+
+impl Retarget for WorkerRequest {
+    fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+        match self {
+            Self::Computers(its) => its.target.retarget(change),
+            Self::Profiles(its) => its.target.retarget(change),
+            Self::Projects(its) => its.target.retarget(change),
+            Self::Threads(its) => its.target.retarget(change),
+            Self::Start(its) => its.start.retarget(change),
+            Self::Search(its) => its.search.retarget(change),
+            Self::Finished(its) => its.finished.retarget(change),
+            Self::TurnsUsed(its) => its.turns.retarget(change),
+            Self::Thread(_)
+            | Self::Pr(_)
+            | Self::OpenPr(_)
+            | Self::Pushed(_)
+            | Self::ChangePr(_)
+            | Self::WantSkill(_)
+            | Self::GitHubToken(_)
+            | Self::Mismatches(_)
+            | Self::Measured(_)
+            | Self::TryExtension(_)
+            | Self::ReadPanel(_)
+            | Self::Permission(_)
+            | Self::SpaceInputs(_)
+            | Self::SpaceMemory(_)
+            | Self::Describe(_)
+            | Self::Commits(_)
+            | Self::ReadSettings(_) => {}
+        }
+    }
+}
+
+impl Retarget for Report {
+    fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+        match self {
+            Self::Hello { threads, .. } | Self::Threads { threads, .. } => threads.retarget(change),
+            Self::Thread { target, .. } => target.retarget(change),
+            Self::Ask { what, .. } => what.retarget(change),
+            Self::Info { .. }
+            | Self::Load { .. }
+            | Self::Answer { .. }
+            | Self::There { .. }
+            | Self::ThreadGone { .. }
+            | Self::Trail { .. }
+            | Self::Event { .. }
+            | Self::Live { .. }
+            | Self::Quota { .. }
+            | Self::Models { .. }
+            | Self::Alert {}
+            | Self::Terminal { .. } => {}
+        }
+    }
+}
+
+impl Retarget for GatewayRequest {
+    fn retarget(&mut self, change: &impl Fn(ThreadTarget) -> ThreadTarget) {
+        match self {
+            Self::Others(its) => its.are.retarget(change),
+            Self::Start(its) => its.start.retarget(change),
+            Self::StartInSandbox(its) => its.start.start.retarget(change),
+            Self::Search(its) => its.search.retarget(change),
+            Self::Finished(its) => its.finished.retarget(change),
+            Self::Worker(gateway_rpc::Worker {
+                command: WorkerCommand::Skills(its),
+            }) => its.retarget(change),
+            _ => {}
+        }
+    }
+}
+
+impl GatewayRequest {
+    pub fn chats_to_projects(&mut self) {
+        if let Self::State(its) = self {
+            its.state.chats_to_projects();
+        }
+        self.retarget(&as_project);
+    }
+
+    pub fn projects_to_chats(&mut self, chats: &BTreeSet<ChatId>) {
+        if let Self::State(its) = self {
+            its.state.projects_to_chats();
+        }
+        self.retarget(&as_chat_in(chats));
+    }
+}
+
+impl News {
+    pub fn chats_to_projects(&mut self, chats: &BTreeSet<ChatId>) {
+        match self {
+            Self::All { index } => index.chats_to_projects(),
+            Self::State { state, .. } => state.chats_to_projects(),
+            Self::Thread { listed, .. } => listed.retarget(&as_project),
+            Self::NotOnTheList { listed, .. } => listed.retarget(&as_project),
+            Self::Starting { starting, .. } => starting.retarget(&as_project),
+            Self::Worker { info, .. } => info.chats_to_projects(chats),
+            _ => {}
+        }
+    }
+}

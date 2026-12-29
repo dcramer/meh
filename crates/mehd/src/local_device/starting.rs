@@ -9,14 +9,15 @@ use crate::{
 use meh_daemon_common::{files::CanSee, formatting::error_string};
 use meh_link::{
     api::{Commits, StartThread, file_transfer::FileBundle, gateway_rpc},
-    habitat::{HabitatKind, could_be_in},
-    placement,
+    habitat::{HabitatKind, could_be_in, could_be_without_code},
+    placement::{self, NOT_IN_A_PROJECT},
     rpc::RpcError,
-    shared::{Project, shares},
+    shared::shares,
 };
 use meh_proto::{
     extension::{ExtensionMetadata, may_note},
     id::{DeviceId, ProfileId, ThreadId},
+    thread::ThreadTarget,
 };
 use std::path::{Path, PathBuf};
 
@@ -77,30 +78,38 @@ impl LocalDevice {
             return Ok(start.id);
         }
         let state = self.state();
-        let project = state
-            .projects
-            .get(&start.project)
-            .ok_or("no such project")?;
+        let target = start.target;
+        let project = match target {
+            ThreadTarget::Project(id) => Some(state.projects.get(&id).ok_or("no such project")?),
+            ThreadTarget::Chat(_) => None,
+            ThreadTarget::Space(_) => return Err(NOT_IN_A_PROJECT.into()),
+        };
+        let group = state
+            .group_of(target)
+            .ok_or(placement::was_removed(target))?;
         for (by, note) in &start.notes {
             may_note(&ExtensionMetadata::new(), by, note)?;
         }
         let profile = state.profile(start.profile)?;
-        if let Some(group) = &profile.group
-            && !shares(&project.group, &profile.group)
+        if let Some(only) = &profile.group
+            && !shares(group, &profile.group)
         {
-            return Err(format!("{} is only for {group} projects", profile.name).into());
+            return Err(format!("{} is only for {only} projects", profile.name).into());
         }
-        self.may_run(project)?;
+        self.may_run_in(group)?;
         let habitat = start.habitat.ok_or(NOBODY_SAID_WHERE)?;
-        could_be_in(habitat, project)?;
+        match project {
+            Some(project) => could_be_in(habitat, project)?,
+            None => could_be_without_code(habitat, "a chat")?,
+        }
         if let Some(harness) = self.0.catalog.harness(start.profile)
             && self.0.catalog.agents().is_some()
         {
             self.use_agent(harness, true);
         }
         search_path::to_start(start.id).await;
-        let is_chat = project.is_for_chats;
-        let is_folder = project.is_folder;
+        let is_chat = target.is_chat();
+        let is_folder = project.is_some_and(|its| its.is_folder);
         let _its_repo_stays = self.0.repos.stay().await;
         let worker = &self.0.worker;
         let (from, parent) = match base {
@@ -117,10 +126,10 @@ impl LocalDevice {
             _ => habitat == HabitatKind::Sandbox,
         };
         let used = ProxyUse::to_read(is_sandboxed);
-        let repo = match &parent {
-            Some(Ok((parent, _))) if is_chat => parent.repo.clone(),
-            _ if is_chat => self.start_chat(start.id).await?,
-            _ => self.repo_for(start.project, start.parent, used).await?,
+        let repo = match (target.project(), &parent) {
+            (Some(project), _) => self.repo_for(project, start.parent, used).await?,
+            (None, Some(Ok((parent, _)))) => parent.repo.clone(),
+            (None, _) => self.start_chat(start.id).await?,
         };
         let at = repo.clone();
         let mut not_fetched = None;
@@ -157,10 +166,10 @@ impl LocalDevice {
                 }
             }
         };
-        let root = match (is_folder, is_chat) {
-            (true, _) => PathBuf::new(),
-            (false, true) => self.0.home.chats(),
-            (false, false) => self.0.home.worktrees().join(habitat::slug(&project.name)),
+        let root = match project {
+            Some(project) if project.is_folder => PathBuf::new(),
+            Some(project) => self.0.home.worktrees().join(habitat::slug(&project.name)),
+            None => self.0.home.chats(),
         };
         if !is_folder {
             std::fs::create_dir_all(&root).map_err(error_string)?;
@@ -174,15 +183,13 @@ impl LocalDevice {
             let links = self.receive_transfer((start.id, can_see), parcel).await?;
             start.content.splice(0..0, links);
         }
-        let setup = match is_folder {
-            true => meh_link::shared::Setup::default(),
-            false => project.setup.clone(),
-        };
+        let setup = project.filter(|its| !its.is_folder);
+        let setup = setup.map(|its| its.setup.clone()).unwrap_or_default();
         let new = NewThread {
             sandbox,
             id: start.id,
             title: start.title,
-            target: start.project.into(),
+            target,
             profile: start.profile,
             choice: start.choice,
             repo,
@@ -204,10 +211,10 @@ impl LocalDevice {
         Ok(thread)
     }
 
-    fn may_run(&self, project: &Project) -> Result<(), String> {
+    fn may_run_in(&self, group: &Option<String>) -> Result<(), String> {
         let held = self.0.held.lock().unwrap();
         let own = held.settings.state().devices.get(&self.0.own);
-        placement::may_run(own.ok_or("this device was removed")?, project)
+        placement::may_run_in(own.ok_or("this device was removed")?, group)
     }
 
     async fn new_sandbox(

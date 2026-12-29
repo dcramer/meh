@@ -17,13 +17,13 @@ use meh_link::{
     },
     habitat::{HabitatKind, Wanted},
     placement, recent_defaults,
-    shared::{State, Where},
+    shared::{PromptSource, State, Where},
 };
 use meh_proto::{
     event::ModelChoice,
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
-    thread::Needs,
+    thread::{Needs, ThreadTarget},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -76,24 +76,25 @@ pub struct Picked {
 }
 
 impl Start {
-    pub fn usual(index: &Index, project: ProjectId, last: Option<&Where>) -> Self {
+    pub fn usual(index: &Index, target: impl Into<ThreadTarget>, last: Option<&Where>) -> Self {
+        let target = target.into();
         let could_run = |on: &Where| {
-            let may = placement::may(index, project, on).unwrap_or_default();
+            let may = placement::may(index, target, on).unwrap_or_default();
             let mut online = may.into_iter().filter(|id| index.device(*id).is_there());
-            online.any(|id| placement::can_start(index, id, project).is_ok())
+            online.any(|id| placement::can_start(index, id, target).is_ok())
         };
-        let recent = recent_defaults::device(index, project).map(|id| Where::Computer { id });
+        let recent = recent_defaults::device(index, target).map(|id| Where::Computer { id });
         let mut used = last.cloned().into_iter().chain(recent);
         let on = used.find(could_run).or_else(|| {
-            let places = computers(index, project, last);
+            let places = computers(index, target, last);
             let may = |place: &&Computer| {
-                place.is_there && placement::runs(index, place.worker, project).is_ok()
+                place.is_there && placement::runs(index, place.worker, target).is_ok()
             };
             let place = places.iter().filter(may).find(|place| place.has_checkout);
             let place = place.or_else(|| places.iter().find(may)).or(places.first());
             place.map(|place| Where::Computer { id: place.worker })
         });
-        let profile = usual_profile(index, project, on.as_ref());
+        let profile = usual_profile(index, target, on.as_ref());
         Self {
             on,
             profile,
@@ -101,9 +102,9 @@ impl Start {
         }
     }
 
-    pub fn after(index: &Index, thread: ThreadId) -> Option<(ProjectId, Self)> {
+    pub fn after(index: &Index, thread: ThreadId) -> Option<(ThreadTarget, Self)> {
         let listed = index.threads.get(&thread)?;
-        let project = listed.target.project()?;
+        let target = Some(listed.target).filter(|its| its.space().is_none())?;
         let its = Self {
             on: Some(Where::Computer { id: listed.worker }),
             profile: Some(listed.summary.profile),
@@ -113,7 +114,7 @@ impl Start {
                 profile: true,
             },
         };
-        Some((project, its.for_project(index, project, None)))
+        Some((target, its.for_project(index, target, None)))
     }
 
     pub fn again(unsent: &Unsent) -> Option<Self> {
@@ -161,29 +162,37 @@ impl Start {
         self.picked.profile = self.profile.is_some();
     }
 
-    pub fn offered(&self, index: &Index, project: ProjectId) -> Vec<agents::Offered> {
+    pub fn offered(&self, index: &Index, target: impl Into<ThreadTarget>) -> Vec<agents::Offered> {
+        let target = target.into();
         let on = self.on.as_ref().unwrap_or(&Where::Anywhere);
-        let of = |profile| agents::offered(index, project, profile, on);
+        let of = |profile| agents::offered(index, target, profile, on);
         self.profile.map_or(vec![], of)
     }
 
-    pub fn choice(&self, index: &Index, project: ProjectId) -> Option<ModelChoice> {
+    pub fn choice(&self, index: &Index, target: impl Into<ThreadTarget>) -> Option<ModelChoice> {
+        let target = target.into();
         let profile = self.profile?;
         let on = self.on.as_ref().unwrap_or(&Where::Anywhere);
-        let usual = || agents::usual(index, project, profile, on);
+        let usual = || agents::usual(index, target, profile, on);
         Some(self.model.clone().unwrap_or_else(usual))
     }
 
-    pub fn for_project(&self, index: &Index, project: ProjectId, last: Option<&Where>) -> Self {
-        let mut start = Self::usual(index, project, last);
+    pub fn for_project(
+        &self,
+        index: &Index,
+        target: impl Into<ThreadTarget>,
+        last: Option<&Where>,
+    ) -> Self {
+        let target = target.into();
+        let mut start = Self::usual(index, target, last);
         let profile = self.profile.filter(|_| self.picked.profile);
-        if let Some(profile) = profile.filter(|id| placement::suits(&index.state, project, *id)) {
+        if let Some(profile) = profile.filter(|id| placement::suits(&index.state, target, *id)) {
             start.pick_profile(profile);
         }
         if let Some(on) = self.on.clone().filter(|_| self.picked.on) {
-            let may = placement::may(index, project, &on).unwrap_or_default();
+            let may = placement::may(index, target, &on).unwrap_or_default();
             let mut may = may.into_iter();
-            if may.any(|id| placement::can_start(index, id, project).is_ok()) {
+            if may.any(|id| placement::can_start(index, id, target).is_ok()) {
                 start.pick_place(on);
             }
         }
@@ -193,12 +202,18 @@ impl Start {
         start
     }
 
-    pub fn complete(&mut self, index: &Index, project: ProjectId, last: Option<&Where>) -> bool {
-        let guessed_wrong = self.guessed_before_its_folder_was_known(index, project);
+    pub fn complete(
+        &mut self,
+        index: &Index,
+        target: impl Into<ThreadTarget>,
+        last: Option<&Where>,
+    ) -> bool {
+        let target = target.into();
+        let guessed_wrong = self.guessed_before_its_folder_was_known(index, target);
         let before = self.clone();
         let needs_a_model = |id| placement::needs_a_model(index, id).is_some();
         if self.on.is_none() || self.profile.is_none() || guessed_wrong {
-            let usual = Self::usual(index, project, last);
+            let usual = Self::usual(index, target, last);
             if self.on.is_none() || guessed_wrong {
                 self.on = usual.on.or(self.on.take());
             }
@@ -207,7 +222,7 @@ impl Start {
             }
         }
         if !self.picked.profile && self.profile.is_some_and(needs_a_model) {
-            self.profile = usual_profile(index, project, self.on.as_ref()).or(self.profile);
+            self.profile = usual_profile(index, target, self.on.as_ref()).or(self.profile);
         }
         if self.profile != before.profile {
             self.model = None;
@@ -215,11 +230,11 @@ impl Start {
         *self != before
     }
 
-    fn guessed_before_its_folder_was_known(&self, index: &Index, project: ProjectId) -> bool {
+    fn guessed_before_its_folder_was_known(&self, index: &Index, target: ThreadTarget) -> bool {
         let Some(Where::Computer { id: on }) = self.on.as_ref().filter(|_| !self.picked.on) else {
             return false;
         };
-        let has_it = |info: &WorkerInfo| info.projects.has.contains(&project);
+        let has_it = |info: &WorkerInfo| placement::has_checkout(info, target);
         !index.workers.get(on).is_some_and(has_it)
             && index
                 .workers
@@ -227,37 +242,39 @@ impl Start {
                 .any(|(id, info)| index.device(*id).is_online() && has_it(info))
     }
 
-    pub fn whose_skills(&self, project: ProjectId) -> Option<Whose> {
+    pub fn whose_skills(&self, target: impl Into<ThreadTarget>) -> Option<Whose> {
+        let target = target.into();
         Some(Whose::New {
-            project,
+            target,
             profile: self.profile?,
             on: self.on.clone()?,
         })
     }
 
-    pub fn worker(&self, index: &Index, project: ProjectId) -> Option<DeviceId> {
+    pub fn worker(&self, index: &Index, target: impl Into<ThreadTarget>) -> Option<DeviceId> {
+        let target = target.into();
         let on = self.on.as_ref()?;
         if let Where::Computer { id } = on {
             return Some(*id);
         }
-        let choice = self.choice(index, project);
+        let choice = self.choice(index, target);
         let picked = self.profile.zip(choice).and_then(|(profile, choice)| {
             let model = Some(&*choice.model);
-            placement::pick_or_wait_for_a_sign_in(index, project, profile, model, on).ok()
+            placement::pick_or_wait_for_a_sign_in(index, target, profile, model, on).ok()
         });
-        picked.or_else(|| placement::sign_in_at(index, project, on))
+        picked.or_else(|| placement::sign_in_at(index, target, on))
     }
 }
 
-fn usual_profile(index: &Index, project: ProjectId, on: Option<&Where>) -> Option<ProfileId> {
-    let mut allowed = placement::allowed(&index.state, project);
-    allowed.retain(|id| placement::suits(&index.state, project, *id));
+fn usual_profile(index: &Index, target: ThreadTarget, on: Option<&Where>) -> Option<ProfileId> {
+    let mut allowed = placement::allowed(&index.state, target);
+    allowed.retain(|id| placement::suits(&index.state, target, *id));
     let ready = |id: &ProfileId| {
         let on = on.unwrap_or(&Where::Anywhere);
-        placement::pick(index, project, *id, None, on).is_ok()
+        placement::pick(index, target, *id, None, on).is_ok()
     };
     let has_a_model = |id: &ProfileId| placement::needs_a_model(index, *id).is_none();
-    let last = recent_defaults::profile(index, project);
+    let last = recent_defaults::profile(index, target);
     last.filter(has_a_model)
         .or_else(|| allowed.iter().copied().find(ready))
         .or_else(|| allowed.iter().copied().find(has_a_model))
@@ -265,19 +282,23 @@ fn usual_profile(index: &Index, project: ProjectId, on: Option<&Where>) -> Optio
         .or(allowed.first().copied())
 }
 
-pub fn likely_project(
-    state: &State,
-    projects: impl IntoIterator<Item = ProjectId>,
-    last_used: Option<ProjectId>,
-) -> Option<ProjectId> {
-    let projects: Vec<_> = projects.into_iter().collect();
-    if let Some(last) = last_used.filter(|last| projects.contains(last)) {
+pub fn targets(state: &State) -> impl Iterator<Item = ThreadTarget> {
+    let projects = state.projects.keys().copied().map(ThreadTarget::Project);
+    projects.chain(state.chats.keys().copied().map(ThreadTarget::Chat))
+}
+
+pub fn likely_target(
+    targets: impl IntoIterator<Item = ThreadTarget>,
+    last_used: Option<ThreadTarget>,
+) -> Option<ThreadTarget> {
+    let targets: Vec<_> = targets.into_iter().collect();
+    if let Some(last) = last_used.filter(|last| targets.contains(last)) {
         return Some(last);
     }
-    let is_real = |id: &ProjectId| !state.is_for_chats(*id);
-    let real: Vec<_> = projects.iter().copied().filter(is_real).collect();
-    match real[..] {
-        [] => projects.first().copied(),
+    let projects = targets.iter().copied().filter(|its| !its.is_chat());
+    let projects: Vec<_> = projects.collect();
+    match projects[..] {
+        [] => targets.first().copied(),
         [only] => Some(only),
         _ => None,
     }
@@ -331,7 +352,12 @@ pub struct Computer {
     pub last_used: bool,
 }
 
-pub fn computers(index: &Index, project: ProjectId, last: Option<&Where>) -> Vec<Computer> {
+pub fn computers(
+    index: &Index,
+    target: impl Into<ThreadTarget>,
+    last: Option<&Where>,
+) -> Vec<Computer> {
+    let target = target.into();
     let mut computers: Vec<_> = index
         .workers
         .iter()
@@ -340,13 +366,33 @@ pub fn computers(index: &Index, project: ProjectId, last: Option<&Where>) -> Vec
                 worker,
                 name: index.state.devices.get(&worker)?.name.clone(),
                 is_there: index.device(worker).is_there(),
-                has_checkout: info.projects.has.contains(&project),
+                has_checkout: placement::has_checkout(info, target),
                 last_used: last == Some(&Where::Computer { id: worker }),
             })
         })
         .collect();
     computers.sort_by_key(|c| (!c.last_used, !c.has_checkout, !c.is_there, c.name.clone()));
     computers
+}
+
+pub fn prompt_target(
+    index: &Index,
+    project: Option<ProjectId>,
+    thread: Option<ThreadId>,
+    source: Option<&PromptSource>,
+) -> Option<ThreadTarget> {
+    let state = &index.state;
+    let named = project.map(|project| state.resolve_target(project));
+    let named = named.filter(|target| state.has_target(*target));
+    let of_the_thread = || {
+        let target = index.threads.get(&thread?)?.target;
+        Some(target).filter(|target| target.space().is_none())
+    };
+    let of_the_source = || {
+        let project = source.and_then(|its| state.prompt_project(its.extension, &its.source));
+        project.map(ThreadTarget::from)
+    };
+    named.or_else(of_the_thread).or_else(of_the_source)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -364,8 +410,9 @@ pub fn projects(index: &Index) -> Vec<ProjectChoice> {
     }
     let mut projects: Vec<_> = index
         .state
-        .real_projects()
-        .map(|(&id, _)| ProjectChoice {
+        .projects
+        .keys()
+        .map(|&id| ProjectChoice {
             id,
             name: crate::project_name(index, id),
         })
@@ -387,8 +434,13 @@ pub struct Place {
     pub refused: Option<String>,
 }
 
-pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<Place>; 3] {
-    let refused = |on: &Where| placement::may(index, project, on).err();
+pub fn places(
+    index: &Index,
+    target: impl Into<ThreadTarget>,
+    last: Option<&Where>,
+) -> [Vec<Place>; 3] {
+    let target = target.into();
+    let refused = |on: &Where| placement::may(index, target, on).err();
     let online = |on: &Where| {
         placement::matching(index, on)
             .iter()
@@ -413,7 +465,7 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
     let offered = index.tags_where(|its| its.is_offered);
     let tags = offered.into_iter().map(|tag| {
         let on = Where::Tag { tag };
-        let could = placement::may(index, project, &on);
+        let could = placement::may(index, target, &on);
         let could = could.unwrap_or_else(|_| placement::matching(index, &on));
         let has = could
             .into_iter()
@@ -427,7 +479,7 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
         place(on, about, why)
     });
 
-    let one = computers(index, project, last).into_iter().map(|computer| {
+    let one = computers(index, target, last).into_iter().map(|computer| {
         let on = Where::Computer {
             id: computer.worker,
         };
@@ -436,7 +488,7 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
             false => "Offline".to_owned(),
         };
         let why =
-            refused(&on).or_else(|| placement::can_start(index, computer.worker, project).err());
+            refused(&on).or_else(|| placement::can_start(index, computer.worker, target).err());
         place(on, about, why)
     });
     let one = one.collect();
@@ -471,35 +523,36 @@ fn about_its_agent(
 
 fn is_only_missing_a_sign_in(
     index: &Index,
-    project: ProjectId,
+    target: ThreadTarget,
     profile: ProfileId,
     on: &Where,
 ) -> bool {
     let its = index.state.profiles.get(&profile);
     its.is_some_and(|its| its.account.is_signed_in_on_each_device())
-        && placement::allows(&index.state, project, profile)
-        && !is_signed_in_at(index, project, profile, on)
+        && placement::allows(&index.state, target, profile)
+        && !is_signed_in_at(index, target, profile, on)
 }
 
-pub fn starts_in(index: &Index, project: ProjectId) -> String {
-    match index.state.is_for_chats(project) {
+pub fn starts_in(index: &Index, target: impl Into<ThreadTarget>) -> String {
+    let target = target.into();
+    match target.is_chat() {
         true => "Chat".to_owned(),
-        false => crate::project_name(index, project),
+        false => crate::project_name(index, target),
     }
 }
 
 pub fn signs_in_on(
     index: &Index,
-    project: (ProjectId, Wanted),
+    placing: (ThreadTarget, Wanted),
     profile: ProfileId,
     model: &str,
     on: &Where,
 ) -> Result<Option<DeviceId>, String> {
     let model = Some(model);
-    match placement::pick_in(index, project, profile, model, on) {
+    match placement::pick_in(index, placing, profile, model, on) {
         Err(why) if !why.may_be_later() => {
             let waits =
-                placement::pick_in_or_wait_for_a_sign_in(index, project, profile, model, on);
+                placement::pick_in_or_wait_for_a_sign_in(index, placing, profile, model, on);
             waits.map(Some).map_err(|_| sentence(&why.words))
         }
         _ => Ok(None),
@@ -528,35 +581,41 @@ pub fn prompt(index: &Index, listed: &Listed) -> String {
     }
 }
 
-pub fn notice(index: &Index, project: ProjectId, start: &Start, now: u64) -> Option<String> {
+pub fn notice(
+    index: &Index,
+    target: impl Into<ThreadTarget>,
+    start: &Start,
+    now: u64,
+) -> Option<String> {
+    let target = target.into();
     let on = start.on.as_ref()?;
-    let project_name = crate::project_name(index, project);
-    let worker = start.worker(index, project);
+    let project_name = crate::project_name(index, target);
+    let worker = start.worker(index, target);
     let info = worker.and_then(|worker| index.workers.get(&worker));
     let computer = worker.map(|worker| name(index, worker)).unwrap_or_default();
     if let Some(profile) = start.profile {
-        let choice = start.choice(index, project);
+        let choice = start.choice(index, target);
         let model = choice.as_ref().map(|choice| &*choice.model);
-        let refused = placement::pick(index, project, profile, model, on).err();
+        let refused = placement::pick(index, target, profile, model, on).err();
         let gets_its_key = |id| placement::gets_its_key(index, id, profile);
         let may_be_later = refused.as_ref().is_some_and(|why| why.may_be_later());
         let waits_for_its_key = may_be_later && worker.is_some_and(gets_its_key);
         let refused = refused.filter(|_| !waits_for_its_key);
         let about_its_agent = worker
-            .filter(|id| placement::runs(index, *id, project).is_ok())
-            .filter(|id| placement::can_start(index, *id, project).is_ok())
-            .filter(|_| refused.is_none() || is_only_missing_a_sign_in(index, project, profile, on))
+            .filter(|id| placement::runs(index, *id, target).is_ok())
+            .filter(|id| placement::can_start(index, *id, target).is_ok())
+            .filter(|_| refused.is_none() || is_only_missing_a_sign_in(index, target, profile, on))
             .and_then(|id| {
                 about_its_agent(index, id, profile, refused.is_some(), waits_for_its_key)
             });
         let refused = refused.map(|why| format!("{why}."));
-        let is_out = || out_of_usage(index, project, start, now);
+        let is_out = || out_of_usage(index, target, start, now);
         if let Some(said) = about_its_agent.or(refused).or_else(is_out) {
             return Some(said);
         }
     }
-    if info?.projects.has.contains(&project) {
-        let is_in_one = index.state.habitat_on(project, worker?) == HabitatKind::Sandbox;
+    if placement::has_checkout(info?, target) {
+        let is_in_one = index.state.habitat_on(target, worker?) == HabitatKind::Sandbox;
         return is_in_one.then(|| "Runs in a sandbox.".to_owned());
     }
     Some(match on {
@@ -669,23 +728,24 @@ fn last_of(index: &Index, id: ProfileId) -> Vec<Harness> {
 
 pub fn candidates(
     index: &Index,
-    project: ProjectId,
+    target: impl Into<ThreadTarget>,
     on: Option<&Where>,
     now: u64,
 ) -> (Vec<Candidate>, usize) {
+    let target = target.into();
     let state = &index.state;
-    let allowed: Vec<_> = match state.is_for_chats(project) {
+    let allowed: Vec<_> = match target.is_chat() {
         true => {
             let on = state.profiles_on();
-            on.filter_map(|(id, _)| Some((*id, state.chats_of(*id)?)))
+            on.filter_map(|(id, _)| Some((*id, state.chat_of(*id)?.into())))
                 .collect()
         }
         false => {
-            let allowed = placement::allowed(state, project).into_iter();
-            allowed.map(|id| (id, project)).collect()
+            let allowed = placement::allowed(state, target).into_iter();
+            allowed.map(|id| (id, target)).collect()
         }
     };
-    let there = on.and_then(|on| placement::may(index, project, on).ok());
+    let there = on.and_then(|on| placement::may(index, target, on).ok());
     let is_off_there = |id: ProfileId| {
         let mut there = there.iter().flatten().peekable();
         there.peek().is_some() && there.all(|on| placement::why_off(index, Some(*on), id).is_some())
@@ -696,7 +756,7 @@ pub fn candidates(
     there.retain(|(id, _)| placement::needs_a_model(index, *id).is_none());
     let mut candidates: Vec<_> = there
         .into_iter()
-        .map(|(id, project)| {
+        .map(|(id, target)| {
             let profile = &index.state.profiles[&id];
             Candidate {
                 profile: id,
@@ -704,7 +764,7 @@ pub fn candidates(
                 harness: profile.harness,
                 account: crate::formatting::pays_with(state, profile),
                 room: index.profile(id, now).room.clone(),
-                signed_in: on.is_none_or(|on| is_signed_in_at(index, project, id, on)),
+                signed_in: on.is_none_or(|on| is_signed_in_at(index, target, id, on)),
             }
         })
         .collect();
@@ -721,27 +781,39 @@ fn by_room(candidates: &mut [Candidate]) {
     });
 }
 
-fn out_of_usage(index: &Index, project: ProjectId, start: &Start, now: u64) -> Option<String> {
+fn out_of_usage(index: &Index, target: ThreadTarget, start: &Start, now: u64) -> Option<String> {
     let id = start.profile?;
-    let model = start.choice(index, project).map(|its| its.model);
+    let model = start.choice(index, target).map(|its| its.model);
     let its = index.profile(id, now);
     let room = its.room_with(model.as_deref().unwrap_or_default());
     let name = &index.state.profiles.get(&id)?.name;
-    let others = another_has_room(index, project, start, now);
+    let others = another_has_room(index, target, start, now);
     crate::limits::notice(name, room, others, now)
 }
 
-pub fn another_has_room(index: &Index, project: ProjectId, start: &Start, now: u64) -> bool {
-    let (all, _) = candidates(index, project, start.on.as_ref(), now);
+pub fn another_has_room(
+    index: &Index,
+    target: impl Into<ThreadTarget>,
+    start: &Start,
+    now: u64,
+) -> bool {
+    let target = target.into();
+    let (all, _) = candidates(index, target, start.on.as_ref(), now);
     all.iter().any(|other| {
         Some(other.profile) != start.profile && other.signed_in && !other.room.is_out()
     })
 }
 
-pub fn is_signed_in_at(index: &Index, project: ProjectId, profile: ProfileId, on: &Where) -> bool {
-    let may = placement::may(index, project, on).unwrap_or_default();
+pub fn is_signed_in_at(
+    index: &Index,
+    target: impl Into<ThreadTarget>,
+    profile: ProfileId,
+    on: &Where,
+) -> bool {
+    let target = target.into();
+    let may = placement::may(index, target, on).unwrap_or_default();
     may.into_iter()
-        .any(|worker| placement::is_ready(index, project, worker, profile))
+        .any(|worker| placement::is_ready(index, target, worker, profile))
 }
 
 #[cfg(test)]
@@ -759,6 +831,7 @@ mod tests {
             devices::DeviceState,
             extensions::{DeviceScope, ExtensionThere},
             settings::Change,
+            threads::ThreadsThere,
         },
         disruption::would_stop,
         habitat::Sandboxes,
@@ -771,7 +844,7 @@ mod tests {
         event::Archived,
         extension::{InstalledExtension, Package, Works},
         goal::Goal,
-        id::{KeyId, MessageId},
+        id::{ChatId, KeyId, MessageId},
         profile::Account,
         quota::Reading,
     };
@@ -890,7 +963,7 @@ mod tests {
             summary.expired_at_ms = Some(1);
         });
         let (its, start) = Start::after(&bench.index, thread).unwrap();
-        assert_eq!(its, project);
+        assert_eq!(its, project.into());
         let summary = &bench.index.threads[&thread].summary;
         assert_eq!(start.profile, Some(summary.profile));
         assert_eq!(start.model.as_ref(), Some(&summary.choice));
@@ -898,22 +971,34 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_opens_where_its_thread_is_also_in_a_chat() {
+        let mut bench = Bench::new();
+        let room = bench.chats_in(None);
+        let chat = bench.chat(room, "Plan the trip");
+        let (_, space) = bench.space("Home");
+        let thread = bench.thread("Fix the login", |_| {});
+        let opens = |project, thread| prompt_target(&bench.index, project, thread, None);
+        let project = bench.project;
+        assert_eq!(opens(None, Some(chat)), Some(room.into()));
+        assert_eq!(opens(None, Some(thread)), Some(project.into()));
+        assert_eq!(opens(None, Some(space)), None);
+        assert_eq!(opens(Some(project), Some(chat)), Some(project.into()));
+        assert_eq!(opens(Some(room.as_project()), None), Some(room.into()));
+        assert_eq!(opens(Some(ProjectId::made_at(99)), None), None);
+    }
+
+    #[test]
     fn a_new_thread_takes_the_last_project_or_the_only_one_and_never_guesses() {
-        let [a, b, gone] = [1, 2, 3].map(ProjectId::made_at);
-        let mut state = State::default();
-        assert_eq!(likely_project(&state, [a, b], Some(b)), Some(b));
-        assert_eq!(likely_project(&state, [a, b], None), None);
-        assert_eq!(likely_project(&state, [a, b], Some(gone)), None);
-        assert_eq!(likely_project(&state, [a], Some(gone)), Some(a));
-        assert_eq!(likely_project(&state, [], Some(gone)), None);
-        let chats = Project {
-            is_for_chats: true,
-            ..Project::default()
-        };
-        state.projects.insert(b, chats);
-        assert_eq!(likely_project(&state, [a, b], None), Some(a));
-        assert_eq!(likely_project(&state, [a, b], Some(b)), Some(b));
-        assert_eq!(likely_project(&state, [b], None), Some(b));
+        let [a, b, gone] = [1, 2, 3].map(|n| ThreadTarget::from(ProjectId::made_at(n)));
+        assert_eq!(likely_target([a, b], Some(b)), Some(b));
+        assert_eq!(likely_target([a, b], None), None);
+        assert_eq!(likely_target([a, b], Some(gone)), None);
+        assert_eq!(likely_target([a], Some(gone)), Some(a));
+        assert_eq!(likely_target([], Some(gone)), None);
+        let b = ThreadTarget::from(ChatId::made_at(2));
+        assert_eq!(likely_target([a, b], None), Some(a));
+        assert_eq!(likely_target([a, b], Some(b)), Some(b));
+        assert_eq!(likely_target([b], None), Some(b));
     }
 
     fn add_computer(bench: &mut Bench, name: &str, info: WorkerInfo) -> DeviceId {
@@ -954,9 +1039,9 @@ mod tests {
         let (own, of_work) = (bench.chats_in(None), bench.chats_in(Some("Work")));
         let info = WorkerInfo {
             online: true,
-            projects: ProjectsThere {
-                has: [own, of_work].into(),
-                ..ProjectsThere::default()
+            threads: ThreadsThere {
+                knows_chats: true,
+                ..ThreadsThere::default()
             },
             agents: AgentsThere {
                 profiles: [work].into(),
@@ -1572,7 +1657,7 @@ mod tests {
                 profile: Some(claude),
                 ..Start::default()
             };
-            let as_picked = (project, Wanted::AS_PICKED);
+            let as_picked = (project.into(), Wanted::AS_PICKED);
             let refused = signs_in_on(&bench.index, as_picked, claude, "", &on).err();
             (notice(&bench.index, project, &start), refused)
         };

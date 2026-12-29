@@ -44,7 +44,7 @@ impl Shell {
         let extensions = self.extensions_to_start_with();
         let face = self.setup.take().and_then(Setup::into_face);
         match added {
-            Some(project) => self.go(At::New(Some(project)), window, cx),
+            Some(project) => self.go(At::New(Some(project.into())), window, cx),
             None => self.leave_settings(window, cx),
         }
         if let Some((face, step)) = face.zip(extensions) {

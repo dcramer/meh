@@ -19,7 +19,7 @@ impl State {
     pub fn has_use_for_a_page(&self, id: ExtensionId, inside: Inside) -> bool {
         match inside {
             Inside::Account => self.is_signed_in(id),
-            Inside::Project => self.real_projects().next().is_some(),
+            Inside::Project => !self.projects.is_empty(),
             Inside::Thread | Inside::Settings => false,
         }
     }

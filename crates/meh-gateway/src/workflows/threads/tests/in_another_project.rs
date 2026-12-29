@@ -24,11 +24,11 @@ struct Both {
 impl Both {
     fn new() -> Self {
         let mut home = Home::new();
-        let (api, web) = (home.start.project, ProjectId::made_at(2));
+        let (api, web) = (home.project(), ProjectId::made_at(2));
         let parent = home.start.id;
         home.start.id = ThreadId::made_at(2);
         home.start.parent = Some(parent);
-        home.start.project = web;
+        home.start.target = web.into();
         home.start.on = Where::Computer { id: home.near.id };
         let its = Self {
             home,
@@ -127,9 +127,17 @@ async fn it_starts_without_commits_and_only_beside_its_own() {
     its.parent_is(|_| {});
     its.web_is(|web| web.group = Some("Work".into()));
     assert_eq!(its.is_refused(near).await, NOT_BESIDE);
-    its.web_is(|web| web.is_for_chats = true);
-    assert_eq!(its.is_refused(near).await, NOT_BESIDE);
     its.web_is(|_| {});
+    let chat = ChatId::made_at(3);
+    let edited = its.home.bench.edits(|state| {
+        state
+            .chats
+            .insert(chat, meh_link::shared::ChatRoom::default());
+    });
+    edited.unwrap();
+    its.home.start.target = chat.into();
+    assert_eq!(its.is_refused(near).await, NOT_BESIDE);
+    its.home.start.target = its.web.into();
     assert_eq!(its.is_refused(far).await, NOT_ITS_OWN);
 }
 
@@ -196,6 +204,7 @@ async fn neither_reaches_the_other_once_a_project_is_in_another_group() {
     };
     let news = |thread, from_project| {
         let finished = Finished {
+            from_chat: None,
             thread,
             parent: its.parent,
             title: "Child".into(),

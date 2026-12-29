@@ -192,6 +192,8 @@ pub struct GetUsage {
     pub since: Periods,
     #[serde(default)]
     pub knows_spaces: bool,
+    #[serde(default)]
+    pub knows_chats: bool,
 }
 
 endpoint!(GetUsage: GET "/v2/usage" (), Read => UsageKept);

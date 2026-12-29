@@ -729,8 +729,9 @@ fn rows_from_before_lose_what_nobody_reads_now() {
 #[test]
 fn what_a_project_brings_is_known_after_a_restart_until_its_gone() {
     let bench = Bench::new();
+    let shared = ProjectId::made_at(1);
     let by = reported::By {
-        project: ProjectId::made_at(1),
+        target: shared.into(),
         profile: ProfileId::made_at(1),
     };
     let skill = |name: &str| meh_proto::skills::Skill {
@@ -760,7 +761,7 @@ fn what_a_project_brings_is_known_after_a_restart_until_its_gone() {
     learns(&bench.gateway, laptop, &[mine]);
     let none = known(&bench.gateway, Some(laptop), &[]);
     assert!(none.is_empty(), "there's no such project");
-    bench.gateway.set(project(by.project, "api")).unwrap();
+    bench.gateway.set(project(shared, "api")).unwrap();
     let profile = Adds::Profile {
         id: by.profile,
         harness: Harness::Codex,

@@ -31,7 +31,7 @@ use meh_proto::{
     compat_serde::{PreserveUnknown, lenient_de},
     extension::{ExtensionId, ExtensionMetadata, InstalledExtension},
     hlc::Stamp,
-    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, SpaceId},
+    id::{ChatId, ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, SpaceId},
     profile::{Account, Harness},
     remote::{github_repository, without_a_user},
     skills::pack_name,
@@ -45,6 +45,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use skill_requests::{AskedFor, SkillOrigin, SkillRequest, SkillRequests, SourceHash};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     ops::Not,
 };
@@ -98,33 +99,22 @@ impl State {
                 device.concerns.clear();
             }
         }
-        self.make_room_for_chats(now_ms);
+        self.ensure_chat_rooms(now_ms);
         self.share_connectors();
         self.settle_asked_skills();
         self.settle_pages();
     }
 
-    fn make_room_for_chats(&mut self, now_ms: u64) {
+    fn ensure_chat_rooms(&mut self, now_ms: u64) {
         let groups: BTreeSet<_> = self.profiles.values().map(|it| it.group.clone()).collect();
-        let chats = self.chats().map(|id| self.projects[&id].group.clone());
-        let have_one: BTreeSet<_> = chats.collect();
+        let have_one: BTreeSet<_> = self.chats.values().map(|it| it.group.clone()).collect();
         for group in groups.difference(&have_one).cloned() {
-            let name = match &group {
-                Some(group) => format!("Chats in {group}"),
-                None => "Chats".to_owned(),
-            };
-            let room = Project {
-                name,
-                is_for_chats: true,
+            let room = ChatRoom {
                 group,
-                ..Project::default()
+                ..ChatRoom::default()
             };
-            self.projects.insert(ProjectId::made_at(now_ms), room);
+            self.chats.insert(ChatId::made_at(now_ms), room);
         }
-    }
-
-    pub fn real_projects(&self) -> impl Iterator<Item = (&ProjectId, &Project)> + Clone {
-        self.projects.iter().filter(|(_, it)| !it.is_for_chats)
     }
 
     pub fn repositories_for(&self, device: DeviceId) -> Vec<String> {
@@ -136,11 +126,6 @@ impl State {
         its.filter_map(Project::on_github).collect()
     }
 
-    pub fn chats(&self) -> impl Iterator<Item = ProjectId> + '_ {
-        let chats = self.projects.iter().filter(|(_, it)| it.is_for_chats);
-        chats.map(|(id, _)| *id)
-    }
-
     pub fn project_of(&self, target: impl Into<ThreadTarget>) -> Option<&Project> {
         self.projects.get(&target.into().project()?)
     }
@@ -149,27 +134,38 @@ impl State {
         match target.into() {
             ThreadTarget::Project(id) => self.projects.get(&id).map(|it| &it.group),
             ThreadTarget::Space(id) => self.spaces.get(&id).map(|it| &it.group),
+            ThreadTarget::Chat(id) => self.chats.get(&id).map(|it| &it.group),
         }
     }
 
-    pub fn target_name(&self, target: impl Into<ThreadTarget>) -> Option<&str> {
+    pub fn target_name(&self, target: impl Into<ThreadTarget>) -> Option<Cow<'_, str>> {
         match target.into() {
-            ThreadTarget::Project(id) => self.projects.get(&id).map(|it| it.name.as_str()),
-            ThreadTarget::Space(id) => self.spaces.get(&id).map(|it| it.name.as_str()),
+            ThreadTarget::Project(id) => self.projects.get(&id).map(|it| it.name.as_str().into()),
+            ThreadTarget::Space(id) => self.spaces.get(&id).map(|it| it.name.as_str().into()),
+            ThreadTarget::Chat(id) => self.chats.get(&id).map(|it| it.name().into()),
         }
     }
 
-    pub fn is_for_chats(&self, target: impl Into<ThreadTarget>) -> bool {
-        self.project_of(target).is_some_and(|it| it.is_for_chats)
+    pub fn has_target(&self, target: impl Into<ThreadTarget>) -> bool {
+        self.group_of(target).is_some()
+    }
+
+    pub fn choices_of(&self, target: impl Into<ThreadTarget>) -> Option<&ExtensionMetadata> {
+        match target.into() {
+            ThreadTarget::Project(id) => self.projects.get(&id).map(|it| &it.choices),
+            ThreadTarget::Space(_) => None,
+            ThreadTarget::Chat(id) => self.chats.get(&id).map(|it| &it.choices),
+        }
     }
 
     pub fn is_folder(&self, target: impl Into<ThreadTarget>) -> bool {
         self.project_of(target).is_some_and(|it| it.is_folder)
     }
 
-    pub fn chats_of(&self, profile: ProfileId) -> Option<ProjectId> {
+    pub fn chat_of(&self, profile: ProfileId) -> Option<ChatId> {
         let group = &self.profiles.get(&profile)?.group;
-        self.chats().find(|id| self.projects[id].group == *group)
+        let mut chats = self.chats.iter();
+        chats.find(|(_, it)| it.group == *group).map(|(id, _)| *id)
     }
 
     pub fn project_at(&self, remote: &str) -> Option<ProjectId> {
@@ -219,15 +215,13 @@ impl State {
             return None;
         }
         let project = *entry.sources.get(source.trim())?;
-        let is_real = self.projects.contains_key(&project) && !self.is_for_chats(project);
-        is_real.then_some(project)
+        self.projects.contains_key(&project).then_some(project)
     }
 
     pub fn remember_prompt_project(&mut self, source: &PromptSource, project: ProjectId) -> bool {
         if !self.has_on(source.extension.as_str())
             || !self.is_signed_in(source.extension)
             || !self.projects.contains_key(&project)
-            || self.is_for_chats(project)
             || !is_valid_prompt_source(&source.source)
         {
             return false;
@@ -274,8 +268,10 @@ impl State {
         let projects = self.projects.values().map(|project| project.name.clone());
         let profiles = self.profiles.values();
         let profiles = profiles.filter(|its| its.name != its.harness.short_name());
+        let chats = self.chats.values().map(ChatRoom::name);
         computers
             .chain(projects)
+            .chain(chats)
             .chain(profiles.map(|profile| profile.name.clone()))
     }
 }
@@ -626,6 +622,27 @@ pub struct Project {
     pub icon: Option<ProjectIconOverride>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChatRoom {
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub limits: Limits,
+    #[serde(default)]
+    pub connectors: BTreeSet<ConnectorId>,
+    #[serde(default, skip_serializing_if = "ExtensionMetadata::is_empty")]
+    pub choices: ExtensionMetadata,
+}
+
+impl ChatRoom {
+    pub fn name(&self) -> String {
+        match &self.group {
+            Some(group) => format!("Chats in {group}"),
+            None => "Chats".to_owned(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Connector {
     pub name: String,
@@ -765,6 +782,8 @@ pub struct State {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub spaces: BTreeMap<SpaceId, SpaceRef>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub chats: BTreeMap<ChatId, ChatRoom>,
     pub profiles: PreserveUnknown<BTreeMap<ProfileId, Profile>>,
     #[serde(
         default,

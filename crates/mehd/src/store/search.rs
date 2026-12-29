@@ -237,6 +237,7 @@ const SAID: &str = "SELECT said.id, said.thread, said.seq, said.at_ms, said.by
      FROM said_index CROSS JOIN said ON said.id = said_index.rowid
      CROSS JOIN threads ON threads.id = said.thread
      WHERE said_index MATCH ?1 AND (?2 IS NULL OR threads.project = ?2)
+         AND (?4 IS NULL OR threads.chat = ?4)
          AND (?3 IS NULL OR said.thread IN (
              SELECT thread FROM said INDEXED BY said_by_file
              WHERE files IS NOT NULL AND instr(lower(files), lower(?3))
@@ -246,6 +247,7 @@ const SAID: &str = "SELECT said.id, said.thread, said.seq, said.at_ms, said.by
 const CHANGED: &str = "SELECT said.id, said.thread, said.seq, said.at_ms, said.by
      FROM said INDEXED BY said_by_file CROSS JOIN threads ON threads.id = said.thread
      WHERE ?1 IS NULL AND (?2 IS NULL OR threads.project = ?2)
+         AND (?4 IS NULL OR threads.chat = ?4)
          AND files IS NOT NULL AND instr(lower(files), lower(?3))
      ORDER BY said.id DESC";
 
@@ -341,6 +343,7 @@ impl Reads<'_> {
         let file = search.file.as_deref().map(str::trim);
         let file = file.filter(|file| !file.is_empty());
         let project = search.project.map(|project| project.to_string());
+        let chat = search.chat.map(|chat| chat.to_string());
         let all = match (&wanted, file) {
             (Some(_), _) => SAID,
             (None, Some(_)) => CHANGED,
@@ -348,7 +351,7 @@ impl Reads<'_> {
         };
         let _at_one_moment = self.db.unchecked_transaction()?;
         let mut all = self.db.prepare_cached(all)?;
-        let mut rows = all.query(params![wanted, project, file])?;
+        let mut rows = all.query(params![wanted, project, file, chat])?;
         let mut found = Found::default();
         while !found.is_enough()
             && let Some(row) = rows.next()?

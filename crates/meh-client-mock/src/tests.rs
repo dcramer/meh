@@ -47,13 +47,13 @@ async fn every_scenario_builds_and_streams_its_initial_state() {
                     panic!("expected initial index for {scenario:?}");
                 };
                 assert!(index.threads.is_empty());
-                assert_eq!(index.state.real_projects().count(), 0);
+                assert_eq!(index.state.projects.len(), 0);
             }
             Scenario::Crowd => {
                 let Told::News(News::All { index }) = first else {
                     panic!("expected initial index for {scenario:?}");
                 };
-                assert!(index.state.real_projects().count() > 100);
+                assert!(index.state.projects.len() > 100);
             }
             Scenario::Typical
             | Scenario::Long
@@ -141,13 +141,7 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
     )
     .await;
 
-    let project = *board
-        .index
-        .state
-        .real_projects()
-        .next()
-        .expect("a project")
-        .0;
+    let project = *board.index.state.projects.keys().next().expect("a project");
     let (&profile, _) = board.index.state.profiles.iter().next().expect("a profile");
     let model = board.index.models[&profile].all[0].model.id.clone();
     let new_id = ThreadId::made_at(mock.now());
@@ -155,7 +149,7 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
         .tell(StartThread {
             id: new_id,
             on: Where::Anywhere,
-            project,
+            target: project.into(),
             profile,
             choice: meh_proto::event::ModelChoice {
                 model,
@@ -243,6 +237,7 @@ async fn mock_serves_search_usage_load_notifications_blobs_and_settings() {
     let gateway = link.paired().gateway;
     let load = link
         .ask(GetLoad {
+            knows_chats: true,
             device: gateway,
             knows_spaces: true,
         })
@@ -254,6 +249,8 @@ async fn mock_serves_search_usage_load_notifications_blobs_and_settings() {
     assert!(!notifications.items.is_empty());
 
     let mut search = link.search(SearchThreads {
+        chat: None,
+        knows_chats: true,
         words: "invoice".into(),
         project: None,
         file: None,
@@ -269,7 +266,7 @@ async fn mock_serves_search_usage_load_notifications_blobs_and_settings() {
     }
     assert!(hits >= 1);
 
-    let (&project, _) = index.state.real_projects().next().unwrap();
+    let (&project, _) = index.state.projects.iter().next().unwrap();
     link.tell(ChangeSettings {
         changes: vec![Change::Name {
             of: Named::Project(project),

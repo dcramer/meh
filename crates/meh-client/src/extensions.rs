@@ -98,7 +98,7 @@ pub struct InSidebar {
 impl InSidebar {
     pub fn new(index: &Index, pages: &Pages, last: Option<ProjectId>) -> Self {
         let state = &index.state;
-        let is_real = |id: &ProjectId| state.real_projects().any(|(its, _)| its == id);
+        let is_real = |id: &ProjectId| state.projects.contains_key(id);
         let project = pages.here.filter(is_real).or(last.filter(is_real));
         let project = project.or_else(|| Some(compose::projects(index).first()?.id));
         let listed = |extension: ExtensionId,
@@ -336,9 +336,8 @@ mod tests {
         assert_eq!(shown(&bench.index, None, Some(web)), [of(web)]);
         let gone = ProjectId::made_at(9);
         assert_eq!(shown(&bench.index, None, Some(gone)).len(), 1);
-        bench.chats_in(None);
-        let chats = bench.index.state.chats().next();
-        assert_eq!(shown(&bench.index, chats, Some(web)), [of(web)]);
+        let chats = bench.chats_in(None).as_project();
+        assert_eq!(shown(&bench.index, Some(chats), Some(web)), [of(web)]);
 
         let kept = InstalledExtension::without_files(&Package::new("{}", ""));
         let state = &mut bench.index.state;

@@ -12,7 +12,7 @@ use meh_daemon_common::{
 };
 use meh_link::{
     api::{skill_sources::SkillIsNow, skills::SkillIs},
-    shared::{Connector, McpServer, Project, ProjectScope, SkillOrigin},
+    shared::{Connector, LegacyScope, McpServer, Project, ProjectScope, SkillOrigin},
 };
 use meh_proto::id::ConnectorId;
 
@@ -157,10 +157,7 @@ async fn a_connector_that_isnt_used_in_this_project_doesnt_exist_for_the_agent()
     let service = Service::new().await;
     let library = &service.library;
     let id = library.wants_and_is_asked(json!({"from": "shop"})).await;
-    service.is_used_in(ProjectScope::only_in(
-        ProjectId::made_at(7),
-        &Project::default(),
-    ));
+    service.is_used_in(LegacyScope::Project(ProjectId::made_at(7)).into());
     let (_, heard) = library.hears(id).await;
     assert!(
         heard.contains("isn't used in this project any more"),

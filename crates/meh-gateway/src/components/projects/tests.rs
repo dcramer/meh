@@ -4,10 +4,13 @@ mod icons;
 mod offers;
 
 use super::*;
-use crate::test_harness::{Bench, Laptop, Worker};
+use crate::test_harness::{Bench, Laptop, Worker, at_once, summary};
 use meh_link::{
-    api::{Report, Scope, SeenFolder, WorkerInfo},
-    shared::Project,
+    api::{
+        Report, Scope, SeenFolder, WorkerInfo,
+        projects::{AddProject, AddProjectFrom},
+    },
+    shared::{ChatRoom, Project},
 };
 
 const API: &str = "https://github.com/acme/api";

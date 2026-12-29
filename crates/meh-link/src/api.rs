@@ -95,8 +95,8 @@ use meh_proto::{
     },
     extension::ExtensionMetadata,
     id::{
-        ConnectorId, DeviceId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId, SpaceId,
-        ThreadId,
+        ChatId, ConnectorId, DeviceId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId,
+        SpaceId, ThreadId,
     },
     pr::{PrCard, PrId},
     profile::{Account, Harness, Model},
@@ -256,6 +256,8 @@ pub struct Index {
     pub slow_move: Option<gateway_migration::SlowMove>,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub knows_extensions: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub knows_chats: bool,
 }
 
 fn is_zero_u32(it: &u32) -> bool {
@@ -321,7 +323,8 @@ pub enum Whose {
         thread: ThreadId,
     },
     New {
-        project: ProjectId,
+        #[serde(flatten)]
+        target: ThreadTarget,
         profile: ProfileId,
         on: Where,
     },
@@ -420,9 +423,10 @@ pub fn with_families(
     all.filter(|id| roots.contains(&root(*id))).collect()
 }
 
-pub fn threads_in(index: &Index, project: ProjectId) -> Vec<ThreadId> {
+pub fn threads_in(index: &Index, target: impl Into<ThreadTarget>) -> Vec<ThreadId> {
+    let target = target.into();
     let all = index.threads.iter();
-    let open = all.filter(|(_, its)| its.target.is_in(project) && its.summary.archived.is_none());
+    let open = all.filter(|(_, its)| its.target == target && its.summary.archived.is_none());
     let open: BTreeSet<_> = open.map(|(id, _)| *id).collect();
     let parent = |id| {
         let its = index.threads[&id].summary.parent;
@@ -1038,7 +1042,8 @@ pub enum ThreadNews {
 pub struct StartThread {
     pub id: ThreadId,
     pub on: Where,
-    pub project: ProjectId,
+    #[serde(flatten, deserialize_with = "project_or_chat")]
+    pub target: ThreadTarget,
     pub profile: ProfileId,
     pub choice: ModelChoice,
     pub content: Vec<Block>,
@@ -1058,6 +1063,15 @@ pub struct StartThread {
     pub habitat: Option<HabitatKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_source: Option<PromptSource>,
+}
+
+fn project_or_chat<'de, D: serde::Deserializer<'de>>(from: D) -> Result<ThreadTarget, D::Error> {
+    match ThreadTarget::deserialize(from)? {
+        ThreadTarget::Space(_) => Err(serde::de::Error::custom(
+            "a space starts its own thread, so name a project or a chat",
+        )),
+        target @ (ThreadTarget::Project(_) | ThreadTarget::Chat(_)) => Ok(target),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1296,7 +1310,28 @@ pub struct Finished {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_space: Option<SpaceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_chat: Option<ChatId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<Box<meh_proto::event::Delivered>>,
+}
+
+impl Finished {
+    pub fn from_target(&self) -> Result<Option<ThreadTarget>, &'static str> {
+        match (self.from_project, self.from_space, self.from_chat) {
+            (None, None, None) => Ok(None),
+            (Some(id), None, None) => Ok(Some(id.into())),
+            (None, Some(id), None) => Ok(Some(id.into())),
+            (None, None, Some(id)) => Ok(Some(id.into())),
+            _ => Err("a subthread is in exactly one project, space or chat"),
+        }
+    }
+
+    pub fn from(mut self, target: Option<ThreadTarget>) -> Self {
+        self.from_project = target.and_then(|its| its.project());
+        self.from_space = target.and_then(|its| its.space());
+        self.from_chat = target.and_then(|its| its.chat());
+        self
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1449,6 +1484,8 @@ pub struct Linked {
     pub link: u64,
     #[serde(default)]
     pub threads_at_once: Option<usize>,
+    #[serde(default)]
+    pub knows_chats: bool,
 }
 
 pub const THREADS_AT_ONCE: usize = 500;

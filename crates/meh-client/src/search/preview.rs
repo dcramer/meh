@@ -131,10 +131,11 @@ fn of_thread(index: &Index, id: ThreadId, looking: &Looking, now: u64) -> Previe
     let device = index.state.devices.get(&listed.worker);
     let device = device.filter(|_| index.workers.len() > 1);
     let archived = summary.archived.and(summary.archived_at_ms);
-    let project = listed.target.project();
+    let target = Some(listed.target).filter(|its| its.space().is_none());
+    let project = target.map(|its| project_name(index, its));
     let facts = [
         named.parent(id).map(|(_, title)| ("Parent", title)),
-        project.map(|id| ("Project", project_name(index, id))),
+        project.map(|name| ("Project", name)),
         device.map(|its| ("Device", its.name.clone())),
         Some(("Started", capital(&when(id.created_ms(), now)))),
         Some(("Last active", capital(&ago(summary.last_active_ms, now)))),
@@ -225,8 +226,8 @@ fn of_page(index: &Index, page: Page) -> Preview {
             profiles.collect()
         }
         Page::Projects => {
-            let projects = state.real_projects();
-            let projects = projects.map(|(_, its)| near("folder", &its.name, String::new()));
+            let projects = state.projects.values();
+            let projects = projects.map(|its| near("folder", &its.name, String::new()));
             projects.collect()
         }
         Page::Connectors => {

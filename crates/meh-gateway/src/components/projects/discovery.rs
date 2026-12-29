@@ -97,7 +97,7 @@ pub fn offers(
 ) -> Left {
     let names = |remote: &str| known_as(remote, now_called);
     let (mut remotes, mut without) = (BTreeSet::new(), BTreeMap::new());
-    for (id, project) in settings.real_projects() {
+    for (id, project) in &settings.projects {
         match &project.remote {
             Some(remote) => remotes.extend(names(remote)),
             None => drop(without.insert(*id, project.name.as_str())),

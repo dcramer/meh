@@ -121,6 +121,7 @@ impl Shell {
             device.map(|device| GetLoad {
                 device,
                 knows_spaces: true,
+                knows_chats: true,
             }),
         );
         let guide = project.map(|project| GetProjectGuide { project });
@@ -184,6 +185,7 @@ impl Shell {
         self.fields.shown.loads.now(&GetLoad {
             device,
             knows_spaces: true,
+            knows_chats: true,
         })
     }
 

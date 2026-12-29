@@ -3,6 +3,7 @@ use crate::{
     shared::{
         access::{Asker, Caller},
         api::{Goes, Listener},
+        legacy_chats,
     },
 };
 use meh_link::{
@@ -21,13 +22,17 @@ const WAITING: usize = 16;
 
 pub fn searches(gateway: &Gateway, by: &Asker, search: &SearchThreads) -> mpsc::Receiver<Results> {
     let (out, answers) = mpsc::channel(WAITING);
-    let knows_spaces = search.knows_spaces;
+    let mut search = search.clone();
+    let (knows_spaces, knows_chats) = (search.knows_spaces, search.knows_chats);
     let devices: BTreeSet<_> = gateway.with(|core| {
         let view = core.view();
+        legacy_chats::resolve_targets(&view, &mut search);
+        let only = search.target();
         let threads = view.index().threads.values();
-        let wanted = threads.filter(|its| search.project.is_none_or(|only| its.target.is_in(only)));
+        let wanted = threads.filter(|its| only.is_none_or(|only| its.target == only));
         wanted.map(|listed| listed.worker).collect()
     });
+    let only = search.target();
     let left = out.clone();
     for worker in devices {
         let (gateway, by, search) = (gateway.clone(), by.clone(), search.clone());
@@ -40,13 +45,15 @@ pub fn searches(gateway: &Gateway, by: &Asker, search: &SearchThreads) -> mpsc::
                         let threads = &view.index().threads;
                         let is_its = |its: &Listed| its.worker == worker;
                         let is_shown = |its: &Listed| its.target.is_shown_if(knows_spaces);
+                        let is_wanted = |its: &Listed| only.is_none_or(|only| its.target == only);
                         hits.retain(|hit| {
                             let its = threads.get(&hit.thread);
-                            its.is_some_and(|its| is_its(its) && is_shown(its))
+                            its.is_some_and(|its| is_its(its) && is_shown(its) && is_wanted(its))
                         });
                         let hits = hits.iter().map(|hit| hit.thread);
                         let mut shown = with_those_above(threads, hits);
                         shown.retain(|_, its| is_shown(its));
+                        legacy_chats::reply_as_known(knows_chats, &mut shown);
                         shown
                     });
                     Results::Hits {

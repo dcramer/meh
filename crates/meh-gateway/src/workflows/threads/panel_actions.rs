@@ -26,6 +26,7 @@ use meh_proto::{
     content::Block,
     extension::{ExtensionMetadata, fits, may_note, name_of},
     id::{DeviceId, MessageId, ThreadId},
+    thread::ThreadTarget,
 };
 use serde_json::Value;
 
@@ -62,14 +63,16 @@ fn starts_like(
     let index = view.index();
     let listed = &index.threads[&thread];
     let on = Where::Computer { id: listed.worker };
-    let project = listed.target.as_project_or(NOT_IN_A_PROJECT);
-    let (project, profile) = (project.map_err(refused)?, listed.summary.profile);
+    let (target, profile) = (listed.target, listed.summary.profile);
+    if target.space().is_some() {
+        return Err(refused(NOT_IN_A_PROJECT));
+    }
     let choice = listed.summary.choice.clone();
     let wanted = index.split_off_from(thread);
-    let habitat = wanted.on(&index.state, project, listed.worker);
+    let habitat = wanted.on(&index.state, target, listed.worker);
     let picked = placement::pick_in_or_wait_for_a_sign_in(
         index,
-        (project, wanted),
+        (target, wanted),
         profile,
         Some(&choice.model),
         &on,
@@ -80,7 +83,7 @@ fn starts_like(
     Ok(StartThread {
         id: ThreadId::made_at(now_ms()),
         on,
-        project,
+        target,
         profile,
         choice,
         content: vec![],
@@ -135,11 +138,16 @@ fn wants(view: &View, caller: &Caller, (thread, by): (ThreadId, &str), say: Say)
             if !view.may(caller, Scope::Admin) {
                 return Err(refused("choose that for the project in the desktop app"));
             }
-            let project = its.target.as_project_or(NOT_IN_A_PROJECT);
-            Does::Chooses(Change::ProjectChoice {
-                project: project.map_err(refused)?,
-                by: by.to_owned(),
-                choice: Some(choice).filter(|choice| *choice != Value::Null),
+            let by = by.to_owned();
+            let choice = Some(choice).filter(|choice| *choice != Value::Null);
+            Does::Chooses(match its.target {
+                ThreadTarget::Project(project) => Change::ProjectChoice {
+                    project,
+                    by,
+                    choice,
+                },
+                ThreadTarget::Chat(chat) => Change::ChatChoice { chat, by, choice },
+                ThreadTarget::Space(_) => return Err(refused(NOT_IN_A_PROJECT)),
             })
         }
     })

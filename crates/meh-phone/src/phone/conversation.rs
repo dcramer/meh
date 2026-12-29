@@ -10,7 +10,7 @@ use meh_client::{
     conversation::Wants,
     drafts::{self, Brings, Of},
     files::Linked,
-    now_ms,
+    id_across_versions, now_ms,
     outbox::why_cant_write_to,
     sidebar,
     tabs::Key,
@@ -34,6 +34,7 @@ use meh_proto::{
     extension::ExtensionMetadata,
     goal,
     id::{FileId, MessageId, ProjectId, ThreadId},
+    thread::ThreadTarget,
 };
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -270,9 +271,9 @@ impl Actor {
     fn unsent_changed(&mut self, changed: Changed) {
         match changed {
             Changed::Stays => {}
-            Changed::NeverStarted(project) => {
+            Changed::NeverStarted(target) => {
                 self.page.close();
-                self.start_over(project);
+                self.start_over(target);
             }
             Changed::GoesBack(unsent) => {
                 self.page.close();
@@ -351,12 +352,13 @@ impl Actor {
         let goes_too =
             |open: &ThreadId| *open == away || archived_along(&index.threads, away).contains(open);
         if let Some(open) = self.page.thread().filter(goes_too) {
-            let project = sidebar::project_left(index, open, away);
+            let project = sidebar::target_left(index, open, away).and_then(id_across_versions);
             self.tell(json!({"heard": "left", "project": project}));
         }
     }
 
-    fn start_over(&self, project: ProjectId) {
+    fn start_over(&self, target: ThreadTarget) {
+        let project = id_across_versions(target);
         self.tell(json!({"heard": "start_over", "project": project}));
     }
 
@@ -368,11 +370,11 @@ impl Actor {
 
     pub(super) fn fills_in(&mut self, its: FilledIn) {
         self.board.clear_prompt_source(&Of::New);
-        self.starting.again(its.project, its.start);
+        self.starting.again(its.target, its.start);
         self.dirty = true;
         self.tell(crate::drafts::back(&Of::New, &its.text));
         self.tell(crate::drafts::attached(&self.board, &Of::New));
-        self.start_over(its.project);
+        self.start_over(its.target);
     }
 
     fn can_write_to(&self, thread: ThreadId) -> Result<(), String> {
@@ -459,30 +461,31 @@ impl Actor {
             return self.reply(id, Err("Say what it should do first".into()));
         }
         let index = &self.board.index;
-        let start = self.starting.in_project(index, project);
-        let Some((profile, choice)) = start.profile.zip(start.choice(index, project)) else {
+        let target = index.state.resolve_target(project);
+        let start = self.starting.in_target(index, target);
+        let Some((profile, choice)) = start.profile.zip(start.choice(index, target)) else {
             let why = "No profile can start threads in this project. Add one under Profiles";
             return self.reply(id, Err(why.into()));
         };
         let on = start.on.unwrap_or(Where::Anywhere);
-        let wanted = (project, Wanted::AS_PICKED);
+        let wanted = (target, Wanted::AS_PICKED);
         let signs_in_on = compose::signs_in_on(index, wanted, profile, &choice.model, &on);
         let signs_in_on = match signs_in_on {
             Ok(signs_in_on) => signs_in_on,
             Err(why) => return self.reply(id, Err(why)),
         };
-        let habitat = signs_in_on.map(|device| index.state.habitat_on(project, device));
+        let habitat = signs_in_on.map(|device| index.state.habitat_on(target, device));
         let written = match self.board.drafts().written(&Of::New, text, files) {
             Ok(written) => written,
             Err(why) => return self.reply(id, Err(why)),
         };
-        let prompt_source = (!self.board.index.state.is_for_chats(project))
+        let prompt_source = (!target.is_chat())
             .then(|| self.board.drafts().prompt_source(&Of::New).cloned())
             .flatten();
         let start = StartThread {
             id: ThreadId::made_at(now_ms()),
             on,
-            project,
+            target,
             profile,
             choice,
             content: vec![],

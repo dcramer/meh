@@ -1,6 +1,7 @@
 use crate::session_state::Last;
 use meh_client::{
     client_state::ClientState,
+    id_across_versions,
     presence::PresenceTracker,
     session_restore::{Place, SessionRestore, is_a_while_ago},
 };
@@ -189,7 +190,7 @@ impl You {
         let to = SessionRestore::goes_to(&mut self.returning, board, own, from, now)?;
         let (thread, project) = match to {
             Place::Thread(thread) => (Some(thread), None),
-            Place::New(project) => (None, Some(project)),
+            Place::New(target) => (None, id_across_versions(target)),
         };
         self.brings = thread;
         Some(json!({"heard": "went_on", "thread": thread, "project": project, "from": from}))

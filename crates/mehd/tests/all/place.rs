@@ -276,7 +276,7 @@ impl Place {
             on: Where::Computer {
                 id: *index.workers.keys().next().unwrap(),
             },
-            project: *index.state.projects.keys().next().unwrap(),
+            target: (*index.state.projects.keys().next().unwrap()).into(),
             profile: *index.state.profiles.keys().next().unwrap(),
             choice: ModelChoice {
                 model: "default".into(),

@@ -211,7 +211,7 @@ impl Shell {
         let threads = &index.threads;
         let here = match self.at {
             At::Thread(thread) => threads.get(&thread).and_then(|its| its.target.project()),
-            At::New(project) => project,
+            At::New(target) => target.and_then(|its| its.project()),
             At::Extension(project, ..) | At::Project(project) => Some(project),
             _ => None,
         };

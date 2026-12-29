@@ -588,9 +588,6 @@ impl LocalDevice {
         &self,
         project: ProjectId,
     ) -> Result<Option<Bytes>, String> {
-        if self.is_for_chats(project) {
-            return Ok(None);
-        }
         let path = if self.is_folder(project) {
             self.known_checkout(project)?
         } else {

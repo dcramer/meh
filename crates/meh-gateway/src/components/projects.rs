@@ -33,7 +33,7 @@ use meh_link::{
     rpc::{RpcError, RpcRequest, read},
     shared::{Project, State as Settings, same_owner, same_remote},
 };
-use meh_proto::id::{DeviceId, ProjectId};
+use meh_proto::id::{ChatId, DeviceId, ProjectId};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -67,6 +67,29 @@ impl State {
 
 fn was_removed() -> GatewayError {
     RpcError::from("that project was removed. Add it again").into()
+}
+
+fn is_free(step: &Step, id: ProjectId) -> bool {
+    !step.is_gone(id) && !is_a_chat(step, id)
+}
+
+fn is_a_chat(step: &Step, id: ProjectId) -> bool {
+    let chat = ChatId::from_project(id);
+    step.settings().chats.contains_key(&chat)
+}
+
+fn may_be_added(step: &Step, id: ProjectId) -> Result<()> {
+    if step.is_gone(id) {
+        return Err(was_removed());
+    }
+    isnt_a_chat(step, id)
+}
+
+fn isnt_a_chat(step: &Step, id: ProjectId) -> Result<()> {
+    match is_a_chat(step, id) {
+        true => Err(RpcError::from("a chat has that project's ID. Add the project again").into()),
+        false => Ok(()),
+    }
 }
 
 fn device_was_removed() -> GatewayError {
@@ -151,9 +174,10 @@ fn put(
     let KnownProject {
         name,
         remote,
-        is_for_chats,
+        is_for_chats: _,
         is_folder,
     } = repository;
+    isnt_a_chat(step, id)?;
     let mut lines = vec![format!("added project {name}")];
     if remote.is_some() {
         lines.push(format!("set where {name} is cloned from"));
@@ -163,7 +187,6 @@ fn put(
     }
     let project = Project {
         name,
-        is_for_chats,
         is_folder,
         remote,
         group,

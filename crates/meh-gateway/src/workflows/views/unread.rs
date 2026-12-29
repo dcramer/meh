@@ -57,7 +57,7 @@ fn of_key(key: PageKey) -> Of {
 
 fn pollable_pages(view: &View) -> Vec<PageKey> {
     let state = &view.index().state;
-    let projects: Vec<_> = state.real_projects().map(|(id, _)| *id).collect();
+    let projects: Vec<_> = state.projects.keys().copied().collect();
     let mut keys = Vec::new();
     for (id, kept) in &state.extensions {
         if !state.has_on(id) {

@@ -15,6 +15,7 @@ use meh_link::{
         threads_below, threads_in,
         views::{GetPanels, Inside, PageOf, What, mark_of},
     },
+    legacy_chats::as_project,
     rpc::{RpcError, RpcErrorKind},
     shared::State as Settings,
 };
@@ -266,9 +267,8 @@ impl Given {
                 (About::Thread(Box::new(its)), threads_of(index, of))
             }
             Of::Project(project, _) => {
-                let its = state.projects.get(&project);
-                let its = its.ok_or_else(|| isnt_there(id))?;
-                let name = its.name.clone();
+                let name = state.target_name(state.resolve_target(project));
+                let name = name.ok_or_else(|| isnt_there(id))?.into_owned();
                 let its = Project { id: project, name };
                 (About::Project(its), threads_of(index, of))
             }
@@ -330,7 +330,7 @@ pub fn threads_of(index: &Index, of: Of) -> Vec<ThreadId> {
             below.retain(|id| its(id) == its(&thread));
             below
         }
-        Of::Project(project, _) => threads_in(index, project),
+        Of::Project(project, _) => threads_in(index, index.state.resolve_target(project)),
         Of::Account(_) | Of::Settings => vec![],
     }
 }
@@ -396,7 +396,7 @@ fn seq(view: &View, thread: ThreadId) -> u64 {
 }
 
 pub fn where_a_trial_shows(view: &View, thread: ThreadId, manifest: &str) -> Of {
-    let project = index_of(view, thread).and_then(|its| its.target.project());
+    let project = index_of(view, thread).and_then(|its| as_project(its.target).project());
     match project.zip(first_project_page(manifest)) {
         Some((project, page)) => Of::Project(project, page),
         None => Of::Thread(thread),

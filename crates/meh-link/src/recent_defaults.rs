@@ -5,7 +5,8 @@ use crate::{
 };
 use meh_proto::{
     event::ModelChoice,
-    id::{DeviceId, ProfileId, ProjectId},
+    id::{ChatId, DeviceId, ProfileId},
+    thread::ThreadTarget,
 };
 
 fn is_an_empty_space(listed: &Listed) -> bool {
@@ -17,49 +18,50 @@ fn yours(index: &Index) -> impl Iterator<Item = &Listed> {
     newest_first.filter(|its| its.summary.parent.is_none() && !is_an_empty_space(its))
 }
 
-fn in_project(index: &Index, project: ProjectId) -> impl Iterator<Item = &Listed> {
-    let its = yours(index).filter(move |listed| listed.target.is_in(project));
-    let is_chat = index.state.is_for_chats(project);
-    let chats = yours(index).filter(move |its| is_chat && index.state.is_for_chats(its.target));
+fn in_target(index: &Index, target: ThreadTarget) -> impl Iterator<Item = &Listed> {
+    let its = yours(index).filter(move |listed| listed.target == target);
+    let is_chat = target.is_chat();
+    let chats = yours(index).filter(move |its| is_chat && its.target.is_chat());
     let any = yours(index).filter(move |_| is_chat);
     its.chain(chats).chain(any)
 }
 
-pub fn device(index: &Index, project: ProjectId) -> Option<DeviceId> {
-    in_project(index, project)
+pub fn device(index: &Index, target: impl Into<ThreadTarget>) -> Option<DeviceId> {
+    in_target(index, target.into())
         .next()
         .map(|listed| listed.worker)
 }
 
-pub fn profile(index: &Index, project: ProjectId) -> Option<ProfileId> {
-    let mut profiles = in_project(index, project).map(|listed| listed.summary.profile);
-    profiles.find(|profile| placement::suits(&index.state, project, *profile))
+pub fn profile(index: &Index, target: impl Into<ThreadTarget>) -> Option<ProfileId> {
+    let target = target.into();
+    let mut profiles = in_target(index, target).map(|listed| listed.summary.profile);
+    profiles.find(|profile| placement::suits(&index.state, target, *profile))
 }
 
 fn profile_for_chats(index: &Index) -> Option<ProfileId> {
     let state = &index.state;
-    let chats = yours(index).filter(|listed| state.is_for_chats(listed.target));
+    let chats = yours(index).filter(|listed| listed.target.is_chat());
     let mut profiles = chats.chain(yours(index)).map(|its| its.summary.profile);
-    profiles.find(|id| state.chats_of(*id).is_some() && state.is_on(*id))
+    profiles.find(|id| state.chat_of(*id).is_some() && state.is_on(*id))
 }
 
-pub fn chats(index: &Index, picked: Option<ProfileId>) -> Option<ProjectId> {
+pub fn chats(index: &Index, picked: Option<ProfileId>) -> Option<ChatId> {
     let state = &index.state;
-    if let Some(its) = picked.and_then(|profile| state.chats_of(profile)) {
+    if let Some(its) = picked.and_then(|profile| state.chat_of(profile)) {
         return Some(its);
     }
-    let first = state.chats().next()?;
+    let first = *state.chats.keys().next()?;
     let last = profile_for_chats(index);
-    let last = last.and_then(|profile| state.chats_of(profile));
+    let last = last.and_then(|profile| state.chat_of(profile));
     let ready = || {
         let mut profiles = state.profiles.keys();
         let ready = profiles.find(|id| {
-            let chats = state.chats_of(**id);
+            let chats = state.chat_of(**id);
             chats.is_some_and(|its| {
                 placement::pick(index, its, **id, None, &Where::Anywhere).is_ok()
             })
         });
-        state.chats_of(*ready?)
+        state.chat_of(*ready?)
     };
     last.or_else(ready).or(Some(first))
 }
@@ -79,9 +81,14 @@ pub fn choice_of_profile(index: &Index, profile: ProfileId) -> Option<ModelChoic
     Some(last.summary.choice.clone())
 }
 
-pub fn choice(index: &Index, project: ProjectId, profile: ProfileId) -> Option<ModelChoice> {
+pub fn choice(
+    index: &Index,
+    target: impl Into<ThreadTarget>,
+    profile: ProfileId,
+) -> Option<ModelChoice> {
+    let target = target.into();
     let with_it = || yours(index).filter(|listed| listed.summary.profile == profile);
-    let here = with_it().find(|listed| listed.target.is_in(project));
+    let here = with_it().find(|listed| listed.target == target);
     let last = here.or_else(|| with_it().next())?;
     Some(last.summary.choice.clone())
 }
@@ -92,7 +99,7 @@ mod tests {
     use crate::shared::{Profile, Project};
     use meh_proto::{
         event::{Event, EventKind},
-        id::{SpaceId, ThreadId},
+        id::{ProjectId, SpaceId, ThreadId},
         profile::{Account, Harness},
         thread::Summary,
     };

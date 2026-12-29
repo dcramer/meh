@@ -10,6 +10,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 const PROJECT: &str = r#""project":"00000000050000000000000000""#;
 const SPACE: &str = r#""space":"00000000050000000000000000""#;
+const CHAT: &str = r#""chat":"00000000050000000000000000""#;
 
 fn stays<R: Serialize + DeserializeOwned>(text: &str) -> R {
     let read: R = serde_json::from_str(text).unwrap_or_else(|error| panic!("{error} in {text}"));
@@ -22,13 +23,17 @@ fn summary() -> String {
     serde_json::to_string(&summary.truncate()).unwrap()
 }
 
-fn in_each(text: &str) -> [(String, ThreadTarget); 2] {
+fn in_each(text: &str) -> [(String, ThreadTarget); 3] {
     assert!(text.contains(PROJECT), "{text}");
     [
         (text.to_owned(), ThreadTarget::Project(T.parse().unwrap())),
         (
             text.replace(PROJECT, SPACE),
             ThreadTarget::Space(T.parse().unwrap()),
+        ),
+        (
+            text.replace(PROJECT, CHAT),
+            ThreadTarget::Chat(T.parse().unwrap()),
         ),
     ]
 }
@@ -79,7 +84,11 @@ fn reported_threads_keep_a_project_as_a_bare_id() {
         format!("{{{SPACE}}}"),
         ThreadTarget::Space(T.parse().unwrap()),
     );
-    for (text, its) in [project, space] {
+    let chat = (
+        format!("{{{CHAT}}}"),
+        ThreadTarget::Chat(T.parse().unwrap()),
+    );
+    for (text, its) in [project, space, chat] {
         let Report::Threads { threads: all, .. } = stays(&threads(&text)) else {
             panic!("{text}");
         };
@@ -148,6 +157,9 @@ fn a_thread_without_exactly_one_target_isnt_read() {
         format!("{PROJECT},{SPACE}"),
         format!("{SPACE},{PROJECT}"),
         format!("{PROJECT},{PROJECT}"),
+        format!("{PROJECT},{CHAT}"),
+        format!("{CHAT},{SPACE}"),
+        format!("{PROJECT},{SPACE},{CHAT}"),
     ] {
         let its = format!(r#"{{"thread":"{OTHER}","title":"a",{ambiguous},"archived_at_ms":1}}"#);
         serde_json::from_str::<ArchivedThread>(&its).unwrap_err();

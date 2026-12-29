@@ -32,7 +32,7 @@ impl LocalDevice {
         &self,
         project: ProjectId,
     ) -> Result<(Vec<String>, Option<PathBuf>), String> {
-        let skips = self.is_for_chats(project) || self.is_folder(project);
+        let skips = self.is_folder(project);
         let Some(repo) = self.known_checkout(project)?.filter(|_| !skips) else {
             return Ok((vec![], None));
         };

@@ -272,6 +272,7 @@ async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
             gateway.clone(),
             caller(),
             GetIndex {
+                knows_chats: true,
                 asks_for_views: true,
                 asks_for_facts,
                 knows_extensions: 18,
@@ -301,6 +302,7 @@ async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
             gateway,
             news,
             FollowNews {
+                knows_chats: true,
                 asks_for_views: true,
                 asks_for_facts,
                 knows_extensions: 18,

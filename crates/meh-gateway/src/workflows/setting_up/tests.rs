@@ -5,12 +5,12 @@ use meh_link::{
         GatewayRequest, Scope, StartThread, WorkerCommand, WorkerInfo,
         extensions::{Check, ExtensionThere},
     },
-    shared::{Profile, Project},
+    shared::{ChatRoom, Profile},
 };
 use meh_proto::{
     content::Block,
     extension::{Fix, InstalledExtension, Package, Works},
-    id::{ProfileId, ProjectId},
+    id::{ChatId, ProfileId},
     profile::{Account, Harness},
 };
 use meh_testing::soon;
@@ -69,13 +69,9 @@ impl Home {
         let gateway = bench.gateway.clone();
         let workers = [2, 3].map(|at| Worker::joins(&gateway, at));
         let laptop = Laptop::joins(&gateway);
-        let (project, profile) = (ProjectId::made_at(1), ProfileId::made_at(1));
+        let (chat, profile) = (ChatId::made_at(1), ProfileId::made_at(1));
         let added = bench.edits(|state| {
-            let chats = Project {
-                is_for_chats: true,
-                ..Project::default()
-            };
-            state.projects = [(project, chats)].into();
+            state.chats = [(chat, ChatRoom::default())].into();
             let its = Profile {
                 name: "Codex".into(),
                 harness: Harness::Codex,
@@ -103,7 +99,7 @@ impl Home {
             info.extensions.checked = Some([(TOY.to_owned(), lacks("a wheel"))].into());
             info.agents.profiles = has_a_profile.then_some(profile).into_iter().collect();
             info.agents.installed = vec![Harness::Codex.name().into()];
-            info.projects.has = [project].into();
+            info.threads.knows_chats = true;
             worker.reports(&gateway, hello(info, []));
         }
         Self {

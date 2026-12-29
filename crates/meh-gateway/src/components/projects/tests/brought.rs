@@ -1,6 +1,7 @@
-use super::*;
+use super::{super::adding::add_project, *};
 use crate::{Keep, While};
 use meh_link::api::ProjectsThere;
+use meh_proto::id::{ProfileId, ThreadId};
 
 fn there(says: &[(ProjectId, &str)]) -> ProjectsThere {
     let remotes = says.iter().map(|(id, remote)| (*id, (*remote).to_owned()));
@@ -233,9 +234,55 @@ fn the_gateways_own_device_can_bring_its_history_at_any_time() {
     };
     let brings = hello([(api, repository("api", Some(API))), (chats, for_chats)]);
     gateway.report(own, link, vec![brings]).unwrap();
-    let projects = gateway.index().state.projects;
-    assert_eq!(projects[&api].remote.as_deref(), Some(API));
-    assert_eq!(projects[&chats].remote, None);
+    let state = gateway.index().state;
+    assert_eq!(state.projects[&api].remote.as_deref(), Some(API));
+    assert!(!state.projects.contains_key(&chats));
+    assert!(state.chats.contains_key(&ChatId::from_project(chats)));
+}
+
+#[test]
+fn a_projects_id_is_never_that_of_a_chat() {
+    let office = Office::new();
+    let gateway = office.gateway();
+    let chat = ChatId::made_at(9);
+    let edited = office.bench.edits(|state| {
+        state.chats.insert(chat, ChatRoom::default());
+    });
+    edited.unwrap();
+    let id = chat.as_project();
+    let brings = hello([(id, repository("api", Some(API)))]);
+    office.worker.reports(gateway, brings);
+    assert!(!office.projects().contains_key(&id));
+
+    let caller = office.caller();
+    let from = AddProjectFrom::Remote { remote: API.into() };
+    let asked = AddProject { project: id, from };
+    let refused = at_once(add_project(gateway.clone(), caller, asked)).unwrap_err();
+    assert!(
+        refused.to_string().contains("a chat has that project's ID"),
+        "{refused}"
+    );
+    assert!(gateway.index().state.chats.contains_key(&chat));
+}
+
+#[test]
+fn a_chat_brought_by_a_device_is_in_its_group_and_never_replaces_a_project() {
+    let office = Office::new();
+    office.is_in("Work");
+    let (chat, real) = (ChatId::made_at(4), ProjectId::made_at(5));
+    office.has(real, at(None, None));
+    let thread = |at| (ThreadId::made_at(at), summary(ProfileId::made_at(1)));
+    let [(one, its), (two, other)] = [1, 2].map(thread);
+    let mut says = hello([]);
+    if let Report::Hello { threads, .. } = &mut says {
+        threads.insert(one, (chat.into(), its));
+        threads.insert(two, (ChatId::from_project(real).into(), other));
+    }
+    office.worker.reports(office.gateway(), says);
+    let state = office.gateway().index().state;
+    assert_eq!(state.chats[&chat].group.as_deref(), Some("Work"));
+    assert!(!state.chats.contains_key(&ChatId::from_project(real)));
+    assert_eq!(state.projects[&real], at(None, None));
 }
 
 fn cant_be_read(office: &Office, change: &str) -> Gateway {

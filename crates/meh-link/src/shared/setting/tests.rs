@@ -30,7 +30,7 @@ struct All {
     state: State,
     device: DeviceId,
     project: ProjectId,
-    chats: ProjectId,
+    chats: ChatId,
     profile: ProfileId,
     connector: ConnectorId,
 }
@@ -65,7 +65,7 @@ impl All {
         };
         state.profiles.insert(profile, codex);
         state.settle(NOW);
-        let chats = state.chats().next().unwrap();
+        let chats = *state.chats.keys().next().unwrap();
         let mut all = Self {
             state,
             device,
@@ -483,10 +483,12 @@ fn each_other_request_does_the_same_the_second_time() {
         projects,
         profiles,
         connectors,
+        chats,
         ..
     } = &all.state;
     assert!(devices.is_empty() && profiles.is_empty() && connectors.is_empty());
-    assert_eq!(projects.keys().collect::<Vec<_>>(), [&all.chats]);
+    assert!(projects.is_empty());
+    assert_eq!(chats.keys().collect::<Vec<_>>(), [&all.chats]);
 }
 
 #[test]
@@ -516,7 +518,8 @@ fn whats_about_something_thats_gone_says_so() {
 #[test]
 fn where_chats_are_kept_only_a_choice_changes() {
     let mut all = All::new();
-    let project = all.chats;
+    let chat = all.chats;
+    let project = chat.as_project();
     let fixed = CantSet::is_for_chats();
     let name = "Mine".to_owned();
     let of = Named::Project(project);
@@ -527,11 +530,37 @@ fn where_chats_are_kept_only_a_choice_changes() {
     let why = all.refuses(&Change::SetUpWorktrees { project, part });
     assert_eq!(why, fixed);
     assert_eq!(all.refuses(&RemoveProject { project }), fixed);
-    all.does(&Change::ProjectChoice {
+    let habitat = Change::ProjectHabitat {
         project,
+        habitat: None,
+    };
+    assert_eq!(all.refuses(&habitat), fixed);
+    let icon = Change::ProjectIcon {
+        project,
+        icon: None,
+    };
+    assert_eq!(all.refuses(&icon), fixed);
+    let chose = |choice| Change::ChatChoice {
+        chat,
+        by: "own:errors".into(),
+        choice,
+    };
+    let words = all.does(&chose(Some(json!(1))));
+    assert_eq!(words, "chose what the extension errors shows for Chats");
+    assert_eq!(all.state.chats[&chat].choices["own:errors"], json!(1));
+    all.does(&chose(None));
+    assert!(all.state.chats[&chat].choices.is_empty());
+    all.does(&chose(Some(json!(1))));
+    all.does(&Change::RemoveExtension {
+        extension: "own:errors".into(),
+    });
+    assert!(all.state.chats[&chat].choices.is_empty());
+    let gone = Change::ChatChoice {
+        chat: ChatId::made_at(9),
         by: "own:errors".into(),
         choice: Some(json!(1)),
-    });
+    };
+    assert_eq!(all.refuses(&gone), CantSet::Gone("chat"));
 }
 
 #[test]
@@ -947,7 +976,10 @@ fn prompt_project_is_validated_capped_and_cleared_when_its_context_changes() {
         .prompt_source(extension, "org/api".into())
         .expect("captured source");
     assert_eq!(captured, stale_source);
-    assert!(!all.state.remember_prompt_project(&captured, all.chats));
+    assert!(
+        !all.state
+            .remember_prompt_project(&captured, all.chats.as_project())
+    );
     assert!(
         !all.state
             .remember_prompt_project(&captured, ProjectId::made_at(99))

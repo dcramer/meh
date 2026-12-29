@@ -7,9 +7,10 @@ use meh_link::{
     },
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{Device, setting::Setting as _},
+    shared::{ChatRoom, Device, setting::Setting as _},
 };
 use meh_proto::extension::{InstalledExtension, Package, Runs};
+use meh_proto::id::ChatId;
 use serde_json::json;
 
 const PHONE: &str = "own:phone";
@@ -30,13 +31,22 @@ impl Bench {
     fn with_projects(names: &[(&str, Option<&str>)]) -> Self {
         let mut bench = Self::new();
         for (at, (name, group)) in names.iter().enumerate() {
+            let group = group.map(str::to_owned);
+            let id = ProjectId::made_at(at as u64 + 1);
+            if name.starts_with("Chats") {
+                let room = ChatRoom {
+                    group,
+                    ..ChatRoom::default()
+                };
+                let chats = &mut bench.index.state.chats;
+                chats.insert(ChatId::from_project(id), room);
+                continue;
+            }
             let project = Project {
                 name: (*name).to_owned(),
-                group: group.map(str::to_owned),
-                is_for_chats: name.starts_with("Chats"),
+                group,
                 ..Project::default()
             };
-            let id = ProjectId::made_at(at as u64 + 1);
             bench.index.state.projects.insert(id, project);
         }
         bench

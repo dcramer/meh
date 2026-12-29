@@ -22,6 +22,7 @@ use meh_link::api::{
     threads::StopTrial,
     views::{BeingTried, KeepTried, LookAtPanel, Saw, TriedTab, mark_of},
 };
+use meh_link::legacy_chats::as_project;
 use meh_proto::{
     extension::{
         self, InFolder, InstalledExtension, Package, PageId, PageOf, Reported, TEST, own_id,
@@ -304,7 +305,8 @@ async fn runs_all(
     let project = gateway.with(|core| {
         let view = core.view();
         where_it_runs(&view, its.thread)?;
-        Result::Ok(view.index().threads[&its.thread].target.project())
+        let target = view.index().threads[&its.thread].target;
+        Result::Ok(as_project(target).project())
     })?;
     let runs = |of: Of| {
         let given = gateway.with(|core| its.given(&core.view(), Ok(package.clone()), Some(of)));

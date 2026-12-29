@@ -1,15 +1,18 @@
 use super::{Actor, Done};
 use crate::{drafts, paired, panel::html_page::Confirmed};
 use meh_client::{
+    compose,
     drafts::Of,
     formatting::sentence,
     html_page::{GATEWAY_IS_AWAY, PAGE_IS_GONE, PageAction, PageLocation, RequestRef},
+    id_across_versions,
     views::Clicks,
 };
 use meh_link::{api::views::ClickInPanel, shared::PromptSource};
 use meh_proto::{
     extension::ExtensionId,
     id::{ProjectId, ThreadId},
+    thread::ThreadTarget,
 };
 use serde_json::{Value, json};
 
@@ -158,18 +161,8 @@ impl Actor {
     ) {
         let state = &self.board.index.state;
         let prompt_source = source.and_then(|(ext, src)| state.prompt_source(ext, src));
-        let resolved = project
-            .filter(|project| state.projects.contains_key(project))
-            .or_else(|| {
-                thread
-                    .and_then(|thread| self.board.index.threads.get(&thread))
-                    .and_then(|listed| listed.target.project())
-            })
-            .or_else(|| {
-                prompt_source
-                    .as_ref()
-                    .and_then(|ps| state.prompt_project(ps.extension, &ps.source))
-            });
+        let index = &self.board.index;
+        let resolved = compose::prompt_target(index, project, thread, prompt_source.as_ref());
         let has_text = !self.board.drafts().text(&Of::New).trim().is_empty();
         let has_files = !self.board.drafts().attached(&Of::New).is_empty();
         let has_in_flight = attaching_new || self.arriving.contains_key(&Of::New);
@@ -190,21 +183,21 @@ impl Actor {
     fn apply_prompt_from_html(
         &mut self,
         text: String,
-        project: Option<ProjectId>,
+        target: Option<ThreadTarget>,
         source: Option<PromptSource>,
     ) {
         *self.draft_generations.entry(Of::New).or_default() += 1;
-        self.board.replace_prompt(&text, source, project.is_none());
+        self.board.replace_prompt(&text, source, target.is_none());
         self.tell_each(drafts::replaced(&self.board, &Of::New, &text));
-        match project {
-            Some(project) => self.starting.go_to(&self.board.index, project),
+        match target {
+            Some(target) => self.starting.go_to(&self.board.index, target),
             None => self.starting.choose_project(),
         }
         self.flush();
         self.tell(json!({
             "heard": "open_prompt_from_html",
-            "project": project,
-            "needs_project": project.is_none(),
+            "project": target.and_then(id_across_versions),
+            "needs_project": target.is_none(),
         }));
     }
 
@@ -224,9 +217,9 @@ impl Actor {
                 }
                 Confirmed::Prompt {
                     text,
-                    project,
+                    target,
                     source,
-                } => self.apply_prompt_from_html(text, project, source),
+                } => self.apply_prompt_from_html(text, target, source),
             }
         }
     }

@@ -113,6 +113,7 @@ pub const TARGETS: &str = "CREATE TABLE used_with_targets (
          source INTEGER NOT NULL REFERENCES used_from (id),
          project TEXT,
          space TEXT,
+         chat TEXT,
          profile TEXT NOT NULL,
          began_ms INTEGER NOT NULL,
          ended TEXT NOT NULL,
@@ -134,12 +135,11 @@ pub const TARGETS: &str = "CREATE TABLE used_with_targets (
          added INTEGER,
          removed INTEGER,
          was_blocked INTEGER,
-         CHECK ((project IS NULL) != (space IS NULL)),
          PRIMARY KEY (ended_ms, thread, seq, model)
      ) STRICT, WITHOUT ROWID;
      INSERT INTO used_with_targets
          SELECT ended_ms, thread, seq, model, chose, effort, parent, source, project, NULL,
-             profile, began_ms, ended, input, output, cache_read, cache_write, cost_micros,
+             NULL, profile, began_ms, ended, input, output, cache_read, cache_write, cost_micros,
              by_itself, rests, work_ms, pull_request, messages, steps, failed, compacted, asked,
              commits, added, removed, was_blocked
          FROM used;
@@ -238,9 +238,9 @@ impl Book {
         self.reads.with(|db| {
             let mut query = db.prepare_cached(
                 "SELECT sum(input), sum(output), sum(cache_read), sum(cache_write),
-                     sum(cost_micros), thread, profile, project, space
+                     sum(cost_micros), thread, profile, project, space, chat
                  FROM used WHERE ended_ms >= ?1 AND ended_ms < ?2
-                 GROUP BY thread, project, space, profile",
+                 GROUP BY thread, project, space, chat, profile",
             )?;
             let ends = starts.iter().skip(1).map(|start| capped(*start));
             let ends = ends.chain([i64::MAX]);
@@ -435,12 +435,12 @@ fn replace(db: &Connection, source: i64, turn: &TurnUsed) -> rusqlite::Result<()
         .execute(params![thread, capped(turn.seq)])?;
     let mut insert = db.prepare_cached(
         "INSERT INTO used (ended_ms, thread, seq, model, chose, effort, parent, source, project,
-             space, profile, began_ms, ended, input, output, cache_read, cache_write, cost_micros,
-             by_itself, rests)
+             space, chat, profile, began_ms, ended, input, output, cache_read, cache_write,
+             cost_micros, by_itself, rests)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-             ?18, ?19, ?20)",
+             ?18, ?19, ?20, ?21)",
     )?;
-    let [project, space] = target_columns::write(turn.target);
+    let [project, space, chat] = target_columns::write(turn.target);
     for (model, usage) in turn.by_model() {
         insert.execute(params![
             capped(turn.ended_ms),
@@ -453,6 +453,7 @@ fn replace(db: &Connection, source: i64, turn: &TurnUsed) -> rusqlite::Result<()
             source,
             project,
             space,
+            chat,
             turn.profile.to_string(),
             capped(turn.began_ms),
             turn.end.to_string(),
@@ -492,7 +493,7 @@ fn id<T: FromStr>(row: &Row, at: usize) -> Kept<T> {
 
 fn target(row: &Row, at: usize) -> Kept<ThreadTarget> {
     let its = target_columns::read(row, at)?;
-    its.ok_or_else(|| StoreError::Unreadable("a turn without a project or a space".into()))
+    its.ok_or_else(|| StoreError::Unreadable("a turn without one project, space or chat".into()))
 }
 
 #[cfg(test)]

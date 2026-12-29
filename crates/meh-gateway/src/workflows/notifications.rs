@@ -6,7 +6,7 @@ use crate::{
         notifications::{self, AlertKind, DueAlerts},
         todos, updates,
     },
-    shared::{access::Caller, api::Routes, flags},
+    shared::{access::Caller, api::Routes, flags, legacy_chats},
 };
 use meh_link::api::{
     News,
@@ -34,6 +34,7 @@ pub async fn list_notifications(
         let mut page = notifications::list(&view, &asked)?;
         let not_listed = &mut page.not_on_the_list;
         not_listed.retain(|_, its| its.target.is_shown_if(asked.knows_spaces));
+        legacy_chats::reply_as_known(asked.knows_chats, not_listed);
         match view.beyond_doubt(caller.device()) {
             Ok(()) if asked.flags => page.copied_keys = members::copied_keys(&view),
             Ok(()) => {}

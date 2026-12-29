@@ -6,12 +6,14 @@ use meh_client::{drafts::Of, speech::Listener, tabs::Tabs, theme::Theme, webview
 use meh_link::{
     client::Paired,
     keys::{DeviceKey, replace_private},
+    legacy_chats::as_project,
     release::Channel,
     shared::{Diagnostics, Where},
 };
 use meh_proto::{
     compat_serde,
     id::{DeviceId, ProjectId, ThreadId},
+    thread::ThreadTarget,
 };
 use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
@@ -74,6 +76,16 @@ pub struct Prefs {
 }
 
 impl Prefs {
+    pub fn last_place_of(&self, target: impl Into<ThreadTarget>) -> Option<&Where> {
+        self.last_place.get(&as_project(target.into()).project()?)
+    }
+
+    pub fn remember_place(&mut self, target: ThreadTarget, place: Where) {
+        if let Some(id) = as_project(target).project() {
+            self.last_place.insert(id, place);
+        }
+    }
+
     fn choose_the_theme_of_before(&mut self) {
         let before = match self.look.take().as_deref() {
             Some("dark") => Theme::MehDark,

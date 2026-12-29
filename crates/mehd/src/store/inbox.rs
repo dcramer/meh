@@ -421,12 +421,7 @@ fn tell(db: &Connection, parent: ThreadId, finished: Finished) -> Result<Option<
         None => read_summary(db, parent)?,
     };
     let Some(own) = own else {
-        let finished = Finished {
-            from_project: elsewhere.and_then(|from| from.project()),
-            from_space: elsewhere.and_then(|from| from.space()),
-            ..finished
-        };
-        send(db, finished)?;
+        send(db, finished.from(elsewhere))?;
         return Ok(Some(Told::Elsewhere));
     };
     let is_for_you = subthread_summary::is_for_you(&finished, &own);
@@ -435,10 +430,11 @@ fn tell(db: &Connection, parent: ThreadId, finished: Finished) -> Result<Option<
 }
 
 fn elsewhere(db: &Connection, thread: ThreadId, parent: ThreadId) -> Result<Option<ThreadTarget>> {
-    let its = "SELECT child.project, child.space
+    let its = "SELECT child.project, child.space, child.chat
          FROM threads child LEFT JOIN threads parent ON parent.id = ?2
          WHERE child.id = ?1
-             AND (child.project, child.space) IS NOT (parent.project, parent.space)";
+             AND (child.project, child.space, child.chat)
+                 IS NOT (parent.project, parent.space, parent.chat)";
     let both = [thread.to_string(), parent.to_string()];
     let read = |row: &Row| target_columns::read(row, 0);
     let its = db.prepare_cached(its)?.query_row(both, read);
@@ -1392,8 +1388,9 @@ mod tests {
     #[test]
     fn only_a_parent_in_the_same_project_or_space_is_told_here() {
         use super::super::tests::made_in;
-        use meh_proto::id::{ProjectId, SpaceId};
+        use meh_proto::id::{ChatId, ProjectId, SpaceId};
 
+        let [chat, another] = [1, 2].map(|at| ThreadTarget::Chat(ChatId::made_at(at)));
         let [project, other] = [1, 2].map(|at| ThreadTarget::Project(ProjectId::made_at(at)));
         let [space, away] = [1, 2].map(|at| ThreadTarget::Space(SpaceId::made_at(at)));
         for (own, above, is_here) in [
@@ -1403,6 +1400,16 @@ mod tests {
             (space, space, true),
             (space, away, false),
             (space, project, false),
+            (chat, chat, true),
+            (chat, another, false),
+            (chat, project, false),
+            (project, chat, false),
+            (chat, space, false),
+            (
+                project,
+                ThreadTarget::Chat(ChatId::from_project(project.project().unwrap())),
+                false,
+            ),
         ] {
             let mut store = super::super::Store::in_memory().unwrap();
             let [child, parent] = [1, 2].map(ThreadId::made_at);
@@ -1415,6 +1422,8 @@ mod tests {
             assert_eq!(was_here, is_here, "{own:?} below {above:?}");
             let from = elsewhere(&store.db, child, parent).unwrap();
             assert_eq!(from, (!is_here).then_some(own));
+            let finished = subthread_summary::of_deleted(child, parent, &summary).from(from);
+            assert_eq!(finished.from_target(), Ok(from));
         }
     }
 

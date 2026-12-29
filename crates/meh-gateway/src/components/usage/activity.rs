@@ -42,7 +42,8 @@ pub const BLOCKED: &str = "ALTER TABLE used ADD COLUMN was_blocked INTEGER;
 const ASKED_FOR: &str = "ended_ms >= ?1 AND ended_ms < ?2
      AND (?3 IS NULL OR project = ?3) AND (?4 IS NULL OR profile IN (SELECT value FROM json_each(?4)))
      AND (?5 IS NULL OR coalesce(nullif(model, ''), chose) = ?5)
-     AND (?6 IS NULL OR source IN (SELECT id FROM used_from WHERE worker = ?6))";
+     AND (?6 IS NULL OR source IN (SELECT id FROM used_from WHERE worker = ?6))
+     AND (?7 IS NULL OR chat = ?7)";
 
 const AMOUNTS: &str = "coalesce(sum(work_ms), 0),
      coalesce(sum(input + output + cache_read + cache_write), 0),
@@ -155,7 +156,7 @@ fn amounts(row: &Row, at: usize) -> rusqlite::Result<Amounts> {
     })
 }
 
-struct Only([Option<String>; 4]);
+struct Only([Option<String>; 5]);
 
 pub struct Knows {
     pub parents: Parents,
@@ -182,12 +183,13 @@ impl Only {
             profiles.map(|all| db::json(&all)),
             asked.model.clone(),
             asked.device.map(|id| id.to_string()),
+            asked.chat.map(|id| id.to_string()),
         ])
     }
 
-    fn between<'a>(&'a self, from: &'a i64, to: &'a i64) -> [&'a dyn ToSql; 6] {
-        let [project, profile, model, device] = &self.0;
-        [from, to, project, profile, model, device]
+    fn between<'a>(&'a self, from: &'a i64, to: &'a i64) -> [&'a dyn ToSql; 7] {
+        let [project, profile, model, device, chat] = &self.0;
+        [from, to, project, profile, model, device, chat]
     }
 }
 
@@ -284,7 +286,7 @@ impl Book {
     }
 }
 
-fn details(db: &Connection, whole: &[&dyn ToSql; 6]) -> Kept<Details> {
+fn details(db: &Connection, whole: &[&dyn ToSql; 7]) -> Kept<Details> {
     let mut query = db.prepare_cached(&format!(
         "SELECT coalesce(sum(input), 0), coalesce(sum(output), 0), coalesce(sum(cache_read), 0),
              coalesce(sum(cache_write), 0), count(work_ms), coalesce(max(work_ms), 0),
@@ -323,21 +325,25 @@ fn details(db: &Connection, whole: &[&dyn ToSql; 6]) -> Kept<Details> {
 
 fn parts(
     db: &Connection,
-    whole: &[&dyn ToSql; 6],
+    whole: &[&dyn ToSql; 7],
     knows: &Knows,
     found: &mut Activity,
 ) -> Kept<()> {
     let devices = devices(db)?;
     let mut query = db.prepare_cached(&format!(
         "SELECT thread, project, profile, coalesce(nullif(model, ''), chose), source,
-             {AMOUNTS}
-         FROM used WHERE {ASKED_FOR} GROUP BY 1, 2, 3, 4, 5"
+             {AMOUNTS}, chat
+         FROM used WHERE {ASKED_FOR} GROUP BY 1, 2, 3, 4, 5, chat"
     ))?;
     let mut rows = query.query(&whole[..])?;
-    let (mut threads, mut projects, mut profiles) =
-        (HashMap::new(), HashMap::new(), HashMap::new());
+    let (mut threads, mut projects, mut chats, mut profiles) = (
+        HashMap::new(),
+        HashMap::new(),
+        HashMap::new(),
+        HashMap::new(),
+    );
     let (mut by_project, mut by_profile, mut by_model) = (Sums::new(), Sums::new(), Sums::new());
-    let mut by_device = Sums::new();
+    let (mut by_device, mut by_chat) = (Sums::new(), Sums::new());
     let parents = latest_parents(db, &knows.parents)?;
     let mut each = vec![];
     while let Some(row) = rows.next()? {
@@ -348,6 +354,10 @@ fn parts(
         let is_in_a_project = !matches!(row.get_ref(1)?, ValueRef::Null);
         if is_in_a_project && let Some(id) = known(&mut projects, db::text(row, 1)?) {
             by_project.add(id, thread, &its);
+        }
+        let is_in_a_chat = !matches!(row.get_ref(9)?, ValueRef::Null);
+        if is_in_a_chat && let Some(id) = known(&mut chats, db::text(row, 9)?) {
+            by_chat.add(id, thread, &its);
         }
         if let Some(id) = known(&mut profiles, db::text(row, 2)?) {
             by_profile.add(knows.one_of_its_key(id), thread, &its);
@@ -377,9 +387,11 @@ fn parts(
         models: by_model.0.len() as u64,
         devices: by_device.0.len() as u64,
         threads: by_thread.0.len() as u64,
+        chats: by_chat.0.len() as u64,
     };
     found.all = all.0.remove(&()).map(|(sum, _)| sum).unwrap_or_default();
     found.projects = by_project.most();
+    found.chats = by_chat.most();
     found.profiles = by_profile.most();
     found.models = by_model.most();
     found.devices = by_device.most();

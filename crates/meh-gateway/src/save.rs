@@ -37,7 +37,7 @@ use meh_link::{
     shared::{self, ToolOwner, setting::Setting},
     thread_search::with_those_above,
 };
-use meh_proto::id::{DeviceId, KeyId, ProfileId, ProjectId, ThreadId};
+use meh_proto::id::{ChatId, DeviceId, KeyId, ProfileId, ProjectId, ThreadId};
 use rusqlite::Connection;
 use std::{
     any::{Any, TypeId},
@@ -145,6 +145,10 @@ impl<'a> Step<'a> {
 
     pub fn unread_projects(&self) -> BTreeSet<ProjectId> {
         self.settings.unread_projects()
+    }
+
+    pub fn unread_chats(&self) -> BTreeSet<ChatId> {
+        self.settings.unread_chats()
     }
 
     pub fn unread_profiles(&self) -> BTreeSet<ProfileId> {

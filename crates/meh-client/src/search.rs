@@ -9,7 +9,7 @@ use meh_link::{
     },
     search::{By, Hit, Results, Searched, Words},
 };
-use meh_proto::id::{ProjectId, ThreadId};
+use meh_proto::{id::ThreadId, thread::ThreadTarget};
 pub use preview::{Near, Preview, preview};
 use results::found_thread;
 pub use results::{Found, Group, Is, groups, groups_of};
@@ -24,7 +24,7 @@ const MOST_IN_A_PROJECT: usize = 50;
 pub struct Typed {
     knows_spaces: bool,
     pub words: String,
-    pub project: Option<ProjectId>,
+    pub target: Option<ThreadTarget>,
     pub file: Option<String>,
     pub no_project: Option<String>,
 }
@@ -38,8 +38,8 @@ impl Typed {
         let mut words = vec![];
         for word in typed.split_whitespace() {
             if let Some(name) = word.strip_prefix("in:") {
-                read.project = project_called(index, name);
-                let is_unknown = read.project.is_none() && !name.is_empty();
+                read.target = target_called(index, name);
+                let is_unknown = read.target.is_none() && !name.is_empty();
                 read.no_project = is_unknown.then(|| format!("No project called {name}"));
             } else if let Some(file) = word.strip_prefix("file:") {
                 read.file = (!file.is_empty()).then(|| file.to_owned());
@@ -56,9 +56,11 @@ impl Typed {
         let is_worth_it = is_long(&self.words) || self.file.as_deref().is_some_and(is_long);
         (is_worth_it && self.no_project.is_none()).then(|| SearchThreads {
             words: self.words.clone(),
-            project: self.project,
+            project: self.target.and_then(|it| it.project()),
+            chat: self.target.and_then(|it| it.chat()),
             file: self.file.clone(),
             knows_spaces: self.knows_spaces,
+            knows_chats: true,
         })
     }
 
@@ -67,12 +69,14 @@ impl Typed {
     }
 
     pub fn titles(&self) -> Option<SearchTitles> {
-        let is_empty = self.words.is_empty() && self.project.is_none();
+        let is_empty = self.words.is_empty() && self.target.is_none();
         (self.names_things() && !is_empty).then(|| SearchTitles {
             words: self.words.clone(),
-            project: self.project,
+            project: self.target.and_then(|it| it.project()),
+            chat: self.target.and_then(|it| it.chat()),
             limit: Some(self.most_threads()),
             knows_spaces: self.knows_spaces,
+            knows_chats: true,
         })
     }
 
@@ -87,23 +91,26 @@ impl Typed {
         if !self.names_things() {
             return false;
         }
-        self.project.is_none_or(|only| match place {
+        self.target.is_none_or(|only| match place {
             Place::Thread(thread) => {
                 let listed = index.threads.get(&thread);
-                listed.is_some_and(|listed| listed.target.is_in(only))
+                listed.is_some_and(|listed| listed.target == only)
             }
             Place::Project(project)
             | Place::ProjectSettings(project)
-            | Place::Extension(project, ..) => project == only,
+            | Place::Extension(project, ..) => only.is_in(project),
             _ => false,
         })
     }
 }
 
-fn project_called(index: &Index, name: &str) -> Option<ProjectId> {
+fn target_called(index: &Index, name: &str) -> Option<ThreadTarget> {
     let name = name.to_lowercase();
-    let all = index.state.projects.iter();
-    let named = all.map(|(id, project)| (project.name.to_lowercase(), *id));
+    let projects = index.state.projects.iter();
+    let projects = projects.map(|(id, its)| (its.name.to_lowercase(), ThreadTarget::from(*id)));
+    let chats = index.state.chats.iter();
+    let chats = chats.map(|(id, its)| (its.name().to_lowercase(), ThreadTarget::from(*id)));
+    let named = projects.chain(chats);
     let fits = named.filter(|(its, _)| !name.is_empty() && its.starts_with(&name));
     fits.min_by_key(|(its, id)| (its.len(), *id))
         .map(|(_, id)| id)
@@ -383,11 +390,13 @@ pub(crate) mod tests {
         let expected = SearchThreads {
             words: "refresh token".into(),
             project: Some(api),
+            chat: None,
             file: Some("src/due.rs".into()),
             knows_spaces: false,
+            knows_chats: true,
         };
         assert_eq!(search, Some(expected));
-        assert_eq!(read("in:api-").project, Some(bench.project));
+        assert_eq!(read("in:api-").target, Some(bench.project.into()));
         assert_eq!(read("in: file: token"), read("token"), "still typing");
         let unknown = read("in:web token");
         assert_eq!(unknown.no_project.as_deref(), Some("No project called web"));

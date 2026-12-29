@@ -280,7 +280,7 @@ fn projects(index: &Index, used_in: &ProjectScope) -> Lines {
     };
     let mut groups = placement::groups(state);
     groups.extend(used_in.groups_that_differ().cloned());
-    let rooms = state.projects.values().filter(|its| its.is_for_chats);
+    let rooms = state.chats.values();
     let rooms = rooms.filter_map(|its| its.group.as_ref());
     let without_one = groups.iter().filter(|group| {
         used_in.has_chats_in(Some(group)) && !used_in.chats && !used_in.has_projects_in(Some(group))
@@ -294,7 +294,7 @@ fn projects(index: &Index, used_in: &ProjectScope) -> Lines {
         line(Pick::ChatsIn(group), "message-circle", &name, is_on)
     });
     let chats = line(Pick::Chats, "message-circle", "Chats", used_in.chats);
-    let mut each: Vec<(&ProjectId, &Project)> = state.real_projects().collect();
+    let mut each: Vec<(&ProjectId, &Project)> = state.projects.iter().collect();
     each.sort_by_key(|(_, its)| its.name.to_lowercase());
     let each = each.into_iter().map(|(id, its)| {
         let is_on = used_in.includes(*id, its);

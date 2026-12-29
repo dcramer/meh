@@ -123,6 +123,8 @@ async fn a_phone_reads_starts_and_answers_threads() {
     };
     phone.follow(follow).await.unwrap();
     let words = SearchThreads {
+        chat: None,
+        knows_chats: true,
         words: "one".into(),
         project: None,
         file: None,

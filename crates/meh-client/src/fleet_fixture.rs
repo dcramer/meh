@@ -131,7 +131,7 @@ impl FleetFixture {
         let worker = workers.find(|id| index.device(*id).is_online());
         let said = worker.map(|id| index.device(id).into_owned());
         let state = &mut index.state;
-        let project = state.real_projects().next().map(|(_, its)| its.clone());
+        let project = state.projects.values().next().cloned();
         let profile = state.profiles.values().next().cloned();
         let connector = state.connectors.values().next().cloned();
         let device = worker.and_then(|id| Some((state.devices.get(&id)?, index.workers.get(&id)?)));

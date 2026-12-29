@@ -57,7 +57,7 @@ impl Remote {
         StartThread {
             id: ThreadId::made_at(1),
             on: Where::Computer { id: self.worker },
-            project: self.project,
+            target: self.target(),
             profile: self.profile,
             choice: ModelChoice {
                 model: "m".into(),

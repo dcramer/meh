@@ -240,7 +240,7 @@ async fn a_device_that_restarts_gets_what_waits_once_its_back() {
     assert!(home.near.wasnt_asked(message(next)), "it's about to go");
     home.is_off();
     home.near.comes_back(&home.gateway);
-    let its = [(home.start.id, (home.start.project, home.its()))];
+    let its = [(home.start.id, (home.project(), home.its()))];
     home.near.reports(&home.gateway, hello(is_up, its));
     home.near.is_asked(message(next)).await;
 }

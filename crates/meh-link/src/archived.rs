@@ -21,11 +21,10 @@ pub fn archived(
 ) -> ArchivedThreads {
     let is_asked_for = |its: &Listed| {
         let has_expired = its.summary.has_expired();
-        let project = index.state.project_of(its.target);
-        let project = project.map_or("", |project| &project.name);
+        let project = index.state.target_name(its.target).unwrap_or_default();
         its.worker == asked.device
             && has_expired == (asked.which == PutAwayAs::Expired)
-            && score(&asked.words, &its.summary.title, project).is_some()
+            && score(&asked.words, &its.summary.title, &project).is_some()
     };
     let its = index.threads.iter().filter_map(|(thread, its)| {
         let archived_at_ms = its.summary.archived.and(its.summary.archived_at_ms)?;

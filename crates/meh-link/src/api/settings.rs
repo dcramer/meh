@@ -15,9 +15,9 @@ use crate::{
     text_sanitize::on_one_line,
 };
 use meh_proto::{
-    extension::{self, InstalledExtension, Needs, fits_a_project},
+    extension::{self, ExtensionMetadata, InstalledExtension, Needs, fits_a_project},
     formatting,
-    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
+    id::{ChatId, ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile::Harness,
     skills::repository_of,
 };
@@ -166,6 +166,11 @@ pub enum Change {
         by: String,
         choice: Option<Value>,
     },
+    ChatChoice {
+        chat: ChatId,
+        by: String,
+        choice: Option<Value>,
+    },
     RemoveExtension {
         extension: String,
     },
@@ -309,7 +314,7 @@ pub(super) fn normalize_icon_override(
 }
 
 fn not_for_chats(state: &State, project: ProjectId) -> Result<(), CantSet> {
-    match state.is_for_chats(project) {
+    match state.is_legacy_chat(project) {
         true => Err(CantSet::is_for_chats()),
         false => Ok(()),
     }
@@ -322,6 +327,24 @@ fn not_a_folder(state: &State, project: ProjectId) -> Result<(), CantSet> {
         )),
         false => Ok(()),
     }
+}
+
+fn choose(
+    choices: &mut ExtensionMetadata,
+    by: &str,
+    choice: Option<&Value>,
+) -> Result<(), CantSet> {
+    let Some(choice) = choice.filter(|it| !it.is_null()) else {
+        choices.remove(by);
+        return Ok(());
+    };
+    fits_a_project(choice).map_err(CantSet::because)?;
+    if !extension::has_room(choices, by) {
+        let why = "too many extensions keep something for this project";
+        return Err(CantSet::because(why));
+    }
+    choices.insert(by.to_owned(), choice.clone());
+    Ok(())
 }
 
 fn group_in(state: &State, typed: Option<&String>) -> Result<Option<String>, CantSet> {
@@ -418,17 +441,18 @@ impl Setting for Change {
                 by,
                 choice,
             } => {
-                let choices = &mut there(&mut state.projects, project, "project")?.choices;
-                let Some(choice) = choice.as_ref().filter(|it| !it.is_null()) else {
-                    choices.remove(by);
-                    return Ok(());
+                let choices = match state.is_legacy_chat(*project) {
+                    true => {
+                        let chat = ChatId::from_project(*project);
+                        &mut there(&mut state.chats, &chat, "chat")?.choices
+                    }
+                    false => &mut there(&mut state.projects, project, "project")?.choices,
                 };
-                fits_a_project(choice).map_err(CantSet::because)?;
-                if !extension::has_room(choices, by) {
-                    let why = "too many extensions keep something for this project";
-                    return Err(CantSet::because(why));
-                }
-                choices.insert(by.clone(), choice.clone());
+                choose(choices, by, choice.as_ref())?;
+            }
+            Self::ChatChoice { chat, by, choice } => {
+                let choices = &mut there(&mut state.chats, chat, "chat")?.choices;
+                choose(choices, by, choice.as_ref())?;
             }
             Self::RemoveExtension { extension } => {
                 state.remove_extension(extension, now_ms)?;
@@ -593,6 +617,11 @@ impl Setting for Change {
                 let did = if choice.is_some() { "chose" } else { "forgot" };
                 let (by, project) = (extension::name_of(by), state.project_name(*project));
                 format!("{did} what the extension {by} shows for {project}")
+            }
+            Self::ChatChoice { chat, by, choice } => {
+                let did = if choice.is_some() { "chose" } else { "forgot" };
+                let (by, chat) = (extension::name_of(by), state.chat_name(*chat));
+                format!("{did} what the extension {by} shows for {chat}")
             }
             Self::RemoveExtension { extension } => {
                 format!("removed the extension {}", extension::name_of(extension))

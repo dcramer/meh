@@ -79,7 +79,9 @@ fn overview() -> Value {
 pub fn read(view: &View, thread: ThreadId, about: &str) -> Result<String> {
     let listed = view.index().threads.get(&thread);
     let target = listed.ok_or(GatewayError::NoThread)?.target;
-    let project = target.as_project_or(NOT_IN_A_PROJECT).map_err(refused)?;
+    if target.space().is_some() {
+        return Err(refused(NOT_IN_A_PROJECT));
+    }
     let named: Vec<_> = AREAS.iter().filter(|its| its.is_named_in(about)).collect();
     let has_name = || AREAS.iter().find(|its| (its.has_name)(about));
     let area = match named[..] {
@@ -88,7 +90,7 @@ pub fn read(view: &View, thread: ThreadId, about: &str) -> Result<String> {
         _ => None,
     };
     let its = match area {
-        Some(area) => area.describe(view, AskedBy { thread, project }),
+        Some(area) => area.describe(view, AskedBy { thread, target }),
         None => overview(),
     };
     Ok(its.to_string())

@@ -598,7 +598,8 @@ impl LocalDevice {
         let remotes = unknown
             .filter_map(|id| Some((*id, repository::remote(held.checkouts.of(*id)?)?)))
             .collect();
-        projects.extend(held.settings.state().chats());
+        let chats = held.settings.state().chat_ids().into_iter();
+        projects.extend(chats.map(|id| id.as_project()));
         let mut info = held.device_info.current().clone();
         info.is_getting_ready = !(held.settings.have_been_heard() && held.keys.has_received());
         info.projects.has = projects;

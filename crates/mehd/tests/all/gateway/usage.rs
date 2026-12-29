@@ -8,6 +8,7 @@ use meh_proto::event::Usage;
 fn since(starts: &[u64]) -> GetUsage {
     let since = Periods::starting(starts.to_vec()).unwrap();
     GetUsage {
+        knows_chats: true,
         since,
         knows_spaces: true,
     }
@@ -112,6 +113,8 @@ async fn activity_says_what_was_done_by_whom_and_still_counts_whats_gone() {
     let thread = remote.start("one").await;
     until_used(&remote.app, 1).await;
     let asks = |project| GetActivity {
+        chat: None,
+        knows_chats: true,
         since: Periods::starting(vec![0]).unwrap(),
         until_ms: None,
         focus_from_ms: None,

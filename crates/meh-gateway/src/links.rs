@@ -6,6 +6,7 @@ use super::{
     shared::{
         access::{RequestedBy, is_in},
         api::{Reached, Words},
+        legacy_chats,
     },
     workflows::{self, devices, reports, sync},
 };
@@ -147,10 +148,11 @@ impl Links {
         &mut self,
         worker: DeviceId,
         device: Option<DeviceId>,
-        what: GatewayRequest,
+        mut what: GatewayRequest,
     ) -> Option<u64> {
         let id = self.next();
         let link = self.all.get_mut(&worker)?;
+        legacy_chats::order_as_known(link.as_one_that, &mut what);
         let traceparent = meh_telemetry::here();
         let order = GatewayEnvelope {
             id,
@@ -278,8 +280,8 @@ fn starts_one_in_the_wrong_place(
         _ => false,
     };
     let its = index.threads.get(thread).filter(|_| splits_off)?;
-    let project = its.target.project()?;
-    let kind = index.split_off_from(*thread).on(&index.state, project, on);
+    let target = Some(its.target).filter(|its| its.space().is_none())?;
+    let kind = index.split_off_from(*thread).on(&index.state, target, on);
     let its = index.workers.get(&on);
     let says_nothing = its.is_none_or(|its| its.habitats.sandboxes.is_none());
     let why = habitat::suits_device(index, kind, on).err();
@@ -378,7 +380,8 @@ impl Gateway {
                 core.end_link(worker);
                 return Ok(false);
             };
-            if let Some(report) = report {
+            if let Some(mut report) = report {
+                legacy_chats::normalize_report(core.settings.state(), &mut report);
                 taken = reports::take(self, &mut core, worker, report);
             }
             if taken.is_err() {

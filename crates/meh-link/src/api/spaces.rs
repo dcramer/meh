@@ -363,7 +363,7 @@ pub fn valid_links(
 
 pub fn can_link(state: &State, group: Option<&String>, project: ProjectId) -> bool {
     let its = state.projects.get(&project);
-    its.is_some_and(|its| !its.is_for_chats && its.group.as_ref() == group)
+    its.is_some_and(|its| its.group.as_ref() == group)
 }
 
 pub fn refs(all: &Spaces) -> BTreeMap<SpaceId, SpaceRef> {

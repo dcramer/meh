@@ -22,9 +22,12 @@ use crate::{
 };
 use meh_link::{
     api::{extensions::AddFromRepository, members::RemoveDevice},
-    shared::{ProjectScope, SignInUse, Skills},
+    shared::{ChatRoom, ProjectScope, SignInUse, Skills},
 };
-use meh_proto::id::{PermissionId, ProjectId};
+use meh_proto::{
+    id::{ChatId, PermissionId, ProjectId},
+    thread::ThreadTarget,
+};
 use std::{collections::BTreeMap, sync::Arc};
 
 const ISNT_LISTED: &str = "isn't listed";
@@ -373,7 +376,7 @@ async fn an_installed_one_is_found_under_its_repositorys_new_name() {
     home.looks().await.unwrap();
     let by = AskedBy {
         thread: ThreadId::made_at(1),
-        project: ProjectId::made_at(1),
+        target: ProjectId::made_at(1).into(),
     };
     let listed = home
         .gateway()
@@ -404,7 +407,7 @@ impl Home {
         });
         AskedBy {
             thread: ThreadId::made_at(1),
-            project,
+            target: project.into(),
         }
     }
 
@@ -458,27 +461,41 @@ async fn projects_and_chats_without_a_group_dont_know_whats_on_in_another() {
     let home = Home::with(Folder::new().panel("toy", "1")).await;
     let has_tools = running(toy(&json!({}), "mine"), "node");
     home.gateway().keeps(TOY, has_tools);
-    let of = |group: Option<&str>, is_for_chats: bool| Project {
-        group: group.map(str::to_owned),
-        is_for_chats,
-        ..Project::default()
-    };
     let work = Some("Work");
     let all = [
-        of(None, false),
-        of(None, false),
-        of(None, true),
-        of(work, false),
-        of(work, false),
-        of(work, true),
-        of(Some("Home"), false),
+        (None, false),
+        (None, false),
+        (None, true),
+        (work, false),
+        (work, false),
+        (work, true),
+        (Some("Home"), false),
     ];
     let ids: Vec<_> = all.iter().map(|_| ProjectId::made_at(1)).collect();
     let id = |at: usize| ids[at];
+    let project = |at: usize| Project {
+        group: all[at].0.map(str::to_owned),
+        ..Project::default()
+    };
+    let target = |at: usize| match all[at].1 {
+        true => ChatId::from_project(id(at)).into(),
+        false => ThreadTarget::Project(id(at)),
+    };
     home.changes(|step| {
         step.edit(|state| {
-            let all = all.iter().cloned().enumerate();
-            state.projects.extend(all.map(|(at, its)| (id(at), its)));
+            for at in 0..all.len() {
+                match target(at) {
+                    ThreadTarget::Chat(chat) => {
+                        let group = project(at).group;
+                        let its = ChatRoom {
+                            group,
+                            ..ChatRoom::default()
+                        };
+                        state.chats.insert(chat, its);
+                    }
+                    _ => drop(state.projects.insert(id(at), project(at))),
+                }
+            }
             Ok(())
         })
     });
@@ -493,10 +510,10 @@ async fn projects_and_chats_without_a_group_dont_know_whats_on_in_another() {
             })
         });
         let state = &home.gateway().index().state;
-        let known = (0..all.len()).filter(|at| !is_hidden(state, id(*at), "toy"));
+        let known = (0..all.len()).filter(|at| !is_hidden(state, target(*at), "toy"));
         known.collect::<Vec<_>>()
     };
-    let in_project = |at: usize| knows(&|its| its.turn_project(id(at), &all[at], true));
+    let in_project = |at: usize| knows(&|its| its.turn_project(id(at), &project(at), true));
     assert_eq!(in_project(0), [0], "one without a group");
     assert_eq!(in_project(3), [3, 4, 5], "one of a group");
     assert_eq!(knows(&|its| its.turn_chats(true))[0], 2, "chats");
@@ -513,7 +530,7 @@ async fn a_listed_name_that_a_thread_cant_see_changes_nothing_it_hears() {
         let package = store::package(step.tx(), &action.package)?.unwrap();
         Ok(keep_package(step.tx(), PermissionId::made_at(1), &package)?)
     });
-    action.asked_in = Some(by.project);
+    action.asked_in = by.target.project();
     let new = home.prompts(&action).unwrap();
     action.source.id = 999;
     assert!(matches!(home.prompts(&action), Err(Moot::Gone(_))));

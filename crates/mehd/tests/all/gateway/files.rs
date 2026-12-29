@@ -1249,7 +1249,7 @@ async fn folder_project_at_home_still_denies_meh_internals_and_ssh_keys_on_tilde
         .app
         .ask(StartThread {
             id: ThreadId::made_at(9),
-            project,
+            target: project.into(),
             ..remote.new_thread("Home folder")
         })
         .await

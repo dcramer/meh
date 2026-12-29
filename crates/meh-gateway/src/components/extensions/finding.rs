@@ -14,6 +14,7 @@ use crate::{
 };
 use meh_link::{
     api::extensions::Yours,
+    legacy_chats::as_project,
     release::Version,
     rpc::RpcError,
     shared::{self, shares},
@@ -21,8 +22,8 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{InstalledExtension, Origin, Package, is_own, name_of, own_id},
-    id::ProjectId,
     skills::repository_of,
+    thread::ThreadTarget,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -84,9 +85,8 @@ impl Candidate {
     }
 }
 
-pub(super) fn is_visible(settings: &shared::State, project: ProjectId, listed: &str) -> bool {
-    let project = settings.projects.get(&project);
-    let group = project.and_then(|its| its.group.clone());
+pub(super) fn is_visible(settings: &shared::State, target: ThreadTarget, listed: &str) -> bool {
+    let group = settings.group_of(target).cloned().flatten();
     let skills = settings.skills.get(listed);
     settings.extension_repositories.contains_key(listed)
         || skills.is_some_and(|its| shares(&group, &its.group))
@@ -108,7 +108,7 @@ fn installed(view: &View, by: AskedBy) -> Vec<Candidate> {
     let settings = &view.index().state;
     let all = settings.extensions.iter();
     let all = all.filter(|(id, _)| settings.has_on(id));
-    let all = all.filter(|(id, _)| !is_hidden(settings, by.project, name_of(id)));
+    let all = all.filter(|(id, _)| !is_hidden(settings, by.target, name_of(id)));
     let all = all.map(|(id, kept)| Candidate {
         name: name_of(id).to_owned(),
         title: on_one_line(&kept.name().unwrap_or_default()),
@@ -125,7 +125,7 @@ fn offered_by_meh(view: &View, by: AskedBy) -> Vec<Candidate> {
     let settings = &view.index().state;
     let all = catalog::now(view.mine(), settings, Version::own()).into_iter();
     let open = all.filter(|(offer, yours)| match yours {
-        _ if is_hidden(settings, by.project, name_of(&offer.id)) => offer.source.is_none(),
+        _ if is_hidden(settings, by.target, name_of(&offer.id)) => offer.source.is_none(),
         Yours::Nothing | Yours::Older { .. } => offer.source.is_none(),
         Yours::Own => {
             let others = settings.same_name_from_elsewhere(&offer.id, Origin::Meh);
@@ -156,7 +156,7 @@ fn offered_by_repository(
         };
         let name = name_of(&offer.id).to_owned();
         if repositories::yours(settings, offer) == Yours::Current
-            && !is_hidden(settings, by.project, &name)
+            && !is_hidden(settings, by.target, &name)
         {
             continue;
         }
@@ -189,7 +189,7 @@ fn hidden_and_newer(view: &View, by: AskedBy, catalog: &Catalog) -> Vec<Candidat
         let is_it = !entry.mark.is_empty()
             && settings.has_on(&extension)
             && catalog.is_outdated_by(kept, &extension, &entry.mark)
-            && is_hidden(settings, by.project, &entry.name);
+            && is_hidden(settings, by.target, &entry.name);
         let source = kept.source.clone().filter(|_| is_it)?;
         Some(Candidate {
             name: entry.name.clone(),
@@ -271,7 +271,7 @@ fn names(all: &[Candidate], with_origin: bool) -> String {
 fn listed_as(view: &View, by: AskedBy, repository: &str) -> Option<String> {
     let settings = &view.index().state;
     let mut listed = all_listed(settings);
-    listed.retain(|its| is_visible(settings, by.project, its));
+    listed.retain(|its| is_visible(settings, by.target, its));
     let catalogs = &view.mine::<State>().catalogs;
     let is_it = |its: &&&String| {
         let now = catalogs.get(**its).map(|catalog| &catalog.name);
@@ -312,8 +312,7 @@ fn everywhere(view: &View, by: AskedBy) -> Vec<Candidate> {
     without_updated(&mut all, offered_by_meh(view, by));
     let offers = repositories::offers(view.mine(), &view.index().state);
     let catalogs = view.mine::<State>().catalogs.iter();
-    let visible =
-        catalogs.filter(|(listed, _)| is_visible(&view.index().state, by.project, listed));
+    let visible = catalogs.filter(|(listed, _)| is_visible(&view.index().state, by.target, listed));
     for (_, catalog) in visible {
         without_updated(&mut all, offered_by_repository(view, by, catalog, &offers));
     }
@@ -337,11 +336,11 @@ fn leads_to(view: &View, by: AskedBy, its: Candidate) -> Result<Leads> {
         Is::Offered(offer) => AnyAction::new(&InstallOffered {
             extension: offer.id,
             package: offer.mark,
-            asked_in: Some(by.project),
+            asked_in: as_project(by.target).project(),
         }),
         Is::InRepository { action, package } => {
             let action = InstallExtension {
-                asked_in: Some(by.project),
+                asked_in: as_project(by.target).project(),
                 ..action
             };
             let kept = package.map(|its| *its);
@@ -453,7 +452,7 @@ pub fn listed_for_agents(view: &View, by: AskedBy) -> Vec<Value> {
         let settings = &view.index().state;
         let on = settings.extensions.iter();
         let on = on.filter(|(id, _)| settings.has_on(id) && name_of(id) == name);
-        let on = on.filter(|_| !is_hidden(settings, by.project, &name));
+        let on = on.filter(|_| !is_hidden(settings, by.target, &name));
         let mut on = on.filter(|(id, kept)| match is_own(id) {
             true => origin_name(view.mine(), kept) == from,
             false => from == FROM_MEH,

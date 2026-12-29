@@ -60,8 +60,9 @@ pub fn waits_for_a_project(it: Grouped, group: Option<&String>, state: &State) -
 }
 
 fn nobody_is_in(group: &String, state: &State) -> Option<String> {
-    let mut projects = state.projects.values();
-    let has_one = projects.any(|project| project.group.as_ref() == Some(group));
+    let projects = state.projects.values().map(|its| &its.group);
+    let chats = state.chats.values().map(|its| &its.group);
+    let has_one = projects.chain(chats).any(|its| its.as_ref() == Some(group));
     (!has_one).then(|| format!("No project is in {group}, so nothing can use it."))
 }
 

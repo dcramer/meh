@@ -647,7 +647,7 @@ fn skills_come_from_the_gateway_for_a_new_thread_and_for_an_open_one() {
         index.workers.insert(its_worker, info);
     });
     let starting = &bench.actor.starting;
-    let new = starting.in_project(&bench.actor.board.index, project);
+    let new = starting.in_target(&bench.actor.board.index, project.into());
     assert!(
         new.whose_skills(project).is_some(),
         "a place and an account"

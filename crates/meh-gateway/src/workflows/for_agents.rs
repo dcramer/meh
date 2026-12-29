@@ -9,7 +9,10 @@ use super::{
     threads::{is_below_another_project, starts_in_others, streams_files},
     wanted_skills,
 };
-use crate::{Result, now_ms, shared::access::is_for};
+use crate::{
+    Result, now_ms,
+    shared::{access::is_for, legacy_chats},
+};
 use authorization::{may_ask, may_get, not_for_agents};
 use axum::body::Body;
 use meh_link::{
@@ -25,7 +28,7 @@ use meh_link::{
     shared::Where,
 };
 use meh_proto::{
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{DeviceId, ProfileId, ThreadId},
     profile::Model,
     thread::ThreadTarget,
 };
@@ -36,10 +39,10 @@ const WITHOUT_COMMITS: &str = "a thread on another device needs its parent's com
 fn usable_models(
     index: &Index,
     asker: DeviceId,
-    project: ProjectId,
+    target: ThreadTarget,
     profile: ProfileId,
 ) -> Vec<Model> {
-    let offered = agents::offered(index, project, profile, &Where::Anywhere);
+    let offered = agents::offered(index, target, profile, &Where::Anywhere);
     let its = index.state.profiles.get(&profile);
     let has_a_provider = its.is_some_and(|its| its.account.provider().is_some());
     if offered.is_empty() && !has_a_provider {
@@ -72,7 +75,9 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
     match what {
         WorkerRequest::Computers(computers) => answer_now(computers, |its| {
             fine(agent.read(|index| match its.target {
-                ThreadTarget::Project(project) => known_computers(index, project),
+                target @ (ThreadTarget::Project(_) | ThreadTarget::Chat(_)) => {
+                    known_computers(index, target)
+                }
                 ThreadTarget::Space(_) => vec![],
             }))
         }),
@@ -199,14 +204,14 @@ fn usable_profiles(
     asked: &worker_rpc::Profiles,
 ) -> Vec<UsableProfile> {
     let worker_rpc::Profiles { target, only } = *asked;
-    let Some(project) = target.project() else {
+    if target.space().is_some() {
         return vec![];
-    };
-    let all = placement::profiles(index, project).into_iter();
+    }
+    let all = placement::profiles(index, target).into_iter();
     let all = all.filter(|(id, _)| only.is_none_or(|only| only == *id));
     let usable = |(id, devices): (ProfileId, Vec<DeviceId>)| {
         let profile = &index.state.profiles[&id];
-        let models = usable_models(index, asker, project, id);
+        let models = usable_models(index, asker, target, id);
         let no_models_because = match placement::needs_a_model(index, id) {
             Some(_) => Some("no model is on"),
             None if index.models.contains_key(&id) => None,
@@ -241,8 +246,8 @@ pub async fn enclosed(agent: &AgentGateway, asked: GetEnclosed) -> Result<(About
     agent.enclosed(asked).await
 }
 
-fn known_computers(index: &Index, project: ProjectId) -> Vec<KnownComputer> {
-    let all = placement::computers(index, project).into_iter();
+fn known_computers(index: &Index, target: ThreadTarget) -> Vec<KnownComputer> {
+    let all = placement::computers(index, target).into_iter();
     let known = |its: Computer| KnownComputer {
         gone_ms: index.device(its.id).seen_ms,
         streams_files: streams_files(index, its.id),
@@ -265,6 +270,7 @@ fn known_threads(
     });
     let asker_info = index.workers.get(&asker);
     let knows_spaces = asker_info.is_some_and(|info| info.spaces.is_supported);
+    let knows_chats = asker_info.is_some_and(|info| info.threads.knows_chats);
     let is_related = |id| related.as_ref().is_some_and(|its| its.contains(id));
     let its = index.threads.iter();
     let is_in_reach = |id, its: ThreadTarget| {
@@ -284,5 +290,7 @@ fn known_threads(
         };
         (*id, known)
     };
-    its.map(known).collect()
+    let mut all = its.map(known).collect();
+    legacy_chats::reply_as_known(knows_chats, &mut all);
+    all
 }

@@ -22,7 +22,7 @@ use meh_link::{
     shared::Where,
 };
 use meh_proto::{
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{DeviceId, ProfileId, ThreadId},
     skills::Skill,
     thread::ThreadTarget,
 };
@@ -37,7 +37,7 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(60);
 struct QueryKey {
     worker: DeviceId,
     profile: ProfileId,
-    project: ProjectId,
+    target: ThreadTarget,
     thread: Option<ThreadId>,
 }
 
@@ -46,11 +46,15 @@ impl QueryKey {
         let Self {
             worker,
             profile,
-            project,
+            target,
             thread,
         } = self;
+        let by = By {
+            target: *target,
+            profile: *profile,
+        };
         let thread = thread.map_or_else(String::new, |thread| thread.to_string());
-        let which = format!("{worker}/{profile}/{project}/{thread}");
+        let which = format!("{worker}/{by}/{thread}");
         JobKey::new(JobKind::AgentSkills, which)
     }
 }
@@ -158,13 +162,13 @@ fn is_worker_online(index: &Index, key: QueryKey) -> bool {
 fn pick_query_target(index: &Index, by: By, runs_on: Option<QueryKey>) -> Option<QueryKey> {
     let runs_on = runs_on.filter(|key| is_worker_online(index, *key));
     let has_clone = |key: &QueryKey| {
-        let has = &index.workers[&key.worker].projects.has;
-        key.thread.is_some() || has.contains(&by.project)
+        let info = &index.workers[&key.worker];
+        key.thread.is_some() || placement::has_checkout(info, by.target)
     };
     let others = index.workers.keys().map(|worker| QueryKey {
         worker: *worker,
         profile: by.profile,
-        project: by.project,
+        target: by.target,
         thread: None,
     });
     let mut others = others.filter(|key| is_worker_online(index, *key));
@@ -176,7 +180,7 @@ fn resolve_query(index: &Index, scope: &Whose) -> Result<ResolvedQuery> {
     let (by, runs_on, is_worker_certain) = match scope {
         Whose::Thread { thread } => {
             let listed = index.threads.get(thread).ok_or(GatewayError::NoThread)?;
-            let Some(project) = listed.target.project() else {
+            if listed.target.space().is_some() {
                 return Ok(ResolvedQuery {
                     target: None,
                     commands_for: (Some(listed.worker), Some(*thread)),
@@ -185,24 +189,23 @@ fn resolve_query(index: &Index, scope: &Whose) -> Result<ResolvedQuery> {
                     query_target: None,
                     is_worker_certain: true,
                 });
-            };
+            }
             let by = By {
-                project,
+                target: listed.target,
                 profile: listed.summary.profile,
             };
             (by, Some((listed.worker, Some(*thread))), true)
         }
         Whose::New {
-            project,
+            target,
             profile,
             on,
         } => {
             let by = By {
-                project: *project,
+                target: *target,
                 profile: *profile,
             };
-            let pick =
-                || placement::pick_or_wait_for_a_sign_in(index, *project, *profile, None, on);
+            let pick = || placement::pick_or_wait_for_a_sign_in(index, *target, *profile, None, on);
             let (worker, is_worker_certain) = match on {
                 Where::Computer { id } => (Some(*id), true),
                 Where::Anywhere | Where::Tag { .. } => (pick().ok(), false),
@@ -213,7 +216,7 @@ fn resolve_query(index: &Index, scope: &Whose) -> Result<ResolvedQuery> {
     let runs_on = runs_on.map(|(worker, thread)| QueryKey {
         worker,
         profile: by.profile,
-        project: by.project,
+        target: by.target,
         thread,
     });
     let query_target = pick_query_target(index, by, runs_on);
@@ -223,7 +226,7 @@ fn resolve_query(index: &Index, scope: &Whose) -> Result<ResolvedQuery> {
             runs_on.map(|key| key.worker),
             runs_on.and_then(|key| key.thread),
         ),
-        from_sources: skills_from_sources(index, by.project.into()),
+        from_sources: skills_from_sources(index, by.target),
         runs_on,
         query_target,
         is_worker_certain,
@@ -248,7 +251,7 @@ fn build_response(view: &mut View, resolved: &ResolvedQuery) -> SkillsThere {
         let index = view.index();
         let lacks_clone = |key: &QueryKey| {
             let info = index.workers.get(&key.worker);
-            info.is_some_and(|info| info.online && !info.projects.has.contains(&key.project))
+            info.is_some_and(|info| info.online && !placement::has_checkout(info, key.target))
         };
         let runs_on = resolved.runs_on.filter(|key| !lacks_clone(key));
         let runs_on = runs_on.map(|key| key.worker);
@@ -310,7 +313,7 @@ async fn query_worker(
 ) -> std::result::Result<(), Failed> {
     let command = worker_commands::Skills {
         profile: key.profile,
-        project: key.project,
+        target: key.target,
         thread: key.thread,
     };
     let command = command.into();
@@ -331,7 +334,7 @@ async fn query_worker(
     let found = found?;
     if key.thread.is_none() {
         let by = By {
-            project: key.project,
+            target: key.target,
             profile: key.profile,
         };
         gateway.with(|core| {
@@ -350,6 +353,7 @@ mod tests {
         api::skill_sources::{SkillSource, SourceSkill},
         shared::{Project, SkillOrigin, Skills},
     };
+    use meh_proto::id::ProjectId;
 
     const START: u64 = 1_000_000_000;
 
@@ -357,7 +361,7 @@ mod tests {
         QueryKey {
             worker: DeviceId::made_at(1),
             profile: ProfileId::made_at(1),
-            project: ProjectId::made_at(1),
+            target: ProjectId::made_at(1).into(),
             thread: None,
         }
     }
@@ -457,7 +461,7 @@ mod tests {
     fn prefers_online_worker_with_project_clone() {
         let key = sample_key();
         let by = By {
-            project: key.project,
+            target: key.target,
             profile: key.profile,
         };
         let other = QueryKey {
@@ -474,7 +478,7 @@ mod tests {
                 let info = index.workers.entry(worker).or_default();
                 info.online = online[at];
                 if clones[at] {
-                    info.projects.has.insert(key.project);
+                    info.projects.has.extend(key.target.project());
                 }
             }
             index

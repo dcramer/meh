@@ -457,13 +457,13 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     let ask = async |by: &Client, of: &Whose, wait| match of.clone() {
         Whose::Thread { thread } => by.ask(GetThreadSkills { thread, wait }).await,
         Whose::New {
-            project,
+            target,
             profile,
             on,
         } => {
             let on = On(on);
             let new = GetProjectSkills {
-                project,
+                project: target.project().unwrap(),
                 profile,
                 on,
                 wait,
@@ -472,12 +472,12 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
         }
     };
     let new = Whose::New {
-        project: remote.project,
+        target: remote.project.into(),
         profile: remote.profile,
         on: Where::Computer { id: remote.worker },
     };
     let anywhere = Whose::New {
-        project: remote.project,
+        target: remote.project.into(),
         profile: remote.profile,
         on: Where::Anywhere,
     };

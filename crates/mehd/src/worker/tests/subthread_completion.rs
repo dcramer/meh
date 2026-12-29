@@ -5,6 +5,7 @@ const WARNING: &str = "You may already have heard this";
 
 pub(super) fn far_news(parent: ThreadId) -> Finished {
     Finished {
+        from_chat: None,
         thread: ThreadId::made_at(7),
         parent,
         title: "Far".into(),

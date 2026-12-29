@@ -33,7 +33,7 @@ use meh_link::{
     shared::Profile,
 };
 use meh_proto::{
-    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{ChatId, DeviceId, ProfileId, ProjectId, ThreadId},
     quota::Reading,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,6 +41,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 struct Brought {
     projects: BTreeMap<ProjectId, KnownProject>,
+    chats: BTreeSet<ChatId>,
     profiles: BTreeMap<ProfileId, Profile>,
     used: BTreeSet<ProfileId>,
 }
@@ -57,8 +58,10 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
         } => {
             let there = in_one(&mut info).unwrap_or(there);
             let used = threads.values().map(|(_, summary)| summary.profile);
+            let chats = threads.values().filter_map(|(target, _)| target.chat());
             let brought = Brought {
                 projects,
+                chats: chats.collect(),
                 used: used.collect(),
                 profiles: profiles.into_known(),
             };
@@ -193,6 +196,7 @@ fn take_in(
         device: worker,
         is_new: devices::is_a_new_worker(step, worker)?,
         known: brought.projects,
+        chats: brought.chats,
         remotes: &info.projects.remotes,
     };
     projects::heard(step, reported, now_called)?;

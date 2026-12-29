@@ -832,7 +832,7 @@ pub fn runs_there(
     let listed = listed.filter(|listed| listed.worker == worker);
     let target = listed.ok_or("this device doesn't run that thread")?.target;
     match target {
-        ThreadTarget::Project(project) => placement::runs(index, worker, project)?,
+        ThreadTarget::Project(_) | ThreadTarget::Chat(_) => placement::runs(index, worker, target)?,
         ThreadTarget::Space(space) => placement::runs_space(index, worker, space)?,
     }
     Ok(target)

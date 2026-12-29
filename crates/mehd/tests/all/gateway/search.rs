@@ -30,7 +30,7 @@ impl Two {
     async fn start_in(&mut self, project: ProjectId, on: DeviceId, text: &str) -> ThreadId {
         let start = StartThread {
             on: Where::Computer { id: on },
-            project,
+            target: project.into(),
             title: Some(format!("On {text}")),
             ..self.remote.new_thread(text)
         };
@@ -47,6 +47,8 @@ impl Two {
 
     async fn search(&self, words: &str) -> Searched {
         let search = SearchThreads {
+            chat: None,
+            knows_chats: true,
             words: words.into(),
             project: None,
             file: None,

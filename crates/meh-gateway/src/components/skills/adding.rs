@@ -34,7 +34,7 @@ use meh_link::{
     shared::{self, SignInUse, SkillOrigin},
     text_sanitize::on_one_line,
 };
-use meh_proto::{formatting, id::ProjectId};
+use meh_proto::{formatting, id::ProjectId, thread::ThreadTarget};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -147,7 +147,7 @@ struct Where {
 }
 
 struct UsedIn {
-    projects: BTreeSet<ProjectId>,
+    targets: BTreeSet<ThreadTarget>,
     named: String,
 }
 
@@ -177,30 +177,39 @@ pub(super) fn full_name(from: &str, name: &str) -> String {
     format!("{from}:{}", on_one_line(name))
 }
 
-fn called_in(settings: &shared::State, project: ProjectId, from: &SkillOrigin) -> String {
+fn called_in(settings: &shared::State, target: ThreadTarget, from: &SkillOrigin) -> String {
     let SkillOrigin::Connector(whose) = from else {
         return from.to_string();
     };
-    let mut all = label_servers(settings, project, &BTreeSet::new()).into_iter();
+    let mut all = label_servers(settings, target, &BTreeSet::new()).into_iter();
     let its = all.find(|its| its.serving.whose() == Some(*whose));
     its.map_or_else(|| from.to_string(), |its| its.label)
 }
 
 fn projects_that_use(settings: &shared::State, from: &SkillOrigin) -> UsedIn {
-    let all = settings.projects.iter();
-    let all = all.filter(|(id, _)| project_uses_source(settings, **id, from));
-    let projects = all.clone().map(|(id, _)| *id).collect();
-    let names = all.map(|(_, its)| match its.is_for_chats {
-        true => "chats".to_owned(),
-        false => on_one_line(&its.name),
-    });
+    let projects = settings
+        .projects
+        .iter()
+        .filter(|(id, _)| project_uses_source(settings, **id, from));
+    let chats = settings
+        .chats
+        .keys()
+        .filter(|id| project_uses_source(settings, **id, from));
+    let targets: BTreeSet<ThreadTarget> = projects
+        .clone()
+        .map(|(id, _)| ThreadTarget::Project(*id))
+        .chain(chats.clone().map(|id| ThreadTarget::Chat(*id)))
+        .collect();
+    let names = projects
+        .map(|(_, its)| on_one_line(&its.name))
+        .chain(chats.map(|_| "chats".to_owned()));
     let mut names: Vec<_> = names.collect();
     names.sort_by_key(|its| its.to_lowercase());
     let named = match names.len() {
         ..=MOST_NAMED => joined(&names),
         many => format!("{many} projects"),
     };
-    UsedIn { projects, named }
+    UsedIn { targets, named }
 }
 
 fn they_are(names: &[String]) -> &'static str {
@@ -325,10 +334,13 @@ impl AddSkills {
     }
 
     fn where_its_used(&self, settings: &shared::State) -> std::result::Result<Where, Moot> {
-        let project = settings.projects.get(&self.asked_in);
-        let project = project.ok_or_else(|| Moot::Gone(PROJECT_IS_GONE.to_owned()))?;
+        let target = settings.resolve_target(self.asked_in);
+        let its_group = settings
+            .group_of(target)
+            .ok_or_else(|| Moot::Gone(PROJECT_IS_GONE.to_owned()))?;
+        let target_name = settings.target_name(target).unwrap_or_default();
         let is_listed = settings.has_source(&self.from);
-        let is_used = project_uses_source(settings, self.asked_in, &self.from);
+        let is_used = project_uses_source(settings, target, &self.from);
         let is_connector = matches!(self.from, SkillOrigin::Connector(_));
         if is_connector && !is_used {
             return Err(Moot::Gone(CONNECTOR_IS_GONE.to_owned()));
@@ -339,14 +351,14 @@ impl AddSkills {
         };
         let group = match listed {
             Some(listed) => listed.group.clone(),
-            None => project.group.clone(),
+            None => its_group.clone(),
         };
         Ok(Where {
             group,
             is_listed,
             is_used_there: !is_listed || is_used,
             connector_is_used_in: is_connector.then(|| projects_that_use(settings, &self.from)),
-            project: on_one_line(&project.name),
+            project: on_one_line(&target_name),
         })
     }
 
@@ -448,7 +460,7 @@ impl AddSkills {
         coming: &BTreeSet<&str>,
         is_used_there: bool,
     ) -> String {
-        let from = called_in(settings, self.asked_in, &self.from);
+        let from = called_in(settings, settings.resolve_target(self.asked_in), &self.from);
         let named = |is_coming: bool| {
             let its = self.skills.iter();
             let its = its.filter(|(id, _)| coming.contains(id.as_str()) == is_coming);
@@ -569,10 +581,10 @@ impl AddSkills {
             true => settings.sign_in_use(repository),
             false => SignInUse::Never,
         };
-        let project = settings.projects.get(&self.asked_in);
-        let group = project
+        let target = settings.resolve_target(self.asked_in);
+        let group = settings
+            .group_of(target)
             .ok_or_else(|| refused(PROJECT_IS_GONE))?
-            .group
             .clone();
         step.set(&Change::AddSkills {
             repository: repository.clone(),
@@ -732,7 +744,7 @@ impl GuardedAction for AddSkills {
                 there.is_listed,
                 there.group,
                 there.is_used_there,
-                there.connector_is_used_in.as_ref().map(|its| &its.projects),
+                there.connector_is_used_in.as_ref().map(|its| &its.targets),
                 is_trusted,
                 states,
                 now.is_another

@@ -157,8 +157,7 @@ impl Shell {
             .iter()
             .any(|section| section.group == Group::Pinned);
         let can_create_a_space = spaces::can_create(&hub.index);
-        let empty =
-            hub.index.state.real_projects().next().is_none() && hub.status == Status::Online;
+        let empty = hub.index.state.projects.is_empty() && hub.status == Status::Online;
         let new = matches!(self.at, At::New(_)) && !self.shows_trouble;
         let mut list = div()
             .id("threads")
@@ -782,13 +781,13 @@ impl Shell {
             lines.push(away.by_key('a'));
         }
         let below = meh_link::api::family(&hub.index.threads, thread).len() as u64;
-        let is_chat = hub.index.state.is_for_chats(listed.target);
-        if let Some(project) = listed.target.project().filter(|_| !is_chat) {
+        let is_chat = listed.target.is_chat();
+        if let Some(project) = listed.target.project() {
             let proj_name = project_name(&hub.index, project);
             lines.push(Line::default());
             lines.push(Line::new(
                 format!("New thread in {proj_name}"),
-                move |shell, window, cx| shell.go(At::New(Some(project)), window, cx),
+                move |shell, window, cx| shell.go(At::New(Some(project.into())), window, cx),
             ));
             lines.push(Line::new("Project settings", move |shell, window, cx| {
                 shell.go(At::Project(project), window, cx)

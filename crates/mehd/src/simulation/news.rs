@@ -440,6 +440,7 @@ fn from_elsewhere(thread: ThreadId, parent: ThreadId, line: Option<u64>) -> Fini
         line,
         from_project: None,
         from_space: None,
+        from_chat: None,
         shown: None,
     }
 }

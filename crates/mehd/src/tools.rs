@@ -39,7 +39,7 @@ use meh_link::{
         threads::MOST_LEVELS_BELOW,
         worker_rpc::{self, KnownComputer},
     },
-    placement::{self, NOT_IN_A_PROJECT, SAY_WHICH_PROJECT},
+    placement::{self, SAY_WHICH_PROJECT},
     rpc::{RpcError, RpcErrorKind},
     shared::Where,
 };
@@ -49,7 +49,7 @@ use meh_proto::{
     excerpt,
     extension::ExtensionMetadata,
     goal::{Goal, GoalEnd},
-    id::{DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
+    id::{DeviceId, MessageId, QuestionId, ThreadId},
     profile::Harness,
     thread::{Does, Needs, ThreadTarget, WaitsForYou, Went},
 };
@@ -57,6 +57,7 @@ use search::search;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
+    borrow::Cow,
     collections::BTreeSet,
     ops::Not,
     path::PathBuf,
@@ -403,10 +404,7 @@ impl Tools {
         }
         name_threads(local_device, thread, target, &mut arguments).await?;
         match name {
-            "thread_start" => {
-                let project = target.as_project_or(NOT_IN_A_PROJECT)?;
-                start(local_device, thread, project, read(arguments)?, call_id).await
-            }
+            "thread_start" => start(local_device, thread, target, read(arguments)?, call_id).await,
             "project_list" => {
                 let _: Empty = read(arguments)?;
                 projects::list(local_device, thread).await
@@ -1430,8 +1428,11 @@ async fn everyone(
     });
     family.retain(|id| threads.contains_key(id));
     let threads = threads.into_iter();
-    let named = |target| state.project_of(target).map(|it| it.name.clone());
-    let named = |target: ThreadTarget| named(target).unwrap_or_default();
+    let named = |target: ThreadTarget| {
+        let shared = Some(target).filter(|its| its.space().is_none());
+        let name = shared.and_then(|its| state.target_name(its));
+        name.map(Cow::into_owned).unwrap_or_default()
+    };
     let in_reach = threads.filter(|(id, _)| local_device.worker().can_reach(own, *id));
     let all = in_reach.map(|(id, listed)| {
         let branch = listed.there.branch.as_deref();
@@ -1682,7 +1683,7 @@ async fn known_computers(
 
 async fn nowhere(
     local_device: &LocalDevice,
-    project: ProjectId,
+    target: ThreadTarget,
     on: &Where,
     wanted: &str,
     why: RpcError,
@@ -1691,7 +1692,7 @@ async fn nowhere(
         why.kind,
         formatting::lowercase_leading_determiner(&why.words),
     ));
-    let Ok(all) = known_computers(local_device, project.into()).await else {
+    let Ok(all) = known_computers(local_device, target).await else {
         return problem;
     };
     let fits = |computer: &&KnownComputer| match on {
@@ -1720,11 +1721,11 @@ pub(crate) fn going_below(all: &Threads, parent: ThreadId) -> usize {
 
 async fn waits_for_a_sign_in(
     local_device: &LocalDevice,
-    project: ProjectId,
+    target: ThreadTarget,
     device: DeviceId,
     profile: &str,
 ) -> bool {
-    let all = known_computers(local_device, project.into())
+    let all = known_computers(local_device, target)
         .await
         .unwrap_or_default();
     let mut its = all.iter().filter(|computer| computer.its.id == device);
@@ -1733,9 +1734,9 @@ async fn waits_for_a_sign_in(
 
 pub(crate) async fn can_start_there(
     local_device: &LocalDevice,
-    project: ProjectId,
+    target: ThreadTarget,
 ) -> cli_error::Result<()> {
-    let all = known_computers(local_device, project.into()).await?;
+    let all = known_computers(local_device, target).await?;
     if all.is_empty() || all.iter().any(|computer| computer.starts_in_others) {
         return Ok(());
     }
@@ -1747,7 +1748,7 @@ pub(crate) async fn can_start_there(
 async fn start(
     local_device: &LocalDevice,
     parent: ThreadId,
-    project: ProjectId,
+    target: ThreadTarget,
     start: Start,
     call_id: Option<&str>,
 ) -> Answer {
@@ -1759,12 +1760,13 @@ async fn start(
         return Err(match its_own {
             ThreadTarget::Project(_) => "this project was removed",
             ThreadTarget::Space(_) => "this space was removed",
+            ThreadTarget::Chat(_) => "this chat was removed",
         }
         .into());
     }
-    let is_in_another = !its_own.is_in(project);
+    let is_in_another = its_own != target;
     if is_in_another {
-        can_start_there(local_device, project).await?;
+        can_start_there(local_device, target).await?;
     }
     let new_id = call_id
         .and_then(|id| id.parse().ok())
@@ -1787,7 +1789,7 @@ async fn start(
     }
     let profile = match &start.profile {
         None => own.profile,
-        Some(wanted) => profiles::called(&state, project, wanted)?,
+        Some(wanted) => profiles::called(&state, target, wanted)?,
     };
     let choice = match start.model {
         Some(model) => ModelChoice {
@@ -1798,7 +1800,7 @@ async fn start(
             effort: start.effort.or(own.choice.effort),
             ..own.choice
         },
-        None => profiles::usual_choice(local_device, project, profile, start.effort).await?,
+        None => profiles::usual_choice(local_device, target, profile, start.effort).await?,
     };
     if worker.is_chat(parent) && !is_in_another {
         let habitat = worker.habitat(parent).map_err(error_string)?;
@@ -1814,7 +1816,7 @@ async fn start(
     };
     let on = start.on.as_deref().map(|on| placement::named(&state, on));
     let on = on.unwrap_or_else(|| match its_own {
-        ThreadTarget::Project(_) => here.clone(),
+        ThreadTarget::Project(_) | ThreadTarget::Chat(_) => here.clone(),
         ThreadTarget::Space(_) => Where::Anywhere,
     });
     if on != here && worker.is_sandboxed(parent).map_err(error_string)? {
@@ -1830,7 +1832,7 @@ async fn start(
         (
             vec![],
             None,
-            offer(local_device, parent, project.into(), files).await?,
+            offer(local_device, parent, target, files).await?,
         )
     } else if is_here {
         let can_see = local_device.file_visibility(parent)?;
@@ -1838,14 +1840,14 @@ async fn start(
         (shared, None, None)
     } else {
         let from = local_device.pack_thread_commits(parent).await?;
-        let transfer = offer(local_device, parent, project.into(), files).await?;
+        let transfer = offer(local_device, parent, target, files).await?;
         (vec![], Some(from), transfer)
     };
     let prompt = Block::text(start.prompt);
     let new = StartThread {
         id: new_id,
         on: on.clone(),
-        project,
+        target,
         profile,
         choice,
         content: shared.into_iter().chain([prompt]).collect(),
@@ -1872,7 +1874,7 @@ async fn start(
         Ok(picked) => picked,
         Err(why) => {
             let wanted = start.on.as_deref().unwrap_or_default();
-            return Err(nowhere(local_device, project, &on, wanted, why).await);
+            return Err(nowhere(local_device, target, &on, wanted, why).await);
         }
     };
     let all = everyone(local_device, parent, its_own)
@@ -1890,7 +1892,7 @@ async fn start(
         "auto_wake": true,
     });
     if is_in_another {
-        reply["project"] = json!(projects::short_name(local_device, project));
+        reply["project"] = json!(projects::short_name(local_device, target));
     }
     if let Some(computer) = computer
         && !is_here
@@ -1898,7 +1900,7 @@ async fn start(
         reply["device"] = json!(computer);
     }
     if let Some(its) = state.name_for_agents(profile)
-        && waits_for_a_sign_in(local_device, project, picked, &its).await
+        && waits_for_a_sign_in(local_device, target, picked, &its).await
     {
         reply["awaiting_sign_in"] = json!(its);
     }
@@ -2381,7 +2383,7 @@ fn page_address(text: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::id::{DeviceId, ProfileId};
+    use meh_proto::id::{DeviceId, ProfileId, ProjectId};
 
     #[test]
     fn only_subthreads_that_run_or_are_about_to_count_against_the_most() {
@@ -2398,7 +2400,8 @@ mod tests {
                 let change = change.as_object().unwrap().clone();
                 summary.as_object_mut().unwrap().extend(change);
                 let summary = serde_json::from_value(summary).unwrap();
-                let (worker, project) = (DeviceId::made_at(1), ProjectId::made_at(1));
+                let (worker, project) =
+                    (DeviceId::made_at(1), meh_proto::id::ProjectId::made_at(1));
                 let listed = Listed::new(worker, project, summary);
                 (ThreadId::made_at(10 + at as u64), listed)
             });
@@ -2635,14 +2638,14 @@ mod tests {
 
     fn folder_thread(
         id: ThreadId,
-        project: ProjectId,
+        target: impl Into<ThreadTarget>,
         title: &str,
         repo: &std::path::Path,
     ) -> crate::worker::NewThread {
         crate::worker::NewThread {
             id,
             title: Some(title.into()),
-            target: project.into(),
+            target: target.into(),
             profile: ProfileId::made_at(1),
             choice: ModelChoice {
                 model: "m".into(),

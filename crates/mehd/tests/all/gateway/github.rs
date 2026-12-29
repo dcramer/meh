@@ -1260,8 +1260,8 @@ async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
     change(&remote.app, new).await;
     github.set(|how| how.breaks_git = true);
     github.holds_back_from.send_replace(Some(0));
-    let start = |project| StartThread {
-        project,
+    let start = |project: ProjectId| StartThread {
+        target: project.into(),
         ..remote.new_thread("one")
     };
     let meanwhile = async {
@@ -1514,10 +1514,10 @@ async fn a_device_in_a_group_reaches_no_repository_by_naming_it() {
     assert!(!reaches(&by, "acme/before").await);
 
     let state = net.gateway.index().state;
-    let chats: Vec<_> = state.chats().collect();
+    let chats: Vec<_> = state.chats.keys().map(|id| id.as_project()).collect();
     assert_eq!(chats.len(), 1);
     says(&by, names(chats[0], "acme/before"));
-    assert_eq!(net.projects()[&chats[0]].remote, None);
+    assert!(!net.projects().contains_key(&chats[0]));
     assert!(!reaches(&by, "acme/before").await);
     says(&by, names(made, "acme/api"));
     assert_eq!(net.projects()[&made].remote, None, "another group has it");

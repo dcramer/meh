@@ -9,7 +9,8 @@ use meh_link::{
 };
 use meh_proto::{
     compat_serde::PreserveUnknown,
-    id::{ProfileId, ProjectId},
+    id::{ChatId, ProfileId, ProjectId},
+    thread::ThreadTarget,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,10 +27,12 @@ pub(super) struct Settings {
 
 impl Settings {
     pub(super) fn load(worker: &Worker) -> Result<Self, WorkerError> {
+        let mut projects: BTreeMap<ProjectId, KnownProject> = worker.setting(KNOWN_PROJECTS)?;
+        projects.retain(|_, its| !its.is_for_chats);
         Ok(Self {
             state: State::default(),
             has_been_heard: false,
-            projects: worker.setting(KNOWN_PROJECTS)?,
+            projects,
             profiles: worker.setting(KNOWN_PROFILES)?,
             listed_profiles: BTreeSet::new(),
         })
@@ -190,7 +193,7 @@ impl LocalDevice {
         (all, gone)
     }
 
-    fn follow_projects(&self, held: &mut Held) -> Result<Vec<ProjectId>, WorkerError> {
+    fn follow_projects(&self, held: &mut Held) -> Result<Vec<ThreadTarget>, WorkerError> {
         let its_projects = self.0.worker.projects()?;
         let mut known = held.settings.projects.clone();
         let mut moved = vec![];
@@ -198,7 +201,7 @@ impl LocalDevice {
             let its = KnownProject {
                 name: project.name.clone(),
                 remote: project.remote.clone(),
-                is_for_chats: project.is_for_chats,
+                is_for_chats: false,
                 is_folder: project.is_folder,
             };
             known.insert(*id, its);
@@ -207,16 +210,23 @@ impl LocalDevice {
             if held.settings.state.projects.contains_key(&id) {
                 continue;
             }
+            if held.settings.state.is_legacy_chat(id) {
+                let chat = ChatId::from_project(id).into();
+                self.0.worker.move_threads(id, chat)?;
+                known.remove(&id);
+                moved.push(chat);
+                continue;
+            }
             let Some(remote) = held.knows(id).and_then(|project| project.remote) else {
                 continue;
             };
             let Some(to) = held.settings.state.project_at(&remote) else {
                 continue;
             };
-            self.0.worker.move_threads(id, to)?;
+            self.0.worker.move_threads(id, to.into())?;
             known.remove(&id);
             held.checkouts.go_with(id, to, &self.0.worker)?;
-            moved.push(to);
+            moved.push(to.into());
         }
         if known != held.settings.projects {
             self.0.worker.set_setting(KNOWN_PROJECTS, &known)?;
@@ -225,12 +235,12 @@ impl LocalDevice {
         Ok(moved)
     }
 
-    fn show_moved(&self, projects: &[ProjectId]) -> Result<(), WorkerError> {
-        if projects.is_empty() {
+    fn show_moved(&self, moved: &[ThreadTarget]) -> Result<(), WorkerError> {
+        if moved.is_empty() {
             return Ok(());
         }
         for (thread, (target, summary)) in self.0.worker.all()? {
-            if target.project().is_some_and(|its| projects.contains(&its)) {
+            if moved.contains(&target) {
                 let summary = Box::new(summary);
                 self.report(Report::Thread {
                     thread,

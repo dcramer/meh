@@ -215,7 +215,7 @@ async fn start(link: &Link, project: ProjectId, title: &str, words: &str) -> Res
     let start = StartThread {
         id: ThreadId::made_at(now_ms()),
         on: usual.on.unwrap_or(Where::Anywhere),
-        project,
+        target: project.into(),
         profile,
         choice,
         content: vec![Block::Text { text: words.into() }],

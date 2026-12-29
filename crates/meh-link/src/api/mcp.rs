@@ -16,6 +16,7 @@ pub struct Links {
     pub knows_extensions: u32,
     pub knows_mixed_choices: bool,
     pub asks_for_views: bool,
+    pub knows_chats: bool,
 }
 
 impl Default for Links {
@@ -25,6 +26,7 @@ impl Default for Links {
             knows_extensions: FIRST_API,
             knows_mixed_choices: false,
             asks_for_views: false,
+            knows_chats: false,
         }
     }
 }
@@ -35,6 +37,7 @@ impl Links {
         knows_extensions: API,
         knows_mixed_choices: true,
         asks_for_views: true,
+        knows_chats: true,
     };
 
     pub fn stops_agents_itself(self) -> bool {

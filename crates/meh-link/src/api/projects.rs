@@ -197,7 +197,7 @@ endpoint!(DiscoverProjectIcon:
 
 impl Setting for RemoveProject {
     fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
-        if state.is_for_chats(self.project) {
+        if state.is_legacy_chat(self.project) {
             return Err(CantSet::is_for_chats());
         }
         state.remove_project(self.project);

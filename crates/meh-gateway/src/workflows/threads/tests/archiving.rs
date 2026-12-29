@@ -69,10 +69,10 @@ impl Home {
     }
 
     pub(super) fn says(&self, on: &Worker, thread: ThreadId, summary: Summary) {
-        let (project, summary) = (self.start.project, Box::new(summary));
+        let (target, summary) = (self.start.target, Box::new(summary));
         let report = Report::Thread {
             thread,
-            target: project.into(),
+            target,
             summary,
         };
         on.reports(&self.gateway, report);
@@ -183,6 +183,7 @@ async fn a_device_lists_many_sizes_but_its_load_only_the_biggest() {
         home.gateway.clone(),
         home.someone(),
         GetLoad {
+            knows_chats: true,
             device,
             knows_spaces: true,
         },
@@ -191,6 +192,7 @@ async fn a_device_lists_many_sizes_but_its_load_only_the_biggest() {
     assert_eq!(load.len(), 20);
     assert!(load.iter().all(|its| ids[10..].contains(&its.thread)));
     let asked = ListArchived {
+        knows_chats: true,
         device,
         which: PutAwayAs::Archived,
         first: First::Biggest,
@@ -324,7 +326,7 @@ async fn a_subthread_that_was_only_starting_is_deleted_too() {
     let gone = home.near.is_asked(deletes(child())).await;
     let started = Report::Thread {
         thread: child(),
-        target: home.start.project.into(),
+        target: home.start.target,
         summary: Box::new(home.below()),
     };
     home.deleted(&home.near, gone, child(), vec![started]);
@@ -566,6 +568,8 @@ async fn a_deleted_thread_isnt_found_by_its_words() {
     home.says(&home.near, child(), home.its());
     home.deletes().await.unwrap();
     let search = SearchThreads {
+        chat: None,
+        knows_chats: true,
         words: "race".into(),
         project: None,
         file: None,

@@ -5,6 +5,7 @@ Only reads
   CheckGateway
   CheckSkills
   GetActivity
+  GetChatSkills
   GetConnector
   GetConnectorTools
   GetExtension

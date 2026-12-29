@@ -6,7 +6,8 @@ use crate::store::{Local, STEPS, Store};
 use meh_daemon_common::migrate::migrate;
 use meh_proto::{
     event::{Checks, FileChange, PrState, PrStatus, PullRequest, Sender, StepKind},
-    id::{DeviceId, ProfileId, ProjectId, QuestionId},
+    id::{ChatId, DeviceId, ProfileId, ProjectId, QuestionId},
+    thread::ThreadTarget,
 };
 
 struct Bench {
@@ -24,12 +25,12 @@ impl Bench {
         self.thread_in(ProjectId::made_at(1), number)
     }
 
-    fn thread_in(&mut self, project: ProjectId, number: u64) -> ThreadId {
+    fn thread_in(&mut self, target: impl Into<ThreadTarget>, number: u64) -> ThreadId {
         let thread = ThreadId::made_at(number);
         let created = meh_testing::created_event("New thread", ProfileId::made_at(1));
         let local = Local::default();
         self.store
-            .create(thread, project, 1, vec![created], &local)
+            .create(thread, target, 1, vec![created], &local)
             .unwrap();
         thread
     }
@@ -42,6 +43,8 @@ impl Bench {
 
     fn hits(&self, words: &str) -> Vec<Hit> {
         let search = SearchThreads {
+            chat: None,
+            knows_chats: true,
             words: words.into(),
             project: None,
             file: None,
@@ -256,6 +259,8 @@ fn a_file_narrows_it_to_the_threads_that_changed_it() {
     bench.log(talked, says("The token is in refresh_token.rs"));
     let search = |words: &str, file: &str| {
         let search = SearchThreads {
+            chat: None,
+            knows_chats: true,
             words: words.into(),
             project: None,
             file: Some(file.into()),
@@ -361,6 +366,8 @@ fn an_agent_finds_only_its_own_project() {
         bench.log(thread, says("Bump sqlx"));
     }
     let search = SearchThreads {
+        chat: None,
+        knows_chats: true,
         words: "sqlx".into(),
         project: Some(project),
         file: None,
@@ -369,6 +376,32 @@ fn an_agent_finds_only_its_own_project() {
     let found = bench.store.reads().search(&search).unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].thread, own);
+}
+
+#[test]
+fn a_chat_is_searched_without_what_newer_projects_say() {
+    let mut bench = Bench::new();
+    let (project, chat) = (ProjectId::made_at(1), ChatId::made_at(2));
+    let own = bench.thread_in(chat, 1);
+    let others = 2..=MOST_THREADS as u64 + 2;
+    let others: Vec<_> = others.map(|at| bench.thread_in(project, at)).collect();
+    for thread in std::iter::once(own).chain(others) {
+        bench.log(thread, says("Bump sqlx"));
+        bench.log(thread, step(StepStatus::Done));
+    }
+    for (words, file) in [("sqlx", None), ("", Some("refresh_token.rs"))] {
+        let search = SearchThreads {
+            chat: Some(chat),
+            knows_chats: true,
+            words: words.into(),
+            project: None,
+            file: file.map(str::to_owned),
+            knows_spaces: true,
+        };
+        let found = bench.store.reads().search(&search).unwrap();
+        let found: Vec<_> = found.iter().map(|hit| hit.thread).collect();
+        assert_eq!(found, [own], "{words:?} {file:?}");
+    }
 }
 
 #[test]

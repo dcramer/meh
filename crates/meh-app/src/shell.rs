@@ -68,6 +68,7 @@ use meh_proto::{
     content::Block,
     extension::ExtensionId,
     id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, ThreadId},
+    thread::ThreadTarget,
 };
 use pending_thread::{By, Coming, returning_to};
 use std::{
@@ -84,7 +85,7 @@ const SPACE_BELOW_TO_ABOVE: f32 = 1.4;
 pub enum At {
     Nothing,
     Thread(ThreadId),
-    New(Option<ProjectId>),
+    New(Option<ThreadTarget>),
     Settings(Page),
     Profile(ProfileId),
     KeyModels(KeyId),
@@ -173,10 +174,10 @@ impl At {
         let state = &index.state;
         match self {
             Self::Thread(thread) => index.threads.contains_key(&thread),
-            Self::New(Some(id))
-            | Self::Project(id)
-            | Self::AddConnector(id)
-            | Self::Extension(id, ..) => state.projects.contains_key(&id),
+            Self::New(Some(target)) => state.has_target(target),
+            Self::Project(id) | Self::AddConnector(id) | Self::Extension(id, ..) => {
+                state.projects.contains_key(&id)
+            }
             Self::Profile(id) => state.profiles.contains_key(&id),
             Self::KeyModels(key) => state.paid_with(key).next().is_some(),
             Self::ExtensionSettings(id) => {
@@ -685,7 +686,7 @@ impl Shell {
             let family_away = meh_link::api::archived_along(&index.threads, away);
             let left = match self.at {
                 At::Thread(open) if open == away || family_away.contains(&open) => {
-                    Some(sidebar::project_left(index, open, away))
+                    Some(sidebar::target_left(index, open, away))
                 }
                 _ => None,
             };
@@ -703,7 +704,7 @@ impl Shell {
                 .retain(|at| !matches!(at, At::Thread(t) if *t == away || family_away.contains(t)));
         }
         self.tell(told, cx);
-        if let Some(project) = left {
+        if let Some(target) = left {
             match away_root {
                 Some(root) => self.return_to_without_back(
                     At::Thread(root),
@@ -711,8 +712,8 @@ impl Shell {
                     window,
                     cx,
                 ),
-                None if project.is_none() => self.new_thread(window, cx),
-                None => self.go(At::New(project), window, cx),
+                None if target.is_none() => self.new_thread(window, cx),
+                None => self.go(At::New(target), window, cx),
             }
         }
     }
@@ -1203,8 +1204,8 @@ impl Shell {
             }
             return self.focus_main(window, cx);
         }
-        if let (At::New(_), At::New(Some(project))) = (self.at, at) {
-            return self.change_project(project, window, cx);
+        if let (At::New(_), At::New(Some(target))) = (self.at, at) {
+            return self.change_project(target, window, cx);
         }
         if self.hub.read(cx).link.is_none() {
             return;
@@ -1232,7 +1233,7 @@ impl Shell {
             At::Thread(thread) => {
                 hub.index.threads.contains_key(thread) && !at.is_disabled_space(&hub.index)
             }
-            At::New(project) => project.is_none_or(exists),
+            At::New(target) => target.is_none_or(|its| hub.index.state.has_target(its)),
             At::Extension(project, id, page) => exists(*project) && pages.get(*id, *page).is_some(),
             At::PageOfAccount(id, page) => pages.of_account(*id, *page).is_some(),
             _ => false,
@@ -1388,8 +1389,8 @@ impl Shell {
             let was_over = thread.is_some_and(|thread| sidebar::is_archived(index, thread));
             hub.remember(cx, |prefs| {
                 (prefs.thread, prefs.was_over) = (thread, was_over);
-                if let At::New(Some(project)) = at {
-                    prefs.last_project = Some(project);
+                if let At::New(Some(target)) = at {
+                    prefs.last_project = meh_client::id_across_versions(target);
                 }
             });
         });
@@ -1448,17 +1449,15 @@ impl Shell {
             return self.moves_to(self.at, window, cx);
         }
         let hub = self.hub.read(cx);
-        let projects = &hub.index.state.projects;
-        if projects.is_empty() {
+        let state = &hub.index.state;
+        let targets: Vec<_> = compose::targets(state).collect();
+        if targets.is_empty() {
             self.arrive(At::Nothing, window, cx);
             return self.focus.focus(window, cx);
         }
-        let project = compose::likely_project(
-            &hub.index.state,
-            projects.keys().copied(),
-            hub.prefs.last_project,
-        );
-        self.moves_to(At::New(project), window, cx);
+        let last = hub.prefs.last_project.map(|its| state.resolve_target(its));
+        let target = compose::likely_target(targets, last);
+        self.moves_to(At::New(target), window, cx);
     }
 
     pub fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1467,7 +1466,7 @@ impl Shell {
         let picked = picked.filter(|_| matches!(self.at, At::New(_)));
         let chats = recent_defaults::chats(&self.hub.read(cx).index, picked);
         if chats.is_some() {
-            self.go(At::New(chats), window, cx);
+            self.go(At::New(chats.map(ThreadTarget::from)), window, cx);
         }
     }
 

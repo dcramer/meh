@@ -253,12 +253,14 @@ fn index_with_everything() -> Index {
     all["last_here"] = json!({"thread": ThreadId::made_at(1), "device": meh_proto::id::DeviceId::made_at(1), "at_ms": 1});
     all["slow_move"] =
         json!({"to": meh_proto::id::DeviceId::made_at(1), "name": "X", "since_ms": 1});
+    all["knows_chats"] = json!(true);
     all["knows_extensions"] = json!(meh_proto::extension::API);
     all["state"]["extension_facts"] = facts_of_all();
     let read: Index = serde_json::from_value(all).unwrap();
     are_full!(
         &read,
         Index {
+            knows_chats,
             state,
             threads,
             spaces,
@@ -309,6 +311,7 @@ fn index_with_everything() -> Index {
         State {
             devices,
             projects,
+            chats,
             spaces,
             profiles,
             keys,

@@ -1,7 +1,10 @@
+mod legacy_gateway;
+
 use crate::{
     gateway_client::GatewayClient,
     local_device::{LocalDevice, Refused, Session},
 };
+use legacy_gateway::{LegacyGateway, normalize_order};
 use meh_daemon_common::update::Updater;
 use meh_gateway::{Gateway, Orders};
 use meh_link::{
@@ -189,6 +192,7 @@ async fn link(
     let Linked {
         link,
         threads_at_once,
+        knows_chats,
     } = serde_json::from_value(stream.next().await?).map_err(unreadable)?;
     *linked = true;
     patience.connected();
@@ -197,7 +201,14 @@ async fn link(
     meh_telemetry::event("reach the gateway").tell();
     let (session, mut reports) = local_device.open(threads_at_once).await;
     let report = async {
-        while let Some(reports) = batch(&mut reports).await {
+        let mut legacy = LegacyGateway::default();
+        while let Some(mut reports) = batch(&mut reports).await {
+            if !knows_chats {
+                let state = local_device.state();
+                for report in &mut reports {
+                    legacy.report_as_known(&state, report);
+                }
+            }
             let says_hello = reports.iter().any(is_hello);
             if !client
                 .post::<bool>("/link/reports", &Reports { link, reports })
@@ -216,7 +227,10 @@ async fn link(
         loop {
             let order = stream.next().await?;
             match serde_json::from_value::<GatewayEnvelope>(order.clone()) {
-                Ok(order) => {
+                Ok(mut order) => {
+                    if !knows_chats {
+                        normalize_order(&local_device.state(), &mut order.what);
+                    }
                     if let GatewayRequest::Moved(gateway_rpc::Moved { to }) = order.what {
                         return Err(ClientError::Moved(to));
                     }

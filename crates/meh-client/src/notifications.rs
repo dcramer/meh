@@ -389,6 +389,7 @@ impl History {
             only_security: self.is_security,
             latest: !self.is_security,
             knows_spaces: true,
+            knows_chats: true,
         }
     }
 

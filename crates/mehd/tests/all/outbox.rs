@@ -217,7 +217,7 @@ fn start(atlas: &Atlas, text: &str) -> StartThread {
     StartThread {
         id: ThreadId::made_at(atlas.now_ms()),
         on: Where::Anywhere,
-        project: atlas.project,
+        target: atlas.project.into(),
         profile: atlas.profile,
         choice: ModelChoice {
             model: "echo".into(),

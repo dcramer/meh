@@ -531,6 +531,6 @@ pub fn is_for(settings: &State, device: DeviceId, target: impl Into<ThreadTarget
     };
     match settings.group_of(target) {
         Some(group) => shares(group, &device.group),
-        None => target.project().is_some() && device.group.is_none(),
+        None => target.space().is_none() && device.group.is_none(),
     }
 }

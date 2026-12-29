@@ -184,9 +184,7 @@ pub fn fit(step: &mut Step) -> Result<()> {
             if is_gone(project) {
                 return true;
             }
-            projects
-                .get(project)
-                .is_some_and(|it| it.is_for_chats || it.icon.is_some())
+            projects.get(project).is_some_and(|it| it.icon.is_some())
         })
         .collect();
     for (kind, gone) in [(ValueKind::MadeOn, &made), (ValueKind::BroughtBy, &brought)] {

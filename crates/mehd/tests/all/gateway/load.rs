@@ -15,6 +15,7 @@ pub fn of_memory(memory: BTreeMap<ThreadId, u64>) -> Uses {
 
 async fn load_of(app: &Client, worker: DeviceId) -> LoadReport {
     app.ask(GetLoad {
+        knows_chats: true,
         device: worker,
         knows_spaces: true,
     })
@@ -368,7 +369,7 @@ async fn unreachable_worktree_parent_stays_under_disk_pressure_until_it_returns(
         .ask(StartThread {
             id: ThreadId::made_at(2),
             on: Where::Computer { id: remote.worker },
-            project: other_project,
+            target: other_project.into(),
             profile: remote.profile,
             choice: ModelChoice {
                 model: "m".into(),

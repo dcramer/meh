@@ -4,20 +4,23 @@ use meh_link::{
     shared::State,
 };
 use meh_proto::id::ThreadId;
+use std::borrow::Cow;
 
 impl Thread {
     pub fn from_listed(id: ThreadId, listed: &Listed, state: &State) -> Self {
         let project = state.project_of(listed.target);
+        let name = Some(listed.target).filter(|its| its.space().is_none());
+        let name = name.and_then(|its| state.target_name(its));
         let repository = project.and_then(|project| project.on_github());
         Self {
             id,
             title: listed.summary.title.clone(),
-            project: project.map(|it| it.name.clone()).unwrap_or_default(),
-            is_chat: project.is_some_and(|it| it.is_for_chats),
+            project: name.map(Cow::into_owned).unwrap_or_default(),
+            is_chat: listed.target.is_chat(),
             pull_request: listed.summary.pr.clone(),
             github: repository.map(|repository| GitHub { repository }),
             notes: listed.summary.notes.clone(),
-            choices: project.map(|it| it.choices.clone()).unwrap_or_default(),
+            choices: state.choices_of(listed.target).cloned().unwrap_or_default(),
         }
     }
 }

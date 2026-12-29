@@ -6,7 +6,7 @@ use meh_client::{
     devices::{self, Shows},
     empty_states::{Moment, say},
     extensions::{InSidebar, Listed as ListedPage, Pages},
-    limits,
+    id_across_versions, limits,
     notifications::{self, History, Line, Security},
     now_ms,
     outbox::is_starting,
@@ -160,6 +160,7 @@ impl Icons {
         match target {
             ThreadTarget::Project(id) => self.projects.get(&id).map(project_icon_json),
             ThreadTarget::Space(id) => self.spaces.get(&id).map(space_icon_json),
+            ThreadTarget::Chat(_) => Some(project_icon_json(&ProjectIcon::Chat)),
         }
     }
 }
@@ -392,7 +393,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                         "says": row.says,
                         "aloud": thread_aloud(&row),
                         "project": row.project_name,
-                        "project_id": row.target.project(),
+                        "project_id": id_across_versions(row.target),
                         "project_icon": project_icon,
                         "asks": row.asks,
                         "active_subthreads": row.active_subthreads,
@@ -439,7 +440,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                 id.to_string(),
                 json!({
                     "title": summary.title,
-                    "project": listed.target.project().map(|id| id.to_string()).unwrap_or_default(),
+                    "project": id_across_versions(listed.target).map(|id| id.to_string()).unwrap_or_default(),
                     "project_name": project_name(index, listed.target),
                     "project_icon": meh_client::icon_within(index, *id),
                     "project_tile": icons.tile(listed.target),
@@ -466,7 +467,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                     "marks": sidebar::Marks::of(listed).map(marks),
                     "asks_to_archive": asks_to_archive.get(id),
                     "pr": Together::of(summary),
-                    "in_another_project": meh_client::project_elsewhere(index, *id).is_some(),
+                    "in_another_project": meh_client::target_elsewhere(index, *id).is_some(),
                     "parent": summary.parent.filter(|parent| !is_hidden(parent)),
                     "parent_title": meh_client::parent(index, *id).map(|(_, title)| title),
                     "top": sidebar::top_of(index, showing, *id),
@@ -475,11 +476,14 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
             )
         })
         .collect();
-    let projects: Vec<Value> = index
-        .state
-        .projects
-        .iter()
-        .map(|(id, project)| json!({"id": id, "name": project.name}))
+    let projects = index.state.projects.iter();
+    let projects = projects.map(|(id, project)| (*id, project.name.clone()));
+    let chats = index.state.chats.iter();
+    let chats = chats.map(|(id, chat)| (id.as_project(), chat.name()));
+    let projects: BTreeMap<_, _> = chats.chain(projects).collect();
+    let projects = projects.into_iter();
+    let projects: Vec<_> = projects
+        .map(|(id, name)| json!({"id": id, "name": name}))
         .collect();
     let manages = !index.device(own).has_off(Scope::Manage);
     let profiles = profiles::list(index);

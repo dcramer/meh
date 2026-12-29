@@ -5,7 +5,7 @@ use super::{
     skill_sources::SkillSource,
 };
 use crate::shared::{SkillOrigin, Where};
-use meh_proto::id::{ProfileId, ProjectId, ThreadId};
+use meh_proto::id::{ChatId, ProfileId, ProjectId, ThreadId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +27,17 @@ pub struct GetProjectSkills {
 }
 
 endpoint!(GetProjectSkills: GET "/v2/projects/{project}/skills" (project), Read => SkillsThere);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetChatSkills {
+    pub chat: ChatId,
+    pub profile: ProfileId,
+    pub on: On,
+    #[serde(default)]
+    pub wait: bool,
+}
+
+endpoint!(GetChatSkills: GET "/v2/chats/{chat}/skills" (chat), Read => SkillsThere);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckSkills {
@@ -162,5 +173,19 @@ mod tests {
         let few = format!("profile={profile}&on=anywhere");
         let read: GetProjectSkills = endpoint::read(&in_path, &few, b"").unwrap();
         assert!(!read.wait);
+
+        let chat = ChatId::made_at(3);
+        let asked = GetChatSkills {
+            chat,
+            profile,
+            on: On(Where::Anywhere),
+            wait: false,
+        };
+        let path = endpoint::write(&asked).unwrap().path;
+        let (path, query) = path.split_once('?').unwrap();
+        assert_eq!(path, format!("/v2/chats/{chat}/skills"));
+        let in_path = [("chat".to_owned(), chat.to_string())];
+        let read: GetChatSkills = endpoint::read(&in_path, query, b"").unwrap();
+        assert_eq!(read, asked);
     }
 }

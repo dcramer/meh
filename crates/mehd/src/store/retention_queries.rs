@@ -20,7 +20,7 @@ const OPEN: &str = "SELECT id FROM threads WHERE archived_at_ms IS NULL";
 const OPEN_WITHOUT_A_FOLDER: &str =
     "SELECT id FROM threads WHERE archived_at_ms IS NULL AND removed IS 1";
 const OPEN_THREADS: &str =
-    "SELECT id, project, space, summary, kept_ms FROM threads WHERE archived_at_ms IS NULL";
+    "SELECT id, project, space, chat, summary, kept_ms FROM threads WHERE archived_at_ms IS NULL";
 const JUST_BELOW: &str = "SELECT id, archived_at_ms IS NULL FROM threads
      WHERE parent IN (SELECT value FROM json_each(?1)) ORDER BY id";
 const WITH_PR: &str = "SELECT id, summary FROM threads WHERE pr_number = ?1
@@ -33,9 +33,9 @@ const ABOUT_TO_FIX: &str = "SELECT DISTINCT thread FROM inbox
      WHERE state = 'waiting' AND starts = 1
      AND iif(json_valid(body), body ->> '$.is' = 'pull_request', 0)";
 const BRANCHES: &str = "SELECT id, coalesce(local ->> '$.worktree.branch', '') FROM threads";
-const OF_CHATS: &str =
-    "SELECT id, local FROM threads WHERE is_chat IS NOT 0 AND forgotten IS NOT 1";
-const WITH_A_FOLDER: &str = "SELECT id, project, space, summary, local
+const OF_CHATS: &str = "SELECT id, local FROM threads
+     WHERE (chat IS NOT NULL OR is_chat IS NOT 0) AND forgotten IS NOT 1";
+const WITH_A_FOLDER: &str = "SELECT id, project, space, chat, summary, local
      FROM threads INDEXED BY threads_with_a_folder WHERE removed IS NOT 1 ORDER BY id";
 const HAVE_EXPIRED: &str =
     "SELECT id FROM threads INDEXED BY threads_expired WHERE expired_at_ms IS NOT NULL";
@@ -129,8 +129,8 @@ impl Reads<'_> {
             Ok(OpenThread {
                 id: id(row)?,
                 target: target(row, 1)?,
-                summary: json(row, 3)?,
-                kept_ms: row.get::<_, i64>(4)?.cast_unsigned(),
+                summary: json(row, 4)?,
+                kept_ms: row.get::<_, i64>(5)?.cast_unsigned(),
             })
         })
     }
@@ -167,7 +167,7 @@ impl Reads<'_> {
 
     pub fn with_a_folder(&self) -> Result<Vec<(ThreadId, ThreadTarget, Summary, Local)>> {
         self.each(WITH_A_FOLDER, [], |row| {
-            Ok((id(row)?, target(row, 1)?, json(row, 3)?, json(row, 4)?))
+            Ok((id(row)?, target(row, 1)?, json(row, 4)?, json(row, 5)?))
         })
     }
 

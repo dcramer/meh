@@ -18,7 +18,7 @@ impl From<ThreadTarget> for ReportedTarget {
     fn from(target: ThreadTarget) -> Self {
         match target {
             ThreadTarget::Project(id) => Self::Project(id),
-            ThreadTarget::Space(_) => Self::Tagged(target),
+            ThreadTarget::Space(_) | ThreadTarget::Chat(_) => Self::Tagged(target),
         }
     }
 }

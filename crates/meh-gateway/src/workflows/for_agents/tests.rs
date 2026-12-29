@@ -3,12 +3,12 @@ mod every_request;
 use super::*;
 use crate::test_harness::summary;
 use meh_link::{
-    api::agents::ModelsOf,
+    api::{Finished, agents::ModelsOf, gateway_rpc, threads::SearchThreads},
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
-    shared::Project,
+    shared::{ChatRoom, Device, Project},
 };
-use meh_proto::id::SpaceId;
+use meh_proto::id::{ChatId, ProjectId, SpaceId};
 
 #[test]
 fn an_agents_default_is_a_model_that_its_own_device_has() {
@@ -16,7 +16,7 @@ fn an_agents_default_is_a_model_that_its_own_device_has() {
     let (project, profile) = (ProjectId::made_at(1), ProfileId::made_at(1));
     let [laptop, gpu, older] = [1, 2, 3].map(DeviceId::made_at);
     let defaults = |index: &Index, asker| {
-        let models = usable_models(index, asker, project, profile);
+        let models = usable_models(index, asker, project.into(), profile);
         let defaults = models.into_iter().filter(|its| its.is_default);
         defaults.map(|its| its.id).collect::<Vec<_>>()
     };
@@ -138,4 +138,67 @@ fn a_thread_in_a_space_is_out_of_reach_for_every_device_until_spaces_say_who_has
     assert!(!asks(space).0);
     assert!(may_get(&index, device, listed).is_ok());
     assert!(may_get(&index, device, hidden).is_err());
+}
+
+#[test]
+fn a_chat_is_only_reached_by_a_device_that_has_it() {
+    let gpu = DeviceId::made_at(1);
+    let (own, work) = (ChatId::made_at(1), ChatId::made_at(2));
+    let profile = ProfileId::made_at(1);
+    let mut index = Index::default();
+    let mut device = Device::new(
+        "gpu".into(),
+        DeviceKind::Computer,
+        DeviceKey::generate().public(),
+    );
+    device.group = Some("Work".into());
+    index.state.devices.insert(gpu, device);
+    let of_work = ChatRoom {
+        group: Some("Work".into()),
+        ..ChatRoom::default()
+    };
+    index.state.chats = [(own, ChatRoom::default()), (work, of_work)].into();
+    let [parent, child] = [1, 2].map(ThreadId::made_at);
+    let mut below = summary(profile);
+    below.parent = Some(parent);
+    for (thread, summary) in [(parent, summary(profile)), (child, below)] {
+        let its = Listed::new(gpu, work, summary);
+        index.threads.insert(thread, its);
+    }
+    let may = |what: WorkerRequest| authorization::may_ask(&index, gpu, &what).is_ok();
+
+    let searches = |chat: Option<ChatId>| {
+        let search = SearchThreads {
+            words: "race".into(),
+            chat,
+            project: None,
+            file: None,
+            knows_spaces: true,
+            knows_chats: true,
+        };
+        may(worker_rpc::Search { search }.into())
+    };
+    assert!(searches(Some(work)));
+    assert!(!searches(Some(own)));
+    assert!(!searches(None), "it never searches everywhere");
+
+    let finishes = |from_chat: ChatId| {
+        let finished = Finished {
+            thread: child,
+            parent,
+            title: "a".into(),
+            summary: "b".into(),
+            end: Default::default(),
+            waits_for_you: false,
+            line: None,
+            question: None,
+            from_project: None,
+            from_space: None,
+            from_chat: Some(from_chat),
+            shown: None,
+        };
+        may(gateway_rpc::Finished { finished }.into())
+    };
+    assert!(finishes(work));
+    assert!(!finishes(own));
 }

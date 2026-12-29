@@ -65,6 +65,11 @@ fn a_profile_called_after_its_agent_doesnt_take_the_agent_out_of_reports() {
         ..Project::default()
     };
     state.projects.insert(ProjectId::made_at(1), project);
+    let chats = ChatRoom {
+        group: Some("Acme".to_owned()),
+        ..ChatRoom::default()
+    };
+    state.chats.insert(ChatId::made_at(1), chats);
     for (at, name) in ["Claude", "Work Claude"].into_iter().enumerate() {
         let profile = Profile {
             name: name.to_owned(),
@@ -77,7 +82,7 @@ fn a_profile_called_after_its_agent_doesnt_take_the_agent_out_of_reports() {
             .insert(ProfileId::made_at(at as u64), profile);
     }
     let names: Vec<_> = state.names_people_gave().collect();
-    assert_eq!(names, ["gpu-01", "claude", "Work Claude"]);
+    assert_eq!(names, ["gpu-01", "claude", "Chats in Acme", "Work Claude"]);
 }
 
 #[test]
@@ -123,14 +128,15 @@ fn each_group_a_profile_is_in_gets_one_place_for_chats() {
         state.profiles.insert(id, profile);
     }
     state.settle(1);
-    let chats = state.chats().map(|id| &state.projects[&id]);
-    let chats: BTreeSet<_> = chats.map(|it| (&*it.name, it.group.as_deref())).collect();
+    let chats = state.chats.values();
+    let chats: BTreeSet<_> = chats.map(|it| (it.name(), it.group.as_deref())).collect();
     let both = [("Chats", None), ("Chats in Work", Some("Work"))];
+    let both = both.map(|(name, group)| (name.to_owned(), group));
     assert_eq!(chats, BTreeSet::from(both));
-    assert_eq!(state.real_projects().count(), 0);
+    assert_eq!(state.projects, BTreeMap::new(), "a chat is no project");
     for (id, profile) in &state.profiles {
-        let chats = state.chats_of(*id).unwrap();
-        assert_eq!(state.projects[&chats].group, profile.group);
+        let chats = state.chat_of(*id).unwrap();
+        assert_eq!(state.chats[&chats].group, profile.group);
     }
     let settled = state.clone();
     state.settle(2);

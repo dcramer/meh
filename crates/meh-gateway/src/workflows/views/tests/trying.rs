@@ -480,6 +480,24 @@ async fn an_agent_hears_of_each_part_and_only_then_its_tests_run() {
     let watches = |look: &Look| matches!(look, Look::Read { path } if path.ends_with(TEST));
     assert!(!tried.read.iter().any(|its| watches(&its.look)));
 
+    let listed = gateway.index().threads[&desk.thread].clone();
+    let profile = listed.summary.profile;
+    let chat = gateway.index().state.chat_of(profile).unwrap();
+    let moves_to = |target| {
+        let summary = Box::new(listed.summary.clone());
+        let (worker, link) = desk.worker;
+        let thread = desk.thread;
+        let report = Report::Thread {
+            thread,
+            target,
+            summary,
+        };
+        gateway.report(worker, link, vec![report]).unwrap();
+    };
+    moves_to(chat.into());
+    assert_eq!(found(&tries().await.report), all, "also from a chat");
+    moves_to(listed.target);
+
     desk.writes(&with_a_page("render() { throw new Error(\"No luck\"); }"));
     let tried = tries().await;
     assert!(tried.problem.unwrap().contains("No luck"));

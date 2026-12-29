@@ -22,7 +22,7 @@ impl Home {
         let thread = self.start.id;
         let hello = Report::Hello {
             info: self.gateway.index().workers[&on.id].clone(),
-            threads: [(thread, (self.start.project.into(), self.its()))].into(),
+            threads: [(thread, (self.start.target, self.its()))].into(),
             projects: Default::default(),
             profiles: Default::default(),
             there: there.map(|there| (thread, there)).into_iter().collect(),
@@ -98,7 +98,7 @@ async fn an_older_device_says_it_all_in_one_and_its_threads_get_it() {
     assert_eq!(shown().in_one, Default::default());
 
     let comes_back = |info: &WorkerInfo| {
-        let its = [(thread, (home.start.project, home.its()))];
+        let its = [(thread, (home.project(), home.its()))];
         home.near.reports(&home.gateway, hello(info.clone(), its));
     };
     comes_back(&info);

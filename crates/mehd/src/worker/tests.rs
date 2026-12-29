@@ -1475,6 +1475,8 @@ async fn looking_something_up_never_waits_for_what_is_being_saved() {
     let _saving = worker.shared.store.lock();
     let _saves_too = lock_database(&bench.dir.join("threads.db"));
     let search = SearchThreads {
+        chat: None,
+        knows_chats: true,
         words: "axe".into(),
         project: None,
         file: None,
@@ -3498,6 +3500,7 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
         ("Slow", "Stopped.", SubthreadEnd::Stopped),
     ] {
         let news = Finished {
+            from_chat: None,
             thread: kid,
             parent: thread,
             title: title.into(),

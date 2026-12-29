@@ -35,8 +35,9 @@ use meh_link::{
 };
 use meh_proto::{
     extension::ExtensionId,
-    id::{ProfileId, ProjectId},
+    id::ProfileId,
     profile::{Account, Harness},
+    thread::ThreadTarget,
 };
 use std::iter;
 
@@ -385,13 +386,14 @@ impl Shell {
 
     pub fn new_thread_with(&mut self, id: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.hub.read(cx).index.state;
-        let suits = |project: &ProjectId| placement::suits(state, *project, id);
-        let suiting: Vec<_> = state.projects.keys().copied().filter(suits).collect();
+        let suits = |target: &ThreadTarget| placement::suits(state, *target, id);
+        let suiting: Vec<_> = compose::targets(state).filter(suits).collect();
         let last = self.hub.read(cx).prefs.last_project;
-        let project = compose::likely_project(state, suiting.iter().copied(), last);
+        let last = last.map(|its| state.resolve_target(its));
+        let target = compose::likely_target(suiting.iter().copied(), last);
         match (suiting.is_empty(), state.profiles.get(&id)) {
             (false, _) => {
-                self.go(At::New(project), window, cx);
+                self.go(At::New(target), window, cx);
                 self.start_with(|start| start.pick_profile(id), window, cx);
             }
             (

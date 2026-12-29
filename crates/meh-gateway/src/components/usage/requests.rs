@@ -3,9 +3,12 @@ use crate::{
     Gateway, Result, View, now_ms,
     shared::{access::Caller, api::Routes},
 };
-use meh_link::api::{
-    activity::{Activity, GetActivity},
-    usage::{Below, GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
+use meh_link::{
+    api::{
+        activity::{Activity, GetActivity},
+        usage::{Below, GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
+    },
+    legacy_chats::{Retarget as _, as_chat_in, as_project},
 };
 use std::{collections::BTreeSet, iter::once};
 
@@ -25,9 +28,10 @@ fn parents(view: &View) -> Parents {
     threads.map(|(id, its)| (*id, its.summary.parent)).collect()
 }
 
-pub async fn get_activity(gateway: Gateway, _: Caller, asked: GetActivity) -> Result<Activity> {
+pub async fn get_activity(gateway: Gateway, _: Caller, mut asked: GetActivity) -> Result<Activity> {
     let (book, knows) = gateway.with(|core| {
         let view = core.view();
+        asked.retarget(&as_chat_in(&view.index().state.chat_ids()));
         let parents = parents(&view);
         let state = &view.index().state;
         let ids = state.profiles.keys();
@@ -41,6 +45,9 @@ pub async fn get_activity(gateway: Gateway, _: Caller, asked: GetActivity) -> Re
         for part in &mut found.projects {
             part.name = state.projects.get(&part.id).map(|its| its.name.clone());
         }
+        for part in &mut found.chats {
+            part.name = state.chats.get(&part.id).map(|its| its.name());
+        }
         for part in &mut found.profiles {
             part.name = state.profiles.get(&part.id).map(|its| its.name.clone());
         }
@@ -52,6 +59,9 @@ pub async fn get_activity(gateway: Gateway, _: Caller, asked: GetActivity) -> Re
             part.name = listed.map(|listed| listed.summary.title.clone());
         }
     });
+    if !asked.knows_chats {
+        found.chats_to_projects();
+    }
     Ok(found)
 }
 
@@ -59,6 +69,9 @@ pub async fn get_usage(gateway: Gateway, _: Caller, asked: GetUsage) -> Result<U
     let book = gateway.with(|core| book(&core.view()));
     let mut used = book.used(asked.since.starts())?;
     used.retain(|used| used.target.is_shown_if(asked.knows_spaces));
+    if !asked.knows_chats {
+        used.retarget(&as_project);
+    }
     let threads: BTreeSet<_> = used.iter().map(|used| used.thread).collect();
     let titles = gateway.with(|core| {
         let view = core.view();

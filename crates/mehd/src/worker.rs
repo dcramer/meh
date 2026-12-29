@@ -1093,7 +1093,7 @@ impl Worker {
         Ok(self.shared.look_up(|reads| reads.projects())?)
     }
 
-    pub fn move_threads(&self, from: ProjectId, to: ProjectId) -> Result<()> {
+    pub fn move_threads(&self, from: ProjectId, to: ThreadTarget) -> Result<()> {
         Ok(self
             .shared
             .store

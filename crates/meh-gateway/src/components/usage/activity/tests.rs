@@ -27,6 +27,8 @@ fn id<T: FromStr<Err: Debug>>(number: u64) -> T {
 
 fn asks(starts: &[u64]) -> GetActivity {
     GetActivity {
+        chat: None,
+        knows_chats: true,
         since: Periods::starting(starts.to_vec()).unwrap(),
         until_ms: None,
         focus_from_ms: None,

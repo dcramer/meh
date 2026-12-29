@@ -12,7 +12,7 @@ use meh_client::{
     compose::{self, Place, ProjectChoice},
     formatting, harness, limits,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
-    project_icon,
+    project_icon::{self, ProjectIcon},
     provider_keys::no_model_is_on,
     sidebar::Page,
     sign_ins::{self, key_refused},
@@ -62,12 +62,11 @@ impl Shell {
         };
         let index = &self.hub.read(cx).index;
         let icons = project_icon::all(&index.state.projects);
-        let is_chat = chosen.is_some_and(|project| index.state.is_for_chats(project));
-        let chat = index.state.chats().next().map(|id| {
-            let tile = icons.get(&id).cloned();
+        let is_chat = chosen.is_some_and(|target| target.is_chat());
+        let chat = index.state.chats.keys().next().map(|id| {
+            let id = *id;
             Line {
-                icon: tile.is_none().then(|| meh_client::project_icon(index, id)),
-                project_icon: tile,
+                project_icon: Some(ProjectIcon::Chat),
                 on: is_chat,
                 ..Line::new(compose::starts_in(index, id), |shell, window, cx| {
                     shell.new_chat(window, cx)
@@ -82,9 +81,9 @@ impl Shell {
                 Line {
                     icon: tile.is_none().then_some("folder"),
                     project_icon: tile,
-                    on: Some(id) == chosen,
+                    on: chosen.is_some_and(|its| its.is_in(id)),
                     ..Line::new(project.name, move |shell, window, cx| {
-                        shell.change_project(id, window, cx)
+                        shell.change_project(id.into(), window, cx)
                     })
                 }
             })
@@ -110,7 +109,7 @@ impl Shell {
             return vec![];
         };
         let hub = self.hub.read(cx);
-        let last = hub.prefs.last_place.get(&project);
+        let last = hub.prefs.last_place_of(project);
         let line = |place: Place| {
             let on = place.on.clone();
             let base = Line {
@@ -157,8 +156,8 @@ impl Shell {
     pub fn profile_lines(&self, cx: &App) -> Vec<Line> {
         let hub = self.hub.read(cx);
         let space = self.at.thread().and_then(|it| hub.board.space_start(it));
-        let project = match self.at {
-            At::New(Some(project)) => Some(project),
+        let target = match self.at {
+            At::New(Some(target)) => Some(target),
             _ if space.is_some() => None,
             _ => return vec![],
         };
@@ -184,9 +183,9 @@ impl Shell {
             }
             _ => "any device".to_owned(),
         };
-        let (candidates, hidden) = match (&space, project) {
+        let (candidates, hidden) = match (&space, target) {
             (Some((space, _)), _) => compose::space::candidates(&hub.index, *space, now),
-            (None, Some(project)) => compose::candidates(&hub.index, project, on, now),
+            (None, Some(target)) => compose::candidates(&hub.index, target, on, now),
             (None, None) => (vec![], 0),
         };
         let now_on = start.profile;
@@ -242,7 +241,7 @@ impl Shell {
                 note: true,
                 ..Line::new(
                     format!("{words} {are} in other groups."),
-                    move |shell, window, cx| match project {
+                    move |shell, window, cx| match target.and_then(|its| its.project()) {
                         Some(project) => shell.go(At::Project(project), window, cx),
                         None => shell.go(At::Settings(Page::Profiles), window, cx),
                     },

@@ -10,7 +10,7 @@ use meh_link::{
     api::views::{ClickInPanel, Looked},
     shared::PromptSource,
 };
-use meh_proto::id::ProjectId;
+use meh_proto::thread::ThreadTarget;
 use serde_json::{Value, json};
 use std::{
     ops::{Deref, DerefMut},
@@ -37,7 +37,7 @@ pub enum Confirmed {
     },
     Prompt {
         text: String,
-        project: Option<ProjectId>,
+        target: Option<ThreadTarget>,
         source: Option<PromptSource>,
     },
 }
@@ -183,7 +183,7 @@ impl HtmlView {
         &mut self,
         question: &str,
         text: String,
-        project: Option<ProjectId>,
+        target: Option<ThreadTarget>,
         source: Option<PromptSource>,
         from_html: bool,
     ) -> Value {
@@ -193,7 +193,7 @@ impl HtmlView {
             from_html,
             Confirmed::Prompt {
                 text,
-                project,
+                target,
                 source,
             },
         )

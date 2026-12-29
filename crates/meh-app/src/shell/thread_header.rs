@@ -62,15 +62,11 @@ impl Shell {
         }
         let small = |name| ui::icon(name).size(px(ICON)).text_color(look.faint);
         let project_mark = |target: ThreadTarget| {
-            target
-                .project()
-                .and_then(|project| project_icon::of(&index.state.projects, project))
+            project_icon::of_target(&index.state.projects, target)
                 .map(|icon| {
                     icon_tiles::project_tile_sized(&icon, px(14.), hub, cx).into_any_element()
                 })
-                .unwrap_or_else(|| {
-                    small(meh_client::project_icon(index, target)).into_any_element()
-                })
+                .unwrap_or_else(|| small(meh_client::target_icon(target)).into_any_element())
         };
         let (within, opens) = match meh_client::parent(index, thread) {
             Some((parent, title)) if meh_client::tabs::root_of(index, thread) == thread => {
@@ -82,18 +78,20 @@ impl Shell {
             None => {
                 let name = meh_client::project_name(index, target);
                 let aloud = format!("{name} settings");
-                let is_chat = index.state.is_for_chats(target);
                 let within = part("within", project_mark(target), name, aloud);
-                let opens = target.project().filter(|_| !is_chat).map(At::Project);
+                let opens = target.project().map(At::Project);
                 (Some(within), opens)
             }
         };
-        let elsewhere = meh_client::project_elsewhere(index, thread).map(|project| {
-            let name = meh_client::project_name(index, project);
-            let aloud = format!("{name} settings");
-            let part = part("project", project_mark(project.into()), name, aloud);
-            (part.flex_none().max_w(relative(0.35)), At::Project(project))
-        });
+        let elsewhere = meh_client::target_elsewhere(index, thread);
+        let elsewhere = elsewhere
+            .and_then(|target| target.project())
+            .map(|project| {
+                let name = meh_client::project_name(index, project);
+                let aloud = format!("{name} settings");
+                let part = part("project", project_mark(project.into()), name, aloud);
+                (part.flex_none().max_w(relative(0.35)), At::Project(project))
+            });
         let is_in_one = index.lives_in(thread) == Some(HabitatKind::Sandbox);
         let room = is_in_one.then(|| {
             div()

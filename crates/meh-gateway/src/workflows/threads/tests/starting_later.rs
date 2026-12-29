@@ -173,7 +173,7 @@ async fn a_new_thread_waits_for_a_device_and_starts_once_with_the_words_it_has_b
 #[tokio::test]
 async fn one_that_may_start_anywhere_waits_until_a_device_knows_what_it_has() {
     let mut queue = Queue::while_all_are_off();
-    let project = queue.home.start.project;
+    let project = queue.home.project();
     let cant_be_cloned = queue.home.bench.edits(|state| {
         state.projects.get_mut(&project).unwrap().remote = None;
     });
@@ -397,7 +397,7 @@ async fn it_waits_for_a_key_only_as_long_as_its_device_gets_it() {
         online: true,
         ..WorkerInfo::default()
     };
-    info.projects.has.insert(queue.home.start.project);
+    info.projects.has.insert(queue.home.project());
     let comes_back_as = |queue: &mut Queue, links| {
         let home = &mut queue.home;
         home.near.comes_back_as(&home.gateway, links);
@@ -596,7 +596,7 @@ async fn it_says_why_once_what_it_needs_was_removed_and_follows_a_replaced_devic
 
     let queue = Queue::waits_to_start().await;
     queue.sets(RemoveProject {
-        project: queue.home.start.project,
+        project: queue.home.project(),
     });
     meh_testing::comes_to_rest().await;
     let why = queue.why_not();

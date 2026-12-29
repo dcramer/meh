@@ -79,6 +79,7 @@ impl Managed {
                 first: First::default(),
                 words: String::new(),
                 knows_spaces: true,
+                knows_chats: true,
             },
             picked: BTreeMap::new(),
         }
@@ -185,7 +186,7 @@ impl Managed {
         let have_branches = self.have_branches(index);
         let have_folders = self.have_folders(index);
         let have_more = self.shows.which == PutAwayAs::Archived || below > 0;
-        let have_more = have_more && self.any_is_in(index, |project| !project.is_folder);
+        let have_more = have_more && (have_branches || self.have_chats());
         if have_more && have_branches {
             what.push_str(" and anything not committed");
         } else if have_more {
@@ -248,7 +249,11 @@ impl Managed {
     }
 
     fn have_branches(&self, index: &Index) -> bool {
-        self.any_is_in(index, |project| !project.is_for_chats && !project.is_folder)
+        self.any_is_in(index, |project| !project.is_folder)
+    }
+
+    fn have_chats(&self) -> bool {
+        self.picked.values().any(|its| its.target.is_chat())
     }
 
     fn have_folders(&self, index: &Index) -> bool {
@@ -473,20 +478,11 @@ mod tests {
             its.asks_to_delete(&bench.index).text,
             "Its conversation and all files are gone for good."
         );
-        bench
-            .index
-            .state
-            .projects
-            .get_mut(&chats)
-            .unwrap()
-            .is_folder = true;
-        bench
-            .index
-            .state
-            .projects
-            .get_mut(&chats)
-            .unwrap()
-            .is_for_chats = false;
+        let state = &mut bench.index.state;
+        state.projects.get_mut(&bench.project).unwrap().is_folder = true;
+        bench.index.threads.get_mut(&chat).unwrap().target = bench.project.into();
+        let mut its = Managed::on(bench.worker);
+        its.picks(&listed(&bench, &[], &its)[0]);
         assert_eq!(
             its.asks_to_expire(&bench.index).text,
             "The conversation and project folder stay. Everything else is deleted for good."

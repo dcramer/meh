@@ -7,7 +7,7 @@ use super::{
     setting::CantSet,
 };
 use crate::{
-    placement::{self, may_run},
+    placement::{self, may_run_in},
     servers::as_agents_know,
 };
 use meh_proto::{
@@ -310,6 +310,11 @@ impl ProjectScope {
         its.is_some_and(|its| its.projects.is_some())
     }
 
+    fn names_chats_in(&self, group: Option<&String>) -> bool {
+        let its = group.and_then(|group| self.groups.get(group));
+        its.is_some_and(|its| its.chats.is_some())
+    }
+
     fn has_by_default_in_groups(&self, outside: bool) -> bool {
         outside && !self.groups_stay_off
     }
@@ -323,18 +328,13 @@ impl ProjectScope {
 
     pub fn includes(&self, id: ProjectId, project: &Project) -> bool {
         let group = project.group.as_ref();
-        match project.is_for_chats {
-            true => self.has_chats_in(group),
-            false => {
-                let own = self.own_of(id, group);
-                own.unwrap_or_else(|| self.has_projects_in(group))
-            }
-        }
+        let own = self.own_of(id, group);
+        own.unwrap_or_else(|| self.has_projects_in(group))
     }
 
     pub fn differs_in(&self, id: ProjectId, project: &Project) -> bool {
         let group = project.group.as_ref();
-        let own = self.own_of(id, group).filter(|_| !project.is_for_chats);
+        let own = self.own_of(id, group);
         own.is_some_and(|on| on != self.has_projects_in(group))
     }
 
@@ -455,14 +455,13 @@ impl ProjectScope {
             }
     }
 
-    pub fn only_in(id: ProjectId, project: &Project) -> Self {
-        match (project.is_for_chats, &project.group) {
-            (false, _) => LegacyScope::Project(id).into(),
-            (true, None) => Self {
+    pub fn only_in_chats(group: Option<&String>) -> Self {
+        match group {
+            None => Self {
                 projects: false,
                 ..Self::OUTSIDE_GROUPS
             },
-            (true, Some(group)) => {
+            Some(group) => {
                 let its = InGroup {
                     chats: Some(true),
                     projects: Some(false),
@@ -501,10 +500,9 @@ impl ProjectScope {
         let its = project.group.as_ref();
         let its = its.and_then(|group| self.groups.get(group));
         let is_picked = self.differs_in(id, project);
-        let by_its_group = its.is_some_and(|its| match (is_picked, project.is_for_chats) {
-            (true, _) => its.picked.contains(&id),
-            (false, true) => its.chats.is_some(),
-            (false, false) => its.projects.is_some(),
+        let by_its_group = its.is_some_and(|its| match is_picked {
+            true => its.picked.contains(&id),
+            false => its.projects.is_some(),
         });
         (is_picked, by_its_group)
     }
@@ -554,10 +552,11 @@ impl ProjectScope {
         let was_there =
             |id: &ProjectId| now.is_some_and(|now| now.all_named().any(|its| its == *id));
         for id in self.all_named() {
-            match state.projects.get(&id) {
-                Some(its) if its.is_for_chats => return Err(CantSet::is_for_chats()),
-                None if !was_there(&id) => return Err(CantSet::Gone("project")),
-                _ => {}
+            if state.is_legacy_chat(id) {
+                return Err(CantSet::is_for_chats());
+            }
+            if !state.projects.contains_key(&id) && !was_there(&id) {
+                return Err(CantSet::Gone("project"));
             }
         }
         let is_there = |id: &ProjectId| state.projects.contains_key(id);
@@ -590,11 +589,11 @@ impl ProjectScope {
     }
 
     fn spelled_out(&self, state: &State) -> Self {
-        let mut chats = state.projects.iter().filter(|(_, its)| its.is_for_chats);
-        let on = state.real_projects();
+        let mut chats = state.chats.values();
+        let on = state.projects.iter();
         let on = on.filter(|(id, its)| self.includes(**id, its));
         Self {
-            chats: chats.all(|(id, its)| self.includes(*id, its)),
+            chats: chats.all(|its| self.has_chats_in(its.group.as_ref())),
             own: on.map(|(id, _)| (*id, true)).collect(),
             ..Self::NOWHERE
         }
@@ -621,7 +620,7 @@ impl ProjectScope {
                 (false, false) => None,
             }
         });
-        let own = state.real_projects();
+        let own = state.projects.iter();
         let own =
             own.filter(|(id, its)| self.differs_in(**id, its) && self.includes(**id, its) == on);
         let mut own: Vec<_> = own.map(|(_, its)| its.name.clone()).collect();
@@ -657,6 +656,15 @@ fn those_of(
     narrowest(its.map(|(connector, it)| (*connector, it, it.used_in.how_narrow(id, project))))
 }
 
+fn those_of_chats(
+    all: &BTreeMap<ConnectorId, Connector>,
+    group: Option<&String>,
+) -> BTreeSet<ConnectorId> {
+    let its = all.iter();
+    let its = its.filter(|(_, it)| it.used_in.has_chats_in(group));
+    narrowest(its.map(|(id, it)| (*id, it, (false, it.used_in.names_chats_in(group)))))
+}
+
 fn narrowest<'a>(
     all: impl Iterator<Item = (ConnectorId, &'a Connector, (bool, bool))>,
 ) -> BTreeSet<ConnectorId> {
@@ -672,22 +680,64 @@ fn narrowest<'a>(
 }
 
 impl State {
-    pub fn connector_access(&self, connector: ConnectorId, id: ProjectId) -> ProjectAccess {
-        let its = self.connectors.get(&connector).zip(self.projects.get(&id));
-        let Some((its, project)) = its else {
+    pub fn only_in(&self, target: ThreadTarget) -> Option<ProjectScope> {
+        match target {
+            ThreadTarget::Project(id) => {
+                let is_there = self.projects.contains_key(&id);
+                is_there.then(|| LegacyScope::Project(id).into())
+            }
+            ThreadTarget::Chat(id) => {
+                let its = self.chats.get(&id)?;
+                Some(ProjectScope::only_in_chats(its.group.as_ref()))
+            }
+            ThreadTarget::Space(_) => None,
+        }
+    }
+
+    pub fn access_of(&self, used_in: &ProjectScope, target: ThreadTarget) -> ProjectAccess {
+        if let ThreadTarget::Project(id) = target {
+            let its = self.projects.get(&id);
+            return its.map_or(ProjectAccess::Elsewhere, |its| used_in.access_of(id, its));
+        }
+        match self.includes_target(used_in, target) {
+            true => ProjectAccess::On,
+            false => ProjectAccess::Elsewhere,
+        }
+    }
+
+    pub fn connector_access(&self, connector: ConnectorId, target: ThreadTarget) -> ProjectAccess {
+        let Some(its) = self.connectors.get(&connector) else {
             return ProjectAccess::Elsewhere;
         };
-        let access = its.used_in.access_of(id, project);
-        let is_hidden = || !those_of(&self.connectors, id, project).contains(&connector);
+        let access = self.access_of(&its.used_in, target);
+        let is_hidden = || !self.narrowest_connectors(target).contains(&connector);
         match access {
             ProjectAccess::On if is_hidden() => ProjectAccess::Elsewhere,
             _ => access,
         }
     }
 
+    fn narrowest_connectors(&self, target: ThreadTarget) -> BTreeSet<ConnectorId> {
+        let its = match target {
+            ThreadTarget::Project(id) => {
+                let its = self.projects.get(&id);
+                its.map(|its| those_of(&self.connectors, id, its))
+            }
+            ThreadTarget::Chat(id) => {
+                let its = self.chats.get(&id);
+                its.map(|its| those_of_chats(&self.connectors, its.group.as_ref()))
+            }
+            ThreadTarget::Space(_) => Some(self.connectors_for(target)),
+        };
+        its.unwrap_or_default()
+    }
+
     pub fn share_connectors(&mut self) {
         for (id, project) in &mut self.projects {
             project.connectors = those_of(&self.connectors, *id, project);
+        }
+        for chat in self.chats.values_mut() {
+            chat.connectors = those_of_chats(&self.connectors, chat.group.as_ref());
         }
     }
 
@@ -755,15 +805,24 @@ impl State {
                 let its = self.spaces.get(&id);
                 its.is_some_and(|its| used_in.has_projects_in(its.group.as_ref()))
             }
+            ThreadTarget::Chat(id) => {
+                let its = self.chats.get(&id);
+                its.is_some_and(|its| used_in.has_chats_in(its.group.as_ref()))
+            }
         }
     }
 
     pub fn connectors_for(&self, target: ThreadTarget) -> BTreeSet<ConnectorId> {
-        let Some(space) = target.space() else {
-            let project = self.project_of(target);
-            return project
-                .map(|its| its.connectors.clone())
-                .unwrap_or_default();
+        let space = match target {
+            ThreadTarget::Project(id) => {
+                let its = self.projects.get(&id).map(|its| its.connectors.clone());
+                return its.unwrap_or_default();
+            }
+            ThreadTarget::Chat(id) => {
+                let its = self.chats.get(&id).map(|its| its.connectors.clone());
+                return its.unwrap_or_default();
+            }
+            ThreadTarget::Space(id) => id,
         };
         let Some(space) = self.spaces.get(&space) else {
             return BTreeSet::new();
@@ -778,8 +837,14 @@ impl State {
         let Some(device) = self.devices.get(&device) else {
             return false;
         };
-        let mut all = self.projects.iter();
-        all.any(|(id, its)| may_run(device, its).is_ok() && self.uses(*id, extension))
+        let projects = self.projects.keys().copied().map(ThreadTarget::Project);
+        let chats = self.chats.keys().copied().map(ThreadTarget::Chat);
+        let mut all = projects.chain(chats);
+        all.any(|target| {
+            let group = self.group_of(target);
+            group.is_some_and(|group| may_run_in(device, group).is_ok())
+                && self.uses(target, extension)
+        })
     }
 
     pub fn connectors_only_for(&self, project: ProjectId) -> impl Iterator<Item = ConnectorId> {

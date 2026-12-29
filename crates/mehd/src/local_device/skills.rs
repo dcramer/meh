@@ -25,7 +25,7 @@ use meh_link::{
     shared::{SkillOrigin, State, ToolOwner},
 };
 use meh_proto::{
-    id::{ProjectId, SpaceId, ThreadId},
+    id::{ChatId, ProjectId, SpaceId, ThreadId},
     skills::{Skill, pack_name},
     thread::ThreadTarget,
 };
@@ -57,6 +57,7 @@ pub struct Skills {
 pub struct Known {
     given: Vec<GivenSkill>,
     for_projects: BTreeMap<ProjectId, Vec<String>>,
+    for_chats: BTreeMap<ChatId, Vec<String>>,
     for_spaces: BTreeMap<SpaceId, Vec<String>>,
     sources: BTreeMap<String, String>,
 }
@@ -72,6 +73,9 @@ impl Known {
             .keys()
             .map(|project| (*project, its((*project).into())));
         self.for_projects = all.filter(|(_, its)| !its.is_empty()).collect();
+        let chats = state.chats.keys();
+        let chats = chats.map(|chat| (*chat, its(ThreadTarget::Chat(*chat))));
+        self.for_chats = chats.filter(|(_, its)| !its.is_empty()).collect();
         let spaces = state.spaces.keys();
         let spaces = spaces.map(|space| (*space, its(ThreadTarget::Space(*space))));
         self.for_spaces = spaces.filter(|(_, its)| !its.is_empty()).collect();
@@ -84,6 +88,10 @@ impl Known {
         let repositories = match target {
             ThreadTarget::Project(project) => self.for_projects.get(&project),
             ThreadTarget::Space(space) => self.for_spaces.get(&space),
+            ThreadTarget::Chat(chat) => {
+                let before = || self.for_projects.get(&chat.as_project());
+                self.for_chats.get(&chat).or_else(before)
+            }
         };
         let repositories = repositories.into_iter().flatten();
         let skills = repositories.flat_map(|repository| {
@@ -216,10 +224,7 @@ impl LocalDevice {
                 ),
             }
         }
-        let Some(project) = target.project() else {
-            return ready;
-        };
-        match self.uncommitted(project).await {
+        match self.uncommitted_in(target).await {
             Ok((_, folder)) => ready.extend(folder),
             Err(error) => tracing::warn!(
                 "exception.message" = %error, "a thread starts without what isn't committed"
@@ -228,25 +233,31 @@ impl LocalDevice {
         ready
     }
 
-    pub(super) fn is_for_chats(&self, project: ProjectId) -> bool {
-        self.state().is_for_chats(project)
+    async fn uncommitted_in(
+        &self,
+        target: ThreadTarget,
+    ) -> Result<(Vec<String>, Option<PathBuf>), String> {
+        match target.project() {
+            Some(project) => self.uncommitted(project).await,
+            None => Ok(Default::default()),
+        }
     }
 
     pub(super) fn is_folder(&self, project: ProjectId) -> bool {
         self.state().is_folder(project)
     }
 
-    async fn as_a_new_thread_has_it(&self, project: ProjectId) -> Result<PathBuf, String> {
+    async fn as_a_new_thread_has_it(&self, target: ThreadTarget) -> Result<PathBuf, String> {
+        let Some(project) = target.project() else {
+            return self.lay_out_for_agents(|| Ok(ForAgents::default())).await;
+        };
         if self.is_folder(project) {
             return self
                 .known_checkout(project)?
                 .ok_or_else(|| "that project isn't on this device".to_owned());
         }
         let Some(repo) = self.find_checkout(project).await? else {
-            return match self.is_for_chats(project) {
-                true => self.lay_out_for_agents(|| Ok(ForAgents::default())).await,
-                false => Err("that project isn't on this device".to_owned()),
-            };
+            return Err("that project isn't on this device".to_owned());
         };
         let fetch = async {
             let git_proxy = self
@@ -299,7 +310,7 @@ impl LocalDevice {
                 let its = habitat.for_agents().await.map_err(error_string)?;
                 self.lay_out_for_agents(|| Ok(its)).await
             }
-            None => self.as_a_new_thread_has_it(of.project).await,
+            None => self.as_a_new_thread_has_it(of.target).await,
         }
     }
 
@@ -310,7 +321,7 @@ impl LocalDevice {
         let agent = self.state().profiles.get(&of.profile).map(|it| it.harness);
         let agent = agent.ok_or("this device doesn't know that profile yet")?;
         let (folder, uncommitted) =
-            tokio::join!(self.its_folder(&of), self.uncommitted(of.project));
+            tokio::join!(self.its_folder(&of), self.uncommitted_in(of.target));
         let folder = folder?;
         if !folder.is_dir() {
             return Err("that project's folder isn't there now".to_owned());

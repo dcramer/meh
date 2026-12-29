@@ -201,6 +201,7 @@ async fn an_older_device_sends_news_without_a_line_and_isnt_asked_to_keep_it() {
     let parent = apart.starts(&apart.there, "Parent", None).await;
     apart.knows(parent).await;
     let older = |parent| Finished {
+        from_chat: None,
         thread: ThreadId::made_at(7),
         parent,
         title: "Old".into(),

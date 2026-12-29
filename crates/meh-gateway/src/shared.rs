@@ -6,6 +6,7 @@ pub mod devices;
 pub mod error;
 pub mod flags;
 pub mod github;
+pub mod legacy_chats;
 pub mod partial_file;
 #[cfg_attr(
     not(test),

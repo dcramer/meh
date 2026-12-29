@@ -44,15 +44,16 @@ fn sources_for_device<'a>(
 ) -> impl Iterator<Item = (&'a SkillOrigin, &'a Source)> {
     let index = view.index();
     let settings = &index.state;
-    let projects = settings.projects.keys().copied();
-    let projects = projects.filter(|project| {
-        is_for(settings, worker, *project) && placement::runs(index, worker, *project).is_ok()
+    let projects = settings.projects.keys().copied().map(ThreadTarget::Project);
+    let chats = settings.chats.keys().copied().map(ThreadTarget::Chat);
+    let shared = projects.chain(chats).filter(|target| {
+        is_for(settings, worker, *target) && placement::runs(index, worker, *target).is_ok()
     });
     let spaces = index.spaces.iter();
     let spaces = spaces.filter(|(_, its)| its.owner_device_id == worker && !its.unavailable);
     let spaces = spaces.filter(|(space, _)| placement::runs_space(index, worker, **space).is_ok());
     let spaces = spaces.map(|(space, _)| ThreadTarget::Space(*space));
-    let targets: Vec<_> = projects.map(ThreadTarget::from).chain(spaces).collect();
+    let targets: Vec<_> = shared.chain(spaces).collect();
     let sources = view.mine::<State>().sources.iter();
     let sources = sources.map(|(from, source)| (from, &**source));
     sources.filter(move |(from, source)| {

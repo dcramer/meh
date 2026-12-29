@@ -25,8 +25,9 @@ use meh_proto::{
     content::{Block, Data},
     event::{CheckedOut, Event, EventKind},
     id::{BlobId, DeviceId},
+    thread::ThreadTarget,
 };
-use std::{collections::BTreeSet, time::Duration};
+use std::{borrow::Cow, collections::BTreeSet, time::Duration};
 
 const AT_ONCE: usize = 50;
 const EVENTS: usize = 500;
@@ -157,7 +158,6 @@ fn ready(view: &View, used: &TurnUsed) -> Option<Ready> {
     let state = &index.state;
     let profile = state.profiles.get(&used.profile);
     let harness = profile.map(|profile| profile.harness);
-    let project = state.project_of(used.target);
     Some(Ready {
         worker,
         device: state.device_name(worker),
@@ -165,12 +165,17 @@ fn ready(view: &View, used: &TurnUsed) -> Option<Ready> {
             used: used.clone(),
             agent: harness.map_or("", |harness| harness.name()),
             provider: harness.map_or("", |harness| harness.provider()),
-            project: project.map(|project| project.name.clone()),
+            project: match used.target {
+                ThreadTarget::Project(_) | ThreadTarget::Chat(_) => {
+                    state.target_name(used.target).map(Cow::into_owned)
+                }
+                ThreadTarget::Space(_) => None,
+            },
             title: listed.summary.title.clone(),
             user_id: user_id(view),
             user_name: user_name(view),
         },
-        is_a_chat: state.is_for_chats(used.target),
+        is_a_chat: used.target.is_chat(),
         sender: Sender::now(view)?,
     })
 }

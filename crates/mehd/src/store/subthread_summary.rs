@@ -39,6 +39,7 @@ pub fn of(
         question: question.map(Box::new),
         from_project: None,
         from_space: None,
+        from_chat: None,
         shown: shown.map(Box::new),
     })
 }
@@ -88,6 +89,7 @@ pub fn of_deleted(thread: ThreadId, parent: ThreadId, summary: &Summary) -> Fini
         question: None,
         from_project: None,
         from_space: None,
+        from_chat: None,
         shown: None,
     }
 }

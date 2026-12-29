@@ -59,7 +59,7 @@ use meh_link::{
         settings::{ChangeSettings, SetHeardAs, SetWord},
         sign_ins::SignInTo,
         skill_sources::{ReadSkill, SetSkills},
-        skills::{GetProjectSkills, GetThreadSkills},
+        skills::{GetChatSkills, GetProjectSkills, GetThreadSkills},
         terminals::TerminalNews,
         threads::{
             ActOnSuggestion, AnswerQuestion, ArchiveThread, AsksAThread as _, BeginEdit,
@@ -782,7 +782,9 @@ impl Mock {
                 world.broadcast(Told::News(News::All { index }));
                 reply(&())
             }
-            GetProjectSkills::NAME => reply(&skills::there(&world.index, None)),
+            GetProjectSkills::NAME | GetChatSkills::NAME => {
+                reply(&skills::there(&world.index, None))
+            }
             GetThreadSkills::NAME => {
                 let asked: GetThreadSkills = parse(body)?;
                 reply(&skills::there(&world.index, Some(asked.thread)))
@@ -1173,7 +1175,7 @@ impl Mock {
         let summary = Summary::start(&first).map_err(|e| ClientError::Unreadable(e.to_string()))?;
         let mut log = ThreadLog {
             worker,
-            target: start.project.into(),
+            target: start.target,
             events: vec![first],
             summary,
             blobs: HashMap::new(),
@@ -1198,10 +1200,8 @@ impl Mock {
             listed: Box::new(listed),
         }));
         if let Some(source) = &start.prompt_source
-            && world
-                .index
-                .state
-                .remember_prompt_project(source, start.project)
+            && let Some(project) = start.target.project()
+            && world.index.state.remember_prompt_project(source, project)
         {
             world.says_settings();
         }
@@ -1349,9 +1349,7 @@ impl Fake for Mock {
             if !log.target.is_shown_if(search.knows_spaces) {
                 continue;
             }
-            if let Some(project) = search.project
-                && !log.target.is_in(project)
-            {
+            if search.target().is_some_and(|only| log.target != only) {
                 continue;
             }
             let mut matches = vec![];

@@ -87,6 +87,8 @@ fn prints(block: &Block) -> bool {
 
 fn finds(store: &Store, words: &str) -> bool {
     let search = SearchThreads {
+        chat: None,
+        knows_chats: true,
         words: words.into(),
         project: None,
         file: None,

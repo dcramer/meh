@@ -80,7 +80,10 @@ fn has_it(settings: &shared::State, extension: &str, package: &str, origin: Orig
 }
 
 fn is_hidden_there(settings: &shared::State, asked_in: Option<ProjectId>, extension: &str) -> bool {
-    asked_in.is_some_and(|project| is_hidden(settings, project, name_of(extension)))
+    asked_in.is_some_and(|project| {
+        let target = settings.resolve_target(project);
+        is_hidden(settings, target, name_of(extension))
+    })
 }
 
 fn have_it(settings: &shared::State, extension: &str) -> Moot {
@@ -216,8 +219,8 @@ impl InstallExtension {
             return Some(its);
         }
         let is_visible = |listed: &String| {
-            let project = self.asked_in;
-            project.is_none_or(|project| is_visible(settings, project, listed))
+            let target = self.asked_in.map(|its| settings.resolve_target(its));
+            target.is_none_or(|target| is_visible(settings, target, listed))
         };
         let mut others = self.of_that_name(state);
         let has_another = others.any(|(listed, _)| is_visible(listed));

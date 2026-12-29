@@ -7,11 +7,11 @@ use crate::{
 use meh_link::{
     api::{
         Index, SkillsThere, WantSkills, Whose,
-        skills::{GetProjectSkills, GetThreadSkills, On},
+        skills::{GetChatSkills, GetProjectSkills, GetThreadSkills, On},
     },
     client::ClientError,
 };
-use meh_proto::{command, id::ThreadId};
+use meh_proto::{command, id::ThreadId, thread::ThreadTarget};
 use std::{ops::Range, sync::Arc};
 
 impl Query for WantSkills {
@@ -54,18 +54,32 @@ impl Query for WantSkills {
             let there = match of {
                 Whose::Thread { thread } => gets.ask(GetThreadSkills { thread, wait }).await,
                 Whose::New {
-                    project,
+                    target,
                     profile,
                     on,
                 } => {
                     let on = On(on);
-                    let asked = GetProjectSkills {
-                        project,
-                        profile,
-                        on,
-                        wait,
-                    };
-                    gets.ask(asked).await
+                    match target {
+                        ThreadTarget::Project(project) => {
+                            let asked = GetProjectSkills {
+                                project,
+                                profile,
+                                on,
+                                wait,
+                            };
+                            gets.ask(asked).await
+                        }
+                        ThreadTarget::Chat(chat) => {
+                            let asked = GetChatSkills {
+                                chat,
+                                profile,
+                                on,
+                                wait,
+                            };
+                            gets.ask(asked).await
+                        }
+                        ThreadTarget::Space(_) => Ok(SkillsThere::default()),
+                    }
                 }
             }?;
             if wait && there.is_looking {

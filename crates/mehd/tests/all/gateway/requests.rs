@@ -100,6 +100,7 @@ async fn what_an_app_changes_about_a_thread_and_its_usage_come_back() {
     let since = Periods::starting(vec![0]).unwrap();
     let kept = async || {
         app.ask(GetUsage {
+            knows_chats: true,
             since: since.clone(),
             knows_spaces: true,
         })

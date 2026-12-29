@@ -128,6 +128,8 @@ pub struct ListNotifications {
     pub latest: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub knows_spaces: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub knows_chats: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

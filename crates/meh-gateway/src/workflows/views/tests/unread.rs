@@ -422,6 +422,7 @@ async fn older_and_newer_clients_exchange_index_without_breaking() {
         acme.gateway.clone(),
         acme.caller(),
         GetIndex {
+            knows_chats: true,
             asks_for_views: true,
             asks_for_facts: false,
             knows_extensions: 18,
@@ -438,6 +439,7 @@ async fn older_and_newer_clients_exchange_index_without_breaking() {
         acme.gateway.clone(),
         acme.caller(),
         GetIndex {
+            knows_chats: true,
             asks_for_views: true,
             asks_for_facts: false,
             knows_extensions: API,

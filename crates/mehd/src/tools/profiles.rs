@@ -9,7 +9,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::ModelChoice,
-    id::{ProfileId, ProjectId, ThreadId},
+    id::{ProfileId, ThreadId},
     profile::Model,
     thread::ThreadTarget,
 };
@@ -76,13 +76,11 @@ pub async fn list(local_device: &LocalDevice, thread: ThreadId, target: ThreadTa
 
 pub async fn usual_choice(
     local_device: &LocalDevice,
-    project: ProjectId,
+    target: ThreadTarget,
     profile: ProfileId,
     effort: Option<String>,
 ) -> cli_error::Result<ModelChoice> {
-    let found = usable(local_device, project.into(), Some(profile))
-        .await?
-        .pop();
+    let found = usable(local_device, target, Some(profile)).await?.pop();
     let found = found.ok_or_else(|| {
         CliError::from("that profile isn't signed in on any device that can run this project")
             .hint("profile_list, to see the ones that are")
@@ -99,10 +97,10 @@ pub async fn usual_choice(
     })
 }
 
-pub fn called(state: &State, project: ProjectId, wanted: &str) -> cli_error::Result<ProfileId> {
+pub fn called(state: &State, target: ThreadTarget, wanted: &str) -> cli_error::Result<ProfileId> {
     let all = state.profiles.keys().copied();
     let all: Vec<_> = all
-        .filter(|id| placement::is_for(state, project, *id))
+        .filter(|id| placement::is_for(state, target, *id))
         .collect();
     let its = all.iter().copied();
     let mut its: Vec<_> = its
@@ -190,7 +188,7 @@ mod tests {
     use meh_link::api::profiles::ProfileState;
     use meh_link::shared::{Profile, Project};
     use meh_proto::{
-        id::KeyId,
+        id::{KeyId, ProjectId},
         profile::{Account, Harness},
     };
     use serde_json::{Value, json};
@@ -215,6 +213,7 @@ mod tests {
         let mut state = State::default();
         let project = ProjectId::made_at(1);
         state.projects.insert(project, Project::default());
+        let project = ThreadTarget::from(project);
         let key = KeyId::made_at(1);
         let paid_by = |harness| Profile {
             name: "Acme".into(),

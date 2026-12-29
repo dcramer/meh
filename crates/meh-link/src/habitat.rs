@@ -1,12 +1,13 @@
 use crate::{
     api::{Index, Listed, StartThread, WorkerInfo},
+    placement,
     shared::{Project, State},
 };
 use meh_proto::{
     compat_serde::lenient_de,
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness, SandboxAuth},
-    thread::Needs,
+    thread::{Needs, ThreadTarget},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -104,8 +105,13 @@ impl Wanted {
         }
     }
 
-    pub fn on(self, state: &State, project: ProjectId, device: DeviceId) -> HabitatKind {
-        self.given(state.habitat_on(project, device))
+    pub fn on(
+        self,
+        state: &State,
+        target: impl Into<ThreadTarget>,
+        device: DeviceId,
+    ) -> HabitatKind {
+        self.given(state.habitat_on(target, device))
     }
 }
 
@@ -120,9 +126,13 @@ impl State {
         self.devices.get(&device)?.habitat
     }
 
-    pub fn habitat_on(&self, project: ProjectId, device: DeviceId) -> HabitatKind {
+    pub fn habitat_on(&self, target: impl Into<ThreadTarget>, device: DeviceId) -> HabitatKind {
+        let project = match target.into() {
+            ThreadTarget::Project(id) => id,
+            ThreadTarget::Space(_) | ThreadTarget::Chat(_) => return HabitatKind::Worktree,
+        };
         let its = self.projects.get(&project);
-        if its.is_some_and(|its| its.is_for_chats || its.is_folder) {
+        if its.is_some_and(|its| its.is_folder) {
             return HabitatKind::Worktree;
         }
         let picked = [
@@ -137,7 +147,7 @@ impl State {
         if let Some(picked) = self.habitat_picked_for(device) {
             return picked == HabitatKind::Sandbox;
         }
-        let mut all = self.real_projects();
+        let mut all = self.projects.iter();
         self.habitat == HabitatKind::Sandbox
             || all.any(|(_, its)| its.habitat == Some(HabitatKind::Sandbox))
     }
@@ -211,6 +221,27 @@ pub fn could_be_in(kind: HabitatKind, project: &Project) -> Result<(), String> {
             "{name} is a folder, not a repository, so it can't run in a sandbox"
         )),
         HabitatKind::Sandbox => Ok(()),
+    }
+}
+
+pub fn suits_target(index: &Index, kind: HabitatKind, target: ThreadTarget) -> Result<(), String> {
+    match target {
+        ThreadTarget::Project(id) => suits_project(index, kind, id),
+        ThreadTarget::Space(_) | ThreadTarget::Chat(_) => suits_no_code(index, kind, target),
+    }
+}
+
+fn suits_no_code(index: &Index, kind: HabitatKind, target: ThreadTarget) -> Result<(), String> {
+    let name = index.state.target_name(target);
+    let name = name.ok_or_else(|| placement::was_removed(target))?;
+    could_be_without_code(kind, &name)
+}
+
+pub fn could_be_without_code(kind: HabitatKind, name: &str) -> Result<(), String> {
+    match kind {
+        HabitatKind::Worktree => Ok(()),
+        HabitatKind::Unknown => Err(format!("{name} needs a newer meh to start here")),
+        HabitatKind::Sandbox => Err(format!("{name} can't run in a sandbox")),
     }
 }
 

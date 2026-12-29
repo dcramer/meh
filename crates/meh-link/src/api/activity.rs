@@ -1,5 +1,8 @@
-use super::{endpoint::endpoint, usage::Periods};
-use meh_proto::id::{DeviceId, ProfileId, ProjectId, ThreadId};
+use super::{endpoint::endpoint, threads::only_target, usage::Periods};
+use meh_proto::{
+    id::{ChatId, DeviceId, ProfileId, ProjectId, ThreadId},
+    thread::ThreadTarget,
+};
 use serde::{Deserialize, Serialize};
 
 pub const MOST_ROWS: usize = 6;
@@ -22,6 +25,16 @@ pub struct GetActivity {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<DeviceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<ChatId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub knows_chats: bool,
+}
+
+impl GetActivity {
+    pub fn target(&self) -> Option<ThreadTarget> {
+        only_target(self.project, self.chat)
+    }
 }
 
 endpoint!(GetActivity: GET "/v2/activity" (), Read => Activity);
@@ -44,6 +57,12 @@ pub struct PartCounts {
     pub models: u64,
     pub devices: u64,
     pub threads: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub chats: u64,
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -60,6 +79,26 @@ pub struct Activity {
     pub models: Vec<Part<String>>,
     pub devices: Vec<Part<DeviceId>>,
     pub threads: Vec<Part<ThreadId>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub chats: Vec<Part<ChatId>>,
+}
+
+impl Activity {
+    pub fn projects_and_chats(&self) -> Vec<Part<ThreadTarget>> {
+        let projects = self.projects.iter().cloned().map(Part::of_target);
+        let chats = self.chats.iter().cloned().map(Part::of_target);
+        projects.chain(chats).collect()
+    }
+}
+
+impl<Id: Into<ThreadTarget>> Part<Id> {
+    fn of_target(self) -> Part<ThreadTarget> {
+        Part {
+            id: self.id.into(),
+            name: self.name,
+            amounts: self.amounts,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -1,5 +1,8 @@
 use super::metrics::sizes_on;
-use crate::{Gateway, Result, shared::access::Caller};
+use crate::{
+    Gateway, Result,
+    shared::{access::Caller, legacy_chats},
+};
 use meh_link::{
     api::threads::{ArchivedThreads, ListArchived, PutAwayAs},
     archived::archived,
@@ -21,6 +24,7 @@ pub async fn list_archived(
         let knows_spaces = asked.knows_spaces;
         let threads = &mut all.threads;
         threads.retain(|its| its.target.is_shown_if(knows_spaces));
+        legacy_chats::reply_as_known(asked.knows_chats, threads);
         Ok(all)
     })
 }

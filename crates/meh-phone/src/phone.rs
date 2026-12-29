@@ -1317,8 +1317,9 @@ impl Actor {
                 cursor,
             } => {
                 let new = |project| {
-                    let start = self.starting.in_project(&self.board.index, project);
-                    start.whose_skills(project)
+                    let index = &self.board.index;
+                    let target = index.state.resolve_target(project);
+                    self.starting.in_target(index, target).whose_skills(target)
                 };
                 let thread = thread.map(|thread| Whose::Thread { thread });
                 let of = thread.or_else(|| project.and_then(new));

@@ -555,11 +555,11 @@ pub fn skills_listing(
     repository: &str,
     asked_in: Option<ProjectId>,
 ) -> std::result::Result<Option<SkillsListing>, Moot> {
-    let project = asked_in.map(|project| {
-        let project = settings.projects.get(&project);
-        project.ok_or_else(|| Moot::Gone(PROJECT_IS_GONE.to_owned()))
+    let group = asked_in.map(|project| {
+        let group = settings.group_of(settings.resolve_target(project));
+        group.ok_or_else(|| Moot::Gone(PROJECT_IS_GONE.to_owned()))
     });
-    let asked_for = project.transpose()?.and_then(|its| its.group.clone());
+    let asked_for = group.transpose()?.cloned().flatten();
     if settings.skills.contains_key(repository) {
         return Ok(None);
     }

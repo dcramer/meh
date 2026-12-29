@@ -1309,7 +1309,7 @@ impl ViewHost for PanelViewHost<'_> {
                     .index
                     .threads
                     .get(&thread)
-                    .and_then(|listed| listed.target.project());
+                    .and_then(|listed| meh_client::id_across_versions(listed.target));
                 cx.emit(CardEvent::OpenPrompt {
                     text,
                     project,

@@ -48,12 +48,17 @@ pub async fn search(
     if !has_file && !words.contains(char::is_alphanumeric) {
         return Err(CliError::usage("give a word or a file to look for"));
     }
+    if target.space().is_some() {
+        return Err(CliError::refused(NOT_IN_A_PROJECT));
+    }
     let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let search = SearchThreads {
         words,
-        project: Some(target.as_project_or(NOT_IN_A_PROJECT)?),
+        project: target.project(),
+        chat: target.chat(),
         file,
         knows_spaces: true,
+        knows_chats: true,
     };
     let found = local_device.ask(worker_rpc::Search { search }).await?;
     let all = everyone(local_device, own, target).await?.all;

@@ -9,7 +9,7 @@ use crate::{
     shared::{
         access::Caller,
         api::{Goes, Listener, Routes, Software},
-        space_clients,
+        legacy_chats, space_clients,
     },
 };
 use hidden_spaces::HiddenSpaces;
@@ -82,6 +82,7 @@ pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Res
             asks_for_facts: asked.asks_for_facts,
             knows_extensions: asked.knows_extensions,
             knows_spaces: asked.knows_spaces,
+            knows_chats: asked.knows_chats,
         };
         if !asked.knows_spaces {
             HiddenSpaces::default().remove_from(&mut index);
@@ -90,6 +91,9 @@ pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Res
         filter_views(&mut index.views, asked.knows_extensions);
         if asked.knows_extensions < SINCE_PAGES {
             index.pages_unread.clear();
+        }
+        if !asked.knows_chats {
+            index.chats_to_projects();
         }
         index
     }))
@@ -126,6 +130,7 @@ fn only_its_own(index: &Index, worker: DeviceId) -> Index {
             ..DerivedStates::default()
         }),
         knows_extensions: index.knows_extensions,
+        knows_chats: index.knows_chats,
         ..Index::default()
     }
 }
@@ -173,7 +178,15 @@ fn filter_views(views: &mut Option<Vec<Place>>, knows_extensions: u32) {
     }
 }
 
-fn as_asked(gateway: &Gateway, mut news: News, asked: FollowNews) -> News {
+fn as_asked(gateway: &Gateway, news: News, asked: FollowNews) -> News {
+    let mut news = with_extensions_as_known(gateway, news, asked);
+    if !asked.knows_chats {
+        news.chats_to_projects(&legacy_chats::chat_ids(gateway));
+    }
+    news
+}
+
+fn with_extensions_as_known(gateway: &Gateway, mut news: News, asked: FollowNews) -> News {
     let (state, views) = match &mut news {
         News::All { index } => {
             if asked.knows_extensions < SINCE_PAGES {

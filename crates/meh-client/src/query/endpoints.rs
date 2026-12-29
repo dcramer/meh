@@ -15,8 +15,8 @@ use meh_link::api::projects::GetProjectOffers;
 use meh_link::api::projects::GetUnstarted;
 use meh_link::api::skill_sources::ReadSkill;
 use meh_link::api::skill_sources::ReadSkillFile;
-use meh_link::api::skills::GetProjectSkills;
 use meh_link::api::skills::GetThreadSkills;
+use meh_link::api::skills::{GetChatSkills, GetProjectSkills};
 use meh_link::api::threads::GetThread;
 use meh_link::api::threads::ListEvents;
 use meh_link::api::threads::ListScreens;
@@ -154,7 +154,7 @@ known! {
     GetKeysCredit: |it, index| Version::newest_of(ends_of(&index.state, it.key));
     GetKeysModels: |it, index| Version::newest_of(what_models_depend_on(&index.state, it.key));
     GetLoad: |_it, _index| Version::newest(),
-        kept as |it| GetLoad { knows_spaces: false, ..*it };
+        kept as |it| GetLoad { knows_spaces: false, knows_chats: false, ..*it };
     ListArchived: |it, index| {
         let there = index.threads.iter().filter(|(_, its)| its.worker == it.device);
         let archived = there.filter_map(|(id, its)| {
@@ -192,7 +192,11 @@ known! {
         let concerns = concerns.filter(|(_, all)| !all.is_empty()).collect::<Vec<_>>();
         let updated_ms = is_first.then_some(index.notifications.updated_ms);
         Version::newest_of((updated_ms, concerns))
-    }, kept as |it| ListNotifications { knows_spaces: false, ..it.clone() };
+    }, kept as |it| ListNotifications {
+        knows_spaces: false,
+        knows_chats: false,
+        ..it.clone()
+    };
 }
 
 macro_rules! reads {
@@ -214,6 +218,7 @@ reads!(
     GetOffers,
     GetPermission,
     GetProjectSkills,
+    GetChatSkills,
     ReadRequestedSkill,
     ReadRequestedSkillFile,
     ReadSkill,
@@ -241,6 +246,7 @@ mod tests {
     fn a_kept_answer_is_found_by_an_app_that_knows_spaces() {
         let device = DeviceId::made_at(1);
         let load = GetLoad {
+            knows_chats: true,
             device,
             knows_spaces: true,
         };

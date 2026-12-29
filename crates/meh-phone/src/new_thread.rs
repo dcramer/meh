@@ -6,16 +6,22 @@ use meh_client::{
     compose::{self, Candidate, Place, Start},
     formatting,
     harness::agent_icon,
-    limits, now_ms, project_icon, sign_ins,
+    id_across_versions, limits, now_ms,
+    project_icon::ProjectIcon,
+    sign_ins,
     system::{System, device_icon, place_icon},
+    target_icon,
 };
 use meh_link::{api::Index, placement, recent_defaults, shared::Where};
-use meh_proto::id::{ProfileId, ProjectId};
+use meh_proto::{
+    id::{ProfileId, ProjectId},
+    thread::ThreadTarget,
+};
 use serde_json::{Value, json};
 
 #[derive(Default)]
 pub struct Starting {
-    project: Option<ProjectId>,
+    target: Option<ThreadTarget>,
     choosing_project: bool,
     start: Start,
     told: Value,
@@ -23,26 +29,27 @@ pub struct Starting {
 
 impl Starting {
     pub fn project(&self) -> Option<ProjectId> {
-        self.project
+        self.target.and_then(|its| its.project())
     }
 
-    pub fn go_to(&mut self, index: &Index, project: ProjectId) {
-        self.start = self.start.for_project(index, project, None);
-        self.project = Some(project);
+    pub fn go_to(&mut self, index: &Index, target: impl Into<ThreadTarget>) {
+        let target = index.state.resolve_target(target);
+        self.start = self.start.for_project(index, target, None);
+        self.target = Some(target);
         self.choosing_project = false;
         self.told = Value::Null;
     }
 
     pub fn choose_project(&mut self) {
         self.start = Start::default();
-        self.project = None;
+        self.target = None;
         self.choosing_project = true;
         self.told = Value::Null;
     }
 
-    pub fn again(&mut self, project: ProjectId, start: Start) {
+    pub fn again(&mut self, target: ThreadTarget, start: Start) {
         self.start = start;
-        self.project = Some(project);
+        self.target = Some(target);
         self.choosing_project = false;
         self.told = Value::Null;
     }
@@ -56,10 +63,10 @@ impl Starting {
             }
             Pick::Profile { profile } => {
                 self.start.pick_profile(profile);
-                let is_chat = |its: &ProjectId| index.state.is_for_chats(*its);
-                let chats = self.project.filter(is_chat);
-                let chats = chats.and_then(|_| index.state.chats_of(profile));
-                if let Some(its) = chats.filter(|its| self.project != Some(*its)) {
+                let chat = self.target.filter(ThreadTarget::is_chat);
+                let chat = chat.and_then(|_| index.state.chat_of(profile));
+                let chat = chat.map(ThreadTarget::from);
+                if let Some(its) = chat.filter(|its| self.target != Some(*its)) {
                     self.go_to(index, its);
                 }
             }
@@ -71,26 +78,26 @@ impl Starting {
     }
 
     pub fn find(&self, index: &Index, list: &str, typed: &str) -> Vec<Row> {
-        let all = match self.project {
-            Some(project) => self.all(index, project),
+        let all = match self.target {
+            Some(target) => self.all(index, target),
             None if self.choosing_project => vec![self.projects(index, None)],
             None => vec![],
         };
         menu::find(all, list, typed)
     }
 
-    pub fn in_project(&self, index: &Index, project: ProjectId) -> Start {
-        match self.project == Some(project) {
+    pub fn in_target(&self, index: &Index, target: ThreadTarget) -> Start {
+        match self.target == Some(target) {
             true => self.start.clone(),
-            false => Start::usual(index, project, None),
+            false => Start::usual(index, target, None),
         }
     }
 
     pub fn news(&mut self, index: &Index) -> Option<Value> {
-        let said = match self.project {
-            Some(project) => {
-                self.start.complete(index, project, None);
-                self.view(index, project)
+        let said = match self.target {
+            Some(target) => {
+                self.start.complete(index, target, None);
+                self.view(index, target)
             }
             None if self.choosing_project => self.choosing_view(index),
             None => return None,
@@ -117,18 +124,18 @@ impl Starting {
         })
     }
 
-    fn view(&self, index: &Index, project: ProjectId) -> Value {
-        let lists = self.all(index, project);
+    fn view(&self, index: &Index, target: ThreadTarget) -> Value {
+        let lists = self.all(index, target);
         json!({
             "heard": "start",
-            "project": project,
-            "title": self.title(index, project, &lists),
+            "project": id_across_versions(target),
+            "title": self.title(index, target, &lists),
             "lists": with_a_choice(lists),
-            "notice": compose::notice(index, project, &self.start, now_ms()),
+            "notice": compose::notice(index, target, &self.start, now_ms()),
         })
     }
 
-    fn title(&self, index: &Index, project: ProjectId, lists: &[List]) -> Value {
+    fn title(&self, index: &Index, target: ThreadTarget, lists: &[List]) -> Value {
         let [name, under @ ..] = lists else {
             return Value::Null;
         };
@@ -137,7 +144,7 @@ impl Starting {
             let mark = (its.name != models::MODEL || !has_profile).then_some(&its.mark);
             json!({"mark": mark, "name": its.says})
         });
-        let choice = self.start.profile.zip(self.start.choice(index, project));
+        let choice = self.start.profile.zip(self.start.choice(index, target));
         let model = choice.map(|(profile, choice)| formatting::choice(index, profile, &choice));
         let said = lists
             .iter()
@@ -151,28 +158,29 @@ impl Starting {
         })
     }
 
-    fn all(&self, index: &Index, project: ProjectId) -> Vec<List> {
-        let projects = Some(self.projects(index, Some(project)));
-        let device = self.device(index, project);
-        let profile = self.profile(index, project);
-        let model = self.model(index, project);
+    fn all(&self, index: &Index, target: ThreadTarget) -> Vec<List> {
+        let projects = Some(self.projects(index, Some(target)));
+        let device = self.device(index, target);
+        let profile = self.profile(index, target);
+        let model = self.model(index, target);
         [projects, device, profile, model]
             .into_iter()
             .flatten()
             .collect()
     }
 
-    fn projects(&self, index: &Index, project: Option<ProjectId>) -> List {
-        let state = &index.state;
-        let icons = meh_client::project_icon::all(&state.projects);
-        let mark_of = |id: ProjectId| {
-            icons
-                .get(&id)
-                .map(Mark::project)
-                .unwrap_or_else(|| Mark::icon(project_icon(index, id)))
+    fn projects(&self, index: &Index, target: Option<ThreadTarget>) -> List {
+        let icons = meh_client::project_icon::all(&index.state.projects);
+        let mark_of = |target: ThreadTarget| {
+            let icon = match target {
+                ThreadTarget::Project(id) => icons.get(&id),
+                ThreadTarget::Chat(_) => Some(&ProjectIcon::Chat),
+                ThreadTarget::Space(_) => None,
+            };
+            icon.map_or_else(|| Mark::icon(target_icon(target)), Mark::project)
         };
-        let row = |id: ProjectId, name: String, is_chosen: bool| Row {
-            mark: mark_of(id),
+        let row = |id: ProjectId, target: ThreadTarget, name: String, is_chosen: bool| Row {
+            mark: mark_of(target),
             name,
             says: String::new(),
             is_refused: false,
@@ -181,30 +189,41 @@ impl Starting {
         };
         let profile = self.start.profile.filter(|_| self.start.picked.profile);
         let chats = recent_defaults::chats(index, profile);
-        let is_chat = project.is_some_and(|id| state.is_for_chats(id));
-        let chat = chats.map(|id| row(id, compose::starts_in(index, id), is_chat));
+        let is_chat = target.is_some_and(|its| its.is_chat());
+        let chat = chats.map(|id| {
+            let name = compose::starts_in(index, id);
+            row(id.as_project(), id.into(), name, is_chat)
+        });
         let real = compose::projects(index).into_iter();
-        let real = real.map(|its| row(its.id, its.name, Some(its.id) == project));
+        let real = real.map(|its| {
+            let is_chosen = target.is_some_and(|target| target.is_in(its.id));
+            row(its.id, its.id.into(), its.name, is_chosen)
+        });
         let rows: Vec<_> = chat.into_iter().chain(real).collect();
-        let used = |its: ProjectId| Pick::Project {
-            project: chats.filter(|_| state.is_for_chats(its)).unwrap_or(its),
+        let used = |target: ThreadTarget| {
+            let project = match target {
+                ThreadTarget::Project(id) => id,
+                ThreadTarget::Chat(id) => chats.unwrap_or(id).as_project(),
+                ThreadTarget::Space(_) => return None,
+            };
+            Some(Pick::Project { project })
         };
-        let last_used = recent_defaults::each(index, |its| its.target.project().map(used));
+        let last_used = recent_defaults::each(index, |its| used(its.target));
         let many = Many {
             title: "Projects",
             count: rows.len(),
             last_used: last_used.into_iter().flatten().collect(),
         };
-        let (mark, says) = match project {
-            Some(project) => (mark_of(project), compose::starts_in(index, project)),
+        let (mark, says) = match target {
+            Some(target) => (mark_of(target), compose::starts_in(index, target)),
             None => (Mark::icon("folder"), "Choose a project".to_owned()),
         };
         List::new("Project", mark, says, rows).shortened(&many)
     }
 
-    fn device(&self, index: &Index, project: ProjectId) -> Option<List> {
+    fn device(&self, index: &Index, target: ThreadTarget) -> Option<List> {
         let now = self.start.on.as_ref();
-        let [anywhere, _, devices] = compose::places(index, project, None);
+        let [anywhere, _, devices] = compose::places(index, target, None);
         let count = devices.len();
         let pick = |on: &Where| Pick::Device {
             device: match on {
@@ -241,22 +260,21 @@ impl Starting {
         has_several.then(|| List::new("Device", mark, says, rows).shortened(&many))
     }
 
-    fn model(&self, index: &Index, project: ProjectId) -> Option<List> {
+    fn model(&self, index: &Index, target: ThreadTarget) -> Option<List> {
         let profile = self.start.profile?;
-        let choice = self.start.choice(index, project)?;
-        let offered = self.start.offered(index, project);
+        let choice = self.start.choice(index, target)?;
+        let offered = self.start.offered(index, target);
         Some(models::list(index, profile, &choice, offered))
     }
 
-    fn profile(&self, index: &Index, project: ProjectId) -> Option<List> {
+    fn profile(&self, index: &Index, target: ThreadTarget) -> Option<List> {
         let now_on = self.start.profile?;
         let now = now_ms();
-        let (all, _) = compose::candidates(index, project, self.start.on.as_ref(), now);
+        let (all, _) = compose::candidates(index, target, self.start.on.as_ref(), now);
         let state = &index.state;
         let suits = |its: &Candidate| {
-            let chats = state.chats_of(its.profile);
-            let its_own = chats.filter(|_| state.is_for_chats(project));
-            placement::suits(state, its_own.unwrap_or(project), its.profile)
+            let chat = state.chat_of(its.profile).filter(|_| target.is_chat());
+            placement::suits(state, chat.map_or(target, ThreadTarget::from), its.profile)
         };
         let suited = all.into_iter().filter(suits).collect();
         Some(profile_list(index, suited, now_on, now))
@@ -439,7 +457,7 @@ mod tests {
         assert_eq!(chosen(&said, "Device"), [LAPTOP]);
         let notice = said["notice"].as_str().expect("it says it clones");
         assert!(notice.contains("clone it there first"), "{notice}");
-        let start = starting.in_project(&bench.index, bench.project);
+        let start = starting.in_target(&bench.index, bench.project.into());
         assert_eq!(start.on, Some(Where::Computer { id: bench.laptop }));
         assert_eq!(start.profile, Some(bench.profile));
 
@@ -489,7 +507,7 @@ mod tests {
         bench.index.models.insert(codex, its);
         let said = starting.news(&bench.index).expect("it changed");
         assert_eq!(lists(&said), ["Device"], "it moved to the one that can");
-        let start = starting.in_project(&bench.index, bench.project);
+        let start = starting.in_target(&bench.index, bench.project.into());
         assert_eq!(start.profile, Some(codex));
 
         let said = picked.news(&bench.index).expect("it changed");
@@ -568,9 +586,8 @@ mod tests {
         let its = bench.index.state.profiles.get_mut(&codex).unwrap();
         its.group = Some("Work".into());
         bench.index.state.settle(1);
-        let chats: Vec<_> = bench.index.state.chats().collect();
         let here = bench.index.workers.get_mut(&bench.laptop).unwrap();
-        here.projects.has.extend(chats);
+        here.threads.knows_chats = true;
         let mut starting = Starting::default();
         starting.go_to(&bench.index, bench.project);
         starting.pick(&bench.index, on(bench.laptop));
@@ -587,7 +604,7 @@ mod tests {
         assert_eq!(said["title"]["name"], "Chat");
         assert_eq!(chosen(&said, "Project"), ["Chat"]);
         let state = &bench.index.state;
-        assert_eq!(said["project"], json!(state.chats_of(bench.profile)));
+        assert_eq!(said["project"], json!(state.chat_of(bench.profile)));
 
         let profiles = rows(&said, "Profile").iter();
         let its = profiles.clone().find(|row| row["name"] == "Codex");
@@ -595,7 +612,7 @@ mod tests {
         let said = starting.news(&bench.index).expect("it changed");
         assert_eq!(chosen(&said, "Profile"), ["Codex"]);
         assert_eq!(chosen(&said, "Project"), ["Chat"]);
-        assert_eq!(said["project"], json!(state.chats_of(codex)));
+        assert_eq!(said["project"], json!(state.chat_of(codex)));
     }
 
     #[test]
@@ -691,7 +708,7 @@ mod tests {
         assert_eq!(rows(&said, "Model")[1]["says"], "No high effort");
 
         starting.pick(&bench.index, pick(&rows(&said, "Profile")[1]));
-        let start = starting.in_project(&bench.index, bench.project);
+        let start = starting.in_target(&bench.index, bench.project.into());
         assert_eq!(start.profile, Some(codex));
         let said = starting.news(&bench.index).expect("one change says both");
         assert_eq!(names(rows(&said, "Model")), ["Both", "GPT"]);
@@ -760,7 +777,7 @@ mod tests {
         );
         let other = ProjectId::made_at(9);
         assert_eq!(
-            starting.in_project(&bench.index, other),
+            starting.in_target(&bench.index, other.into()),
             Start::usual(&bench.index, other, None)
         );
     }

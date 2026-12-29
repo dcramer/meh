@@ -12,6 +12,7 @@ POST   /v2/builds/{sum}                 install  GiveBuildPart 1 MB
 POST   /v2/challenges                   anyone   MakeChallenge
 POST   /v2/chatgpt/sign-in              manage   StartChatGptSignIn
 POST   /v2/chatgpt/sign-in/finish       manage   FinishChatGptSignIn
+GET    /v2/chats/{chat}/skills          read     GetChatSkills
 POST   /v2/codes                        admin    MakeCode
 POST   /v2/codes/typed                  admin    TypeCode
 POST   /v2/commands/{command}/update    admin    UpdateCommand

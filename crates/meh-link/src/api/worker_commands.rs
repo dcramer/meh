@@ -13,6 +13,7 @@ use meh_proto::{
     id::{ProfileId, ProjectId, SpaceId, ThreadId},
     profile::{Harness, Model},
     skills::Skill,
+    thread::ThreadTarget,
 };
 
 requests! {
@@ -46,7 +47,8 @@ requests! {
         Models { profile: ProfileId } => Vec<Model>;
         Skills {
             profile: ProfileId,
-            project: ProjectId,
+            #[serde(flatten)]
+            target: ThreadTarget,
             #[serde(default)]
             thread: Option<ThreadId>,
         } => Vec<Skill>;

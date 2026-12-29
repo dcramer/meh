@@ -106,6 +106,7 @@ pub use meh_link::servers;
 use meh_link::{
     api::{Index, Listed, Threads},
     habitat::HabitatKind,
+    legacy_chats,
 };
 use meh_proto::{
     extension::ExtensionId,
@@ -114,6 +115,7 @@ use meh_proto::{
     ui::EXTENSION_PAGE,
 };
 use std::{
+    borrow::Cow,
     str::FromStr,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -174,12 +176,11 @@ pub fn parent(index: &Index, thread: ThreadId) -> Option<(ThreadId, String)> {
     Named::new(index, &NONE).parent(thread)
 }
 
-pub fn project_elsewhere(index: &Index, thread: ThreadId) -> Option<ProjectId> {
+pub fn target_elsewhere(index: &Index, thread: ThreadId) -> Option<ThreadTarget> {
     let its = index.threads.get(&thread)?;
     let parent = index.threads.get(&its.summary.parent?)?;
-    let project = its.target.project()?;
-    let is_known = index.state.projects.contains_key(&project);
-    (is_known && its.target != parent.target).then_some(project)
+    let target = Some(its.target).filter(|its| its.space().is_none())?;
+    (index.state.has_target(target) && target != parent.target).then_some(target)
 }
 
 pub fn title_and_where(index: &Index, thread: ThreadId) -> Option<String> {
@@ -188,12 +189,16 @@ pub fn title_and_where(index: &Index, thread: ThreadId) -> Option<String> {
     Some(format!("{title} ({within})"))
 }
 
-pub fn project_icon(index: &Index, target: impl Into<ThreadTarget>) -> &'static str {
+pub fn id_across_versions(target: impl Into<ThreadTarget>) -> Option<ProjectId> {
+    legacy_chats::as_project(target.into()).project()
+}
+
+pub fn target_icon(target: impl Into<ThreadTarget>) -> &'static str {
     let target = target.into();
     if target.space().is_some() {
         return "layers";
     }
-    match index.state.is_for_chats(target) {
+    match target.is_chat() {
         true => "message-circle",
         false => "folder",
     }
@@ -203,7 +208,7 @@ pub fn icon_within(index: &Index, thread: ThreadId) -> &'static str {
     let target = index.threads.get(&thread).map(|listed| listed.target);
     match index.lives_in(thread) {
         Some(HabitatKind::Sandbox) => "box",
-        _ => target.map_or("folder", |target| project_icon(index, target)),
+        _ => target.map_or("folder", |target| target_icon(target)),
     }
 }
 
@@ -212,10 +217,8 @@ pub fn project_name(index: &Index, target: impl Into<ThreadTarget>) -> String {
     if target.space().is_some() {
         return "Space".to_owned();
     }
-    index
-        .state
-        .project_of(target)
-        .map_or_else(String::new, |p| p.name.clone())
+    let name = index.state.target_name(target);
+    name.map_or_else(String::new, Cow::into_owned)
 }
 
 pub fn link_to(thread: ThreadId) -> String {

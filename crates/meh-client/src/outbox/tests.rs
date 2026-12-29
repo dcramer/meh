@@ -5,7 +5,7 @@ use crate::sidebar::tests::Bench;
 use delivery::why_not;
 use meh_link::api::threads::{ArchiveThread, DeleteThread, EditMessage, MarkUnread};
 use meh_link::{
-    api::{ErrorCode, Starting},
+    api::{ErrorCode, Starting, WorkerInfo},
     client::ClientError,
     keys::DeviceKey,
     pairing::DeviceKind,
@@ -105,7 +105,7 @@ impl Trial {
         let start = StartThread {
             id: ThreadId::made_at(WRITTEN),
             on: Where::Anywhere,
-            project: self.bench.project,
+            target: self.bench.project.into(),
             profile,
             choice: ModelChoice {
                 model: "opus".into(),
@@ -193,6 +193,25 @@ fn archive(thread: ThreadId) -> ToThread {
 
 fn delete(thread: ThreadId) -> ToThread {
     DeleteThread { thread }.into()
+}
+
+#[test]
+fn a_chat_from_an_older_app_shows_on_a_device_that_can_run_it() {
+    let mut trial = Trial::new();
+    let (_, message) = trial.start("Plan the trip");
+    let room = trial.bench.chats_in(None);
+    let index = &mut trial.bench.index;
+    let first: DeviceId = "00000000000000000000000000".parse().unwrap();
+    index.workers.insert(first, WorkerInfo::default());
+    let able = index.workers.get_mut(&trial.bench.worker).unwrap();
+    able.threads.knows_chats = true;
+    let To::NewThread(start) = &trial.outbox.get(message).unwrap().to else {
+        panic!("it's a new thread");
+    };
+    let mut start = start.clone();
+    start.target = room.as_project().into();
+    let shows = shows_on(&trial.bench.index, &start);
+    assert_eq!(shows, Some(trial.bench.worker));
 }
 
 #[test]

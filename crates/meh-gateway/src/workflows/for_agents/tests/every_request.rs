@@ -210,7 +210,7 @@ fn starts(project: ProjectId, on: DeviceId) -> StartThread {
     StartThread {
         id: ThreadId::made_at(4),
         on: Where::Computer { id: on },
-        project,
+        target: project.into(),
         profile: profile(),
         choice: ModelChoice {
             model: "m".into(),
@@ -293,6 +293,8 @@ fn next(last: Option<&WorkerRequest>, project: ProjectId, by: DeviceId) -> Vec<W
         }
         Some(WorkerRequest::Thread(_)) => worker_rpc::Search {
             search: SearchThreads {
+                chat: None,
+                knows_chats: true,
                 words: "race".into(),
                 project: Some(project),
                 file: None,
@@ -390,6 +392,7 @@ fn next(last: Option<&WorkerRequest>, project: ProjectId, by: DeviceId) -> Vec<W
         Some(WorkerRequest::Describe(_)) => gateway_rpc::Commits { thread: child() }.into(),
         Some(WorkerRequest::Commits(_)) => gateway_rpc::Finished {
             finished: Finished {
+                from_chat: None,
                 thread: child(),
                 parent: parent(),
                 title: "Child".into(),

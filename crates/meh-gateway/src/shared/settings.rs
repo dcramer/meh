@@ -18,15 +18,13 @@ use meh_daemon_common::secrets::{
 use meh_link::{
     habitat::HabitatKind,
     release::Channel,
-    shared::{
-        Device, Diagnostics, ExportTo, Project, SpaceRef, State, ToolOwner, limits::SystemLimits,
-    },
+    shared::{Device, Diagnostics, ExportTo, SpaceRef, State, ToolOwner, limits::SystemLimits},
 };
 use meh_proto::{
     compat_serde,
     extension::{ExtensionId, InstalledExtension},
     hlc::Stamp,
-    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, SpaceId},
+    id::{ChatId, ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, SpaceId},
     profile,
 };
 use meh_telemetry::Uuid;
@@ -55,6 +53,7 @@ const DEVICE: &str = "device";
 const PROJECT: &str = "project";
 const PROFILE: &str = "profile";
 const PROVIDER_KEY: &str = "provider_key";
+const CHAT: &str = "chat";
 const CONNECTOR: &str = "connector";
 const SKILLS: &str = "skills";
 const ASKED_SKILLS: &str = "asked_skills";
@@ -300,6 +299,7 @@ impl Settings {
         match kind {
             DEVICE => put(&mut state.devices, id, json),
             PROJECT => put(&mut state.projects, id, json),
+            CHAT => put(&mut state.chats, id, json),
             PROFILE => put(&mut state.profiles, id, json),
             PROVIDER_KEY => put(&mut state.keys, id, json),
             CONNECTOR => put(&mut state.connectors, id, json),
@@ -456,6 +456,10 @@ impl<'a> StagedSettings<'a> {
         self.unread(PROJECT)
     }
 
+    pub fn unread_chats(&self) -> BTreeSet<ChatId> {
+        self.unread(CHAT)
+    }
+
     pub fn unread_profiles(&self) -> BTreeSet<ProfileId> {
         self.unread(PROFILE)
     }
@@ -599,6 +603,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
     let State {
         devices: _,
         projects: _,
+        chats: _,
         profiles: _,
         keys: _,
         connectors: _,
@@ -654,7 +659,8 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
     let is_set = state.advanced != SystemLimits::default();
     let advanced = is_set.then(|| only(ADVANCED, json(&state.advanced)));
     of(DEVICE, &state.devices, json)
-        .chain(of(PROJECT, &state.projects, project))
+        .chain(of(PROJECT, &state.projects, without_whats_worked_out))
+        .chain(of(CHAT, &state.chats, without_whats_worked_out))
         .chain(of(PROFILE, &state.profiles, json))
         .chain(of(PROVIDER_KEY, &state.keys, json))
         .chain(of(CONNECTOR, &state.connectors, json))
@@ -687,8 +693,8 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .collect()
 }
 
-fn project(project: &Project) -> String {
-    let mut all = serde_json::to_value(project).expect("a project always serializes");
+fn without_whats_worked_out<T: Serialize>(of: &T) -> String {
+    let mut all = serde_json::to_value(of).expect("a setting always serializes");
     if let Value::Object(all) = &mut all {
         all.remove(WORKED_OUT);
     }

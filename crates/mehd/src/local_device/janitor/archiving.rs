@@ -106,7 +106,7 @@ impl LocalDevice {
         for mut its in self.worker().look_up(|reads| reads.open_threads())? {
             drop_space_parent(&mut its.summary, |id| self.worker().is_space(id));
             let is_due = due(&its.summary, its.kept_ms, &times(), now_ms()).is_some();
-            let is_shared = state.project_of(its.target).is_some();
+            let is_shared = its.target.space().is_none() && state.has_target(its.target);
             if is_due && is_shared {
                 due_in
                     .entry(its.target)

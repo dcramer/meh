@@ -4,7 +4,10 @@ use crate::{
     sidebar::{is_archived, is_in_a_hidden_space},
 };
 use meh_link::api::{Index, LastHere};
-use meh_proto::id::{DeviceId, ProjectId, ThreadId};
+use meh_proto::{
+    id::{DeviceId, ThreadId},
+    thread::ThreadTarget,
+};
 use std::time::{Duration, Instant};
 
 const AWAY_MS: u64 = 30 * 60 * 1000;
@@ -20,7 +23,7 @@ pub struct Left {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Thread(ThreadId),
-    New(ProjectId),
+    New(ThreadTarget),
 }
 
 pub fn is_a_while_ago(at_ms: u64, now_ms: u64) -> bool {
@@ -51,9 +54,9 @@ fn place(index: &Index, own: DeviceId, left: Left, open: Option<ThreadId>) -> Op
         Some(last) => summary.archived_at_ms.is_none_or(|at| at < last.at_ms),
         None => left.was_over,
     };
-    let project = listed.target.project()?;
-    let is_there = index.state.projects.contains_key(&project);
-    (!was_over && is_there).then_some(Place::New(project))
+    let target = listed.target;
+    let is_there = target.space().is_none() && index.state.has_target(target);
+    (!was_over && is_there).then_some(Place::New(target))
 }
 
 pub struct SessionRestore {
@@ -167,7 +170,7 @@ mod tests {
             assert_eq!(goes(&bench, LEFT), None, "it's open");
             let listed = bench.index.threads.get_mut(&open).unwrap();
             listed.summary.archived = Some(why);
-            let new = Place::New(listed.target.project().unwrap());
+            let new = Place::New(listed.target);
             assert_eq!(goes(&bench, LEFT), Some(new), "{why:?}");
             let was_over = Left {
                 was_over: true,
@@ -177,6 +180,17 @@ mod tests {
             bench.index.state.projects.clear();
             assert_eq!(goes(&bench, LEFT), None, "its project is gone");
         }
+    }
+
+    #[test]
+    fn a_chat_that_was_archived_since_makes_way_for_a_new_chat() {
+        let mut bench = Bench::new();
+        let room = bench.chats_in(None);
+        let open = bench.chat(room, "Plan the trip");
+        let listed = bench.index.threads.get_mut(&open).unwrap();
+        listed.summary.archived = Some(Archived::ByHand);
+        let goes = place(&bench.index, DeviceId::made_at(7), LEFT, Some(open));
+        assert_eq!(goes, Some(Place::New(room.into())));
     }
 
     #[test]
@@ -190,7 +204,7 @@ mod tests {
         let here = bench.thread("Fix the login", over(30));
         let open = bench.thread("Add a filter", |_| {});
         let [merged, read] = [10, 25].map(|at| bench.thread("Write the docs", over(at)));
-        let new = Place::New(bench.index.threads[&merged].target.project().unwrap());
+        let new = Place::New(bench.index.threads[&merged].target);
         let mut goes = |last, from| {
             bench.index.last_here = Some(LastHere {
                 thread: last,

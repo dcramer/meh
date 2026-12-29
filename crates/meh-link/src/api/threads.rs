@@ -16,8 +16,8 @@ use meh_proto::{
     extension::Tried,
     folder::{Look, Seen, Watched},
     id::{
-        BlobId, DeviceId, EditId, MessageId, ProjectId, QuestionId, SecretRequestId, SuggestionId,
-        ThreadId, WaitId,
+        BlobId, ChatId, DeviceId, EditId, MessageId, ProjectId, QuestionId, SecretRequestId,
+        SuggestionId, ThreadId, WaitId,
     },
     pr::PrDetail,
     thread::{ActivityLog, Summary, ThreadTarget},
@@ -105,6 +105,8 @@ pub struct ThreadsThere {
     pub runs_goal_actions: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pauses_goals: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub knows_chats: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,6 +232,8 @@ macro_rules! asks_a_thread {
 pub struct ListThreads {
     #[serde(default)]
     pub project: Option<ProjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<ChatId>,
     #[serde(default)]
     pub archived: bool,
     #[serde(default)]
@@ -238,6 +242,8 @@ pub struct ListThreads {
     pub after: Option<ThreadId>,
     #[serde(default)]
     pub knows_spaces: bool,
+    #[serde(default)]
+    pub knows_chats: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -254,6 +260,17 @@ pub struct ThreadList {
     pub next: Option<ThreadId>,
 }
 
+pub fn only_target(project: Option<ProjectId>, chat: Option<ChatId>) -> Option<ThreadTarget> {
+    chat.map(ThreadTarget::Chat)
+        .or(project.map(ThreadTarget::Project))
+}
+
+impl ListThreads {
+    pub fn target(&self) -> Option<ThreadTarget> {
+        only_target(self.project, self.chat)
+    }
+}
+
 endpoint!(ListThreads: GET "/v2/threads" (), Read => ThreadList);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -267,6 +284,8 @@ pub struct GetThread {
     pub thread: ThreadId,
     #[serde(default)]
     pub knows_spaces: bool,
+    #[serde(default)]
+    pub knows_chats: bool,
 }
 
 endpoint!(GetThread: GET "/v2/threads/{thread}" (thread), Read => ThreadsFound);
@@ -441,9 +460,24 @@ pub struct SearchThreads {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<ChatId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub knows_spaces: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub knows_chats: bool,
+}
+
+impl SearchThreads {
+    pub fn target(&self) -> Option<ThreadTarget> {
+        only_target(self.project, self.chat)
+    }
+
+    pub fn only_in(&mut self, target: Option<ThreadTarget>) {
+        self.project = target.and_then(|its| its.project());
+        self.chat = target.and_then(|its| its.chat());
+    }
 }
 
 endpoint!(SearchThreads: GET "/v2/search" (), Read => Live<Results>);
@@ -455,9 +489,19 @@ pub struct SearchTitles {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<ChatId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub knows_spaces: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub knows_chats: bool,
+}
+
+impl SearchTitles {
+    pub fn target(&self) -> Option<ThreadTarget> {
+        only_target(self.project, self.chat)
+    }
 }
 
 endpoint!(SearchTitles: GET "/v2/search/titles" (), Read => ThreadsFound);
@@ -998,6 +1042,8 @@ pub struct ListArchived {
     pub words: String,
     #[serde(default)]
     pub knows_spaces: bool,
+    #[serde(default)]
+    pub knows_chats: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

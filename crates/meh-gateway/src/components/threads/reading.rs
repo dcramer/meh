@@ -2,7 +2,7 @@ use super::{State, store};
 use crate::log_error;
 use crate::{
     Gateway, GatewayError, Keep, Result, Step, While,
-    shared::{access::Caller, api::asks_about},
+    shared::{access::Caller, api::asks_about, legacy_chats},
 };
 use meh_link::{
     api::{
@@ -32,14 +32,20 @@ pub fn turns_at_once(asked: usize) -> usize {
     asked.clamp(1, MOST_TURNS)
 }
 
-pub async fn list_threads(gateway: Gateway, _: Caller, asked: ListThreads) -> Result<ThreadList> {
+pub async fn list_threads(
+    gateway: Gateway,
+    _: Caller,
+    mut asked: ListThreads,
+) -> Result<ThreadList> {
     let most = asked.limit.unwrap_or(PAGE).clamp(1, PAGE);
     let after = asked.after.map_or(Unbounded, Excluded::<ThreadId>);
     let mut items: Vec<_> = gateway.with(|core| {
         let view = core.view();
+        legacy_chats::resolve_targets(&view, &mut asked);
+        let only = asked.target();
         let all = view.index().threads.range((after, Unbounded));
         let wanted = all.filter(|(_, listed)| {
-            let is_in_it = asked.project.is_none_or(|only| listed.target.is_in(only));
+            let is_in_it = only.is_none_or(|only| listed.target == only);
             let is_shown = listed.target.is_shown_if(asked.knows_spaces);
             is_shown && is_in_it && listed.summary.archived.is_some() == asked.archived
         });
@@ -52,6 +58,7 @@ pub async fn list_threads(gateway: Gateway, _: Caller, asked: ListThreads) -> Re
     let has_more = items.len() > most;
     items.truncate(most);
     let next = items.last().filter(|_| has_more).map(|last| last.thread);
+    legacy_chats::reply_as_known(asked.knows_chats, &mut items);
     Ok(ThreadList { items, next })
 }
 
@@ -64,6 +71,7 @@ pub async fn get_thread(
     let threads = gateway.with(|core| {
         let mut threads = core.view().asks_for(client, asked.thread);
         threads.retain(|_, its| its.target.is_shown_if(asked.knows_spaces));
+        legacy_chats::reply_as_known(asked.knows_chats, &mut threads);
         threads
     });
     match threads.is_empty() {
@@ -75,13 +83,15 @@ pub async fn get_thread(
 pub async fn search_titles(
     gateway: Gateway,
     _: Caller,
-    asked: SearchTitles,
+    mut asked: SearchTitles,
 ) -> Result<ThreadsFound> {
     Ok(gateway.with(|core| {
         let view = core.view();
+        legacy_chats::resolve_targets(&view, &mut asked);
         let found = titles(view.index(), &asked);
         let mut threads = with_those_above(&view.index().threads, found);
         threads.retain(|_, its| its.target.is_shown_if(asked.knows_spaces));
+        legacy_chats::reply_as_known(asked.knows_chats, &mut threads);
         ThreadsFound { threads }
     }))
 }

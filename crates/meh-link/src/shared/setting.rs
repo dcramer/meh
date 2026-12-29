@@ -1,12 +1,12 @@
 #[cfg(test)]
 mod tests;
 
-use super::{AUTO_FIX, GITHUB, McpServer, Profile, State, ToolOwner};
+use super::{AUTO_FIX, ChatRoom, GITHUB, McpServer, Profile, State, ToolOwner};
 use crate::{api::extensions::DeviceScope, text_sanitize};
 use meh_proto::{
     extension::{ExtensionId, Origin, is_own, name_of},
     hlc::Stamp,
-    id::{ConnectorId, DeviceId, ProfileId, ProjectId},
+    id::{ChatId, ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::Harness,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -100,6 +100,11 @@ impl State {
 
     pub fn project_name(&self, id: ProjectId) -> String {
         name_or_id(&self.projects, &id, |it| &it.name)
+    }
+
+    pub fn chat_name(&self, id: ChatId) -> String {
+        let its = self.chats.get(&id);
+        its.map_or_else(|| id.to_string(), ChatRoom::name)
     }
 
     pub fn has_profile(&self, id: ProfileId) -> bool {
@@ -309,6 +314,9 @@ impl State {
         let mut had_choices = false;
         for project in self.projects.values_mut() {
             had_choices |= project.choices.remove(id).is_some();
+        }
+        for chat in self.chats.values_mut() {
+            had_choices |= chat.choices.remove(id).is_some();
         }
         if !was_there && !had_choices {
             return;

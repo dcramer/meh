@@ -7,7 +7,8 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{ExtensionId, name_of, ours_in},
-    id::{ProjectId, ThreadId},
+    id::ThreadId,
+    thread::ThreadTarget,
 };
 
 pub const NEEDS_SIGN_IN: &str = "it needs a sign-in first, under Settings > Extensions";
@@ -18,15 +19,15 @@ const NOT_ON_ITS_DEVICE: &str =
     "it doesn't work on this thread's device, which has another operating system";
 const NEEDS_SETUP: &str = "it needs setup first, under Settings > Extensions";
 
-fn is_only_used_elsewhere(settings: &State, project: ProjectId, extension: &str) -> bool {
+fn is_only_used_elsewhere(settings: &State, target: ThreadTarget, extension: &str) -> bool {
     let id = extension.parse::<ExtensionId>().ok();
     let Some(used_in) = id.and_then(|id| settings.used_in(ToolOwner::Extension(id))) else {
         return false;
     };
-    let Some(its) = settings.projects.get(&project) else {
+    let Some(group) = settings.group_of(target) else {
         return true;
     };
-    let is_known_here = match &its.group {
+    let is_known_here = match group {
         Some(group) => {
             let group = Some(group);
             let mut beside = settings.projects.iter();
@@ -35,16 +36,16 @@ fn is_only_used_elsewhere(settings: &State, project: ProjectId, extension: &str)
                 || beside
                     .any(|(id, its)| its.group.as_ref() == group && settings.uses(*id, extension))
         }
-        None if its.is_for_chats => used_in.has_chats_in(None),
-        None => used_in.has_projects_in(None) || settings.uses(project, extension),
+        None if target.chat().is_some() => used_in.has_chats_in(None),
+        None => used_in.has_projects_in(None) || settings.uses(target, extension),
     };
     !used_in.is_nowhere() && !is_known_here
 }
 
-pub fn is_hidden(settings: &State, project: ProjectId, name: &str) -> bool {
+pub fn is_hidden(settings: &State, target: ThreadTarget, name: &str) -> bool {
     let mut all = settings.extensions.keys();
     all.any(|id| {
-        name_of(id) == name && settings.has_on(id) && is_only_used_elsewhere(settings, project, id)
+        name_of(id) == name && settings.has_on(id) && is_only_used_elsewhere(settings, target, id)
     })
 }
 
@@ -78,7 +79,7 @@ fn fits_its_device(index: &Index, settings: &State, thread: ThreadId, extension:
 }
 
 pub fn has_it_there(index: &Index, settings: &State, by: AskedBy, extension: &str) -> bool {
-    settings.uses(by.project, extension)
+    settings.uses(by.target, extension)
         && is_on_its_device(index, settings, by.thread, extension)
         && fits_its_device(index, settings, by.thread, extension)
 }
@@ -91,7 +92,7 @@ pub fn whats_missing(
 ) -> Option<&'static str> {
     let is_used = |by: AskedBy| match extension.parse::<ExtensionId>() {
         Ok(id) if settings.used_in(ToolOwner::Extension(id)).is_some() => {
-            settings.uses(by.project, extension)
+            settings.uses(by.target, extension)
         }
         _ => true,
     };

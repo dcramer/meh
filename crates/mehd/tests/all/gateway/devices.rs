@@ -15,6 +15,7 @@ async fn a_device_says_how_it_is_and_where_it_clones_to() {
     app.ask(GetLoad {
         device,
         knows_spaces: true,
+        knows_chats: true,
     })
     .await
     .unwrap();

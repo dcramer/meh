@@ -614,13 +614,15 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let local = ports::with_its_port(&tx, thread, local)?;
-        let [project, space] = target_columns::write(target.into());
+        let [project, space, chat] = target_columns::write(target.into());
         tx.execute(
-            "INSERT INTO threads (id, project, space, summary, local) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO threads (id, project, space, chat, summary, local)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 thread.to_string(),
                 project,
                 space,
+                chat,
                 serde_json::to_string(&summary)?,
                 serde_json::to_string(&local)?
             ],
@@ -863,10 +865,11 @@ impl Store {
         read_summary(&self.db, thread)
     }
 
-    pub fn move_threads(&self, from: ProjectId, to: ProjectId) -> Result<()> {
+    pub fn move_threads(&self, from: ProjectId, to: ThreadTarget) -> Result<()> {
+        let [project, space, chat] = target_columns::write(to);
         self.db.execute(
-            "UPDATE threads SET project = ?2 WHERE project = ?1",
-            params![from.to_string(), to.to_string()],
+            "UPDATE threads SET project = ?2, space = ?3, chat = ?4 WHERE project = ?1",
+            params![from.to_string(), project, space, chat],
         )?;
         Ok(())
     }
@@ -1356,7 +1359,7 @@ fn exists(db: &Connection, thread: ThreadId) -> Result<bool> {
 }
 
 fn read_target(db: &Connection, thread: ThreadId) -> Result<ThreadTarget> {
-    let mut query = db.prepare_cached("SELECT project, space FROM threads WHERE id = ?1")?;
+    let mut query = db.prepare_cached("SELECT project, space, chat FROM threads WHERE id = ?1")?;
     let read = |row: &rusqlite::Row<'_>| target_columns::read(row, 0);
     let target = query.query_row([thread.to_string()], read).optional()?;
     target.flatten().ok_or(StoreError::NoThread)
@@ -1433,7 +1436,7 @@ pub mod tests {
     use super::*;
     use crate::habitat::{SandboxInstance, sandbox::layout::SandboxLayout};
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use meh_daemon_common::target_columns::table_checks::{takes_exactly_one, without_space};
+    use meh_daemon_common::target_columns::table_checks::{has_no_check, without_new_columns};
     use meh_proto::{
         content::Looks,
         id::{MessageId, ProfileId, QuestionId, SpaceId},
@@ -1444,17 +1447,19 @@ pub mod tests {
         meh_testing::created_event("New thread", ProfileId::made_at(1))
     }
 
-    fn lets_an_old_database_know_of_spaces(db: &Connection) {
-        let knows = "SELECT count(*) FROM pragma_table_xinfo('threads') WHERE name = 'space'";
-        let knows: bool = db.query_row(knows, [], |row| row.get(0)).unwrap();
-        if !knows {
-            let add = "ALTER TABLE threads ADD COLUMN space TEXT";
-            db.execute(add, []).unwrap();
+    fn adds_missing_targets(db: &Connection) {
+        for target in ["space", "chat"] {
+            let knows = "SELECT count(*) FROM pragma_table_xinfo('threads') WHERE name = ?1";
+            let knows: bool = db.query_row(knows, [target], |row| row.get(0)).unwrap();
+            if !knows {
+                let add = format!("ALTER TABLE threads ADD COLUMN {target} TEXT");
+                db.execute(&add, []).unwrap();
+            }
         }
     }
 
     pub fn with_thread(store: &mut Store) -> (ThreadId, ProjectId) {
-        lets_an_old_database_know_of_spaces(&store.db);
+        adds_missing_targets(&store.db);
         let (thread, project) = (ThreadId::made_at(1), ProjectId::made_at(1));
         let mut worktree = Worktree::at("/w".into());
         (worktree.branch, worktree.base) = ("meh/x".into(), "0".into());
@@ -1485,7 +1490,7 @@ pub mod tests {
     }
 
     pub fn with_old_thread(store: &Store) -> ThreadId {
-        lets_an_old_database_know_of_spaces(&store.db);
+        adds_missing_targets(&store.db);
         let thread = ThreadId::made_at(1);
         let created = Event {
             seq: 1,
@@ -1618,25 +1623,40 @@ pub mod tests {
         );
         let local = r#"{"is_chat": true, "removed": true, "forgotten": true, "port": 20001,
             "lives_in": {"folder": {}}}"#;
-        for (at, summary, local) in [(2, summary.as_str(), local), (3, "not json", "{")] {
+        for (at, summary, local) in [
+            (2, summary.as_str(), local),
+            (3, "not json", "{"),
+            (4, "{}", r#"{"is_chat": false}"#),
+            (5, "{}", r#"{"is_chat": null}"#),
+        ] {
             let id = ThreadId::made_at(at).to_string();
             old.execute(put, [&id, summary, local]).unwrap();
         }
-        let before = without_space(&old, "threads");
-        let events = without_space(&old, "events");
+        old.execute("DROP INDEX threads_of_chats", []).unwrap();
+        let before = without_new_columns(&old, "threads");
+        let events = without_new_columns(&old, "events");
         drop(old);
 
         let mut db = Connection::open(&path).unwrap();
         migrate(&mut db, None, &STEPS[..56]).unwrap();
-        assert_eq!(without_space(&db, "threads"), before);
-        assert_eq!(without_space(&db, "events"), events);
-        takes_exactly_one(&db, "threads");
+        let targets = "SELECT group_concat(coalesce(project, '') || '|' || coalesce(chat, ''), ' ')
+             FROM (SELECT * FROM threads WHERE 'p' IN (project, chat) ORDER BY id)";
+        let targets: String = db.query_row(targets, [], |row| row.get(0)).unwrap();
+        assert_eq!(targets, "|p p| p| p|", "only one that says so is a chat");
+        db.execute_batch(
+            "DROP INDEX threads_of_chats;
+             UPDATE threads SET project = chat, chat = NULL WHERE chat IS NOT NULL;",
+        )
+        .unwrap();
+        assert_eq!(without_new_columns(&db, "threads"), before);
+        assert_eq!(without_new_columns(&db, "events"), events);
+        has_no_check(&db, "threads");
         db.execute("DELETE FROM threads WHERE project = 'p'", [])
             .unwrap();
         drop(db);
 
         let mut store = Store::open(&path).unwrap();
-        let (its, space) = (ThreadId::made_at(4), SpaceId::made_at(1));
+        let (its, space) = (ThreadId::made_at(6), SpaceId::made_at(1));
         store
             .create(its, space, 1, vec![created()], &Local::default())
             .unwrap();

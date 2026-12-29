@@ -1,5 +1,5 @@
 use crate::{
-    formatting, permissions, project_elsewhere, project_name, pull_request::Together, sidebar,
+    formatting, permissions, project_name, pull_request::Together, sidebar, target_elsewhere,
 };
 use meh_link::{
     api::{Index, Listed, ancestors},
@@ -169,7 +169,7 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
                 is_away: listed.status.is_away,
                 asks,
                 device: elsewhere(listed),
-                project: project_elsewhere(index, *id).map(|its| project_name(index, its)),
+                project: target_elsewhere(index, *id).map(|its| project_name(index, its)),
                 pr: Together::of(summary),
             };
             (*id, now)

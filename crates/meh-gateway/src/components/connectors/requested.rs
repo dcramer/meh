@@ -19,16 +19,17 @@ use meh_link::{
         connectors::{ConnectorState, Needs, NewConnector, WayIn},
         permissions::{Asked, Line, Question},
     },
+    legacy_chats::as_project,
+    placement::NOT_IN_A_PROJECT,
     rpc::RpcError,
     servers::{host_in_sight, plain_name},
-    shared::{
-        Connector, McpServer, Project, ProjectAccess, ProjectScope, State as Settings, ToolOwner,
-    },
+    shared::{Connector, McpServer, ProjectAccess, ProjectScope, State as Settings, ToolOwner},
     text_sanitize::on_one_line,
 };
 use meh_proto::{
     extension::name_of,
     id::{ConnectorId, ProjectId},
+    thread::ThreadTarget,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -133,7 +134,7 @@ pub async fn add(look: Look, by: AskedBy, wanted: ConnectorWanted) -> Result<Lea
         let name = name.trim();
         ALL.iter().find(|it| it.name.eq_ignore_ascii_case(name))
     });
-    let is_extension = |name: &str| look.settings(|its| is_extension(its, by.project, name));
+    let is_extension = |name: &str| look.settings(|its| is_extension(its, by.target, name));
     let address = match (named, address) {
         (Some(None), None) if name.as_deref().is_some_and(is_extension) => {
             return Err(refused(IS_EXTENSION));
@@ -166,7 +167,8 @@ pub async fn add(look: Look, by: AskedBy, wanted: ConnectorWanted) -> Result<Lea
             listed.unwrap_or_else(|| url.into())
         }
     };
-    let project = by.project;
+    let project = as_project(by.target).project();
+    let project = project.ok_or_else(|| refused(NOT_IN_A_PROJECT))?;
     let action = super::add_server::AddServer::Request { address, project };
     Ok(Leads::Asks(AnyAction::new(&action)))
 }
@@ -175,8 +177,8 @@ struct Requested<'a> {
     address: &'a str,
     host: String,
     known: Option<&'static Popular>,
-    id: ProjectId,
-    project: &'a Project,
+    target: ThreadTarget,
+    used_in: ProjectScope,
     settings: &'a Settings,
 }
 
@@ -184,41 +186,35 @@ impl<'a> Requested<'a> {
     fn of(
         settings: &'a Settings,
         address: &'a str,
-        id: ProjectId,
+        project: ProjectId,
     ) -> std::result::Result<Self, String> {
         let url = public_address::read(address)?;
         if url.as_str() != address {
             return Err("that address isn't written as meh does".to_owned());
         }
-        let project = settings.projects.get(&id).ok_or(PROJECT_IS_GONE)?;
+        let target = settings.resolve_target(project);
+        let used_in = settings.only_in(target).ok_or(PROJECT_IS_GONE)?;
         Ok(Self {
             host: host_of(&url),
             known: known_at(address),
             address,
-            id,
-            project,
+            target,
+            used_in,
             settings,
         })
     }
 
-    fn used_in(&self) -> ProjectScope {
-        ProjectScope::only_in(self.id, self.project)
-    }
-
     fn goes_to(&self) -> String {
-        match (self.project.is_for_chats, &self.project.group) {
-            (false, _) => on_one_line(&self.project.name),
-            (true, Some(group)) => format!("chats in {}", on_one_line(group)),
-            (true, None)
-                if self
-                    .settings
-                    .projects
-                    .values()
-                    .any(|its| its.group.is_some()) =>
-            {
-                "chats outside groups".to_owned()
-            }
-            (true, None) => "chats".to_owned(),
+        if self.target.chat().is_none() {
+            let name = self.settings.target_name(self.target);
+            return on_one_line(&name.unwrap_or_default());
+        }
+        let projects = self.settings.projects.values().map(|its| &its.group);
+        let chats = self.settings.chats.values().map(|its| &its.group);
+        match self.settings.group_of(self.target) {
+            Some(Some(group)) => format!("chats in {}", on_one_line(group)),
+            _ if projects.chain(chats).any(Option::is_some) => "chats outside groups".to_owned(),
+            _ => "chats".to_owned(),
         }
     }
 
@@ -226,7 +222,8 @@ impl<'a> Requested<'a> {
         let server = bare(self.address, false);
         let mut all = self.settings.connectors.iter();
         all.find(|(id, its)| {
-            self.settings.connector_access(**id, self.id) == access && is_same(&its.server, &server)
+            self.settings.connector_access(**id, self.target) == access
+                && is_same(&its.server, &server)
         })
     }
 
@@ -237,9 +234,11 @@ impl<'a> Requested<'a> {
         };
         let connectors = self.settings.connectors.values();
         let connectors = connectors
-            .filter(|its| its.used_in.access_of(self.id, self.project) != ProjectAccess::Elsewhere)
+            .filter(|its| {
+                self.settings.access_of(&its.used_in, self.target) != ProjectAccess::Elsewhere
+            })
             .map(|its| its.name.clone());
-        let extensions = extension_names(self.settings, self.id, self.project);
+        let extensions = extension_names(self.settings, self.target);
         let offered = ALL.iter().filter(|it| Some(*it) != self.known);
         let offered = offered.map(|it| it.name.to_owned());
         let taken: Vec<_> = connectors.chain(extensions).chain(offered).collect();
@@ -292,7 +291,7 @@ impl<'a> Requested<'a> {
             Some(it) => line("plug", format!("{}'s tools", it.name), it.about),
             None => line("plug", "Its tools".to_owned(), ""),
         };
-        let sends_from = match self.project.is_for_chats {
+        let sends_from = match self.target.chat().is_some() {
             true => format!("From all {goes_to}"),
             false => format!("From every thread in {goes_to}"),
         };
@@ -333,13 +332,12 @@ impl<'a> Requested<'a> {
 
 fn extension_names<'a>(
     settings: &'a Settings,
-    id: ProjectId,
-    project: &'a Project,
+    target: ThreadTarget,
 ) -> impl Iterator<Item = String> + 'a {
     let is_visible = move |extension: &str| {
         let used_in = extension.parse().ok();
         let used_in = used_in.and_then(|its| settings.used_in(ToolOwner::Extension(its)));
-        used_in.is_none_or(|its| its.access_of(id, project) != ProjectAccess::Elsewhere)
+        used_in.is_none_or(|its| settings.access_of(its, target) != ProjectAccess::Elsewhere)
     };
     let all = settings.extensions.iter();
     let all = all.filter(move |(id, _)| settings.has_on(id) && is_visible(id));
@@ -351,12 +349,9 @@ fn extension_names<'a>(
     })
 }
 
-fn is_extension(settings: &Settings, id: ProjectId, name: &str) -> bool {
-    let project = settings.projects.get(&id);
-    project.is_some_and(|project| {
-        let mut names = extension_names(settings, id, project);
-        names.any(|its| looks_like(name, &its))
-    })
+fn is_extension(settings: &Settings, target: ThreadTarget, name: &str) -> bool {
+    let mut names = extension_names(settings, target);
+    settings.has_target(target) && names.any(|its| looks_like(name, &its))
 }
 
 fn host_of(url: &Url) -> String {
@@ -423,7 +418,7 @@ pub(super) fn prompt(
         done: format!("You added {title} for {}", its.goes_to()),
         declined: format!("You didn't add {title}"),
         question: its.question(title, &name),
-        basis: json!((&name, its.used_in())).to_string(),
+        basis: json!((&name, &its.used_in)).to_string(),
     })
 }
 
@@ -434,7 +429,7 @@ pub(super) fn save(
     access: ServerAccess,
 ) -> Result<Outcome> {
     let its = Requested::of(step.settings(), address, project).map_err(refused)?;
-    let (name, used_in, goes_to) = (its.name(), its.used_in(), its.goes_to());
+    let (name, used_in, goes_to) = (its.name(), its.used_in.clone(), its.goes_to());
     let connector = ConnectorId::made_at(step.now_ms());
     step.set(&NewConnector {
         connector,
@@ -474,7 +469,7 @@ pub fn listed_for_agents(view: &View, by: AskedBy) -> Vec<Value> {
     let mut there = vec![];
     let mut servers = vec![];
     for (id, its) in &index.state.connectors {
-        let state = match index.state.connector_access(*id, by.project) {
+        let state = match index.state.connector_access(*id, by.target) {
             ProjectAccess::Elsewhere => continue,
             ProjectAccess::On => state_for_agents(missing_of(index, *id)),
             ProjectAccess::Off => {

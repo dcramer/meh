@@ -597,13 +597,9 @@ fn an_account_prompt_keeps_needs_project_across_recompose_and_carries_captured_s
             ..meh_link::shared::Project::default()
         },
     );
-    index.state.projects.insert(
-        chats,
-        meh_link::shared::Project {
-            name: "Chats".into(),
-            is_for_chats: true,
-            ..meh_link::shared::Project::default()
-        },
+    index.state.chats.insert(
+        meh_proto::id::ChatId::from_project(chats),
+        meh_link::shared::ChatRoom::default(),
     );
     page.its.bench.actor.told(Told::News(News::All { index }));
     page.its.draws();

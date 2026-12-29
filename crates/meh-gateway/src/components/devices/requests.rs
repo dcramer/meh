@@ -4,6 +4,7 @@ use crate::{
     shared::{
         access::Caller,
         api::{DeviceRelay, Routes},
+        legacy_chats,
     },
 };
 use meh_link::{
@@ -40,6 +41,7 @@ pub async fn get_load(gateway: Gateway, _: Caller, asked: GetLoad) -> Result<Loa
         let mut report = load_of(&view, asked.device, now_ms())?;
         let not_listed = &mut report.not_on_the_list;
         not_listed.retain(|_, its| its.target.is_shown_if(asked.knows_spaces));
+        legacy_chats::reply_as_known(asked.knows_chats, not_listed);
         Ok(report)
     })
 }

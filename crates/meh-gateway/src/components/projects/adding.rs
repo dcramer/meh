@@ -1,6 +1,6 @@
 use super::{
     ANSWERS_WITHIN, State, asks, device_was_removed, group_beside, group_of, is_a_worker, is_there,
-    put, store, was_removed,
+    may_be_added, put, store,
 };
 use crate::{
     Gateway, Keep, Result, Step, now_ms,
@@ -97,11 +97,10 @@ impl Folder {
             Some(remote) => group_beside(settings, remote),
             None => group_of(settings, self.device),
         };
-        let is_for_chats = repository.is_for_chats;
         put(step, self.project, repository, group)?;
         if let Some(drawn) = &self.icon {
             store::apply_icon(step, self.project, drawn.clone())?;
-        } else if !is_for_chats {
+        } else {
             store::want_icon(step, self.project)?;
         }
         Ok(())
@@ -111,10 +110,13 @@ impl Folder {
         let (id, repository) = (self.project, &self.seen.repository);
         let used_for = self.seen.used_for;
         let used_for = used_for.or_else(|| self.just_added(step.mine()));
-        match is_there(step.settings(), id, used_for, repository) {
+        let there = is_there(step.settings(), id, used_for, repository);
+        if there.is_none() {
+            may_be_added(step, id)?;
+        }
+        match there {
             Some(there) if told == Some(there) => return Ok(Next::Done(added(id, there))),
             Some(there) => return Ok(Next::Tell(there)),
-            None if step.is_gone(id) => return Err(was_removed()),
             None if !step.settings().devices.contains_key(&self.device) => {
                 return Err(device_was_removed());
             }

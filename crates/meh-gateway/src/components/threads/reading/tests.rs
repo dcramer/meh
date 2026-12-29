@@ -41,6 +41,8 @@ async fn an_old_thread_isnt_on_the_list_but_can_be_found_and_asked_for() {
     assert_eq!(gateway.index().threads.len(), 3);
 
     let titles = SearchTitles {
+        chat: None,
+        knows_chats: true,
         words: "review".into(),
         project: None,
         limit: None,
@@ -55,6 +57,7 @@ async fn an_old_thread_isnt_on_the_list_but_can_be_found_and_asked_for() {
             gateway.clone(),
             caller(),
             GetThread {
+                knows_chats: true,
                 thread,
                 knows_spaces: true,
             },

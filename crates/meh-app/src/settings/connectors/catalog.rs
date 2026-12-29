@@ -71,7 +71,7 @@ impl Shell {
     fn could_go_elsewhere(&self, cx: &App) -> bool {
         let index = &self.hub.read(cx).index;
         let state = &index.state;
-        state.real_projects().next().is_some() || !placement::groups(state).is_empty()
+        !state.projects.is_empty() || !placement::groups(state).is_empty()
     }
 
     pub(super) fn who_uses_the_new_one(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

@@ -293,7 +293,7 @@ pub fn own_settings(index: &Index, gateway: DeviceId) -> Option<String> {
         .iter()
         .filter(|(id, device)| device.kind == DeviceKind::Computer && **id != gateway);
     let counted = [
-        (state.real_projects().count(), "project"),
+        (state.projects.len(), "project"),
         (state.profiles.len(), "profile"),
         (state.connectors.len(), "connector"),
         (others.count(), "other device"),

@@ -89,6 +89,8 @@ async fn threads_are_listed_a_page_at_a_time() {
 
     let page = async |archived, after, limit| {
         let asked = ListThreads {
+            chat: None,
+            knows_chats: true,
             project: Some(remote.project),
             archived,
             after,

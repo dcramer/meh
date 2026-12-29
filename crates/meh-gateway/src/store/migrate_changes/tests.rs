@@ -77,6 +77,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
     let State {
         devices,
         projects,
+        chats,
         spaces: _,
         profiles,
         connectors,
@@ -110,7 +111,14 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         habitat,
         keys,
     } = &state;
-    assert_eq!((devices.len(), projects.len(), profiles.len()), (5, 2, 6));
+    assert_eq!((devices.len(), projects.len(), profiles.len()), (5, 1, 6));
+    let chat = chats.keys().next().map(ToString::to_string);
+    assert_eq!(chat.as_deref(), Some("01HF7YAT02A7E08S9ENFS7XZH5"));
+    let room = chats.values().next().unwrap();
+    assert_eq!((chats.len(), room.choices.len()), (1, 1));
+    let kept = &room.choices["own:notes"]["from"];
+    assert_eq!(kept, "after it was added again");
+    assert_eq!((room.limits.depth, room.limits.subthreads), (2, 6));
     assert_eq!((connectors.len(), skills.len()), (4, 2));
     assert_eq!((export, *habitat), (&None, HabitatKind::Worktree));
     assert!(

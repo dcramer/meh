@@ -90,6 +90,7 @@ ids! {
     DeviceId,
     ProjectId,
     SpaceId,
+    ChatId,
     ProfileId,
     KeyId,
     ConnectorId,
@@ -106,6 +107,16 @@ ids! {
     ParcelId,
     ClickId,
     PermissionId,
+}
+
+impl ChatId {
+    pub fn from_project(id: ProjectId) -> Self {
+        Self(id.0)
+    }
+
+    pub fn as_project(self) -> ProjectId {
+        ProjectId(self.0)
+    }
 }
 
 #[cfg(test)]
@@ -138,6 +149,14 @@ mod tests {
         ] {
             assert_eq!(bad.parse::<ThreadId>(), Err(InvalidId), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_chat_keeps_the_id_it_had_as_a_project() {
+        let project = ProjectId::made_at(1_797_307_202_000);
+        let chat = ChatId::from_project(project);
+        assert_eq!(chat.to_string(), project.to_string());
+        assert_eq!(chat.as_project(), project);
     }
 
     #[test]

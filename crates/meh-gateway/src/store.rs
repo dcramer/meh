@@ -1,3 +1,4 @@
+mod chats_out_of_projects;
 #[cfg(test)]
 mod github_migration_tests;
 mod migrate_changes;
@@ -44,7 +45,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 62] = [
+pub const STEPS: [Step; 63] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -169,6 +170,7 @@ pub const STEPS: [Step; 62] = [
     Step::Sql(permissions::KEPT_FILES),
     Step::Sql(usage::TARGETS),
     Step::Sql(spaces::TABLES),
+    code!(chats_out_of_projects::step),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -358,7 +360,7 @@ mod tests {
     use meh_daemon_common::{
         git_credentials::CredentialSource,
         migrate::MigrateError,
-        target_columns::table_checks::{takes_exactly_one, without_space},
+        target_columns::table_checks::{has_no_check, without_new_columns},
     };
     use meh_link::{
         api::{NotSent, WorkerInfo},
@@ -746,10 +748,10 @@ mod tests {
                      NULL, 0, '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
                      NULL);"#;
         db.execute_batch(its).unwrap();
-        let before = without_space(&db, "used");
+        let before = without_new_columns(&db, "used");
         migrate(&mut db, None, &STEPS[..61]).unwrap();
-        assert_eq!(without_space(&db, "used"), before);
-        takes_exactly_one(&db, "used");
+        assert_eq!(without_new_columns(&db, "used"), before);
+        has_no_check(&db, "used");
         let had = "SELECT had FROM used_from";
         let had: i64 = db.query_row(had, [], |row| row.get(0)).unwrap();
         assert_eq!(had, 7);

@@ -15,9 +15,9 @@ use meh_daemon_common::internet::Internet;
 use meh_link::{
     api::connectors::{GetOffers, Needs},
     servers::{LeadsTo, host_in_sight},
-    shared::{Connector, LegacyScope, McpServer, Project, ProjectScope, ToolOwner},
+    shared::{ChatRoom, Connector, LegacyScope, McpServer, Project, ProjectScope, ToolOwner},
 };
-use meh_proto::id::ConnectorId;
+use meh_proto::id::{ChatId, ConnectorId};
 use std::sync::{Arc, Mutex};
 
 const ACME: &str = "https://mcp.acme.dev/mcp";
@@ -543,20 +543,29 @@ async fn a_no_counts_for_the_whole_host_and_a_restart_keeps_the_question() {
     shop.asked("3", json!({"name": "Linear"})).await;
 }
 
+fn turns_its_project_into_a_chat(shop: &mut Shop) {
+    let project = shop.project;
+    shop.edits(|state| {
+        state.projects.remove(&project).unwrap();
+        let chats = ChatRoom {
+            group: Some("Work".to_owned()),
+            ..ChatRoom::default()
+        };
+        state.chats.insert(ChatId::from_project(project), chats);
+    });
+    shop.office.comes_back();
+    shop.office.works();
+}
+
 #[tokio::test]
 async fn a_chat_gets_it_only_for_chats_beside_it() {
     let mut shop = Shop::new().await;
-    let project = shop.project;
-    shop.edits(|state| {
-        let its = state.projects.get_mut(&project).unwrap();
-        (its.is_for_chats, its.name) = (true, "Chats in Work".to_owned());
-        its.group = Some("Work".to_owned());
-    });
-    let id = shop.asked("1", json!({"name": "Linear"})).await;
-    assert_eq!(
-        shop.office.question(id).unwrap().question.text,
-        "Only for chats in Work."
-    );
+    let before = shop.asked("1", json!({"name": "Notion"})).await;
+    turns_its_project_into_a_chat(&mut shop);
+    let text = |shop: &Shop, id| shop.office.question(id).unwrap().question.text;
+    assert_eq!(text(&shop, before), "Only for chats in Work.");
+    let id = shop.asked("2", json!({"name": "Linear"})).await;
+    assert_eq!(text(&shop, id), "Only for chats in Work.");
     shop.says_yes_and_hears(id).await;
     let state = shop.office.gateway.index().state;
     let used_in = &state.connectors.values().next().unwrap().used_in;

@@ -16,7 +16,7 @@ use crate::{
 use meh_proto::{
     compat_serde::those_known,
     extension::{Works, is_from_an_extension, name_of, ready_tag, tags_which},
-    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, SpaceId},
+    id::{ChatId, ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, SpaceId},
     profile::{Account, Harness},
     thread::ThreadTarget,
 };
@@ -260,11 +260,19 @@ pub fn may_run_in(device: &Device, its_group: &Option<String>) -> Result<(), Str
     }
 }
 
-pub fn runs(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), String> {
-    let state = &index.state;
+pub fn was_removed(target: ThreadTarget) -> &'static str {
+    match target {
+        ThreadTarget::Project(_) => "That project was removed",
+        ThreadTarget::Space(_) => "That space was deleted",
+        ThreadTarget::Chat(_) => "That chat was removed",
+    }
+}
+
+pub fn runs(index: &Index, id: DeviceId, target: impl Into<ThreadTarget>) -> Result<(), String> {
+    let (state, target) = (&index.state, target.into());
     let device = state.devices.get(&id).ok_or("That device was removed")?;
-    let project = state.projects.get(&project);
-    may_run(device, project.ok_or("That project was removed")?)
+    let group = state.group_of(target).ok_or(was_removed(target))?;
+    may_run_in(device, group)
 }
 
 pub fn runs_space(index: &Index, id: DeviceId, space: SpaceId) -> Result<(), String> {
@@ -289,7 +297,34 @@ pub fn could_use_one_in(state: &State, id: DeviceId, group: &Option<String>) -> 
     })
 }
 
-pub fn can_have(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), String> {
+pub fn can_have(
+    index: &Index,
+    id: DeviceId,
+    target: impl Into<ThreadTarget>,
+) -> Result<(), String> {
+    match target.into() {
+        ThreadTarget::Project(project) => can_have_project(index, id, project),
+        ThreadTarget::Chat(chat) => can_have_chat(index, id, chat),
+        ThreadTarget::Space(_) => Err(SAY_WHICH_PROJECT.to_owned()),
+    }
+}
+
+fn can_have_chat(index: &Index, id: DeviceId, chat: ChatId) -> Result<(), String> {
+    if !index.state.chats.contains_key(&chat) {
+        return Err(was_removed(chat.into()).to_owned());
+    }
+    let info = index.workers.get(&id);
+    match info.is_some_and(|info| info.takes_chat(chat)) {
+        true => Ok(()),
+        false => {
+            let device = index.state.devices.get(&id);
+            let device = device.map_or("that device", |device| &device.name);
+            Err(format!("{device} has to update before it can have chats"))
+        }
+    }
+}
+
+fn can_have_project(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), String> {
     let shared = index
         .state
         .projects
@@ -302,24 +337,25 @@ pub fn can_have(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), S
     if has || shared.remote.is_some() {
         return Ok(());
     }
-    let is_for_chats = shared.is_for_chats;
     let device = index
         .state
         .devices
         .get(&id)
         .map_or("that device", |device| &device.name);
-    if is_for_chats {
-        return Err(format!("{device} has to update before it can have chats"));
-    }
     Err(format!(
         "{} isn't on {device}, and has no remote to clone it from",
         shared.name
     ))
 }
 
-pub fn can_start(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), String> {
-    let kind = index.state.habitat_on(project, id);
-    can_have(index, id, project)?;
+pub fn can_start(
+    index: &Index,
+    id: DeviceId,
+    target: impl Into<ThreadTarget>,
+) -> Result<(), String> {
+    let target = target.into();
+    let kind = index.state.habitat_on(target, id);
+    can_have(index, id, target)?;
     habitat::suits_device(index, kind, id)
 }
 
@@ -344,13 +380,17 @@ pub fn may_try_connector(index: &Index, id: DeviceId, connector: ConnectorId) ->
 }
 
 pub fn connectors_of(index: &Index, id: DeviceId) -> BTreeSet<ConnectorId> {
-    let projects = index.state.projects.iter();
-    let its = projects.filter(|(project, its)| {
-        !its.connectors.is_empty()
-            && runs(index, id, **project).is_ok()
-            && can_have(index, id, **project).is_ok()
+    let state = &index.state;
+    let projects = state.projects.iter();
+    let projects = projects.map(|(id, its)| (ThreadTarget::from(*id), &its.connectors));
+    let chats = state.chats.iter();
+    let chats = chats.map(|(id, its)| (ThreadTarget::from(*id), &its.connectors));
+    let its = projects.chain(chats).filter(|(target, connectors)| {
+        !connectors.is_empty()
+            && runs(index, id, *target).is_ok()
+            && can_have(index, id, *target).is_ok()
     });
-    let its = its.flat_map(|(_, its)| its.connectors.iter().copied());
+    let its = its.flat_map(|(_, connectors)| connectors.iter().copied());
     let spaces = spaces_on(index, id);
     let theirs = spaces.flat_map(|space| index.state.connectors_for(space.into()));
     its.chain(theirs).collect()
@@ -490,18 +530,22 @@ fn kind_of(on: &Where, article: &str) -> String {
     }
 }
 
-pub fn may(index: &Index, project: ProjectId, on: &Where) -> Result<Vec<DeviceId>, String> {
-    may_as(index, project, on, Counts::WhatIs)
+pub fn may(
+    index: &Index,
+    target: impl Into<ThreadTarget>,
+    on: &Where,
+) -> Result<Vec<DeviceId>, String> {
+    may_as(index, target.into(), on, Counts::WhatIs)
 }
 
 fn may_as(
     index: &Index,
-    project: ProjectId,
+    target: ThreadTarget,
     on: &Where,
     counts: Counts,
 ) -> Result<Vec<DeviceId>, String> {
-    if !index.state.projects.contains_key(&project) {
-        return Err("That project was removed".to_owned());
+    if !index.state.has_target(target) {
+        return Err(was_removed(target).to_owned());
     }
     let all = matching_as(index, on, counts);
     if all.is_empty() {
@@ -514,7 +558,7 @@ fn may_as(
     }
     let (may, refusals): (Vec<_>, Vec<_>) = all
         .into_iter()
-        .map(|id| runs(index, id, project).map(|()| id))
+        .map(|id| runs(index, id, target).map(|()| id))
         .partition(Result::is_ok);
     if may.is_empty() {
         let mut refusals = refusals.into_iter().filter_map(Result::err);
@@ -526,18 +570,28 @@ fn may_as(
     Ok(may.into_iter().flatten().collect())
 }
 
-pub fn sign_in_at(index: &Index, project: ProjectId, on: &Where) -> Option<DeviceId> {
-    let may = may(index, project, on).ok()?;
+pub fn has_checkout(info: &WorkerInfo, target: ThreadTarget) -> bool {
+    match target {
+        ThreadTarget::Project(id) => info.projects.has.contains(&id),
+        ThreadTarget::Chat(id) => info.takes_chat(id),
+        ThreadTarget::Space(_) => false,
+    }
+}
+
+pub fn sign_in_at(index: &Index, target: impl Into<ThreadTarget>, on: &Where) -> Option<DeviceId> {
+    let target = target.into();
+    let may = may(index, target, on).ok()?;
     let online = may.into_iter().filter(|id| index.workers[id].online);
     online.min_by_key(|id| {
-        let has_checkout = index.workers[id].projects.has.contains(&project);
+        let has_checkout = has_checkout(&index.workers[id], target);
         (!has_checkout, index.state.devices[id].name.clone())
     })
 }
 
-pub fn allowed(state: &State, project: ProjectId) -> Vec<ProfileId> {
+pub fn allowed(state: &State, target: impl Into<ThreadTarget>) -> Vec<ProfileId> {
+    let target = target.into();
     let all = state.profiles.keys().copied();
-    let mut allowed: Vec<_> = all.filter(|id| allows(state, project, *id)).collect();
+    let mut allowed: Vec<_> = all.filter(|id| allows(state, target, *id)).collect();
     allowed.sort_by_key(|id| state.pays_per_use(&state.profiles[id]));
     allowed
 }
@@ -589,32 +643,32 @@ pub(crate) fn sign_in_wanted(index: &Index, id: DeviceId, info: &WorkerInfo) -> 
 
 pub fn pick(
     index: &Index,
-    project: ProjectId,
+    target: impl Into<ThreadTarget>,
     profile: ProfileId,
     model: Option<&str>,
     on: &Where,
 ) -> Result<DeviceId, PlacementError> {
-    pick_in(index, (project, Wanted::AS_PICKED), profile, model, on)
+    pick_in(index, (target, Wanted::AS_PICKED), profile, model, on)
 }
 
 pub fn pick_in(
     index: &Index,
-    project: (ProjectId, Wanted),
+    placing: impl Into<PlacementRequest>,
     profile: ProfileId,
     model: Option<&str>,
     on: &Where,
 ) -> Result<DeviceId, PlacementError> {
-    choose(index, project.into(), profile, model, on, |_| false)
+    choose(index, placing.into(), profile, model, on, |_| false)
 }
 
 pub fn pick_or_wait_for_a_sign_in(
     index: &Index,
-    project: ProjectId,
+    target: impl Into<ThreadTarget>,
     profile: ProfileId,
     model: Option<&str>,
     on: &Where,
 ) -> Result<DeviceId, PlacementError> {
-    pick_in_or_wait_for_a_sign_in(index, (project, Wanted::AS_PICKED), profile, model, on)
+    pick_in_or_wait_for_a_sign_in(index, (target, Wanted::AS_PICKED), profile, model, on)
 }
 
 pub fn pick_in_or_wait_for_a_sign_in(
@@ -628,21 +682,22 @@ pub fn pick_in_or_wait_for_a_sign_in(
     choose(index, placing.into(), profile, model, on, could)
 }
 
-pub fn surely_lives_in(index: &Index, project: ProjectId, on: &Where) -> HabitatKind {
-    let its = |id| index.state.habitat_on(project, id);
+pub fn surely_lives_in(index: &Index, target: impl Into<ThreadTarget>, on: &Where) -> HabitatKind {
+    let target = target.into();
+    let its = |id| index.state.habitat_on(target, id);
     if let Where::Computer { id } = on {
         return its(*id);
     }
-    let all = may(index, project, on).unwrap_or_default();
+    let all = may(index, target, on).unwrap_or_default();
     all.into_iter().map(its).min().unwrap_or_default()
 }
 
 pub fn shown_to_live_in(index: &Index, start: &StartThread) -> HabitatKind {
-    let (project, on) = (start.project, &start.on);
+    let (target, on) = (start.target, &start.on);
     let model = Some(&*start.choice.model);
-    match pick_or_wait_for_a_sign_in(index, project, start.profile, model, on) {
-        Ok(device) => index.state.habitat_on(project, device),
-        Err(_) => surely_lives_in(index, project, on),
+    match pick_or_wait_for_a_sign_in(index, target, start.profile, model, on) {
+        Ok(device) => index.state.habitat_on(target, device),
+        Err(_) => surely_lives_in(index, target, on),
     }
 }
 
@@ -745,15 +800,15 @@ fn lacks_model(index: &Index, profile: ProfileId, model: &str, place: &str) -> P
 
 #[derive(Clone, Copy, Debug)]
 pub struct PlacementRequest {
-    pub project: ProjectId,
+    pub target: ThreadTarget,
     pub habitat: Wanted,
     pub is_below_another_project: bool,
 }
 
-impl From<(ProjectId, Wanted)> for PlacementRequest {
-    fn from((project, habitat): (ProjectId, Wanted)) -> Self {
+impl<T: Into<ThreadTarget>> From<(T, Wanted)> for PlacementRequest {
+    fn from((target, habitat): (T, Wanted)) -> Self {
         Self {
-            project,
+            target: target.into(),
             habitat,
             is_below_another_project: false,
         }
@@ -798,7 +853,7 @@ fn choose_among(
     (may_wait, counts): (&dyn Fn(DeviceId) -> bool, Counts),
 ) -> Result<DeviceId, PlacementError> {
     let PlacementRequest {
-        project,
+        target,
         habitat: wanted,
         is_below_another_project,
     } = placing;
@@ -807,12 +862,12 @@ fn choose_among(
         return Err(why.into());
     }
     if let Some(group) = &shared.group
-        && !allows(&index.state, project, profile)
+        && !allows(&index.state, target, profile)
     {
         return Err(format!("{} is only for {group} projects", shared.name).into());
     }
     its_provider_has(index, profile, model.unwrap_or_default())?;
-    let kind = |id| wanted.on(&index.state, project, id);
+    let kind = |id| wanted.on(&index.state, target, id);
     let is_later = |id: DeviceId| {
         counts == Counts::WhatMayCome
             && kind(id) == HabitatKind::Sandbox
@@ -820,19 +875,19 @@ fn choose_among(
     };
     let one = matches!(on, Where::Computer { .. });
     let name = |id: DeviceId| index.state.devices[&id].name.clone();
-    let mut left = may_as(index, project, on, counts)?;
+    let mut left = may_as(index, target, on, counts)?;
     let first = left[0];
-    left.retain(|id| can_have(index, *id, project).is_ok());
+    left.retain(|id| can_have(index, *id, target).is_ok());
     if left.is_empty() {
         let why = if one {
-            can_have(index, first, project).unwrap_err()
-        } else if index.state.is_for_chats(project) {
+            can_have(index, first, target).unwrap_err()
+        } else if target.is_chat() {
             format!(
                 "{} has to update before it can have chats",
                 kind_of(on, "Every")
             )
         } else {
-            let project = &index.state.projects[&project].name;
+            let project = index.state.target_name(target).unwrap_or_default();
             format!(
                 "{project} isn't on {}, and has no remote to clone it from",
                 kind_of(on, "any")
@@ -854,7 +909,7 @@ fn choose_among(
     }
     let could_be_in_one = |id| {
         habitat::suits_agent(&index.state, kind(id), shared.harness, &shared.account)?;
-        habitat::suits_project(index, kind(id), project)
+        habitat::suits_target(index, kind(id), target)
     };
     let first = left[0];
     left.retain(|id| {
@@ -942,7 +997,7 @@ fn choose_among(
     };
     let best = left.into_iter().min_by_key(|id| {
         let info = &index.workers[id];
-        let has_checkout = info.projects.has.contains(&project);
+        let has_checkout = has_checkout(info, target);
         let agent = Presence::of(info, shared.harness);
         let (cant_run, has_to_get_it) = (agent == Presence::Failed, agent != Presence::Here);
         (
@@ -990,26 +1045,31 @@ pub struct Computer {
     pub hardware: Option<Hardware>,
 }
 
-pub fn is_ready(index: &Index, project: ProjectId, device: DeviceId, profile: ProfileId) -> bool {
-    let kind = index.state.habitat_on(project, device);
+pub fn is_ready(
+    index: &Index,
+    target: impl Into<ThreadTarget>,
+    device: DeviceId,
+    profile: ProfileId,
+) -> bool {
+    let kind = index.state.habitat_on(target, device);
     habitat::is_signed_in_on(index, kind, device, profile)
         && why_off(index, Some(device), profile).is_none()
 }
 
-pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
+pub fn computers(index: &Index, target: impl Into<ThreadTarget>) -> Vec<Computer> {
+    let target = target.into();
     let mut all: Vec<_> = matching(index, &Where::Anywhere)
         .into_iter()
-        .filter(|id| runs(index, *id, project).is_ok())
-        .filter(|id| can_start(index, *id, project).is_ok())
+        .filter(|id| runs(index, *id, target).is_ok())
+        .filter(|id| can_start(index, *id, target).is_ok())
         .map(|id| {
             let its = index.device(id);
             let name = |id: &ProfileId| index.state.name_for_agents(*id);
-            let to_sign_in = allowed(&index.state, project).into_iter();
-            let to_sign_in = to_sign_in.filter(|its| {
-                !is_ready(index, project, id, *its) && could_sign_in(index, id, *its)
-            });
-            let ready = allowed(&index.state, project).into_iter();
-            let ready = ready.filter(|its| is_ready(index, project, id, *its));
+            let to_sign_in = allowed(&index.state, target).into_iter();
+            let to_sign_in = to_sign_in
+                .filter(|its| !is_ready(index, target, id, *its) && could_sign_in(index, id, *its));
+            let ready = allowed(&index.state, target).into_iter();
+            let ready = ready.filter(|its| is_ready(index, target, id, *its));
             let info = &index.workers[&id];
             let running = |l: &&crate::api::Listed| l.worker == id && l.status.is_running;
             Computer {
@@ -1053,13 +1113,12 @@ pub fn is_beside(
     other: impl Into<ThreadTarget>,
 ) -> bool {
     let other = other.into();
-    let is_project = other.project().is_some() && !state.is_for_chats(other);
-    is_project && shares_a_group(state, own, other)
+    other.project().is_some() && shares_a_group(state, own, other)
 }
 
 pub fn all_beside(state: &State, own: impl Into<ThreadTarget>) -> Vec<ProjectBeside> {
     let own = own.into();
-    let its = state.real_projects();
+    let its = state.projects.iter();
     let its = its.filter(|(id, _)| is_beside(state, own, **id));
     let beside = its.map(|(id, project)| ProjectBeside {
         id: *id,
@@ -1083,43 +1142,47 @@ pub fn projects_beside(
     let mut beside = all_beside(&index.state, own);
     beside.retain(|its| match own {
         ThreadTarget::Project(own) => own == its.id || runs_on(device, its.id),
+        ThreadTarget::Chat(_) => runs_on(device, its.id),
         ThreadTarget::Space(_) => runs_anywhere(its.id),
     });
     beside
 }
 
-pub fn profiles(index: &Index, project: ProjectId) -> BTreeMap<ProfileId, Vec<DeviceId>> {
+pub fn profiles(
+    index: &Index,
+    target: impl Into<ThreadTarget>,
+) -> BTreeMap<ProfileId, Vec<DeviceId>> {
+    let target = target.into();
     let mut all: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    for computer in computers(index, project) {
-        let ready = allowed(&index.state, project).into_iter();
-        for profile in ready.filter(|its| is_ready(index, project, computer.id, *its)) {
+    for computer in computers(index, target) {
+        let ready = allowed(&index.state, target).into_iter();
+        for profile in ready.filter(|its| is_ready(index, target, computer.id, *its)) {
             all.entry(profile).or_default().push(computer.id);
         }
     }
     all
 }
 
-pub fn allows(state: &State, project: ProjectId, profile: ProfileId) -> bool {
-    is_for(state, project, profile) && state.is_on(profile)
+pub fn allows(state: &State, target: impl Into<ThreadTarget>, profile: ProfileId) -> bool {
+    is_for(state, target, profile) && state.is_on(profile)
 }
 
-pub fn is_for(state: &State, project: ProjectId, profile: ProfileId) -> bool {
-    let both = state
-        .projects
-        .get(&project)
-        .zip(state.profiles.get(&profile));
-    both.is_some_and(|(project, profile)| shares(&project.group, &profile.group))
+pub fn is_for(state: &State, target: impl Into<ThreadTarget>, profile: ProfileId) -> bool {
+    let both = state.group_of(target).zip(state.profiles.get(&profile));
+    both.is_some_and(|(group, profile)| shares(group, &profile.group))
 }
 
-pub fn suits(state: &State, project: ProjectId, profile: ProfileId) -> bool {
-    match state.is_for_chats(project) {
-        true => state.chats_of(profile) == Some(project) && state.is_on(profile),
-        false => allows(state, project, profile),
+pub fn suits(state: &State, target: impl Into<ThreadTarget>, profile: ProfileId) -> bool {
+    match target.into() {
+        ThreadTarget::Chat(id) => state.chat_of(profile) == Some(id) && state.is_on(profile),
+        target @ (ThreadTarget::Project(_) | ThreadTarget::Space(_)) => {
+            allows(state, target, profile)
+        }
     }
 }
 
 pub fn groups(state: &State) -> BTreeSet<String> {
-    let projects = state.real_projects().map(|(_, it)| &it.group);
+    let projects = state.projects.values().map(|it| &it.group);
     let profiles = state.profiles.values().map(|it| &it.group);
     let devices = state.devices.values().map(|it| &it.group);
     let spaces = state.spaces.values().map(|it| &it.group);
@@ -1175,7 +1238,7 @@ mod tests {
             spaces,
         },
         keys::DeviceKey,
-        shared::{LegacyScope, McpServer, Profile, ProjectScope},
+        shared::{ChatRoom, LegacyScope, McpServer, Profile, ProjectScope},
     };
     use meh_proto::extension::{API, Fix, InstalledExtension, Package};
     use meh_proto::{event::ModelChoice, id::ThreadId, profile::Model, thread::Summary};
@@ -1521,7 +1584,7 @@ mod tests {
         let start = |on: Where| StartThread {
             id: ThreadId::made_at(1),
             on,
-            project: bench.project,
+            target: bench.project.into(),
             profile: claude,
             choice: ModelChoice {
                 model: "m".into(),
@@ -2163,15 +2226,10 @@ mod tests {
             Some("Work"),
             Some("git@github.com:acme/pay.git"),
         );
-        let chats = project(1004, "Chats", None, None);
-        bench
-            .index
-            .state
-            .projects
-            .get_mut(&chats)
-            .unwrap()
-            .is_for_chats = true;
-        let names = |bench: &Bench, own| {
+        let chats = ChatId::made_at(1004);
+        let room = ChatRoom::default();
+        bench.index.state.chats.insert(chats, room);
+        let names = |bench: &Bench, own: ThreadTarget| {
             let all = projects_beside(&bench.index, here, own).into_iter();
             all.map(|its| (its.name, its.repository.unwrap_or_default()))
                 .collect::<Vec<_>>()
@@ -2182,10 +2240,10 @@ mod tests {
                 .collect()
         };
         let web = ("web", "git.acme.dev/web");
-        assert_eq!(names(&bench, own), is(&[("api", "acme/api"), web]));
-        assert_eq!(names(&bench, chats), is(&[("api", "acme/api"), web]));
-        assert_eq!(names(&bench, work), is(&[("billing", "acme/pay")]));
-        assert_eq!(names(&bench, ProjectId::made_at(9)), []);
+        assert_eq!(names(&bench, own.into()), is(&[("api", "acme/api"), web]));
+        assert_eq!(names(&bench, chats.into()), is(&[("api", "acme/api"), web]));
+        assert_eq!(names(&bench, work.into()), is(&[("billing", "acme/pay")]));
+        assert_eq!(names(&bench, ProjectId::made_at(9).into()), []);
         let state = &bench.index.state;
         let everywhere = all_beside(state, own).into_iter().map(|its| its.name);
         assert_eq!(everywhere.collect::<Vec<_>>(), ["api", "web", "notes"]);
@@ -2193,7 +2251,7 @@ mod tests {
         assert!(!shares_a_group(state, own, work) && !shares_a_group(state, work, own));
         bench.info(here).projects.has.insert(elsewhere);
         let all = is(&[("api", "acme/api"), web, ("notes", "")]);
-        assert_eq!(names(&bench, own), all);
+        assert_eq!(names(&bench, own.into()), all);
     }
 
     fn with_a_space(bench: &mut Bench, group: Option<&str>, owner: DeviceId) -> SpaceId {

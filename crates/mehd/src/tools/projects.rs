@@ -75,7 +75,7 @@ pub fn looks_in(
 pub fn name(local_device: &LocalDevice, target: impl Into<ThreadTarget>) -> String {
     let (state, target) = (local_device.state(), target.into());
     match state.target_name(target) {
-        Some(_) if state.is_for_chats(target) => "the person's chats".to_owned(),
+        Some(_) if target.is_chat() => "the person's chats".to_owned(),
         Some(name) if target.space().is_some() => format!("the space {name}"),
         Some(name) => format!("the project {name}"),
         None => "another project".to_owned(),
@@ -83,17 +83,18 @@ pub fn name(local_device: &LocalDevice, target: impl Into<ThreadTarget>) -> Stri
 }
 
 pub fn short_name(local_device: &LocalDevice, target: impl Into<ThreadTarget>) -> String {
-    match local_device.state().project_of(target) {
-        Some(its) if its.is_for_chats => "chats".to_owned(),
-        Some(its) => its.name.clone(),
-        None => "another project".to_owned(),
+    let (state, target) = (local_device.state(), target.into());
+    match state.target_name(target) {
+        Some(_) if target.is_chat() => "chats".to_owned(),
+        Some(name) if target.space().is_none() => name.into_owned(),
+        _ => "another project".to_owned(),
     }
 }
 
 fn row(its: &ProjectBeside, own: ThreadTarget, is_available: bool) -> ProjectRow<'_> {
     let (on_this_device, note) = match own {
         _ if is_available => (None, None),
-        ThreadTarget::Project(_) => (
+        ThreadTarget::Project(_) | ThreadTarget::Chat(_) => (
             Some(false),
             Some("not on this device; start there with thread_start and on"),
         ),

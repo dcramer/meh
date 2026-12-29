@@ -593,10 +593,10 @@ pub fn is_archived(index: &Index, thread: ThreadId) -> bool {
     listed.is_some_and(|listed| listed.summary.archived.is_some())
 }
 
-pub fn project_left(index: &Index, open: ThreadId, away: ThreadId) -> Option<ProjectId> {
+pub fn target_left(index: &Index, open: ThreadId, away: ThreadId) -> Option<ThreadTarget> {
     let goes_too = open == away || archived_along(&index.threads, away).contains(&open);
     let listed = index.threads.get(&open).filter(|_| goes_too)?;
-    listed.target.project()
+    Some(listed.target).filter(|its| its.space().is_none())
 }
 
 pub fn archiving_stops(index: &Index, thread: ThreadId) -> Option<String> {
@@ -715,7 +715,7 @@ pub(crate) mod tests {
             Line, News, SpaceSummary, WorkerInfo,
             permissions::{PermissionRequest, PermissionState},
         },
-        shared::Project,
+        shared::{ChatRoom, Project},
     };
     use meh_proto::pr::display::Tone;
     use meh_proto::{
@@ -724,7 +724,7 @@ pub(crate) mod tests {
             Wait, WakeUp,
         },
         extension::{InstalledExtension, Package},
-        id::{DeviceId, PermissionId, ProfileId, QuestionId, WaitId},
+        id::{ChatId, DeviceId, PermissionId, ProfileId, QuestionId, WaitId},
         profile::Harness,
         thread::Summary,
     };
@@ -787,10 +787,14 @@ pub(crate) mod tests {
             id
         }
 
-        pub fn chats_in(&mut self, group: Option<&str>) -> ProjectId {
-            let id = self.another_project("Chats");
-            let its = self.index.state.projects.get_mut(&id).unwrap();
-            (its.is_for_chats, its.group) = (true, group.map(str::to_owned));
+        pub fn chats_in(&mut self, group: Option<&str>) -> ChatId {
+            self.next += 1;
+            let id = ChatId::made_at(self.next);
+            let room = ChatRoom {
+                group: group.map(str::to_owned),
+                ..ChatRoom::default()
+            };
+            self.index.state.chats.insert(id, room);
             id
         }
 
@@ -809,7 +813,7 @@ pub(crate) mod tests {
             (id, thread)
         }
 
-        pub fn chat(&mut self, chats: ProjectId, title: &str) -> ThreadId {
+        pub fn chat(&mut self, chats: ChatId, title: &str) -> ThreadId {
             let id = self.thread(title, |_| {});
             self.index.threads.get_mut(&id).unwrap().target = chats.into();
             id
@@ -860,9 +864,9 @@ pub(crate) mod tests {
         let open = bench.thread("Write the test", |s| s.parent = Some(above));
         let below = bench.thread("Find the file", |s| s.parent = Some(open));
         let other = bench.thread("Bump the version", |_| {});
-        let left = |away| project_left(&bench.index, open, away);
-        assert_eq!(left(open), Some(bench.project));
-        assert_eq!(left(above), Some(bench.project));
+        let left = |away| target_left(&bench.index, open, away);
+        assert_eq!(left(open), Some(bench.project.into()));
+        assert_eq!(left(above), Some(bench.project.into()));
         assert_eq!(left(below), None);
         assert_eq!(left(other), None);
     }
@@ -952,7 +956,7 @@ pub(crate) mod tests {
             ["recent", "  Plan a trip", "  Compare phones", "  Fix race"]
         );
         assert_eq!(list[0].rows[0].project_icon, ProjectIcon::Chat);
-        assert_eq!(list[0].rows[0].project_name, "Chats");
+        assert_eq!(list[0].rows[0].project_name, "Chats in Work");
         assert!(matches!(
             list[0].rows[2].project_icon,
             ProjectIcon::Monogram { .. }

@@ -2,6 +2,7 @@ CREATE TABLE threads_with_targets (
     id TEXT PRIMARY KEY,
     project TEXT,
     space TEXT,
+    chat TEXT,
     summary TEXT NOT NULL,
     local TEXT NOT NULL,
     owes_news INTEGER NOT NULL DEFAULT 0,
@@ -27,12 +28,19 @@ CREATE TABLE threads_with_targets (
         json_valid(summary),
         iif(json_type(summary, '$.earlier_prs') = 'array', summary ->> '$.earlier_prs', NULL),
         NULL
-    )) VIRTUAL,
-    CHECK ((project IS NULL) != (space IS NULL))
+    )) VIRTUAL
 ) STRICT, WITHOUT ROWID;
 
-INSERT INTO threads_with_targets (id, project, summary, local, owes_news, kept_ms)
-SELECT id, project, summary, local, owes_news, kept_ms FROM threads ORDER BY id;
+INSERT INTO threads_with_targets (id, project, chat, summary, local, owes_news, kept_ms)
+SELECT
+    id,
+    CASE WHEN is_chat IS 1 THEN NULL ELSE project END,
+    CASE WHEN is_chat IS 1 THEN project ELSE NULL END,
+    summary,
+    local,
+    owes_news,
+    kept_ms
+FROM threads ORDER BY id;
 
 DROP TABLE threads;
 ALTER TABLE threads_with_targets RENAME TO threads;
@@ -43,7 +51,8 @@ CREATE INDEX threads_with_a_folder ON threads (archived_at_ms)
 WHERE removed IS NOT 1;
 CREATE INDEX threads_to_forget ON threads (archived_at_ms)
 WHERE archived_at_ms IS NOT NULL AND removed IS 1 AND forgotten IS NOT 1;
-CREATE INDEX threads_of_chats ON threads (id) WHERE is_chat IS NOT 0 AND forgotten IS NOT 1;
+CREATE INDEX threads_of_chats ON threads (id)
+WHERE (chat IS NOT NULL OR is_chat IS NOT 0) AND forgotten IS NOT 1;
 CREATE INDEX threads_by_parent ON threads (parent) WHERE parent IS NOT NULL;
 CREATE INDEX threads_by_pr ON threads (pr_number) WHERE pr_number IS NOT NULL;
 CREATE INDEX threads_expired ON threads (id) WHERE expired_at_ms IS NOT NULL;

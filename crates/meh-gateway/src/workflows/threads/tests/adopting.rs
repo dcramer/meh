@@ -44,12 +44,12 @@ impl Adopting {
     }
 
     fn has(&self, on: &Worker, thread: ThreadId, change: impl FnOnce(&mut Summary)) {
-        self.has_in(self.home.start.project, on, thread, change);
+        self.has_in(self.home.start.target, on, thread, change);
     }
 
     fn has_in(
         &self,
-        project: ProjectId,
+        target: impl Into<ThreadTarget>,
         on: &Worker,
         thread: ThreadId,
         change: impl FnOnce(&mut Summary),
@@ -61,7 +61,7 @@ impl Adopting {
         let summary = Box::new(summary);
         let report = Report::Thread {
             thread,
-            target: project.into(),
+            target: target.into(),
             summary,
         };
         on.reports(&self.home.gateway, report);
@@ -219,11 +219,19 @@ async fn a_coordinator_only_adopts_what_it_could_have_started() {
     its.has_in(web, &its.home.far, in_web, |_| {});
     let refused = its.adopts(in_web).await.unwrap_err();
     assert!(refused.ends_with("in one of the same group"), "{refused}");
-    web_is(|web| web.is_for_chats = true);
+    let chat = ChatId::made_at(3);
+    let edited = its.home.bench.edits(|state| {
+        state
+            .chats
+            .insert(chat, meh_link::shared::ChatRoom::default());
+    });
+    edited.unwrap();
+    its.has_in(chat, &its.home.far, in_web, |_| {});
     let refused = its.adopts(in_web).await.unwrap_err();
     assert_eq!(refused, "a chat can't be adopted");
 
     web_is(|_| {});
+    its.has_in(web, &its.home.far, in_web, |_| {});
     its.near_has(coordinator(), |its| its.is_sandboxed = true);
     for thread in [in_web, adopted()] {
         let refused = its.adopts(thread).await.unwrap_err();
@@ -299,6 +307,7 @@ async fn only_the_one_that_coordinates_a_thread_now_hears_from_it() {
     let far_agents = AgentGateway::new(gateway.clone(), far);
     let news = || {
         let finished = Finished {
+            from_chat: None,
             thread: adopted(),
             parent: coordinator(),
             title: "Child".into(),
