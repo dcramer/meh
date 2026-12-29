@@ -607,6 +607,18 @@ fn files_on_a_device_thats_offline_name_that_device() {
 }
 
 #[test]
+fn a_space_overview_follows_live_screens_only_once_the_thread_exists() {
+    let mut its = visit();
+    let research = its.opens("Research");
+    its.ask(json!({"ask": "list", "thread": research}));
+    assert_eq!(its.bench.actor.screens.of(), None);
+
+    let home = its.opens("Home");
+    its.ask(json!({"ask": "list", "thread": home}));
+    assert_eq!(its.bench.actor.screens.of(), Some(home));
+}
+
+#[test]
 fn the_details_say_what_its_linked_to_and_where_to_manage_it() {
     let mut its = visit();
     let list = its.overview("Launch");

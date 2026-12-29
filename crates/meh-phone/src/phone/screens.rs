@@ -1,6 +1,6 @@
 use super::{Actor, Done};
 use crate::screens::Which;
-use meh_client::drafts::Of;
+use meh_client::{drafts::Of, outbox::is_starting};
 use meh_link::{
     api::{InTurn, Input, OnScreen, Said, ScreenRef, screen::FollowScreen, threads::UseScreen},
     client::ClientError,
@@ -57,11 +57,13 @@ impl Actor {
                 || self.screens.watched(*thread).next().is_some()
                 || self.page.shows_a_screen()
         };
+        let threads = &self.board.index.threads;
         let sees = self
             .page
             .thread()
             .filter(|_| self.is_looked_at())
-            .filter(has_some);
+            .filter(has_some)
+            .filter(|thread| !threads.get(thread).is_some_and(is_starting));
         if sees != self.screens.of() {
             self.screens.follow(sees.zip(self.board.live()));
         }
