@@ -304,8 +304,8 @@ struct ProjectIconView: View {
 
     private var isSpace: Bool { icon?.kind == "space" }
 
-    private var shape: AnyShape {
-        isSpace ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: min(max(size * 0.25, 3), 8)))
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: min(max(size * 0.25, 3), 8))
     }
 
     var body: some View {

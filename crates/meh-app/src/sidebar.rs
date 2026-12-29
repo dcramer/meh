@@ -31,7 +31,7 @@ const LINE: Pixels = px(30.);
 const DISCLOSURE: Pixels = px(28.);
 const ROW: Pixels = px(30.);
 const NEEDS_YOU_ROW: Pixels = px(46.);
-const ICON_TILE: Pixels = px(19.);
+const ICON_TILE: Pixels = px(20.);
 const AROUND_WORDS: Pixels = px(7.);
 const TITLE: Pixels = px(20.);
 const MORE: Pixels = px(22.);
@@ -414,15 +414,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let tile = match &row.space {
             Some(space) => icon_tiles::space_tile(&space.icon, ICON_TILE, hub, cx),
-            None => icon_tiles::project_tile(
-                &row.project_icon,
-                ICON_TILE,
-                px(5.),
-                px(10.5),
-                px(9.),
-                hub,
-                cx,
-            ),
+            None => icon_tiles::project_tile_sized(&row.project_icon, ICON_TILE, hub, cx),
         };
         let badge = ui::corner_mark(
             row.state,
@@ -435,9 +427,9 @@ impl Shell {
         .map(|mark| {
             let is_ring = matches!(row.state, State::Working | State::Later);
             let (badge_size, offset) = if is_ring {
-                (px(12.5), px(-3.5))
+                (px(11.), px(-4.))
             } else {
-                (px(11.), px(-3.))
+                (px(10.), px(-3.5))
             };
             div()
                 .absolute()
@@ -588,7 +580,7 @@ impl Shell {
             .when(has_menu && !selected, |line| line.bg(hover_bg))
             .ring(look.focus)
             .child(self.spots.record(id.clone().into()))
-            .child(div().when(is_two_line, |it| it.pt(px(1.))).child(tile))
+            .child(tile)
             .child(
                 div()
                     .flex_1()

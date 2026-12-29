@@ -200,7 +200,7 @@ object ProjectIcons {
 fun ProjectIconView(icon: JSONObject?, size: Dp = Size.projectTile) {
     val look = LocalLook.current
     val isSpace = icon?.str("kind") == "space"
-    val shape = if (isSpace) CircleShape else RoundedCornerShape((size.value * 0.25f).coerceIn(3f, 8f).dp)
+    val shape = RoundedCornerShape((size.value * 0.25f).coerceIn(3f, 8f).dp)
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         if (icon != null && (isSpace || icon.str("kind") == "monogram") && icon.str("label").isNotEmpty()) {
             val imageSum = icon.str("image_sum")

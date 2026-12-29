@@ -328,12 +328,12 @@ impl ThemePalette {
             palette.red,
         ];
         let project_base = if is_dark {
-            rail.towards(text, 0.14)
+            rail.towards(text, 0.22)
         } else {
-            rail.towards(text, 0.08)
+            rail.towards(text, 0.14)
         };
         let project_tints = project_hues.map(|hue| {
-            let mut bg = project_base.towards(hue, if is_dark { 0.18 } else { 0.15 });
+            let mut bg = project_base.towards(hue, if is_dark { 0.24 } else { 0.22 });
             if bg.contrast(rail) < 1.08 {
                 bg = project_base;
             }

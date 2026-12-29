@@ -611,7 +611,7 @@ impl SpaceForm {
             return picture
                 .size(PREVIEW)
                 .flex_none()
-                .rounded_full()
+                .rounded(icon_tiles::tile_radius(PREVIEW))
                 .object_fit(ObjectFit::Cover)
                 .into_any_element();
         }

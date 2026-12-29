@@ -9,7 +9,11 @@ use meh_client::{
 pub const IN_A_ROW: Pixels = px(28.);
 pub const ON_ITS_OWN: Pixels = px(32.);
 const INSIDE_A_TILE: f32 = 0.72;
-const GLYPH_IN_A_CIRCLE: f32 = 0.6;
+const GLYPH_IN_A_TILE: f32 = 0.6;
+
+pub fn tile_radius(size: Pixels) -> Pixels {
+    px((f32::from(size) * 0.25).clamp(3., 8.))
+}
 
 impl Shell {
     pub fn emblem_of(&self, icon: &Icon, size: Pixels, cx: &App) -> Div {
@@ -55,9 +59,9 @@ fn drawn_with_radius(icon: &Picture, size: Pixels, radius: Pixels, cx: &App) -> 
 
 pub fn project_tile_sized(icon: &ProjectIcon, size: Pixels, hub: &AppState, cx: &App) -> Div {
     let px_size = f32::from(size);
-    let radius = px((px_size * 0.25).clamp(3., 8.));
-    let single_font = px((px_size * 0.56).max(7.5));
-    let pair_font = px((px_size * 0.47).max(6.5));
+    let radius = tile_radius(size);
+    let single_font = px((px_size * 0.55).max(7.5));
+    let pair_font = px((px_size * 0.45).max(6.5));
     project_tile(icon, size, radius, single_font, pair_font, hub, cx)
 }
 
@@ -82,13 +86,7 @@ pub fn project_tile(
             } else {
                 pair_font
             };
-            space(size)
-                .rounded(radius)
-                .bg(bg)
-                .text_color(fg)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(font_size)
-                .child(label.clone())
+            monogram_tile(label.clone(), (bg, fg), size, radius, font_size)
         }
         ProjectIcon::Chat => space(size).rounded(radius).bg(look.raise_2).child(
             ui::icon("message-circle")
@@ -99,7 +97,7 @@ pub fn project_tile(
 }
 
 pub fn space_tile(icon: &SpaceIcon, size: Pixels, hub: &AppState, cx: &App) -> Div {
-    let radius = size / 2.;
+    let radius = tile_radius(size);
     if let Mark::Image(image) = icon.mark()
         && let Some(picture) = hub.icon_by_sum(&image.sum)
     {
@@ -110,24 +108,41 @@ pub fn space_tile(icon: &SpaceIcon, size: Pixels, hub: &AppState, cx: &App) -> D
 
 pub fn space_tile_without_image(icon: &SpaceIcon, size: Pixels, cx: &App) -> Div {
     let (ground, ink) = look(cx).project_tint(icon.tint);
-    let circle = space(size).rounded_full().bg(ground).text_color(ink);
+    let radius = tile_radius(size);
+    let base = space(size).rounded(radius).bg(ground).text_color(ink);
     match icon.mark_without_image() {
         Mark::Glyph(name) => {
-            let glyph = ui::icon(name).size(size * GLYPH_IN_A_CIRCLE);
-            circle.child(glyph.text_color(ink))
+            let glyph = ui::icon(name).size(size * GLYPH_IN_A_TILE);
+            base.child(glyph.text_color(ink))
         }
-        Mark::Image(_) => circle,
+        Mark::Image(_) => base,
         Mark::Monogram(label) => {
-            let share = match label.chars().count() {
-                1 => 0.54,
-                _ => 0.44,
+            let px_size = f32::from(size);
+            let font_size = if label.chars().count() == 1 {
+                px((px_size * 0.55).max(7.5))
+            } else {
+                px((px_size * 0.45).max(6.5))
             };
-            circle
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size((size * share).max(px(6.5)))
-                .child(label.to_owned())
+            monogram_tile(label.to_owned(), (ground, ink), size, radius, font_size)
         }
     }
+}
+
+fn monogram_tile(
+    label: String,
+    (bg, fg): (Rgba, Rgba),
+    size: Pixels,
+    radius: Pixels,
+    font_size: Pixels,
+) -> Div {
+    space(size)
+        .rounded(radius)
+        .bg(bg)
+        .text_color(fg)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(font_size)
+        .line_height(size)
+        .child(label)
 }
 
 pub fn tile(glyph: &str, size: Pixels, cx: &App) -> Div {

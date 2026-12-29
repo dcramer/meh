@@ -424,12 +424,13 @@ fn corner_spinner(is_live: bool, colour: Rgba, cx: &App) -> AnyElement {
         |_, _, _| (),
         move |bounds, (), window, cx| {
             let moves = is_live && !reduces;
-            let radius = px(4.0);
+            let r = 3.25_f32;
+            let radius = px(r);
             let center = bounds.center();
             let top = center - point(px(0.), radius);
             let bottom = center + point(px(0.), radius);
             let radii = point(radius, radius);
-            let stroke = 1.75_f32;
+            let stroke = 1.5_f32;
             let mut track =
                 PathBuilder::stroke(px(stroke)).with_style(PathStyle::Stroke(StrokeOptions {
                     line_width: stroke,
@@ -453,7 +454,6 @@ fn corner_spinner(is_live: bool, colour: Rgba, cx: &App) -> AnyElement {
             let start = ((elapsed % 1050) as f32 / 1050.0) * std::f32::consts::TAU
                 - std::f32::consts::FRAC_PI_2;
             let end = start + 1.85;
-            let r = 4.0_f32;
             let p0 = center + point(px(r * start.cos()), px(r * start.sin()));
             let p1 = center + point(px(r * end.cos()), px(r * end.sin()));
             let mut arc =
@@ -474,7 +474,7 @@ fn corner_spinner(is_live: bool, colour: Rgba, cx: &App) -> AnyElement {
         },
     )
     .flex_none()
-    .size(px(10.))
+    .size(px(9.))
     .into_any_element()
 }
 
@@ -504,9 +504,9 @@ pub fn corner_mark(
             None,
             look.quiet,
             RingSpec {
-                diameter: 7.6,
-                stroke: 1.5,
-                box_size: 10.,
+                diameter: 6.5,
+                stroke: 1.4,
+                box_size: 9.,
             },
             cx,
         ),

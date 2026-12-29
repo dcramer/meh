@@ -184,6 +184,12 @@ fn project_tints_can_be_read_on_every_theme() {
                 contrast >= 4.5,
                 "{name} tint {index}: {fg} on {bg} is {contrast}"
             );
+            let from_pick = bg.apart(its.pick);
+            assert!(
+                from_pick >= 0.04,
+                "{name} tint {index}: {bg} blends into pick {} ({from_pick:.4})",
+                its.pick
+            );
         }
     }
 }
