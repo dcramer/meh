@@ -20,8 +20,8 @@ struct Where: Codable, Hashable, Sendable {
         project = said["project"] as? String
     }
 
-    init(page: String, named: String? = nil) {
-        (self.page, self.named) = (page, named)
+    init(page: String, named: String? = nil, project: String? = nil) {
+        (self.page, self.named, self.project) = (page, named, project)
     }
 
     fileprivate init(_ look: PanelLook) {
@@ -52,10 +52,12 @@ struct LookStep: Hashable, Sendable {
     var asked: String?
     var unfolded: [String]?
     var typed = ""
+    var on: Where?
+    var fromPage: String?
 
-    init(at: String = "", asked: String? = nil) {
+    init(at: String = "", asked: String? = nil, on: Where? = nil, fromPage: String? = nil) {
         number = Self.last.add(1, ordering: .relaxed).newValue
-        (self.at, self.asked) = (Self.plain(at), asked)
+        (self.at, self.asked, self.on, self.fromPage) = (Self.plain(at), asked, on, fromPage)
     }
 
     var onScreen: [String] { unfolded ?? [asked].compactMap { $0 } }
@@ -68,6 +70,8 @@ struct LookStep: Hashable, Sendable {
 }
 
 struct Looking: Hashable, Sendable {
+    private static let maxSteps = 32
+
     let on: Where
     var name = ""
     private(set) var steps: [LookStep]
@@ -78,6 +82,10 @@ struct Looking: Hashable, Sendable {
     }
 
     var now: LookStep { steps[steps.count - 1] }
+
+    var currentPlace: Where { now.on ?? on }
+
+    func place(for step: LookStep) -> Where { step.on ?? on }
 
     func step(_ number: Int) -> LookStep? { steps.first { $0.number == number } }
 
@@ -95,10 +103,33 @@ struct Looking: Hashable, Sendable {
 
     mutating func push(_ next: String, from step: LookStep) {
         guard isStill(on: step) else { return }
-        if steps.count > 1, steps[steps.count - 2].at == LookStep.plain(next) {
+        let place = step.on ?? on
+        if steps.count > 1,
+            (steps[steps.count - 2].on ?? on) == place,
+            steps[steps.count - 2].at == LookStep.plain(next)
+        {
             steps.removeLast()
         } else {
-            steps.append(LookStep(at: next))
+            appendBounded(LookStep(at: next, on: step.on))
+        }
+    }
+
+    mutating func pushDestination(page: String?, at next: String, from step: LookStep, fromTitle: String?) {
+        guard isStill(on: step) else { return }
+        let base = step.on ?? on
+        guard let extensionId = base.page else { return }
+        let targetNamed = page?.isEmpty == true ? nil : page
+        let target = Where(page: extensionId, named: targetNamed, project: base.project)
+        let crossPage = target.named != base.named
+        let fromLabel = crossPage ? fromTitle?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        let cleanedFrom = fromLabel?.isEmpty == true ? nil : fromLabel
+        appendBounded(LookStep(at: next, on: target, fromPage: cleanedFrom))
+    }
+
+    private mutating func appendBounded(_ step: LookStep) {
+        steps.append(step)
+        while steps.count > Self.maxSteps {
+            steps.remove(at: 1)
         }
     }
 

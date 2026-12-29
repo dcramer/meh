@@ -2,14 +2,21 @@ package tools.meh.phone
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -18,10 +25,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 class AroundPanel(
@@ -141,23 +150,45 @@ fun PageScreen(gateway: Gateway, trail: Trail, showSidebar: (() -> Unit)?) {
         val margin = ReadingColumn.within(maxWidth).margin
         val column = Modifier.widthIn(max = 640.dp).padding(horizontal = margin - ReadingColumn.narrow.margin)
         LooksAt(
-            gateway, looking, pages, trail::looksInPage, trail::leave, back, trail::opensFromPage, column
+            gateway,
+            looking,
+            pages,
+            trail::looksInPage,
+            trail::leave,
+            back,
+            trail::opensFromPage,
+            column,
+            supportsPullRefresh = true
         ) { shown, on, _ ->
             val name = shown?.str("title").orEmpty()
-            val page = gateway.pageFor(looking.where)
-            SettingsBar(name, back, shown?.str("subtitle").orEmpty(), showSidebar, backToThreads = true) {
-                if (page != null) {
-                    val pinned = page.bool("pinned")
-                    val pageName = page.str("name").ifEmpty { name }
-                    val label = "${if (pinned) "Unpin" else "Pin"} $pageName"
-                    IconButton(
-                        icon = if (pinned) "pinned" else "pin",
-                        name = label,
-                        isOn = pinned
-                    ) {
-                        val ext = page.str("extension")
-                        val named = page.str("page").ifEmpty { null }
-                        gateway.pinPage(ext, named, !pinned)
+            val page = gateway.pageFor(looking.currentPlace)
+            val fromPage = looking.now.fromPage
+            val note = if (fromPage.isNotEmpty()) "From $fromPage" else shown?.str("subtitle").orEmpty()
+            val isHtml = shown?.bool("html") == true
+            val isNativeLoaded = !isHtml && shown != null && (shown.obj("view") != null || shown.str("trouble").isNotEmpty())
+            val isReloading = shown?.bool("is_reloading") == true
+            SettingsBar(name, back, note, showSidebar, backToThreads = true) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (isNativeLoaded) {
+                        val updatedMs = shown?.takeUnless { it.isNull("updated_ms") }?.optLong("updated_ms", -1L)?.takeIf { it >= 0L }
+                        if (updatedMs != null) {
+                            UpdatedLabel(updatedMs)
+                        }
+                        ReloadIconButton(isReloading = isReloading, action = on.reload)
+                    }
+                    if (page != null) {
+                        val pinned = page.bool("pinned")
+                        val pageName = page.str("name").ifEmpty { name }
+                        val label = "${if (pinned) "Unpin" else "Pin"} $pageName"
+                        IconButton(
+                            icon = if (pinned) "pinned" else "pin",
+                            name = label,
+                            isOn = pinned
+                        ) {
+                            val ext = page.str("extension")
+                            val named = page.str("page").ifEmpty { null }
+                            gateway.pinPage(ext, named, !pinned)
+                        }
                     }
                 }
             }
@@ -169,25 +200,37 @@ fun PageScreen(gateway: Gateway, trail: Trail, showSidebar: (() -> Unit)?) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LooksAt(
     gateway: Gateway, looking: Looking, pages: SaveableStateHolder, change: ((Looking) -> Looking) -> Unit,
     leave: () -> Unit, back: (() -> Unit)?, open: (String) -> Unit, inside: Modifier = Modifier,
+    supportsPullRefresh: Boolean = false,
     above: @Composable ColumnScope.(JSONObject?, OnPanel, (String) -> Unit) -> Unit
 ) {
     val focus = LocalFocusManager.current
-    val (where, step) = looking.where to looking.now
+    val (where, step) = looking.currentPlace to looking.now
     val shown = gateway.look(step)
     var question by remember(step.number) { mutableStateOf<Question?>(null) }
     val menu = remember(step.number) { PickMenu() }
-    DisposableEffect(where) { onDispose { gateway.looksAway(where) } }
+    val trackedSteps = remember(looking.id) { mutableStateOf(emptySet<Int>()) }
+    LaunchedEffect(looking.steps) {
+        val active = looking.steps.mapTo(mutableSetOf()) { it.number }
+        for (removed in trackedSteps.value - active) {
+            pages.removeState(removed)
+        }
+        trackedSteps.value = active
+    }
+    DisposableEffect(looking.id) { onDispose { gateway.looksAway(looking.id) } }
     LaunchedEffect(gateway.old) {
         val old = gateway.old ?: return@LaunchedEffect
         gateway.old = null
         if (old.bool("is_gone")) leave() else change { it.startsOver() }
     }
     val since = shown?.str("since").orEmpty()
-    LaunchedEffect(since) { if (since.isNotEmpty()) change { it.copy(since = since) } }
+    LaunchedEffect(since, where == looking.where) {
+        if (since.isNotEmpty() && where == looking.where) change { it.copy(since = since) }
+    }
     val goesOnTo = shown?.str("goes_on_to").orEmpty()
     val goesOn = goesOnTo.isNotEmpty() && goesOnTo == step.asked
     LaunchedEffect(goesOn) { if (goesOn) change { it.goesOnTo(goesOnTo) } }
@@ -195,8 +238,8 @@ private fun LooksAt(
     ConfirmsHtmlAction(gateway)
 
     pages.SaveableStateProvider(step.number) {
-        fun looks(again: Boolean = false) = gateway.looksAt(looking, again)
-        LaunchedEffect(step.at, step.onScreen, step.asked, step.typed) { looks() }
+        fun looks(again: Boolean = false, reload: Boolean = false) = gateway.looksAt(looking, again, reload)
+        LaunchedEffect(step.at, step.where, step.onScreen, step.asked, step.typed) { looks() }
         DisposableEffect(Unit) {
             gateway.panelReady = false
             onDispose { gateway.panelReady = false }
@@ -210,16 +253,42 @@ private fun LooksAt(
                 it.pushes(next).also { its -> if (isHtml) gateway.stays(step, its.now) }
             }
         }
+        fun navigate(raw: String) {
+            focus.clearFocus()
+            val parsed = parseDestination(raw) ?: return
+            val title = shown?.str("title").orEmpty()
+            goes { it.pushesDestination(parsed.first, parsed.second, title) }
+        }
         val waits = shown != null && (shown.bool("waits") || shown.str("at") != step.at)
         val trouble = shown?.str("trouble").orEmpty()
+        val isReloading = shown?.bool("is_reloading") == true
         val on = OnPanel(
             gateway, where, step.at, shown?.str("from").orEmpty(), menu, waits, trouble.isNotEmpty(),
             asks = { question = it },
             again = { looks(again = true) },
+            reload = { looks(reload = true) },
             pick = { at -> if (Step.plain(at) == step.at) looks(again = true) else goes { it.picks(Step.plain(at)) } },
             push = ::push,
+            navigate = ::navigate,
             open = open
         )
+        var pullRefreshing by remember(step.number) { mutableStateOf(false) }
+        var sawReloading by remember(step.number) { mutableStateOf(false) }
+        LaunchedEffect(pullRefreshing, isReloading) {
+            if (!pullRefreshing) {
+                sawReloading = false
+                return@LaunchedEffect
+            }
+            if (isReloading) {
+                sawReloading = true
+            } else if (sawReloading) {
+                pullRefreshing = false
+                sawReloading = false
+            } else {
+                delay(1500)
+                pullRefreshing = false
+            }
+        }
         LaunchedEffect(gateway.html.openStep) {
             val openStep = gateway.html.openStep?.takeIf { it.getInt("step") == step.number } ?: return@LaunchedEffect
             gateway.html.openStep = null
@@ -251,7 +320,7 @@ private fun LooksAt(
                     if (shown?.bool("is_old") == true) 0.5f else 1f,
                     tween(if (LocalStill.current) 0 else Motion.quick, easing = Motion.curve)
                 )
-                Box((if (isHtml) Modifier else inside).fillMaxWidth().graphicsLayer { alpha = opacity }) {
+                val body: @Composable BoxScope.() -> Unit = {
                     when {
                         isHtml -> HtmlPage(gateway, isSeen = !LocalCovered.current && !LocalBehindMenu.current)
                         trouble.isNotEmpty() -> {
@@ -269,8 +338,97 @@ private fun LooksAt(
                         shown?.bool("is_loading") == true -> PanelLoading()
                     }
                 }
+                val bodyModifier = (if (isHtml) Modifier else inside).fillMaxWidth().weight(1f).graphicsLayer { alpha = opacity }
+                if (supportsPullRefresh && !isHtml) {
+                    PullToRefreshBox(
+                        isRefreshing = pullRefreshing,
+                        onRefresh = {
+                            pullRefreshing = true
+                            on.reload()
+                        },
+                        modifier = bodyModifier,
+                        content = body
+                    )
+                } else {
+                    Box(bodyModifier, content = body)
+                }
             }
         }
+    }
+}
+
+private fun parseDestination(raw: String): Pair<String, String>? {
+    val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+    val page = if (obj.isNull("page")) "" else obj.str("page")
+    val at = when (val value = obj.opt("at")) {
+        null, JSONObject.NULL -> ""
+        is String -> JSONObject.quote(value)
+        else -> Step.plain(value.toString())
+    }
+    return page to at
+}
+
+@Composable
+private fun UpdatedLabel(updatedMs: Long) {
+    val look = LocalLook.current
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(updatedMs) {
+        nowMs = System.currentTimeMillis()
+        while (true) {
+            delay(30_000)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    Text(
+        formatUpdated(updatedMs, nowMs),
+        style = Type.note,
+        color = look.quiet,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(end = 4.dp)
+    )
+}
+
+@Composable
+private fun ReloadIconButton(isReloading: Boolean, action: () -> Unit) {
+    val look = LocalLook.current
+    val isStill = LocalStill.current
+    val rotation = if (isReloading && !isStill) {
+        val transition = rememberInfiniteTransition()
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1050, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            )
+        ).value
+    } else {
+        0f
+    }
+    Box(
+        Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .press(!isReloading, action)
+            .semantics { contentDescription = "Reload" },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            "rotate-cw",
+            Size.iconAlone,
+            look.quiet,
+            Modifier.graphicsLayer { rotationZ = rotation }
+        )
+    }
+}
+
+private fun formatUpdated(updatedMs: Long, nowMs: Long): String {
+    val past = (nowMs - updatedMs).coerceAtLeast(0L)
+    return when {
+        past < 60_000L -> "Updated just now"
+        past < 3_600_000L -> "Updated ${past / 60_000L}m ago"
+        past < 86_400_000L -> "Updated ${past / 3_600_000L}h ago"
+        else -> "Updated ${past / 86_400_000L}d ago"
     }
 }
 

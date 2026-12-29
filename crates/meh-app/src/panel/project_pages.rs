@@ -1,4 +1,7 @@
-use super::{extension_pages::Rendered, html_page::why_not, view::uses_card_rows};
+use super::{
+    extension_pages::Rendered, html_page::why_not, select::estimated_segmented_width,
+    view::uses_card_rows,
+};
 use crate::cards::panel::{first_that_fits, seen_view as seen};
 use crate::{
     app_state::Status,
@@ -11,28 +14,35 @@ use crate::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     extensions::Pages,
+    now_ms,
     query::{LiveQuery, Shows},
-    views::{SelectControl, place},
+    views::{
+        PageHistory, PageHistoryEntry, SelectControl, is_segmented_pick, place, updated_label,
+    },
 };
 use meh_link::api::views::{Inside, LookAtPage, Looked, PageOf, Saw};
 use meh_proto::{
     extension::{ExtensionId, PageId},
     id::ProjectId,
-    ui::{Button, Step, View},
+    ui::{Button, PageDestination, Step, View},
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 const PAGE_SIDES: f32 = 24.;
 pub const WIDEST_TEXT: Pixels = px(748.);
 pub const WIDEST_DATA: Pixels = px(960.);
 const WIDEST_PICK: Pixels = px(200.);
 const SCROLLED_STATUS_THRESHOLD: Pixels = px(-16.);
+const MAX_CACHED_LAST_GOOD: usize = 8;
 
 #[derive(Default)]
 struct Left {
     looking: Value,
     shown_at: Option<Value>,
+    last_good: Option<Arc<Looked>>,
+    last_good_use: u64,
+    pending_scroll: Option<f32>,
     scroll: ScrollHandle,
 }
 
@@ -45,8 +55,14 @@ struct PickedProject {
 #[derive(Default)]
 pub struct InProjects {
     left: BTreeMap<(ProjectId, ExtensionId, Option<PageId>), Left>,
+    last_good_uses: u64,
     look: Option<LiveQuery<LookAtPage>>,
     picked: Option<PickedProject>,
+    pub(super) project_history: PageHistory<f32>,
+    pub(super) account_history: PageHistory<f32>,
+    pub(super) pending_account_at: Option<Option<Value>>,
+    pub(super) pending_account_step: Option<bool>,
+    pub(super) pending_account_scroll: Option<f32>,
 }
 
 impl InProjects {
@@ -73,6 +89,32 @@ impl InProjects {
         true
     }
 
+    pub(super) fn reload(&self) -> bool {
+        let Some(look) = &self.look else {
+            return false;
+        };
+        look.reload();
+        true
+    }
+
+    pub(super) fn is_reloading(&self) -> bool {
+        self.look.as_ref().is_some_and(LiveQuery::is_reloading)
+    }
+
+    pub(super) fn has_failed(&self) -> bool {
+        let now = self.shown();
+        matches!(now, Shows::Not { .. })
+            || matches!(now.answer().map(|its| &its.is), Some(Saw::Failed(_)))
+    }
+
+    pub(crate) fn clear_history(&mut self) {
+        self.project_history.clear();
+        self.account_history.clear();
+        self.pending_account_at = None;
+        self.pending_account_step = None;
+        self.pending_account_scroll = None;
+    }
+
     pub(super) fn waits(&self) -> bool {
         self.picked.is_some()
     }
@@ -90,11 +132,68 @@ impl InProjects {
         Some(picked.value.as_ref())
     }
 
-    fn note_now(&mut self, page: (ProjectId, ExtensionId, Option<PageId>), now: &Shows<Looked>) {
+    fn sync_identity(
+        &mut self,
+        page: (ProjectId, ExtensionId, Option<PageId>),
+        current_from: &str,
+    ) {
+        for (&(project, ext, _), left) in &mut self.left {
+            if (project, ext) == (page.0, page.1)
+                && left
+                    .last_good
+                    .as_ref()
+                    .is_some_and(|good| good.from != current_from)
+            {
+                left.last_good = None;
+                left.last_good_use = 0;
+            }
+        }
+    }
+
+    fn trim_last_good(&mut self) {
+        let cached: Vec<_> = self
+            .left
+            .iter()
+            .filter_map(|(&key, left)| left.last_good.as_ref().map(|_| (left.last_good_use, key)))
+            .collect();
+        if cached.len() <= MAX_CACHED_LAST_GOOD {
+            return;
+        }
+        let mut by_age = cached;
+        by_age.sort_by_key(|(used, _)| *used);
+        let drop_count = by_age.len() - MAX_CACHED_LAST_GOOD;
+        for (_, key) in by_age.into_iter().take(drop_count) {
+            if let Some(left) = self.left.get_mut(&key) {
+                left.last_good = None;
+                left.last_good_use = 0;
+            }
+        }
+    }
+
+    fn note_now(
+        &mut self,
+        page: (ProjectId, ExtensionId, Option<PageId>),
+        current_from: Option<&str>,
+        now: &Shows<Looked>,
+    ) {
+        if let Some(from) = current_from {
+            self.sync_identity(page, from);
+        }
         match now {
-            Shows::Here { .. } => {
-                if let Some(left) = self.left.get_mut(&page) {
+            Shows::Here { answer, .. } => {
+                let matches_from = current_from.is_none_or(|from| answer.from == from);
+                if matches_from
+                    && seen(answer).is_some()
+                    && let Some(left) = self.left.get_mut(&page)
+                {
+                    self.last_good_uses += 1;
                     left.shown_at = Some(left.looking.clone());
+                    left.last_good = Some(answer.clone());
+                    left.last_good_use = self.last_good_uses;
+                    if let Some(scroll) = left.pending_scroll.take() {
+                        left.scroll.set_offset(point(px(0.), px(scroll)));
+                    }
+                    self.trim_last_good();
                 }
                 self.picked = None;
             }
@@ -155,6 +254,9 @@ impl Shell {
         let Some(its) = its else {
             return self.leaves_a_page_thats_gone(window, cx);
         };
+        let current_from = its.from.clone();
+        self.in_projects
+            .sync_identity((project, id, page), &current_from);
         let left = self
             .in_projects
             .left
@@ -182,7 +284,8 @@ impl Shell {
             }
         }
         let now = self.in_projects.shown();
-        self.in_projects.note_now((project, id, page), &now);
+        self.in_projects
+            .note_now((project, id, page), Some(&current_from), &now);
         self.project_page_stays((project, id, page), window, cx);
     }
 
@@ -266,15 +369,21 @@ impl Shell {
         if !self.in_projects.left.contains_key(&(project, id, page)) {
             return div().into_any_element();
         }
+        let current_from = place(&self.hub.read(cx).index, id.as_str(), page, Inside::Project)
+            .map(|its| its.from.clone());
         let now = self.in_projects.now();
-        self.in_projects.note_now((project, id, page), &now);
+        self.in_projects
+            .note_now((project, id, page), current_from.as_deref(), &now);
         let Some(left) = self.in_projects.left.get(&(project, id, page)) else {
             return div().into_any_element();
         };
-        let (scroll, looking, shown_at) = (
+        let (scroll, looking, shown_at, last_good) = (
             left.scroll.clone(),
             left.looking.clone(),
             left.shown_at.clone(),
+            left.last_good
+                .clone()
+                .filter(|good| current_from.as_deref().is_none_or(|from| good.from == from)),
         );
         let shown = now.answer().cloned();
         let up = shown.as_ref().and_then(|its| its.around.up.clone());
@@ -291,6 +400,11 @@ impl Shell {
             .as_deref()
             .and_then(seen)
             .filter(|_| trouble.is_none());
+        let picks_view = view.or_else(|| last_good.as_deref().and_then(seen));
+        let updated_ms = shown
+            .as_ref()
+            .and_then(|its| its.around.updated_ms)
+            .or_else(|| last_good.as_ref().and_then(|its| its.around.updated_ms));
         let is_before = matches!(now, Shows::Before { .. });
         let is_failed = matches!(now, Shows::Not { .. });
         let has_step = project_has_step(
@@ -301,10 +415,34 @@ impl Shell {
             is_before,
             is_failed,
         );
-        let back = match self.html_back(up.as_ref(), cx) {
-            Some(to) => to.map(|_| self.back_in_html(up, cx)),
-            None => has_step.then(|| self.back_to(up.unwrap_or_default(), cx)),
+        let has_history = !self.in_projects.project_history.is_empty();
+        let at_landing = self
+            .in_projects
+            .project_history
+            .matches_landing(page, Some(&looking));
+        let pops_history = at_landing || (!has_step && has_history);
+        let from_label = pops_history
+            .then(|| {
+                self.in_projects
+                    .project_history
+                    .last()
+                    .and_then(|entry| entry.label.clone())
+            })
+            .flatten();
+        let html_step = self.html_back(up.as_ref(), cx).map(|to| to.is_some());
+        let back_kind = resolve_page_back(html_step, has_step, at_landing, pops_history);
+        let back = match back_kind {
+            PageBackKind::Html => Some(self.back_in_html(up, cx)),
+            PageBackKind::History => Some(Self::render_back(
+                |shell, window, cx| {
+                    shell.pop_project_history(window, cx);
+                },
+                cx,
+            )),
+            PageBackKind::Up => Some(self.back_to(up.unwrap_or_default(), cx)),
+            PageBackKind::None => None,
         };
+        let is_reloading = self.in_projects.is_reloading();
         let is_slow_loading = self.in_projects.is_slow_to_open(&now);
         let dim_body = matches!(now, Shows::Before { is_slow: true, .. });
         let show_cold_loading = matches!(now, Shows::NotYet { is_slow: true });
@@ -317,8 +455,12 @@ impl Shell {
                 PageNav {
                     back,
                     trail,
+                    from_label: (back_kind == PageBackKind::History)
+                        .then_some(from_label)
+                        .flatten(),
                     whose,
                     status,
+                    freshness: None,
                     max_width: WIDEST_DATA,
                     padded: true,
                 },
@@ -332,9 +474,12 @@ impl Shell {
                 scroll_id: format!("page-{project}-{id:?}-{page:?}"),
                 key,
                 view,
-                picks_view: view,
+                picks_view,
                 back,
                 trail,
+                from_label,
+                updated_ms,
+                is_reloading,
                 is_slow_loading,
                 dim_body,
                 show_cold_loading,
@@ -346,6 +491,334 @@ impl Shell {
             window,
             cx,
         )
+    }
+
+    pub(crate) fn reload_current_page(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match self.at {
+            At::Extension(..) => {
+                if Self::is_html_page(self.in_projects.shown().answer()) {
+                    return false;
+                }
+                let ok = self.in_projects.reload();
+                if ok {
+                    cx.notify();
+                }
+                ok
+            }
+            At::PageOfAccount(..) => {
+                let shown = self.fields.its_view.shown().map(|(looked, _)| looked);
+                if Self::is_html_page(shown.as_ref()) {
+                    return false;
+                }
+                self.reload_account_page(cx)
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn open_destination(
+        &mut self,
+        dest: PageDestination,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.at {
+            At::Extension(project, ext_id, current_page) => {
+                let has_target = {
+                    let index = &self.hub.read(cx).index;
+                    index.state.projects.contains_key(&project)
+                        && place(index, ext_id.as_str(), dest.page, Inside::Project).is_some()
+                };
+                if !has_target {
+                    return;
+                }
+                let (origin_at, origin_scroll) = self
+                    .in_projects
+                    .left
+                    .get(&(project, ext_id, current_page))
+                    .map(|left| {
+                        (
+                            Some(left.looking.clone()).filter(|at| !at.is_null()),
+                            f32::from(left.scroll.offset().y),
+                        )
+                    })
+                    .unwrap_or((None, 0.0));
+                let landed_at = Some(dest.at.clone()).filter(|at| !at.is_null());
+                let label = self.name_of_page(cx);
+                self.in_projects.project_history.push(PageHistoryEntry {
+                    page: current_page,
+                    at: origin_at,
+                    scroll: origin_scroll,
+                    label,
+                    takes_a_step: false,
+                    landed_page: dest.page,
+                    landed_at,
+                });
+                self.in_projects.picked = None;
+                self.fields.in_view.clear();
+                let target_left = self
+                    .in_projects
+                    .left
+                    .entry((project, ext_id, dest.page))
+                    .or_default();
+                target_left.looking = dest.at;
+                target_left.pending_scroll = None;
+                target_left.scroll = ScrollHandle::new();
+                if dest.page == current_page {
+                    self.page_changed(window, cx);
+                    cx.notify();
+                } else {
+                    self.move_to_page_destination(
+                        At::Extension(project, ext_id, dest.page),
+                        window,
+                        cx,
+                    );
+                }
+            }
+            At::PageOfAccount(ext_id, current_page) => {
+                let has_target = place(
+                    &self.hub.read(cx).index,
+                    ext_id.as_str(),
+                    dest.page,
+                    Inside::Account,
+                )
+                .is_some();
+                if !has_target {
+                    return;
+                }
+                let origin_at = self
+                    .fields
+                    .its_view
+                    .looking_at()
+                    .cloned()
+                    .filter(|at| !at.is_null());
+                let origin_scroll = f32::from(self.fields.scroll.offset().y);
+                let landed_at = Some(dest.at.clone()).filter(|at| !at.is_null());
+                let label = self.name_of_page(cx);
+                let takes_a_step = self.fields.its_view.is_taking_a_step();
+                self.in_projects.account_history.push(PageHistoryEntry {
+                    page: current_page,
+                    at: origin_at,
+                    scroll: origin_scroll,
+                    label,
+                    takes_a_step,
+                    landed_page: dest.page,
+                    landed_at: landed_at.clone(),
+                });
+                if dest.page == current_page {
+                    self.look_in_its_view(landed_at, window, cx);
+                } else {
+                    self.in_projects.pending_account_at = Some(landed_at);
+                    self.in_projects.pending_account_step = None;
+                    self.in_projects.pending_account_scroll = None;
+                    self.move_to_page_destination(At::PageOfAccount(ext_id, dest.page), window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn pop_project_history(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let At::Extension(project, ext_id, current_page) = self.at else {
+            return false;
+        };
+        let Some(entry) = self.in_projects.project_history.pop() else {
+            return false;
+        };
+        self.in_projects.picked = None;
+        self.fields.in_view.clear();
+        let left = self
+            .in_projects
+            .left
+            .entry((project, ext_id, entry.page))
+            .or_default();
+        left.looking = entry.at.unwrap_or(Value::Null);
+        left.pending_scroll = Some(entry.scroll);
+        left.scroll.set_offset(point(px(0.), px(entry.scroll)));
+        if entry.page == current_page {
+            self.page_changed(window, cx);
+            cx.notify();
+        } else {
+            self.move_to_page_destination(At::Extension(project, ext_id, entry.page), window, cx);
+        }
+        true
+    }
+
+    fn pop_account_history(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let At::PageOfAccount(ext_id, current_page) = self.at else {
+            return false;
+        };
+        let Some(entry) = self.in_projects.account_history.pop() else {
+            return false;
+        };
+        self.in_projects.pending_account_scroll = Some(entry.scroll);
+        if entry.page == current_page {
+            self.fields.its_view.set_takes_a_step(entry.takes_a_step);
+            self.look_in_its_view(entry.at, window, cx);
+        } else {
+            self.in_projects.pending_account_at = Some(entry.at);
+            self.in_projects.pending_account_step = Some(entry.takes_a_step);
+            self.move_to_page_destination(At::PageOfAccount(ext_id, entry.page), window, cx);
+        }
+        true
+    }
+
+    pub(crate) fn is_on_native_page(&self, cx: &App) -> bool {
+        if self.over.is_some()
+            || self.setup.is_some()
+            || self.is_covered(cx)
+            || self.has_extension_dialog()
+        {
+            return false;
+        }
+        match self.at {
+            At::Extension(..) => !Self::is_html_page(self.in_projects.shown().answer()),
+            At::PageOfAccount(..) => {
+                let shown = self.fields.its_view.shown().map(|(looked, _)| looked);
+                !Self::is_html_page(shown.as_ref())
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn has_focused_page_input(&self, window: &Window, cx: &App) -> bool {
+        self.fields
+            .in_view
+            .values()
+            .any(|field| field.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    pub(crate) fn handle_native_page_shortcut(
+        &mut self,
+        pressed: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.is_on_native_page(cx) {
+            return false;
+        }
+        let has_focused_input = self.has_focused_page_input(window, cx);
+        match native_page_shortcut_action(pressed, has_focused_input) {
+            Some(NativePageShortcut::Reload) => self.reload_current_page(window, cx),
+            Some(NativePageShortcut::FocusSearch) => self.focus_page_search(window, cx),
+            Some(NativePageShortcut::Back) => self.go_back_in_page(window, cx),
+            None => false,
+        }
+    }
+
+    pub(crate) fn focus_page_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let find = self
+            .fields
+            .in_view
+            .iter()
+            .find(|(key, _)| key.starts_with("find-"))
+            .map(|(_, field)| field.clone());
+        let Some(field) = find else {
+            return false;
+        };
+        field.update(cx, |state, cx| state.focus(window, cx));
+        true
+    }
+
+    pub(crate) fn clear_page_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let find_fields: Vec<_> = self
+            .fields
+            .in_view
+            .iter()
+            .filter(|(key, _)| key.starts_with("find-"))
+            .map(|(_, field)| field.clone())
+            .collect();
+        let mut handled = false;
+        for field in find_fields {
+            let (is_focused, is_non_empty) = {
+                let state = field.read(cx);
+                (
+                    state.focus_handle(cx).is_focused(window),
+                    !state.value().is_empty(),
+                )
+            };
+            if is_non_empty {
+                field.update(cx, |state, cx| state.set_value("", window, cx));
+                handled = true;
+            }
+            if is_focused {
+                self.focus_main(window, cx);
+                handled = true;
+            }
+        }
+        if handled {
+            cx.notify();
+        }
+        handled
+    }
+
+    pub(crate) fn go_back_in_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match self.at {
+            At::Extension(project, id, page) => {
+                let now = self.in_projects.shown();
+                let Some(left) = self.in_projects.left.get(&(project, id, page)) else {
+                    return false;
+                };
+                let (looking, shown_at) = (left.looking.clone(), left.shown_at.clone());
+                let shown = now.answer().cloned();
+                let up = shown.as_ref().and_then(|its| its.around.up.clone());
+                let view = shown.as_deref().and_then(seen);
+                let has_step = project_has_step(
+                    shown.as_deref(),
+                    view,
+                    shown_at.as_ref(),
+                    &looking,
+                    matches!(now, Shows::Before { .. }),
+                    matches!(now, Shows::Not { .. }),
+                );
+                let has_history = !self.in_projects.project_history.is_empty();
+                let pops_history = self
+                    .in_projects
+                    .project_history
+                    .matches_landing(page, Some(&looking))
+                    || (!has_step && has_history);
+                if pops_history {
+                    return self.pop_project_history(window, cx);
+                }
+                if has_step {
+                    let clicked = self.view_now();
+                    self.look_at(up.unwrap_or_default(), &clicked, window, cx);
+                    return true;
+                }
+                false
+            }
+            At::PageOfAccount(_, page) => {
+                let looking = self.fields.its_view.looking_at().cloned();
+                let up = self.fields.its_view.current_up();
+                let has_history = !self.in_projects.account_history.is_empty();
+                let pops_history = self
+                    .in_projects
+                    .account_history
+                    .matches_landing(page, looking.as_ref())
+                    || (up.is_none() && has_history);
+                if pops_history {
+                    return self.pop_account_history(window, cx);
+                }
+                if let Some(up) = up {
+                    let clicked = self.view_now();
+                    return self.look_at(up, &clicked, window, cx);
+                }
+                false
+            }
+            _ => false,
+        }
     }
 
     fn back_to(&self, up: Value, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -395,6 +868,66 @@ impl Shell {
         }
     }
 
+    fn render_freshness_chrome(
+        &self,
+        updated_ms: Option<u64>,
+        spinning: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let look = look(cx);
+        let tip = if cfg!(target_os = "macos") {
+            "Reload (⌘R)"
+        } else {
+            "Reload (Ctrl+R)"
+        };
+        let icon: AnyElement = if spinning {
+            ui::turning(ui::icon("rotate-cw").size(px(14.)), look.quiet)
+        } else {
+            ui::icon("rotate-cw")
+                .size(px(14.))
+                .text_color(look.quiet)
+                .into_any_element()
+        };
+        let reload = div()
+            .id("page-reload")
+            .role(Role::Button)
+            .named("Reload")
+            .aria_label("Reload")
+            .tab_index(0)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover(|style| style.bg(look.hover))
+            .active(|style| style.opacity(ui::PRESSED))
+            .ring(look.focus)
+            .tooltip(ui::tip(tip, &self.holes))
+            .child(icon)
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.reload_current_page(window, cx);
+            }));
+        let updated = updated_ms.map(|ms| updated_label(ms, now_ms()));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .when_some(updated, |row, label| {
+                row.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(look.quiet)
+                        .whitespace_nowrap()
+                        .child(label),
+                )
+                .child(div().text_size(px(12.)).text_color(look.faint).child("·"))
+            })
+            .child(reload)
+    }
+
     fn page_nav_bar(
         &self,
         nav: PageNav<'_>,
@@ -404,12 +937,19 @@ impl Shell {
         let PageNav {
             back,
             trail,
+            from_label,
             whose,
             status,
+            freshness,
             max_width,
             padded,
         } = nav;
-        if !has_nav_bar_content(back.is_some(), trail, whose.is_some(), status.is_some()) {
+        if !has_nav_bar_content(
+            back.is_some(),
+            trail,
+            whose.is_some(),
+            status.is_some() || freshness.is_some(),
+        ) {
             return None;
         }
         let look = look(cx);
@@ -430,7 +970,8 @@ impl Shell {
         let content_max = (f32::from(max_width) - PAGE_SIDES * 2.).max(0.);
         let reserved = if back.is_some() { 96. } else { 0. }
             + if whose.is_some() { 112. } else { 0. }
-            + if status.is_some() { 96. } else { 0. };
+            + if status.is_some() { 96. } else { 0. }
+            + if freshness.is_some() { 160. } else { 0. };
         let room = available.min(content_max) - reserved;
         let first = first_that_fits(&letters, room.max(0.));
         let more = first
@@ -489,7 +1030,18 @@ impl Shell {
                 .items_center()
                 .children(steps)
         });
-        let divider = (back.is_some() && trail_row.is_some())
+        let from_row = (trail_row.is_none())
+            .then_some(from_label)
+            .flatten()
+            .map(|label| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(look.quiet)
+                    .child(format!("From {label}"))
+            });
+        let divider = (back.is_some() && (trail_row.is_some() || from_row.is_some()))
             .then(|| div().w(px(1.)).h(px(14.)).bg(look.line).flex_none());
         let (leading_whose, trailing_whose) = match has_crumb {
             true => (None, whose),
@@ -504,18 +1056,20 @@ impl Shell {
             .children(back)
             .children(divider)
             .children(trail_row)
+            .children(from_row)
             .children(leading_whose);
-        let right = (trailing_whose.is_some() || status.is_some()).then(|| {
-            div()
-                .flex()
-                .flex_shrink(1.)
-                .min_w_0()
-                .max_w(relative(0.5))
-                .items_center()
-                .gap(px(12.))
-                .children(trailing_whose.map(|el| div().min_w_0().overflow_hidden().child(el)))
-                .children(status.map(|el| div().min_w_0().overflow_hidden().child(el)))
-        });
+        let right =
+            (trailing_whose.is_some() || status.is_some() || freshness.is_some()).then(|| {
+                div()
+                    .flex()
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(12.))
+                    .children(trailing_whose.map(|el| div().min_w_0().overflow_hidden().child(el)))
+                    .children(status.map(|el| div().min_w_0().overflow_hidden().child(el)))
+                    .children(freshness)
+            });
         Some(
             div()
                 .flex()
@@ -529,21 +1083,74 @@ impl Shell {
         )
     }
 
-    fn render_picks_of(
+    fn render_picks_bar(
         &self,
         view: Option<&View>,
         at: At,
+        max_width: Pixels,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> Vec<Stateful<Div>> {
+    ) -> Option<Div> {
         let picks = view.map(View::on_top).unwrap_or_default().iter();
         let picks: Vec<_> = picks.filter_map(SelectControl::of).enumerate().collect();
-        picks
-            .into_iter()
-            .map(|(number, pick)| {
-                self.render_select(pick, format!("{at:?}.top.{number}"), cx)
-                    .max_w(WIDEST_PICK)
-            })
-            .collect()
+        if picks.is_empty() {
+            return None;
+        }
+        let widths = self.widths(window);
+        let sidebar = if self.is_sidebar_hidden(window) || widths.is_narrow() {
+            0.
+        } else {
+            widths.sidebar()
+        };
+        let available = (f32::from(window.viewport_size().width) - sidebar - PAGE_SIDES * 2.)
+            .max(0.)
+            .min((f32::from(max_width) - PAGE_SIDES * 2.).max(0.));
+        let mut dropdowns = Vec::new();
+        let mut segmented = Vec::new();
+        for (number, pick) in picks {
+            let key = format!("{at:?}.top.{number}");
+            if is_segmented_pick(&pick) && estimated_segmented_width(&pick) <= available {
+                segmented.push(self.render_segmented_pick(pick, key, cx));
+            } else {
+                dropdowns.push(self.render_select(pick, key, cx).max_w(WIDEST_PICK));
+            }
+        }
+        if !dropdowns.is_empty() && !segmented.is_empty() {
+            Some(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .children(dropdowns),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .children(segmented),
+                    ),
+            )
+        } else {
+            Some(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .children(dropdowns)
+                    .children(segmented),
+            )
+        }
     }
 
     fn render_detail_head(
@@ -599,16 +1206,14 @@ impl Shell {
             .or(page.picks_view)
             .filter(|view| uses_wide_layout(view))
             .map_or(WIDEST_TEXT, |_| WIDEST_DATA);
-        let mut status = self.page_status(page.is_slow_loading, page.dim_body, page.why_old, cx);
-        let picks = self.render_picks_of(page.picks_view.or(page.view), self.at, cx);
-        let filter_bar = (!picks.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(8.))
-                .children(picks)
-        });
+        let is_cold_open = page.view.is_none() && page.says.is_none() && page.row.is_none();
+        let spinning = page.is_reloading || page.is_slow_loading;
+        let show_loading_badge = page.is_slow_loading && !page.is_reloading && is_cold_open;
+        let mut status = self.page_status(show_loading_badge, page.dim_body, page.why_old, cx);
+        let mut freshness =
+            (!is_cold_open).then(|| self.render_freshness_chrome(page.updated_ms, spinning, cx));
+        let filter_bar =
+            self.render_picks_bar(page.picks_view.or(page.view), self.at, widest, window, cx);
         let is_detail = page.back.is_some() || !page.trail.is_empty();
         let (pinned_nav, floating_status, header, rendered_view) = if is_detail {
             let whose = matches!(self.at, At::Extension(..))
@@ -618,8 +1223,10 @@ impl Shell {
                 PageNav {
                     back: page.back,
                     trail: page.trail,
+                    from_label: page.from_label,
                     whose,
                     status: status.take(),
+                    freshness: freshness.take(),
                     max_width: widest,
                     padded: false,
                 },
@@ -687,6 +1294,15 @@ impl Shell {
                     row.child(ui::heading(title).min_w_0().truncate())
                 })
                 .children(whose);
+            let title_right = (status.is_some() || freshness.is_some()).then(|| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(12.))
+                    .children(status.take())
+                    .children(freshness.take())
+            });
             let title_row = div()
                 .flex()
                 .items_center()
@@ -694,7 +1310,7 @@ impl Shell {
                 .gap(px(12.))
                 .min_h(px(32.))
                 .child(title_left)
-                .children(status.take());
+                .children(title_right);
             let header = Some(
                 div()
                     .flex()
@@ -779,27 +1395,57 @@ impl Shell {
             says,
             up,
             trail,
+            updated_ms,
         }) = self.drawn_page(id, page, cx)
         else {
             return div().into_any_element();
         };
+        let is_reloading = self.fields.its_view.is_reloading();
         let is_slow_loading = self.fields.its_view.is_slow_to_open();
         let dim_body = self.fields.its_view.is_slow();
         let why_old = self.why_page_is_old();
         let shown = self.fields.its_view.shown().map(|(looked, _)| looked);
+        let looking = self.fields.its_view.looking_at();
+        let has_history = !self.in_projects.account_history.is_empty();
+        let at_landing = self
+            .in_projects
+            .account_history
+            .matches_landing(page, looking);
+        let pops_history = at_landing || (up.is_none() && has_history);
+        let from_label = pops_history
+            .then(|| {
+                self.in_projects
+                    .account_history
+                    .last()
+                    .and_then(|entry| entry.label.clone())
+            })
+            .flatten();
         if Self::is_html_page(shown.as_ref()) {
             let page_up = shown.as_ref().and_then(|its| its.around.up.clone());
-            let back = match self.html_back(page_up.as_ref(), cx) {
-                Some(to) => to.map(|_| self.back_in_html(page_up, cx)),
-                None => up.map(|up| self.back_to(up, cx)),
+            let html_step = self.html_back(page_up.as_ref(), cx).map(|to| to.is_some());
+            let back_kind = resolve_page_back(html_step, up.is_some(), at_landing, pops_history);
+            let back = match back_kind {
+                PageBackKind::Html => Some(self.back_in_html(page_up, cx)),
+                PageBackKind::History => Some(Self::render_back(
+                    |shell, window, cx| {
+                        shell.pop_account_history(window, cx);
+                    },
+                    cx,
+                )),
+                PageBackKind::Up => up.map(|up| self.back_to(up, cx)),
+                PageBackKind::None => None,
             };
             let status = self.page_status(is_slow_loading, dim_body, why_old, cx);
             let nav = self.page_nav_bar(
                 PageNav {
                     back,
                     trail: &trail,
+                    from_label: (back_kind == PageBackKind::History)
+                        .then_some(from_label)
+                        .flatten(),
                     whose: None,
                     status,
+                    freshness: None,
                     max_width: WIDEST_DATA,
                     padded: true,
                 },
@@ -811,7 +1457,16 @@ impl Shell {
                 .then(|| div().flex().flex_col().children(nav).children(row));
             return fills_a_page(above, self.render_html_page(cx));
         }
-        let back = up.map(|up| self.back_to(up, cx));
+        let back = if pops_history {
+            Some(Self::render_back(
+                |shell, window, cx| {
+                    shell.pop_account_history(window, cx);
+                },
+                cx,
+            ))
+        } else {
+            up.map(|up| self.back_to(up, cx))
+        };
         let key = match page {
             None => id.to_string(),
             Some(page) => format!("{id}-{page}"),
@@ -825,6 +1480,9 @@ impl Shell {
                 picks_view: picks_view.as_ref(),
                 back,
                 trail: &trail,
+                from_label,
+                updated_ms,
+                is_reloading,
                 is_slow_loading,
                 dim_body,
                 show_cold_loading: true,
@@ -842,8 +1500,10 @@ impl Shell {
 struct PageNav<'a> {
     back: Option<Stateful<Div>>,
     trail: &'a [Step],
+    from_label: Option<String>,
     whose: Option<Div>,
     status: Option<AnyElement>,
+    freshness: Option<Div>,
     max_width: Pixels,
     padded: bool,
 }
@@ -855,6 +1515,9 @@ struct NativePage<'a> {
     picks_view: Option<&'a View>,
     back: Option<Stateful<Div>>,
     trail: &'a [Step],
+    from_label: Option<String>,
+    updated_ms: Option<u64>,
+    is_reloading: bool,
     is_slow_loading: bool,
     dim_body: bool,
     show_cold_loading: bool,
@@ -869,6 +1532,76 @@ struct DetailHead {
     title: String,
     subtitle: Option<String>,
     buttons: Option<Vec<Button>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageBackKind {
+    Html,
+    History,
+    Up,
+    None,
+}
+
+fn resolve_page_back(
+    html_step: Option<bool>,
+    has_up: bool,
+    at_cross_page_landing: bool,
+    pops_history: bool,
+) -> PageBackKind {
+    if at_cross_page_landing {
+        return PageBackKind::History;
+    }
+    match html_step {
+        Some(true) => PageBackKind::Html,
+        _ if pops_history => PageBackKind::History,
+        Some(false) => PageBackKind::None,
+        None if has_up => PageBackKind::Up,
+        None => PageBackKind::None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NativePageShortcut {
+    Reload,
+    FocusSearch,
+    Back,
+}
+
+fn native_page_shortcut_action(
+    pressed: &Keystroke,
+    has_focused_input: bool,
+) -> Option<NativePageShortcut> {
+    if has_focused_input {
+        return None;
+    }
+    let reload_mod = if cfg!(target_os = "macos") {
+        pressed.modifiers.platform && !pressed.modifiers.control
+    } else {
+        pressed.modifiers.control && !pressed.modifiers.platform
+    };
+    if reload_mod
+        && !pressed.modifiers.alt
+        && !pressed.modifiers.shift
+        && pressed.key.eq_ignore_ascii_case("r")
+    {
+        return Some(NativePageShortcut::Reload);
+    }
+    if !pressed.modifiers.control
+        && !pressed.modifiers.platform
+        && !pressed.modifiers.alt
+        && pressed.key == "/"
+    {
+        return Some(NativePageShortcut::FocusSearch);
+    }
+    if pressed.modifiers.alt
+        && !pressed.modifiers.control
+        && !pressed.modifiers.platform
+        && !pressed.modifiers.shift
+        && pressed.key == "left"
+    {
+        return Some(NativePageShortcut::Back);
+    }
+    None
 }
 
 fn has_nav_bar_content(has_back: bool, trail: &[Step], has_whose: bool, has_status: bool) -> bool {
@@ -917,7 +1650,7 @@ fn render_loading_badge(cx: &App) -> Div {
 fn uses_wide_layout(view: &View) -> bool {
     match view {
         View::Stats { .. } | View::Chart { .. } | View::Table { .. } | View::Shares { .. } => true,
-        View::Rows { rows, .. } => uses_card_rows(rows),
+        View::Rows { rows, total_ms, .. } => total_ms.is_some() || uses_card_rows(rows),
         View::Column { children } => children.iter().any(uses_wide_layout),
         _ => false,
     }
@@ -1251,6 +1984,9 @@ mod tests {
             Left {
                 looking: json!({"range": "7d"}),
                 shown_at: Some(json!({"range": "24h"})),
+                last_good: None,
+                last_good_use: 0,
+                pending_scroll: None,
                 scroll: ScrollHandle::new(),
             },
         );
@@ -1277,7 +2013,7 @@ mod tests {
             is_slow: true,
         };
         assert!(!state.is_slow_to_open(&slow_before));
-        state.note_now(page_key, &slow_before);
+        state.note_now(page_key, Some("a"), &slow_before);
         assert!(state.waits());
         assert_eq!(
             state.left[&page_key].shown_at,
@@ -1288,13 +2024,186 @@ mod tests {
             answer: answer.clone(),
             is: Fresh::Now,
         };
-        state.note_now(page_key, &settled);
+        state.note_now(page_key, Some("a"), &settled);
         assert!(!state.waits());
         assert_eq!(state.picked_in("top.0"), None);
         assert_eq!(state.left[&page_key].shown_at, Some(json!({"range": "7d"})));
+        assert!(state.left[&page_key].last_good.is_some());
         assert!(state.is_slow_to_open(&Shows::Before {
             answer,
             is_slow: true,
         }));
+
+        state.picked = Some(PickedProject {
+            key: "top.0".into(),
+            value: Some(json!({"range": "30d"})),
+        });
+        state.note_now(
+            page_key,
+            Some("a"),
+            &Shows::Not {
+                why: "Gateway timeout".into(),
+            },
+        );
+        assert_eq!(
+            state.picked_in("top.0"),
+            None,
+            "failure clears optimistic segment highlight"
+        );
+        assert!(
+            state.left[&page_key].last_good.is_some(),
+            "failure keeps last_good so filter bar stays visible"
+        );
+
+        state.sync_identity(page_key, "b");
+        assert!(
+            state.left[&page_key].last_good.is_none(),
+            "extension identity change must clear cached last_good"
+        );
+    }
+
+    #[test]
+    fn last_good_cache_is_bounded_by_recent_use() {
+        use meh_client::query::Fresh;
+        use meh_proto::ui::Around;
+        use std::sync::Arc;
+
+        let ext: ExtensionId = "ui-kit".parse().unwrap();
+        let mut state = InProjects::default();
+        let answer = Arc::new(Looked {
+            is: Saw::View(Box::new(View::Text { text: "ok".into() })),
+            around: Around::default(),
+            from: "a".into(),
+            as_of: String::new(),
+            page: None,
+        });
+        let mut keys = Vec::new();
+        for i in 1..=(MAX_CACHED_LAST_GOOD + 4) {
+            let key = (ProjectId::made_at(i as u64), ext, None);
+            keys.push(key);
+            state.left.insert(key, Left::default());
+            state.note_now(
+                key,
+                Some("a"),
+                &Shows::Here {
+                    answer: answer.clone(),
+                    is: Fresh::Now,
+                },
+            );
+        }
+        let retained = state
+            .left
+            .values()
+            .filter(|left| left.last_good.is_some())
+            .count();
+        assert_eq!(retained, MAX_CACHED_LAST_GOOD);
+        assert!(state.left[&keys[0]].last_good.is_none());
+        assert!(state.left[keys.last().unwrap()].last_good.is_some());
+    }
+
+    #[test]
+    fn html_destinations_keep_cross_page_back_when_html_has_no_internal_step() {
+        assert_eq!(
+            resolve_page_back(Some(true), false, false, true),
+            PageBackKind::Html
+        );
+        assert_eq!(
+            resolve_page_back(Some(true), false, true, true),
+            PageBackKind::History
+        );
+        assert_eq!(
+            resolve_page_back(Some(false), false, false, true),
+            PageBackKind::History
+        );
+        assert_eq!(
+            resolve_page_back(Some(false), false, false, false),
+            PageBackKind::None
+        );
+        assert_eq!(
+            resolve_page_back(None, false, false, true),
+            PageBackKind::History
+        );
+        assert_eq!(
+            resolve_page_back(None, true, false, false),
+            PageBackKind::Up
+        );
+    }
+
+    #[test]
+    fn native_page_shortcuts_do_not_intercept_focused_text_inputs() {
+        let reload_key = if cfg!(target_os = "macos") {
+            "cmd-r"
+        } else {
+            "ctrl-r"
+        };
+        let reload = Keystroke::parse(reload_key).unwrap();
+        let slash = Keystroke::parse("/").unwrap();
+        let back = Keystroke::parse("alt-left").unwrap();
+
+        assert_eq!(
+            native_page_shortcut_action(&reload, false),
+            Some(NativePageShortcut::Reload)
+        );
+        assert_eq!(
+            native_page_shortcut_action(&slash, false),
+            Some(NativePageShortcut::FocusSearch)
+        );
+        assert_eq!(
+            native_page_shortcut_action(&back, false),
+            Some(NativePageShortcut::Back)
+        );
+
+        assert_eq!(native_page_shortcut_action(&reload, true), None);
+        assert_eq!(native_page_shortcut_action(&slash, true), None);
+        assert_eq!(native_page_shortcut_action(&back, true), None);
+    }
+
+    #[test]
+    fn waterfall_rows_use_wide_layout_and_segmented_width_estimates_fit() {
+        use meh_proto::ui::{Choice, RowTiming};
+        use serde_json::json;
+
+        let waterfall = View::Rows {
+            rows: vec![Row {
+                title: "POST /checkout".into(),
+                timing: Some(RowTiming {
+                    start_ms: 0.0,
+                    duration_ms: 1200.0,
+                }),
+                ..Row::default()
+            }],
+            find: None,
+            total_ms: Some(1200.0),
+        };
+        assert!(uses_wide_layout(&waterfall));
+
+        let pick = SelectControl {
+            label: "Range".into(),
+            choices: vec![
+                Choice {
+                    label: "Last 24h".into(),
+                    value: json!("24h"),
+                },
+                Choice {
+                    label: "Last 7d".into(),
+                    value: json!("7d"),
+                },
+                Choice {
+                    label: "Last 14d".into(),
+                    value: json!("14d"),
+                },
+                Choice {
+                    label: "Last 30d".into(),
+                    value: json!("30d"),
+                },
+            ],
+            chosen: Some(json!("7d")),
+            does: None,
+            none: None,
+            create: None,
+            detail: None,
+        };
+        let width = estimated_segmented_width(&pick);
+        assert!(width > 200.0 && width < 500.0, "estimated width: {width}");
     }
 }

@@ -66,6 +66,7 @@ struct PanelButton: Decodable, Equatable, Sendable {
     let action: String?
     let link: String?
     let prompt: PanelPrompt?
+    let destination: String?
     let primary: Bool
     let confirm: String?
     let ask: Ask?
@@ -168,7 +169,36 @@ struct PanelPick: Decodable, Equatable, Sendable {
     let label: String
     let detail: String?
     let says: String
+    let isSegmented: Bool
     let lines: [PickLine]
+
+    private enum CodingKeys: String, CodingKey {
+        case label, detail, says, isSegmented, lines
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        says = try c.decodeIfPresent(String.self, forKey: .says) ?? ""
+        isSegmented = try c.decodeIfPresent(Bool.self, forKey: .isSegmented) ?? false
+        lines = try c.decodeIfPresent([PickLine].self, forKey: .lines) ?? []
+    }
+}
+
+struct PanelRowTiming: Decodable, Equatable, Sendable {
+    let left: Double
+    let width: Double
+
+    private enum CodingKeys: String, CodingKey {
+        case left, width
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        left = try c.decodeIfPresent(Double.self, forKey: .left) ?? 0
+        width = try c.decodeIfPresent(Double.self, forKey: .width) ?? 0
+    }
 }
 
 struct PanelRow: Decodable, Equatable, Sendable {
@@ -181,17 +211,19 @@ struct PanelRow: Decodable, Equatable, Sendable {
     let body: String?
     let indent: Int
     let open: String?
+    let destination: String?
     let isAPick: Bool
     let thread: String?
     let state: RowState?
     let working: Bool
     let says: String
+    let timing: PanelRowTiming?
     let trend: [TrendPoint]
     let last: Int
     let buttons: [PanelButton]
 
     private enum CodingKeys: String, CodingKey {
-        case icon, tone, title, mono, detail, counts, body, indent, open, isAPick, thread, state, working, says, trend, last, buttons
+        case icon, tone, title, mono, detail, counts, body, indent, open, destination, isAPick, thread, state, working, says, timing, trend, last, buttons
     }
 
     init(from decoder: Decoder) throws {
@@ -205,11 +237,13 @@ struct PanelRow: Decodable, Equatable, Sendable {
         body = try container.decodeIfPresent(String.self, forKey: .body)
         indent = try container.decodeIfPresent(Int.self, forKey: .indent) ?? 0
         open = try container.decodeIfPresent(String.self, forKey: .open)
+        destination = try container.decodeIfPresent(String.self, forKey: .destination)
         isAPick = try container.decodeIfPresent(Bool.self, forKey: .isAPick) ?? false
         thread = try container.decodeIfPresent(String.self, forKey: .thread)
         state = try container.decodeIfPresent(RowState.self, forKey: .state)
         working = try container.decodeIfPresent(Bool.self, forKey: .working) ?? false
         says = try container.decodeIfPresent(String.self, forKey: .says) ?? ""
+        timing = try container.decodeIfPresent(PanelRowTiming.self, forKey: .timing)
         trend = try container.decodeIfPresent([TrendPoint].self, forKey: .trend) ?? []
         last = try container.decodeIfPresent(Int.self, forKey: .last) ?? 0
         buttons = try container.decodeIfPresent([PanelButton].self, forKey: .buttons) ?? []
@@ -223,7 +257,7 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
     case quiet(String)
     case markdown(String)
     case facts(rows: [[String]], code: [String])
-    case rows(rows: [PanelRow], find: String?)
+    case rows(rows: [PanelRow], find: String?, totalMs: Double?, timingTicks: [String])
     case diff(Diff)
     case code(lines: [String], line: Int?)
     case buttons([PanelButton])
@@ -245,7 +279,7 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case view, children, text, rows, code, find, path, line, buttons, label, values, first, last, percent, title, button, name, mark, most, shares, stats, head, thing
+        case view, children, text, rows, code, find, totalMs, timingTicks, path, line, buttons, label, values, first, last, percent, title, button, name, mark, most, shares, stats, head, thing
     }
 
     init(from decoder: Decoder) throws {
@@ -269,7 +303,9 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
         case "rows":
             self = .rows(
                 rows: try c.decodeIfPresent([PanelRow].self, forKey: .rows) ?? [],
-                find: try c.decodeIfPresent(String.self, forKey: .find)
+                find: try c.decodeIfPresent(String.self, forKey: .find),
+                totalMs: try c.decodeIfPresent(Double.self, forKey: .totalMs),
+                timingTicks: try c.decodeIfPresent([String].self, forKey: .timingTicks) ?? []
             )
         case "diff":
             self = .diff(Diff(try c.decodeIfPresent(String.self, forKey: .text) ?? ""))

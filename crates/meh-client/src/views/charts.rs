@@ -1,4 +1,51 @@
-use meh_proto::ui::{ChartMarker, ChartSeries, ChartUnit, Point, Tone};
+use meh_proto::ui::{ChartMarker, ChartSeries, ChartUnit, Point, RowTiming, Tone};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimingBar {
+    pub left: f32,
+    pub width: f32,
+}
+
+pub fn waterfall_bar(timing: &RowTiming, total_ms: f64) -> Option<TimingBar> {
+    if !total_ms.is_finite() || total_ms <= 0.0 {
+        return None;
+    }
+    if !timing.start_ms.is_finite() || !timing.duration_ms.is_finite() {
+        return None;
+    }
+    let start = timing.start_ms.max(0.0);
+    let duration = timing.duration_ms.max(0.0);
+    let left = (start / total_ms).clamp(0.0, 1.0);
+    let end = ((start + duration) / total_ms).clamp(left, 1.0);
+    let width = (end - left).clamp(0.0, 1.0 - left);
+    Some(TimingBar {
+        left: left as f32,
+        width: width as f32,
+    })
+}
+
+pub fn waterfall_ticks(total_ms: f64) -> [String; 5] {
+    let total = if total_ms.is_finite() && total_ms > 0.0 {
+        total_ms
+    } else {
+        0.0
+    };
+    let mid = |fraction: f64| {
+        let value = total * fraction;
+        if total >= 1000.0 && (1.0..1000.0).contains(&value) {
+            format!("{}", value.round() as u64)
+        } else {
+            format_chart_value(value, Some(ChartUnit::Ms))
+        }
+    };
+    [
+        "0 ms".to_owned(),
+        mid(0.25),
+        mid(0.50),
+        mid(0.75),
+        format_chart_value(total, Some(ChartUnit::Ms)),
+    ]
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartSeriesLayout {
@@ -452,5 +499,83 @@ mod tests {
         assert_eq!(ticks42[4].index, 41);
         assert!((ticks42[0].position - 0.5 / 42.0).abs() < 1e-6);
         assert!((ticks42[4].position - 41.5 / 42.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn waterfall_bar_clamps_clock_skew_and_zero_duration() {
+        let bar = waterfall_bar(
+            &RowTiming {
+                start_ms: 280.0,
+                duration_ms: 840.0,
+            },
+            1200.0,
+        )
+        .unwrap();
+        assert!((bar.left - (280.0 / 1200.0) as f32).abs() < 1e-6);
+        assert!((bar.width - 0.7).abs() < 1e-6);
+
+        let skewed_end = waterfall_bar(
+            &RowTiming {
+                start_ms: 800.0,
+                duration_ms: 600.0,
+            },
+            1000.0,
+        )
+        .unwrap();
+        assert!((skewed_end.left - 0.8).abs() < 1e-6);
+        assert!((skewed_end.width - 0.2).abs() < 1e-6);
+        assert!(skewed_end.left + skewed_end.width <= 1.0 + 1e-6);
+
+        let skewed_start = waterfall_bar(
+            &RowTiming {
+                start_ms: 1400.0,
+                duration_ms: 100.0,
+            },
+            1000.0,
+        )
+        .unwrap();
+        assert_eq!(skewed_start.left, 1.0);
+        assert_eq!(skewed_start.width, 0.0);
+
+        let zero_dur = waterfall_bar(
+            &RowTiming {
+                start_ms: 250.0,
+                duration_ms: 0.0,
+            },
+            1000.0,
+        )
+        .unwrap();
+        assert_eq!(zero_dur.left, 0.25);
+        assert_eq!(zero_dur.width, 0.0);
+
+        assert!(
+            waterfall_bar(
+                &RowTiming {
+                    start_ms: 0.0,
+                    duration_ms: 10.0,
+                },
+                0.0
+            )
+            .is_none()
+        );
+        assert!(
+            waterfall_bar(
+                &RowTiming {
+                    start_ms: f64::NAN,
+                    duration_ms: 10.0,
+                },
+                100.0
+            )
+            .is_none()
+        );
+
+        assert_eq!(
+            waterfall_ticks(1200.0),
+            ["0 ms", "300", "600", "900", "1.2 s"]
+        );
+        assert_eq!(
+            waterfall_ticks(400.0),
+            ["0 ms", "100 ms", "200 ms", "300 ms", "400 ms"]
+        );
     }
 }

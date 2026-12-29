@@ -8,23 +8,30 @@ struct PanelRowView: View {
 
     var body: some View {
         let opens = on.follows(row)
-        WordsAndButtons(isBelow: scale.isLarge) {
-            if let opens {
-                Button(action: opens) { inside(opens: true) }
-                    .buttonStyle(Press())
-                    .disabled(on.waits)
-                    .named(row.title)
-            } else {
-                inside(opens: false)
-            }
-            if !row.buttons.isEmpty {
-                Wrapping(gap: 8, isAtTheEnd: true) {
-                    ForEach(Array(row.buttons.enumerated()), id: \.offset) { _, button in
-                        PanelButtonView(on: on, button: button)
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            WordsAndButtons(isBelow: scale.isLarge) {
+                if let opens {
+                    Button(action: opens) { inside(opens: true) }
+                        .buttonStyle(Press())
+                        .disabled(on.waits)
+                        .named(row.title)
+                } else {
+                    inside(opens: false)
                 }
-                .padding(.trailing, 16)
-                .padding(.vertical, 8)
+                if !row.buttons.isEmpty {
+                    Wrapping(gap: 8, isAtTheEnd: true) {
+                        ForEach(Array(row.buttons.enumerated()), id: \.offset) { _, button in
+                            PanelButtonView(on: on, button: button)
+                        }
+                    }
+                    .padding(.trailing, 16)
+                    .padding(.vertical, 8)
+                }
+            }
+            if let timing = row.timing {
+                WaterfallBar(timing: timing, tone: row.tone)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
             }
         }
         .background(look.panel)
@@ -57,8 +64,9 @@ struct PanelRowView: View {
         }
         .padding(.leading, 16 + CGFloat(row.indent) * 14)
         .padding(.trailing, row.buttons.isEmpty ? 16 : 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+        .padding(.top, 10)
+        .padding(.bottom, row.timing == nil ? 10 : 6)
+        .frame(maxWidth: .infinity, minHeight: row.timing == nil ? 60 : 44, alignment: .leading)
         .contentShape(Rectangle())
     }
 
@@ -94,6 +102,41 @@ struct PanelRowView: View {
         case .failed: look.failed
         default: look.quiet
         }
+    }
+}
+
+private struct WaterfallBar: View {
+    let timing: PanelRowTiming
+    let tone: PanelTone?
+    @Environment(\.look) private var look
+
+    private var barColour: Color {
+        if let tone, tone != .unknown { return panelToneColour(tone, look) }
+        return look.bar
+    }
+
+    var body: some View {
+        GeometryReader { space in
+            let trackWidth = max(space.size.width, 0)
+            let clampedLeft = min(max(timing.left, 0), 1)
+            let clampedWidth = min(max(timing.width, 0), 1 - clampedLeft)
+            let barWidth = min(max(trackWidth * clampedWidth, 2), trackWidth)
+            let barX = min(trackWidth * clampedLeft, max(trackWidth - barWidth, 0))
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(look.raise2)
+                Rectangle()
+                    .fill(look.line.opacity(0.45))
+                    .frame(width: 1)
+                    .offset(x: trackWidth * 0.5)
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(barColour)
+                    .frame(width: barWidth)
+                    .offset(x: barX)
+            }
+        }
+        .frame(height: 6)
+        .accessibilityHidden(true)
     }
 }
 

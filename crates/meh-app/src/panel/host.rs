@@ -13,7 +13,7 @@ use meh_client::{
     drafts::{Of, Posted},
     views::{SelectControl, To},
 };
-use meh_proto::ui::{PromptTarget, html_page::sanitize_prompt};
+use meh_proto::ui::{PageDestination, PromptTarget, html_page::sanitize_prompt};
 use serde_json::Value;
 use std::{collections::BTreeMap, rc::Rc};
 
@@ -59,6 +59,9 @@ pub(crate) trait ViewHost {
     }
 
     fn on_open(&self, to: To, clicked: Clicked) -> ClickFn;
+    fn on_open_destination(&self, _destination: PageDestination) -> ClickFn {
+        Box::new(|_, _, _| {})
+    }
     fn on_open_link(&self, url: String) -> ClickFn;
     fn on_open_link_url(&self) -> LinkFn;
     fn on_open_prompt(&self, prompt: PromptTarget) -> ClickFn;
@@ -168,6 +171,18 @@ impl ViewHost for ShellViewHost<'_> {
             entity.update(cx, |shell, cx| match to {
                 To::Thread(thread) => shell.go(At::Thread(thread), window, cx),
                 To::View(open) => drop(shell.look_at(open, &clicked, window, cx)),
+                To::Destination(destination) => shell.open_destination(destination, window, cx),
+            });
+        })
+    }
+
+    fn on_open_destination(&self, destination: PageDestination) -> ClickFn {
+        let entity = self.entity.clone();
+        Box::new(move |_, window, cx| {
+            cx.stop_propagation();
+            let destination = destination.clone();
+            entity.update(cx, |shell, cx| {
+                shell.open_destination(destination, window, cx);
             });
         })
     }
@@ -393,11 +408,35 @@ impl Shell {
         }
     }
 
+    pub(super) fn waits_for_action_in_view(&self, _cx: &App) -> bool {
+        match self.at {
+            At::Extension(..) => false,
+            at if at.draws_in_an_account() => self.fields.its_view.waits_for_action(),
+            _ => false,
+        }
+    }
+
     pub(super) fn picked_in_view(&self, key: &str) -> Option<Option<&Value>> {
         match self.at {
             At::Extension(..) => self.in_projects.picked_in(key),
             at if at.draws_in_an_account() => self.fields.its_view.picked_in(key),
             _ => None,
+        }
+    }
+
+    pub(super) fn active_picked_in_view(&self, key: &str) -> Option<Option<&Value>> {
+        match self.at {
+            At::Extension(..) => self.in_projects.picked_in(key),
+            at if at.draws_in_an_account() => self.fields.its_view.active_picked_in(key),
+            _ => None,
+        }
+    }
+
+    pub(super) fn has_failed_in_view(&self) -> bool {
+        match self.at {
+            At::Extension(..) => self.in_projects.has_failed(),
+            at if at.draws_in_an_account() => self.fields.its_view.has_trouble(),
+            _ => false,
         }
     }
 

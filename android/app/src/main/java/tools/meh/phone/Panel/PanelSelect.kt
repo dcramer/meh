@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -24,9 +25,12 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -51,6 +55,66 @@ class PickMenu {
     }
 }
 
+private fun JSONObject.fitsSegmented(availableWidth: Dp, fontScale: Float): Boolean {
+    if (!bool("is_segmented")) return false
+    val lines = rows("lines")
+    if (lines.isEmpty()) return false
+    val charWidth = 9.2f * fontScale.coerceAtLeast(1f)
+    val pad = 16f
+    val maxSegment = lines.maxOf { it.str("name").length * charWidth + pad }
+    val needed = maxSegment * lines.size + (lines.size - 1).coerceAtLeast(0) * 2f + 6f
+    return needed <= availableWidth.value
+}
+
+@Composable
+private fun SegmentedPickControl(on: OnPanel, pick: JSONObject) {
+    val look = LocalLook.current
+    val lines = remember(pick) { pick.rows("lines") }
+    val label = pick.str("label")
+    var pending by remember(pick, on.hasFailed) { mutableStateOf<String?>(null) }
+    val isBlocked = on.isBusy
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(look.panel, RoundedCornerShape(Rounded.card))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        for (line in lines) {
+            val name = line.str("name")
+            val opens = line.str("opens")
+            val isChosen = line.bool("is_chosen")
+            val active = if (pending != null) pending == opens else isChosen
+            val ground = if (!active) Color.Transparent else if (look.isDark) look.raise2 else look.ink
+            Box(
+                Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .press(!isBlocked) {
+                        if (pending == null && isChosen && !on.hasFailed) return@press
+                        pending = opens
+                        on.pick(opens)
+                    }
+                    .semantics {
+                        contentDescription = "$label: $name"
+                        selected = active
+                    }
+                    .background(ground, RoundedCornerShape(Rounded.control))
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    name,
+                    style = if (active) Type.sans(Size.control, FontWeight.SemiBold) else Type.control,
+                    color = if (active) look.text else look.quiet,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun PickButton(on: OnPanel, pick: JSONObject, modifier: Modifier = Modifier) {
     val look = LocalLook.current
@@ -58,13 +122,14 @@ fun PickButton(on: OnPanel, pick: JSONObject, modifier: Modifier = Modifier) {
     var its by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val label = pick.str("label")
     val says = pick.str("says")
+    val hasAction = remember(pick) { pick.rows("lines").any { !it.isNull("does") } }
     fun opens() {
         focus.clearFocus()
         its?.let { from -> on.menu.opens(pick, from) { line -> on.chooses(line) } }
     }
     LaunchedEffect(its != null) { if (its != null && on.gateway.taps("pick")) opens() }
     Row(
-        modifier.height(Size.row).onGloballyPositioned { its = it }.press(!on.waits && !on.isBusy, ::opens)
+        modifier.height(Size.row).onGloballyPositioned { its = it }.press(!(hasAction && on.waits) && !on.isBusy, ::opens)
             .semantics(mergeDescendants = true) {
                 contentDescription = label
                 stateDescription = says
@@ -82,8 +147,20 @@ fun PickButton(on: OnPanel, pick: JSONObject, modifier: Modifier = Modifier) {
 
 @Composable
 fun PickRow(on: OnPanel, picks: List<JSONObject>, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (pick in picks) PickButton(on, pick, Modifier.weight(1f))
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val segmented = picks.filter { it.fitsSegmented(maxWidth, fontScale) }
+        val dropdowns = picks.filter { !it.fitsSegmented(maxWidth, fontScale) }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (pick in segmented) {
+                SegmentedPickControl(on, pick)
+            }
+            if (dropdowns.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (pick in dropdowns) PickButton(on, pick, Modifier.weight(1f))
+                }
+            }
+        }
     }
 }
 

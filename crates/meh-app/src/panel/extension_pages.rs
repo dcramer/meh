@@ -120,6 +120,20 @@ impl Look {
             Self::Page(shown) => shown.asks_again(),
         }
     }
+
+    fn reload(&self) {
+        match self {
+            Self::Settings(shown) => shown.asks_again(),
+            Self::Page(shown) => shown.reload(),
+        }
+    }
+
+    fn is_reloading(&self) -> bool {
+        match self {
+            Self::Settings(_) => false,
+            Self::Page(shown) => shown.is_reloading(),
+        }
+    }
 }
 
 struct Good {
@@ -173,6 +187,7 @@ pub(super) struct Rendered {
     pub says: Option<String>,
     pub up: Option<Value>,
     pub trail: Vec<Step>,
+    pub updated_ms: Option<u64>,
 }
 
 impl ItsView {
@@ -209,6 +224,57 @@ impl ItsView {
         self.acting.is_some() || self.picked.is_some() || self.is_outdated
     }
 
+    pub fn waits_for_action(&self) -> bool {
+        self.acting.is_some() || self.is_outdated
+    }
+
+    pub fn is_reloading(&self) -> bool {
+        self.look.as_ref().is_some_and(Look::is_reloading)
+    }
+
+    pub fn looking_at(&self) -> Option<&Value> {
+        self.looking.as_ref()
+    }
+
+    pub fn current_up(&self) -> Option<Value> {
+        self.up()
+    }
+
+    pub fn has_trouble(&self) -> bool {
+        self.trouble.is_some()
+    }
+
+    pub fn is_taking_a_step(&self) -> bool {
+        self.good
+            .as_ref()
+            .map_or(self.takes_a_step, |good| good.is_a_step)
+    }
+
+    pub(super) fn set_takes_a_step(&mut self, takes_a_step: bool) {
+        self.takes_a_step = takes_a_step;
+    }
+
+    fn prepare_reload(&mut self, board: &ClientState, of: Of) -> bool {
+        if self.look.is_none() {
+            return false;
+        }
+        let target = self.looking.clone();
+        let look = match self.look.take_if(|look| look.is_at(target.as_ref())) {
+            Some(look) => {
+                look.reload();
+                look
+            }
+            None => {
+                let look = Look::new(board, of, target);
+                look.reload();
+                look
+            }
+        };
+        self.look = Some(look);
+        self.awaits();
+        true
+    }
+
     pub fn is_slow(&self) -> bool {
         self.is_slow
     }
@@ -235,6 +301,11 @@ impl ItsView {
         let picked = self.picked.as_ref().or_else(failed);
         let picked = picked.filter(|picked| picked.key == key);
         picked.map(|picked| picked.value.as_ref())
+    }
+
+    pub fn active_picked_in(&self, key: &str) -> Option<Option<&Value>> {
+        let picked = self.picked.as_ref().filter(|picked| picked.key == key)?;
+        Some(picked.value.as_ref())
     }
 
     fn opens(&mut self, at: Option<&Value>) {
@@ -517,6 +588,12 @@ impl Shell {
         if self.fields.its_view.starts_over_for(its.as_ref()) {
             self.fields.in_view.clear();
             if let At::PageOfAccount(..) = self.at {
+                if let Some(at) = self.in_projects.pending_account_at.take() {
+                    self.fields.its_view.looking = at;
+                }
+                if let Some(takes_a_step) = self.in_projects.pending_account_step.take() {
+                    self.fields.its_view.set_takes_a_step(takes_a_step);
+                }
                 self.fields.scroll.set_offset(Point::default());
             }
         }
@@ -525,6 +602,22 @@ impl Shell {
             self.draw_its_view(false, cx);
         }
         self.follows_its_view(of, cx);
+    }
+
+    pub(super) fn reload_account_page(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(of) = self.what_is_here_of_an_account(cx) else {
+            return false;
+        };
+        if !matches!(of.part, Part::Page(_)) {
+            return false;
+        }
+        let board = &self.hub.read(cx).board;
+        if !self.fields.its_view.prepare_reload(board, of) {
+            return false;
+        }
+        self.waits_for_its_view(None, cx);
+        cx.notify();
+        true
     }
 
     pub(super) fn draw_its_view(&mut self, asks_again: bool, cx: &mut Context<Self>) {
@@ -564,8 +657,18 @@ impl Shell {
         if failed.is_some_and(|(at, why)| self.html_step_failed(&at, &why, cx)) {
             self.fields.its_view.trouble = None;
         }
-        if matches!(of.part, Part::Page(_)) && was_at.is_some() && was_at != is_at {
-            self.fields.scroll.set_offset(Point::default());
+        if matches!(of.part, Part::Page(_)) {
+            if let Some(scroll) = self
+                .fields
+                .its_view
+                .good
+                .as_ref()
+                .and_then(|_| self.in_projects.pending_account_scroll.take())
+            {
+                self.fields.scroll.set_offset(point(px(0.), px(scroll)));
+            } else if was_at.is_some() && was_at != is_at {
+                self.fields.scroll.set_offset(Point::default());
+            }
         }
         cx.notify();
     }
@@ -614,7 +717,12 @@ impl Shell {
         true
     }
 
-    fn look_in_its_view(&mut self, at: Option<Value>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn look_in_its_view(
+        &mut self,
+        at: Option<Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.fields.in_view.clear();
         self.fields.its_view.looking = at;
         self.draw_its_view(true, cx);
@@ -754,6 +862,10 @@ impl Shell {
             .as_ref()
             .map(|good| good.its.around.trail.clone())
             .unwrap_or_default();
+        let updated_ms = its
+            .good
+            .as_ref()
+            .and_then(|good| good.its.around.updated_ms);
         Some(Rendered {
             view,
             picks_view,
@@ -761,6 +873,7 @@ impl Shell {
             says,
             up,
             trail,
+            updated_ms,
         })
     }
 
@@ -1232,5 +1345,102 @@ mod tests {
             ..chose(Went::Done, true, Some("b"))
         };
         assert!(!picked_one.ended_them());
+    }
+
+    #[test]
+    fn account_reload_after_failed_pick_reloads_confirmed_target_not_failed_target() {
+        let (board, _rx) = ClientState::new(meh_client::client_state::Stores::memory());
+        let of = Of {
+            id: "sentry".parse().unwrap(),
+            part: Part::Page(None),
+        };
+        let mut its = view_for("a");
+        its.of = Some(of);
+        its.looking = Some(json!({"range": "24h"}));
+        its.look = Some(Look::new(&board, of, its.looking.clone()));
+        its.awaits();
+        assert!(its.takes(shows("24h body", Fresh::Now)));
+        assert_eq!(its.looking, Some(json!({"range": "24h"})));
+
+        its.picked = Some(Picked {
+            key: "top.0".into(),
+            value: Some(json!({"range": "7d"})),
+        });
+        its.looking = Some(json!({"range": "7d"}));
+        its.look = Some(Look::new(&board, of, its.looking.clone()));
+        its.awaits();
+        assert!(its.takes(Shows::Not {
+            why: "Gateway 503".into(),
+        }));
+        assert!(its.failed_elsewhere());
+        assert_eq!(its.looking, Some(json!({"range": "24h"})));
+        assert_eq!(
+            its.active_picked_in("top.0"),
+            None,
+            "active selection resets to confirmed 24h on failure"
+        );
+        assert!(
+            its.look
+                .as_ref()
+                .is_some_and(|look| look.is_at(Some(&json!({"range": "7d"}))))
+        );
+
+        assert!(its.prepare_reload(&board, of));
+        assert!(
+            its.look
+                .as_ref()
+                .is_some_and(|look| look.is_at(Some(&json!({"range": "24h"})))),
+            "reload must target confirmed 24h, never failed 7d"
+        );
+        assert!(its.takes(shows("24h refreshed", Fresh::Now)));
+        assert!(!its.has_trouble());
+        assert_eq!(its.view(), Some(&text("24h refreshed")));
+        assert_eq!(its.good.as_ref().unwrap().at, Some(json!({"range": "24h"})));
+    }
+
+    #[test]
+    fn reselecting_confirmed_target_after_failed_pick_clears_error_and_restores_body() {
+        let mut its = view_for("a");
+        its.looking = Some(json!({"range": "24h"}));
+        its.drew(Ok(drawn(text("24h body"))));
+
+        its.picked = Some(Picked {
+            key: "top.0".into(),
+            value: Some(json!({"range": "7d"})),
+        });
+        its.looking = Some(json!({"range": "7d"}));
+        its.drew(Err("503".into()));
+        assert!(its.failed_elsewhere());
+        assert!(its.has_trouble());
+        assert_eq!(its.page_views(true).0, None);
+        assert_eq!(its.active_picked_in("top.0"), None);
+
+        its.looking = Some(json!({"range": "24h"}));
+        its.awaits();
+        assert!(its.takes(shows("24h body", Fresh::Now)));
+        assert!(!its.has_trouble());
+        assert_eq!(its.page_views(true).0, Some(text("24h body")));
+    }
+
+    #[test]
+    fn restoring_takes_a_step_preserves_host_generated_back_on_account_detail() {
+        let mut its = view_for("a");
+        its.opens(Some(&json!({"id": "ISSUE-1"})));
+        its.looking = Some(json!({"id": "ISSUE-1"}));
+        its.drew(Ok(drawn(text("Issue detail"))));
+        assert!(its.is_taking_a_step());
+        assert_eq!(its.up(), Some(Value::Null));
+
+        let saved_step = its.is_taking_a_step();
+        let mut restored = view_for("a");
+        restored.looking = Some(json!({"id": "ISSUE-1"}));
+        restored.set_takes_a_step(saved_step);
+        restored.drew(Ok(drawn(text("Issue detail"))));
+        assert!(restored.is_taking_a_step());
+        assert_eq!(
+            restored.up(),
+            Some(Value::Null),
+            "host-generated Back must survive cross-page round trip"
+        );
     }
 }

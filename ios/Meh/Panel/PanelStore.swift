@@ -126,9 +126,12 @@ struct PanelLook: Decodable, Equatable, Sendable {
     let from: String?
     let title: String
     let subtitle: String?
+    let updatedMs: UInt64?
+    let updated: String?
     let saves: String?
     let trouble: String?
     let isLoading: Bool
+    let isReloading: Bool
     let waits: Bool
     let isOld: Bool
     let html: Bool?
@@ -139,6 +142,41 @@ struct PanelLook: Decodable, Equatable, Sendable {
     let search: Search?
     let first: String?
     let goesOnTo: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case thread, panel, page, named, project, step, at, since, from, title, subtitle, updatedMs, updated, saves, trouble, isLoading, isReloading, waits, isOld, html, picks, trail, view, sum, search, first, goesOnTo
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        thread = try c.decodeIfPresent(String.self, forKey: .thread)
+        panel = try c.decodeIfPresent(String.self, forKey: .panel)
+        page = try c.decodeIfPresent(String.self, forKey: .page)
+        named = try c.decodeIfPresent(String.self, forKey: .named)
+        project = try c.decodeIfPresent(String.self, forKey: .project)
+        step = try c.decodeIfPresent(Int.self, forKey: .step)
+        at = try c.decodeIfPresent(String.self, forKey: .at) ?? ""
+        since = try c.decodeIfPresent(String.self, forKey: .since)
+        from = try c.decodeIfPresent(String.self, forKey: .from)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
+        updatedMs = try c.decodeIfPresent(UInt64.self, forKey: .updatedMs)
+        updated = try c.decodeIfPresent(String.self, forKey: .updated)
+        saves = try c.decodeIfPresent(String.self, forKey: .saves)
+        trouble = try c.decodeIfPresent(String.self, forKey: .trouble)
+        isLoading = try c.decodeIfPresent(Bool.self, forKey: .isLoading) ?? false
+        isReloading = try c.decodeIfPresent(Bool.self, forKey: .isReloading) ?? false
+        waits = try c.decodeIfPresent(Bool.self, forKey: .waits) ?? false
+        isOld = try c.decodeIfPresent(Bool.self, forKey: .isOld) ?? false
+        html = try c.decodeIfPresent(Bool.self, forKey: .html)
+        picks = try c.decodeIfPresent([PanelPick].self, forKey: .picks)
+        trail = try c.decodeIfPresent([TrailStep].self, forKey: .trail)
+        view = try c.decodeIfPresent(PanelNode.self, forKey: .view)
+        sum = try c.decodeIfPresent(Sum.self, forKey: .sum)
+        search = try c.decodeIfPresent(Search.self, forKey: .search)
+        first = try c.decodeIfPresent(String.self, forKey: .first)
+        goesOnTo = try c.decodeIfPresent(String.self, forKey: .goesOnTo)
+    }
 }
 
 @MainActor
@@ -240,10 +278,10 @@ final class Looks {
 
     func unfolded(at: String) -> PanelLook? { files[at] }
 
-    func shows(_ now: OnScreen, in pages: UUID, again: Bool = false) {
+    func shows(_ now: OnScreen, in pages: UUID, again: Bool = false, reload: Bool = false) {
         showing.insert(pages)
         let before = onScreen
-        guard again || before != now else { return }
+        guard again || reload || before != now else { return }
         if let away = before?.away, away != now.away { gateway?.tell(["ask": away]) }
         onScreen = now
         switch now {
@@ -269,9 +307,10 @@ final class Looks {
                 forget()
             }
             let now = looking.now
-            gateway?.tell(looking.on.asks("look", [
-                "step": now.number, "at": now.at, "since": looking.since, "unfolded": now.onScreen,
-                "asked": now.asked ?? NSNull(), "typed": now.typed, "again": again,
+            let since = looking.currentPlace == looking.on ? looking.since : ""
+            gateway?.tell(looking.currentPlace.asks("look", [
+                "step": now.number, "at": now.at, "since": since, "unfolded": now.onScreen,
+                "asked": now.asked ?? NSNull(), "typed": now.typed, "again": again, "reload": reload,
             ]))
         case .thing(let thread, let at): gateway?.tell(["ask": "open_thing", "thread": thread, "thing": at])
         case .screen: break
@@ -315,12 +354,12 @@ final class Looks {
     }
 
     func hear(look data: Data) {
-        guard let look = Gateway.read(PanelLook.self, from: data), look.on == asked?.on else { return }
+        guard let look = Gateway.read(PanelLook.self, from: data), look.on == asked?.currentPlace else { return }
         if let step = look.step { steps[step] = look } else { files[look.at] = look }
     }
 
     func hear(old said: [String: Any]) {
-        guard let on = asked?.on, on == Where(said) else { return }
+        guard let on = asked?.currentPlace, on == Where(said) else { return }
         old = Old(on: on, isGone: said["is_gone"] as? Bool == true)
     }
 

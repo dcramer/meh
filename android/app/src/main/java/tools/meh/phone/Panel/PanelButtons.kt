@@ -51,6 +51,8 @@ private fun OnPanel.presses(
         val source = if (prompt.isNull("source")) null else prompt.str("source").ifEmpty { null }
         return gateway.openPrompt(prompt.str("text"), source)
     }
+    val destination = button.str("destination")
+    if (destination.isNotEmpty()) return navigate(destination)
     if (typed?.isBlank() == true) return
     val click = click(button.str("action"))
     if (typed != null) click.put("typed", typed)
@@ -100,8 +102,9 @@ fun PanelButton(
     val look = LocalLook.current
     val link = button.str("link")
     val hasPrompt = button.obj("prompt") != null
-    if (link.isEmpty() && !hasPrompt && button.str("action").isEmpty()) return
-    val isLocal = link.isNotEmpty() || hasPrompt
+    val hasDestination = button.str("destination").isNotEmpty()
+    if (link.isEmpty() && !hasPrompt && !hasDestination && button.str("action").isEmpty()) return
+    val isLocal = link.isNotEmpty() || hasPrompt || hasDestination
     val primary = button.bool("primary")
     val isOn = isLocal || !on.isBusy
     Box(

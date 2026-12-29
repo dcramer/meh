@@ -11,6 +11,7 @@ struct OnPanel {
     let again: () -> Void
     let pick: (String) -> Void
     let push: (String) -> Void
+    var navigate: (String) -> Void = { _ in }
     let open: (String) -> Void
 
     func with(at: String, from: String?) -> Self {
@@ -33,6 +34,7 @@ struct OnPanel {
 
     func follows(_ row: PanelRow) -> (() -> Void)? {
         if let thread = row.thread { return { open(thread) } }
+        if let destination = row.destination { return { navigate(destination) } }
         guard let at = row.open else { return nil }
         return row.isAPick ? { pick(at) } : { push(at) }
     }
@@ -78,6 +80,7 @@ struct PanelContent: View {
     let on: OnPanel
     let node: PanelNode
     let step: LookStep
+    var refresh: (@Sendable () async -> Void)? = nil
     var unfolds: ([String]) -> Void = { _ in }
 
     var body: some View {
@@ -86,8 +89,9 @@ struct PanelContent: View {
             UnfoldingFiles(on: on, parts: parts, asked: step.asked, had: step.unfolded, unfolds: unfolds)
         case .diff(let diff):
             ScrollView { LazyVStack(spacing: 0) { DiffLines(diff: diff) }.padding(.vertical, 8) }
+                .refreshableIf(refresh)
         case .code(let lines, let line):
-            CodeView(lines: lines, targetLine: line)
+            CodeView(lines: lines, targetLine: line, refresh: refresh)
         case .picture(let path, let name, let mark):
             PanelPicture(on: on, path: path, name: name, mark: mark, isAlone: true).id([on.place.thread, path])
         case .file(let thing, _):
@@ -99,6 +103,18 @@ struct PanelContent: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollDismissesKeyboard(.interactively)
+            .refreshableIf(refresh)
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func refreshableIf(_ refresh: (@Sendable () async -> Void)?) -> some View {
+        if let refresh {
+            self.refreshable { await refresh() }
+        } else {
+            self
         }
     }
 }
@@ -142,8 +158,8 @@ struct PanelNodeView: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-        case .rows(let rows, let find):
-            RowsView(on: on, rows: rows, find: find)
+        case .rows(let rows, let find, let totalMs, let timingTicks):
+            RowsView(on: on, rows: rows, find: find, totalMs: totalMs, timingTicks: timingTicks)
         case .diff(let diff):
             LazyVStack(spacing: 0) { DiffLines(diff: diff) }
         case .code(let lines, let line):
@@ -261,7 +277,10 @@ private struct RowsView: View {
     let on: OnPanel
     let rows: [PanelRow]
     let find: String?
+    let totalMs: Double?
+    let timingTicks: [String]
     @State private var query = ""
+    @Environment(\.look) private var look
 
     private var shown: [PanelRow] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -272,10 +291,26 @@ private struct RowsView: View {
         }
     }
 
+    private var hasTiming: Bool {
+        (totalMs ?? 0) > 0 && rows.contains { $0.timing != nil }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let find {
                 FilterField(words: find, typed: $query)
+            }
+            if hasTiming, timingTicks.count == 5, !shown.isEmpty {
+                HStack {
+                    Text(timingTicks[0])
+                    Spacer()
+                    Text(timingTicks[2])
+                    Spacer()
+                    Text(timingTicks[4])
+                }
+                .font(.mono(Size.note))
+                .foregroundStyle(look.quiet)
+                .padding(.horizontal, 16)
             }
             LazyVStack(spacing: 2) {
                 ForEach(Array(shown.enumerated()), id: \.offset) { _, row in
@@ -297,6 +332,7 @@ private struct RowsView: View {
 private struct CodeView: View {
     let lines: [String]
     let targetLine: Int?
+    var refresh: (@Sendable () async -> Void)? = nil
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -304,6 +340,7 @@ private struct CodeView: View {
                 CodeLines(lines: lines, targetLine: targetLine)
                     .padding(.vertical, 8)
             }
+            .refreshableIf(refresh)
             .onAppear {
                 if let targetLine {
                     proxy.scrollTo(targetLine, anchor: .center)

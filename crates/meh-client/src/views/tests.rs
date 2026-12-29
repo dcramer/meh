@@ -816,7 +816,7 @@ async fn queued_named_pin_waits_for_fresh_capabilities_before_sending() {
 }
 
 #[tokio::test]
-async fn look_at_page_keeps_supports_destination_false_and_excludes_reload_from_key_and_watch() {
+async fn look_at_page_enables_supports_destination_and_sends_one_shot_reload() {
     use crate::query::Query;
     let project = ProjectId::made_at(9);
     let normal = LookAtPage {
@@ -851,7 +851,7 @@ async fn look_at_page_keeps_supports_destination_false_and_excludes_reload_from_
     );
 
     let mut bench = Bench::new();
-    let _shown = bench.board.shows(LookAtPage {
+    let shown = bench.board.shows(LookAtPage {
         extension: "own:toy".into(),
         page: None,
         of: PageOf::Account,
@@ -865,14 +865,173 @@ async fn look_at_page_keeps_supports_destination_false_and_excludes_reload_from_
     let asked = bench.asked("LookAtPage");
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].get("supports_prompt"), Some(&json!(true)));
-    assert_eq!(
-        asked[0].get("supports_destination"),
-        None,
-        "supports_destination must stay false until clients wire navigation"
-    );
+    assert_eq!(asked[0].get("supports_destination"), Some(&json!(true)));
     assert_eq!(
         asked[0].get("reload"),
         None,
         "live queries must not persistently send reload: true"
     );
+    assert!(!shown.is_reloading());
+
+    shown.reload();
+    assert!(shown.is_reloading());
+    bench.settles().await;
+    let reloaded = bench.asked("LookAtPage");
+    assert_eq!(reloaded.len(), 1);
+    assert_eq!(reloaded[0].get("reload"), Some(&json!(true)));
+    assert!(shown.is_reloading());
+
+    bench.says("LookAtPage", looked("Fresh reload", "a"));
+    bench.settles().await;
+    assert!(!shown.is_reloading());
+    assert_eq!(title(shown.now()), now("Fresh reload"));
+
+    shown.asks_again();
+    bench.settles().await;
+    let ordinary = bench.asked("LookAtPage");
+    assert_eq!(ordinary.len(), 1);
+    assert_eq!(
+        ordinary[0].get("reload"),
+        None,
+        "subsequent ordinary refreshes must not stay stuck on reload: true"
+    );
+    bench.says("LookAtPage", looked("Stale ordinary", "a"));
+    meh_testing::comes_to_rest().await;
+    shown.reload();
+    bench.settles().await;
+    let second_reload = bench.asked("LookAtPage");
+    assert_eq!(second_reload.len(), 1);
+    assert_eq!(second_reload[0].get("reload"), Some(&json!(true)));
+    assert_eq!(
+        title(shown.now()).map(|(t, _)| t),
+        Some("Fresh reload".to_owned()),
+        "older in-flight response must not overwrite a newer reload"
+    );
+    bench.says("LookAtPage", looked("Newest reload", "a"));
+    bench.settles().await;
+    assert!(!shown.is_reloading());
+    assert_eq!(title(shown.now()), now("Newest reload"));
+}
+
+#[test]
+fn segmented_pick_eligibility_checks_top_nav_count_selection_and_label_length() {
+    use meh_proto::ui::Choice;
+
+    let choice = |label: &str, value: &str| Choice {
+        label: label.to_owned(),
+        value: json!(value),
+    };
+    let valid = SelectControl {
+        label: "Range".into(),
+        choices: vec![
+            choice("Last 24h", "24h"),
+            choice("Last 7d", "7d"),
+            choice("Last 14d", "14d"),
+            choice("Last 30d", "30d"),
+        ],
+        chosen: Some(json!("7d")),
+        does: None,
+        none: None,
+        create: None,
+        detail: None,
+    };
+    assert!(is_segmented_pick(&valid));
+    assert!(is_segmented_pick(&SelectControl {
+        choices: valid.choices[..2].to_vec(),
+        chosen: Some(json!("24h")),
+        ..valid.clone()
+    }));
+    assert!(!is_segmented_pick(&SelectControl {
+        choices: valid.choices[..1].to_vec(),
+        chosen: Some(json!("24h")),
+        ..valid.clone()
+    }));
+    assert!(!is_segmented_pick(&SelectControl {
+        choices: [valid.choices.as_slice(), &[choice("Last 90d", "90d")],].concat(),
+        ..valid.clone()
+    }));
+    assert!(!is_segmented_pick(&SelectControl {
+        does: Some("change".into()),
+        ..valid.clone()
+    }));
+    assert!(!is_segmented_pick(&SelectControl {
+        none: Some("Off".into()),
+        ..valid.clone()
+    }));
+    assert!(!is_segmented_pick(&SelectControl {
+        create: Some(choice("New", "new")),
+        ..valid.clone()
+    }));
+    assert!(!is_segmented_pick(&SelectControl {
+        chosen: None,
+        ..valid.clone()
+    }));
+    assert!(!is_segmented_pick(&SelectControl {
+        chosen: Some(json!("missing")),
+        ..valid.clone()
+    }));
+    assert!(!is_segmented_pick(&SelectControl {
+        choices: vec![choice("A", "same"), choice("B", "same")],
+        chosen: Some(json!("same")),
+        ..valid.clone()
+    }));
+    let exact_limit = "a".repeat(MAX_SEGMENT_LABEL_CHARS);
+    assert!(is_segmented_pick(&SelectControl {
+        choices: vec![choice(&exact_limit, "a"), choice("Short", "b")],
+        chosen: Some(json!("a")),
+        ..valid.clone()
+    }));
+    let too_long = "a".repeat(MAX_SEGMENT_LABEL_CHARS + 1);
+    assert!(!is_segmented_pick(&SelectControl {
+        choices: vec![choice(&too_long, "a"), choice("Short", "b")],
+        chosen: Some(json!("a")),
+        ..valid.clone()
+    }));
+    assert!(!is_segmented_pick(&SelectControl {
+        choices: vec![choice("   ", "a"), choice("Short", "b")],
+        chosen: Some(json!("b")),
+        ..valid
+    }));
+}
+
+#[test]
+fn updated_label_handles_just_now_future_minutes_hours_and_days() {
+    let now = 1_797_300_000_000_u64;
+    assert_eq!(updated_label(now, now), "Updated just now");
+    assert_eq!(updated_label(now + 120_000, now), "Updated just now");
+    assert_eq!(updated_label(now - 59_999, now), "Updated just now");
+    assert_eq!(updated_label(now - 60_000, now), "Updated 1m ago");
+    assert_eq!(updated_label(now - 2 * 60_000, now), "Updated 2m ago");
+    assert_eq!(updated_label(now - 59 * 60_000, now), "Updated 59m ago");
+    assert_eq!(updated_label(now - 3_600_000, now), "Updated 1h ago");
+    assert_eq!(updated_label(now - 23 * 3_600_000, now), "Updated 23h ago");
+    assert_eq!(updated_label(now - 86_400_000, now), "Updated 1d ago");
+    assert_eq!(updated_label(now - 3 * 86_400_000, now), "Updated 3d ago");
+}
+
+#[test]
+fn page_history_pushes_matches_landing_and_pops_in_order() {
+    let traces: PageId = "traces".parse().unwrap();
+    let issues: PageId = "issues".parse().unwrap();
+    let mut history = PageHistory::default();
+    assert!(history.is_empty());
+
+    let entry = PageHistoryEntry {
+        page: Some(issues),
+        at: Some(json!({"id": "ISS-1"})),
+        scroll: -180.0_f32,
+        label: Some("Issues".into()),
+        takes_a_step: true,
+        landed_page: Some(traces),
+        landed_at: Some(json!({"trace": "abc"})),
+    };
+    history.push(entry.clone());
+    assert_eq!(history.len(), 1);
+    assert!(history.matches_landing(Some(traces), Some(&json!({"trace": "abc"}))));
+    assert!(!history.matches_landing(Some(traces), Some(&json!({"span": "s1"}))));
+    assert!(!history.matches_landing(Some(issues), Some(&json!({"trace": "abc"}))));
+
+    let popped = history.pop().unwrap();
+    assert_eq!(popped, entry);
+    assert!(history.is_empty());
 }

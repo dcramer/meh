@@ -1273,6 +1273,7 @@ impl ViewHost for PanelViewHost<'_> {
             entity.update(cx, |this, cx| match to {
                 To::Thread(thread) => cx.emit(CardEvent::OpenThread(thread)),
                 To::View(open) => this.show_tool(open, window, cx),
+                To::Destination(_) => {}
             });
         })
     }

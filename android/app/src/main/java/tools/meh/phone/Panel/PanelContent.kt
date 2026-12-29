@@ -42,8 +42,10 @@ class OnPanel(
     val hasFailed: Boolean = false,
     val asks: (Question) -> Unit = {},
     val again: () -> Unit = {},
+    val reload: () -> Unit = {},
     val pick: (String) -> Unit = {},
     val push: (String) -> Unit = {},
+    val navigate: (String) -> Unit = {},
     val open: (String) -> Unit = {}
 ) {
     val thread get() = where.thread
@@ -59,9 +61,12 @@ class OnPanel(
     }
 
     fun follows(row: JSONObject): (() -> Unit)? {
-        val (thread, at) = row.str("thread") to row.str("open")
+        val thread = row.str("thread")
+        val destination = row.str("destination")
+        val at = row.str("open")
         return when {
             thread.isNotEmpty() -> ({ open(thread) })
+            destination.isNotEmpty() -> ({ navigate(destination) })
             at.isEmpty() -> null
             row.bool("is_a_pick") -> ({ pick(at) })
             else -> ({ push(at) })
@@ -69,7 +74,7 @@ class OnPanel(
     }
 
     fun with(at: String, from: String) =
-        OnPanel(gateway, where, at, from, menu, false, false, asks, again, pick, push, open)
+        OnPanel(gateway, where, at, from, menu, false, false, asks, again, reload, pick, push, navigate, open)
 }
 
 class Question(
@@ -126,10 +131,23 @@ fun PanelContent(on: OnPanel, node: JSONObject, step: Step? = null, unfolds: (Li
             var typed by rememberSaveable { mutableStateOf("") }
             val find = node.str("find")
             val rows = remember(node, typed) { node.filtered(typed) }
+            val ticks = remember(node) { node.strings("timing_ticks") }
+            val hasTiming = node.optDouble("total_ms", 0.0) > 0.0 && rows.any { it.obj("timing") != null }
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
                 if (find.isNotEmpty()) item {
                     FilterField(find, typed) { typed = it }
                     Spacer(Modifier.height(12.dp))
+                }
+                if (hasTiming && ticks.size == 5 && rows.isNotEmpty()) item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(ticks[0], style = Type.code.copy(fontSize = Size.note), color = look.quiet)
+                        Text(ticks[2], style = Type.code.copy(fontSize = Size.note), color = look.quiet)
+                        Text(ticks[4], style = Type.code.copy(fontSize = Size.note), color = look.quiet)
+                    }
+                    Spacer(Modifier.height(6.dp))
                 }
                 itemsIndexed(rows) { index, row ->
                     val top = if (index == 0) Rounded.popup else 0.dp
@@ -178,9 +196,26 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
         "rows" -> {
             var typed by rememberSaveable { mutableStateOf("") }
             val find = node.str("find")
-            if (find.isNotEmpty()) FilterField(find, typed) { typed = it }
+            val rows = node.filtered(typed)
+            val ticks = node.strings("timing_ticks")
+            val hasTiming = node.optDouble("total_ms", 0.0) > 0.0 && rows.any { it.obj("timing") != null }
+            if (find.isNotEmpty()) {
+                FilterField(find, typed) { typed = it }
+                Spacer(Modifier.height(10.dp))
+            }
+            if (hasTiming && ticks.size == 5 && rows.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(ticks[0], style = Type.code.copy(fontSize = Size.note), color = look.quiet)
+                    Text(ticks[2], style = Type.code.copy(fontSize = Size.note), color = look.quiet)
+                    Text(ticks[4], style = Type.code.copy(fontSize = Size.note), color = look.quiet)
+                }
+                Spacer(Modifier.height(6.dp))
+            }
             SettingsGroup {
-                for (row in node.filtered(typed)) PanelRow(on, row)
+                for (row in rows) PanelRow(on, row)
             }
         }
         "pick" -> PanelPick(on, node)

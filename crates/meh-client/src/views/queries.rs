@@ -47,6 +47,7 @@ macro_rules! looks {
     ($($request:ident: |$it:ident, $index:ident| $who:expr
         $(, with $thread:expr)? $(, typed as $typed:expr)? $(, waits as $what:expr)?
         $(, caches $page_hash:ident)? $(, prompt $supports_prompt:ident)?
+        $(, destination $supports_destination:ident)?
         $(, one_shot $reload:ident)?;)*) => {
         $(
             impl Query for $request {
@@ -96,7 +97,8 @@ macro_rules! looks {
                     let asked = Self {
                         $($page_hash: cached.hash(),)?
                         $($supports_prompt: true,)?
-                        $($reload: false,)?
+                        $($supports_destination: true,)?
+                        $($reload: gets.is_reload(),)?
                         ..self.clone()
                     };
                     let is_typed = false $(|| {
@@ -134,7 +136,7 @@ looks! {
             ..it.clone()
         })),
         PageOf::Account => None,
-    }, caches page_hash, prompt supports_prompt, one_shot reload;
+    }, caches page_hash, prompt supports_prompt, destination supports_destination, one_shot reload;
     LookAtSettings: |it, index| who(index, it.extension.as_str(), None, Inside::Settings);
 }
 

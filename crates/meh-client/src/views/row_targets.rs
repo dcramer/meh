@@ -1,11 +1,16 @@
 use meh_link::api::Index;
-use meh_proto::{id::ThreadId, thread::State, ui::Row};
+use meh_proto::{
+    id::ThreadId,
+    thread::State,
+    ui::{PageDestination, Row},
+};
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
     Thread(ThreadId),
     View(Value),
+    Destination(PageDestination),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -24,7 +29,11 @@ pub fn leads_to(index: &Index, row: &Row) -> Leads {
         mark: listed.map(|its| its.status.state()),
         to: match (&row.thread, thread) {
             (Some(_), thread) => thread.map(To::Thread),
-            (None, _) => row.open.clone().map(To::View),
+            (None, _) => row
+                .destination
+                .clone()
+                .map(To::Destination)
+                .or_else(|| row.open.clone().map(To::View)),
         },
     }
 }

@@ -136,6 +136,20 @@ impl Look {
             Self::Page(look) => look.asks_again(),
         }
     }
+
+    fn reload(&self) {
+        match self {
+            Self::Panel(look) => look.asks_again(),
+            Self::Page(look) => look.reload(),
+        }
+    }
+
+    fn is_reloading(&self) -> bool {
+        match self {
+            Self::Panel(_) => false,
+            Self::Page(look) => look.is_reloading(),
+        }
+    }
 }
 
 struct Good {
@@ -195,6 +209,14 @@ impl Step {
 
     pub fn asks_again(&self) {
         self.look.iter().for_each(Look::asks_again);
+    }
+
+    pub fn reload(&self) {
+        self.look.iter().for_each(Look::reload);
+    }
+
+    pub fn is_reloading(&self) -> bool {
+        self.look.as_ref().is_some_and(Look::is_reloading)
     }
 
     pub fn here(&self) -> Option<Arc<Looked>> {

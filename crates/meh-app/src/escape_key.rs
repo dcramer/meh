@@ -88,6 +88,14 @@ impl Shell {
             self.dismiss(window, cx);
             return true;
         }
+        if self.is_on_native_page(cx) {
+            if self.clear_page_search(window, cx) {
+                return true;
+            }
+            if self.go_back_in_page(window, cx) {
+                return true;
+            }
+        }
         if self.fields.stops_typing() {
             self.focus_main(window, cx);
             cx.notify();

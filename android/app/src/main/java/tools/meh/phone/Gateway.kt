@@ -170,6 +170,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     private val steps = mutableStateMapOf<Int, JSONObject>()
     private val unfolded = mutableStateMapOf<String, JSONObject>()
     private var looking: Where? = null
+    private var lookingId: Int? = null
     val pageWaiting = mutableStateMapOf<String, String>()
     val answered = mutableStateMapOf<String, Boolean>()
     val drafts = mutableStateMapOf<String, String>()
@@ -403,28 +404,31 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun unfolded(at: String) = unfolded[at]
 
-    fun looksAt(what: Looking, again: Boolean) {
-        val where = what.where
-        if (looking != where) {
-            looking?.let(::looksAway)
-            looking = where
+    fun looksAt(what: Looking, again: Boolean, reload: Boolean = false) {
+        val where = what.currentPlace
+        if (lookingId != what.id) {
+            lookingId?.let(::looksAway)
+            lookingId = what.id
         }
+        looking = where
         steps.keys.retainAll(what.steps.map { it.number }.toSet())
         unfolded.keys.retainAll(what.steps.flatMap { it.onScreen }.toSet())
         val now = what.now
+        val since = if (where == what.where) what.since else ""
         ask(where.asks(
-            "look", "step" to now.number, "at" to now.at, "since" to what.since, "unfolded" to now.onScreen,
-            "asked" to now.asked.ifEmpty { null }, "typed" to now.typed, "again" to again
+            "look", "step" to now.number, "at" to now.at, "since" to since, "unfolded" to now.onScreen,
+            "asked" to now.asked.ifEmpty { null }, "typed" to now.typed, "again" to again, "reload" to reload
         ))
     }
 
-    fun looksAway(from: Where) {
-        if (looking != from) return
+    fun looksAway(fromId: Int) {
+        if (lookingId != fromId) return
         steps.clear()
         unfolded.clear()
         old = null
         clicking = null
         looking = null
+        lookingId = null
         ask("look_away")
     }
 
@@ -641,7 +645,13 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 val saved = event.obj("drafts") ?: return
                 draftsSet = event.getLong("set")
                 draftGenerations.clear()
-                draftCursorAtStart.clear()
+                old = null
+        clicking = null
+        looking = null
+        lookingId = null
+        steps.clear()
+        unfolded.clear()
+        draftCursorAtStart.clear()
                 saving?.cancel()
                 unsaved.clear()
                 drafts.clear()
@@ -707,6 +717,12 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         thing = null
         hasQueue = false
         html.openPrompt = null
+        old = null
+        clicking = null
+        looking = null
+        lookingId = null
+        steps.clear()
+        unfolded.clear()
         draftCursorAtStart.clear()
         drafts.clear()
         attached.clear()

@@ -15,12 +15,12 @@ struct FollowsLooks: ViewModifier {
                 if let now { gateway.looks.shows(now, in: pages) } else { gateway.looks.leaves(pages) }
             }
             .onChange(of: gateway.looks.old) { _, old in
-                guard let old, old.on == looking?.on else { return }
+                guard let old, old.on == looking?.currentPlace else { return }
                 gateway.looks.old = nil
                 withoutMoving { if old.isGone { leave() } else { looking?.startsOver() } }
             }
             .onChange(of: shown?.since) { _, since in
-                if let since { looking?.since = since }
+                if let since, looking?.currentPlace == looking?.on { looking?.since = since }
             }
             .onChange(of: shown?.goesOnTo, initial: true) { _, next in
                 guard let next else { return }
@@ -42,6 +42,7 @@ struct LooksAt<Above: View>: View {
     @Binding var looking: Looking?
     let number: Int
     let again: () -> Void
+    var refresh: (@Sendable () async -> Void)? = nil
     let open: (String) -> Void
     var inset: CGFloat = 0
     @ViewBuilder let above: (LookStep, PanelLook?, OnPanel) -> Above
@@ -108,8 +109,9 @@ struct LooksAt<Above: View>: View {
 
     private func onPanel(_ drawn: Drawn) -> OnPanel {
         let (step, look) = (drawn.step, drawn.look)
+        let place = looking?.place(for: step) ?? Where([:])
         return OnPanel(
-            place: looking?.on ?? Where([:]), at: step.at, from: look?.from, menu: menu, waits: drawn.waits,
+            place: place, at: step.at, from: look?.from, menu: menu, waits: drawn.waits,
             hasFailed: look?.trouble != nil, asks: { question = $0 }, again: again,
             pick: { next in
                 if LookStep.plain(next) == step.at { return again() }
@@ -118,6 +120,11 @@ struct LooksAt<Above: View>: View {
             push: { next in
                 Keyboard.dismiss()
                 looking?.push(next, from: step)
+            },
+            navigate: { raw in
+                Keyboard.dismiss()
+                guard let parsed = parseDestination(raw) else { return }
+                looking?.pushDestination(page: parsed.page, at: parsed.at, from: step, fromTitle: look?.title)
             },
             open: open)
     }
@@ -132,7 +139,7 @@ struct LooksAt<Above: View>: View {
                 PanelFailure(words: trouble, again: again).padding(Layout.margin)
             }
         } else if let look = drawn.look, let view = look.view {
-            PanelContent(on: on, node: view, step: drawn.step) { all in
+            PanelContent(on: on, node: view, step: drawn.step, refresh: refresh) { all in
                 looking?.changes(number) { $0.unfolded = all }
             }
             .id([look.search?.typed, drawn.at])
@@ -140,6 +147,29 @@ struct LooksAt<Above: View>: View {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
+}
+
+private func parseDestination(_ raw: String) -> (page: String?, at: String)? {
+    guard let data = raw.data(using: .utf8),
+        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else {
+        return nil
+    }
+    let page = object["page"] as? String
+    let atValue = object["at"]
+    let at: String
+    if let atValue, !(atValue is NSNull) {
+        if let serialized = try? JSONSerialization.data(withJSONObject: atValue, options: [.fragmentsAllowed]),
+            let text = String(data: serialized, encoding: .utf8)
+        {
+            at = LookStep.plain(text)
+        } else {
+            at = ""
+        }
+    } else {
+        at = ""
+    }
+    return (page, at)
 }
 
 private struct PanelTrailBar: View {

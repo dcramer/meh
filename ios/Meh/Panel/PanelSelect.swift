@@ -24,6 +24,61 @@ final class PickMenu {
 
 extension PanelPick {
     fileprivate var hasSearch: Bool { lines.count > 8 }
+
+    fileprivate func fitsSegmented(in width: CGFloat, scale: TextScale) -> Bool {
+        guard isSegmented, width > 0, !lines.isEmpty else { return false }
+        let charWidth = scale.holds(9.2)
+        let pad = scale.holds(16)
+        let maxSegment = lines.map { CGFloat($0.name.count) * charWidth + pad }.max() ?? 0
+        let needed = maxSegment * CGFloat(lines.count) + CGFloat(max(lines.count - 1, 0)) * 2 + 6
+        return needed <= width
+    }
+}
+
+private struct SegmentedPickControl: View {
+    let on: OnPanel
+    let pick: PanelPick
+    @State private var pending: String?
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    private var isBlocked: Bool { gateway.looks.clicking == on.place }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(pick.lines.enumerated()), id: \.offset) { _, line in
+                let active = pending.map { $0 == line.opens } ?? line.isChosen
+                Button {
+                    guard !isBlocked else { return }
+                    let opens = line.opens ?? ""
+                    if pending == nil, line.isChosen, !on.hasFailed { return }
+                    pending = opens
+                    on.pick(opens)
+                } label: {
+                    Text(line.name)
+                        .font(active ? .sans(Size.control, .semibold) : .control)
+                        .foregroundStyle(active ? look.text : look.quiet)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: Size.row)
+                        .background(
+                            active ? (look.isDark ? look.raise2 : look.ink) : .clear,
+                            in: RoundedRectangle(cornerRadius: Rounded.control)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(Press())
+                .disabled(isBlocked)
+                .accessibilityLabel("\(pick.label): \(line.name)")
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .named(line.name)
+            }
+        }
+        .padding(3)
+        .background(look.panel, in: RoundedRectangle(cornerRadius: Rounded.card))
+        .onChange(of: pick) { _, _ in pending = nil }
+        .onChange(of: on.hasFailed) { _, failed in if failed { pending = nil } }
+    }
 }
 
 private struct PickButton: View {
@@ -33,7 +88,7 @@ private struct PickButton: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
-    private var isOff: Bool { on.waits || gateway.looks.clicking == on.place }
+    private var isOff: Bool { (pick.lines.contains { $0.does != nil } && on.waits) || gateway.looks.clicking == on.place }
 
     var body: some View {
         Button(action: opens) {
@@ -68,11 +123,26 @@ private struct PickButton: View {
 struct PickRow: View {
     let on: OnPanel
     let picks: [PanelPick]
+    @State private var availableWidth: CGFloat = 0
+    @Environment(\.textScale) private var scale
 
     var body: some View {
-        SideBySide(spacing: 8) {
-            ForEach(Array(picks.enumerated()), id: \.offset) { _, pick in PickButton(on: on, pick: pick) }
+        let segmented = picks.filter { $0.fitsSegmented(in: availableWidth, scale: scale) }
+        let dropdowns = picks.filter { !$0.fitsSegmented(in: availableWidth, scale: scale) }
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(segmented.enumerated()), id: \.offset) { _, pick in
+                SegmentedPickControl(on: on, pick: pick)
+            }
+            if !dropdowns.isEmpty {
+                SideBySide(spacing: 8) {
+                    ForEach(Array(dropdowns.enumerated()), id: \.offset) { _, pick in
+                        PickButton(on: on, pick: pick)
+                    }
+                }
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { availableWidth = $0 }
     }
 }
 

@@ -9,9 +9,9 @@ use meh_client::{
     client_state::ClientState,
     files::view_files::the_one_that_saves,
     formatting::sentence,
-    project_name,
+    now_ms, project_name,
     query::{LiveQueries, LiveQuery, Shows},
-    views::{Clicks, Leads, is_being_tried, needs_a_newer_gateway},
+    views::{Clicks, Leads, is_being_tried, needs_a_newer_gateway, updated_label},
 };
 use meh_link::api::{
     Index,
@@ -53,6 +53,8 @@ pub struct OnScreen {
     typed: String,
     #[serde(default)]
     pub again: bool,
+    #[serde(default)]
+    pub reload: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -106,6 +108,7 @@ struct Told {
     looked: Option<Arc<Looked>>,
     picked: Option<Value>,
     is_old: bool,
+    is_reloading: bool,
     trouble: Option<String>,
     is_loading: bool,
     tried: Vec<u32>,
@@ -123,6 +126,7 @@ impl PartialEq for Told {
         is_same
             && self.picked == other.picked
             && self.is_old == other.is_old
+            && self.is_reloading == other.is_reloading
             && self.trouble == other.trouble
             && self.is_loading == other.is_loading
             && self.tried == other.tried
@@ -258,6 +262,8 @@ impl OnScreen {
             (Some(place), Where::Panel { .. }) => serialize::title(place, read(at).as_ref(), view),
             (None, _) => Default::default(),
         };
+        let updated_ms = looked.and_then(|looked| looked.around.updated_ms);
+        let updated = updated_ms.map(|ms| updated_label(ms, now_ms()));
         let mut said = self.tells(
             "look",
             json!({
@@ -267,9 +273,12 @@ impl OnScreen {
                 "from": looked.map(|looked| &looked.from),
                 "title": title,
                 "subtitle": subtitle,
+                "updated_ms": updated_ms,
+                "updated": updated,
                 "saves": view.and_then(the_one_that_saves),
                 "trouble": told.trouble,
                 "is_loading": told.is_loading,
+                "is_reloading": told.is_reloading,
                 "waits": told.picked.is_some(),
                 "is_old": told.is_old,
                 "search": told.search.as_ref().map(|its| json!({"label": its.label, "typed": told.typed})),
@@ -382,7 +391,12 @@ impl Panel {
         if had.is_none_or(|had| (had.step, &had.at) != (now.step, &now.at)) {
             (self.found, self.told) = (None, None);
         }
-        if now.again {
+        if now.reload {
+            self.step.reload();
+            self.found.iter().for_each(LiveQuery::asks_again);
+            self.unfolded.asks_again();
+            self.tries_pictures_again();
+        } else if now.again {
             self.step.asks_again();
             self.found.iter().for_each(LiveQuery::asks_again);
             self.unfolded.asks_again();
@@ -567,9 +581,11 @@ impl Panel {
         };
         let has_page = now.looked.as_ref().is_some_and(|its| its.page.is_some());
         let trouble = self.html_problem.filter(|_| has_page).map(sentence);
+        let is_reloading = self.step.is_reloading();
         Some(Told {
             search,
             typed,
+            is_reloading,
             trouble: trouble.or_else(|| now.trouble.clone()),
             ..now.with(index, &self.tried)
         })

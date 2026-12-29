@@ -676,7 +676,7 @@ pub fn steady(label: SharedString, on: bool) -> Div {
         )
 }
 
-const PRESSED: f32 = 0.7;
+pub(crate) const PRESSED: f32 = 0.7;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Weight {

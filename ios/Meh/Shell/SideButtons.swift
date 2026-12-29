@@ -29,7 +29,7 @@ struct SideButtons: View {
     }
     private var openPage: SidebarPage? {
         guard !isList, case .page(let on) = trail.place else { return nil }
-        return gateway.page(for: on)
+        return gateway.page(for: trail.page?.currentPlace ?? on)
     }
     private var hasPages: Bool { isList && gateway.hasPages }
     private var pr: PullRequests? { thread.flatMap { gateway.threads[$0]?.pr } }

@@ -8,8 +8,8 @@ use meh_client::{
     filter_threshold::is_many,
     views::{
         CHANGE, FILE, Leads, SelectAction, SelectControl, To,
-        charts::{chart_layout, last_said, placed},
-        leads_to, unfolding_rows,
+        charts::{chart_layout, last_said, placed, waterfall_bar, waterfall_ticks},
+        is_segmented_pick, leads_to, unfolding_rows,
     },
 };
 use meh_link::api::{Index, views::Place};
@@ -219,11 +219,12 @@ fn pick(its: &SelectControl, around: &Around) -> Value {
         "label": its.label,
         "detail": its.detail,
         "says": its.says(chosen),
+        "is_segmented": is_segmented_pick(its),
         "lines": lines.collect::<Vec<_>>(),
     })
 }
 
-fn row(row: &Row, around: &Around) -> Value {
+fn row(row: &Row, total_ms: Option<f64>, around: &Around) -> Value {
     let Leads { title, mark, to } = leads_to(around.index, row);
     let mut said = json!(row);
     said["title"] = json!(title);
@@ -232,7 +233,7 @@ fn row(row: &Row, around: &Around) -> Value {
     let (thread, open) = match to {
         Some(To::Thread(thread)) => (Some(thread), None),
         Some(To::View(open)) => (None, Some(open)),
-        None => (None, None),
+        Some(To::Destination(_)) | None => (None, None),
     };
     said["is_a_pick"] = json!(open.as_ref().is_some_and(|open| around.is_a_pick(open)));
     (said["thread"], said["open"]) = (json!(thread), json!(open));
@@ -242,6 +243,16 @@ fn row(row: &Row, around: &Around) -> Value {
         let points = points.map(|(point, share)| json!({"share": share, "says": point.says}));
         said["trend"] = json!(points.collect::<Vec<_>>());
         said["last"] = json!(last_said(&row.trend));
+    }
+    if let (Some(timing), Some(total)) = (&row.timing, total_ms)
+        && let Some(bar) = waterfall_bar(timing, total)
+    {
+        said["timing"] = json!({
+            "start_ms": timing.start_ms,
+            "duration_ms": timing.duration_ms,
+            "left": bar.left,
+            "width": bar.width,
+        });
     }
     said
 }
@@ -281,10 +292,12 @@ fn drawn(view: &View, around: &Around) -> Value {
             find,
             total_ms,
         } => {
-            let rows = rows.iter().map(|its| row(its, around));
+            let valid_total = total_ms.filter(|total| total.is_finite() && *total > 0.0);
+            let rows = rows.iter().map(|its| row(its, valid_total, around));
             let mut out = json!({"view": "rows", "rows": rows.collect::<Vec<_>>(), "find": find});
-            if let Some(total_ms) = total_ms {
-                out["total_ms"] = json!(total_ms);
+            if let Some(total) = valid_total {
+                out["total_ms"] = json!(total);
+                out["timing_ticks"] = json!(waterfall_ticks(total));
             }
             out
         }
@@ -730,5 +743,63 @@ mod tests {
             parsed_btn,
             json!({"page": "traces", "at": {"open": {"id": 2}}})
         );
+    }
+
+    #[test]
+    fn picks_and_waterfall_timing_serialize_for_mobile_clients() {
+        let all = view(json!({
+            "view": "column",
+            "children": [
+                {
+                    "view": "pick",
+                    "label": "Range",
+                    "chosen": "7d",
+                    "choices": [
+                        {"label": "Last 24h", "value": "24h"},
+                        {"label": "Last 7d", "value": "7d"},
+                        {"label": "Last 14d", "value": "14d"}
+                    ]
+                },
+                {
+                    "view": "pick",
+                    "label": "Project",
+                    "chosen": "a",
+                    "choices": [
+                        {"label": "a", "value": "a"},
+                        {"label": "b", "value": "b"},
+                        {"label": "c", "value": "c"},
+                        {"label": "d", "value": "d"},
+                        {"label": "e", "value": "e"}
+                    ]
+                },
+                {
+                    "view": "rows",
+                    "total_ms": 1000,
+                    "rows": [
+                        {"title": "normal", "timing": {"start_ms": 200, "duration_ms": 500}},
+                        {"title": "skewed", "timing": {"start_ms": 800, "duration_ms": 500}},
+                        {"title": "zero", "timing": {"start_ms": 250, "duration_ms": 0}}
+                    ]
+                }
+            ]
+        }));
+        let shown = whole(&all);
+        assert_eq!(shown["children"][0]["is_segmented"], json!(true));
+        assert_eq!(shown["children"][1]["is_segmented"], json!(false));
+        let rows = &shown["children"][2];
+        assert_eq!(rows["total_ms"], json!(1000.0));
+        assert_eq!(
+            rows["timing_ticks"],
+            json!(["0 ms", "250", "500", "750", "1 s"])
+        );
+        let normal = &rows["rows"][0]["timing"];
+        assert!((normal["left"].as_f64().unwrap() - 0.2).abs() < 1e-6);
+        assert!((normal["width"].as_f64().unwrap() - 0.5).abs() < 1e-6);
+        let skewed = &rows["rows"][1]["timing"];
+        assert!((skewed["left"].as_f64().unwrap() - 0.8).abs() < 1e-6);
+        assert!((skewed["width"].as_f64().unwrap() - 0.2).abs() < 1e-6);
+        let zero = &rows["rows"][2]["timing"];
+        assert!((zero["left"].as_f64().unwrap() - 0.25).abs() < 1e-6);
+        assert_eq!(zero["width"].as_f64().unwrap(), 0.0);
     }
 }

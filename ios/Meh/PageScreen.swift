@@ -32,13 +32,41 @@ struct PageStack<Thread: View>: View {
     }
 
     private func screen(_ number: Int, back: (() -> Void)? = nil) -> some View {
-        PageScreen(looking: $trail.page, number: number, again: again, back: back) { trail.openFromPage($0) }
+        PageScreen(
+            looking: $trail.page,
+            number: number,
+            again: again,
+            reload: reload,
+            refresh: { await refresh(number) },
+            back: back
+        ) { trail.openFromPage($0) }
             .id(number)
             .environment(\.isCovered, isCovered || trail.hasPageBehind)
     }
 
     private func again() {
         if let onScreen { gateway.looks.shows(onScreen, in: pages, again: true) }
+    }
+
+    private func reload() {
+        if let onScreen { gateway.looks.shows(onScreen, in: pages, reload: true) }
+    }
+
+    @MainActor
+    private func refresh(_ number: Int) async {
+        let before = gateway.looks.look(number)
+        reload()
+        var started = false
+        for tick in 0..<300 {
+            try? await Task.sleep(for: .milliseconds(50))
+            let current = gateway.looks.look(number)
+            let reloading = current?.isReloading ?? false
+            if reloading {
+                started = true
+            } else if started || current != before || tick >= 5 {
+                break
+            }
+        }
     }
 
     private func back() {
@@ -51,6 +79,8 @@ private struct PageScreen: View {
     @Binding var looking: Looking?
     let number: Int
     let again: () -> Void
+    let reload: () -> Void
+    let refresh: @Sendable () async -> Void
     let back: (() -> Void)?
     let open: (String) -> Void
     @Environment(Gateway.self) private var gateway
@@ -59,17 +89,27 @@ private struct PageScreen: View {
     @Environment(\.hasSideButtons) private var hasSideButtons
 
     var body: some View {
-        LooksAt(looking: $looking, number: number, again: again, open: open, inset: column.margin) { _, shown, on in
-            TopBar(title: shown?.title ?? "", note: shown?.subtitle, back: back, backToThreads: true) {
-                if !hasSideButtons, let place = looking?.on, let page = gateway.page(for: place) {
-                    let actionName = page.isPinned ? "Unpin" : "Pin"
-                    IconButton(
-                        icon: page.isPinned ? "pinned" : "pin",
-                        name: actionName,
-                        says: "\(actionName) \(page.name)",
-                        isOn: page.isPinned
-                    ) {
-                        gateway.pinPage(extension: page.extensionId, page: page.page, pinned: !page.isPinned)
+        LooksAt(looking: $looking, number: number, again: again, refresh: refresh, open: open, inset: column.margin) { step, shown, on in
+            let note = step.fromPage.map { "From \($0)" } ?? shown?.subtitle
+            let isNativeLoaded = shown?.html != true && (shown?.view != nil || shown?.trouble != nil)
+            TopBar(title: shown?.title ?? "", note: note, back: back, backToThreads: true) {
+                HStack(spacing: 4) {
+                    if isNativeLoaded {
+                        if let updatedMs = shown?.updatedMs {
+                            UpdatedLabel(updatedMs: updatedMs, fallback: shown?.updated)
+                        }
+                        ReloadIconButton(isReloading: shown?.isReloading == true, action: reload)
+                    }
+                    if !hasSideButtons, let place = looking?.place(for: step), let page = gateway.page(for: place) {
+                        let actionName = page.isPinned ? "Unpin" : "Pin"
+                        IconButton(
+                            icon: page.isPinned ? "pinned" : "pin",
+                            name: actionName,
+                            says: "\(actionName) \(page.name)",
+                            isOn: page.isPinned
+                        ) {
+                            gateway.pinPage(extension: page.extensionId, page: page.page, pinned: !page.isPinned)
+                        }
                     }
                 }
             }
@@ -82,5 +122,66 @@ private struct PageScreen: View {
             }
         }
         .background(look.ink)
+    }
+}
+
+private struct UpdatedLabel: View {
+    let updatedMs: UInt64
+    let fallback: String?
+    @Environment(\.look) private var look
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let nowMs = UInt64(max(context.date.timeIntervalSince1970 * 1000, 0))
+            Text(formatUpdated(updatedMs: updatedMs, nowMs: nowMs))
+                .font(.note)
+                .foregroundStyle(look.quiet)
+                .lineLimit(1)
+        }
+    }
+}
+
+private struct ReloadIconButton: View {
+    let isReloading: Bool
+    let action: () -> Void
+    @Environment(\.look) private var look
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if isReloading && !reduceMotion && !Motion.still {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                        let elapsed = max((context.date.timeIntervalSinceReferenceDate - Motion.ringEpoch) * 1000, 0)
+                        let degrees = (elapsed.truncatingRemainder(dividingBy: 1050) / 1050) * 360
+                        Icon(name: "rotate-cw", size: Size.iconAlone)
+                            .foregroundStyle(look.quiet)
+                            .rotationEffect(.degrees(degrees))
+                    }
+                } else {
+                    Icon(name: "rotate-cw", size: Size.iconAlone)
+                        .foregroundStyle(look.quiet)
+                }
+            }
+            .frame(width: Size.row, height: Size.row)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
+        .disabled(isReloading)
+        .accessibilityLabel("Reload")
+        .named("Reload")
+    }
+}
+
+private func formatUpdated(updatedMs: UInt64, nowMs: UInt64) -> String {
+    let past = nowMs > updatedMs ? nowMs - updatedMs : 0
+    if past < 60_000 {
+        return "Updated just now"
+    } else if past < 3_600_000 {
+        return "Updated \(past / 60_000)m ago"
+    } else if past < 86_400_000 {
+        return "Updated \(past / 3_600_000)h ago"
+    } else {
+        return "Updated \(past / 86_400_000)d ago"
     }
 }

@@ -1,5 +1,6 @@
 package tools.meh.phone
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -8,6 +9,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size as ComposeSize
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -26,31 +30,42 @@ fun PanelRow(on: OnPanel, row: JSONObject) {
     val buttons = row.rows("buttons")
     val press = if (opens == null) Modifier else Modifier.press(!on.waits, opens)
     val indent = 14.dp * row.optInt("indent").coerceAtLeast(0)
-    Row(
-        Modifier.fillMaxWidth().background(LocalLook.current.panel), verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(
-            Modifier.weight(1f).then(press).heightIn(min = 60.dp)
-                .padding(start = 16.dp + indent, top = 10.dp, end = if (buttons.isEmpty()) 16.dp else 12.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.Center
-        ) {
-            val hasTrend = row.rows("trend").isNotEmpty()
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (!row.isNull("state")) StateMark(row.str("state"), row.bool("working")) else RowIcon(row.str("icon"))
-                Words(row, Modifier.weight(1f))
-                row.counts()?.let { LineCounts(it) }
-                if (hasTrend && opens != null) SmallTrend(row)
-                val says = row.str("says")
-                if (says.isNotEmpty()) Text(says, style = Type.figures, color = LocalLook.current.text, maxLines = 1)
-                if (opens != null) Icon("chevron-right", 14.dp)
+    val timing = row.obj("timing")
+    Column(Modifier.fillMaxWidth().background(LocalLook.current.panel)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                Modifier.weight(1f).then(press).heightIn(min = if (timing == null) 60.dp else 48.dp)
+                    .padding(
+                        start = 16.dp + indent,
+                        top = 10.dp,
+                        end = if (buttons.isEmpty()) 16.dp else 12.dp,
+                        bottom = if (timing == null) 10.dp else 6.dp
+                    ),
+                verticalArrangement = Arrangement.Center
+            ) {
+                val hasTrend = row.rows("trend").isNotEmpty()
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (!row.isNull("state")) StateMark(row.str("state"), row.bool("working")) else RowIcon(row.str("icon"))
+                    Words(row, Modifier.weight(1f))
+                    row.counts()?.let { LineCounts(it) }
+                    if (hasTrend && opens != null) SmallTrend(row)
+                    val says = row.str("says")
+                    if (says.isNotEmpty()) Text(says, style = Type.figures, color = LocalLook.current.text, maxLines = 1)
+                    if (opens != null) Icon("chevron-right", 14.dp)
+                }
+                if (hasTrend && opens == null) BigTrend(row)
             }
-            if (hasTrend && opens == null) BigTrend(row)
+            if (buttons.isNotEmpty()) FlowRow(
+                Modifier.leavesWordsRoom().padding(end = 16.dp, top = 8.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                for (button in buttons) PanelButton(on, button)
+            }
         }
-        if (buttons.isNotEmpty()) FlowRow(
-            Modifier.leavesWordsRoom().padding(end = 16.dp, top = 8.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            for (button in buttons) PanelButton(on, button)
+        if (timing != null) {
+            Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
+                WaterfallBar(timing, row.str("tone"))
+            }
         }
     }
 }
@@ -113,4 +128,27 @@ private fun RowIcon(icon: String) {
     }
     val said = if (says == null) Modifier else Modifier.semantics { contentDescription = says }
     Box(said.width(18.dp), contentAlignment = Alignment.Center) { Icon(asset, 15.dp, color) }
+}
+
+@Composable
+private fun WaterfallBar(timing: JSONObject, tone: String) {
+    val look = LocalLook.current
+    val left = timing.optDouble("left", 0.0).toFloat().coerceIn(0f, 1f)
+    val width = timing.optDouble("width", 0.0).toFloat().coerceIn(0f, 1f - left)
+    val barColor = if (tone == "good" || tone == "warn" || tone == "bad") panelToneColor(tone, look) else look.bar
+    Canvas(Modifier.fillMaxWidth().height(6.dp)) {
+        val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+        drawRoundRect(look.raise2, cornerRadius = radius)
+        val midX = size.width * 0.5f
+        drawLine(look.line.copy(alpha = 0.45f), Offset(midX, 0f), Offset(midX, size.height), strokeWidth = 1.dp.toPx())
+        val minW = 2.dp.toPx()
+        val barW = (size.width * width).coerceAtLeast(minW).coerceAtMost(size.width)
+        val barX = (size.width * left).coerceAtMost((size.width - barW).coerceAtLeast(0f))
+        drawRoundRect(
+            color = barColor,
+            topLeft = Offset(barX, 0f),
+            size = ComposeSize(barW, size.height),
+            cornerRadius = radius
+        )
+    }
 }

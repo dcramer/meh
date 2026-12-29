@@ -156,6 +156,7 @@ pub struct Gets<A> {
     had: Option<Had<A>>,
     so_far: Arc<dyn Fn(A) + Send + Sync>,
     is_partial: Arc<AtomicBool>,
+    is_reload: bool,
 }
 
 impl<A> Gets<A> {
@@ -173,6 +174,10 @@ impl<A> Gets<A> {
 
     pub fn lacks_something(&self) {
         self.is_partial.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_reload(&self) -> bool {
+        self.is_reload
     }
 }
 
@@ -258,6 +263,7 @@ struct Failed {
 struct Asking {
     number: u64,
     who: Who,
+    is_reload: bool,
     _until_dropped: oneshot::Sender<()>,
 }
 
@@ -267,6 +273,7 @@ struct Entry {
     wanted: Option<(Version, u64)>,
     failed: Option<Failed>,
     asking: Option<Asking>,
+    force_reload: bool,
     is_stale: bool,
     is_drawn: bool,
     tries: usize,
@@ -350,6 +357,7 @@ trait Asks: Send + Sync {
         index: &Index,
         link: &Link,
         had: Option<(AnyAnswer, bool)>,
+        is_reload: bool,
         sends: Sends,
     ) -> BoxFuture<()>;
 }
@@ -412,6 +420,7 @@ impl<K: Query> Asks for K {
         index: &Index,
         link: &Link,
         had: Option<(AnyAnswer, bool)>,
+        is_reload: bool,
         sends: Sends,
     ) -> BoxFuture<()> {
         let sends = Arc::new(sends);
@@ -424,6 +433,7 @@ impl<K: Query> Asks for K {
             }),
             so_far: Arc::new(move |answer| some.came(Ok(Got::part(answer)), false)),
             is_partial: Arc::default(),
+            is_reload,
         };
         let is_partial = gets.is_partial.clone();
         let asked = Query::ask(self, index, gets);
@@ -505,6 +515,7 @@ impl Entry {
             wanted: None,
             failed: None,
             asking: None,
+            force_reload: false,
             is_stale: false,
             is_drawn: true,
             tries: 0,
@@ -603,7 +614,7 @@ impl Entry {
 
     fn forgets(&mut self) {
         (self.answered, self.wanted, self.failed) = (None, None, None);
-        self.asking = None;
+        (self.asking, self.force_reload) = (None, false);
         (self.tries, self.came_ms, self.looked_ms) = (0, None, now_ms());
     }
 
@@ -809,6 +820,7 @@ impl Queries {
         (all.away, all.back_ms) = (None, now_ms());
         for entry in all.entries.values_mut() {
             entry.is_drawn |= entry.asking.take().is_some();
+            entry.force_reload = false;
             (entry.failed, entry.tries, entry.came_ms) = (None, 0, None);
         }
         all.wakes();
@@ -897,10 +909,12 @@ impl Queries {
                     continue;
                 }
                 room -= 1;
+                let is_reload = std::mem::take(&mut entry.force_reload);
                 let (until_dropped, dropped) = oneshot::channel::<()>();
                 entry.asking = Some(Asking {
                     number,
                     who: entry.asks.who_answers(index),
+                    is_reload,
                     _until_dropped: until_dropped,
                 });
                 (entry.is_stale, entry.is_drawn) = (false, false);
@@ -910,7 +924,7 @@ impl Queries {
                     version,
                     to: comes.clone(),
                 };
-                let asked = entry.asks.ask(index, link, had, sends);
+                let asked = entry.asks.ask(index, link, had, is_reload, sends);
                 asks.push(Box::pin(async move {
                     tokio::select! {
                         () = asked => {}
@@ -1025,7 +1039,7 @@ impl Drop for Held {
                 waited.tell(self.name.split(' ').next().unwrap_or_default());
             }
             if entry.looks == 0 && !entry.is_ahead {
-                entry.asking = None;
+                (entry.asking, entry.force_reload) = (None, false);
                 if !entry.asks.is_kept() {
                     all.entries.remove(&self.name);
                 }
@@ -1120,6 +1134,28 @@ impl<K: Query> LiveQuery<K> {
 
     pub fn asks_again(&self) {
         self.turns_old(true);
+    }
+
+    pub fn reload(&self) {
+        let mut all = self.held.all.all();
+        if let Some(entry) = all.entries.get_mut(&self.held.name) {
+            entry.asking = None;
+            entry.force_reload = true;
+            entry.is_drawn = true;
+            entry.tries = 0;
+            entry.tries_again_ms = 0;
+            entry.turns_old();
+        }
+        all.wakes();
+    }
+
+    pub fn is_reloading(&self) -> bool {
+        let all = self.held.all.all();
+        let Some(entry) = all.entries.get(&self.held.name) else {
+            return false;
+        };
+        (all.away.is_none() && all.connection > 0 && entry.force_reload)
+            || entry.asking.as_ref().is_some_and(|it| it.is_reload)
     }
 
     pub fn is_old(&self) {

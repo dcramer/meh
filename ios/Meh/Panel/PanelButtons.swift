@@ -118,7 +118,7 @@ struct PanelButtonView: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.openURL) private var openURL
 
-    private var isLocal: Bool { button.link != nil || button.prompt != nil }
+    private var isLocal: Bool { button.link != nil || button.prompt != nil || button.destination != nil }
 
     var body: some View {
         PlainButton(words: button.label, isMain: button.primary, isWide: isWide, action: press)
@@ -131,6 +131,8 @@ struct PanelButtonView: View {
             if let url = URL(string: link) { openURL(url) }
         } else if let prompt = button.prompt {
             gateway.openPrompt(text: prompt.text, source: prompt.source)
+        } else if let destination = button.destination {
+            on.navigate(destination)
         } else {
             button.press(on, typed: typed, through: gateway, taken: taken, failed: failed)
         }

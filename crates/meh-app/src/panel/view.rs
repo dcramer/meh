@@ -10,14 +10,18 @@ use crate::{
     rows::{self, group, panel},
     shell::Shell,
     theme::{AppTheme, look},
-    ui::{self, Weight, mono},
-    ui_inspector,
+    ui::{self, Ring as _, Weight, mono},
+    ui_inspector::{self, Named as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
     formatting,
-    views::{Leads, SelectControl, To, leads_to},
+    views::{
+        Leads, SelectControl, To,
+        charts::{TimingBar, waterfall_bar, waterfall_ticks},
+        leads_to,
+    },
 };
 use meh_link::thread_search;
 use meh_proto::{
@@ -91,9 +95,22 @@ pub(crate) fn render_view<H: ViewHost>(
                     .child(value.flex_1().min_w_0())
             }))
             .into_any_element(),
-        View::Rows { rows, find, .. } => {
-            render_rows_section(host, None, rows, find.as_deref(), key, window, cx)
-        }
+        View::Rows {
+            rows,
+            find,
+            total_ms,
+        } => render_rows_section(
+            host,
+            RowsSection {
+                heading: None,
+                rows,
+                find: find.as_deref(),
+                total_ms: *total_ms,
+            },
+            key,
+            window,
+            cx,
+        ),
         View::Diff { path, text } => {
             if let Some(diff) = host.render_panel_diff(path, text, &key, cx) {
                 return diff;
@@ -242,7 +259,7 @@ pub(crate) fn render_view_button<H: ViewHost>(
     let click = match &button.does {
         Does::Link(url) => host.on_open_link(url.clone()),
         Does::Prompt(prompt) => host.on_open_prompt(prompt.clone()),
-        Does::Destination(_) => Box::new(|_: &ClickEvent, _: &mut Window, _: &mut App| {}),
+        Does::Destination(dest) => host.on_open_destination(dest.clone()),
         Does::Action(action) => host.on_act(
             action.clone(),
             button.confirm.clone(),
@@ -299,15 +316,26 @@ pub(crate) fn uses_card_rows(rows: &[Row]) -> bool {
     rows.iter().any(is_card_row) && !rows.iter().any(|row| row.indent > 0)
 }
 
+struct RowsSection<'a> {
+    heading: Option<&'a str>,
+    rows: &'a [Row],
+    find: Option<&'a str>,
+    total_ms: Option<f64>,
+}
+
 fn render_rows_section<H: ViewHost>(
     host: &mut H,
-    heading: Option<&str>,
-    rows: &[Row],
-    find: Option<&str>,
+    section: RowsSection<'_>,
     key: String,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let RowsSection {
+        heading,
+        rows,
+        find,
+        total_ms,
+    } = section;
     let field = find.map(|placeholder| find_field(host, &key, placeholder, window, cx));
     let words = field
         .as_ref()
@@ -316,22 +344,39 @@ fn render_rows_section<H: ViewHost>(
     let found = rows.iter().enumerate();
     let found = found.filter(|(_, row)| has_words(row, &words));
     let keyed = found.map(|(at, row)| (row, format!("{key}.{at}")));
-    let found: Vec<_> = match uses_card_rows(rows) {
-        true => {
-            let hub = host.hub();
-            let index = &hub.read(cx).index;
-            let opens = rows.iter().any(|row| leads_to(index, row).to.is_some());
-            let rows: Vec<_> = keyed
-                .map(|(row, key)| render_told_row(host, row, &key, opens, cx))
-                .collect();
-            (!rows.is_empty())
-                .then(|| group(rows))
-                .into_iter()
-                .collect()
+    let waterfall_total = total_ms
+        .filter(|total| total.is_finite() && *total > 0.0)
+        .filter(|_| rows.iter().any(|row| row.timing.is_some()));
+    let found: Vec<_> = if let Some(total) = waterfall_total {
+        let mut rendered: Vec<AnyElement> = keyed
+            .map(|(row, key)| render_waterfall_row(host, row, total, key, cx))
+            .collect();
+        if !rendered.is_empty() {
+            let mut all = Vec::with_capacity(rendered.len() + 1);
+            all.push(render_waterfall_header(total, cx));
+            all.append(&mut rendered);
+            all
+        } else {
+            rendered
         }
-        false => keyed
-            .map(|(row, key)| render_view_row(host, row, key, cx))
-            .collect(),
+    } else {
+        match uses_card_rows(rows) {
+            true => {
+                let hub = host.hub();
+                let index = &hub.read(cx).index;
+                let opens = rows.iter().any(|row| leads_to(index, row).to.is_some());
+                let rows: Vec<_> = keyed
+                    .map(|(row, key)| render_told_row(host, row, &key, opens, cx))
+                    .collect();
+                (!rows.is_empty())
+                    .then(|| group(rows))
+                    .into_iter()
+                    .collect()
+            }
+            false => keyed
+                .map(|(row, key)| render_view_row(host, row, key, cx))
+                .collect(),
+        }
     };
     let none = found.is_empty() && !words.is_empty();
     let header = match (heading, field, find) {
@@ -372,6 +417,274 @@ fn render_rows_section<H: ViewHost>(
         .into_any_element()
 }
 
+fn render_waterfall_header(total_ms: f64, cx: &App) -> AnyElement {
+    let look = look(cx);
+    let ticks = waterfall_ticks(total_ms);
+    let tick_text = |label: String| {
+        div()
+            .font_family(crate::theme::MONO)
+            .text_size(px(11.))
+            .text_color(look.quiet)
+            .font_features(ui::even_digits())
+            .whitespace_nowrap()
+            .child(label)
+    };
+    let ruler = div()
+        .relative()
+        .w(relative(0.38))
+        .min_w(px(140.))
+        .max_w(px(320.))
+        .flex_none()
+        .h(px(16.))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .child(tick_text(ticks[0].clone())),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left(relative(0.25))
+                .w(px(56.))
+                .ml(px(-28.))
+                .flex()
+                .justify_center()
+                .child(tick_text(ticks[1].clone())),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left(relative(0.5))
+                .w(px(56.))
+                .ml(px(-28.))
+                .flex()
+                .justify_center()
+                .child(tick_text(ticks[2].clone())),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left(relative(0.75))
+                .w(px(56.))
+                .ml(px(-28.))
+                .flex()
+                .justify_center()
+                .child(tick_text(ticks[3].clone())),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .child(tick_text(ticks[4].clone())),
+        );
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .pb(px(6.))
+        .mb(px(2.))
+        .border_b_1()
+        .border_color(look.line)
+        .child(div().flex_1().min_w_0())
+        .child(ruler)
+        .child(
+            div()
+                .flex_none()
+                .w(px(72.))
+                .text_right()
+                .text_size(px(11.))
+                .text_color(look.quiet)
+                .child("Duration"),
+        )
+        .into_any_element()
+}
+
+fn waterfall_bar_track(bar: Option<TimingBar>, tone: Option<Tone>, look: &AppTheme) -> Div {
+    let bar_colour = match tone.filter(|tone| *tone != Tone::Unknown) {
+        Some(tone) => charts::tone_colour(tone, look),
+        None => look.bar,
+    };
+    let grid_colour = Rgba {
+        a: 0.35,
+        ..look.line
+    };
+    let track = canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let track_w = f32::from(bounds.size.width).max(0.0);
+            let track_h = f32::from(bounds.size.height).max(0.0);
+            if track_w <= 0.0 || track_h <= 0.0 {
+                return;
+            }
+            for frac in [0.25_f32, 0.5, 0.75] {
+                let x = bounds.origin.x + px(track_w * frac);
+                let mut line = PathBuilder::stroke(px(1.));
+                line.move_to(point(x, bounds.origin.y));
+                line.line_to(point(x, bounds.origin.y + bounds.size.height));
+                if let Ok(path) = line.build() {
+                    window.paint_path(path, grid_colour);
+                }
+            }
+            let Some(bar) = bar else {
+                return;
+            };
+            let bar_h = 8.0_f32.min(track_h);
+            let y = (track_h - bar_h) / 2.0;
+            let bar_w = (bar.width * track_w).max(2.0).min(track_w);
+            let bar_x = (bar.left * track_w).min((track_w - bar_w).max(0.0));
+            let quad = Bounds::new(
+                bounds.origin + point(px(bar_x), px(y)),
+                size(px(bar_w), px(bar_h)),
+            );
+            window.paint_quad(fill(quad, bar_colour).corner_radii(px(3.)));
+        },
+    );
+    div()
+        .relative()
+        .w(relative(0.38))
+        .min_w(px(140.))
+        .max_w(px(320.))
+        .flex_none()
+        .h(px(28.))
+        .child(track.absolute().inset_0())
+}
+
+fn render_waterfall_row<H: ViewHost>(
+    host: &H,
+    row: &Row,
+    total_ms: f64,
+    key: String,
+    cx: &App,
+) -> AnyElement {
+    let look = look(cx);
+    let hub = host.hub();
+    let Leads {
+        title: name,
+        mark,
+        to,
+    } = leads_to(&hub.read(cx).index, row);
+    let mark = mark.map(|mark| render_mark(mark, cx));
+    let icon = row.icon.filter(|_| row.thread.is_none());
+    let icon = mark.or_else(|| icon.map(|icon| icon_of(icon, &look)));
+    let dot = tone_dot(row.tone, &look);
+    let title = if row.mono {
+        mono(name.clone())
+    } else {
+        div().text_size(ui::CONTROL).child(name.clone())
+    };
+    let title = title.children(ui_inspector::room(name.clone().into()));
+    let (bar, has_counts, has_trend) = waterfall_row_parts(row, total_ms);
+    let counts = has_counts
+        .then_some(row.counts)
+        .flatten()
+        .map(|(added, removed)| {
+            div()
+                .flex()
+                .flex_none()
+                .gap(px(6.))
+                .font_family(crate::theme::MONO)
+                .text_size(px(12.))
+                .child(div().text_color(look.added).child(format!("+{added}")))
+                .child(div().text_color(look.removed).child(format!("−{removed}")))
+        });
+    let holes = host.holes();
+    let trend = has_trend.then(|| {
+        div()
+            .pb(px(4.))
+            .pl(px(row.indent as f32 * 14. + 22.))
+            .child(charts::trend(&row.trend, &key, &holes, cx))
+    });
+    let left = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(px(8.))
+        .pl(px(row.indent as f32 * 14.))
+        .children(icon)
+        .children(dot)
+        .child(title.flex_1().min_w_0().truncate())
+        .when(!row.detail.is_empty(), |left| {
+            left.child(
+                div()
+                    .flex_none()
+                    .max_w(relative(0.45))
+                    .truncate()
+                    .text_color(look.faint)
+                    .text_size(px(12.))
+                    .font_features(ui::even_digits())
+                    .child(row.detail.clone()),
+            )
+        })
+        .children(counts);
+    let duration = div()
+        .flex_none()
+        .w(px(72.))
+        .text_right()
+        .text_size(ui::CONTROL)
+        .text_color(look.text)
+        .font_features(ui::even_digits())
+        .truncate()
+        .child(row.says.clone());
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .min_h(px(30.))
+        .child(left)
+        .child(waterfall_bar_track(bar, row.tone, &look))
+        .child(duration);
+    let buttons = buttons_of_row(host, row, &key, cx);
+    let body = row.body.clone().map(|body| {
+        div()
+            .pb(px(6.))
+            .pl(px(row.indent as f32 * 14. + 22.))
+            .text_size(ui::CONTROL)
+            .text_color(look.quiet)
+            .line_height(relative(1.5))
+            .child(body)
+    });
+    let (is_marked, into_view) = marked_row_decoration(host, row);
+    let line = div()
+        .id(SharedString::from(format!("row-{key}")))
+        .relative()
+        .when(is_marked, |line| line.bg(look.raise_2))
+        .children(into_view)
+        .rounded(px(6.))
+        .child(head)
+        .children(trend)
+        .children(body)
+        .children(buttons);
+    match to {
+        Some(to) => line
+            .role(Role::Button)
+            .named(name)
+            .tab_index(0)
+            .mx(px(-8.))
+            .px(px(7.))
+            .cursor_pointer()
+            .hover(|style| style.bg(look.raise_2))
+            .ring(look.focus)
+            .on_click(follow(host, to))
+            .into_any_element(),
+        None => line.into_any_element(),
+    }
+}
+
+fn waterfall_row_parts(row: &Row, total_ms: f64) -> (Option<TimingBar>, bool, bool) {
+    let bar = row
+        .timing
+        .as_ref()
+        .and_then(|timing| waterfall_bar(timing, total_ms));
+    (bar, row.counts.is_some(), !row.trend.is_empty())
+}
+
 fn render_each<H: ViewHost>(
     host: &mut H,
     children: &[View],
@@ -388,7 +701,7 @@ fn render_each<H: ViewHost>(
             && let Some(View::Rows {
                 rows: list_rows,
                 find: Some(placeholder),
-                ..
+                total_ms,
             }) = children.get(at + 1)
         {
             if !rows.is_empty() {
@@ -397,9 +710,12 @@ fn render_each<H: ViewHost>(
             let rows_key = format!("{key}.{}", at + 1);
             parts.push(render_rows_section(
                 host,
-                Some(text),
-                list_rows,
-                Some(placeholder),
+                RowsSection {
+                    heading: Some(text),
+                    rows: list_rows,
+                    find: Some(placeholder),
+                    total_ms: *total_ms,
+                },
                 rows_key,
                 window,
                 cx,
@@ -833,5 +1149,38 @@ mod tests {
         assert!(is_marked);
         assert!(into_view.is_some());
         assert_eq!(host.brought.get(), 1);
+    }
+
+    #[test]
+    fn waterfall_rows_preserve_counts_and_trend_alongside_timing() {
+        use meh_proto::ui::RowTiming;
+
+        let timed = Row {
+            title: "cargo test".into(),
+            counts: Some((12, 3)),
+            trend: vec![Point {
+                value: Some(62.0),
+                says: "62 s".into(),
+            }],
+            timing: Some(RowTiming {
+                start_ms: 10.0,
+                duration_ms: 120.0,
+            }),
+            ..Row::default()
+        };
+        let (bar, has_counts, has_trend) = waterfall_row_parts(&timed, 500.0);
+        assert!(bar.is_some());
+        assert!(has_counts);
+        assert!(has_trend);
+
+        let untimed = Row {
+            title: "plain".into(),
+            counts: Some((1, 0)),
+            ..Row::default()
+        };
+        let (bar, has_counts, has_trend) = waterfall_row_parts(&untimed, 500.0);
+        assert!(bar.is_none());
+        assert!(has_counts);
+        assert!(!has_trend);
     }
 }

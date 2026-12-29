@@ -906,3 +906,47 @@ fn page_trail_is_sent_to_mobile_clients() {
         ])
     );
 }
+
+#[test]
+fn page_updated_ms_and_one_shot_reload_work_for_mobile_clients() {
+    let mut its = page();
+    let updated_ms = meh_client::now_ms().saturating_sub(120_000);
+    its.says.will_say_to(
+        LOOK_AT_PAGE,
+        Ok(json!({
+            "from": "a",
+            "as_of": "1",
+            "updated_ms": updated_ms,
+            "view": {"view": "text", "text": "Initial"}
+        })),
+    );
+    its.looks_in_page(1, json!({}));
+    let initial = its.until(|said| is_look(said) && !said["view"].is_null());
+    assert_eq!(initial["updated_ms"], json!(updated_ms));
+    assert_eq!(initial["updated"], json!("Updated 2m ago"));
+    assert_eq!(initial["is_reloading"], json!(false));
+    let asked = its.asked(LOOK_AT_PAGE);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].get("supports_destination"), Some(&json!(true)));
+    assert_eq!(asked[0].get("reload"), None);
+
+    let fresher_ms = meh_client::now_ms();
+    its.says.will_say_to(
+        LOOK_AT_PAGE,
+        Ok(json!({
+            "from": "a",
+            "as_of": "2",
+            "updated_ms": fresher_ms,
+            "view": {"view": "text", "text": "Fresh"}
+        })),
+    );
+    its.looks_in_page(1, json!({"reload": true}));
+    let fresh = its.until(|said| {
+        is_look(said) && said["view"]["text"] == "Fresh" && said["is_reloading"] == false
+    });
+    assert_eq!(fresh["updated_ms"], json!(fresher_ms));
+    assert_eq!(fresh["updated"], json!("Updated just now"));
+    let asked = its.asked(LOOK_AT_PAGE);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].get("reload"), Some(&json!(true)));
+}

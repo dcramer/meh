@@ -1059,8 +1059,22 @@ impl Shell {
             return;
         }
         let (at, focus) = self.resolve_thread_target(at, focus, cx);
+        self.in_projects.clear_history();
         self.chooses(at, cx);
         self.moves_to_resolved(at, None, focus, window, cx);
+    }
+
+    pub(crate) fn move_to_page_destination(
+        &mut self,
+        at: At,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hub.read(cx).shut_out().is_some() {
+            return;
+        }
+        self.chooses(at, cx);
+        self.arrive(at, window, cx);
     }
 
     pub(super) fn go_with_tab(
@@ -2706,6 +2720,10 @@ impl Render for Shell {
                     false
                 };
                 if shell.takes_while_talking(&event.keystroke, window, cx) || blocks_enter {
+                    cx.stop_propagation();
+                    return;
+                }
+                if shell.handle_native_page_shortcut(&event.keystroke, window, cx) {
                     cx.stop_propagation();
                 }
             }))
