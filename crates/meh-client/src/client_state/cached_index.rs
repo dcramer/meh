@@ -4,6 +4,7 @@ use meh_link::api::Index;
 pub(super) fn get(local: &LocalStore) -> Option<(u64, Index)> {
     let Packed((heard_ms, mut index)) = local.items::<TheList>().get(&())?;
     index.state.only_facts();
+    index.projects_to_chats();
     Some((heard_ms, index))
 }
 
@@ -12,6 +13,9 @@ pub(super) fn put(local: &LocalStore, heard_ms: u64, index: &Index) {
     index.threads.retain(|_, listed| listed.summary.seq > 0);
     index.agent_sign_ins.clear();
     index.slow_move = None;
+    if !index.knows_chats {
+        index.chats_to_projects();
+    }
     local.items::<TheList>().put(&(), Packed((heard_ms, index)));
 }
 
@@ -65,5 +69,44 @@ mod tests {
         let (_, kept) = get(&local).expect("it was kept");
         assert!(kept.agent_sign_ins.is_empty());
         assert_eq!(kept.threads.len(), index.threads.len());
+    }
+
+    #[tokio::test]
+    async fn an_old_index_and_offline_start_are_chats_before_reconnecting() {
+        use crate::{
+            client_state::{ClientState, Stores},
+            outbox::To,
+            sidebar::tests::Bench,
+        };
+        use meh_proto::id::ThreadId;
+        use serde_json::json;
+        let mut bench = Bench::new();
+        let chat = bench.chats_in(None);
+        let previous = bench.chat(chat, "Before");
+        bench.index.knows_chats = false;
+        let thread = ThreadId::made_at(4);
+        let start = serde_json::from_value(json!({
+            "id":thread, "project":chat, "profile":bench.index.threads[&previous].summary.profile,
+            "on":{"on":"computer","id":bench.worker},"choice":{"model":"m"}, "content":[]
+        }))
+        .unwrap();
+        let mut stores = Stores::memory();
+        put(&stores.local, 2, &bench.index);
+        let Packed((_, saved)) = stores.local.items::<TheList>().get(&()).unwrap();
+        assert!(saved.state.projects[&chat.as_project()].is_for_chats);
+        assert_eq!(saved.threads[&previous].target, chat.as_project().into());
+        let link = std::sync::Arc::<crate::link::stub_gateway::Says>::default().link();
+        let id = stores.outbox.start(link.paired().gateway, start, vec![], 4);
+        let (mut board, _) = ClientState::new(stores);
+        board.recalls();
+        assert!(!board.index.knows_chats);
+        assert!(!board.index.state.projects.contains_key(&chat.as_project()));
+        assert_eq!(board.index.threads[&previous].target, chat.into());
+        assert_eq!(board.index.threads[&thread].target, chat.into());
+        board.connects(link);
+        let To::NewThread(start) = &board.outbox().get(id).unwrap().to else {
+            panic!()
+        };
+        assert_eq!(start.target, chat.into());
     }
 }

@@ -265,10 +265,21 @@ mod tests {
             })
         };
         let there = start(json!({"on": "computer", "id": DeviceId::made_at(1)}));
-        let (drafts, outbox) = home.hands_over(&there);
+        let (drafts, mut outbox) = home.hands_over(&there);
         assert_eq!(drafts, OlderDrafts::default());
         let its: ThreadId = serde_json::from_value(there["starting"]["id"].clone()).unwrap();
-        let rows = outbox.rows(its, &Index::default(), "atlas", true);
+        let chat: meh_proto::id::ChatId =
+            serde_json::from_value(there["starting"]["project"].clone()).unwrap();
+        let mut index = Index::default();
+        index.state.chats.insert(chat, Default::default());
+        assert!(
+            outbox
+                .tidy(&index, &Default::default(), home.1, NOW)
+                .is_empty()
+        );
+        outbox.show(&mut index);
+        assert_eq!(index.threads[&its].target, chat.into());
+        let rows = outbox.rows(its, &index, "atlas", true);
         assert!(rows[0].not_sent.is_some(), "yours to send");
 
         let home = Home::new();

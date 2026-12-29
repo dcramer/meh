@@ -2121,3 +2121,39 @@ mod spaces;
 mod usage;
 mod writing;
 mod you;
+
+#[test]
+fn a_saved_chat_starts_on_a_phone_with_no_projects_before_and_after_upgrade() {
+    for knows_chats in [false, true] {
+        let mut bench = bench();
+        let last_project = bench.can_start();
+        let chat = meh_proto::id::ChatId::from_project(last_project);
+        let mut index = bench.actor.board.index.beneath(|index| index.clone());
+        index.state.projects.clear();
+        index.state.chats.insert(chat, Default::default());
+        index.knows_chats = true;
+        if !knows_chats {
+            index.chats_to_projects();
+        }
+        bench.actor.board.hears(News::All {
+            index: Box::new(index),
+        });
+        assert!(bench.actor.board.index.state.projects.is_empty());
+        bench.ask(json!({"ask":"compose","project":last_project.to_string()}));
+        bench.flush();
+        let heard = bench.heard();
+        let view = heard.iter().find(|it| it["heard"] == "view").unwrap();
+        assert_eq!(
+            view["projects"],
+            json!([{"id":last_project,"name":"Chats"}])
+        );
+        let start = heard.iter().find(|it| it["heard"] == "start").unwrap();
+        assert_eq!(start["project"], json!(last_project));
+        assert_eq!(start["title"]["name"], "Chat");
+        bench.ask(json!({"ask":"start","project":last_project,"text":"Plan a trip"}));
+        let heard = bench.heard();
+        let reply = heard.iter().find(|it| it["heard"] == "reply").unwrap();
+        let thread: ThreadId = serde_json::from_value(reply["ok"].clone()).unwrap();
+        assert_eq!(bench.actor.board.index.threads[&thread].target, chat.into());
+    }
+}

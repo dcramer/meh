@@ -18,12 +18,12 @@ use meh_link::api::skill_sources::ReadSkillFile;
 use meh_link::api::skills::GetThreadSkills;
 use meh_link::api::skills::{GetChatSkills, GetProjectSkills};
 use meh_link::api::threads::GetThread;
-use meh_link::api::threads::ListEvents;
 use meh_link::api::threads::ListScreens;
 use meh_link::api::threads::ListTurns;
 use meh_link::api::threads::LookInFolder;
 use meh_link::api::threads::ReadTurn;
 use meh_link::api::threads::SearchTitles;
+use meh_link::api::threads::{ListEvents, ListThreads};
 use meh_link::api::updates::GetBuildPart;
 use meh_link::api::updates::GetBuildsToJoin;
 use meh_link::api::views::ReadThreadDetails;
@@ -199,6 +199,16 @@ known! {
     };
 }
 
+impl Reads for GetChatSkills {
+    fn read(self, link: &crate::link::Link) -> crate::link::Asked<Self::Answer> {
+        if link.chats.knows_chats() {
+            link.read(self)
+        } else {
+            link.read(self.as_project())
+        }
+    }
+}
+
 macro_rules! reads {
     ($($request:ident),* $(,)?) => {
         $(impl Reads for $request {})*
@@ -218,7 +228,6 @@ reads!(
     GetOffers,
     GetPermission,
     GetProjectSkills,
-    GetChatSkills,
     ReadRequestedSkill,
     ReadRequestedSkillFile,
     ReadSkill,
@@ -228,6 +237,7 @@ reads!(
     GetUnstarted,
     GetUsage,
     ListEvents,
+    ListThreads,
     ListScreens,
     ListThings,
     ListTurns,

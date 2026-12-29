@@ -189,11 +189,13 @@ async fn link(
 ) -> Result<(), ClientError> {
     let mut stream = client.stream::<Value>(&Links::OURS.path()).await?;
     let unreadable = |error: serde_json::Error| ClientError::Unreadable(error.to_string());
+    let handshake: Linked = serde_json::from_value(stream.next().await?).map_err(unreadable)?;
+    let mut legacy = LegacyGateway::for_link(&handshake);
     let Linked {
         link,
         threads_at_once,
         knows_chats,
-    } = serde_json::from_value(stream.next().await?).map_err(unreadable)?;
+    } = handshake;
     *linked = true;
     patience.connected();
     local_device.was_refused(None);
@@ -201,9 +203,8 @@ async fn link(
     meh_telemetry::event("reach the gateway").tell();
     let (session, mut reports) = local_device.open(threads_at_once).await;
     let report = async {
-        let mut legacy = LegacyGateway::default();
         while let Some(mut reports) = batch(&mut reports).await {
-            if !knows_chats {
+            if let Some(legacy) = &mut legacy {
                 let state = local_device.state();
                 for report in &mut reports {
                     legacy.report_as_known(&state, report);

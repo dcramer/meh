@@ -19,7 +19,7 @@ use meh_link::{
     icons::sum_of,
     release::VERSION,
 };
-use meh_proto::id::ThreadId;
+use meh_proto::id::{ChatId, ThreadId};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     any::Any,
@@ -106,7 +106,11 @@ struct Written<T> {
     answer: T,
 }
 
-pub trait Reads: Endpoint {}
+pub trait Reads: Endpoint {
+    fn read(self, link: &Link) -> crate::link::Asked<Self::Answer> {
+        link.read(self)
+    }
+}
 
 pub trait Query: Clone + Send + Sync + 'static {
     type Answer: Answers;
@@ -262,6 +266,7 @@ struct Failed {
 
 struct Asking {
     number: u64,
+    chats_changed: bool,
     who: Who,
     is_reload: bool,
     _until_dropped: oneshot::Sender<()>,
@@ -446,7 +451,12 @@ impl<K: Query> Asks for K {
     }
 }
 
-fn kept<K: Query>(local: &LocalStore, its: &K, name: &str) -> Option<Answered> {
+fn kept<K: Query>(
+    local: &LocalStore,
+    chats: &BTreeSet<ChatId>,
+    its: &K,
+    name: &str,
+) -> Option<Answered> {
     if !K::IS_KEPT {
         return None;
     }
@@ -456,7 +466,8 @@ fn kept<K: Query>(local: &LocalStore, its: &K, name: &str) -> Option<Answered> {
         None => local.items::<OtherAnswers>().get(&sum),
     };
     let json = unpack_json(&packed?)?;
-    let kept: Written<K::Answer> = serde_json::from_str(&json).ok()?;
+    let mut kept: Written<K::Answer> = serde_json::from_str(&json).ok()?;
+    crate::link::legacy_chats::normalize(&mut kept.answer, chats);
     Some(Answered {
         who: ownership::Whose::kept(its.answered_by(&kept.answer)),
         its: Arc::new(kept.answer),
@@ -478,6 +489,7 @@ fn keep(local: &LocalStore, name: &str, goes_with: Option<ThreadId>, packed: Vec
 }
 
 struct All {
+    chats: BTreeSet<ChatId>,
     local: LocalStore,
     entries: BTreeMap<String, Entry>,
     away: Option<String>,
@@ -646,7 +658,10 @@ impl All {
         self.uses += 1;
         if !self.entries.contains_key(&name) {
             self.makes_room();
-            let entry = Entry::new(Arc::new(its.clone()), kept(&self.local, its, &name));
+            let entry = Entry::new(
+                Arc::new(its.clone()),
+                kept(&self.local, &self.chats, its, &name),
+            );
             self.entries.insert(name.clone(), entry);
         }
         let entry = self.entries.get_mut(&name).expect("it was just put there");
@@ -687,6 +702,7 @@ impl All {
 impl Queries {
     pub fn on(local: LocalStore, tells: impl Fn(Told) + Send + Sync + 'static) -> Self {
         Self(Arc::new(Mutex::new(All {
+            chats: BTreeSet::new(),
             local,
             entries: BTreeMap::new(),
             away: None,
@@ -830,6 +846,21 @@ impl Queries {
         self.all().away = away;
     }
 
+    pub(crate) fn chats(&self, chats: BTreeSet<ChatId>) {
+        let mut all = self.all();
+        if !chats.is_subset(&all.chats) {
+            for entry in all.entries.values_mut() {
+                if let Some(asking) = &mut entry.asking {
+                    asking.chats_changed = true;
+                }
+                if let Some(answer) = &mut entry.answered {
+                    crate::link::legacy_chats::normalize_kept(&mut answer.its, &chats);
+                }
+            }
+        }
+        all.chats = chats;
+    }
+
     pub fn moves_to(&self, local: LocalStore) {
         let mut all = self.all();
         all.local = local;
@@ -913,6 +944,7 @@ impl Queries {
                 let (until_dropped, dropped) = oneshot::channel::<()>();
                 entry.asking = Some(Asking {
                     number,
+                    chats_changed: false,
                     who: entry.asks.who_answers(index),
                     is_reload,
                     _until_dropped: until_dropped,
@@ -944,7 +976,8 @@ impl Queries {
     pub fn came(&self, came: Came, why: Option<String>, now_ms: u64) {
         let mut all = self.all();
         let connection = all.connection;
-        let Some(entry) = all.entries.get_mut(&came.name) else {
+        let All { entries, chats, .. } = &mut *all;
+        let Some(entry) = entries.get_mut(&came.name) else {
             return;
         };
         let asking = entry.asking.as_ref();
@@ -954,12 +987,16 @@ impl Queries {
         if !came.is_whole && entry.has_all() {
             return;
         }
+        let chats_changed = asking.is_some_and(|it| it.chats_changed);
         let was = asking.map_or(Who::CantSay, |it| it.who.clone());
         if came.is_whole {
             (entry.asking, entry.is_ahead) = (None, false);
         }
         match came.answer {
-            Ok(got) => {
+            Ok(mut got) => {
+                if chats_changed {
+                    crate::link::legacy_chats::normalize_kept(&mut got.its, chats);
+                }
                 entry.answered = Some(Answered {
                     who: ownership::Whose::heard(entry.asks.answered_by(&got.its), was),
                     its: got.its,

@@ -640,3 +640,90 @@ fn only_what_can_be_shown_is_kept_and_never_too_much_of_it() {
     let text = its.evidence.iter().flat_map(|its| &its.text);
     assert_eq!(text.map(String::len).sum::<usize>(), 8 * 1024 / 200 * 200);
 }
+
+#[tokio::test]
+async fn archived_chats_in_load_and_notifications_match_the_apps_version() {
+    use crate::{
+        components::devices::{get_load, list_archived},
+        test_harness::{Laptop, Worker, hello},
+        workflows::{notifications::list_notifications, reports::has_measured},
+    };
+    use meh_link::{
+        api::{Report, Scope, WorkerInfo, devices::GetLoad, threads::ListArchived, worker_rpc},
+        shared::ChatRoom,
+    };
+    use meh_proto::{event::Archived, id::ChatId};
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let worker = Worker::joins(gateway, 2);
+    let laptop = Laptop::joins(gateway);
+    let chat = ChatId::made_at(1);
+    let thread = ThreadId::made_at(2);
+    bench
+        .edits(|state| {
+            state.chats.insert(chat, ChatRoom::default());
+        })
+        .unwrap();
+    let mut report = hello(WorkerInfo::default(), []);
+    let Report::Hello { threads, .. } = &mut report else {
+        panic!()
+    };
+    let mut its = summary(ProfileId::made_at(3));
+    its.archived = Some(Archived::ByHand);
+    its.archived_at_ms = Some(1);
+    its.parent = Some(ThreadId::made_at(1));
+    threads.insert(thread, (chat.into(), its));
+    worker.reports(gateway, report);
+    does(&bench, |step| {
+        let mut row = read_at("a", now_ms());
+        row.is.thread = thread;
+        store::put(step.tx(), &row)?;
+        Ok(())
+    });
+    let measured = worker_rpc::Measured {
+        load: Default::default(),
+        moments: vec![],
+        memory: [(thread, 1)].into(),
+        cpu: None,
+        taken: None,
+        own: None,
+        cleaned: None,
+    };
+    has_measured(&mut gateway.core(), worker.id, &measured).unwrap();
+    let caller = || gateway.lets_in(laptop.id, &[Scope::Member]).unwrap();
+    let device = worker.id;
+    for knows_chats in [false, true] {
+        let target = if knows_chats {
+            chat.into()
+        } else {
+            chat.as_project().into()
+        };
+        let notifications = ListNotifications {
+            knows_chats,
+            ..asked(None)
+        };
+        let page = list_notifications(gateway.clone(), caller(), notifications)
+            .await
+            .unwrap();
+        assert_eq!(page.not_on_the_list[&thread].target, target);
+        let load = GetLoad {
+            device,
+            knows_spaces: true,
+            knows_chats,
+        };
+        let load = get_load(gateway.clone(), caller(), load).await.unwrap();
+        assert_eq!(load.not_on_the_list[&thread].target, target);
+        let archived = ListArchived {
+            device,
+            which: Default::default(),
+            first: Default::default(),
+            words: String::new(),
+            knows_spaces: true,
+            knows_chats,
+        };
+        let archived = list_archived(gateway.clone(), caller(), archived)
+            .await
+            .unwrap();
+        assert_eq!(archived.threads[0].target, target);
+    }
+}

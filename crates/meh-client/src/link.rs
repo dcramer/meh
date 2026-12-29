@@ -36,6 +36,7 @@ const NOTHING_HEARD_YET: u64 = u64::MAX;
 mod disconnect_tracker;
 mod fake;
 mod frames;
+pub(crate) mod legacy_chats;
 mod network_watch;
 #[cfg(any(test, feature = "test"))]
 pub mod stub_gateway;
@@ -189,6 +190,7 @@ impl Passing {
 
 #[derive(Clone)]
 pub struct Link {
+    pub(crate) chats: legacy_chats::ChatProtocol,
     peer: Peer,
     runtime: Handle,
 }
@@ -304,6 +306,7 @@ impl Link {
     pub fn new(paired: Paired, key: DeviceKey, runtime: Handle) -> Result<Self> {
         let _guard = runtime.enter();
         Ok(Self {
+            chats: Default::default(),
             peer: Peer::Remote(Client::new(paired, key)?),
             runtime,
         })
@@ -311,6 +314,7 @@ impl Link {
 
     pub fn fake(fake: Arc<dyn Fake>, runtime: Handle) -> Self {
         Self {
+            chats: Default::default(),
             peer: Peer::Fake(fake),
             runtime,
         }
@@ -517,10 +521,21 @@ impl Link {
         })
     }
 
-    pub fn search(&self, search: SearchThreads) -> Following<Result<Results>> {
+    pub fn search(&self, mut search: SearchThreads) -> Following<Result<Results>> {
+        self.chats.request(&mut search);
+        let chats = self.chats.clone();
         let client = match &self.peer {
             Peer::Remote(client) => client.clone(),
-            Peer::Fake(fake) => return self.hands_on(fake.search(&search)),
+            Peer::Fake(fake) => {
+                let mut stream = fake.search(&search);
+                return self.following(move |out| async move {
+                    while let Some(result) = stream.recv().await {
+                        if out.send(result.map(|answer| chats.reply(answer))).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
         };
         let opening = Span::current();
         let ask = move |out: UnboundedSender<Result<Results>>| async move {
@@ -531,7 +546,7 @@ impl Link {
             loop {
                 let results = match stream.next().await {
                     Err(ClientError::Unreadable(_)) => continue,
-                    results => results,
+                    results => results.map(|answer| chats.reply(answer)),
                 };
                 let is_over = matches!(results, Ok(Results::Done) | Err(_));
                 if out.send(results).is_err() || is_over {
@@ -615,22 +630,35 @@ impl Link {
     }
 
     pub fn ask<E: Reads>(&self, asked: E) -> Asked<E::Answer> {
+        asked.read(self)
+    }
+
+    pub(crate) fn read<E: Reads>(&self, mut asked: E) -> Asked<E::Answer> {
+        self.chats.request(&mut asked);
+        let chats = self.chats.clone();
         let peer = self.peer.clone();
         self.run(async move {
             let answer = peer.ask(asked).await;
-            answer.map_err(|error| name_an_older_one(error, peer.paired()))
+            answer
+                .map(|answer| chats.reply(answer))
+                .map_err(|error| name_an_older_one(error, peer.paired()))
         })
     }
 
-    pub fn tell<E: Endpoint>(&self, asked: E) -> Asked<E::Answer> {
+    pub fn tell<E: Endpoint>(&self, mut asked: E) -> Asked<E::Answer> {
+        self.chats.request(&mut asked);
+        let chats = self.chats.clone();
         let peer = self.peer.clone();
         self.run(async move {
             let answer = peer.ask_once(asked).await;
-            answer.map_err(|error| name_an_older_one(error, peer.paired()))
+            answer
+                .map(|answer| chats.reply(answer))
+                .map_err(|error| name_an_older_one(error, peer.paired()))
         })
     }
 
-    pub fn set(&self, asked: impl Endpoint) -> Asked<()> {
+    pub fn set(&self, mut asked: impl Endpoint) -> Asked<()> {
+        self.chats.request(&mut asked);
         let peer = self.peer.clone();
         self.run(async move { peer.ask(asked).await.map(drop) })
     }
@@ -673,11 +701,15 @@ impl Link {
         })
     }
 
-    pub fn ask_again<E: Endpoint + Clone>(&self, asked: E) -> Asked<E::Answer> {
+    pub fn ask_again<E: Endpoint + Clone>(&self, mut asked: E) -> Asked<E::Answer> {
+        self.chats.request(&mut asked);
+        let chats = self.chats.clone();
         let peer = self.peer.clone();
         self.run(async move {
             let answer = peer.ask_again(&asked).await;
-            answer.map_err(|error| name_an_older_gateway(error, peer.paired()))
+            answer
+                .map(|answer| chats.reply(answer))
+                .map_err(|error| name_an_older_gateway(error, peer.paired()))
         })
     }
 

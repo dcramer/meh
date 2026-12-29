@@ -7,6 +7,8 @@ use crate::{
         WorkerCommand, WorkerInfo, WorkerRequest,
         activity::{Activity, GetActivity, Part},
         gateway_rpc,
+        settings::{Change, ChangeSettings},
+        skills::{GetChatSkills, GetProjectSkills},
         threads::{ArchivedThread, ListThreads, ListedThread, SearchThreads, SearchTitles},
         usage::{TurnUsed, Used},
         worker_commands,
@@ -107,6 +109,12 @@ impl WorkerInfo {
         self.threads.knows_chats || self.projects.has.contains(&chat.as_project())
     }
 
+    fn projects_to_chats(&mut self, state: &State) {
+        if self.threads.knows_chats {
+            self.projects.has.retain(|id| !state.is_legacy_chat(*id));
+        }
+    }
+
     pub fn chats_to_projects(&mut self, chats: &BTreeSet<ChatId>) {
         if self.threads.knows_chats {
             let chats = chats.iter().map(|id| id.as_project());
@@ -116,6 +124,20 @@ impl WorkerInfo {
 }
 
 impl Index {
+    pub fn projects_to_chats(&mut self) {
+        self.state.projects_to_chats();
+        self.resolve_chat_targets();
+    }
+
+    pub fn resolve_chat_targets(&mut self) {
+        for info in self.workers.values_mut() {
+            info.projects_to_chats(&self.state);
+        }
+        let resolve = |target| self.state.resolve_target(target);
+        self.threads.retarget(&resolve);
+        self.starting.retarget(&resolve);
+    }
+
     pub fn chats_to_projects(&mut self) {
         let chats = self.state.chat_ids();
         for info in self.workers.values_mut() {
@@ -128,7 +150,47 @@ impl Index {
     }
 }
 
+impl GetChatSkills {
+    pub fn as_project(&self) -> GetProjectSkills {
+        GetProjectSkills {
+            project: self.chat.as_project(),
+            profile: self.profile,
+            on: self.on.clone(),
+            wait: self.wait,
+        }
+    }
+}
+
+impl ChangeSettings {
+    pub fn chats_to_projects(&mut self) {
+        for change in &mut self.changes {
+            if let Change::ChatChoice { chat, by, choice } = change {
+                *change = Change::ProjectChoice {
+                    project: chat.as_project(),
+                    by: std::mem::take(by),
+                    choice: choice.take(),
+                };
+            }
+        }
+    }
+}
+
 impl Activity {
+    pub fn projects_to_chats(&mut self, chats: &BTreeSet<ChatId>) {
+        let moved = self
+            .projects
+            .extract_if(.., |part| chats.contains(&ChatId::from_project(part.id)));
+        for part in moved {
+            self.part_counts.projects = self.part_counts.projects.saturating_sub(1);
+            self.part_counts.chats += 1;
+            self.chats.push(Part {
+                id: ChatId::from_project(part.id),
+                name: part.name,
+                amounts: part.amounts,
+            });
+        }
+    }
+
     pub fn chats_to_projects(&mut self) {
         self.part_counts.projects += std::mem::take(&mut self.part_counts.chats);
         let chats = std::mem::take(&mut self.chats).into_iter();
@@ -333,6 +395,19 @@ impl GatewayRequest {
 }
 
 impl News {
+    pub fn projects_to_chats(&mut self, known: &State) {
+        let resolve = |target| known.resolve_target(target);
+        match self {
+            Self::All { index } => index.projects_to_chats(),
+            Self::State { state, .. } => state.projects_to_chats(),
+            Self::Thread { listed, .. } => listed.retarget(&resolve),
+            Self::NotOnTheList { listed, .. } => listed.retarget(&resolve),
+            Self::Starting { starting, .. } => starting.retarget(&resolve),
+            Self::Worker { info, .. } => info.projects_to_chats(known),
+            _ => {}
+        }
+    }
+
     pub fn chats_to_projects(&mut self, chats: &BTreeSet<ChatId>) {
         match self {
             Self::All { index } => index.chats_to_projects(),

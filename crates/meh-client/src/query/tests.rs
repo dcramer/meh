@@ -720,3 +720,69 @@ async fn cached_returns_retained_answer_without_live_query_and_clears_on_move() 
     bench.store.moves_to(LocalStore::memory());
     assert!(bench.store.cached(&query).is_none());
 }
+
+#[test]
+fn cached_notifications_use_the_rooms_in_the_recalled_index() {
+    use meh_link::api::notifications::{ListNotifications, NotificationPage};
+    let mut bench = crate::sidebar::tests::Bench::new();
+    let chat = bench.chats_in(None);
+    let thread = bench.chat(chat, "Trip");
+    bench.index.chats_to_projects();
+    let local = LocalStore::memory();
+    let asked = ListNotifications::default();
+    let old = NotificationPage {
+        not_on_the_list: bench.index.threads,
+        ..Default::default()
+    };
+    let written = Written {
+        app: "old".into(),
+        at_ms: NOW,
+        version: Version::newest(),
+        answer: old,
+    };
+    let packed = pack_json(&serde_json::to_vec(&written).unwrap()).unwrap();
+    keep(&local, &name_of(&asked), None, packed);
+    let early = Queries::on(local.clone(), |_| {});
+    let shown = early.shows(asked.clone());
+    let old = shown.now();
+    assert_eq!(
+        old.here().unwrap().not_on_the_list[&thread].target,
+        chat.as_project().into()
+    );
+    early.chats([chat].into());
+    assert_eq!(
+        shown.now().here().unwrap().not_on_the_list[&thread].target,
+        chat.into()
+    );
+    let queries = Queries::on(local, |_| {});
+    queries.chats([chat].into());
+    let shown = queries.shows(ListNotifications {
+        knows_chats: true,
+        ..asked
+    });
+    let page = shown.now();
+    assert_eq!(
+        page.here().unwrap().not_on_the_list[&thread].target,
+        chat.into()
+    );
+}
+
+#[tokio::test]
+async fn a_chat_announced_between_receiving_and_showing_a_reply_is_resolved() {
+    use meh_link::api::notifications::ListNotifications;
+    let mut bench = Bench::on(&LocalStore::memory());
+    bench.changes("Plan a trip");
+    let chat = ChatId::from_project(bench.index.threads[&thread()].target.project().unwrap());
+    let shown = bench.store.shows(ListNotifications::default());
+    bench.store.is_back();
+    bench.will_say(json!({"items": [],"not_on_the_list":bench.index.threads}));
+    for asked in bench.next().asks {
+        asked.await;
+    }
+    bench.store.chats([chat].into());
+    bench.hears();
+    assert_eq!(
+        here(shown.now()).0.not_on_the_list[&thread()].target,
+        chat.into()
+    );
+}

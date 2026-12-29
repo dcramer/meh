@@ -55,13 +55,13 @@ use meh_link::{
     api::{
         ErrorCode, Index,
         agents::Presence,
-        devices::{DeviceState, GetCloneFolders, GetIndex},
+        devices::{DeviceState, GetCloneFolders},
         extensions::view_model,
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
         projects::{AddProject, AddProjectFrom, ProjectOffer, StartProject, UseProjectFolder},
     },
     cli_error::ErrorReason,
-    client::{self, Client, ClientError, Paired},
+    client::{self, ClientError, Paired},
     habitat::{HabitatKind, is_signed_in_on},
     keys::DeviceKey,
     pairing::Code,
@@ -1111,9 +1111,13 @@ impl Shell {
                 _ => return Ok((connected, None)),
             };
             let index = async {
-                Client::new(paired.clone(), its_key)?
-                    .ask(GetIndex::OURS)
-                    .await
+                meh_client::link::Link::new(
+                    paired.clone(),
+                    its_key,
+                    tokio::runtime::Handle::current(),
+                )?
+                .index()
+                .await
             };
             let index: Index = index
                 .await

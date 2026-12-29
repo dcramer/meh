@@ -59,7 +59,9 @@ pub enum To {
         thread: ThreadId,
         seen: u64,
     },
-    NewThread(Box<StartThread>),
+    NewThread(
+        #[serde(serialize_with = "save_start", deserialize_with = "load_start")] Box<StartThread>,
+    ),
     Space {
         space: SpaceId,
         thread: ThreadId,
@@ -67,6 +69,32 @@ pub enum To {
         choice: Option<ModelChoice>,
         seen: u64,
     },
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedStart {
+    #[serde(flatten)]
+    start: StartThread,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_chat: bool,
+}
+
+fn save_start<S: serde::Serializer>(start: &StartThread, to: S) -> Result<S::Ok, S::Error> {
+    let is_chat = start.target.is_chat();
+    if !is_chat {
+        return start.serialize(to);
+    }
+    let mut start = start.clone();
+    start.target = meh_link::legacy_chats::as_project(start.target);
+    SavedStart { start, is_chat }.serialize(to)
+}
+
+fn load_start<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Box<StartThread>, D::Error> {
+    let SavedStart { mut start, is_chat } = SavedStart::deserialize(from)?;
+    if is_chat && let Some(project) = start.target.project() {
+        start.target = meh_proto::id::ChatId::from_project(project).into();
+    }
+    Ok(Box::new(start))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,6 +204,16 @@ impl Unsent {
 
     fn is_waiting(&self) -> bool {
         self.now.arrived_ms.is_none() && self.not_sent.is_none()
+    }
+
+    fn resolve_start(&mut self, state: &meh_link::shared::State) -> bool {
+        let To::NewThread(start) = &mut self.to else {
+            return false;
+        };
+        let target = state.resolve_target(start.target);
+        let changed = target != start.target;
+        start.target = target;
+        changed
     }
 
     fn belongs_in(&self, index: &Index) -> bool {
@@ -1027,6 +1065,17 @@ impl Outbox {
         to_one.map(Unsent::thread)
     }
 
+    pub(crate) fn resolve_starts(&mut self, state: &meh_link::shared::State, gateway: DeviceId) {
+        for unsent in &mut self.all {
+            if unsent.gateway == gateway
+                && unsent.now.arrived_ms.is_none()
+                && unsent.resolve_start(state)
+            {
+                enqueue_save(&self.shelf, self.shelf_generation, unsent);
+            }
+        }
+    }
+
     pub fn tidy(
         &mut self,
         index: &Index,
@@ -1035,8 +1084,14 @@ impl Outbox {
         now_ms: u64,
     ) -> Vec<Gone> {
         for unsent in &mut self.all {
-            let has_moved = unsent.gateway != gateway && unsent.belongs_in(index);
-            if has_moved && unsent.now.arrived_ms.is_none() {
+            if unsent.now.arrived_ms.is_some() {
+                continue;
+            }
+            let moved = unsent.gateway != gateway;
+            if moved && !unsent.belongs_in(index) {
+                continue;
+            }
+            if unsent.resolve_start(&index.state) || moved {
                 unsent.gateway = gateway;
                 enqueue_save(&self.shelf, self.shelf_generation, unsent);
             }

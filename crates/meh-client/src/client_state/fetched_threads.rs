@@ -215,7 +215,8 @@ impl Beside {
         });
     }
 
-    fn puts(&mut self, index: &mut Index, thread: ThreadId, listed: Listed) {
+    fn puts(&mut self, index: &mut Index, thread: ThreadId, mut listed: Listed) {
+        listed.target = index.state.resolve_target(listed.target);
         let listed = Box::new(listed);
         index.apply(News::Thread { thread, listed });
         self.here.insert(thread);

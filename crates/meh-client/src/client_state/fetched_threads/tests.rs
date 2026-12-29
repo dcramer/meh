@@ -289,3 +289,20 @@ fn a_waiting_request_still_counts_after_a_connection_and_a_local_change() {
         .puts(&mut app.index, thread, bench.index.threads[&thread].clone());
     assert_eq!(needs(&mut app), (Some(Needs::Answer), Some(3)));
 }
+
+#[test]
+fn an_open_chat_read_before_its_room_is_known_stays_a_chat_off_the_list() {
+    let mut bench = Bench::new();
+    let chat = bench.chats_in(None);
+    let thread = bench.chat(chat, "Old");
+    let mut old = bench.index.clone();
+    old.chats_to_projects();
+    let mut app = App::new(Index::default());
+    app.opens([thread]);
+    app.gets(thread, &old);
+    bench.index.threads.clear();
+    app.connects(&bench.index);
+    assert_eq!(app.index.threads[&thread].target, chat.into());
+    app.gets(thread, &old);
+    assert_eq!(app.index.threads[&thread].target, chat.into());
+}

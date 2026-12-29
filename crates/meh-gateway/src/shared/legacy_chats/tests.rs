@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
     components::{
-        devices::get_load,
         threads::reading::{get_thread, list_threads, search_titles},
+        usage::{get_activity, get_usage},
     },
     shared::access::Caller,
     test_harness::{self, Bench, Laptop, Worker, summary},
@@ -11,7 +11,7 @@ use crate::{
 use meh_link::{
     api::{
         KnownProject, Scope, WorkerInfo, WorkerRequest,
-        devices::{GetIndex, GetLoad},
+        devices::GetIndex,
         mcp::Links,
         threads::{GetThread, ListThreads, SearchThreads, SearchTitles},
         worker_rpc,
@@ -142,15 +142,6 @@ async fn an_older_app_reads_a_chat_as_a_project_and_a_newer_one_doesnt() {
         };
         let one = get_thread(office.gateway(), office.caller(), one);
         office.says(&one.await.unwrap(), knows_chats);
-
-        let load = GetLoad {
-            device: office.worker.id,
-            knows_spaces: true,
-            knows_chats,
-        };
-        let load = get_load(office.gateway(), office.caller(), load);
-        let load = serde_json::to_string(&load.await.unwrap()).unwrap();
-        assert!(knows_chats || !load.contains("\"chat\":"), "{load}");
     }
 }
 
@@ -230,32 +221,63 @@ fn a_real_project_is_never_taken_for_a_chat() {
     assert_eq!(threads[&thread].0, real.into());
 }
 
-#[test]
-fn turns_used_in_a_chat_are_counted_there_whoever_reports_them() {
-    let chat = ChatId::made_at(3);
-    let state = State {
-        chats: [(chat, ChatRoom::default())].into(),
-        ..State::default()
-    };
+#[tokio::test]
+async fn replaying_an_older_workers_chat_turn_counts_it_once_for_both_apps() {
+    let mut office = Office::new();
+    let gateway = office.gateway();
+    office.worker.comes_back_as(&gateway, OLDER);
+    let chat = office.chat;
+    office.worker.reports(
+        &gateway,
+        hello(chat.as_project().into(), office.thread, false),
+    );
     let turn = json!({
-        "thread": ThreadId::made_at(1), "seq": 1, "project": chat,
+        "thread": office.thread, "number":1, "seq": 1, "project": chat,
         "profile": ProfileId::made_at(1), "choice": {"model": "m"}, "began_ms": 1,
         "ended_ms": 2, "end": "finished", "usage": {"input": 1, "output": 1, "cache_read": 0, "cache_write": 0},
     });
-    let turns = vec![serde_json::from_value(turn).unwrap()];
-    let what = WorkerRequest::from(worker_rpc::TurnsUsed {
-        ledger: "a".into(),
-        turns,
-    });
-    let mut says = Report::Ask { ask: 1, what };
-    normalize_report(&state, &mut says);
-    let Report::Ask { what, .. } = says else {
-        panic!("it's still what it asks");
-    };
-    let WorkerRequest::TurnsUsed(its) = what else {
-        panic!("it's still what was used");
-    };
-    assert_eq!(its.turns[0].target, chat.into());
+    for ask in [1, 2] {
+        let turns = vec![serde_json::from_value(turn.clone()).unwrap()];
+        let what = WorkerRequest::from(worker_rpc::TurnsUsed {
+            ledger: "a".into(),
+            turns,
+        });
+        office.worker.reports(&gateway, Report::Ask { ask, what });
+        loop {
+            if let GatewayRequest::Answered(answer) = office.worker.next_order().await.what {
+                assert_eq!(answer.result.unwrap(), json!(1));
+                break;
+            }
+        }
+    }
+    for knows_chats in [false, true] {
+        let mut query = json!({"since":"0","knows_chats":knows_chats});
+        let usage = get_usage(
+            gateway.clone(),
+            office.caller(),
+            serde_json::from_value(query.clone()).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(usage.used.len(), 1);
+        office.says(&usage, knows_chats);
+        query[if knows_chats { "chat" } else { "project" }] = json!(chat);
+        let activity = get_activity(
+            gateway.clone(),
+            office.caller(),
+            serde_json::from_value(query).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(activity.projects.len() + activity.chats.len(), 1);
+        if knows_chats {
+            assert_eq!(activity.chats[0].id, chat);
+            assert_eq!(activity.chats[0].amounts.tokens, 2);
+        } else {
+            assert_eq!(activity.projects[0].id, chat.as_project());
+            assert_eq!(activity.projects[0].amounts.tokens, 2);
+        }
+    }
 }
 
 #[tokio::test]
@@ -290,4 +312,40 @@ async fn an_older_app_searches_a_chat_by_its_project_and_finds_only_what_is_ther
     let hits: Vec<_> = hits.iter().map(|hit| hit.thread).collect();
     assert_eq!(hits, [office.thread]);
     office.says(&threads, false);
+}
+
+#[tokio::test]
+async fn a_split_hello_and_thread_list_keep_the_older_workers_chat() {
+    let mut office = Office::new();
+    let gateway = office.gateway();
+    office.worker.comes_back_as(&gateway, OLDER);
+    let project = office.chat.as_project();
+    let mut report = hello(project.into(), office.thread, false);
+    let Report::Hello { threads, parts, .. } = &mut report else {
+        panic!()
+    };
+    *parts = 1;
+    let chunk = Report::Threads {
+        threads: std::mem::take(threads),
+        there: Default::default(),
+    };
+    office.worker.reports(&gateway, chunk);
+    office.worker.reports(&gateway, report);
+    assert_eq!(office.target(), office.chat.into());
+    let what = worker_rpc::Threads {
+        target: project.into(),
+        only: None,
+        in_its_group: false,
+        with_families: false,
+    }
+    .into();
+    office
+        .worker
+        .reports(&gateway, Report::Ask { ask: 1, what });
+    loop {
+        if let GatewayRequest::Answered(answer) = office.worker.next_order().await.what {
+            office.says(&answer.result.unwrap(), false);
+            break;
+        }
+    }
 }

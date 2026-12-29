@@ -2,7 +2,7 @@
 mod tests;
 
 use meh_link::{
-    api::{GatewayRequest, KnownProject, Report},
+    api::{GatewayRequest, KnownProject, Linked, Report},
     legacy_chats::{Retarget, as_project},
     shared::{ChatRoom, State},
 };
@@ -15,6 +15,10 @@ pub struct LegacyGateway {
 }
 
 impl LegacyGateway {
+    pub fn for_link(linked: &Linked) -> Option<Self> {
+        (!linked.knows_chats).then(Self::default)
+    }
+
     pub fn report_as_known(&mut self, state: &State, report: &mut Report) {
         if let Report::Threads { threads, .. } | Report::Hello { threads, .. } = report {
             let chats = threads.values().filter_map(|(target, _)| target.chat());

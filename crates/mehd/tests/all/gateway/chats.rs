@@ -1,7 +1,8 @@
 use super::*;
 use meh_link::api::{
     SkillsThere,
-    skills::{GetChatSkills, On},
+    projects::{DiscoverProjectIcon, SetProjectIcon},
+    skills::{GetChatSkills, GetProjectSkills, On},
 };
 use mehd::{
     runner::SessionSetup as _,
@@ -98,11 +99,55 @@ async fn each_chat_has_an_empty_folder_and_a_repository_of_its_own() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_older_app_starts_a_chat_and_sets_its_extension_choice() {
+    let mut c = chats().await;
+    let project = c.chat.as_project();
+    c.remote.chat = None;
+    c.remote.project = project;
+    let working = tokio::spawn(c.remote.net.gateway.clone().works());
+    let skills = GetProjectSkills {
+        project,
+        profile: c.remote.profile,
+        on: On(Where::Computer {
+            id: c.remote.worker,
+        }),
+        wait: true,
+    };
+    assert!(c.remote.app.ask(skills).await.unwrap().is_all);
+    working.abort();
+    let (thread, _) = c.start("Plan a trip").await;
+    let choice = Change::ProjectChoice {
+        project,
+        by: "own:notes".into(),
+        choice: Some(json!("country")),
+    };
+    change(&c.remote.app, [Asks::Set(choice)]).await;
+    let index = c.remote.net.gateway.index();
+    let known = meh_extensions::Thread::from_listed(thread, &index.threads[&thread], &index.state);
+    assert!(known.is_chat);
+    assert_eq!(known.project, "Chats");
+    assert_eq!(known.choices["own:notes"], json!("country"));
+    assert_eq!(c.worker().target(thread).unwrap(), c.chat.into());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn where_meh_keeps_chats_cant_be_changed_or_removed() {
     let c = chats().await;
     let id = c.chat.as_project();
     let name = "Mine".to_owned();
     let group = Some("Work".to_owned());
+    let app = &c.remote.app;
+    let why = "that's where meh keeps chats, so it can't be changed";
+    let set = SetProjectIcon {
+        project: id,
+        bytes: Bytes(vec![]),
+    };
+    let find = DiscoverProjectIcon {
+        project: id,
+        expected: None,
+    };
+    assert_eq!(refusal(app.ask(set).await), why);
+    assert_eq!(refusal(app.ask(find).await), why);
     for op in [
         Asks::Set(Change::Name {
             of: Named::Project(id),
@@ -114,11 +159,7 @@ async fn where_meh_keeps_chats_cant_be_changed_or_removed() {
             group,
         }),
     ] {
-        let refused = refusal(op.by(&c.remote.app).await);
-        assert_eq!(
-            refused,
-            "that's where meh keeps chats, so it can't be changed"
-        );
+        assert_eq!(refusal(op.by(app).await), why);
     }
 }
 

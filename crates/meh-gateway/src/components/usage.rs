@@ -27,6 +27,8 @@ use std::{
 
 pub use activity::{BLOCKED, FACTS, Knows};
 pub use requests::routes;
+#[cfg(test)]
+pub use requests::{get_activity, get_usage};
 use time::Past;
 
 const MOST_AT_ONCE: u64 = 1 << 50;

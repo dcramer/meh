@@ -1,7 +1,7 @@
 use super::{BoxFuture, Fake, Link, Result, Since, Told};
 use meh_link::{
     api::{
-        Frame, ThreadNews, endpoint::File, screen::FollowScreen, terminals::TerminalNews,
+        Endpoint, Frame, ThreadNews, endpoint::File, screen::FollowScreen, terminals::TerminalNews,
         threads::SearchThreads,
     },
     client::{ClientError, Paired},
@@ -140,8 +140,16 @@ impl Fake for Gateway {
         None
     }
 
-    fn search(&self, _: &SearchThreads) -> UnboundedReceiver<Result<Results>> {
-        unreachable!()
+    fn search(&self, search: &SearchThreads) -> UnboundedReceiver<Result<Results>> {
+        let answer = self.ask(SearchThreads::NAME, serde_json::to_value(search).unwrap());
+        let (send, receive) = unbounded_channel();
+        tokio::spawn(async move {
+            let result = answer
+                .await
+                .map(|value| serde_json::from_value(value).unwrap());
+            let _ = send.send(result);
+        });
+        receive
     }
 
     fn follow_terminal(&self, _: DeviceId, _: &str) -> UnboundedReceiver<TerminalNews> {

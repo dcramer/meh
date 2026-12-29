@@ -179,3 +179,114 @@ fn what_a_device_asks_is_translated_wherever_it_names_a_target() {
         assert_eq!(its, ours);
     }
 }
+
+fn start() -> StartThread {
+    serde_json::from_value(json!({
+        "id": ThreadId::made_at(5), "on":{"on":"anywhere"}, "profile":ProfileId::made_at(1),
+        "chat":chat(),"choice":{"model":"m"},"content":[]
+    }))
+    .unwrap()
+}
+
+#[test]
+fn every_chat_order_round_trips_through_an_old_peer() {
+    let start = gateway_rpc::Start {
+        start: Box::new(start()),
+        from: None,
+        extension: None,
+        parcel: None,
+        in_another_project: false,
+    };
+    let thread = start.start.id;
+    let worker = gateway_rpc::Worker {
+        command: worker_commands::Skills {
+            target: chat().into(),
+            profile: start.start.profile,
+            thread: None,
+        }
+        .into(),
+    };
+    let others = gateway_rpc::Others {
+        thread,
+        waits: vec![],
+        are: [(thread, Some(listed(chat())))].into(),
+    };
+    let search = SearchThreads {
+        chat: Some(chat()),
+        project: None,
+        file: None,
+        words: "race".into(),
+        knows_spaces: true,
+        knows_chats: true,
+    };
+    let orders: [GatewayRequest; 5] = [
+        start.clone().into(),
+        gateway_rpc::StartInSandbox { start }.into(),
+        worker.into(),
+        others.into(),
+        gateway_rpc::Search { search }.into(),
+    ];
+    for order in orders {
+        let mut sent = order.clone();
+        sent.chats_to_projects();
+        let wire = serde_json::to_string(&sent).unwrap();
+        assert!(
+            wire.contains(&format!(r#""project":"{}""#, chat())),
+            "{wire}"
+        );
+        assert!(!wire.contains(r#""chat":"#), "{wire}");
+        let mut received: GatewayRequest = serde_json::from_str(&wire).unwrap();
+        received.projects_to_chats(&state().chat_ids());
+        assert_eq!(received, order);
+    }
+}
+
+#[test]
+fn requests_about_a_chat_keep_their_scope_and_thread_when_the_gateway_is_older() {
+    let start = start();
+    let (thread, target) = (start.id, start.target);
+    let asks: [WorkerRequest; 6] = [
+        worker_rpc::Profiles {
+            target,
+            only: Some(start.profile),
+        }
+        .into(),
+        worker_rpc::Projects { target }.into(),
+        worker_rpc::Threads {
+            target,
+            only: Some([thread].into()),
+            in_its_group: false,
+            with_families: true,
+        }
+        .into(),
+        worker_rpc::Start {
+            start: Box::new(start),
+            from: None,
+            parcel: None,
+        }
+        .into(),
+        worker_rpc::Permission {
+            thread,
+            call: "one".into(),
+            change: "enable".into(),
+            with: json!({}),
+        }
+        .into(),
+        worker_rpc::WantSkill {
+            thread,
+            skill: "review".into(),
+            was_found: true,
+        }
+        .into(),
+    ];
+    for what in asks {
+        let ours = Report::Ask { ask: 1, what };
+        let mut sent = ours.clone();
+        sent.retarget(&as_project);
+        let wire = serde_json::to_string(&sent).unwrap();
+        assert!(!wire.contains(r#""chat":"#), "{wire}");
+        let mut back: Report = serde_json::from_str(&wire).unwrap();
+        back.retarget(&as_chat_in(&state().chat_ids()));
+        assert_eq!(back, ours);
+    }
+}

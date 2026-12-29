@@ -1662,3 +1662,98 @@ fn preparing_attachments_keeps_order_survives_edits_and_retries_missing_files() 
     assert_eq!(unsent.content.len(), 2);
     assert_eq!(unsent.content[1], Block::text("Edited while refused"));
 }
+
+#[test]
+fn an_offline_chat_survives_an_upgrade_and_only_moves_with_its_room() {
+    let mut trial = Trial::new();
+    let (thread, id) = trial.start("Plan the trip");
+    trial.reopen();
+    let project = trial.bench.project;
+    let chat = meh_proto::id::ChatId::from_project(project);
+    let index = &mut trial.bench.index;
+    index.state.projects.clear();
+    let other = device(8);
+    let none = BTreeSet::new();
+    let now = WRITTEN + MINUTE;
+    index
+        .state
+        .chats
+        .insert(meh_proto::id::ChatId::made_at(9), Default::default());
+    assert_eq!(trial.outbox.tidy(index, &none, other, now), []);
+    assert_eq!(trial.outbox.waiting(other), 0);
+    assert!(
+        trial
+            .outbox
+            .next(index, other, now, |_, _| false)
+            .is_empty()
+    );
+    index.state.chats.insert(chat, Default::default());
+    assert_eq!(trial.outbox.tidy(index, &none, trial.bench.worker, now), []);
+    let file = folder(&trial.home).join(format!("{id}.json"));
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    let legacy: StartThread = serde_json::from_value(saved["to"]["new_thread"].clone()).unwrap();
+    assert_eq!(legacy.target, project.into());
+    trial.reopen();
+    let known = trial.outbox.get(id).unwrap().starts().unwrap();
+    assert_eq!(known.target, chat.into());
+    let mut unrelated = Index::default();
+    unrelated.state.projects.insert(project, Default::default());
+    assert_eq!(trial.outbox.tidy(&unrelated, &none, other, now), []);
+    assert_eq!(trial.outbox.waiting(other), 0);
+    assert!(
+        trial
+            .outbox
+            .next(&unrelated, other, now, |_, _| false)
+            .is_empty()
+    );
+    let index = &mut trial.bench.index;
+    trial.outbox.show(index);
+    assert_eq!(index.threads[&thread].target, chat.into());
+    assert_eq!(trial.outbox.tidy(index, &none, other, now), []);
+    assert_eq!(trial.outbox.waiting(other), 1);
+    trial.reopen();
+    let restored = trial.outbox.get(id).unwrap().starts().unwrap();
+    assert_eq!(restored.target, chat.into());
+    let index = &trial.bench.index;
+    assert_eq!(trial.outbox.tidy(index, &none, other, now), []);
+    let sent = trial.outbox.next(index, other, now, |_, _| false);
+    let [errand] = sent.as_slice() else {
+        panic!("{sent:?}")
+    };
+    let To::NewThread(start) = &errand.to else {
+        panic!()
+    };
+    assert_eq!(
+        (start.id, start.target, errand.id),
+        (thread, chat.into(), id)
+    );
+    assert_eq!(*errand.content, said("Plan the trip"));
+}
+
+#[test]
+fn a_cached_chat_cannot_rewrite_another_gateways_project_start_or_restore_a_delivered_start() {
+    let mut trial = Trial::new();
+    let (_, id) = trial.start("Plan the trip");
+    let project = trial.bench.project;
+    let chat = meh_proto::id::ChatId::from_project(project);
+    let mut index = Index::default();
+    index.state.chats.insert(chat, Default::default());
+    trial.outbox.resolve_starts(&index.state, device(8));
+    assert_eq!(
+        trial.outbox.get(id).unwrap().starts().unwrap().target,
+        project.into()
+    );
+    trial.reopen();
+    assert_eq!(
+        trial.outbox.get(id).unwrap().starts().unwrap().target,
+        project.into()
+    );
+    trial.outbox.has_arrived(id, WRITTEN);
+    let gateway = trial.gateway();
+    trial.outbox.resolve_starts(&index.state, gateway);
+    trial
+        .outbox
+        .tidy(&index, &BTreeSet::new(), gateway, WRITTEN);
+    trial.reopen();
+    assert!(!trial.outbox.holds(id));
+}

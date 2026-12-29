@@ -41,7 +41,10 @@ fn an_older_gateway_hears_of_a_chat_as_a_project_for_chats() {
         hello(),
         threads(3, chat().into()),
     ];
-    let mut legacy = LegacyGateway::default();
+    let mut linked: Linked = serde_json::from_str(r#"{"link":1}"#).unwrap();
+    let mut legacy = LegacyGateway::for_link(&linked).unwrap();
+    linked.knows_chats = true;
+    assert!(LegacyGateway::for_link(&linked).is_none());
     for report in &mut reports {
         legacy.report_as_known(&State::default(), report);
     }

@@ -659,9 +659,21 @@ impl ClientState {
         if let Some((heard_ms, index)) = kept {
             self.heard_ms = heard_ms;
             self.index.beneath(|known| *known = index);
+            self.received_settings();
             self.show_unstarted();
             self.queue.shows_again(&mut self.index);
             self.follow_drawings();
+        }
+    }
+
+    fn received_settings(&mut self) {
+        let state = self.index.saved();
+        self.queries.chats(state.chat_ids());
+        if let Some(link) = &self.link {
+            if !self.has_the_list {
+                self.outbox.resolve_starts(state, link.paired().gateway);
+            }
+            link.chats.update(&self.index, self.has_the_list);
         }
     }
 
@@ -831,12 +843,16 @@ impl ClientState {
         self.is_not_there();
         self.leaves_what_its_doing();
         (self.link, self.is_away) = (Some(link), false);
+        self.received_settings();
         self.has_heard_from_it = false;
         self.send_what_waits();
     }
 
     fn is_not_there(&mut self) {
         (self.is_online, self.has_the_list) = (false, false);
+        if let Some(link) = &self.link {
+            link.chats.update(&self.index, false);
+        }
         self.waits_for_whats_shown();
         self.queries.is_cut_off(None);
     }
@@ -851,11 +867,16 @@ impl ClientState {
 
     pub fn reaches(&mut self) {
         self.is_there();
+        if let Some(link) = &self.link {
+            link.chats.update(&self.index, false);
+        }
         self.send_what_waits();
     }
 
     pub fn hears(&mut self, news: News) {
-        let news = news.at_the_door();
+        let mut news = news.at_the_door();
+        news.projects_to_chats(self.index.saved());
+        let is_state = matches!(news, News::State { .. });
         let is_whole = matches!(news, News::All { .. });
         let is_deleted = match news {
             News::ThreadGone { thread }
@@ -891,7 +912,15 @@ impl ClientState {
             _ => {}
         }
         let beside = &mut self.beside;
-        self.index.beneath(|index| beside.hears(index, news));
+        self.index.beneath(|index| {
+            beside.hears(index, news);
+            if is_state {
+                index.resolve_chat_targets();
+            }
+        });
+        if is_whole || is_state {
+            self.received_settings();
+        }
         self.show_unstarted();
         if is_whole {
             self.queue.shows_again(&mut self.index);
@@ -981,6 +1010,7 @@ impl ClientState {
 
     pub fn starts_over(&mut self) {
         self.index.start_over();
+        self.received_settings();
         self.heard_ms = 0;
         self.beside.start_over();
         self.queue.forget_all();
@@ -1007,6 +1037,7 @@ impl ClientState {
         self.leaves_what_its_doing();
         self.link = None;
         self.index.start_over();
+        self.received_settings();
         self.beside.start_over();
         self.stopping.clear();
         (self.outbox, self.answers, self.queue) = (stores.outbox, stores.answers, stores.queue);

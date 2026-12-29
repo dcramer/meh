@@ -27,7 +27,12 @@ impl Two {
         self.start_in(self.remote.project, on, text).await
     }
 
-    async fn start_in(&mut self, project: ProjectId, on: DeviceId, text: &str) -> ThreadId {
+    async fn start_in(
+        &mut self,
+        project: impl Into<ThreadTarget>,
+        on: DeviceId,
+        text: &str,
+    ) -> ThreadId {
         let start = StartThread {
             on: Where::Computer { id: on },
             target: project.into(),
@@ -495,4 +500,87 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
     let refused = json!({"prompt": "Add the page", "project": "web"});
     let refused = use_tool("thread_start", refused).await.unwrap_err();
     assert_eq!(refused.text, "no project here is called web");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chat_access_follows_the_room_even_after_the_profile_moves_or_is_removed() {
+    let mut two = two().await;
+    let (far, near) = (two.remote.worker, two.own.own());
+    let profile = two.remote.profile;
+    let group = |group| {
+        Asks::Set(Change::Group {
+            of: Grouped::Profile(profile),
+            group,
+        })
+    };
+    let personal = two.index.state.chat_of(profile).unwrap();
+    let private = two.start_in(personal, far, "sqlx personal").await;
+    change(&two.remote.app, [group(Some("Work".into()))]).await;
+    let moved = |index: &Index| {
+        index
+            .state
+            .chat_of(profile)
+            .is_some_and(|room| room != personal)
+    };
+    until(&mut two.news, &mut two.index, moved).await;
+    let work = two.index.state.chat_of(profile).unwrap();
+    let there = two.start_in(work, far, "sqlx work").await;
+    let here = two.start_in(work, near, "review").await;
+    let tools = Tools::new();
+    tools.connect(two.own.clone());
+    let run = |name: &'static str, arguments: Value| {
+        let tools = tools.clone();
+        async move { soon(tools.run(here, name, arguments)).await }
+    };
+    let check_access = async || {
+        for (name, query) in [
+            ("thread_list", json!({"scope":"project"})),
+            ("thread_search", json!({"words":"sqlx"})),
+        ] {
+            let found = run(name, query).await.unwrap();
+            assert!(found.contains("sqlx work"), "{found}");
+            assert!(!found.contains("sqlx personal"), "{found}");
+        }
+        let link = format!("meh://thread/{private}");
+        for (name, query) in [
+            ("thread_read", json!({"thread":link})),
+            ("wait", json!({"on":[link]})),
+        ] {
+            assert_eq!(
+                run(name, query).await.unwrap_err().text,
+                "no such thread that this one can reach"
+            );
+        }
+        let read = run(
+            "thread_read",
+            json!({"thread":format!("meh://thread/{there}")}),
+        )
+        .await
+        .unwrap();
+        assert!(read.contains("sqlx work"), "{read}");
+    };
+    check_access().await;
+    change(&two.remote.app, [group(None)]).await;
+    let current = async || two.own.state().chat_of(profile);
+    meh_testing::until(current, |id| *id == Some(personal)).await;
+    run("thread_start", json!({"prompt":"check work"}))
+        .await
+        .unwrap();
+    let worker = two.own.worker();
+    settled(worker).await;
+    let all = worker.all().unwrap();
+    let (target, child) = all
+        .values()
+        .find(|(_, it)| it.parent == Some(here))
+        .unwrap();
+    assert_eq!(child.profile, profile);
+    assert_eq!(*target, work.into());
+    change(&two.remote.app, [Asks::RemoveProfile(profile)]).await;
+    let deleted = async || !two.own.state().profiles.contains_key(&profile);
+    meh_testing::until(deleted, |removed| *removed).await;
+    check_access().await;
+    let wait = run("wait", json!({"on":[format!("meh://thread/{there}")]}))
+        .await
+        .unwrap();
+    assert!(wait.contains("sqlx work"), "{wait}");
 }

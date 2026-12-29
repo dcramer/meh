@@ -413,3 +413,85 @@ fn an_older_app_hears_of_nothing_in_a_space() {
         assert_eq!(hidden.shown(news.clone()), Some(news));
     }
 }
+
+#[test]
+fn follow_news_translates_every_chat_event_for_an_older_app() {
+    use meh_link::{api::Starting, shared::ChatRoom};
+    use meh_proto::id::ChatId;
+    use serde_json::json;
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let worker = Worker::joins(gateway, 2);
+    let chat = ChatId::made_at(2);
+    bench
+        .edits(|state| {
+            state.chats.insert(chat, ChatRoom::default());
+        })
+        .unwrap();
+    let (thread, profile) = (ThreadId::made_at(1), ProfileId::made_at(1));
+    let listed = Box::new(Listed::new(worker.id, chat, summary(profile)));
+    let mut index = gateway.index();
+    index.state.only_facts();
+    index.threads.insert(thread, *listed.clone());
+    let mut info = Box::<meh_link::api::WorkerInfo>::default();
+    info.threads.knows_chats = true;
+    let start = serde_json::from_value(json!({
+        "id":thread,"chat":chat,"profile":profile,"on":{"on":"anywhere"},
+        "choice":{"model":"m"},"content":[]
+    }))
+    .unwrap();
+    let starting = Starting {
+        start,
+        at_ms: 1,
+        on: None,
+        sent: None,
+        has_begun: false,
+    };
+    index.starting.insert(thread, starting.clone());
+    let known = index.state.clone();
+    let news = [
+        News::All {
+            index: Box::new(index),
+        },
+        News::State {
+            state: Box::new(known.clone()),
+            questions: vec![],
+            may_answer: Default::default(),
+            views: None,
+        },
+        News::Worker {
+            worker: worker.id,
+            info,
+        },
+        News::Thread {
+            thread,
+            listed: listed.clone(),
+        },
+        News::NotOnTheList {
+            thread,
+            listed: Some(listed),
+        },
+        News::Starting {
+            thread,
+            starting: Some(Box::new(starting)),
+        },
+    ];
+    let old = FollowNews {
+        knows_chats: false,
+        ..FollowNews::OURS
+    };
+    for mut original in news {
+        let mut legacy = as_asked(gateway, original.clone(), old);
+        let wire = serde_json::to_string(&legacy).unwrap();
+        assert!(
+            !wire.contains(r#""chat":"#) && !wire.contains(r#""chats":"#),
+            "{wire}"
+        );
+        assert!(wire.contains(&chat.to_string()), "{wire}");
+        legacy.projects_to_chats(&known);
+        if let News::All { index } = &mut original {
+            index.knows_chats = false;
+        }
+        assert_eq!(legacy, original);
+    }
+}
