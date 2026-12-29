@@ -13,4 +13,6 @@ skipped=$PWD/target/skipped-tests
 mkdir -p target
 rm -f "$skipped"
 trap 'node scripts/skipped.mjs "$skipped"' EXIT
+MEH_VERSION=${MEH_VERSION:-$(scripts/version.sh)}
+export MEH_VERSION
 CARGO_PROFILE_DEV_DEBUG=none MEH_TESTS_SKIPPED_GO_IN=$skipped cargo nextest run --locked --workspace --exclude meh-app
