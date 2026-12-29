@@ -1,13 +1,13 @@
 use meh_link::oauth_callback::{PATH, PORTS, redirect};
-use std::io;
+use std::{io, time::Duration};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::{TcpListener, TcpStream},
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{TcpListener, TcpStream, tcp::OwnedWriteHalf},
+    time::timeout,
 };
 
-const DONE: &str = "<!doctype html><meta charset=utf-8><meta name=color-scheme content='light dark'>\
-<title>meh</title><body style='font:16px system-ui;max-width:30em;margin:20vh auto;padding:0 1em'>\
-<p>That's all meh needed. Go back to it, and close this tab.";
+const DONE: &str = include_str!("oauth_callback/done.html");
+const TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct OAuthCallbackServer {
     listener: TcpListener,
@@ -46,8 +46,7 @@ impl OAuthCallbackServer {
         let state = state_in(page);
         loop {
             let (stream, _) = self.listener.accept().await?;
-            let limit = std::time::Duration::from_secs(5);
-            if let Ok(Ok(Some(target))) = tokio::time::timeout(limit, answer(stream, state)).await {
+            if let Ok(Ok(Some(target))) = timeout(TIMEOUT, answer(stream, state)).await {
                 return Ok(format!("{}{target}", self.address()));
             }
         }
@@ -59,12 +58,11 @@ fn state_in(address: &str) -> Option<&str> {
     asks.split('&').find_map(|it| it.strip_prefix("state="))
 }
 
-async fn answer(mut stream: TcpStream, state: Option<&str>) -> io::Result<Option<String>> {
-    let (reader, mut writer) = stream.split();
+async fn answer(stream: TcpStream, state: Option<&str>) -> io::Result<Option<String>> {
+    let (reader, writer) = stream.into_split();
+    let mut reader = BufReader::new(reader.take(32 * 1024));
     let mut line = String::new();
-    BufReader::new(reader.take(32 * 1024))
-        .read_line(&mut line)
-        .await?;
+    reader.read_line(&mut line).await?;
     let target = line
         .strip_prefix("GET ")
         .and_then(|rest| rest.split(' ').next());
@@ -75,19 +73,32 @@ async fn answer(mut stream: TcpStream, state: Option<&str>) -> io::Result<Option
     } else {
         ("404 Not Found", "")
     };
-    let reply = format!(
+    tokio::spawn(timeout(TIMEOUT, reply(reader, writer, status, page)));
+    Ok(target.map(str::to_owned))
+}
+
+async fn reply(
+    mut reader: impl AsyncRead + Unpin,
+    mut writer: OwnedWriteHalf,
+    status: &'static str,
+    page: &'static str,
+) -> io::Result<()> {
+    let head = format!(
         "HTTP/1.1 {status}\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\
-         referrer-policy: no-referrer\r\ncache-control: no-store\r\nconnection: close\r\n\r\n{page}",
+         referrer-policy: no-referrer\r\ncache-control: no-store\r\nconnection: close\r\n\r\n",
         page.len()
     );
-    writer.write_all(reply.as_bytes()).await?;
+    writer.write_all(head.as_bytes()).await?;
+    writer.write_all(page.as_bytes()).await?;
     writer.shutdown().await?;
-    Ok(target.map(str::to_owned))
+    tokio::io::copy(&mut reader, &mut tokio::io::sink()).await?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::net::TcpSocket;
 
     async fn ask(address: &str, target: &str) -> String {
         let mut stream = TcpStream::connect(address.strip_prefix("http://").unwrap())
@@ -98,6 +109,13 @@ mod tests {
         let mut reply = String::new();
         let _ = stream.read_to_string(&mut reply).await;
         reply
+    }
+
+    async fn connect_with_small_buffer(address: &str) -> TcpStream {
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(4 * 1024).unwrap();
+        let address = address.strip_prefix("http://").unwrap();
+        socket.connect(address.parse().unwrap()).await.unwrap()
     }
 
     #[tokio::test]
@@ -138,5 +156,47 @@ mod tests {
             waiting.await.unwrap().unwrap(),
             format!("{redirect}?code=a&state=b")
         );
+    }
+
+    #[tokio::test]
+    async fn all_of_the_page_arrives_however_much_the_browser_sends() {
+        let door = OAuthCallbackServer::open().await.unwrap();
+        let (address, redirect) = (door.address(), door.redirect());
+        let waiting = tokio::spawn(door.answer_to("https://its.example/authorize"));
+        let mut stream = connect_with_small_buffer(&address).await;
+        let cookies = "a".repeat(24 * 1024);
+        let ask = format!("GET {PATH}?code=a HTTP/1.1\r\nhost: x\r\ncookie: {cookies}\r\n\r\n");
+        stream.write_all(ask.as_bytes()).await.unwrap();
+        assert_eq!(
+            waiting.await.unwrap().unwrap(),
+            format!("{redirect}?code=a")
+        );
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).await.unwrap();
+        assert!(reply.ends_with(DONE), "{} bytes came", reply.len());
+    }
+
+    #[tokio::test]
+    async fn a_tab_closed_before_the_page_came_still_signs_in() {
+        let door = OAuthCallbackServer::open().await.unwrap();
+        let (address, redirect) = (door.address(), door.redirect());
+        let mut stream = connect_with_small_buffer(&address).await;
+        let ask = format!("GET {PATH}?code=a HTTP/1.1\r\nhost: x\r\n\r\n");
+        stream.write_all(ask.as_bytes()).await.unwrap();
+        drop(stream);
+        let back = door.answer_to("https://its.example/authorize").await;
+        assert_eq!(back.unwrap(), format!("{redirect}?code=a"));
+    }
+
+    #[test]
+    fn the_page_fits_a_phone_and_loads_nothing_else() {
+        let viewport = "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">";
+        assert!(DONE.contains(viewport));
+        assert!(!DONE.contains("<script"));
+        for from in ["url(", "href=\"", "src=\""] {
+            for loads in DONE.split(from).skip(1) {
+                assert!(loads.starts_with("data:") || loads.starts_with('#'));
+            }
+        }
     }
 }
