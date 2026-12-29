@@ -578,20 +578,6 @@ impl LocalDevice {
                 .find(|(id, path)| **path == top && is_live(id))
                 .map(|(id, _)| *id)
         };
-        let icon = if used_for.is_none() {
-            let at = top.clone();
-            let scan = meh_telemetry::blocking(move || {
-                repository::project_icon::find_in_repo(&at, std::time::Duration::from_secs(2))
-            });
-            tokio::time::timeout(std::time::Duration::from_secs(2), scan)
-                .await
-                .ok()
-                .and_then(|res| res.ok())
-                .flatten()
-                .map(|drawn| drawn.png)
-        } else {
-            None
-        };
         Ok(SeenFolder {
             path: top.display().to_string(),
             repository: KnownProject {
@@ -601,7 +587,7 @@ impl LocalDevice {
                 is_folder: false,
             },
             used_for,
-            icon,
+            icon: None,
         })
     }
 
@@ -621,11 +607,17 @@ impl LocalDevice {
             return Err("that project isn't on this device".to_owned());
         };
         let scan = meh_telemetry::blocking(move || {
-            repository::project_icon::find_in_repo(&path, std::time::Duration::from_secs(4))
+            repository::project_icon::search_in_repo(&path, std::time::Duration::from_secs(4))
         });
         let found = match tokio::time::timeout(std::time::Duration::from_secs(5), scan).await {
-            Ok(result) => result.map_err(error_string)?,
-            Err(_) => None,
+            Ok(result) => match result.map_err(error_string)? {
+                repository::project_icon::RepoIconSearch::Found(drawn) => Some(drawn),
+                repository::project_icon::RepoIconSearch::NotFound => None,
+                repository::project_icon::RepoIconSearch::TimedOut => {
+                    return Err("timed out looking for an icon".to_owned());
+                }
+            },
+            Err(_) => return Err("timed out looking for an icon".to_owned()),
         };
         Ok(found.map(|drawn| drawn.png))
     }

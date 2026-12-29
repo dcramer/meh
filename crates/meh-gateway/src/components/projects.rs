@@ -9,6 +9,7 @@ mod starting;
 mod store;
 
 pub use brought::{Reported, heard};
+pub use icons::follow_icons;
 pub use names::NowCalled;
 pub use offers::{found_on, looks_on, offers};
 pub use requests::routes;
@@ -20,11 +21,15 @@ use store::{By, KeptIcons};
 
 use crate::{
     Gateway, GatewayError, Result, Step,
-    shared::{access::Caller, api::Words},
+    shared::{
+        access::{Caller, RequestedBy},
+        api::Words,
+    },
 };
 use meh_link::{
     api::{GatewayRequest, KnownProject},
     pairing::DeviceKind,
+    release::BuildNumber,
     rpc::{RpcError, RpcRequest, read},
     shared::{Project, State as Settings, same_owner, same_remote},
 };
@@ -41,6 +46,9 @@ pub struct State {
     made_on: By,
     brought_by: By,
     icons: KeptIcons,
+    pending_icons: BTreeSet<ProjectId>,
+    icon_too_old: BTreeMap<DeviceId, (String, Option<BuildNumber>)>,
+    icon_retry_after_ms: BTreeMap<ProjectId, (u32, u64)>,
     found: BTreeMap<DeviceId, offers::Listed>,
     just_added: BTreeMap<(DeviceId, String), adding::Just>,
 }
@@ -83,7 +91,18 @@ async fn asks<R: RpcRequest>(
     words: Option<Words>,
     what: GatewayRequest,
 ) -> Result<R::Reply> {
-    let answer = gateway.ask_device(caller, device, words, what, ANSWERS_WITHIN);
+    asks_within::<R>(gateway, caller, device, words, what, ANSWERS_WITHIN).await
+}
+
+async fn asks_within<R: RpcRequest>(
+    gateway: &Gateway,
+    by: impl Into<RequestedBy>,
+    device: DeviceId,
+    words: Option<Words>,
+    what: GatewayRequest,
+    within: Duration,
+) -> Result<R::Reply> {
+    let answer = gateway.ask_device(by, device, words, what, within);
     Ok(read::<R>(answer.await?)?)
 }
 

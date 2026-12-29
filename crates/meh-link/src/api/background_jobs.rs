@@ -14,6 +14,7 @@ pub enum JobKind {
     AgentSignIns,
     TriedConnectors,
     Icons,
+    ProjectIcons,
     ExtensionUpdates,
     ExtensionRepositories,
     PageGlances,

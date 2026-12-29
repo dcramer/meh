@@ -53,6 +53,7 @@ kinds! {
     MadeOn "made_on" Keep,
     Notifications "notifications" Delete,
     PanelsOpened "panels_opened" Delete,
+    PendingProjectIcon "pending_project_icon" Delete,
     Placed "placed" Delete,
     ProjectIcon "project_icon" Keep,
     ProviderModels "provider_models" Delete,

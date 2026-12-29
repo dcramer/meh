@@ -14,7 +14,7 @@ use meh_link::{
         worker_commands::{Checkout, WorkerCommand},
     },
     rpc::RpcError,
-    shared::{ProjectIconOverride, repository_name},
+    shared::repository_name,
 };
 use meh_proto::id::{DeviceId, ProjectId};
 
@@ -44,6 +44,7 @@ pub async fn add_project(
             }
             let group = group_beside(step.settings(), &remote);
             put(step, id, repository, group)?;
+            store::want_icon(step, id)?;
             Ok(added(id, id))
         })
     })
@@ -96,20 +97,12 @@ impl Folder {
             Some(remote) => group_beside(settings, remote),
             None => group_of(settings, self.device),
         };
+        let is_for_chats = repository.is_for_chats;
         put(step, self.project, repository, group)?;
         if let Some(drawn) = &self.icon {
-            let icon = drawn.icon.clone();
-            store::set_icon(step, self.project, drawn.clone())?;
-            step.edit(|state| {
-                if let Some(project) = state.projects.get_mut(&self.project) {
-                    project.icon = Some(ProjectIconOverride {
-                        label: None,
-                        tint: None,
-                        image: Some(icon.clone()),
-                    });
-                }
-                Ok(())
-            })?;
+            store::apply_icon(step, self.project, drawn.clone())?;
+        } else if !is_for_chats {
+            store::want_icon(step, self.project)?;
         }
         Ok(())
     }

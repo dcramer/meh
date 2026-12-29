@@ -215,6 +215,7 @@ fn is_followed(view: &mut View, worker: DeviceId) {
     connectors::show_each(view);
     skills::follow(view);
     programs::follow(view);
+    projects::follow_icons(view);
     updates::changed(view);
     extensions::show_what_needs_newer_meh(view, worker);
     lending::lend(view);

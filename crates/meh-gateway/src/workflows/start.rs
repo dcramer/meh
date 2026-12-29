@@ -106,6 +106,7 @@ pub fn show(view: &mut View) {
     super::threads::expiring::by_itself::follow(view);
     counting::follow(view);
     programs::follow(view);
+    projects::follow_icons(view);
     updates::changed(view);
     permissions::show(view);
     todos::follow(view, now_ms());

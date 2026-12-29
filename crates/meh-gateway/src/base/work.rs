@@ -38,7 +38,8 @@ fn most(of: JobKind) -> Option<usize> {
         | JobKind::Push
         | JobKind::Trails => Some(4),
         JobKind::Icons => Some(6),
-        JobKind::SkillPacks
+        JobKind::ProjectIcons
+        | JobKind::SkillPacks
         | JobKind::ExtensionUpdates
         | JobKind::PageGlances
         | JobKind::Models

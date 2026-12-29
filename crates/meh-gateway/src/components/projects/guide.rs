@@ -12,7 +12,7 @@ use meh_link::{
 };
 use meh_proto::id::{DeviceId, ProjectId};
 
-const MOST_ASKED: usize = 3;
+pub(super) const MOST_ASKED: usize = 3;
 
 pub(super) fn who_have_it(index: &Index, project: ProjectId) -> Result<(Vec<DeviceId>, DeviceId)> {
     let have_it = index.workers.iter();

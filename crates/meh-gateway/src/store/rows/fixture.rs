@@ -30,6 +30,7 @@ pub struct Those {
     pub number: u64,
     pub device: DeviceId,
     pub project: ProjectId,
+    pub pending_project: ProjectId,
     pub profile: ProfileId,
     pub key: KeyId,
     pub connector: ConnectorId,
@@ -42,6 +43,7 @@ impl Those {
             number,
             device: DeviceId::made_at(number * 10),
             project: ProjectId::made_at(number * 10 + 1),
+            pending_project: ProjectId::made_at(number * 10 + 7),
             profile: ProfileId::made_at(number * 10 + 2),
             key: KeyId::made_at(number * 10 + 6),
             connector: ConnectorId::made_at(number * 10 + 3),
@@ -166,6 +168,10 @@ fn settings(db: &Connection, its: &Those) {
         }),
         ..Project::default()
     };
+    let pending_project = Project {
+        name: its.named("pending"),
+        ..Project::default()
+    };
     let profile = Profile {
         name: its.named("Work"),
         harness: Harness::IN_MEH[0],
@@ -180,6 +186,11 @@ fn settings(db: &Connection, its: &Those) {
     for (kind, id, json) in [
         ("device", its.device.to_string(), json!(device)),
         ("project", its.project.to_string(), json!(project)),
+        (
+            "project",
+            its.pending_project.to_string(),
+            json!(pending_project),
+        ),
         ("profile", its.profile.to_string(), json!(profile)),
         (
             "provider_key",
@@ -472,6 +483,11 @@ fn seed_stored_values(db: &Connection, its: &Those) {
                 "flag": {"title": "A damaged copy", "on": device, "thread": thread}}),
         ),
         (ValueKind::MadeOn, project.to_string(), json!(device)),
+        (
+            ValueKind::PendingProjectIcon,
+            its.pending_project.to_string(),
+            json!(true),
+        ),
         (
             ValueKind::Placed,
             thread.to_string(),

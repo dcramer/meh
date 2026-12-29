@@ -1,5 +1,7 @@
 use super::{
-    asks, device_was_removed, group_of, is_a_worker, put, store::was_made_on, was_removed,
+    asks, device_was_removed, group_of, is_a_worker, put,
+    store::{want_icon, was_made_on},
+    was_removed,
 };
 use crate::{
     Gateway, Keep, Result, Step,
@@ -59,6 +61,7 @@ pub async fn start_project(
     let Some(on) = on else {
         return Ok(is);
     };
+    let has_existing_path = path.is_some();
     let make = gateway_rpc::MakeProject {
         project,
         name: name.clone(),
@@ -78,7 +81,14 @@ pub async fn start_project(
     gateway.with(|core| {
         core.note(caller.device(), &[did])?;
         core.act(&caller, Keep::ForSure, |step| {
-            start(step, project, device, name, made.is_folder)
+            start(
+                step,
+                project,
+                device,
+                name,
+                made.is_folder,
+                has_existing_path,
+            )
         })
     })?;
     Ok(is)
@@ -97,6 +107,7 @@ fn start(
     device: DeviceId,
     name: String,
     is_folder: bool,
+    has_existing_path: bool,
 ) -> Result<()> {
     if step.settings().projects.contains_key(&project) {
         return Ok(());
@@ -113,5 +124,8 @@ fn start(
     };
     let group = group_of(step.settings(), device);
     put(step, project, repository, group)?;
+    if has_existing_path {
+        want_icon(step, project)?;
+    }
     was_made_on(step, project, device)
 }

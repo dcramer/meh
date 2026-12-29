@@ -7,9 +7,13 @@ use crate::{
     },
 };
 use meh_daemon_common::icon_drawing::Drawn;
-use meh_link::pairing::Bytes;
+use meh_link::{
+    icons::Icon,
+    pairing::Bytes,
+    shared::{ProjectIconOverride, setting::CantSet},
+};
 use meh_proto::id::{DeviceId, ProjectId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub type By = BTreeMap<ProjectId, Option<DeviceId>>;
 pub type KeptIcons = BTreeMap<ProjectId, Option<Drawn>>;
@@ -31,20 +35,73 @@ fn kept_icons(tx: &Tx) -> Result<KeptIcons> {
 }
 
 pub fn load(tx: &Tx) -> Result<State> {
+    let pending_icons: BTreeSet<ProjectId> =
+        load_all::<ProjectId, bool>(tx, ValueKind::PendingProjectIcon)?
+            .into_iter()
+            .filter_map(|(project, pending)| pending.then_some(project))
+            .collect();
     Ok(State {
         made_on: by(tx, ValueKind::MadeOn)?,
         brought_by: by(tx, ValueKind::BroughtBy)?,
         icons: kept_icons(tx)?,
+        pending_icons,
         ..State::default()
     })
 }
 
+pub(super) fn want_icon(step: &mut Step, project: ProjectId) -> Result<()> {
+    set(
+        step.tx(),
+        ValueKind::PendingProjectIcon,
+        &project,
+        Some(&true),
+    )?;
+    step.change(move |state: &mut State| {
+        state.pending_icons.insert(project);
+        state.icon_retry_after_ms.remove(&project);
+    });
+    Ok(())
+}
+
+pub(super) fn clear_pending_icon(step: &mut Step, project: ProjectId) -> Result<()> {
+    set(
+        step.tx(),
+        ValueKind::PendingProjectIcon,
+        &project,
+        None::<&bool>,
+    )?;
+    step.change(move |state: &mut State| {
+        state.pending_icons.remove(&project);
+        state.icon_retry_after_ms.remove(&project);
+    });
+    Ok(())
+}
+
 pub(super) fn set_icon(step: &mut Step, project: ProjectId, drawn: Drawn) -> Result<()> {
     set(step.tx(), ValueKind::ProjectIcon, &project, Some(&drawn))?;
+    clear_pending_icon(step, project)?;
     step.change(move |state: &mut State| {
         state.icons.insert(project, Some(drawn));
     });
     Ok(())
+}
+
+pub(super) fn apply_icon(step: &mut Step, project: ProjectId, drawn: Drawn) -> Result<Icon> {
+    let icon = drawn.icon.clone();
+    set_icon(step, project, drawn)?;
+    step.edit(|state| {
+        let its = state
+            .projects
+            .get_mut(&project)
+            .ok_or(CantSet::Gone("project"))?;
+        its.icon = Some(ProjectIconOverride {
+            label: None,
+            tint: None,
+            image: Some(icon.clone()),
+        });
+        Ok(())
+    })?;
+    Ok(icon)
 }
 
 pub fn icon_png(view: &View, sum: &str) -> Option<Bytes> {
@@ -119,6 +176,19 @@ pub fn fit(step: &mut Step) -> Result<()> {
             has_no_image.then_some(project)
         })
         .collect();
+    let gone_pending: Vec<ProjectId> = state
+        .pending_icons
+        .iter()
+        .copied()
+        .filter(|project| {
+            if is_gone(project) {
+                return true;
+            }
+            projects
+                .get(project)
+                .is_some_and(|it| it.is_for_chats || it.icon.is_some())
+        })
+        .collect();
     for (kind, gone) in [(ValueKind::MadeOn, &made), (ValueKind::BroughtBy, &brought)] {
         for project in gone {
             set(step.tx(), kind, project, None::<&DeviceId>)?;
@@ -126,6 +196,14 @@ pub fn fit(step: &mut Step) -> Result<()> {
     }
     for project in &gone_icons {
         set(step.tx(), ValueKind::ProjectIcon, project, None::<&Drawn>)?;
+    }
+    for project in &gone_pending {
+        set(
+            step.tx(),
+            ValueKind::PendingProjectIcon,
+            project,
+            None::<&bool>,
+        )?;
     }
     step.change(move |state: &mut State| {
         state.made_on.retain(|project, _| !made.contains(project));
@@ -135,6 +213,12 @@ pub fn fit(step: &mut Step) -> Result<()> {
         state
             .icons
             .retain(|project, _| !gone_icons.contains(project));
+        state
+            .pending_icons
+            .retain(|project| !gone_pending.contains(project));
+        state
+            .icon_retry_after_ms
+            .retain(|project, _| state.pending_icons.contains(project));
     });
     Ok(())
 }
@@ -153,6 +237,9 @@ pub fn forget_devices(step: &mut Step, gone: &[DeviceId]) -> Result<()> {
     step.change(move |state: &mut State| {
         state.made_on.retain(|project, _| !made.contains(project));
         state.found.retain(|device, _| !gone.contains(device));
+        state
+            .icon_too_old
+            .retain(|device, _| !gone.contains(device));
     });
     Ok(())
 }
@@ -167,6 +254,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     }
     step.change(move |state: &mut State| {
         state.found.remove(&old);
+        state.icon_too_old.remove(&old);
     });
     Ok(())
 }

@@ -4,7 +4,7 @@ use crate::{
     components::{
         agents, connectors, exports, github,
         members::{self, pairing},
-        notifications, programs, skills, threads, updates, views,
+        notifications, programs, projects, skills, threads, updates, views,
     },
     log_error, now_ms,
     shared::{
@@ -144,6 +144,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
     } = view.parts();
     connectors::show_each(&mut view);
     skills::follow(&mut view);
+    projects::follow_icons(&mut view);
     threads::disconnected(&mut view, worker);
     updates::changed(&mut view);
 }

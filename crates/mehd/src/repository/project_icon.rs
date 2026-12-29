@@ -199,9 +199,22 @@ const GENERIC_REPO_TOKENS: &[&str] = &[
     "code", "github", "git", "core", "pkg", "lib", "docs", "site",
 ];
 
-pub fn find_in_repo(root: &Path, within: Duration) -> Option<Drawn> {
-    let mut scanner = RepoScanner::new(root, within)?;
-    scanner.run()
+#[derive(Debug)]
+pub enum RepoIconSearch {
+    Found(Drawn),
+    NotFound,
+    TimedOut,
+}
+
+pub fn search_in_repo(root: &Path, within: Duration) -> RepoIconSearch {
+    let Some(mut scanner) = RepoScanner::new(root, within) else {
+        return RepoIconSearch::NotFound;
+    };
+    match scanner.run() {
+        Some(drawn) => RepoIconSearch::Found(drawn),
+        None if scanner.expired() => RepoIconSearch::TimedOut,
+        None => RepoIconSearch::NotFound,
+    }
 }
 
 struct RepoScanner<'a> {
@@ -1125,7 +1138,10 @@ mod tests {
     const GREEN_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4" fill="#16a34a"/></svg>"##;
 
     fn scan(root: &Path) -> Option<Drawn> {
-        find_in_repo(root, Duration::from_secs(2))
+        match search_in_repo(root, Duration::from_secs(2)) {
+            RepoIconSearch::Found(drawn) => Some(drawn),
+            RepoIconSearch::NotFound | RepoIconSearch::TimedOut => None,
+        }
     }
 
     fn write_png(path: &Path, side: u32, color: [u8; 4]) {
@@ -1432,5 +1448,18 @@ mod tests {
         fs::create_dir_all(repo.join("public")).unwrap();
         fs::write(repo.join("public/favicon.svg"), RED_SVG).unwrap();
         assert!(scan(&repo).is_some());
+    }
+
+    #[test]
+    fn search_in_repo_distinguishes_timeout_from_not_found() {
+        let repo = TempDir::new().unwrap();
+        assert!(matches!(
+            search_in_repo(&repo, Duration::from_secs(2)),
+            RepoIconSearch::NotFound
+        ));
+        assert!(matches!(
+            search_in_repo(&repo, Duration::ZERO),
+            RepoIconSearch::TimedOut
+        ));
     }
 }

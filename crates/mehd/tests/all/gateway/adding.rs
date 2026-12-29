@@ -446,3 +446,67 @@ async fn of_two_checkouts_an_agent_worked_in_the_newest_is_used() {
     let its: std::collections::BTreeMap<ProjectId, String> = worker.setting("checkouts").unwrap();
     assert_eq!(its[&id], folders[1]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn added_folder_and_remote_projects_auto_discover_repo_icons_asynchronously() {
+    const ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4" fill="#dc281e"/></svg>"##;
+    let r = remote().await;
+    r.net.works();
+    drop(r.ready().await);
+
+    let folder = r.net.folder("with-icon-folder", None);
+    let public = std::path::Path::new(&folder).join("public");
+    std::fs::create_dir_all(&public).unwrap();
+    std::fs::write(public.join("favicon.svg"), ICON_SVG).unwrap();
+    git(std::path::Path::new(&folder), "add .");
+    git(std::path::Path::new(&folder), "commit -q -m init");
+
+    let folder_id = add(&r.app, &at(r.worker, &folder)).await;
+    let folder_icon = meh_testing::until(
+        async || {
+            r.net
+                .projects()
+                .get(&folder_id)
+                .and_then(|it| it.icon.as_ref())
+                .and_then(|it| it.image.clone())
+        },
+        Option::is_some,
+    )
+    .await
+    .unwrap();
+    let png = r
+        .app
+        .file(meh_link::api::icons::GetIcon {
+            sum: folder_icon.sum.clone(),
+        })
+        .await
+        .unwrap();
+    assert!(!png.bytes.0.is_empty());
+
+    let remote_url = "https://github.com/acme/with-icon-remote.git";
+    let remote_folder = r.net.folder("user/with-icon-remote", Some(remote_url));
+    let remote_public = std::path::Path::new(&remote_folder).join("public");
+    std::fs::create_dir_all(&remote_public).unwrap();
+    std::fs::write(remote_public.join("favicon.svg"), ICON_SVG).unwrap();
+    git(std::path::Path::new(&remote_folder), "add .");
+    git(std::path::Path::new(&remote_folder), "commit -q -m init");
+    crate::an_agent_worked_in(
+        &r.net.dir.join("user"),
+        [std::path::PathBuf::from(&remote_folder)],
+    );
+
+    let remote_id = add(&r.app, &from(remote_url)).await;
+    let remote_icon = meh_testing::until(
+        async || {
+            r.net
+                .projects()
+                .get(&remote_id)
+                .and_then(|it| it.icon.as_ref())
+                .and_then(|it| it.image.clone())
+        },
+        Option::is_some,
+    )
+    .await
+    .unwrap();
+    assert_eq!(remote_icon.sum, folder_icon.sum);
+}
