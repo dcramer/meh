@@ -100,6 +100,14 @@ PUT    /v2/keys/{key}/models            manage   TurnKeysModels
 POST   /v2/knocks                       anyone   Knock
 POST   /v2/knocks/{device}/turn-away    admin    TurnAway
 POST   /v2/leave                        member   Leave
+GET    /v2/living-artifacts             read     ListLivingArtifacts
+GET    /v2/living-artifacts/blobs/{hash} read     ReadLivingArtifactBlob
+DELETE /v2/living-artifacts/{artifact}  admin    DeleteLivingArtifact
+POST   /v2/living-artifacts/{artifact}/diagnostics operate  ReportLivingArtifactDiagnostic
+GET    /v2/living-artifacts/{artifact}/events read     FollowLivingArtifact
+POST   /v2/living-artifacts/{artifact}/manage operate  ManageLivingArtifact
+POST   /v2/living-artifacts/{artifact}/read read     ReadLivingArtifact
+POST   /v2/living-artifacts/{artifact}/state operate  MutateLivingArtifactState 2 MB
 GET    /v2/log                          admin    GetLog
 GET    /v2/news                         read     FollowNews
 GET    /v2/notifications                read     ListNotifications

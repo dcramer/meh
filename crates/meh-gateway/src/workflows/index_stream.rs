@@ -83,9 +83,13 @@ pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Res
             knows_extensions: asked.knows_extensions,
             knows_spaces: asked.knows_spaces,
             knows_chats: asked.knows_chats,
+            knows_living_artifacts: asked.knows_living_artifacts,
         };
         if !asked.knows_spaces {
             HiddenSpaces::default().remove_from(&mut index);
+        }
+        if !asked.knows_living_artifacts {
+            index.living_artifacts.clear();
         }
         as_known(&view, &mut index.state, asked);
         filter_views(&mut index.views, asked.knows_extensions);
@@ -192,6 +196,9 @@ fn with_extensions_as_known(gateway: &Gateway, mut news: News, asked: FollowNews
             if asked.knows_extensions < SINCE_PAGES {
                 index.pages_unread.clear();
             }
+            if !asked.knows_living_artifacts {
+                index.living_artifacts.clear();
+            }
             (&mut index.state, &mut index.views)
         }
         News::State { state, views, .. } => (&mut **state, views),
@@ -223,6 +230,7 @@ async fn tells(
         match heard {
             Ok((to, _)) if to.is_some_and(|to| to != client) => {}
             Ok((_, News::PagesUnread { .. })) if asked.knows_extensions < SINCE_PAGES => {}
+            Ok((_, News::LivingArtifact { .. })) if !asked.knows_living_artifacts => {}
             Ok((_, news)) => {
                 let shown = match &mut hidden {
                     Some(hidden) => hidden.shown(news),

@@ -1,7 +1,7 @@
 use crate::{
     Core, Gateway, GatewayError, Keep, Result, Step, View, While,
     base::work::{Did, Next},
-    components::{spaces, threads},
+    components::{living_artifacts, spaces, threads},
     shared::{access::Caller, api::Reached},
     workflows::threads::{delete_with, detaches},
 };
@@ -74,7 +74,10 @@ pub(super) async fn delete_space(
             spaces::start_deletion(step, space, &its)?;
             match has_owner {
                 true => Ok(()),
-                false => spaces::finish_deletion(step, space),
+                false => {
+                    living_artifacts::delete_for_space(step, space)?;
+                    spaces::finish_deletion(step, space)
+                }
             }
         };
         delete_with(core, Some(&caller), &all, [], notes)?;
@@ -92,7 +95,10 @@ fn is_deleted(core: &mut Core, owner: DeviceId, space: SpaceId) -> Result<()> {
         While::ItMoves,
         Keep::ForSure,
         |step| match spaces::deletions_on(step.tx(), owner)?.contains(&space) {
-            true => spaces::finish_deletion(step, space),
+            true => {
+                living_artifacts::delete_for_space(step, space)?;
+                spaces::finish_deletion(step, space)
+            }
             false => Ok(()),
         },
     )

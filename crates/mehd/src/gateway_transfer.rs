@@ -614,6 +614,7 @@ pub fn delete_gateway_data(home: &Home, points: bool) {
     if !points {
         rollback::delete_gateway_backups(home);
         let _ = std::fs::remove_dir_all(meh_gateway::updates::folder(&home.0));
+        let _ = std::fs::remove_dir_all(home.0.join("artifacts"));
     }
 }
 

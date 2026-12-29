@@ -5,9 +5,11 @@ use meh_link::{
     rpc::RpcError,
 };
 use meh_proto::{
-    id::{DeviceId, SpaceId, ThreadId},
+    id::{DeviceId, LivingArtifactId, SpaceId, ThreadId},
+    living_artifact::LivingArtifactScope,
     thread::ThreadTarget,
 };
+use std::collections::BTreeSet;
 
 const NOT_FOR_IT: &str = "this device isn't for that project";
 const NOT_ITS_OWN: &str = "a device can only speak for its own threads";
@@ -19,6 +21,9 @@ const NOT_BESIDE: &str =
 const NOT_BELOW: &str = "an agent can only do that to threads below its own";
 const NOT_ITS_PARENT: &str = "only the thread directly above it can answer its question";
 const NOT_FOR_AGENTS: &str = "an agent can't do that to another thread";
+const ARTIFACT_OUT_OF_SCOPE: &str = "this thread doesn't have access to that artifact's scope";
+const ARTIFACT_NOT_FOUND: &str = "living artifact not found";
+const PROMOTE_NOT_ALLOWED: &str = "an artifact can only be promoted to an owning space or project";
 
 fn only_if(is_allowed: bool, why: &str) -> Result<()> {
     match is_allowed {
@@ -156,6 +161,117 @@ impl Rights<'_> {
         .map_err(|why| GatewayError::Worker(why.to_string().into()))
     }
 
+    fn may_speak_for_artifact_thread(&self, thread: ThreadId) -> Result<()> {
+        only_if(self.runs(thread), NOT_ITS_OWN)?;
+        let Some(listed) = self.index.threads.get(&thread) else {
+            return Err(GatewayError::NoThread);
+        };
+        match listed.target {
+            ThreadTarget::Space(space) => {
+                self.may_have_space(space)?;
+                let deleting = self
+                    .index
+                    .spaces
+                    .get(&space)
+                    .is_some_and(|its| its.deleting);
+                only_if(!deleting, SPACE_DELETING)
+            }
+            _ => self.may_reach(thread),
+        }
+    }
+
+    fn accessible_artifact_scopes(&self, thread: ThreadId) -> BTreeSet<LivingArtifactScope> {
+        let mut scopes = BTreeSet::new();
+        scopes.insert(LivingArtifactScope::Thread(thread));
+        let Some(listed) = self.index.threads.get(&thread) else {
+            return scopes;
+        };
+        match listed.target {
+            ThreadTarget::Project(project) => {
+                if self.index.state.projects.contains_key(&project)
+                    && self.is_for(ThreadTarget::Project(project))
+                {
+                    scopes.insert(LivingArtifactScope::Project(project));
+                }
+            }
+            ThreadTarget::Space(space) => {
+                if let Some(summary) = self.index.spaces.get(&space)
+                    && summary.owner_device_id == self.device
+                    && !summary.deleting
+                {
+                    scopes.insert(LivingArtifactScope::Space(space));
+                    for &project in &summary.linked_projects {
+                        if self.index.state.projects.contains_key(&project)
+                            && self.is_for(ThreadTarget::Project(project))
+                        {
+                            scopes.insert(LivingArtifactScope::Project(project));
+                        }
+                    }
+                }
+            }
+            ThreadTarget::Chat(_) => {}
+        }
+        scopes
+    }
+
+    fn may_access_artifact_scope(
+        &self,
+        thread: ThreadId,
+        scope: LivingArtifactScope,
+    ) -> Result<()> {
+        self.may_speak_for_artifact_thread(thread)?;
+        let allowed = self.accessible_artifact_scopes(thread);
+        only_if(allowed.contains(&scope), ARTIFACT_OUT_OF_SCOPE)
+    }
+
+    fn may_access_existing_artifact(
+        &self,
+        thread: ThreadId,
+        artifact: LivingArtifactId,
+    ) -> Result<LivingArtifactScope> {
+        self.may_speak_for_artifact_thread(thread)?;
+        let summary = self
+            .index
+            .living_artifacts
+            .get(&artifact)
+            .ok_or_else(|| GatewayError::Worker(ARTIFACT_NOT_FOUND.into()))?;
+        let allowed = self.accessible_artifact_scopes(thread);
+        only_if(allowed.contains(&summary.scope), ARTIFACT_OUT_OF_SCOPE)?;
+        Ok(summary.scope)
+    }
+
+    fn may_promote_artifact(
+        &self,
+        thread: ThreadId,
+        from: LivingArtifactScope,
+        target: LivingArtifactScope,
+    ) -> Result<()> {
+        if from == target {
+            return Ok(());
+        }
+        let allowed = self.accessible_artifact_scopes(thread);
+        only_if(allowed.contains(&target), ARTIFACT_OUT_OF_SCOPE)?;
+        let valid_step = match (from, target) {
+            (LivingArtifactScope::Thread(owner), LivingArtifactScope::Project(project)) => self
+                .index
+                .threads
+                .get(&owner)
+                .is_some_and(|t| t.target == ThreadTarget::Project(project)),
+            (LivingArtifactScope::Thread(owner), LivingArtifactScope::Space(space)) => self
+                .index
+                .threads
+                .get(&owner)
+                .is_some_and(|t| t.target == ThreadTarget::Space(space)),
+            (LivingArtifactScope::Space(space), LivingArtifactScope::Project(project)) => self
+                .index
+                .spaces
+                .get(&space)
+                .is_some_and(|s| s.linked_projects.contains(&project)),
+            _ => false,
+        };
+        only_if(valid_step, PROMOTE_NOT_ALLOWED)
+    }
+
     fn may_ask(&self, what: &WorkerRequest) -> Result<()> {
         match what {
             WorkerRequest::Computers(its) => self.may_have(its.target),
@@ -203,6 +319,39 @@ impl Rights<'_> {
             }
             WorkerRequest::SpaceMemory(its) => self.may_have_space(its.space),
             WorkerRequest::UpdateSpace(its) => self.may_update_space(its),
+            WorkerRequest::CreateLivingArtifact(its) => {
+                self.may_access_artifact_scope(its.request.thread, its.request.scope)
+            }
+            WorkerRequest::EditLivingArtifact(its) => {
+                self.may_access_existing_artifact(its.request.thread, its.request.artifact)?;
+                Ok(())
+            }
+            WorkerRequest::ReadLivingArtifact(its) => {
+                self.may_access_existing_artifact(its.request.thread, its.request.artifact)?;
+                Ok(())
+            }
+            WorkerRequest::MutateLivingArtifactState(its) => {
+                self.may_access_existing_artifact(its.request.thread, its.request.artifact)?;
+                Ok(())
+            }
+            WorkerRequest::ListLivingArtifacts(its) => {
+                self.may_speak_for_artifact_thread(its.request.thread)?;
+                if let Some(scope) = its.request.scope {
+                    let allowed = self.accessible_artifact_scopes(its.request.thread);
+                    only_if(allowed.contains(&scope), ARTIFACT_OUT_OF_SCOPE)?;
+                }
+                Ok(())
+            }
+            WorkerRequest::ManageLivingArtifact(its) => {
+                let current_scope =
+                    self.may_access_existing_artifact(its.request.thread, its.request.artifact)?;
+                if let meh_link::api::living_artifacts::ManageArtifactAction::Promote { target } =
+                    its.request.action
+                {
+                    self.may_promote_artifact(its.request.thread, current_scope, target)?;
+                }
+                Ok(())
+            }
             WorkerRequest::Pr(_)
             | WorkerRequest::OpenPr(_)
             | WorkerRequest::ChangePr(_)
@@ -221,4 +370,12 @@ pub fn may_ask(index: &Index, device: DeviceId, what: &WorkerRequest) -> Result<
 
 pub fn may_get(index: &Index, device: DeviceId, of: ThreadId) -> Result<()> {
     Rights { index, device }.may_reach(of)
+}
+
+pub fn accessible_scopes(
+    index: &Index,
+    device: DeviceId,
+    thread: ThreadId,
+) -> BTreeSet<LivingArtifactScope> {
+    Rights { index, device }.accessible_artifact_scopes(thread)
 }

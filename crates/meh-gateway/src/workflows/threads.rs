@@ -47,7 +47,7 @@ use super::{permissions, spaces};
 use crate::{
     Result, Step, View,
     components::{
-        notifications,
+        living_artifacts, notifications,
         permissions::thread_is_gone,
         threads::{self, Left},
     },
@@ -100,7 +100,8 @@ pub fn threads_changed(step: &mut Step, turned: &[Turned]) -> Result<()> {
 
 fn is_forgotten(step: &mut Step, thread: ThreadId) -> Result<()> {
     thread_is_gone(step, thread)?;
-    notifications::forget(step, thread)
+    notifications::forget(step, thread)?;
+    living_artifacts::delete_for_thread(step, thread)
 }
 
 fn catches_up(view: &mut View, device: DeviceId) {

@@ -101,6 +101,7 @@ pub fn fill(path: &Path, those: &[Those]) {
         usage(&db, its);
         devices(&db, its);
         spaces(&db, its);
+        living_artifacts(&db, its);
         seed_stored_values(&db, its);
     }
     let own = Version::own().to_string();
@@ -440,6 +441,79 @@ fn devices(db: &Connection, its: &Those) {
 fn insert_value(db: &Connection, kind: ValueKind, id: impl ToString, value: Value) {
     let row = json!({"kind": kind.name(), "id": id.to_string(), "held": value.to_string()});
     add(db, "kept", row);
+}
+
+fn living_artifacts(db: &Connection, its: &Those) {
+    let artifact = meh_proto::id::LivingArtifactId::made_at(its.number + 20);
+    let hash = "a".repeat(64);
+    add(
+        db,
+        "living_artifacts",
+        json!({
+            "id": artifact,
+            "kind": "widget",
+            "scope_kind": "thread",
+            "scope_id": its.thread,
+            "name": "Board",
+            "icon": "box",
+            "latest_version": 1,
+            "state_schema_version": 1,
+            "state_rev": 1,
+            "created_by": its.thread,
+            "idempotency_key": "k1",
+            "created_at_ms": 1,
+            "updated_at_ms": 1,
+            "archived_at_ms": null,
+        }),
+    );
+    add(
+        db,
+        "living_artifact_versions",
+        json!({
+            "artifact_id": artifact,
+            "version": 1,
+            "files_manifest_json": {
+                "index.html": {"hash": hash, "mime": "text/html", "bytes": 12}
+            },
+            "state_schema_version": 1,
+            "state_checkpoint_hash": hash,
+            "note": "initial",
+            "created_at_ms": 1,
+        }),
+    );
+    add(
+        db,
+        "living_artifact_state",
+        json!({
+            "artifact_id": artifact,
+            "state_rev": 1,
+            "state_schema_version": 1,
+            "state_json": {"count": 1},
+        }),
+    );
+    add(
+        db,
+        "living_artifact_receipts",
+        json!({
+            "artifact_id": artifact,
+            "operation_id": "op-1",
+            "seq": 1,
+            "outcome_json": {"state_rev": 1, "state_schema_version": 1},
+        }),
+    );
+    add(
+        db,
+        "living_artifact_diagnostics",
+        json!({
+            "seq": its.number,
+            "artifact_id": artifact,
+            "version": 1,
+            "message": "oops",
+            "source": "index.html",
+            "line": 3,
+            "at_ms": 1,
+        }),
+    );
 }
 
 fn seed_stored_values(db: &Connection, its: &Those) {

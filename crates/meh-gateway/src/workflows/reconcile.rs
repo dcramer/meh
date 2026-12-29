@@ -2,7 +2,8 @@ use super::{removal, wanted_agents};
 use crate::{
     Result, Step,
     components::{
-        connectors, exports, extensions, members, projects, skills, spaces, threads, views,
+        connectors, exports, extensions, living_artifacts, members, projects, skills, spaces,
+        threads, views,
     },
     shared::{permissions::forget_awaited_of_removed, repositories, settings::went, sign_ins},
 };
@@ -18,6 +19,7 @@ pub fn fit(step: &mut Step) -> Result<()> {
     }
     members::fit(step)?;
     projects::fit(step)?;
+    living_artifacts::fit(step)?;
     spaces::fit(step)?;
     connectors::forget(step)?;
     sign_ins::forget(step)?;

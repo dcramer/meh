@@ -253,6 +253,13 @@ fn index_with_everything() -> Index {
     all["last_here"] = json!({"thread": ThreadId::made_at(1), "device": meh_proto::id::DeviceId::made_at(1), "at_ms": 1});
     all["slow_move"] =
         json!({"to": meh_proto::id::DeviceId::made_at(1), "name": "X", "since_ms": 1});
+    let living_artifact = meh_proto::id::LivingArtifactId::made_at(1).to_string();
+    all["living_artifacts"] = json!({&living_artifact: {
+        "id": &living_artifact, "kind": "widget", "scope": {"kind": "thread", "id": ThreadId::made_at(1)},
+        "name": "X", "icon": "box", "latest_version": 1, "state_schema_version": 1,
+        "state_rev": 1, "has_errors": true, "created_at_ms": 1, "updated_at_ms": 1,
+        "archived_at_ms": 2,
+    }});
     all["knows_chats"] = json!(true);
     all["knows_extensions"] = json!(meh_proto::extension::API);
     all["state"]["extension_facts"] = facts_of_all();
@@ -264,6 +271,7 @@ fn index_with_everything() -> Index {
             state,
             threads,
             spaces,
+            living_artifacts,
             workers,
             quotas,
             sign_ins,

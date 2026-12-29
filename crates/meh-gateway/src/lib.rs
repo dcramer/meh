@@ -226,6 +226,7 @@ impl Gateway {
         let book = components::usage::Book::open(&dir.join("gateway.db"))?;
         let (mut settings, secrets) = (store.settings()?, store.secrets()?);
         let spaces = store.read(components::spaces::all)?;
+        let living_artifacts = store.read(components::living_artifacts::all)?;
         settings.set_spaces(&meh_link::api::spaces::refs(&spaces));
         let this = Device::new(name.to_owned(), DeviceKind::Computer, key.public());
         let is_known = settings.knows_this_device(own, || this.clone());
@@ -255,6 +256,7 @@ impl Gateway {
             held_answers: store.read(components::threads::held_answers)?,
             starting: store.read(components::threads::kept_starting)?,
             spaces,
+            living_artifacts,
             workers: known.workers,
             quotas: store.quotas()?,
             apps: known.apps,

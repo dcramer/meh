@@ -405,6 +405,7 @@ impl Bench {
             exports: _,
             extensions,
             github,
+            living_artifacts: _,
             members,
             flags,
             notifications,

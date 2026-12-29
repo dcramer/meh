@@ -60,6 +60,7 @@ fn could_change_any(news: &News) -> bool {
         | News::Thread { .. }
         | News::ThreadGone { .. }
         | News::Space { .. }
+        | News::LivingArtifact { .. }
         | News::HeldMessages { .. }
         | News::HeldAnswers { .. }
         | News::Permission { .. }

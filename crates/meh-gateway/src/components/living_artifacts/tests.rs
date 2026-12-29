@@ -1,0 +1,854 @@
+use super::*;
+use crate::{
+    components::spaces::tests::{keep_space, owned_by},
+    test_harness::{Bench, summary},
+};
+use meh_link::{
+    api::{
+        Listed,
+        living_artifacts::{
+            CreateLivingArtifactRequest, EditLivingArtifactRequest, ListLivingArtifacts,
+            ManageArtifactAction, ReadLivingArtifactBlob, WorkerReadLivingArtifactRequest,
+        },
+        projects::RemoveProject,
+    },
+    pairing::Bytes,
+    shared::Project,
+};
+use meh_proto::{
+    id::{ProfileId, ProjectId, SpaceId, ThreadId},
+    living_artifact::{
+        FileEdit, INDEX_HTML, LivingArtifactKind, LivingArtifactScope,
+        MAX_DIAGNOSTIC_MESSAGE_BYTES, MAX_DIAGNOSTICS_PER_ARTIFACT, MAX_ICON_BYTES,
+        RETAINED_CHECKPOINTS, RETAINED_VERSIONS, StateMutation, StateMutationOutcome, StateOp,
+    },
+};
+use rusqlite::Connection;
+use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
+
+fn allow(_: &Index) -> Result<()> {
+    Ok(())
+}
+
+fn seed_thread(bench: &Bench, thread: ThreadId, project: ProjectId) {
+    let device = bench.gateway.id();
+    let profile = ProfileId::made_at(1);
+    let listed = Listed::new(device, project, summary(profile));
+    bench.gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.show(meh_link::api::News::Thread {
+                thread,
+                listed: Box::new(listed),
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+}
+
+fn create_req(
+    thread: ThreadId,
+    scope: LivingArtifactScope,
+    name: &str,
+    idem: Option<&str>,
+) -> CreateLivingArtifactRequest {
+    CreateLivingArtifactRequest {
+        thread,
+        kind: LivingArtifactKind::Widget,
+        scope,
+        name: name.into(),
+        icon: Some("chart-bar".into()),
+        files: BTreeMap::from([
+            (
+                INDEX_HTML.to_owned(),
+                Bytes(b"<h1>Hello</h1><script type=\"module\" src=\"./app.js\"></script>".to_vec()),
+            ),
+            (
+                "app.js".to_owned(),
+                Bytes(b"export const greeting = 'hi';".to_vec()),
+            ),
+        ]),
+        initial_state: Some(json!({"count": 0, "items": ["a"]})),
+        idempotency_key: idem.map(str::to_owned),
+    }
+}
+
+#[test]
+fn create_deduplicates_per_thread_and_edit_enforces_version_and_state_rev() {
+    let bench = Bench::new();
+    let thread_a = ThreadId::made_at(1);
+    let thread_b = ThreadId::made_at(2);
+    let project = ProjectId::made_at(1);
+    bench
+        .edits(|state| {
+            state.projects.insert(project, Project::default());
+        })
+        .unwrap();
+    seed_thread(&bench, thread_a, project);
+    seed_thread(&bench, thread_b, project);
+
+    let req_a = create_req(
+        thread_a,
+        LivingArtifactScope::Project(project),
+        "Triage Board",
+        Some("dashboard"),
+    );
+    let first = create_for_worker(&bench.gateway, &req_a, allow).unwrap();
+    let retry_a = create_for_worker(&bench.gateway, &req_a, allow).unwrap();
+    assert_eq!(first.summary.id, retry_a.summary.id);
+
+    let req_b = create_req(
+        thread_b,
+        LivingArtifactScope::Project(project),
+        "Other Board",
+        Some("dashboard"),
+    );
+    let other_thread = create_for_worker(&bench.gateway, &req_b, allow).unwrap();
+    assert_ne!(first.summary.id, other_thread.summary.id);
+
+    let bad_icon = CreateLivingArtifactRequest {
+        icon: Some("x".repeat(MAX_ICON_BYTES + 1)),
+        ..create_req(
+            thread_a,
+            LivingArtifactScope::Thread(thread_a),
+            "BadIcon",
+            None,
+        )
+    };
+    assert!(create_for_worker(&bench.gateway, &bad_icon, allow).is_err());
+
+    let missing_scope = create_req(
+        thread_a,
+        LivingArtifactScope::Project(ProjectId::made_at(999)),
+        "Orphan",
+        None,
+    );
+    assert!(create_for_worker(&bench.gateway, &missing_scope, allow).is_err());
+
+    let conflict = edit_for_worker(
+        &bench.gateway,
+        &EditLivingArtifactRequest {
+            thread: thread_a,
+            artifact: first.summary.id,
+            expected_version: 99,
+            expected_state_rev: None,
+            file: None,
+            edits: vec![],
+            put_files: BTreeMap::new(),
+            delete_files: vec![],
+            state_ops: vec![],
+            next_state_schema_version: None,
+            save_checkpoint: false,
+            note: None,
+        },
+        allow,
+    );
+    assert!(conflict.is_err());
+
+    let missing_state_rev = edit_for_worker(
+        &bench.gateway,
+        &EditLivingArtifactRequest {
+            thread: thread_a,
+            artifact: first.summary.id,
+            expected_version: 1,
+            expected_state_rev: None,
+            file: None,
+            edits: vec![],
+            put_files: BTreeMap::new(),
+            delete_files: vec![],
+            state_ops: vec![StateOp::Set {
+                path: vec!["count".into()],
+                value: json!(5),
+            }],
+            next_state_schema_version: Some(2),
+            save_checkpoint: true,
+            note: None,
+        },
+        allow,
+    );
+    assert!(missing_state_rev.is_err());
+
+    let stale_state_rev = edit_for_worker(
+        &bench.gateway,
+        &EditLivingArtifactRequest {
+            thread: thread_a,
+            artifact: first.summary.id,
+            expected_version: 1,
+            expected_state_rev: Some(99),
+            file: None,
+            edits: vec![],
+            put_files: BTreeMap::new(),
+            delete_files: vec![],
+            state_ops: vec![StateOp::Set {
+                path: vec!["count".into()],
+                value: json!(5),
+            }],
+            next_state_schema_version: None,
+            save_checkpoint: false,
+            note: None,
+        },
+        allow,
+    );
+    assert!(stale_state_rev.is_err());
+
+    let missing_index = edit_for_worker(
+        &bench.gateway,
+        &EditLivingArtifactRequest {
+            thread: thread_a,
+            artifact: first.summary.id,
+            expected_version: 1,
+            expected_state_rev: None,
+            file: None,
+            edits: vec![],
+            put_files: BTreeMap::new(),
+            delete_files: vec![INDEX_HTML.to_owned()],
+            state_ops: vec![],
+            next_state_schema_version: None,
+            save_checkpoint: false,
+            note: None,
+        },
+        allow,
+    );
+    assert!(missing_index.is_err());
+
+    let edited = edit_for_worker(
+        &bench.gateway,
+        &EditLivingArtifactRequest {
+            thread: thread_a,
+            artifact: first.summary.id,
+            expected_version: 1,
+            expected_state_rev: Some(0),
+            file: Some(INDEX_HTML.to_owned()),
+            edits: vec![FileEdit {
+                old: "<h1>Hello</h1>".into(),
+                new: "<h1>Updated</h1>".into(),
+            }],
+            put_files: BTreeMap::from([("style.css".to_owned(), Bytes(b"body{}".to_vec()))]),
+            delete_files: vec!["app.js".to_owned()],
+            state_ops: vec![StateOp::Set {
+                path: vec!["count".into()],
+                value: json!(5),
+            }],
+            next_state_schema_version: Some(2),
+            save_checkpoint: true,
+            note: Some("v2 migration".into()),
+        },
+        allow,
+    )
+    .unwrap();
+    assert_eq!(edited.summary.latest_version, 2);
+    assert_eq!(edited.summary.state_schema_version, 2);
+    assert_eq!(edited.summary.state_rev, 1);
+    assert!(edited.files.contains_key("style.css"));
+    assert!(!edited.files.contains_key("app.js"));
+
+    let read = read_for_worker(
+        &bench.gateway,
+        &WorkerReadLivingArtifactRequest {
+            thread: thread_a,
+            artifact: first.summary.id,
+            version: None,
+            include_files: vec![INDEX_HTML.to_owned()],
+            include_state: true,
+            include_diagnostics: false,
+        },
+        allow,
+    )
+    .unwrap();
+    assert_eq!(
+        String::from_utf8(read.files[INDEX_HTML].0.clone()).unwrap(),
+        "<h1>Updated</h1><script type=\"module\" src=\"./app.js\"></script>"
+    );
+    assert_eq!(read.state, Some(json!({"count": 5, "items": ["a"]})));
+}
+
+#[test]
+fn state_mutation_retries_return_coherent_current_rev_after_intervening_writes() {
+    let bench = Bench::new();
+    let project = ProjectId::made_at(1);
+    let thread = ThreadId::made_at(1);
+    bench
+        .edits(|state| {
+            state.projects.insert(project, Project::default());
+        })
+        .unwrap();
+    seed_thread(&bench, thread, project);
+    let created = create_for_worker(
+        &bench.gateway,
+        &create_req(thread, LivingArtifactScope::Thread(thread), "Counter", None),
+        allow,
+    )
+    .unwrap();
+    let id = created.summary.id;
+
+    let stale_op = StateMutation {
+        operation_id: "op-retryable".into(),
+        base_state_rev: 99,
+        base_content_version: Some(1),
+        state_schema_version: 1,
+        ops: vec![StateOp::Set {
+            path: vec!["count".into()],
+            value: json!(1),
+        }],
+    };
+    let conflict = mutate_state_for_worker(
+        &bench.gateway,
+        &WorkerMutateLivingArtifactStateRequest {
+            thread,
+            artifact: id,
+            mutation: stale_op,
+        },
+        allow,
+    )
+    .unwrap();
+    assert!(matches!(
+        conflict,
+        StateMutationOutcome::Conflict {
+            current_state_rev: 0,
+            current_content_version: 1,
+            current_state_schema_version: 1,
+            ..
+        }
+    ));
+
+    let op_a = StateMutation {
+        operation_id: "op-retryable".into(),
+        base_state_rev: 0,
+        base_content_version: Some(1),
+        state_schema_version: 1,
+        ops: vec![StateOp::Set {
+            path: vec!["count".into()],
+            value: json!(42),
+        }],
+    };
+    let applied_a = mutate_state_for_worker(
+        &bench.gateway,
+        &WorkerMutateLivingArtifactStateRequest {
+            thread,
+            artifact: id,
+            mutation: op_a.clone(),
+        },
+        allow,
+    )
+    .unwrap();
+    assert_eq!(
+        applied_a,
+        StateMutationOutcome::Applied {
+            state_rev: 1,
+            state_schema_version: 1,
+            state: json!({"count": 42, "items": ["a"]}),
+        }
+    );
+
+    let op_b = StateMutation {
+        operation_id: "op-second".into(),
+        base_state_rev: 1,
+        base_content_version: Some(1),
+        state_schema_version: 1,
+        ops: vec![StateOp::Set {
+            path: vec!["count".into()],
+            value: json!(99),
+        }],
+    };
+    let applied_b = mutate_state_for_worker(
+        &bench.gateway,
+        &WorkerMutateLivingArtifactStateRequest {
+            thread,
+            artifact: id,
+            mutation: op_b,
+        },
+        allow,
+    )
+    .unwrap();
+    assert_eq!(
+        applied_b,
+        StateMutationOutcome::Applied {
+            state_rev: 2,
+            state_schema_version: 1,
+            state: json!({"count": 99, "items": ["a"]}),
+        }
+    );
+
+    let replayed_a = mutate_state_for_worker(
+        &bench.gateway,
+        &WorkerMutateLivingArtifactStateRequest {
+            thread,
+            artifact: id,
+            mutation: op_a,
+        },
+        allow,
+    )
+    .unwrap();
+    assert_eq!(replayed_a, applied_b);
+}
+
+#[test]
+fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
+    let bench = Bench::new();
+    let project = ProjectId::made_at(1);
+    let space = SpaceId::made_at(1);
+    let thread = ThreadId::made_at(1);
+    bench
+        .edits(|state| {
+            state.projects.insert(project, Project::default());
+        })
+        .unwrap();
+    keep_space(&bench.gateway, space, &owned_by(bench.gateway.id()));
+    seed_thread(&bench, thread, project);
+
+    let thread_art = create_for_worker(
+        &bench.gateway,
+        &create_req(
+            thread,
+            LivingArtifactScope::Thread(thread),
+            "Ephemeral",
+            Some("same-key"),
+        ),
+        allow,
+    )
+    .unwrap();
+    let promoted_art = create_for_worker(
+        &bench.gateway,
+        &create_req(
+            thread,
+            LivingArtifactScope::Thread(thread),
+            "Keeper",
+            Some("same-key-2"),
+        ),
+        allow,
+    )
+    .unwrap();
+    let space_art = create_for_worker(
+        &bench.gateway,
+        &create_req(
+            thread,
+            LivingArtifactScope::Space(space),
+            "Space Widget",
+            None,
+        ),
+        allow,
+    )
+    .unwrap();
+
+    let renamed = manage_for_worker(
+        &bench.gateway,
+        &WorkerManageLivingArtifactRequest {
+            thread,
+            artifact: promoted_art.summary.id,
+            action: ManageArtifactAction::Rename {
+                name: "Keeper Renamed".into(),
+                icon: None,
+            },
+        },
+        allow,
+    )
+    .unwrap();
+    assert_eq!(renamed.icon.as_deref(), Some("chart-bar"));
+
+    assert!(
+        manage_for_worker(
+            &bench.gateway,
+            &WorkerManageLivingArtifactRequest {
+                thread,
+                artifact: promoted_art.summary.id,
+                action: ManageArtifactAction::Promote {
+                    target: LivingArtifactScope::Project(ProjectId::made_at(999)),
+                },
+            },
+            allow,
+        )
+        .is_err()
+    );
+
+    let promoted = manage_for_worker(
+        &bench.gateway,
+        &WorkerManageLivingArtifactRequest {
+            thread,
+            artifact: promoted_art.summary.id,
+            action: ManageArtifactAction::Promote {
+                target: LivingArtifactScope::Project(project),
+            },
+        },
+        allow,
+    )
+    .unwrap();
+    assert_eq!(promoted.scope, LivingArtifactScope::Project(project));
+
+    let archived = manage_for_worker(
+        &bench.gateway,
+        &WorkerManageLivingArtifactRequest {
+            thread,
+            artifact: promoted.id,
+            action: ManageArtifactAction::Archive,
+        },
+        allow,
+    )
+    .unwrap();
+    assert!(archived.archived_at_ms.is_some());
+    assert!(
+        mutate_state_for_worker(
+            &bench.gateway,
+            &WorkerMutateLivingArtifactStateRequest {
+                thread,
+                artifact: promoted.id,
+                mutation: StateMutation {
+                    operation_id: "while-archived".into(),
+                    base_state_rev: 0,
+                    base_content_version: Some(1),
+                    state_schema_version: 1,
+                    ops: vec![],
+                },
+            },
+            allow,
+        )
+        .is_err()
+    );
+
+    let restored = manage_for_worker(
+        &bench.gateway,
+        &WorkerManageLivingArtifactRequest {
+            thread,
+            artifact: promoted.id,
+            action: ManageArtifactAction::RestoreArchived,
+        },
+        allow,
+    )
+    .unwrap();
+    assert!(restored.archived_at_ms.is_none());
+
+    edit_for_worker(
+        &bench.gateway,
+        &EditLivingArtifactRequest {
+            thread,
+            artifact: promoted.id,
+            expected_version: 1,
+            expected_state_rev: Some(0),
+            file: None,
+            edits: vec![],
+            put_files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>v2</h1>".to_vec()))]),
+            delete_files: vec![],
+            state_ops: vec![StateOp::Set {
+                path: vec!["count".into()],
+                value: json!(9),
+            }],
+            next_state_schema_version: Some(2),
+            save_checkpoint: true,
+            note: None,
+        },
+        allow,
+    )
+    .unwrap();
+
+    assert!(
+        manage_for_worker(
+            &bench.gateway,
+            &WorkerManageLivingArtifactRequest {
+                thread,
+                artifact: promoted.id,
+                action: ManageArtifactAction::RestoreCheckpoint {
+                    version: 1,
+                    expected_version: Some(99),
+                },
+            },
+            allow,
+        )
+        .is_err()
+    );
+
+    let db = Connection::open(bench.database()).unwrap();
+    db.execute(
+        "UPDATE living_artifact_state SET state_json = 'not-valid-json' WHERE artifact_id = ?1",
+        [promoted.id.to_string()],
+    )
+    .unwrap();
+    drop(db);
+
+    let restored_cp = manage_for_worker(
+        &bench.gateway,
+        &WorkerManageLivingArtifactRequest {
+            thread,
+            artifact: promoted.id,
+            action: ManageArtifactAction::RestoreCheckpoint {
+                version: 1,
+                expected_version: Some(2),
+            },
+        },
+        allow,
+    )
+    .unwrap();
+    assert_eq!(restored_cp.latest_version, 3);
+    assert_eq!(restored_cp.state_schema_version, 1);
+    assert_eq!(restored_cp.state_rev, 2);
+
+    bench.gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            delete_for_thread(step, thread)
+        })
+        .unwrap();
+    });
+    assert!(
+        !bench
+            .gateway
+            .index()
+            .living_artifacts
+            .contains_key(&thread_art.summary.id)
+    );
+    assert!(
+        bench
+            .gateway
+            .index()
+            .living_artifacts
+            .contains_key(&promoted.id)
+    );
+
+    bench.gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            delete_for_space(step, space)
+        })
+        .unwrap();
+    });
+    assert!(
+        !bench
+            .gateway
+            .index()
+            .living_artifacts
+            .contains_key(&space_art.summary.id)
+    );
+
+    bench.gateway.set(RemoveProject { project }).unwrap();
+    assert!(
+        !bench
+            .gateway
+            .index()
+            .living_artifacts
+            .contains_key(&promoted.id)
+    );
+}
+
+#[test]
+fn diagnostics_checkpoint_pruning_transfer_blobs_and_gc_safety_work() {
+    let bench = Bench::new();
+    let project = ProjectId::made_at(1);
+    let thread = ThreadId::made_at(1);
+    bench
+        .edits(|state| {
+            state.projects.insert(project, Project::default());
+        })
+        .unwrap();
+    seed_thread(&bench, thread, project);
+
+    let created = create_for_worker(
+        &bench.gateway,
+        &create_req(thread, LivingArtifactScope::Thread(thread), "Diag", None),
+        allow,
+    )
+    .unwrap();
+    let id = created.summary.id;
+
+    let wide_msg = "🔥".repeat(2000);
+    for i in 0..(MAX_DIAGNOSTICS_PER_ARTIFACT + 5) {
+        bench.gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::Soon, |step| {
+                store::report_diagnostic(
+                    step,
+                    id,
+                    1,
+                    &format!("{wide_msg}{i}"),
+                    Some(INDEX_HTML.to_owned()),
+                    Some(i as u32),
+                )
+            })
+            .unwrap();
+        });
+    }
+    assert!(bench.gateway.index().living_artifacts[&id].has_errors);
+
+    let full = bench
+        .gateway
+        .with(|core| {
+            let view = core.view();
+            let blobs = view.mine::<State>().blobs().clone();
+            view.read(|db| {
+                Ok(store::read_for_client(
+                    db,
+                    &blobs,
+                    id,
+                    None,
+                    None,
+                    &BTreeSet::new(),
+                ))
+            })
+            .unwrap()
+        })
+        .unwrap();
+    assert_eq!(full.diagnostics.len(), MAX_DIAGNOSTICS_PER_ARTIFACT);
+    assert!(
+        full.diagnostics
+            .iter()
+            .all(|d| d.message.len() <= MAX_DIAGNOSTIC_MESSAGE_BYTES)
+    );
+    assert!(full.state.is_some());
+    assert_eq!(full.blobs.len(), 2);
+
+    let known_hashes: BTreeSet<String> = full.blobs.keys().cloned().collect();
+    let delta = bench
+        .gateway
+        .with(|core| {
+            let view = core.view();
+            let blobs = view.mine::<State>().blobs().clone();
+            view.read(|db| {
+                Ok(store::read_for_client(
+                    db,
+                    &blobs,
+                    id,
+                    None,
+                    Some(0),
+                    &known_hashes,
+                ))
+            })
+            .unwrap()
+        })
+        .unwrap();
+    assert!(delta.state.is_none());
+    assert!(delta.blobs.is_empty());
+
+    for ver in 1..=(RETAINED_VERSIONS as u64 + RETAINED_CHECKPOINTS as u64 + 10) {
+        edit_for_worker(
+            &bench.gateway,
+            &EditLivingArtifactRequest {
+                thread,
+                artifact: id,
+                expected_version: ver,
+                expected_state_rev: Some(ver - 1),
+                file: None,
+                edits: vec![],
+                put_files: BTreeMap::from([(
+                    INDEX_HTML.to_owned(),
+                    Bytes(format!("<h1>v{}</h1>", ver + 1).into_bytes()),
+                )]),
+                delete_files: vec![],
+                state_ops: vec![StateOp::Set {
+                    path: vec!["count".into()],
+                    value: json!(ver),
+                }],
+                next_state_schema_version: None,
+                save_checkpoint: true,
+                note: None,
+            },
+            allow,
+        )
+        .unwrap();
+    }
+    assert!(!bench.gateway.index().living_artifacts[&id].has_errors);
+
+    let retained_count: i64 = Connection::open(bench.database())
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM living_artifact_versions WHERE artifact_id = ?1",
+            [id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(retained_count as usize <= RETAINED_VERSIONS + RETAINED_CHECKPOINTS);
+
+    let removed = gc_blobs(&bench.gateway).unwrap();
+    assert!(removed >= 10);
+
+    let (moved_gateway, moved_dir) = bench.moved_from(&bench.gateway);
+    let moved_read = read_for_worker(
+        &moved_gateway,
+        &WorkerReadLivingArtifactRequest {
+            thread,
+            artifact: id,
+            version: None,
+            include_files: vec![INDEX_HTML.to_owned()],
+            include_state: true,
+            include_diagnostics: false,
+        },
+        allow,
+    )
+    .unwrap();
+    assert!(moved_read.files.contains_key(INDEX_HTML));
+    let has_transfer_table: bool = Connection::open(moved_dir.join("gateway.db"))
+        .unwrap()
+        .query_row(
+            "SELECT EXISTS (
+                 SELECT 1 FROM sqlite_schema
+                 WHERE type = 'table' AND name = 'living_artifact_transfer_blobs'
+             )",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!has_transfer_table);
+
+    let scoped_query = ListLivingArtifacts::for_scope(LivingArtifactScope::Thread(thread));
+    assert_eq!(
+        scoped_query.resolved_scope().unwrap(),
+        Some(LivingArtifactScope::Thread(thread))
+    );
+
+    let hash = moved_read.version.files[INDEX_HTML].hash.clone();
+    let _blob_req = ReadLivingArtifactBlob { hash };
+}
+
+#[test]
+fn gc_aborts_when_a_manifest_is_unreadable_and_read_errors_on_missing_blob() {
+    let bench = Bench::new();
+    let project = ProjectId::made_at(1);
+    let thread = ThreadId::made_at(1);
+    bench
+        .edits(|state| {
+            state.projects.insert(project, Project::default());
+        })
+        .unwrap();
+    seed_thread(&bench, thread, project);
+
+    let created = create_for_worker(
+        &bench.gateway,
+        &create_req(
+            thread,
+            LivingArtifactScope::Thread(thread),
+            "Integrity",
+            None,
+        ),
+        allow,
+    )
+    .unwrap();
+    let id = created.summary.id;
+    let index_hash = created.files[INDEX_HTML].hash.clone();
+
+    let blob_path = bench
+        .gateway
+        .folder()
+        .join("artifacts")
+        .join("blobs")
+        .join(&index_hash[..2])
+        .join(format!("{index_hash}.gz"));
+    std::fs::remove_file(&blob_path).unwrap();
+
+    let missing_read = read_for_worker(
+        &bench.gateway,
+        &WorkerReadLivingArtifactRequest {
+            thread,
+            artifact: id,
+            version: None,
+            include_files: vec![INDEX_HTML.to_owned()],
+            include_state: false,
+            include_diagnostics: false,
+        },
+        allow,
+    );
+    assert!(missing_read.is_err());
+
+    let db = Connection::open(bench.database()).unwrap();
+    db.execute(
+        "UPDATE living_artifact_versions SET files_manifest_json = '{corrupt' WHERE artifact_id = ?1",
+        [id.to_string()],
+    )
+    .unwrap();
+    drop(db);
+
+    assert!(gc_blobs(&bench.gateway).is_err());
+}

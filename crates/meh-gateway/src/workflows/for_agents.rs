@@ -13,7 +13,7 @@ use crate::{
     Result, now_ms,
     shared::{access::is_for, legacy_chats},
 };
-use authorization::{may_ask, may_get, not_for_agents};
+use authorization::{accessible_scopes, may_ask, may_get, not_for_agents};
 use axum::body::Body;
 use meh_link::{
     api::{
@@ -155,6 +155,67 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
             agent.take_space_memory(its.space, its.snapshot)
         }),
         WorkerRequest::UpdateSpace(asked) => answer_now(asked, |its| agent.update_space(its)),
+        WorkerRequest::CreateLivingArtifact(asked) => answer_now(asked, |its| {
+            let check = |index: &Index| {
+                may_ask(
+                    index,
+                    device,
+                    &WorkerRequest::CreateLivingArtifact(its.clone()),
+                )
+            };
+            agent.create_living_artifact(&its.request, check)
+        }),
+        WorkerRequest::EditLivingArtifact(asked) => answer_now(asked, |its| {
+            let check = |index: &Index| {
+                may_ask(
+                    index,
+                    device,
+                    &WorkerRequest::EditLivingArtifact(its.clone()),
+                )
+            };
+            agent.edit_living_artifact(&its.request, check)
+        }),
+        WorkerRequest::ReadLivingArtifact(asked) => answer_now(asked, |its| {
+            let check = |index: &Index| {
+                may_ask(
+                    index,
+                    device,
+                    &WorkerRequest::ReadLivingArtifact(its.clone()),
+                )
+            };
+            agent.read_living_artifact(&its.request, check)
+        }),
+        WorkerRequest::MutateLivingArtifactState(asked) => answer_now(asked, |its| {
+            let check = |index: &Index| {
+                may_ask(
+                    index,
+                    device,
+                    &WorkerRequest::MutateLivingArtifactState(its.clone()),
+                )
+            };
+            agent.mutate_living_artifact_state(&its.request, check)
+        }),
+        WorkerRequest::ListLivingArtifacts(asked) => answer_now(asked, |its| {
+            let check = |index: &Index| {
+                may_ask(
+                    index,
+                    device,
+                    &WorkerRequest::ListLivingArtifacts(its.clone()),
+                )?;
+                Ok(accessible_scopes(index, device, its.request.thread))
+            };
+            agent.list_living_artifacts(&its.request, check)
+        }),
+        WorkerRequest::ManageLivingArtifact(asked) => answer_now(asked, |its| {
+            let check = |index: &Index| {
+                may_ask(
+                    index,
+                    device,
+                    &WorkerRequest::ManageLivingArtifact(its.clone()),
+                )
+            };
+            agent.manage_living_artifact(&its.request, check)
+        }),
         WorkerRequest::Measured(measured) => {
             answer_now(measured, |its| agent.record_measurements(&its))
         }

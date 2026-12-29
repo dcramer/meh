@@ -277,6 +277,7 @@ async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
                 asks_for_facts,
                 knows_extensions: 18,
                 knows_spaces: false,
+                knows_living_artifacts: false,
             },
         )
         .await
@@ -307,6 +308,7 @@ async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
                 asks_for_facts,
                 knows_extensions: 18,
                 knows_spaces: false,
+                knows_living_artifacts: false,
             },
         );
         let News::State {
@@ -494,4 +496,67 @@ fn follow_news_translates_every_chat_event_for_an_older_app() {
         }
         assert_eq!(legacy, original);
     }
+}
+
+#[tokio::test]
+async fn an_older_app_without_living_artifacts_capability_sees_none() {
+    use meh_link::{api::living_artifacts::CreateLivingArtifactRequest, pairing::Bytes};
+    use meh_proto::living_artifact::{INDEX_HTML, LivingArtifactKind, LivingArtifactScope};
+    use std::collections::BTreeMap;
+
+    let bench = Bench::new();
+    let app = Laptop::joins(&bench.gateway).id;
+    let caller = || bench.gateway.lets_in(app, &[Scope::Admin]).unwrap();
+    let thread = ThreadId::made_at(1);
+    let project = ProjectId::made_at(1);
+    bench
+        .edits(|state| {
+            state
+                .projects
+                .insert(project, meh_link::shared::Project::default());
+        })
+        .unwrap();
+    let listed = Listed::new(bench.gateway.id(), project, summary(ProfileId::made_at(1)));
+    bench.gateway.with(|core| {
+        core.save(crate::While::ItsTheGateway, crate::Keep::ForSure, |step| {
+            step.show(News::Thread {
+                thread,
+                listed: Box::new(listed),
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+    let created = crate::components::living_artifacts::create_for_worker(
+        &bench.gateway,
+        &CreateLivingArtifactRequest {
+            thread,
+            kind: LivingArtifactKind::Widget,
+            scope: LivingArtifactScope::Thread(thread),
+            name: "Board".into(),
+            icon: None,
+            files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Hi</h1>".to_vec()))]),
+            initial_state: None,
+            idempotency_key: None,
+        },
+        |_| Ok(()),
+    )
+    .unwrap();
+
+    let old_index = get_index(
+        bench.gateway.clone(),
+        caller(),
+        GetIndex {
+            knows_living_artifacts: false,
+            ..GetIndex::OURS
+        },
+    )
+    .await
+    .unwrap();
+    assert!(old_index.living_artifacts.is_empty());
+
+    let new_index = get_index(bench.gateway.clone(), caller(), GetIndex::OURS)
+        .await
+        .unwrap();
+    assert!(new_index.living_artifacts.contains_key(&created.summary.id));
 }

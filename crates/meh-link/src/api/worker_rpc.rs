@@ -2,6 +2,12 @@ use super::{
     Listed, StartThread, ThreadCommand, UsableProfile,
     file_transfer::FileBundle,
     gateway_rpc::{Commits, Describe, Finished},
+    living_artifacts::{
+        CreateLivingArtifactReply, CreateLivingArtifactRequest, EditLivingArtifactReply,
+        EditLivingArtifactRequest, WorkerListLivingArtifactsRequest,
+        WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
+        WorkerReadLivingArtifactReply, WorkerReadLivingArtifactRequest,
+    },
     mismatches::NumberedMismatch,
     permissions::PermissionAnswer,
     skills::SkillIs,
@@ -167,6 +173,24 @@ requests! {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             icon: Option<super::spaces::SpaceIconChange>,
         } => super::spaces::UpdatedSpace;
+        CreateLivingArtifact {
+            request: Box<CreateLivingArtifactRequest>,
+        } => CreateLivingArtifactReply;
+        EditLivingArtifact {
+            request: Box<EditLivingArtifactRequest>,
+        } => EditLivingArtifactReply;
+        ReadLivingArtifact {
+            request: WorkerReadLivingArtifactRequest,
+        } => WorkerReadLivingArtifactReply;
+        MutateLivingArtifactState {
+            request: Box<WorkerMutateLivingArtifactStateRequest>,
+        } => meh_proto::living_artifact::StateMutationOutcome;
+        ListLivingArtifacts {
+            request: WorkerListLivingArtifactsRequest,
+        } => Vec<meh_proto::living_artifact::LivingArtifactSummary>;
+        ManageLivingArtifact {
+            request: WorkerManageLivingArtifactRequest,
+        } => meh_proto::living_artifact::LivingArtifactSummary;
         Describe;
         Commits;
         Finished;

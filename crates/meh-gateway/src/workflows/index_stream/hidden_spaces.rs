@@ -1,5 +1,5 @@
 use meh_link::api::{Index, Listed, News};
-use meh_proto::id::ThreadId;
+use meh_proto::{id::ThreadId, living_artifact::LivingArtifactScope};
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -22,6 +22,11 @@ impl HiddenSpaces {
         let unread = &mut index.notifications.unread;
         unread.retain(|thread, _| is_shown(thread));
         index.last_here = index.last_here.take().filter(|its| is_shown(&its.thread));
+        index.living_artifacts.retain(|_, its| match its.scope {
+            LivingArtifactScope::Space(_) => false,
+            LivingArtifactScope::Thread(thread) => is_shown(&thread),
+            LivingArtifactScope::Project(_) => true,
+        });
     }
 
     fn hides_listed(&mut self, thread: ThreadId, listed: Option<&Listed>) -> bool {
@@ -70,7 +75,16 @@ impl HiddenSpaces {
                 request: Some(request),
                 ..
             } => self.0.contains(&request.thread),
-            News::Permission { request: None, .. }
+            News::LivingArtifact {
+                summary: Some(summary),
+                ..
+            } => match summary.scope {
+                LivingArtifactScope::Space(_) => true,
+                LivingArtifactScope::Thread(thread) => self.0.contains(&thread),
+                LivingArtifactScope::Project(_) => false,
+            },
+            News::LivingArtifact { summary: None, .. }
+            | News::Permission { request: None, .. }
             | News::Worker { .. }
             | News::App { .. }
             | News::Load { .. }

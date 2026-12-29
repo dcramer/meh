@@ -1,0 +1,1440 @@
+use super::{BlobStore, State};
+use crate::{
+    Result, Step, StoreError,
+    base::db::{Stored, id, json, parse, text},
+};
+use meh_link::{
+    api::{
+        LivingArtifacts, News,
+        living_artifacts::{
+            CreateLivingArtifactReply, CreateLivingArtifactRequest, EditLivingArtifactReply,
+            EditLivingArtifactRequest, LivingArtifactEvent, ManageArtifactAction,
+            ReadLivingArtifactReply,
+        },
+    },
+    pairing::Bytes,
+    rpc::{RpcError, RpcErrorKind},
+};
+use meh_proto::{
+    id::{LivingArtifactId, ProjectId, SpaceId, ThreadId},
+    living_artifact::{
+        ArtifactDiagnostic, ArtifactFileMeta, ArtifactManifest, INDEX_HTML, LivingArtifactKind,
+        LivingArtifactScope, LivingArtifactSummary, LivingArtifactVersion, MAX_BUNDLE_BYTES,
+        MAX_DIAGNOSTIC_MESSAGE_BYTES, MAX_DIAGNOSTICS_PER_ARTIFACT, MAX_FILES_PER_VERSION,
+        MAX_RECEIPTS_PER_ARTIFACT, RETAINED_CHECKPOINTS, RETAINED_VERSIONS, StateMutation,
+        StateMutationOutcome, apply_file_edits, apply_state_ops, guess_mime, normalize_icon,
+        normalize_name, truncate_utf8_bytes, validate_rel_path, validate_state_json,
+    },
+};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+#[derive(Debug, Serialize, Deserialize)]
+struct AppliedReceipt {
+    state_rev: u64,
+    state_schema_version: u32,
+}
+
+pub const TABLES: &str = "CREATE TABLE living_artifacts (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    scope_kind TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    icon TEXT,
+    latest_version INTEGER NOT NULL,
+    state_schema_version INTEGER NOT NULL,
+    state_rev INTEGER NOT NULL,
+    created_by TEXT,
+    idempotency_key TEXT,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    archived_at_ms INTEGER
+) STRICT, WITHOUT ROWID;
+CREATE INDEX living_artifacts_by_scope ON living_artifacts (scope_kind, scope_id);
+CREATE UNIQUE INDEX living_artifacts_idempotency
+    ON living_artifacts (created_by, scope_kind, scope_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+CREATE TABLE living_artifact_versions (
+    artifact_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    files_manifest_json TEXT NOT NULL,
+    state_schema_version INTEGER NOT NULL,
+    state_checkpoint_hash TEXT,
+    note TEXT,
+    created_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (artifact_id, version)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE living_artifact_state (
+    artifact_id TEXT PRIMARY KEY,
+    state_rev INTEGER NOT NULL,
+    state_schema_version INTEGER NOT NULL,
+    state_json TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE TABLE living_artifact_receipts (
+    artifact_id TEXT NOT NULL,
+    operation_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    outcome_json TEXT NOT NULL,
+    PRIMARY KEY (artifact_id, operation_id)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE living_artifact_diagnostics (
+    seq INTEGER PRIMARY KEY,
+    artifact_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    message TEXT NOT NULL,
+    source TEXT,
+    line INTEGER,
+    at_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX living_artifact_diagnostics_by_artifact
+    ON living_artifact_diagnostics (artifact_id, seq);";
+
+const NOT_FOUND: &str = "living artifact not found";
+
+fn bad(msg: impl Into<String>) -> crate::GatewayError {
+    RpcError::from(msg.into()).into()
+}
+
+fn gone(msg: impl Into<String>) -> crate::GatewayError {
+    RpcError::new(RpcErrorKind::Gone, msg).into()
+}
+
+pub fn all(db: &Connection) -> Stored<LivingArtifacts> {
+    let mut query = db.prepare(
+        "SELECT id, kind, scope_kind, scope_id, name, icon, latest_version,
+                state_schema_version, state_rev, created_at_ms, updated_at_ms, archived_at_ms,
+                EXISTS (
+                    SELECT 1 FROM living_artifact_diagnostics d
+                    WHERE d.artifact_id = living_artifacts.id
+                      AND d.version = living_artifacts.latest_version
+                )
+         FROM living_artifacts",
+    )?;
+    let mut rows = query.query([])?;
+    let mut found = LivingArtifacts::new();
+    while let Some(row) = rows.next()? {
+        let read = || -> Stored<(LivingArtifactId, LivingArtifactSummary)> {
+            let artifact_id: LivingArtifactId = id(&text(row, 0)?)?;
+            let kind: LivingArtifactKind = parse(&format!("\"{}\"", text(row, 1)?))?;
+            let scope = LivingArtifactScope::from_parts(&text(row, 2)?, &text(row, 3)?)
+                .map_err(StoreError::Unreadable)?;
+            let archived: Option<i64> = row.get(11)?;
+            let summary = LivingArtifactSummary {
+                id: artifact_id,
+                kind,
+                scope,
+                name: text(row, 4)?,
+                icon: row.get(5)?,
+                latest_version: row.get::<_, i64>(6)?.cast_unsigned(),
+                state_schema_version: row.get::<_, i64>(7)? as u32,
+                state_rev: row.get::<_, i64>(8)?.cast_unsigned(),
+                has_errors: row.get(12)?,
+                created_at_ms: row.get::<_, i64>(9)?.cast_unsigned(),
+                updated_at_ms: row.get::<_, i64>(10)?.cast_unsigned(),
+                archived_at_ms: archived.map(i64::cast_unsigned),
+            };
+            Ok((artifact_id, summary))
+        };
+        match read() {
+            Ok((artifact_id, summary)) => drop(found.insert(artifact_id, summary)),
+            Err(error) => {
+                meh_telemetry::report!(error, "left a living artifact alone that can't be read")
+            }
+        }
+    }
+    Ok(found)
+}
+
+pub fn load_summary(db: &Connection, artifact: LivingArtifactId) -> Result<LivingArtifactSummary> {
+    let mut query = db
+        .prepare(
+            "SELECT id, kind, scope_kind, scope_id, name, icon, latest_version,
+                    state_schema_version, state_rev, created_at_ms, updated_at_ms, archived_at_ms,
+                    EXISTS (
+                        SELECT 1 FROM living_artifact_diagnostics d
+                        WHERE d.artifact_id = living_artifacts.id
+                          AND d.version = living_artifacts.latest_version
+                    )
+             FROM living_artifacts WHERE id = ?1",
+        )
+        .map_err(StoreError::from)?;
+    let row = query
+        .query_row([artifact.to_string()], |row| {
+            let id_str: String = row.get(0)?;
+            let kind_str: String = row.get(1)?;
+            let scope_kind: String = row.get(2)?;
+            let scope_id: String = row.get(3)?;
+            let name: String = row.get(4)?;
+            let icon: Option<String> = row.get(5)?;
+            let latest_version: i64 = row.get(6)?;
+            let state_schema_version: i64 = row.get(7)?;
+            let state_rev: i64 = row.get(8)?;
+            let created_at_ms: i64 = row.get(9)?;
+            let updated_at_ms: i64 = row.get(10)?;
+            let archived_at_ms: Option<i64> = row.get(11)?;
+            let has_errors: bool = row.get(12)?;
+            Ok((
+                id_str,
+                kind_str,
+                scope_kind,
+                scope_id,
+                name,
+                icon,
+                latest_version,
+                state_schema_version,
+                state_rev,
+                created_at_ms,
+                updated_at_ms,
+                archived_at_ms,
+                has_errors,
+            ))
+        })
+        .optional()
+        .map_err(StoreError::from)?
+        .ok_or_else(|| gone(NOT_FOUND))?;
+    let artifact_id: LivingArtifactId = id(&row.0)?;
+    let kind: LivingArtifactKind = parse(&format!("\"{}\"", row.1))?;
+    let scope = LivingArtifactScope::from_parts(&row.2, &row.3).map_err(StoreError::Unreadable)?;
+    Ok(LivingArtifactSummary {
+        id: artifact_id,
+        kind,
+        scope,
+        name: row.4,
+        icon: row.5,
+        latest_version: row.6.cast_unsigned(),
+        state_schema_version: row.7 as u32,
+        state_rev: row.8.cast_unsigned(),
+        has_errors: row.12,
+        created_at_ms: row.9.cast_unsigned(),
+        updated_at_ms: row.10.cast_unsigned(),
+        archived_at_ms: row.11.map(i64::cast_unsigned),
+    })
+}
+
+pub fn load_version(
+    db: &Connection,
+    artifact: LivingArtifactId,
+    version: u64,
+) -> Result<LivingArtifactVersion> {
+    let row = db
+        .query_row(
+            "SELECT version, files_manifest_json, state_schema_version,
+                    state_checkpoint_hash, note, created_at_ms
+             FROM living_artifact_versions
+             WHERE artifact_id = ?1 AND version = ?2",
+            params![artifact.to_string(), version.cast_signed()],
+            |row| {
+                let version: i64 = row.get(0)?;
+                let manifest_json: String = row.get(1)?;
+                let schema: i64 = row.get(2)?;
+                let checkpoint: Option<String> = row.get(3)?;
+                let note: Option<String> = row.get(4)?;
+                let created_at_ms: i64 = row.get(5)?;
+                Ok((
+                    version,
+                    manifest_json,
+                    schema,
+                    checkpoint,
+                    note,
+                    created_at_ms,
+                ))
+            },
+        )
+        .optional()
+        .map_err(StoreError::from)?
+        .ok_or_else(|| bad(format!("artifact version {version} not found")))?;
+    let files: ArtifactManifest = parse(&row.1)?;
+    Ok(LivingArtifactVersion {
+        version: row.0.cast_unsigned(),
+        files,
+        state_schema_version: row.2 as u32,
+        state_checkpoint_hash: row.3,
+        note: row.4,
+        created_at_ms: row.5.cast_unsigned(),
+    })
+}
+
+pub fn load_state(db: &Connection, artifact: LivingArtifactId) -> Result<(u64, u32, Value)> {
+    let row = db
+        .query_row(
+            "SELECT state_rev, state_schema_version, state_json
+             FROM living_artifact_state WHERE artifact_id = ?1",
+            [artifact.to_string()],
+            |row| {
+                let rev: i64 = row.get(0)?;
+                let schema: i64 = row.get(1)?;
+                let raw: String = row.get(2)?;
+                Ok((rev, schema, raw))
+            },
+        )
+        .optional()
+        .map_err(StoreError::from)?
+        .ok_or_else(|| gone(NOT_FOUND))?;
+    let state: Value = parse(&row.2)?;
+    Ok((row.0.cast_unsigned(), row.1 as u32, state))
+}
+
+pub fn load_diagnostics(
+    db: &Connection,
+    artifact: LivingArtifactId,
+    version: u64,
+) -> Result<Vec<ArtifactDiagnostic>> {
+    let mut query = db
+        .prepare(
+            "SELECT version, message, source, line, at_ms
+             FROM living_artifact_diagnostics
+             WHERE artifact_id = ?1 AND version = ?2
+             ORDER BY seq DESC
+             LIMIT ?3",
+        )
+        .map_err(StoreError::from)?;
+    let mut rows = query
+        .query(params![
+            artifact.to_string(),
+            version.cast_signed(),
+            MAX_DIAGNOSTICS_PER_ARTIFACT as i64
+        ])
+        .map_err(StoreError::from)?;
+    let mut items = Vec::new();
+    while let Some(row) = rows.next().map_err(StoreError::from)? {
+        let line: Option<i64> = row.get(3).map_err(StoreError::from)?;
+        items.push(ArtifactDiagnostic {
+            version: row
+                .get::<_, i64>(0)
+                .map_err(StoreError::from)?
+                .cast_unsigned(),
+            message: row.get(1).map_err(StoreError::from)?,
+            source: row.get(2).map_err(StoreError::from)?,
+            line: line.map(|l| l as u32),
+            at_ms: row
+                .get::<_, i64>(4)
+                .map_err(StoreError::from)?
+                .cast_unsigned(),
+        });
+    }
+    items.reverse();
+    Ok(items)
+}
+
+fn validate_and_store_files(
+    blobs: &BlobStore,
+    kind: LivingArtifactKind,
+    raw_files: &BTreeMap<String, Bytes>,
+) -> Result<ArtifactManifest> {
+    if raw_files.is_empty() {
+        return Err(bad("artifact must contain at least one file"));
+    }
+    if raw_files.len() > MAX_FILES_PER_VERSION {
+        return Err(bad(format!(
+            "artifact exceeds maximum of {MAX_FILES_PER_VERSION} files"
+        )));
+    }
+    let mut normalized = BTreeMap::new();
+    let mut total_bytes: usize = 0;
+    for (path, content) in raw_files {
+        let clean = validate_rel_path(path).map_err(bad)?;
+        total_bytes = total_bytes
+            .checked_add(content.0.len())
+            .ok_or_else(|| bad("artifact bundle size overflow"))?;
+        if total_bytes > MAX_BUNDLE_BYTES {
+            return Err(bad(format!(
+                "artifact bundle exceeds maximum size of {MAX_BUNDLE_BYTES} bytes"
+            )));
+        }
+        normalized.insert(clean, content.0.as_slice());
+    }
+    if kind == LivingArtifactKind::Widget && !normalized.contains_key(INDEX_HTML) {
+        return Err(bad("widget artifact must include index.html"));
+    }
+    let mut manifest = ArtifactManifest::new();
+    for (path, bytes) in normalized {
+        let hash = blobs.put(bytes)?;
+        manifest.insert(
+            path.clone(),
+            ArtifactFileMeta {
+                hash,
+                mime: guess_mime(&path).to_owned(),
+                bytes: bytes.len() as u64,
+            },
+        );
+    }
+    Ok(manifest)
+}
+
+pub struct PreparedCreate {
+    pub name: String,
+    pub icon: Option<String>,
+    pub manifest: ArtifactManifest,
+    pub state_json: String,
+    pub checkpoint_hash: String,
+}
+
+pub fn prepare_create(
+    blobs: &BlobStore,
+    req: &CreateLivingArtifactRequest,
+) -> Result<PreparedCreate> {
+    let name = normalize_name(&req.name).map_err(bad)?;
+    let icon = normalize_icon(req.icon.as_deref()).map_err(bad)?;
+    let manifest = validate_and_store_files(blobs, req.kind, &req.files)?;
+    let initial_state = req
+        .initial_state
+        .clone()
+        .unwrap_or_else(|| Value::Object(Map::new()));
+    let state_bytes = validate_state_json(&initial_state).map_err(bad)?;
+    let state_json = String::from_utf8(state_bytes).map_err(|e| bad(e.to_string()))?;
+    let checkpoint_hash = blobs.put(state_json.as_bytes())?;
+    Ok(PreparedCreate {
+        name,
+        icon,
+        manifest,
+        state_json,
+        checkpoint_hash,
+    })
+}
+
+pub fn create(
+    step: &mut Step,
+    req: &CreateLivingArtifactRequest,
+    prepared: PreparedCreate,
+) -> Result<CreateLivingArtifactReply> {
+    verify_scope_exists(step, req.scope)?;
+    if let Some(idem) = req.idempotency_key.as_deref().filter(|s| !s.is_empty()) {
+        let existing: Option<String> = step
+            .tx()
+            .query_row(
+                "SELECT id FROM living_artifacts
+                 WHERE created_by = ?1 AND scope_kind = ?2 AND scope_id = ?3 AND idempotency_key = ?4",
+                params![req.thread.to_string(), req.scope.kind_str(), req.scope.id_str(), idem],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(StoreError::from)?;
+        if let Some(existing_id) = existing {
+            let artifact_id: LivingArtifactId = id(&existing_id)?;
+            let summary = load_summary(step.tx(), artifact_id)?;
+            let version = load_version(step.tx(), artifact_id, summary.latest_version)?;
+            return Ok(CreateLivingArtifactReply {
+                summary,
+                files: version.files,
+            });
+        }
+    }
+
+    let PreparedCreate {
+        name,
+        icon,
+        manifest,
+        state_json,
+        checkpoint_hash,
+    } = prepared;
+
+    let now = step.now_ms();
+    let artifact_id = LivingArtifactId::made_at(now);
+    let kind_str = match req.kind {
+        LivingArtifactKind::Widget => "widget",
+    };
+
+    step.tx()
+        .execute(
+            "INSERT INTO living_artifacts (
+                 id, kind, scope_kind, scope_id, name, icon, latest_version,
+                 state_schema_version, state_rev, created_by, idempotency_key,
+                 created_at_ms, updated_at_ms, archived_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 1, 0, ?7, ?8, ?9, ?9, NULL)",
+            params![
+                artifact_id.to_string(),
+                kind_str,
+                req.scope.kind_str(),
+                req.scope.id_str(),
+                name,
+                icon,
+                req.thread.to_string(),
+                req.idempotency_key.as_deref().filter(|s| !s.is_empty()),
+                now.cast_signed(),
+            ],
+        )
+        .map_err(StoreError::from)?;
+
+    step.tx()
+        .execute(
+            "INSERT INTO living_artifact_versions (
+                 artifact_id, version, files_manifest_json, state_schema_version,
+                 state_checkpoint_hash, note, created_at_ms
+             ) VALUES (?1, 1, ?2, 1, ?3, NULL, ?4)",
+            params![
+                artifact_id.to_string(),
+                json(&manifest),
+                checkpoint_hash,
+                now.cast_signed(),
+            ],
+        )
+        .map_err(StoreError::from)?;
+
+    step.tx()
+        .execute(
+            "INSERT INTO living_artifact_state (
+                 artifact_id, state_rev, state_schema_version, state_json
+             ) VALUES (?1, 0, 1, ?2)",
+            params![artifact_id.to_string(), state_json],
+        )
+        .map_err(StoreError::from)?;
+
+    let summary = LivingArtifactSummary {
+        id: artifact_id,
+        kind: req.kind,
+        scope: req.scope,
+        name,
+        icon,
+        latest_version: 1,
+        state_schema_version: 1,
+        state_rev: 0,
+        has_errors: false,
+        created_at_ms: now,
+        updated_at_ms: now,
+        archived_at_ms: None,
+    };
+    publish_summary(step, &summary);
+    Ok(CreateLivingArtifactReply {
+        summary,
+        files: manifest,
+    })
+}
+
+pub fn edit(
+    step: &mut Step,
+    blobs: &BlobStore,
+    req: &EditLivingArtifactRequest,
+) -> Result<EditLivingArtifactReply> {
+    let summary = load_summary(step.tx(), req.artifact)?;
+    if summary.archived_at_ms.is_some() {
+        return Err(bad("archived artifact must be restored before editing"));
+    }
+    if summary.latest_version != req.expected_version {
+        return Err(bad(format!(
+            "version conflict: expected v{}, current is v{}",
+            req.expected_version, summary.latest_version
+        )));
+    }
+    let prev = load_version(step.tx(), req.artifact, summary.latest_version)?;
+    let mut next_manifest = prev.files;
+
+    for del in &req.delete_files {
+        let clean = validate_rel_path(del).map_err(bad)?;
+        next_manifest.remove(&clean);
+    }
+
+    for (path, bytes) in &req.put_files {
+        let clean = validate_rel_path(path).map_err(bad)?;
+        let hash = blobs.put(&bytes.0)?;
+        next_manifest.insert(
+            clean.clone(),
+            ArtifactFileMeta {
+                hash,
+                mime: guess_mime(&clean).to_owned(),
+                bytes: bytes.0.len() as u64,
+            },
+        );
+    }
+
+    if !req.edits.is_empty() {
+        let target = req.file.as_deref().unwrap_or(INDEX_HTML);
+        let clean = validate_rel_path(target).map_err(bad)?;
+        let existing_meta = next_manifest
+            .get(&clean)
+            .ok_or_else(|| bad(format!("file {clean} does not exist in artifact")))?;
+        let raw = blobs
+            .get(&existing_meta.hash)?
+            .ok_or_else(|| bad(format!("blob missing for {clean}")))?;
+        let text_content = String::from_utf8(raw)
+            .map_err(|_| bad(format!("file {clean} is not valid UTF-8 text")))?;
+        let edited = apply_file_edits(&text_content, &req.edits).map_err(bad)?;
+        let hash = blobs.put(edited.as_bytes())?;
+        next_manifest.insert(
+            clean.clone(),
+            ArtifactFileMeta {
+                hash,
+                mime: guess_mime(&clean).to_owned(),
+                bytes: edited.len() as u64,
+            },
+        );
+    }
+
+    if next_manifest.len() > MAX_FILES_PER_VERSION {
+        return Err(bad(format!(
+            "artifact exceeds maximum of {MAX_FILES_PER_VERSION} files"
+        )));
+    }
+    let total_bytes: u64 = next_manifest.values().map(|f| f.bytes).sum();
+    if total_bytes as usize > MAX_BUNDLE_BYTES {
+        return Err(bad(format!(
+            "artifact bundle exceeds maximum size of {MAX_BUNDLE_BYTES} bytes"
+        )));
+    }
+    if summary.kind == LivingArtifactKind::Widget && !next_manifest.contains_key(INDEX_HTML) {
+        return Err(bad("widget artifact must include index.html"));
+    }
+
+    let (mut state_rev, mut state_schema_version, mut state) = load_state(step.tx(), req.artifact)?;
+    let mut state_changed = false;
+    if let Some(next_schema) = req.next_state_schema_version {
+        if next_schema < state_schema_version {
+            return Err(bad("state_schema_version cannot decrease"));
+        }
+        if next_schema != state_schema_version {
+            state_schema_version = next_schema;
+            state_changed = true;
+        }
+    }
+    if !req.state_ops.is_empty() {
+        state_changed = true;
+    }
+    if let Some(expected_rev) = req.expected_state_rev {
+        if expected_rev != state_rev {
+            return Err(bad(format!(
+                "state revision conflict: expected rev {expected_rev}, current is rev {state_rev}"
+            )));
+        }
+    } else if state_changed {
+        return Err(bad(format!(
+            "state-changing edit requires expected_state_rev (current is rev {state_rev})"
+        )));
+    }
+    if !req.state_ops.is_empty() {
+        apply_state_ops(&mut state, &req.state_ops).map_err(bad)?;
+    }
+
+    let checkpoint_hash = if req.save_checkpoint || state_changed {
+        let bytes = validate_state_json(&state).map_err(bad)?;
+        Some(blobs.put(&bytes)?)
+    } else {
+        None
+    };
+
+    if state_changed {
+        state_rev += 1;
+        let state_json = serde_json::to_string(&state).map_err(|e| bad(e.to_string()))?;
+        step.tx()
+            .execute(
+                "UPDATE living_artifact_state
+                 SET state_rev = ?2, state_schema_version = ?3, state_json = ?4
+                 WHERE artifact_id = ?1",
+                params![
+                    req.artifact.to_string(),
+                    state_rev.cast_signed(),
+                    i64::from(state_schema_version),
+                    state_json,
+                ],
+            )
+            .map_err(StoreError::from)?;
+    }
+
+    let now = step.now_ms();
+    let next_version = summary.latest_version + 1;
+    step.tx()
+        .execute(
+            "INSERT INTO living_artifact_versions (
+                 artifact_id, version, files_manifest_json, state_schema_version,
+                 state_checkpoint_hash, note, created_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                req.artifact.to_string(),
+                next_version.cast_signed(),
+                json(&next_manifest),
+                i64::from(state_schema_version),
+                checkpoint_hash,
+                req.note,
+                now.cast_signed(),
+            ],
+        )
+        .map_err(StoreError::from)?;
+
+    step.tx()
+        .execute(
+            "UPDATE living_artifacts
+             SET latest_version = ?2, state_schema_version = ?3, state_rev = ?4, updated_at_ms = ?5
+             WHERE id = ?1",
+            params![
+                req.artifact.to_string(),
+                next_version.cast_signed(),
+                i64::from(state_schema_version),
+                state_rev.cast_signed(),
+                now.cast_signed(),
+            ],
+        )
+        .map_err(StoreError::from)?;
+
+    prune_old_versions(step.tx(), req.artifact)?;
+
+    let updated = LivingArtifactSummary {
+        latest_version: next_version,
+        state_schema_version,
+        state_rev,
+        has_errors: false,
+        updated_at_ms: now,
+        ..summary
+    };
+    publish_summary(step, &updated);
+    emit_event(
+        step,
+        req.artifact,
+        LivingArtifactEvent::VersionUpdated {
+            summary: updated.clone(),
+        },
+    );
+    if state_changed {
+        emit_event(
+            step,
+            req.artifact,
+            LivingArtifactEvent::StateUpdated {
+                state_rev,
+                state_schema_version,
+                state,
+            },
+        );
+    }
+    Ok(EditLivingArtifactReply {
+        summary: updated,
+        files: next_manifest,
+    })
+}
+
+pub fn mutate_state(
+    step: &mut Step,
+    artifact: LivingArtifactId,
+    mutation: &StateMutation,
+) -> Result<StateMutationOutcome> {
+    if mutation.operation_id.trim().is_empty() {
+        return Err(bad("operation_id cannot be empty"));
+    }
+    let summary = load_summary(step.tx(), artifact)?;
+    if summary.archived_at_ms.is_some() {
+        return Err(bad("archived artifact state cannot be mutated"));
+    }
+
+    let existing_receipt: Option<String> = step
+        .tx()
+        .query_row(
+            "SELECT outcome_json FROM living_artifact_receipts
+             WHERE artifact_id = ?1 AND operation_id = ?2",
+            params![artifact.to_string(), mutation.operation_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(StoreError::from)?;
+    if let Some(raw) = existing_receipt {
+        let _: AppliedReceipt = parse(&raw)?;
+        let (current_rev, current_schema, current_state) = load_state(step.tx(), artifact)?;
+        return Ok(StateMutationOutcome::Applied {
+            state_rev: current_rev,
+            state_schema_version: current_schema,
+            state: current_state,
+        });
+    }
+
+    let (current_rev, current_schema, mut state) = load_state(step.tx(), artifact)?;
+    let conflict_reason = if mutation.state_schema_version != current_schema {
+        Some(format!(
+            "state schema mismatch: sent v{}, current is v{current_schema}",
+            mutation.state_schema_version
+        ))
+    } else if let Some(base_ver) = mutation.base_content_version
+        && base_ver != summary.latest_version
+    {
+        Some(format!(
+            "content version mismatch: sent v{base_ver}, current is v{}",
+            summary.latest_version
+        ))
+    } else if mutation.base_state_rev != current_rev {
+        Some(format!(
+            "state revision conflict: base rev {}, current rev {current_rev}",
+            mutation.base_state_rev
+        ))
+    } else {
+        None
+    };
+
+    if let Some(reason) = conflict_reason {
+        return Ok(StateMutationOutcome::Conflict {
+            current_state_rev: current_rev,
+            current_content_version: summary.latest_version,
+            current_state_schema_version: current_schema,
+            state,
+            reason,
+        });
+    }
+
+    apply_state_ops(&mut state, &mutation.ops).map_err(bad)?;
+    let next_rev = current_rev + 1;
+    let state_json = serde_json::to_string(&state).map_err(|e| bad(e.to_string()))?;
+    let now = step.now_ms();
+
+    step.tx()
+        .execute(
+            "UPDATE living_artifact_state
+             SET state_rev = ?2, state_json = ?3
+             WHERE artifact_id = ?1",
+            params![artifact.to_string(), next_rev.cast_signed(), state_json],
+        )
+        .map_err(StoreError::from)?;
+    step.tx()
+        .execute(
+            "UPDATE living_artifacts SET state_rev = ?2, updated_at_ms = ?3 WHERE id = ?1",
+            params![
+                artifact.to_string(),
+                next_rev.cast_signed(),
+                now.cast_signed()
+            ],
+        )
+        .map_err(StoreError::from)?;
+
+    let outcome = StateMutationOutcome::Applied {
+        state_rev: next_rev,
+        state_schema_version: current_schema,
+        state: state.clone(),
+    };
+    record_receipt(
+        step.tx(),
+        artifact,
+        &mutation.operation_id,
+        &AppliedReceipt {
+            state_rev: next_rev,
+            state_schema_version: current_schema,
+        },
+    )?;
+
+    let updated = LivingArtifactSummary {
+        state_rev: next_rev,
+        updated_at_ms: now,
+        ..summary
+    };
+    publish_summary(step, &updated);
+    emit_event(
+        step,
+        artifact,
+        LivingArtifactEvent::StateUpdated {
+            state_rev: next_rev,
+            state_schema_version: current_schema,
+            state,
+        },
+    );
+    Ok(outcome)
+}
+
+pub fn manage(
+    step: &mut Step,
+    blobs: &BlobStore,
+    artifact: LivingArtifactId,
+    action: &ManageArtifactAction,
+) -> Result<LivingArtifactSummary> {
+    let summary = load_summary(step.tx(), artifact)?;
+    let now = step.now_ms();
+    match action {
+        ManageArtifactAction::Promote { target } => {
+            if *target == summary.scope {
+                return Ok(summary);
+            }
+            verify_scope_exists(step, *target)?;
+            step.tx()
+                .execute(
+                    "UPDATE living_artifacts
+                     SET scope_kind = ?2, scope_id = ?3, idempotency_key = NULL, updated_at_ms = ?4
+                     WHERE id = ?1",
+                    params![
+                        artifact.to_string(),
+                        target.kind_str(),
+                        target.id_str(),
+                        now.cast_signed()
+                    ],
+                )
+                .map_err(StoreError::from)?;
+            let updated = LivingArtifactSummary {
+                scope: *target,
+                updated_at_ms: now,
+                ..summary
+            };
+            publish_summary(step, &updated);
+            emit_event(
+                step,
+                artifact,
+                LivingArtifactEvent::VersionUpdated {
+                    summary: updated.clone(),
+                },
+            );
+            Ok(updated)
+        }
+        ManageArtifactAction::Archive => {
+            let archived_at_ms = summary.archived_at_ms.unwrap_or(now);
+            step.tx()
+                .execute(
+                    "UPDATE living_artifacts SET archived_at_ms = ?2, updated_at_ms = ?3 WHERE id = ?1",
+                    params![
+                        artifact.to_string(),
+                        archived_at_ms.cast_signed(),
+                        now.cast_signed()
+                    ],
+                )
+                .map_err(StoreError::from)?;
+            let updated = LivingArtifactSummary {
+                archived_at_ms: Some(archived_at_ms),
+                updated_at_ms: now,
+                ..summary
+            };
+            publish_summary(step, &updated);
+            emit_event(
+                step,
+                artifact,
+                LivingArtifactEvent::VersionUpdated {
+                    summary: updated.clone(),
+                },
+            );
+            Ok(updated)
+        }
+        ManageArtifactAction::RestoreArchived => {
+            step.tx()
+                .execute(
+                    "UPDATE living_artifacts SET archived_at_ms = NULL, updated_at_ms = ?2 WHERE id = ?1",
+                    params![artifact.to_string(), now.cast_signed()],
+                )
+                .map_err(StoreError::from)?;
+            let updated = LivingArtifactSummary {
+                archived_at_ms: None,
+                updated_at_ms: now,
+                ..summary
+            };
+            publish_summary(step, &updated);
+            emit_event(
+                step,
+                artifact,
+                LivingArtifactEvent::VersionUpdated {
+                    summary: updated.clone(),
+                },
+            );
+            Ok(updated)
+        }
+        ManageArtifactAction::Rename { name, icon } => {
+            let clean = normalize_name(name).map_err(bad)?;
+            let next_icon = match icon {
+                Some(raw) => normalize_icon(raw.as_deref()).map_err(bad)?,
+                None => summary.icon.clone(),
+            };
+            step.tx()
+                .execute(
+                    "UPDATE living_artifacts SET name = ?2, icon = ?3, updated_at_ms = ?4 WHERE id = ?1",
+                    params![artifact.to_string(), clean, next_icon, now.cast_signed()],
+                )
+                .map_err(StoreError::from)?;
+            let updated = LivingArtifactSummary {
+                name: clean,
+                icon: next_icon,
+                updated_at_ms: now,
+                ..summary
+            };
+            publish_summary(step, &updated);
+            emit_event(
+                step,
+                artifact,
+                LivingArtifactEvent::VersionUpdated {
+                    summary: updated.clone(),
+                },
+            );
+            Ok(updated)
+        }
+        ManageArtifactAction::RestoreVersion {
+            version,
+            expected_version,
+        }
+        | ManageArtifactAction::RestoreCheckpoint {
+            version,
+            expected_version,
+        } => {
+            if summary.archived_at_ms.is_some() {
+                return Err(bad(
+                    "archived artifact must be restored before changing version",
+                ));
+            }
+            if let Some(expected) = expected_version
+                && *expected != summary.latest_version
+            {
+                return Err(bad(format!(
+                    "version conflict: expected v{expected}, current is v{}",
+                    summary.latest_version
+                )));
+            }
+            let target_ver = load_version(step.tx(), artifact, *version)?;
+            let with_state = matches!(action, ManageArtifactAction::RestoreCheckpoint { .. });
+            let (mut state_rev, mut state_schema_version) = load_state_meta(step.tx(), artifact)?;
+            let mut restored_state = None;
+            let mut new_checkpoint_hash = None;
+            if with_state {
+                let hash = target_ver
+                    .state_checkpoint_hash
+                    .as_deref()
+                    .ok_or_else(|| bad(format!("version {version} has no state checkpoint")))?;
+                let raw = blobs
+                    .get(hash)?
+                    .ok_or_else(|| bad("state checkpoint blob is missing"))?;
+                let state: Value = serde_json::from_slice(&raw).map_err(|e| bad(e.to_string()))?;
+                validate_state_json(&state).map_err(bad)?;
+                state_rev += 1;
+                state_schema_version = target_ver.state_schema_version;
+                let state_json = serde_json::to_string(&state).map_err(|e| bad(e.to_string()))?;
+                step.tx()
+                    .execute(
+                        "UPDATE living_artifact_state
+                         SET state_rev = ?2, state_schema_version = ?3, state_json = ?4
+                         WHERE artifact_id = ?1",
+                        params![
+                            artifact.to_string(),
+                            state_rev.cast_signed(),
+                            i64::from(state_schema_version),
+                            state_json,
+                        ],
+                    )
+                    .map_err(StoreError::from)?;
+                new_checkpoint_hash = Some(hash.to_owned());
+                restored_state = Some(state);
+            }
+            let next_version = summary.latest_version + 1;
+            let note = Some(format!(
+                "Restored {} from v{version}",
+                if with_state { "checkpoint" } else { "content" }
+            ));
+            step.tx()
+                .execute(
+                    "INSERT INTO living_artifact_versions (
+                         artifact_id, version, files_manifest_json, state_schema_version,
+                         state_checkpoint_hash, note, created_at_ms
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        artifact.to_string(),
+                        next_version.cast_signed(),
+                        json(&target_ver.files),
+                        i64::from(state_schema_version),
+                        new_checkpoint_hash,
+                        note,
+                        now.cast_signed(),
+                    ],
+                )
+                .map_err(StoreError::from)?;
+            step.tx()
+                .execute(
+                    "UPDATE living_artifacts
+                     SET latest_version = ?2, state_schema_version = ?3,
+                         state_rev = ?4, updated_at_ms = ?5
+                     WHERE id = ?1",
+                    params![
+                        artifact.to_string(),
+                        next_version.cast_signed(),
+                        i64::from(state_schema_version),
+                        state_rev.cast_signed(),
+                        now.cast_signed(),
+                    ],
+                )
+                .map_err(StoreError::from)?;
+            prune_old_versions(step.tx(), artifact)?;
+            let updated = LivingArtifactSummary {
+                latest_version: next_version,
+                state_schema_version,
+                state_rev,
+                has_errors: false,
+                updated_at_ms: now,
+                ..summary
+            };
+            publish_summary(step, &updated);
+            emit_event(
+                step,
+                artifact,
+                LivingArtifactEvent::VersionUpdated {
+                    summary: updated.clone(),
+                },
+            );
+            if let Some(state) = restored_state {
+                emit_event(
+                    step,
+                    artifact,
+                    LivingArtifactEvent::StateUpdated {
+                        state_rev,
+                        state_schema_version,
+                        state,
+                    },
+                );
+            }
+            Ok(updated)
+        }
+    }
+}
+
+pub fn delete(step: &mut Step, artifact: LivingArtifactId) -> Result<()> {
+    let key = artifact.to_string();
+    let changed = step
+        .tx()
+        .execute("DELETE FROM living_artifacts WHERE id = ?1", [&key])
+        .map_err(StoreError::from)?;
+    if changed == 0 {
+        return Err(gone(NOT_FOUND));
+    }
+    for sql in [
+        "DELETE FROM living_artifact_versions WHERE artifact_id = ?1",
+        "DELETE FROM living_artifact_state WHERE artifact_id = ?1",
+        "DELETE FROM living_artifact_receipts WHERE artifact_id = ?1",
+        "DELETE FROM living_artifact_diagnostics WHERE artifact_id = ?1",
+    ] {
+        step.tx().execute(sql, [&key]).map_err(StoreError::from)?;
+    }
+    step.show(News::LivingArtifact {
+        artifact,
+        summary: None,
+    });
+    emit_event(step, artifact, LivingArtifactEvent::Deleted);
+    Ok(())
+}
+
+pub fn delete_for_thread(step: &mut Step, thread: ThreadId) -> Result<()> {
+    delete_by_scope(step, "thread", &thread.to_string())
+}
+
+pub fn delete_for_space(step: &mut Step, space: SpaceId) -> Result<()> {
+    delete_by_scope(step, "space", &space.to_string())
+}
+
+pub fn delete_for_project(step: &mut Step, project: ProjectId) -> Result<()> {
+    delete_by_scope(step, "project", &project.to_string())
+}
+
+pub fn fit(step: &mut Step) -> Result<()> {
+    let removed: Vec<ProjectId> = step
+        .index()
+        .state
+        .projects
+        .keys()
+        .filter(|project| !step.settings().projects.contains_key(*project))
+        .copied()
+        .collect();
+    for project in removed {
+        delete_for_project(step, project)?;
+    }
+    Ok(())
+}
+
+fn delete_by_scope(step: &mut Step, scope_kind: &str, scope_id: &str) -> Result<()> {
+    let mut query = step
+        .tx()
+        .prepare("SELECT id FROM living_artifacts WHERE scope_kind = ?1 AND scope_id = ?2")
+        .map_err(StoreError::from)?;
+    let ids: Vec<LivingArtifactId> = query
+        .query_map(params![scope_kind, scope_id], |row| row.get::<_, String>(0))
+        .map_err(StoreError::from)?
+        .filter_map(|res| res.ok().and_then(|s| s.parse().ok()))
+        .collect();
+    drop(query);
+    for artifact in ids {
+        delete(step, artifact)?;
+    }
+    Ok(())
+}
+
+fn verify_scope_exists(step: &Step, scope: LivingArtifactScope) -> Result<()> {
+    let exists = match scope {
+        LivingArtifactScope::Thread(thread) => step.index().threads.contains_key(&thread),
+        LivingArtifactScope::Space(space) => step.index().spaces.contains_key(&space),
+        LivingArtifactScope::Project(project) => step.settings().projects.contains_key(&project),
+    };
+    if !exists {
+        return Err(bad("target scope does not exist"));
+    }
+    Ok(())
+}
+
+pub fn report_diagnostic(
+    step: &mut Step,
+    artifact: LivingArtifactId,
+    version: u64,
+    message: &str,
+    source: Option<String>,
+    line: Option<u32>,
+) -> Result<()> {
+    let summary = load_summary(step.tx(), artifact)?;
+    if version != summary.latest_version {
+        return Ok(());
+    }
+    let truncated = truncate_utf8_bytes(message, MAX_DIAGNOSTIC_MESSAGE_BYTES).to_owned();
+    let now = step.now_ms();
+    step.tx()
+        .execute(
+            "INSERT INTO living_artifact_diagnostics (artifact_id, version, message, source, line, at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                artifact.to_string(),
+                version.cast_signed(),
+                truncated,
+                source,
+                line.map(i64::from),
+                now.cast_signed(),
+            ],
+        )
+        .map_err(StoreError::from)?;
+
+    step.tx()
+        .execute(
+            "DELETE FROM living_artifact_diagnostics
+             WHERE artifact_id = ?1
+               AND seq NOT IN (
+                   SELECT seq FROM living_artifact_diagnostics
+                   WHERE artifact_id = ?1
+                   ORDER BY seq DESC
+                   LIMIT ?2
+               )",
+            params![artifact.to_string(), MAX_DIAGNOSTICS_PER_ARTIFACT as i64],
+        )
+        .map_err(StoreError::from)?;
+
+    let diagnostic = ArtifactDiagnostic {
+        version,
+        message: truncated,
+        source,
+        line,
+        at_ms: now,
+    };
+    if !summary.has_errors {
+        let updated = LivingArtifactSummary {
+            has_errors: true,
+            ..summary
+        };
+        publish_summary(step, &updated);
+    }
+    emit_event(
+        step,
+        artifact,
+        LivingArtifactEvent::Diagnostic { diagnostic },
+    );
+    Ok(())
+}
+
+pub fn read_for_client(
+    db: &Connection,
+    blobs: &BlobStore,
+    artifact: LivingArtifactId,
+    version: Option<u64>,
+    known_state_rev: Option<u64>,
+    known_hashes: &BTreeSet<String>,
+) -> Result<ReadLivingArtifactReply> {
+    let summary = load_summary(db, artifact)?;
+    let target_version = version.unwrap_or(summary.latest_version);
+    let version_info = load_version(db, artifact, target_version)?;
+    let (state_rev, _, state) = load_state(db, artifact)?;
+    let state = (known_state_rev != Some(state_rev)).then_some(state);
+    let diagnostics = load_diagnostics(db, artifact, target_version)?;
+    let mut missing = BTreeMap::new();
+    for (path, meta) in &version_info.files {
+        if known_hashes.contains(&meta.hash) || missing.contains_key(&meta.hash) {
+            continue;
+        }
+        let raw = blobs
+            .get(&meta.hash)?
+            .ok_or_else(|| bad(format!("living artifact blob missing for {path}")))?;
+        missing.insert(meta.hash.clone(), Bytes(raw));
+    }
+    Ok(ReadLivingArtifactReply {
+        summary,
+        version: version_info,
+        state,
+        blobs: missing,
+        diagnostics,
+    })
+}
+
+pub fn referenced_blobs(db: &Connection) -> Stored<BTreeSet<String>> {
+    let mut query = db.prepare(
+        "SELECT files_manifest_json, state_checkpoint_hash FROM living_artifact_versions",
+    )?;
+    let mut rows = query.query([])?;
+    let mut hashes = BTreeSet::new();
+    while let Some(row) = rows.next()? {
+        let manifest_json = text(row, 0)?;
+        let manifest: ArtifactManifest = parse(&manifest_json)?;
+        for meta in manifest.values() {
+            hashes.insert(meta.hash.clone());
+        }
+        let checkpoint: Option<String> = row.get(1)?;
+        if let Some(hash) = checkpoint {
+            hashes.insert(hash);
+        }
+    }
+    Ok(hashes)
+}
+
+pub fn pack_transfer_blobs(db_path: &Path, blobs: &BlobStore) -> Result<()> {
+    let _gc = blobs.hold_gc();
+    let conn = Connection::open(db_path).map_err(StoreError::from)?;
+    let hashes = referenced_blobs(&conn)?;
+    if hashes.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction().map_err(StoreError::from)?;
+    tx.execute(
+        "CREATE TABLE IF NOT EXISTS living_artifact_transfer_blobs (
+             hash TEXT PRIMARY KEY,
+             gzip_bytes BLOB NOT NULL
+         ) STRICT, WITHOUT ROWID",
+        [],
+    )
+    .map_err(StoreError::from)?;
+    {
+        let mut insert = tx
+            .prepare(
+                "INSERT OR REPLACE INTO living_artifact_transfer_blobs (hash, gzip_bytes)
+                 VALUES (?1, ?2)",
+            )
+            .map_err(StoreError::from)?;
+        for hash in hashes {
+            match blobs.get_compressed(&hash) {
+                Ok(Some(compressed)) => {
+                    insert
+                        .execute(params![hash, compressed])
+                        .map_err(StoreError::from)?;
+                }
+                Ok(None) => {
+                    tracing::warn!(%hash, "skipping missing living artifact blob during gateway transfer");
+                }
+                Err(error) => {
+                    meh_telemetry::report!(
+                        error,
+                        "skipping unreadable living artifact blob during gateway transfer"
+                    );
+                }
+            }
+        }
+    }
+    tx.commit().map_err(StoreError::from)?;
+    meh_daemon_common::private::bring_to_disk(db_path).map_err(StoreError::from)?;
+    Ok(())
+}
+
+pub fn unpack_transfer_blobs(tx: &Connection, blobs: &BlobStore) -> Result<()> {
+    let has_table: bool = tx
+        .query_row(
+            "SELECT EXISTS (
+                 SELECT 1 FROM sqlite_schema
+                 WHERE type = 'table' AND name = 'living_artifact_transfer_blobs'
+             )",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)?;
+    if !has_table {
+        return Ok(());
+    }
+    let _gc = blobs.hold_gc();
+    {
+        let mut query = tx
+            .prepare("SELECT hash, gzip_bytes FROM living_artifact_transfer_blobs")
+            .map_err(StoreError::from)?;
+        let mut rows = query.query([]).map_err(StoreError::from)?;
+        while let Some(row) = rows.next().map_err(StoreError::from)? {
+            let hash: String = row.get(0).map_err(StoreError::from)?;
+            let compressed: Vec<u8> = row.get(1).map_err(StoreError::from)?;
+            blobs.put_compressed(&hash, &compressed)?;
+        }
+    }
+    tx.execute("DROP TABLE living_artifact_transfer_blobs", [])
+        .map_err(StoreError::from)?;
+    Ok(())
+}
+
+fn load_state_meta(db: &Connection, artifact: LivingArtifactId) -> Result<(u64, u32)> {
+    let row = db
+        .query_row(
+            "SELECT state_rev, state_schema_version
+             FROM living_artifact_state WHERE artifact_id = ?1",
+            [artifact.to_string()],
+            |row| {
+                let rev: i64 = row.get(0)?;
+                let schema: i64 = row.get(1)?;
+                Ok((rev, schema))
+            },
+        )
+        .optional()
+        .map_err(StoreError::from)?
+        .ok_or_else(|| gone(NOT_FOUND))?;
+    Ok((row.0.cast_unsigned(), row.1 as u32))
+}
+
+fn record_receipt(
+    db: &Connection,
+    artifact: LivingArtifactId,
+    operation_id: &str,
+    receipt: &AppliedReceipt,
+) -> Result<()> {
+    let next_seq: i64 = db
+        .query_row(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM living_artifact_receipts WHERE artifact_id = ?1",
+            [artifact.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)?;
+    db.execute(
+        "INSERT OR REPLACE INTO living_artifact_receipts (artifact_id, operation_id, seq, outcome_json)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![artifact.to_string(), operation_id, next_seq, json(receipt)],
+    )
+    .map_err(StoreError::from)?;
+    db.execute(
+        "DELETE FROM living_artifact_receipts
+         WHERE artifact_id = ?1
+           AND seq NOT IN (
+               SELECT seq FROM living_artifact_receipts
+               WHERE artifact_id = ?1
+               ORDER BY seq DESC
+               LIMIT ?2
+           )",
+        params![artifact.to_string(), MAX_RECEIPTS_PER_ARTIFACT as i64],
+    )
+    .map_err(StoreError::from)?;
+    Ok(())
+}
+
+fn prune_old_versions(db: &Connection, artifact: LivingArtifactId) -> Result<()> {
+    db.execute(
+        "DELETE FROM living_artifact_versions
+         WHERE artifact_id = ?1
+           AND version NOT IN (
+               SELECT version FROM living_artifact_versions
+               WHERE artifact_id = ?1
+               ORDER BY version DESC
+               LIMIT ?2
+           )
+           AND version NOT IN (
+               SELECT version FROM living_artifact_versions
+               WHERE artifact_id = ?1
+                 AND state_checkpoint_hash IS NOT NULL
+               ORDER BY version DESC
+               LIMIT ?3
+           )",
+        params![
+            artifact.to_string(),
+            RETAINED_VERSIONS as i64,
+            RETAINED_CHECKPOINTS as i64
+        ],
+    )
+    .map_err(StoreError::from)?;
+    Ok(())
+}
+
+fn publish_summary(step: &mut Step, summary: &LivingArtifactSummary) {
+    step.show(News::LivingArtifact {
+        artifact: summary.id,
+        summary: Some(Box::new(summary.clone())),
+    });
+}
+
+fn emit_event(step: &mut Step, artifact: LivingArtifactId, event: LivingArtifactEvent) {
+    step.change(move |state: &mut State| {
+        state.publish_event(artifact, event);
+    });
+}

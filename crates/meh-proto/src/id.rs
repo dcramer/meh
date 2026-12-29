@@ -107,6 +107,7 @@ ids! {
     ParcelId,
     ClickId,
     PermissionId,
+    LivingArtifactId,
 }
 
 impl ChatId {

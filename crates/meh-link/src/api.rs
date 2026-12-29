@@ -17,6 +17,7 @@ pub mod gateway_migration;
 pub mod gateway_rpc;
 pub mod github;
 pub mod icons;
+pub mod living_artifacts;
 pub mod mcp;
 pub mod members;
 pub mod mismatches;
@@ -55,6 +56,7 @@ pub use endpoint::Endpoint;
 pub use error::{ErrorCode, Problem};
 pub use gateway_rpc::{GatewayEnvelope, GatewayRequest};
 pub use github::{GitHub, GitHubRepository};
+pub use living_artifacts::LivingArtifacts;
 pub use notifications::{LastHere, Notification, Notifications};
 pub use panel_unseen::{PanelItem, UnseenItems};
 pub use projects::ProjectsThere;
@@ -95,9 +97,10 @@ use meh_proto::{
     },
     extension::ExtensionMetadata,
     id::{
-        ChatId, ConnectorId, DeviceId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId,
-        SpaceId, ThreadId,
+        ChatId, ConnectorId, DeviceId, LivingArtifactId, MessageId, PermissionId, ProfileId,
+        ProjectId, QuestionId, SpaceId, ThreadId,
     },
+    living_artifact::LivingArtifactSummary,
     pr::{PrCard, PrId},
     profile::{Account, Harness, Model},
     quota::Reading,
@@ -138,6 +141,12 @@ pub struct Index {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub spaces: Spaces,
+    #[serde(
+        default,
+        deserialize_with = "known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub living_artifacts: LivingArtifacts,
     pub workers: BTreeMap<DeviceId, WorkerInfo>,
     pub quotas: BTreeMap<ProfileId, Vec<Reading>>,
     #[serde(default)]
@@ -641,6 +650,10 @@ impl Index {
                 }
                 self.state.spaces = spaces::refs(&self.spaces);
             }
+            News::LivingArtifact { artifact, summary } => match summary {
+                Some(summary) => drop(self.living_artifacts.insert(artifact, *summary)),
+                None => drop(self.living_artifacts.remove(&artifact)),
+            },
             News::ThreadGone { thread } => {
                 self.threads.remove(&thread);
                 self.held_messages.remove(&thread);
@@ -798,6 +811,10 @@ pub enum News {
     Space {
         space: SpaceId,
         summary: Option<Box<SpaceSummary>>,
+    },
+    LivingArtifact {
+        artifact: LivingArtifactId,
+        summary: Option<Box<LivingArtifactSummary>>,
     },
     HeldMessages {
         thread: ThreadId,

@@ -243,3 +243,210 @@ fn a_chat_is_only_reached_by_a_device_that_has_it() {
     assert!(finishes(work));
     assert!(!finishes(own));
 }
+
+#[test]
+fn living_artifact_authorization_enforces_thread_space_project_and_promotion_boundaries() {
+    use meh_link::api::{
+        SpaceSummary,
+        living_artifacts::{
+            CreateLivingArtifactRequest, ManageArtifactAction, WorkerManageLivingArtifactRequest,
+            WorkerReadLivingArtifactRequest,
+        },
+    };
+    use meh_proto::{
+        id::LivingArtifactId,
+        living_artifact::{
+            INDEX_HTML, LivingArtifactKind, LivingArtifactScope, LivingArtifactSummary,
+        },
+    };
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let mut index = Index::default();
+    let (dev_a, dev_b) = (DeviceId::made_at(1), DeviceId::made_at(2));
+    for (id, name) in [(dev_a, "laptop"), (dev_b, "server")] {
+        index.state.add_device(Introduction {
+            id,
+            key: DeviceKey::generate().public(),
+            name: name.into(),
+            kind: DeviceKind::Computer,
+        });
+    }
+    let (proj_a, proj_b) = (ProjectId::made_at(1), ProjectId::made_at(2));
+    let chat = ChatId::made_at(1);
+    let space = SpaceId::made_at(1);
+    let profile = ProfileId::made_at(1);
+    index.state.projects.insert(proj_a, Project::default());
+    index.state.projects.insert(proj_b, Project::default());
+    index.state.chats.insert(chat, ChatRoom::default());
+
+    let [t_proj, t_other, t_chat, t_space] = [1, 2, 3, 4].map(ThreadId::made_at);
+    index
+        .threads
+        .insert(t_proj, Listed::new(dev_a, proj_a, summary(profile)));
+    index
+        .threads
+        .insert(t_other, Listed::new(dev_a, proj_b, summary(profile)));
+    index
+        .threads
+        .insert(t_chat, Listed::new(dev_a, chat, summary(profile)));
+    index
+        .threads
+        .insert(t_space, Listed::new(dev_a, space, summary(profile)));
+    index.spaces.insert(
+        space,
+        SpaceSummary {
+            thread_id: t_space,
+            owner_device_id: dev_a,
+            name: "Launch".into(),
+            group: None,
+            icon: None,
+            linked_projects: BTreeSet::from([proj_a]),
+            inputs_rev: 1,
+            has_begun: true,
+            unavailable: false,
+            deleting: false,
+        },
+    );
+
+    let put_artifact = |index: &mut Index, seed: u64, scope: LivingArtifactScope| {
+        let id = LivingArtifactId::made_at(seed);
+        index.living_artifacts.insert(
+            id,
+            LivingArtifactSummary {
+                id,
+                kind: LivingArtifactKind::Widget,
+                scope,
+                name: "W".into(),
+                icon: None,
+                latest_version: 1,
+                state_schema_version: 1,
+                state_rev: 0,
+                has_errors: false,
+                created_at_ms: 1,
+                updated_at_ms: 1,
+                archived_at_ms: None,
+            },
+        );
+        id
+    };
+    let art_proj_thread = put_artifact(&mut index, 10, LivingArtifactScope::Thread(t_proj));
+    let art_other_thread = put_artifact(&mut index, 11, LivingArtifactScope::Thread(t_other));
+    let art_chat_thread = put_artifact(&mut index, 12, LivingArtifactScope::Thread(t_chat));
+    let art_space = put_artifact(&mut index, 13, LivingArtifactScope::Space(space));
+    let art_proj_b = put_artifact(&mut index, 14, LivingArtifactScope::Project(proj_b));
+
+    let may = |dev, what: WorkerRequest| authorization::may_ask(&index, dev, &what).is_ok();
+    let create = |thread, scope| -> WorkerRequest {
+        worker_rpc::CreateLivingArtifact {
+            request: Box::new(CreateLivingArtifactRequest {
+                thread,
+                kind: LivingArtifactKind::Widget,
+                scope,
+                name: "X".into(),
+                icon: None,
+                files: BTreeMap::from([(
+                    INDEX_HTML.to_owned(),
+                    meh_link::pairing::Bytes(b"<h1>x</h1>".to_vec()),
+                )]),
+                initial_state: None,
+                idempotency_key: None,
+            }),
+        }
+        .into()
+    };
+    let read = |thread, artifact| -> WorkerRequest {
+        worker_rpc::ReadLivingArtifact {
+            request: WorkerReadLivingArtifactRequest {
+                thread,
+                artifact,
+                version: None,
+                include_files: vec![],
+                include_state: false,
+                include_diagnostics: false,
+            },
+        }
+        .into()
+    };
+    let promote = |thread, artifact, target| -> WorkerRequest {
+        worker_rpc::ManageLivingArtifact {
+            request: WorkerManageLivingArtifactRequest {
+                thread,
+                artifact,
+                action: ManageArtifactAction::Promote { target },
+            },
+        }
+        .into()
+    };
+
+    assert!(may(
+        dev_a,
+        create(t_proj, LivingArtifactScope::Thread(t_proj))
+    ));
+    assert!(may(
+        dev_a,
+        create(t_proj, LivingArtifactScope::Project(proj_a))
+    ));
+    assert!(!may(
+        dev_a,
+        create(t_proj, LivingArtifactScope::Project(proj_b))
+    ));
+    assert!(!may(
+        dev_b,
+        create(t_proj, LivingArtifactScope::Thread(t_proj))
+    ));
+
+    assert!(may(
+        dev_a,
+        create(t_space, LivingArtifactScope::Space(space))
+    ));
+    assert!(may(
+        dev_a,
+        create(t_space, LivingArtifactScope::Project(proj_a))
+    ));
+    assert!(!may(
+        dev_a,
+        create(t_space, LivingArtifactScope::Project(proj_b))
+    ));
+    assert!(!may(
+        dev_b,
+        create(t_space, LivingArtifactScope::Space(space))
+    ));
+
+    assert!(may(dev_a, read(t_proj, art_proj_thread)));
+    assert!(!may(dev_a, read(t_proj, art_other_thread)));
+    assert!(!may(dev_a, read(t_proj, art_proj_b)));
+    assert!(may(dev_a, read(t_space, art_space)));
+
+    assert!(may(
+        dev_a,
+        promote(
+            t_proj,
+            art_proj_thread,
+            LivingArtifactScope::Project(proj_a)
+        )
+    ));
+    assert!(!may(
+        dev_a,
+        promote(
+            t_proj,
+            art_proj_thread,
+            LivingArtifactScope::Project(proj_b)
+        )
+    ));
+    assert!(may(
+        dev_a,
+        promote(t_space, art_space, LivingArtifactScope::Project(proj_a))
+    ));
+    assert!(!may(
+        dev_a,
+        promote(t_space, art_space, LivingArtifactScope::Project(proj_b))
+    ));
+    assert!(!may(
+        dev_a,
+        promote(
+            t_chat,
+            art_chat_thread,
+            LivingArtifactScope::Project(proj_a)
+        )
+    ));
+}

@@ -2,6 +2,7 @@ use super::super::{AgentGateway, answers};
 use crate::{
     components::{
         github::{self, tests::Desk},
+        living_artifacts,
         spaces::tests::{keep_space, owned_by},
     },
     now_ms,
@@ -12,6 +13,11 @@ use meh_link::{
     api::{
         Finished, GatewayEnvelope, GatewayRequest, Report, StartThread, SuggestionAct,
         ThreadCommand, ThreadRequest, WorkerInfo, WorkerRequest, gateway_rpc,
+        living_artifacts::{
+            CreateLivingArtifactRequest, EditLivingArtifactRequest, ManageArtifactAction,
+            WorkerListLivingArtifactsRequest, WorkerManageLivingArtifactRequest,
+            WorkerMutateLivingArtifactStateRequest, WorkerReadLivingArtifactRequest,
+        },
         mismatches::{Mismatch, NumberedMismatch, Was},
         spaces::{SpaceIconChange, SpaceIconOverride, SpaceMemorySnapshot},
         thread_rpc,
@@ -19,6 +25,7 @@ use meh_link::{
         usage::{Ended, TurnUsed},
         worker_rpc,
     },
+    pairing::Bytes,
     shared::{AskedFor, Export, ExportTo, McpServer, SkillOrigin, State, Where},
     system_load::SystemLoad,
 };
@@ -28,8 +35,11 @@ use meh_proto::{
     extension::{CODE, MANIFEST, Package},
     folder::{Found, Look, Seen},
     id::{
-        ConnectorId, DeviceId, EditId, MessageId, ProfileId, ProjectId, QuestionId,
-        SecretRequestId, SpaceId, SuggestionId, ThreadId, WaitId,
+        ConnectorId, DeviceId, EditId, LivingArtifactId, MessageId, ProfileId, ProjectId,
+        QuestionId, SecretRequestId, SpaceId, SuggestionId, ThreadId, WaitId,
+    },
+    living_artifact::{
+        INDEX_HTML, LivingArtifactKind, LivingArtifactScope, StateMutation, StateOp,
     },
     pr::{NewPr, PULL_REQUEST_PANEL, PrChange, PrId},
     profile::{Account, Harness},
@@ -253,7 +263,12 @@ fn turn(project: ProjectId) -> TurnUsed {
     }
 }
 
-fn next(last: Option<&WorkerRequest>, project: ProjectId, by: DeviceId) -> Vec<WorkerRequest> {
+fn next(
+    last: Option<&WorkerRequest>,
+    project: ProjectId,
+    by: DeviceId,
+    artifact: LivingArtifactId,
+) -> Vec<WorkerRequest> {
     let one = match last {
         None => worker_rpc::Computers {
             target: project.into(),
@@ -436,15 +451,104 @@ fn next(last: Option<&WorkerRequest>, project: ProjectId, by: DeviceId) -> Vec<W
             }),
         }
         .into(),
-        Some(WorkerRequest::UpdateSpace(_)) => return vec![],
+        Some(WorkerRequest::UpdateSpace(_)) => worker_rpc::CreateLivingArtifact {
+            request: Box::new(CreateLivingArtifactRequest {
+                thread: parent(),
+                kind: LivingArtifactKind::Widget,
+                scope: LivingArtifactScope::Thread(parent()),
+                name: "Widget".into(),
+                icon: None,
+                files: BTreeMap::from([(
+                    INDEX_HTML.to_owned(),
+                    Bytes(b"<h1>Widget</h1>".to_vec()),
+                )]),
+                initial_state: Some(json!({"count": 0})),
+                idempotency_key: Some("every-request-create".into()),
+            }),
+        }
+        .into(),
+        Some(WorkerRequest::CreateLivingArtifact(_)) => worker_rpc::EditLivingArtifact {
+            request: Box::new(EditLivingArtifactRequest {
+                thread: parent(),
+                artifact,
+                expected_version: 1,
+                expected_state_rev: None,
+                file: None,
+                edits: vec![],
+                put_files: BTreeMap::from([(
+                    INDEX_HTML.to_owned(),
+                    Bytes(b"<h1>Updated</h1>".to_vec()),
+                )]),
+                delete_files: vec![],
+                state_ops: vec![],
+                next_state_schema_version: None,
+                save_checkpoint: false,
+                note: Some("Update".into()),
+            }),
+        }
+        .into(),
+        Some(WorkerRequest::EditLivingArtifact(_)) => worker_rpc::ReadLivingArtifact {
+            request: WorkerReadLivingArtifactRequest {
+                thread: parent(),
+                artifact,
+                version: None,
+                include_files: vec![INDEX_HTML.to_owned()],
+                include_state: true,
+                include_diagnostics: true,
+            },
+        }
+        .into(),
+        Some(WorkerRequest::ReadLivingArtifact(_)) => worker_rpc::MutateLivingArtifactState {
+            request: Box::new(WorkerMutateLivingArtifactStateRequest {
+                thread: parent(),
+                artifact,
+                mutation: StateMutation {
+                    operation_id: "op-1".into(),
+                    base_state_rev: 0,
+                    base_content_version: Some(2),
+                    state_schema_version: 1,
+                    ops: vec![StateOp::Set {
+                        path: vec!["count".into()],
+                        value: json!(1),
+                    }],
+                },
+            }),
+        }
+        .into(),
+        Some(WorkerRequest::MutateLivingArtifactState(_)) => worker_rpc::ListLivingArtifacts {
+            request: WorkerListLivingArtifactsRequest {
+                thread: parent(),
+                scope: None,
+                include_archived: false,
+                query: None,
+                limit: None,
+            },
+        }
+        .into(),
+        Some(WorkerRequest::ListLivingArtifacts(_)) => worker_rpc::ManageLivingArtifact {
+            request: WorkerManageLivingArtifactRequest {
+                thread: parent(),
+                artifact,
+                action: ManageArtifactAction::Rename {
+                    name: "Renamed".into(),
+                    icon: None,
+                },
+            },
+        }
+        .into(),
+        Some(WorkerRequest::ManageLivingArtifact(_)) => return vec![],
     };
     vec![one]
 }
 
-fn every_request(project: ProjectId, by: DeviceId) -> Vec<WorkerRequest> {
+fn every_request(
+    project: ProjectId,
+    by: DeviceId,
+    artifact: LivingArtifactId,
+) -> Vec<WorkerRequest> {
     let mut all: Vec<WorkerRequest> = vec![];
     loop {
-        let more = next(all.last(), project, by);
+        let more = next(all.last(), project, by, artifact);
         if more.is_empty() {
             return all;
         }
@@ -588,10 +692,28 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
     };
     gateway.with(|core| github::note_click(&mut core.view(), by, &click));
 
+    let seeded_artifact = living_artifacts::create_for_worker(
+        &gateway,
+        &CreateLivingArtifactRequest {
+            thread: parent(),
+            kind: LivingArtifactKind::Widget,
+            scope: LivingArtifactScope::Thread(parent()),
+            name: "Seeded".into(),
+            icon: None,
+            files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Seed</h1>".to_vec()))]),
+            initial_state: Some(json!({"count": 0})),
+            idempotency_key: None,
+        },
+        |_| Ok(()),
+    )
+    .unwrap()
+    .summary
+    .id;
+
     let asks = AgentGateway::new(gateway.clone(), by);
     assert_eq!(gateway.index().skill_source(&shop), None);
     let mut before = desk.bench.settings_and_secrets();
-    for what in every_request(project, by) {
+    for what in every_request(project, by, seeded_artifact) {
         let is_a_wanted_skill = matches!(what, WorkerRequest::WantSkill(_));
         let is_refused = matches!(&what, WorkerRequest::Thread(worker_rpc::Thread { command, .. }) if !is_for_agents(command));
         let said = format!("{what:?}");

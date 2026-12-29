@@ -5,8 +5,8 @@ use super::{
 };
 use crate::{
     components::{
-        agents, connectors, devices, exports, extensions, github, members, notifications, programs,
-        projects, skills, threads, todos, updates, usage,
+        agents, connectors, devices, exports, extensions, github, living_artifacts, members,
+        notifications, programs, projects, skills, threads, todos, updates, usage,
     },
     shared::{api::Routes, settings},
 };
@@ -22,6 +22,7 @@ pub fn routes() -> Routes {
         .and(extensions::routes())
         .and(github::routes())
         .and(icons::routes())
+        .and(living_artifacts::routes())
         .and(members::routes())
         .and(index_stream::routes())
         .and(notifications::routes())

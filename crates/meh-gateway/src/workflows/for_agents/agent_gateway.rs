@@ -1,7 +1,7 @@
 use crate::{
     Gateway, GatewayError, Keep, Result, View, While,
     components::{
-        connectors, exports, github, skills,
+        connectors, exports, github, living_artifacts, skills,
         threads::{self, has_heard_from_all},
         usage,
     },
@@ -58,6 +58,62 @@ fn without_links(content: Vec<Block>) -> Vec<Block> {
 impl AgentGateway {
     pub fn new(gateway: Gateway, device: DeviceId) -> Self {
         Self { gateway, device }
+    }
+
+    pub fn gateway(&self) -> &Gateway {
+        &self.gateway
+    }
+
+    pub fn create_living_artifact(
+        &self,
+        req: &meh_link::api::living_artifacts::CreateLivingArtifactRequest,
+        authorize: impl Fn(&Index) -> Result<()>,
+    ) -> Result<meh_link::api::living_artifacts::CreateLivingArtifactReply> {
+        living_artifacts::create_for_worker(&self.gateway, req, authorize)
+    }
+
+    pub fn edit_living_artifact(
+        &self,
+        req: &meh_link::api::living_artifacts::EditLivingArtifactRequest,
+        authorize: impl FnOnce(&Index) -> Result<()>,
+    ) -> Result<meh_link::api::living_artifacts::EditLivingArtifactReply> {
+        living_artifacts::edit_for_worker(&self.gateway, req, authorize)
+    }
+
+    pub fn read_living_artifact(
+        &self,
+        req: &meh_link::api::living_artifacts::WorkerReadLivingArtifactRequest,
+        authorize: impl FnOnce(&Index) -> Result<()>,
+    ) -> Result<meh_link::api::living_artifacts::WorkerReadLivingArtifactReply> {
+        living_artifacts::read_for_worker(&self.gateway, req, authorize)
+    }
+
+    pub fn mutate_living_artifact_state(
+        &self,
+        req: &meh_link::api::living_artifacts::WorkerMutateLivingArtifactStateRequest,
+        authorize: impl FnOnce(&Index) -> Result<()>,
+    ) -> Result<meh_proto::living_artifact::StateMutationOutcome> {
+        living_artifacts::mutate_state_for_worker(&self.gateway, req, authorize)
+    }
+
+    pub fn list_living_artifacts(
+        &self,
+        req: &meh_link::api::living_artifacts::WorkerListLivingArtifactsRequest,
+        authorize: impl FnOnce(
+            &Index,
+        ) -> Result<
+            std::collections::BTreeSet<meh_proto::living_artifact::LivingArtifactScope>,
+        >,
+    ) -> Result<Vec<meh_proto::living_artifact::LivingArtifactSummary>> {
+        living_artifacts::list_for_worker(&self.gateway, req, authorize)
+    }
+
+    pub fn manage_living_artifact(
+        &self,
+        req: &meh_link::api::living_artifacts::WorkerManageLivingArtifactRequest,
+        authorize: impl FnOnce(&Index) -> Result<()>,
+    ) -> Result<meh_proto::living_artifact::LivingArtifactSummary> {
+        living_artifacts::manage_for_worker(&self.gateway, req, authorize)
     }
 
     pub fn device(&self) -> DeviceId {

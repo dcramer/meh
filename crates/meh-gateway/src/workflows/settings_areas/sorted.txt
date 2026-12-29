@@ -21,7 +21,10 @@ Only reads
   GetProjectSkills
   GetThreadSkills
   GetUsage
+  ListLivingArtifacts
   LookForRelease
+  ReadLivingArtifact
+  ReadLivingArtifactBlob
   TryConnector
 
 Needs a yes
@@ -67,6 +70,7 @@ Yours alone
   CloseTerminal
   CreateSpace
   DeclinePermission
+  DeleteLivingArtifact
   DeleteSpace
   DeleteSpaceFile
   EndAgentSignIn
@@ -158,6 +162,7 @@ A thread's own
   EditGoal
   EditMessage
   FetchFromPort
+  FollowLivingArtifact
   FollowScreen
   FollowThread
   GetBlob
@@ -181,9 +186,11 @@ A thread's own
   ListTurns
   LookAtPanel
   LookInFolder
+  ManageLivingArtifact
   MarkPanelSeen
   MarkUnread
   MoveMessage
+  MutateLivingArtifactState
   NoteOpened
   OpenResource
   PinThread
@@ -192,6 +199,7 @@ A thread's own
   ReadTurn
   RemoveMessage
   RenameThread
+  ReportLivingArtifactDiagnostic
   RestoreThread
   ResumeGoal
   SayTried

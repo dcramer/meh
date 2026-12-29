@@ -2,8 +2,8 @@ use super::threads as its_threads;
 use crate::{
     Components, Result, Step,
     components::{
-        agents, connectors, devices::metrics, github, notifications, projects, skills, spaces,
-        threads, todos, updates, usage, views,
+        agents, connectors, devices::metrics, github, living_artifacts, notifications, projects,
+        skills, spaces, threads, todos, updates, usage, views,
     },
     shared::{
         devices::{self, others_on_its_computer},
@@ -20,6 +20,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         exports: _,
         extensions: _,
         github: _,
+        living_artifacts: _,
         members: _,
         flags: _,
         notifications: _,
@@ -40,7 +41,17 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     github::forget_devices(step, devices);
     skills::forget_devices(step, devices)?;
     projects::forget_devices(step, devices)?;
+    let finishing_spaces: Vec<_> = step
+        .index()
+        .spaces
+        .iter()
+        .filter(|(_, its)| its.deleting && devices.contains(&its.owner_device_id))
+        .map(|(space, _)| *space)
+        .collect();
     spaces::forget_devices(step, devices)?;
+    for space in finishing_spaces {
+        living_artifacts::delete_for_space(step, space)?;
+    }
     usage::forget(step, profiles)?;
     todos::forget(step, devices, profiles)?;
     threads::forget_writers(step, devices)?;
@@ -66,6 +77,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
         exports: _,
         extensions: _,
         github: _,
+        living_artifacts: _,
         members: _,
         flags: _,
         notifications: _,

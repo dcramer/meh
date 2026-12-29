@@ -4,8 +4,8 @@ use crate::{
     base::Tx,
     components::{
         agents::{self, OpenAi},
-        connectors, exports, extensions, github, members, notifications, programs, projects,
-        skills, spaces, threads, todos, updates, usage, views,
+        connectors, exports, extensions, github, living_artifacts, members, notifications,
+        programs, projects, skills, spaces, threads, todos, updates, usage, views,
     },
     now_ms,
     shared::{
@@ -39,6 +39,7 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
         exports: exports::load()?,
         extensions: extensions::load(tx, &apps, home)?,
         github: github::load(tx)?,
+        living_artifacts: living_artifacts::State::load(tx, home)?,
         members: members::load(tx)?,
         flags: flags::load(tx)?,
         notifications: notifications::load(tx, key)?,
@@ -90,6 +91,7 @@ pub fn show(view: &mut View) {
         exports: _,
         extensions: _,
         github: _,
+        living_artifacts: _,
         members: _,
         flags: _,
         notifications: _,
