@@ -28,7 +28,6 @@ use meh_link::{
         connector_skills::{FileToReview, HIDDEN_CHARACTERS, NotShown},
         github::GitHub,
         permissions::{PermissionState, Question, RequestedSkill, Source as From},
-        settings::Change,
         skill_sources::SkillIsNow,
     },
     shared::{self, SignInUse, SkillOrigin},
@@ -577,24 +576,12 @@ impl AddSkills {
         if settings.skills.contains_key(repository) {
             return Ok(());
         }
-        let sign_in = match settings.extension_repositories.contains_key(repository) {
-            true => settings.sign_in_use(repository),
-            false => SignInUse::Never,
-        };
         let target = settings.resolve_target(self.asked_in);
         let group = settings
             .group_of(target)
             .ok_or_else(|| refused(PROJECT_IS_GONE))?
             .clone();
-        step.set(&Change::AddSkills {
-            repository: repository.clone(),
-            group,
-        })?;
-        step.edit(|state| {
-            let its = state.skills.get_mut(repository);
-            its.into_iter().for_each(|its| its.sign_in = sign_in);
-            Ok(())
-        })?;
+        repositories::list_skills(step, repository, group, SignInUse::Never, false)?;
         let known = self.repository.as_ref().map(RequestedRepository::last_read);
         known.map_or(Ok(()), |its| {
             repositories::keep_access(step, repository, &its.into())

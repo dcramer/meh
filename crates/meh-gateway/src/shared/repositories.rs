@@ -13,7 +13,11 @@ use crate::{
 };
 use meh_daemon_common::git_credentials::CredentialSource;
 use meh_link::{
-    api::background_jobs::{JobKey, JobKind},
+    api::{
+        background_jobs::{JobKey, JobKind},
+        extensions::AddRepository,
+        settings::Change,
+    },
     shared::{self, SignInUse},
 };
 use rusqlite::{Connection, OptionalExtension as _};
@@ -250,6 +254,72 @@ pub fn accept_unproven(step: &Step, listed: &str) -> Result<bool> {
     Ok(true)
 }
 
+pub fn list_skills(
+    step: &mut Step,
+    repository: &str,
+    group: Option<String>,
+    sign_in: SignInUse,
+    raises: bool,
+) -> Result<bool> {
+    let settings = step.settings();
+    let is_new = !settings.skills.contains_key(repository);
+    if is_new {
+        let before = settings
+            .extension_repositories
+            .contains_key(repository)
+            .then(|| settings.sign_in_use(repository));
+        step.set(&Change::AddSkills {
+            repository: repository.to_owned(),
+            group,
+        })?;
+        step.edit(|state| {
+            if let Some(its) = state.skills.get_mut(repository) {
+                its.sign_in = before.unwrap_or(sign_in);
+            }
+            Ok(())
+        })?;
+    }
+    if raises {
+        step.edit(|state| {
+            state.allows_sign_in(repository, sign_in);
+            Ok(())
+        })?;
+    }
+    Ok(is_new)
+}
+
+pub fn list_extensions(
+    step: &mut Step,
+    repository: &str,
+    sign_in: SignInUse,
+    raises: bool,
+) -> Result<bool> {
+    let settings = step.settings();
+    let is_new = !settings.extension_repositories.contains_key(repository);
+    if is_new {
+        let before = settings
+            .skills
+            .contains_key(repository)
+            .then(|| settings.sign_in_use(repository));
+        step.set(&AddRepository {
+            repository: repository.to_owned(),
+        })?;
+        step.edit(|state| {
+            if let Some(its) = state.extension_repositories.get_mut(repository) {
+                its.sign_in = before.unwrap_or(sign_in);
+            }
+            Ok(())
+        })?;
+    }
+    if raises {
+        step.edit(|state| {
+            state.allows_sign_in(repository, sign_in);
+            Ok(())
+        })?;
+    }
+    Ok(is_new)
+}
+
 pub fn accept_manual_add(
     step: &mut Step,
     repository: &str,
@@ -290,7 +360,7 @@ fn failed(
     let why = match error {
         LookError::Error(Error::NotFound(_)) if sign_in != SignInUse::Always => format!(
             "{listed} can't be read any more with what you allowed for it. To use your sign-in \
-             for it, add {listed} again under {where_to_add}"
+             for it, add it again under {where_to_add}"
         ),
         LookError::Moved(to) => format!(
             "{listed} leads to {to} now, and you allowed your sign-in only for {listed}. If \
@@ -298,10 +368,16 @@ fn failed(
         ),
         LookError::Error(error) => return error.into(),
         LookError::AnotherRepository(name) => format!("another repository is called {name} now"),
-        LookError::Unproven { name, .. } => format!(
-            "{name} may be another repository than before, so nothing from it was updated. If it's \
-             the right one, add {listed} again under {where_to_add}"
-        ),
+        LookError::Unproven { name, .. } => {
+            let what = match name.eq_ignore_ascii_case(listed) {
+                true => "it",
+                false => listed,
+            };
+            format!(
+                "{name} may be another repository than before, so nothing from it was updated. If \
+                 it's the right one, add {what} again under {where_to_add}"
+            )
+        }
     };
     Failed {
         why: why.into(),

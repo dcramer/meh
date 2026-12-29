@@ -889,6 +889,38 @@ async fn the_same_commit_doesnt_make_another_private_one_theirs() {
 }
 
 #[tokio::test]
+async fn a_signed_skills_look_allows_the_sign_in_only_for_that_name() {
+    for had_extensions in [false, true] {
+        let library = Library::unlisted(&["a"]).await;
+        library
+            .repository
+            .is_only_readable_with(&[("x-access-token", "gho-1")]);
+        library.office.bench.is_in_github("dana", 1, u64::MAX);
+        if had_extensions {
+            library.office.edits(|state| {
+                let mut its = meh_link::shared::ExtensionRepository::default();
+                its.sign_in = SignInUse::Never;
+                state.extension_repositories.insert(ITS.to_owned(), its);
+            });
+        }
+        let id = library.wants_and_is_asked(json!({"from": ITS})).await;
+        library.office.works();
+        library.says_yes(id, &[]);
+        let (_, heard) = library.hears(id).await;
+        assert!(heard.contains("one of their skill sources now"), "{heard}");
+        let settings = &library.office.gateway.index().state;
+        assert_eq!(settings.skills[ITS].sign_in, SignInUse::ForThisName);
+        assert_eq!(settings.sign_in_use(ITS), SignInUse::ForThisName);
+        if had_extensions {
+            assert_eq!(
+                settings.extension_repositories[ITS].sign_in,
+                SignInUse::ForThisName
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_yes_to_public_skills_leaves_whats_known_about_the_repository() {
     let library = Library::unlisted(&["a"]).await;
     let first = library.repository.there().commit.clone();

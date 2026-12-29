@@ -15,7 +15,7 @@ use crate::{
     },
 };
 use meh_link::{
-    api::{Scope, permissions::Question, settings::Change},
+    api::{Scope, permissions::Question},
     legacy_chats::as_project,
     rpc::RpcError,
     shared::{SignInUse, State, shares},
@@ -192,14 +192,7 @@ impl LookForRepository {
         if repositories::may_be_another(step.tx(), repository, &known)? {
             return Ok(only_says(MAY_BE_ANOTHER.to_owned()));
         }
-        step.set(&Change::AddSkills {
-            repository: repository.clone(),
-            group,
-        })?;
-        step.edit(|state| {
-            state.allows_sign_in(repository, SignInUse::ForThisName);
-            Ok(())
-        })?;
+        repositories::list_skills(step, repository, group, SignInUse::ForThisName, true)?;
         repositories::keep_access(step, repository, &known)?;
         let names = skills.as_ref().map(SkillsRead::names);
         let is_kept = skills.map_or(Ok(false), |its| its.keep(step))?;

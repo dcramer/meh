@@ -24,7 +24,7 @@ use meh_link::{
         extensions::{AddExtension, AddFromRepository, ExtensionFrom},
         permissions::Question,
     },
-    shared::{self, ExtensionRepository, SignInUse, ToolOwner},
+    shared::{self, SignInUse, ToolOwner},
 };
 use meh_proto::{
     extension::{GitSource, InstalledExtension, Origin, Package, name_of},
@@ -457,15 +457,17 @@ fn list_its_repository(
     if action.is_listed(step.mine(), step.settings()) {
         return Ok(());
     }
-    step.edit(|state| {
-        for repository in listed_as {
-            let sign_in = state.sign_in_use(&repository);
-            let all = &mut state.extension_repositories;
-            all.entry(repository)
-                .or_insert(ExtensionRepository { sign_in });
+    for repository in listed_as {
+        let sign_in = step.settings().sign_in_use(&repository);
+        match crate::shared::repositories::list_extensions(step, &repository, sign_in, false) {
+            Ok(_) => {}
+            Err(crate::GatewayError::CantSet(why)) => {
+                tracing::warn!("exception.message" = %why, "couldn't add an extension repository");
+            }
+            Err(error) => return Err(error),
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 impl GuardedAction for InstallOffered {

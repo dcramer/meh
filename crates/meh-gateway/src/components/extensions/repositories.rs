@@ -23,11 +23,10 @@ use meh_link::{
         News,
         background_jobs::{JobKey, JobKind},
         extensions::{AddRepository, RemoveRepository, Yours},
-        settings::Change,
     },
     icons::sum_of,
     release::Version,
-    shared::{self, ExtensionRepository, SignInUse, setting::CantSet},
+    shared::{self, SignInUse, setting::CantSet},
     text_sanitize::on_one_line,
 };
 use meh_proto::{
@@ -395,24 +394,12 @@ fn add_its_skills(step: &mut Step, repository: &str, group: Option<String>) -> R
     if !settings.extension_repositories.contains_key(repository) {
         return Ok(false);
     }
-    let sign_in = settings.sign_in_use(repository);
-    let adds = Change::AddSkills {
-        repository: repository.to_owned(),
-        group,
-    };
-    let added = step.set(&adds).and_then(|()| {
-        step.edit(|state| {
-            let its = state.skills.get_mut(repository);
-            its.into_iter().for_each(|its| its.sign_in = sign_in);
-            Ok(())
-        })
-    });
-    match added {
+    match shared_repositories::list_skills(step, repository, group, SignInUse::Never, false) {
         Err(GatewayError::CantSet(why)) => {
             tracing::warn!("exception.message" = %why, "couldn't add a repository's skills");
             Ok(false)
         }
-        set => set.map(|()| true),
+        set => set.map(|_| true),
     }
 }
 
@@ -522,26 +509,8 @@ impl ToList {
 }
 
 fn lists(step: &mut Step, repository: &str, sign_in: SignInUse) -> Result<()> {
-    let settings = step.settings();
-    if !settings.extension_repositories.contains_key(repository) {
-        let has_skills = settings.skills.contains_key(repository);
-        let before = has_skills.then(|| settings.sign_in_use(repository));
-        step.set(&AddRepository {
-            repository: repository.to_owned(),
-        })?;
-        step.edit(|state| {
-            let its = ExtensionRepository {
-                sign_in: before.unwrap_or(sign_in),
-            };
-            let all = &mut state.extension_repositories;
-            all.insert(repository.to_owned(), its);
-            Ok(())
-        })?;
-    }
-    step.edit(|state| {
-        state.allows_sign_in(repository, sign_in);
-        Ok(())
-    })
+    shared_repositories::list_extensions(step, repository, sign_in, true)?;
+    Ok(())
 }
 
 pub fn skills_listing(
