@@ -1,8 +1,8 @@
 use super::{
     Actor,
+    event_commit::{didnt_get, failed},
     item_text::MAY_ALREADY_BE_KNOWN,
     permissions::TOOLS_COME_LATER,
-    writing::{didnt_get, failed},
 };
 use crate::{
     adapter::new_uuid,

@@ -15,7 +15,7 @@ use std::{
 };
 use ts_rs::{Config, TS, TypeVisitor};
 
-const AT_FIRST: &str = include_str!("saved/at_first.txt");
+const AT_FIRST: &str = include_str!("schema_compat_tests/at_first.txt");
 
 type Kinds = BTreeMap<String, BTreeSet<String>>;
 

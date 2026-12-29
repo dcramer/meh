@@ -1,8 +1,8 @@
 use super::{
     commands::Device,
     confirm,
+    gateway_client::{self, Reach},
     out::Out,
-    reach::{self, Reach},
 };
 use crate::{
     cli_error::{CliError, Result},
@@ -21,7 +21,7 @@ use meh_proto::id::DeviceId;
 use serde_json::json;
 
 pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
-    let reach = reach::connect().await?;
+    let reach = gateway_client::connect().await?;
     match what {
         None => list(&reach, None, out),
         Some(Device::List { tag }) => list(&reach, tag.as_deref(), out),
@@ -163,7 +163,7 @@ pub fn isnt_there(name: &str, its: &DeviceState) -> CliError {
 
 pub async fn doctor(device: Option<&str>, report: bool, out: Out) -> Result<()> {
     if let Some(wanted) = device {
-        let reach = reach::connect().await?;
+        let reach = gateway_client::connect().await?;
         let id = reach.device(wanted)?;
         if reach.own() != Some(id) {
             return elsewhere(&reach, id, out).await;

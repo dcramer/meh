@@ -4,8 +4,8 @@ use crate::{
     local_device::LocalDevice,
     now_ms,
     worker::{
-        offers::{MOST_SUGGESTIONS, MayOffer},
         plans::advanced,
+        suggestions::{MOST_SUGGESTIONS, MayOffer},
     },
 };
 use meh_daemon_common::formatting::error_string;

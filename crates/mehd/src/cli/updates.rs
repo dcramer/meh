@@ -1,7 +1,7 @@
 use super::{
     devices,
+    gateway_client::{self, Reach},
     out::Out,
-    reach::{self, Reach},
 };
 use crate::{
     cli_error::{CliError, ExitCode, Result},
@@ -94,8 +94,8 @@ async fn ask(reach: &Reach, devices: Vec<DeviceId>) -> Result<BTreeMap<DeviceId,
 
 pub async fn run(whose: Whose, check: bool, out: Out) -> Result<()> {
     let reach = match whose {
-        Whose::Own => reach::connect_for_itself().await?,
-        Whose::Named(_) | Whose::All => reach::connect().await?,
+        Whose::Own => gateway_client::connect_for_itself().await?,
+        Whose::Named(_) | Whose::All => gateway_client::connect().await?,
     };
     let wanted: Vec<DeviceId> = match &whose {
         Whose::Named(name) => vec![reach.device(name)?],

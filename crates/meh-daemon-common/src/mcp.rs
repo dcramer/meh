@@ -1,6 +1,6 @@
 use crate::rpc;
-use era::{Greeted, Speaks};
 use meh_link::dns_guard::{was_kept_from_cloud_metadata, was_kept_from_nearby};
+use protocol_version::{Greeted, Speaks};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{
@@ -8,22 +8,22 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-mod era;
-mod hidden;
+mod header_mapping;
 mod http;
-mod last_words;
-mod mirrored;
+mod json_limits;
 mod prompts;
+mod protocol_version;
+mod redaction;
 pub mod skills;
+mod stderr_tail;
 mod stdio;
 #[cfg(test)]
 mod tests;
-mod values;
 
-pub use era::Era;
-pub use hidden::Hidden;
 pub use http::{Address, BEARER, Room, Token, answer_of_the_gateway, gateway_lost};
-pub use last_words::Words;
+pub use protocol_version::Era;
+pub use redaction::Hidden;
+pub use stderr_tail::Words;
 pub use stdio::{Program, Run, Start};
 
 const APPS: &str = "io.modelcontextprotocol/ui";
@@ -316,7 +316,7 @@ impl Client {
         hidden: Hidden,
         known: Option<Era>,
     ) -> Result<Self, Refusal> {
-        let greeted = era::greet(place, known).await;
+        let greeted = protocol_version::greet(place, known).await;
         let (link, Greeted { speaks, mut hello }) =
             greeted.map_err(|why| why.for_whoever_asked(&hidden))?;
         speaks.listen_for_new_tools(&link, &hello);
@@ -362,7 +362,7 @@ impl Client {
             async move { handler.request(form).await }
         });
         let mut answer = self.ask(method, params.clone(), elicitation.clone()).await;
-        let headers_differ = |why: &Trouble| why.refusal.code == era::HEADERS_DIFFER;
+        let headers_differ = |why: &Trouble| why.refusal.code == protocol_version::HEADERS_DIFFER;
         if method == "tools/call"
             && answer.as_ref().is_err_and(headers_differ)
             && !prompted.load(Ordering::Relaxed)
@@ -462,15 +462,15 @@ impl Client {
                 for tool in &more {
                     let tool = tool.to_string();
                     size += tool.len();
-                    values += values::count(tool.as_bytes())?;
+                    values += json_limits::count(tool.as_bytes())?;
                 }
                 tools.extend(more);
             }
             if size > LARGEST_ANSWER {
                 return Err(TOO_LARGE.into());
             }
-            if values > values::MOST {
-                return Err(values::TOO_MANY.into());
+            if values > json_limits::MOST {
+                return Err(json_limits::TOO_MANY.into());
             }
             cursor = reply["nextCursor"].take();
             if !cursor.is_string() {
@@ -479,7 +479,7 @@ impl Client {
         }
         if self.puts_parameters_in_headers() {
             tools.retain(|tool| {
-                let checked = mirrored::check(tool);
+                let checked = header_mapping::check(tool);
                 if let Err(why) = &checked {
                     tracing::warn!(
                         target: meh_telemetry::OTHERS,

@@ -1,10 +1,10 @@
 mod actor;
 mod elicitation;
-pub mod offers;
 mod output;
 pub mod plans;
 pub mod setups;
 mod slots;
+pub mod suggestions;
 mod trails;
 
 pub use crate::habitat::OnUnsaved;

@@ -1,7 +1,7 @@
 mod branches;
 mod changes;
 mod chat;
-mod made;
+mod commit_stats;
 mod naming;
 mod off_branch;
 mod pushing;
@@ -33,7 +33,7 @@ pub(crate) use submodules::tests::Project;
 pub use branches::{PutAwayTree, drop_merged};
 pub use changes::{changes, diff};
 pub use chat::{commit_all, start_chat, start_chat_over};
-pub use made::{Counted, MadeSince, made_since};
+pub use commit_stats::{Counted, MadeSince, made_since};
 pub use naming::{free_name, is_named_after, name_branch, slug};
 pub use pushing::{Within, is_on_its_own, push, why_not, why_off_its_own};
 pub use removal::{

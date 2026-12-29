@@ -1,6 +1,6 @@
 use super::{
     Actor,
-    writing::{cut_off_by, failed},
+    event_commit::{cut_off_by, failed},
 };
 use crate::{
     now_ms,

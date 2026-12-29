@@ -129,7 +129,7 @@ test('a path cannot lead out of a folder unseen', () => {
       [COMPONENT, 'use super::{skills};'],
       [COMPONENT, 'fn a() { super::skills::add() }'],
       [COMPONENT, 'fn a() { assert!(super::skills::is_on()) }'],
-      ['workflows.rs', 'use super::lending;'],
+      ['workflows.rs', 'use super::credential_leases;'],
       ['lib.rs', 'use super::worker::Worker;'],
     ],
     ['gateway-component-doesnt-look-beside-itself'],
@@ -151,7 +151,7 @@ test('a component starts nothing by itself', () => {
       [COMPONENT, 'fn a(view: &mut View) { view.work(|work| work.want(job, look)); }'],
       [COMPONENT, 'fn a(asking: &mut JoinSet<()>) { asking.spawn(ask()); }'],
       [COMPONENT, 'mod tests { fn a() { tokio::spawn(look()); } }'],
-      ['workflows/work.rs', 'fn a() { tokio::spawn(run()); }'],
+      ['workflows/scheduler.rs', 'fn a() { tokio::spawn(run()); }'],
     ],
     [],
   );
@@ -217,8 +217,8 @@ test('what goes down, and tests, are left alone', () => {
   each(
     [
       [COMPONENT, 'mod store; use crate::{Result, Step, View, base::Tx, shared::Access}; pub(super) struct State;'],
-      [COMPONENT, '#[cfg(test)] mod tests { use super::*; use crate::{bench::Bench, components::skills}; }'],
-      ['components/agents/tests.rs', 'use super::*; use crate::{bench::Bench, workflows::removal};'],
+      [COMPONENT, '#[cfg(test)] mod tests { use super::*; use crate::{test_harness::Bench, components::skills}; }'],
+      ['components/agents/tests.rs', 'use super::*; use crate::{test_harness::Bench, workflows::removal};'],
       [DEEPER, 'use super::{Said, SaidBy}; use crate::base::Tx;'],
       ['base/subscriptions.rs', 'use super::db; impl Subscriptions { pub fn index_mut(&mut self) {} }'],
       ['shared/access.rs', 'use super::settings; use crate::{Gateway, shared::devices};'],
@@ -269,9 +269,9 @@ test('the gateway and a worker use nothing of each other', () => {
   );
   each(
     [
-      ['store/news.rs', 'use crate::{gateway_client::GatewayClient, now_ms};'],
-      ['store/news.rs', 'fn a() { assert!(crate::gateway_client::is_on()) }'],
-      ['store/news.rs', 'fn a() { meh_gateway::notifications::ring() }'],
+      ['store/subthread_summary.rs', 'use crate::{gateway_client::GatewayClient, now_ms};'],
+      ['store/subthread_summary.rs', 'fn a() { assert!(crate::gateway_client::is_on()) }'],
+      ['store/subthread_summary.rs', 'fn a() { meh_gateway::notifications::ring() }'],
     ],
     ['gateway-uses-nothing-built-on-it'],
     MEHD,
@@ -290,10 +290,10 @@ test('the gateway and a worker use nothing of each other', () => {
 test('the store uses nothing of what is built on it', () => {
   each(
     [
-      ['store/inbox/words.rs', 'use crate::worker::offers;'],
-      ['store/inbox.rs', 'use crate::{now_ms, worker::{Over, offers}};'],
+      ['store/inbox/words.rs', 'use crate::worker::suggestions;'],
+      ['store/inbox.rs', 'use crate::{now_ms, worker::{Over, suggestions}};'],
       ['store/inbox.rs', 'use crate::{local_device, now_ms};'],
-      ['store/news.rs', 'fn a(over: &super::super::worker::Over) {}'],
+      ['store/subthread_summary.rs', 'fn a(over: &super::super::worker::Over) {}'],
       ['store.rs', 'use crate::worker as above;'],
       ['store/inbox.rs', 'use crate::harness::on_device;'],
     ],
@@ -302,8 +302,8 @@ test('the store uses nothing of what is built on it', () => {
   );
   each(
     [
-      ['store/inbox.rs', 'use super::news; use crate::now_ms; fn a(worker: &str) { news::of(worker) }'],
-      ['worker/actor/item_text.rs', 'use crate::worker::offers;'],
+      ['store/inbox.rs', 'use super::subthread_summary; use crate::now_ms; fn a(worker: &str) { subthread_summary::of(worker) }'],
+      ['worker/actor/item_text.rs', 'use crate::worker::suggestions;'],
     ],
     [],
     MEHD,

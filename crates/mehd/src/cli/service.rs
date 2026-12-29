@@ -1,4 +1,4 @@
-use super::{out::Out, reach::not_set_up};
+use super::{gateway_client::not_set_up, out::Out};
 use crate::{
     agent_socket,
     cli_error::{CliError, ErrorReason, ExitCode, Result},

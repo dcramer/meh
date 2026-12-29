@@ -65,12 +65,12 @@ fn expire_all(store: &mut Store) -> usize {
 }
 
 fn is_as_it_was_but_for_its_output(now: &Event, whole: &Event) -> bool {
-    let command = |event| packing::step(event).map(|step| step.subject.clone());
+    let command = |event| compression::step(event).map(|step| step.subject.clone());
     let is_cut = |step: &EventStep| step.brief.is_some_and(|brief| brief.is_cut);
-    match packing::step(whole) {
+    match compression::step(whole) {
         Some(step) if step.result.iter().any(prints) => {
             is_gone(now)
-                && !packing::step(now).is_some_and(is_cut)
+                && !compression::step(now).is_some_and(is_cut)
                 && command(now) == command(whole)
         }
         _ => now == whole,
@@ -467,7 +467,7 @@ fn a_long_command_that_only_printed_blanks_still_printed_nothing() {
     expires(&mut store, old.thread);
     expire_all(&mut store);
     let now = store.opened(old.thread, blanks.seq - 1).unwrap().unwrap();
-    let (now, whole) = (packing::step(&now), packing::step(&blanks));
+    let (now, whole) = (compression::step(&now), compression::step(&blanks));
     assert_eq!(now.unwrap().brief, None);
     assert_eq!(now.unwrap().subject, whole.unwrap().subject);
 }

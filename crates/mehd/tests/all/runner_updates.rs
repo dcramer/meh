@@ -23,7 +23,7 @@ use mehd::{
         ProgramSpec, RunnerPush, RunnerReply, SessionOutput, SidecarSpec, SignInSpec, StartSession,
         TerminalSpec,
         client::Runners,
-        pretend,
+        fake_session,
         transport::{Connection, ReqHandler},
         wire::Inventory,
     },
@@ -445,7 +445,7 @@ impl Catalog for TestCatalog {
             ),
             Harness::Antigravity | Harness::Added(_) => unreachable!(),
         };
-        pretend::ready(StartSession {
+        fake_session::ready(StartSession {
             program,
             sidecar,
             sign_in: SignInSpec {

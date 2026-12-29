@@ -1,4 +1,4 @@
-use super::{FILE, Output, Result as Outcome, WAITS, packing::what_stays};
+use super::{FILE, Output, Result as Outcome, WAITS, compression::what_stays};
 use crate::{
     log_error,
     store::{Result, Store, StoreError, read_summary},

@@ -74,7 +74,7 @@ impl NewSandbox {
             git_proxy,
         } = self;
         let repository =
-            super::refused::github_repository_of(&new.repo, &new.from).map_err(agent_error)?;
+            super::eligibility::github_repository_of(&new.repo, &new.from).map_err(agent_error)?;
         let store = store::store_of(&stores, &repository);
         if let Err(error) = store::bring_up_to_date(&store, &new.repo, git_proxy.as_ref()) {
             if !store.exists() {

@@ -1,8 +1,7 @@
 use super::{
-    Cause, Elicitation, LARGEST_ANSWER, Refusal, STOPPED, TOO_LARGE, Trouble,
-    last_words::{LastWords, Words},
+    Cause, Elicitation, LARGEST_ANSWER, Refusal, STOPPED, TOO_LARGE, Trouble, json_limits,
     prompts::Prompts,
-    values,
+    stderr_tail::{LastWords, Words},
 };
 use crate::{
     group_access,
@@ -132,7 +131,7 @@ impl Program {
         let (stdout, stdin) = pipes.ok_or("it has no pipes")?;
         let errors = child.stderr.take().ok_or("it has no pipes")?;
         let last_words = LastWords::of(&start.name, &start.run.words, errors);
-        let check = |message: &[u8]| values::count(message).map(drop);
+        let check = |message: &[u8]| json_limits::count(message).map(drop);
         let (peer, mut incoming) =
             rpc::connect_within(LARGEST_ANSWER as u64, check, stdout, stdin, None);
         let requests = Arc::new(Mutex::new(Requests::default()));

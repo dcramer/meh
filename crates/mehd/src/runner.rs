@@ -1,8 +1,8 @@
 pub mod client;
 pub mod collector;
 pub mod engine;
+pub mod fake_session;
 pub mod multi_runtime;
-pub mod pretend;
 pub mod relay;
 mod screen_stream;
 pub mod scripts;

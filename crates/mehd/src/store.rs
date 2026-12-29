@@ -1,20 +1,20 @@
 mod activity_trail;
 mod artifacts;
+mod compact_migration;
 pub mod connector_names;
 pub mod inbox;
 mod ledger;
-pub mod news;
 pub mod output;
 mod ports;
 pub mod pull_requests;
 mod reads;
 mod repaired;
+pub mod retention_queries;
 #[cfg(test)]
-mod saved;
+mod schema_compat_tests;
 mod search;
 pub mod sessions;
-mod smaller;
-pub mod tidying;
+pub mod subthread_summary;
 mod turns;
 mod usage_backfill;
 
@@ -28,7 +28,7 @@ use meh_daemon_common::{
     disk_reserve::DiskReserve,
     home::Home,
     media::Previews,
-    migrate::{Failure, MigrateError, Step, code, migrate, rewrite},
+    migrate::{Failure, MigrateError, Step, code, migrate},
 };
 use meh_link::{
     api::Asks,
@@ -48,9 +48,10 @@ use meh_thread::{
     Approval, ClientCursor, Edits, GoalTurns, Hold, Interrupt, ItsPullRequest, Question,
     RetryCounts, StaleReason, Withdraws,
 };
-use output::{Output, Printed, Stays, expiry::ExpiryState, moving, that_stayed};
-pub use output::{STEPS as OUTPUT_STEPS, moving::MadeSmall};
+use output::{Output, Printed, Stays, expiry::ExpiryState, migration, that_stayed};
+pub use output::{STEPS as OUTPUT_STEPS, migration::MadeSmall};
 pub use reads::{Reader, Reads};
+use retention_queries::json;
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
 };
@@ -60,7 +61,6 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tidying::json;
 
 const ADVANCED: &str = "advanced";
 const DELETED: &str = "deleted";
@@ -144,11 +144,11 @@ pub const STEPS: [Step; 55] = [
     Step::Sql(turns::TABLE),
     code!(turns::outline_whats_there),
     Step::Code("counted::count_whats_there", usage_backfill::backfill_usage),
-    Step::Sql(inbox::begin::STEP),
+    Step::Sql(inbox::migration_v1::STEP),
     code!(repaired::count_each_turn_once),
     code!(ledger::begin),
     Step::Sql(ledger::PARENTS),
-    Step::Sql(inbox::everything::STEP),
+    Step::Sql(inbox::migration_backfill::STEP),
     Step::Sql("DELETE FROM settings WHERE key = 'load-of-day'"),
     Step::Sql(ports::STEP),
     Step::Sql(pull_requests::STEP),
@@ -164,8 +164,8 @@ pub const STEPS: [Step; 55] = [
              PRIMARY KEY (thread, id)
          ) STRICT, WITHOUT ROWID;",
     ),
-    rewrite!(smaller::make),
-    Step::Sql(tidying::STEP),
+    Step::Rewrite("smaller::make", compact_migration::make),
+    Step::Sql(retention_queries::STEP),
     code!(turns::mark_those_with_nothing_for_you),
     code!(ledger::learn_when_each_rested),
     Step::Sql(KEEPS_AN_OLDER_MEHD_FROM_RUNNING_A_SANDBOXED_THREAD_OUTSIDE),
@@ -177,7 +177,7 @@ pub const STEPS: [Step; 55] = [
     Step::Saves(&["LivesIn: folder"]),
     Step::Sql("DROP TABLE connector_calls; DROP TABLE connector_days;"),
     Step::Sql("DELETE FROM settings WHERE key = 'models'"),
-    Step::Sql(tidying::FAMILIES),
+    Step::Sql(retention_queries::FAMILIES),
     Step::Saves(&["Archived: unused"]),
     Step::Saves(&["Body: secret"]),
     Step::Saves(&["Watched: commit", "Watched: pull_request", "Watched: run"]),
@@ -201,7 +201,7 @@ pub const STEPS: [Step; 55] = [
     ),
     Step::Sql(sessions::STEP),
     Step::Sql(sessions::OUTLIVE_THEIR_THREAD),
-    Step::Sql(tidying::EXPIRED),
+    Step::Sql(retention_queries::EXPIRED),
     Step::Sql(pull_requests::SEVERAL),
     Step::Sql(pull_requests::FIXING),
     Step::Saves(&[
@@ -583,7 +583,7 @@ impl Store {
         let kind = kinds.next().ok_or(ApplyError::NotCreated)?;
         let first: Vec<_> = kinds.collect();
         if first.iter().any(has_files_apart) {
-            moving::to_forget(&self.db, thread)?;
+            migration::to_forget(&self.db, thread)?;
         }
         let created = Event {
             seq: 1,
@@ -612,7 +612,7 @@ impl Store {
             ..Change::default()
         };
         let mut written = write(&tx, &self.output, thread, at_ms, &rest)?;
-        moving::is_forgotten(&tx, thread)?;
+        migration::is_forgotten(&tx, thread)?;
         tx.commit()?;
         written.events.insert(0, created);
         Ok(written)
@@ -833,7 +833,7 @@ impl Store {
 
     pub fn asks(&self, thread: ThreadId) -> Result<Option<Asks>> {
         match self.summary(thread)? {
-            Some(summary) => news::what_it_asks(&self.db, thread, &summary),
+            Some(summary) => subthread_summary::what_it_asks(&self.db, thread, &summary),
             None => Ok(None),
         }
     }
@@ -961,7 +961,7 @@ impl Store {
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
             [DELETED, &deleted],
         )?;
-        moving::to_forget(&tx, thread)?;
+        migration::to_forget(&tx, thread)?;
         tx.commit()?;
         let forgotten = self.forget_some_of_deleted();
         log_error("couldn't delete what a thread printed yet", forgotten);
@@ -1314,7 +1314,7 @@ fn put(
     let printed = apart.as_ref().map(|(_, printed)| printed);
     if !output.keeps(thread, event.seq, printed, files) {
         if output.takes_new() {
-            moving::starts_again(db)?;
+            migration::starts_again(db)?;
         }
         keep_here(db, thread, files)?;
         return insert_event(db, thread, event);

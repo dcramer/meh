@@ -60,7 +60,7 @@ use mehd::{
     runner::{
         Cloud, LocalServerSpec, ProgramMatch, Refusal, RunningScript, Runtime, SignInSpec,
         StartResult, StartScript, StartSession, StartedLocalServer, TerminalSpec, Used, Uses,
-        pretend::{self, Says},
+        fake_session::{self, Says},
         scripts,
         services::{LocalServices, ServiceCallbacks},
     },
@@ -234,7 +234,7 @@ impl Echoes {
 
 impl Catalog for Echoes {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
-        pretend::ready(launch.pretend(Harness::Codex))
+        fake_session::ready(launch.pretend(Harness::Codex))
     }
     fn title<'a>(
         &'a self,
@@ -302,7 +302,7 @@ impl Catalog for Echoes {
 
 impl Runtime for Echoes {
     fn start_session(&self, _: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
-        Box::pin(async { Ok(pretend::started(Says::new(), answers)) })
+        Box::pin(async { Ok(fake_session::started(Says::new(), answers)) })
     }
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
         Box::pin(async move { Ok(scripts::start_script(spec)) })
@@ -463,7 +463,7 @@ struct Stocked(Mutex<install::Agents>);
 
 impl Catalog for Stocked {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
-        pretend::ready(launch.pretend(Harness::Codex))
+        fake_session::ready(launch.pretend(Harness::Codex))
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
     fn agents(&self) -> Option<install::Agents> {

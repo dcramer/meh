@@ -1,11 +1,12 @@
-pub mod begin;
-pub mod everything;
+pub mod migration_backfill;
+pub mod migration_v1;
 mod queue;
 
 pub use queue::{Known, follow};
 
 use super::{
-    Local, Result, SavedOutcome, Store, StoreError, news, read_local, read_summary, tidying,
+    Local, Result, SavedOutcome, Store, StoreError, read_local, read_summary, retention_queries,
+    subthread_summary,
 };
 use meh_link::api::Finished;
 use meh_proto::{
@@ -367,7 +368,7 @@ pub fn tell_the_parent(
     why: &[EventKind],
 ) -> Result<Option<Told>> {
     let id = thread.to_string();
-    let has_moved = why.iter().any(news::changes_its_parent);
+    let has_moved = why.iter().any(subthread_summary::changes_its_parent);
     let Some(parent) = summary.parent else {
         if has_moved {
             db.prepare_cached("UPDATE threads SET owes_news = 0 WHERE id = ?1")?
@@ -383,11 +384,16 @@ pub fn tell_the_parent(
         db.prepare_cached("UPDATE threads SET owes_news = ?2 WHERE id = ?1")?
             .execute(params![id, goes_on])?;
     }
-    let is_news = owed || has_moved || news::waits_for_someone_now(db, thread, summary, why)?;
+    let is_news =
+        owed || has_moved || subthread_summary::waits_for_someone_now(db, thread, summary, why)?;
     if goes_on || !is_news {
         return Ok(None);
     }
-    tell(db, parent, news::of(db, thread, parent, summary, why)?)
+    tell(
+        db,
+        parent,
+        subthread_summary::of(db, thread, parent, summary, why)?,
+    )
 }
 
 pub fn tell_of_deleting(db: &Connection, thread: ThreadId) -> Result<Option<Told>> {
@@ -400,7 +406,11 @@ pub fn tell_of_deleting(db: &Connection, thread: ThreadId) -> Result<Option<Told
     if !owed? {
         return Ok(None);
     }
-    tell(db, parent, news::of_deleted(thread, parent, &summary))
+    tell(
+        db,
+        parent,
+        subthread_summary::of_deleted(thread, parent, &summary),
+    )
 }
 
 fn tell(db: &Connection, parent: ThreadId, finished: Finished) -> Result<Option<Told>> {
@@ -417,7 +427,7 @@ fn tell(db: &Connection, parent: ThreadId, finished: Finished) -> Result<Option<
         send(db, finished)?;
         return Ok(Some(Told::Elsewhere));
     };
-    let is_for_you = news::is_for_you(&finished, &own);
+    let is_for_you = subthread_summary::is_for_you(&finished, &own);
     put_news(db, finished, None)?;
     Ok(Some(Told::Here { parent, is_for_you }))
 }
@@ -496,7 +506,7 @@ fn withdraw_all(db: &Connection, thread: &str, series: &str) -> Result<()> {
 }
 
 fn put(db: &Connection, thread: ThreadId, item: &NewItem, event: Option<u64>) -> Result<bool> {
-    if tidying::has_expired(db, thread)? {
+    if retention_queries::has_expired(db, thread)? {
         return Ok(false);
     }
     let id = id_of(db, &thread.to_string(), &item.id, event)?;
@@ -520,7 +530,7 @@ fn put(db: &Connection, thread: ThreadId, item: &NewItem, event: Option<u64>) ->
 }
 
 fn keep_outcome(db: &Connection, thread: ThreadId, outcome: &SavedOutcome) -> Result<()> {
-    if tidying::has_expired(db, thread)? {
+    if retention_queries::has_expired(db, thread)? {
         return Ok(());
     }
     db.execute(

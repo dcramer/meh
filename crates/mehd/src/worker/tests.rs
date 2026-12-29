@@ -1,4 +1,4 @@
-use super::offers::MayOffer;
+use super::suggestions::MayOffer;
 use super::{
     actor::{
         WRITE_AGAIN,
@@ -6,8 +6,8 @@ use super::{
         folder::{CLEANUP_LIMIT, SETUP_LIMIT},
         process::STARTS_WITHIN,
         recovery::MAX_INTERRUPTION_RETRIES,
+        session_handoff::{MOST_DONE, MOST_SAID},
         session_probe::READ_ACK_TIMEOUT,
-        starting_over::{MOST_DONE, MOST_SAID},
     },
     *,
 };
@@ -17,7 +17,7 @@ use crate::runner::{
     Capabilities, CloseOutcome, CloseWhen, DurableOutput, EphemeralOutput, GivenBack,
     InterruptOutcome, NotSent, NumberedOutput, ProgramMatch, RunningScript, Runtime,
     Session as RunnerSession, SessionOutput, SignInSpec, StartResult, StartScript, StartSession,
-    StartedSession, Uses, pretend, scripts,
+    StartedSession, Uses, fake_session, scripts,
 };
 use crate::service::is_running;
 use crate::store::Change;
@@ -42,28 +42,28 @@ use std::{
 };
 
 mod answering;
+mod archiving;
 mod attaching;
 mod cleaning;
+mod concurrency_slots;
 mod editing;
 mod elicitation;
 mod expiring;
 mod goals;
 mod histories;
-mod holds;
+mod idempotency;
 mod idle;
 mod interrupting;
+mod legacy_db;
 mod naming;
-mod news;
-mod older;
-mod once;
 mod output;
+mod pause_reasons;
 mod permissions;
-mod places;
-mod putting_away;
 mod secrets;
 mod starting;
+mod state_machine;
 mod stopping;
-mod stories;
+mod subthread_completion;
 mod unread;
 mod updating;
 mod withdrawing;
@@ -561,7 +561,7 @@ impl RunnerSession for FakeSession {
 
 impl Catalog for Fake {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
-        pretend::ready(StartSession {
+        fake_session::ready(StartSession {
             paid_with: self.0.lock().unwrap().key.clone(),
             ..launch.pretend(Harness::ClaudeCode)
         })
@@ -2307,7 +2307,7 @@ async fn you_can_say_not_to_resume() {
     let thread = bench.thread("one").await;
     bench.started().await;
     bench.fake.0.lock().unwrap().has_no_accounts = true;
-    bench.fake.say(holds::limit_is_reached());
+    bench.fake.say(pause_reasons::limit_is_reached());
     bench.fake.say(finished(TurnEnd::Interrupted));
     bench
         .until(|kind| matches!(kind, EventKind::Paused { .. }))

@@ -1,4 +1,4 @@
-use super::{news::far_news, *};
+use super::{subthread_completion::far_news, *};
 use crate::git::git;
 use rusqlite::Connection;
 

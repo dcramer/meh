@@ -1,4 +1,4 @@
-use super::{LocalDevice, lent_keys::server_secrets_from};
+use super::{LocalDevice, leased_secrets::server_secrets_from};
 use crate::{
     connector_cache::ConnectorCache,
     mcp_proxy::{self, ServerTarget},

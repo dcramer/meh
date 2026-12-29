@@ -1,7 +1,7 @@
 use super::{
-    inside::{self, parts},
+    guest_git::{self, parts},
+    legacy_read,
     objects::Packed,
-    older,
 };
 use crate::{
     git::git,
@@ -79,36 +79,36 @@ impl SandboxRequest {
         Ok(match what {
             SandboxAction::Question { question } => question.answer(&tree)?,
             SandboxAction::Look => json!(worktree::inspect(&tree.path, &tree)?),
-            SandboxAction::TakeOut { file } => json!(older::read_file_in(&tree.path, &file)),
+            SandboxAction::TakeOut { file } => json!(legacy_read::read_file_in(&tree.path, &file)),
             SandboxAction::List {
                 path,
                 may_be_a_folder,
             } => json!(parts::list(&tree.path, &path, may_be_a_folder)),
             SandboxAction::Read { file, mark, from } => json!(parts::read(&file, mark, from)),
             SandboxAction::Pack { known } => {
-                json!(inside::pack_branch(&tree.path, &tree.branch, &known)?)
+                json!(guest_git::pack_branch(&tree.path, &tree.branch, &known)?)
             }
             SandboxAction::BringIn { packed, name } => {
-                json!(inside::bring_in(&tree.path, &packed, &name)?)
+                json!(guest_git::bring_in(&tree.path, &packed, &name)?)
             }
             SandboxAction::CopyIn { from, files } => {
                 let copied = repository::copy(&from, &tree.path, &files);
                 json!(copied.map_err(|error| WorkerError::Agent(error.to_string()))?)
             }
-            SandboxAction::Push { commit } => json!(inside::push(&tree, &commit)?),
+            SandboxAction::Push { commit } => json!(guest_git::push(&tree, &commit)?),
             SandboxAction::Rename { from, to } => {
                 git(&tree.path, ["branch", "-m", "--", &from, &to])?;
                 Value::Null
             }
             SandboxAction::Save { on_unsaved } => json!(apply_save_request(&tree, on_unsaved)?),
-            SandboxAction::Restore { git } => json!(inside::restore(&git, &tree)?),
+            SandboxAction::Restore { git } => json!(guest_git::restore(&git, &tree)?),
         })
     }
 }
 
 fn apply_save_request(tree: &Worktree, on_unsaved: OnUnsaved) -> Result<SaveResult, WorkerError> {
     Ok(SaveResult {
-        is_saved: inside::save(tree, on_unsaved)?,
+        is_saved: guest_git::save(tree, on_unsaved)?,
         leaves_nothing_else: has_no_extra_git_state(&tree.path, tree),
     })
 }

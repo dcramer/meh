@@ -1,4 +1,4 @@
-use super::{Actor, writing::stopped};
+use super::{Actor, event_commit::stopped};
 use crate::{
     store::{Change, inbox::GoesOn},
     worker::Update,

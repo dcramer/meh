@@ -1,4 +1,4 @@
-use super::{holds::limit_is_reached, *};
+use super::{pause_reasons::limit_is_reached, *};
 
 impl Bench {
     pub(super) fn with_room_for(turns: u32) -> Self {
@@ -121,7 +121,7 @@ async fn your_message_keeps_the_place_also_after_a_turn_nobody_asked_for() {
 async fn a_thread_leaves_the_line_when_you_take_back_what_it_waited_for() {
     let mut bench = Bench::with_room_for(1);
     let (_, two) = bench.one_works_and_two_is_in_line().await;
-    let said = once::first_message(&bench, two);
+    let said = idempotency::first_message(&bench, two);
     bench.worker.remove(two, said).await.unwrap();
     bench.line(|room| room.waits_for_room().is_none()).await;
     bench.finish().await;
@@ -267,7 +267,7 @@ async fn an_agent_that_drops_what_it_was_told_after_its_turn_gives_up_its_place(
 async fn a_full_disk_never_keeps_an_idle_thread_busy() {
     let mut bench = Bench::new();
     let parent = bench.idle_thread().await;
-    let news = news::far_news(parent);
+    let news = subthread_completion::far_news(parent);
     let store = &bench.worker.shared.store;
     assert!(store.with(|store| store.put_news(news, None)).unwrap());
     fill_the_disk(&bench);

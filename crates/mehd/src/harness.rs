@@ -1,10 +1,9 @@
 pub mod adapted;
-mod described;
+mod registry;
 
 use crate::{
     adapter::agents::Programs, agent_socket::AgentSocket, runner::SessionSetup, search_path,
 };
-pub use described::Described;
 use meh_daemon_common::native_agents::{NATIVE_AGENTS, native_agent};
 pub use meh_harness::{
     Accounts, KeyCheck, LiveAgent, LiveEnv, LiveHarness, LiveStart, OnDevice, Probes,
@@ -12,6 +11,7 @@ pub use meh_harness::{
 };
 use meh_harness::{DoorSpec, Program, Shop, SidecarSpec};
 use meh_proto::profile::Harness;
+pub use registry::Described;
 use std::{collections::BTreeMap, sync::Arc};
 
 pub fn on_device(of: Harness) -> Box<dyn OnDevice> {

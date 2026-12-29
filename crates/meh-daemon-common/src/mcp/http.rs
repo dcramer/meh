@@ -1,8 +1,8 @@
 use super::{
     Answer, Cause, Elicitation, Hidden, LARGEST_ANSWER, NO_REASON, Refusal, TOO_LARGE, Trouble,
+    json_limits,
     prompts::{Prompt, Prompts},
     skills::{GET, LIST},
-    values,
 };
 use crate::{
     formatting::root_cause_message,
@@ -458,7 +458,7 @@ async fn reads(
     while let Some(chunk) = response.chunk().await.map_err(lost)? {
         taken.takes(chunk.len())?;
         for data in events.read(&chunk)? {
-            values::count(data.as_bytes())?;
+            json_limits::count(data.as_bytes())?;
             let Ok(reply) = serde_json::from_str::<Value>(&data) else {
                 continue;
             };
@@ -519,7 +519,7 @@ async fn whole(mut response: Response, taken: &mut Taken) -> Result<Vec<u8>, Ref
         taken.takes(chunk.len())?;
         all.extend_from_slice(&chunk);
     }
-    values::count(&all)?;
+    json_limits::count(&all)?;
     Ok(all)
 }
 
@@ -751,9 +751,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_answer_of_too_many_small_objects_is_refused() {
-        let many = json!({"all": vec![json!({"a": 1}); values::MOST / 2]});
+        let many = json!({"all": vec![json!({"a": 1}); json_limits::MOST / 2]});
         for asked in asked_both_ways(&many).await {
-            assert_eq!(asked.unwrap_err().refusal.message, values::TOO_MANY);
+            assert_eq!(asked.unwrap_err().refusal.message, json_limits::TOO_MANY);
         }
     }
 

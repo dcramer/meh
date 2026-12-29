@@ -491,7 +491,7 @@ async fn news_that_starts_nothing_is_nothing_to_go_on_with() {
     }
     let thread = bench.thread("one").await;
     bench.started().await;
-    let news = news::far_news(thread);
+    let news = subthread_completion::far_news(thread);
     bench.worker.put_news(news, None).unwrap();
     bench.is_settled().await;
     bench.ends_a_step().await;

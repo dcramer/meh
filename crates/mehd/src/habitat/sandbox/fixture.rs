@@ -1,7 +1,7 @@
 use super::{
     clone::{New, create},
     commits::{NotTaken, last_home, take_in},
-    inside::pack_branch,
+    guest_git::pack_branch,
     objects::Packed,
     store::{bring_up_to_date, tips},
 };

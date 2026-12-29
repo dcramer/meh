@@ -8,7 +8,7 @@ use meh_proto::{
     id::ProjectId,
 };
 
-const FROM_BEFORE: &str = include_str!("../smaller/before.sql");
+const FROM_BEFORE: &str = include_str!("../compact_migration/before.sql");
 
 struct Bench {
     store: Store,

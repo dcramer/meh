@@ -12,8 +12,8 @@ use std::{
 };
 
 pub const STEP: &str = include_str!("tidying.sql");
-pub const FAMILIES: &str = include_str!("tidying/families.sql");
-pub const EXPIRED: &str = include_str!("tidying/expired.sql");
+pub const FAMILIES: &str = include_str!("retention_queries/families.sql");
+pub const EXPIRED: &str = include_str!("retention_queries/expired.sql");
 
 const OPEN: &str = "SELECT id FROM threads WHERE archived_at_ms IS NULL";
 const OPEN_WITHOUT_A_FOLDER: &str =

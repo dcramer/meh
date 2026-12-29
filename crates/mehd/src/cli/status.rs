@@ -1,6 +1,6 @@
 use super::{
+    gateway_client::{self, Reach},
     out::Out,
-    reach::{self, Reach},
     service::owner,
     updates,
 };
@@ -45,7 +45,7 @@ pub async fn show(out: Out) -> Result<()> {
 
 pub async fn status(out: Out) -> Result<()> {
     let home = config::home();
-    let config = what_its_set_up_as(&home)?.ok_or_else(reach::not_set_up)?;
+    let config = what_its_set_up_as(&home)?.ok_or_else(gateway_client::not_set_up)?;
     let (mut data, info, ended) = match owner(&home, "status", Value::Null).await {
         Ok(mut status) => {
             say_what_runs(&status, out);
@@ -169,7 +169,7 @@ fn what_that_means(problem: CliError, home: &Home, config: &Config) -> CliError 
 }
 
 async fn ask_the_gateway(is_connected: bool, out: Out) -> Option<Reach> {
-    let way = reach::way().ok()??;
+    let way = gateway_client::way().ok()??;
     let knows_the_rest = !way.only_runs_threads;
     let would_ask_itself = way.gateway_is_here;
     if !is_connected && (would_ask_itself || !knows_the_rest) {

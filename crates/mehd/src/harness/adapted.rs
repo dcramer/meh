@@ -1,15 +1,15 @@
+mod account_parser;
 mod accounts;
 #[cfg(test)]
 mod acp_bridge_tests;
 mod checks;
-mod door;
+mod credential_proxy;
 mod limits;
 mod on_device;
 pub mod probe;
 mod probes;
 pub mod protocol;
 mod session;
-mod who;
 
 use super::{LiveEnv, LiveStart};
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
     runner::{AdapterSpec, ProviderSpec, SignInSpec, StartSession},
 };
 pub use accounts::Accounts;
-pub use door::Door;
+pub use credential_proxy::Door;
 use meh_daemon_common::{internet::Internet, ports::Block};
 use meh_harness::Program;
 use meh_proto::profile::Account;

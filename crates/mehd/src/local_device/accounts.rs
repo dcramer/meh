@@ -4,7 +4,7 @@ use crate::{
     harness::{SignOfASignIn, model_service::GetsToItsModels, on_device},
     log_error, repository,
     runner::{Cloud, ProviderSpec, SignInSpec, says_its_session},
-    store::tidying::OpenThread,
+    store::retention_queries::OpenThread,
 };
 use meh_daemon_common::{
     formatting::error_string,

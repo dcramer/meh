@@ -1,9 +1,9 @@
+mod compression;
 pub mod expiry;
-pub mod moving;
-mod packing;
+pub mod migration;
 
-use packing::{Packed, pack, unpack};
-pub use packing::{Printed, Stays, that_stayed};
+use compression::{Packed, pack, unpack};
+pub use compression::{Printed, Stays, that_stayed};
 
 use super::{ExtractedBlob, Failure};
 use crate::{log_error, now_ms};
@@ -143,7 +143,7 @@ impl Output {
                 put_printed(tx, thread, seq, &pack(printed)?)?;
             }
             for file in files {
-                put_file(tx, thread, seq, &packing::pack_blob(file)?)?;
+                put_file(tx, thread, seq, &compression::pack_blob(file)?)?;
             }
             Ok(())
         });
@@ -177,7 +177,7 @@ impl Output {
         Ok(Some((
             mime,
             if is_packed {
-                packing::inflate(&bytes)?
+                compression::inflate(&bytes)?
             } else {
                 bytes
             },

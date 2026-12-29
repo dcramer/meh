@@ -1,7 +1,7 @@
 use crate::{
     local_device::LocalDevice,
     log_error, now_ms,
-    store::{inbox::Letter, news},
+    store::{inbox::Letter, subthread_summary},
     tools::in_another,
 };
 use meh_link::{
@@ -115,7 +115,7 @@ impl LocalDevice {
         let parent = self.find_thread(project, finished.parent).await;
         let parent = parent.ok().flatten();
         !own.goes_on_by_itself()
-            && parent.is_some_and(|parent| news::is_for_you(finished, &parent.summary))
+            && parent.is_some_and(|parent| subthread_summary::is_for_you(finished, &parent.summary))
     }
 
     async fn find_thread(

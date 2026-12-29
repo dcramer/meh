@@ -1,9 +1,9 @@
 use super::{
+    account_parser::{self, is_who_pays, may_be_who_pays},
     checks,
-    door::Door,
+    credential_proxy::Door,
     limits,
     protocol::{self as wire, Can, Ended, Said},
-    who::{self, is_who_pays, may_be_who_pays},
 };
 use crate::{
     adapter::{Output, Reply, Work},
@@ -453,7 +453,7 @@ impl Paid {
         let Some(sign_in) = &self.by else {
             return Ok(());
         };
-        let found = who::read(said, &self.adapter, sign_in.as_it_is);
+        let found = account_parser::read(said, &self.adapter, sign_in.as_it_is);
         let found = found.map_err(NoStart::Because)?;
         let pays = match self.adapter.in_a_sandbox {
             true => may_be_who_pays,

@@ -1,6 +1,6 @@
-mod did;
+mod turn_metrics;
 
-pub use did::{COUNTED, count_what_each_did};
+pub use turn_metrics::{COUNTED, count_what_each_did};
 
 use super::{Failure, Reads, Result, Store, StoreError};
 use crate::habitat::MadeSince;
@@ -68,7 +68,7 @@ pub fn note(
         db,
         &TurnUsed {
             pull_request: summary.works_on().map(|pr| pr.number),
-            did: did::count(db, &id, event.seq.cast_signed(), says_when_blocked)?,
+            did: turn_metrics::count(db, &id, event.seq.cast_signed(), says_when_blocked)?,
             ..turn
         },
     )
@@ -237,7 +237,7 @@ impl Store {
         until_ms: u64,
     ) -> Result<bool> {
         let tx = self.db.transaction()?;
-        let is_new = did::made(&tx, thread, seq, its, until_ms)?;
+        let is_new = turn_metrics::made(&tx, thread, seq, its, until_ms)?;
         tx.commit()?;
         Ok(is_new)
     }

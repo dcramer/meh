@@ -12,7 +12,7 @@ use crate::{
     runner::{
         Capabilities, CloseOutcome, CloseWhen, DurableOutput, InterruptOutcome, NotSent,
         NumberedOutput, ProgramMatch, RunningScript, Runtime, Session, SessionOutput, SignInSpec,
-        StartResult, StartScript, StartSession, StartedSession, Uses, pretend, scripts,
+        StartResult, StartScript, StartSession, StartedSession, Uses, fake_session, scripts,
     },
     store::Store,
     worker::{NewThread, Worker},
@@ -199,7 +199,7 @@ impl Session for FakeSession {
 
 impl Catalog for FakeAgentRuntime {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
-        pretend::ready(launch.pretend(Harness::IN_MEH[0]))
+        fake_session::ready(launch.pretend(Harness::IN_MEH[0]))
     }
     fn ask<'a>(&'a self, asks: &'a Asks) -> Reply<'a, Known> {
         let delivered = self.0.lock().unwrap().delivered.clone();

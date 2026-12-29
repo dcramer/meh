@@ -32,7 +32,7 @@ use mehd::{
     runner::{
         ProgramMatch, RunningScript, Runtime, SignInSpec, StartResult, StartScript, StartSession,
         Uses,
-        pretend::{self, Says},
+        fake_session::{self, Says},
         scripts,
     },
     store::Store,
@@ -82,7 +82,7 @@ struct Echoes;
 
 impl Catalog for Echoes {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
-        pretend::ready(launch.pretend(Harness::Codex))
+        fake_session::ready(launch.pretend(Harness::Codex))
     }
     fn harness(&self, _: ProfileId) -> Option<Harness> {
         Some(Harness::Codex)
@@ -107,7 +107,7 @@ impl Catalog for Echoes {
 
 impl Runtime for Echoes {
     fn start_session(&self, _: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
-        Box::pin(async { Ok(pretend::started(Says::new(), answers)) })
+        Box::pin(async { Ok(fake_session::started(Says::new(), answers)) })
     }
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
         Box::pin(async move { Ok(scripts::start_script(spec)) })

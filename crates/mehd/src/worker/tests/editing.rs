@@ -1,4 +1,4 @@
-use super::{once::the, *};
+use super::{idempotency::the, *};
 
 fn id() -> MessageId {
     the(11)

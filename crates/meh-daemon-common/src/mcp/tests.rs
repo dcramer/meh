@@ -391,7 +391,7 @@ async fn a_program_that_the_question_hangs_for_good_starts_afresh_in_the_end() {
         passes_once_the_client_waits(Duration::from_secs(6)).await;
         soon(|| program.heard().len() == 2).await;
         assert_eq!(program.times_started(), 1);
-        passes_once_the_client_waits(era::GREETING).await;
+        passes_once_the_client_waits(protocol_version::GREETING).await;
     });
     let client = client.await;
     assert_eq!(client.era(), Era::Handshake);
@@ -782,8 +782,8 @@ async fn a_program_says_when_its_tools_changed_in_every_version() {
 async fn pages_of_tools_have_a_limit_together() {
     let site = Site::that_speaks(Speaking::New).await;
     let large = json!("a".repeat(LARGEST_ANSWER / 3));
-    let many = json!(vec![json!({"a": 1}); values::MOST / 2 / 3]);
-    for (page, why) in [(large, TOO_LARGE), (many, values::TOO_MANY)] {
+    let many = json!(vec![json!({"a": 1}); json_limits::MOST / 2 / 3]);
+    for (page, why) in [(large, TOO_LARGE), (many, json_limits::TOO_MANY)] {
         let client = site.connect(None).await.unwrap();
         site.set(|web| {
             web.page = Some(page);
@@ -803,9 +803,9 @@ async fn a_call_refused_with_too_many_values_isnt_made_again() {
     let site = Site::that_speaks(Speaking::New).await;
     let client = site.connect(None).await.unwrap();
     client.list_tools().await.unwrap();
-    site.set(|web| web.refuses_calls_with = Some(json!(vec![0; values::MOST])));
+    site.set(|web| web.refuses_calls_with = Some(json!(vec![0; json_limits::MOST])));
     let refused = client.request("tools/call", find()).await.unwrap_err();
-    assert_eq!(refused.message, values::TOO_MANY);
+    assert_eq!(refused.message, json_limits::TOO_MANY);
     assert!(!client.should_greet_again());
     site.set(|web| web.refuses_calls_with = None);
     client.request("tools/call", find()).await.unwrap();

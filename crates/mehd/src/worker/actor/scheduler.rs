@@ -1,4 +1,4 @@
-use super::{Actor, writing::stopped};
+use super::{Actor, event_commit::stopped};
 use crate::store::{
     Local, StoreError,
     inbox::{Item, may_be_in_a_session},

@@ -2,7 +2,7 @@ use super::{
     super::{
         clone::{discard, put_away},
         fixture::{Project, Room},
-        inside::bring_in,
+        guest_git::bring_in,
         objects::pack_up_to,
     },
     *,

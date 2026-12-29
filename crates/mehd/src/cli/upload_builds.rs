@@ -1,7 +1,7 @@
 use super::{
     devices,
+    gateway_client::{self, Reach},
     out::Out,
-    reach::{self, Reach},
     updates,
 };
 use crate::cli_error::{CliError, Result};
@@ -228,7 +228,7 @@ async fn follow(
 async fn gateway_thats_there() -> Result<Reach> {
     let until = Instant::now() + LINKS_WITHIN;
     loop {
-        let reach = reach::connect().await?;
+        let reach = gateway_client::connect().await?;
         let its = reach.index.device(reach.gateway());
         if its.is_online() {
             return Ok(reach);

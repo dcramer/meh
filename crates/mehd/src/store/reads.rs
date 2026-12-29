@@ -1,7 +1,7 @@
 use super::{
     QUERIES_KEPT_READY, Result, SavedOutcome, StoreError, WAITS, exists, read_local,
+    retention_queries::{id, json, project},
     search::Marks,
-    tidying::{id, json, project},
 };
 use crate::habitat::{LivesIn, Worktree, sandbox::Lodgers};
 use meh_daemon_common::blocking_mutex::BlockingMutex;

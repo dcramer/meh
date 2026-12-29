@@ -423,7 +423,7 @@ fn noise(size: usize) -> Vec<u8> {
 }
 
 fn is_gone(event: &Event) -> bool {
-    packing::step(event).is_some_and(|step| step.brief.is_some_and(|brief| brief.is_gone))
+    compression::step(event).is_some_and(|step| step.brief.is_some_and(|brief| brief.is_gone))
 }
 
 #[test]
@@ -552,7 +552,7 @@ fn what_cant_be_opened_now_isnt_called_gone() {
 }
 
 fn has_output(event: &Event) -> bool {
-    packing::step(&event.clone().brief()).is_some_and(|step| step.brief.is_some())
+    compression::step(&event.clone().brief()).is_some_and(|step| step.brief.is_some())
 }
 
 #[test]
@@ -639,7 +639,7 @@ fn a_thread_deleted_while_its_output_moves_leaves_none() {
     let mut store = old.open();
     let mut ready = None;
     while let Some(piece) = store.next_to_move().unwrap() {
-        let are_files = matches!(piece, moving::Piece::Files(_));
+        let are_files = matches!(piece, migration::Piece::Files(_));
         let its = piece.pack().unwrap();
         if are_files {
             ready = Some(its);
@@ -861,7 +861,12 @@ fn step_mcp_input_moves_apart_and_reads_back_on_open() {
         .remove(0);
     assert_eq!(short, whole.clone().brief());
     assert_eq!(
-        packing::step(&short).unwrap().mcp.as_ref().unwrap().input,
+        compression::step(&short)
+            .unwrap()
+            .mcp
+            .as_ref()
+            .unwrap()
+            .input,
         None
     );
     assert_eq!(store.opened(thread, whole.seq - 1).unwrap(), Some(whole));
@@ -910,10 +915,10 @@ fn step_mcp_input_moves_apart_and_reads_back_on_open() {
             })),
         }),
     };
-    let (_, printed) = packing::Printed::apart(&long_with_input).unwrap();
-    let packed = packing::pack(&printed).unwrap();
-    let kept = packing::what_stays(&packed).unwrap().unwrap();
-    let stays = packing::that_stayed(&kept).unwrap();
+    let (_, printed) = compression::Printed::apart(&long_with_input).unwrap();
+    let packed = compression::pack(&printed).unwrap();
+    let kept = compression::what_stays(&packed).unwrap().unwrap();
+    let stays = compression::that_stayed(&kept).unwrap();
     assert!(!stays.is_all);
 }
 
@@ -1014,7 +1019,7 @@ fn widget_steps_filters_by_provenance_skips_running_and_caps_to_latest() {
     let seqs: Vec<u64> = all.events.iter().map(|e| e.seq).collect();
     assert_eq!(seqs, vec![e2.seq, e5.seq, e6.seq]);
     assert_eq!(
-        packing::step(&all.events[0])
+        compression::step(&all.events[0])
             .unwrap()
             .mcp
             .as_ref()

@@ -76,8 +76,8 @@ const TOUCHES_A_HARNESS = [
   /^crates\/meh-harness\/src\//,
   /^crates\/meh-daemon-common\/src\/(http_stream|mcp)(\.rs$|\/)/,
   /^crates\/meh-gateway\/src\/components\/connectors\/service_proxy(\.rs$|\/)/,
-  /^crates\/mehd\/src\/(adapter|harness|install|worker\/actor\/(delivery|idle|recovery|session_probe|starting_over))(\.rs$|\/)/,
-  /^crates\/mehd\/src\/(commands|cli\/commanded|local_device\/commands)(\.rs$|\/)/,
+  /^crates\/mehd\/src\/(adapter|harness|install|worker\/actor\/(delivery|idle|recovery|session_probe|session_handoff))(\.rs$|\/)/,
+  /^crates\/mehd\/src\/(commands|cli\/shim_exec|local_device\/commands)(\.rs$|\/)/,
   /^crates\/mehd\/tests\/all\/(adapted|harness|gateway\/(sentry|github|commanding))(\.rs$|\/)/,
   /^extensions\/((sentry|github|claude|codex|antigravity)\/plugin\.json$|pi\/|[^/]+\/native\/)/,
 ];

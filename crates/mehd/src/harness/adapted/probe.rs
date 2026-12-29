@@ -1,4 +1,4 @@
-use super::{checks, limits, protocol as wire, who};
+use super::{account_parser, checks, limits, protocol as wire};
 use crate::{
     adapter::{Asks, Known},
     now_ms,
@@ -80,7 +80,7 @@ impl Probe {
 
     pub async fn who(&self) -> Result<Option<Account>, String> {
         let its: wire::IsIn = self.asks(wire::WHO, &serde_json::json!({})).await?;
-        who::read(its.who, &self.adapter, self.as_it_is)
+        account_parser::read(its.who, &self.adapter, self.as_it_is)
     }
 
     pub async fn limits(&self) -> Result<Option<Vec<Reading>>, String> {

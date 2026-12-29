@@ -1,4 +1,4 @@
-use super::hidden::Hidden;
+use super::redaction::Hidden;
 use crate::{
     formatting::truncate,
     rpc::{self, Said},

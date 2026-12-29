@@ -568,7 +568,7 @@ impl Story {
             }
             "limit" => {
                 if self.history.has_agent() && self.history.runs() {
-                    self.history.fake.say(holds::limit_is_reached());
+                    self.history.fake.say(pause_reasons::limit_is_reached());
                     self.history.fake.say(finished(TurnEnd::Finished));
                 }
             }

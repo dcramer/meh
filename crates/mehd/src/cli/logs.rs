@@ -1,6 +1,6 @@
 use super::{
+    gateway_client::{self, Reach},
     out::Out,
-    reach::{self, Reach},
 };
 use crate::{
     cli_error::{CliError, Result},
@@ -69,7 +69,7 @@ async fn done_there(reach: &Reach, most: u32) -> Result<Vec<Did>> {
 }
 
 pub async fn audit(limit: u32, out: Out) -> Result<()> {
-    let reach = reach::connect().await?;
+    let reach = gateway_client::connect().await?;
     let all = done_there(&reach, limit).await?;
     let state = &reach.index.state;
     let name = |id: &str| {

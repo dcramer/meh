@@ -3,7 +3,7 @@ language: rust
 severity: error
 message: >-
   What a pretend agent is started with has one list, or each new field has to be added in every test. Begin with
-  StartSession::pretend from meh-harness or Launch::pretend from runner/pretend.rs, name only what the test is about, and
+  StartSession::pretend from meh-harness or Launch::pretend from runner/fake_session.rs, name only what the test is about, and
   end with the rest: ..StartSession::pretend(thread, harness, folder).
 ignores:
   - 'crates/mehd/src/adapter/agents.rs'

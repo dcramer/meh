@@ -1,8 +1,8 @@
 use super::{
     Probing,
+    account_parser::is_who_pays,
     probe::Probe,
     protocol::{Choice, Files},
-    who::is_who_pays,
 };
 use crate::{
     adapter::{Asks, Inspected, Known, Reply, says_its_limits_as_it_works},

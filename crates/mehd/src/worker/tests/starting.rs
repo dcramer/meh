@@ -182,7 +182,7 @@ async fn an_agent_with_nothing_left_to_hear_stops_starting_and_gives_its_place_b
         let mut bench = Bench::with_room_for(1);
         bench.setup.script = script;
         let thread = bench.thread_that_starts().await;
-        let said = once::first_message(&bench, thread);
+        let said = idempotency::first_message(&bench, thread);
         bench.worker.remove(thread, said).await.unwrap();
         bench.is_settled().await;
         assert_eq!(bench.agents_left(), 0);

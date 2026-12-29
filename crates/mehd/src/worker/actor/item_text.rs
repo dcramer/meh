@@ -6,7 +6,7 @@ use crate::{
     harness::on_device,
     now_ms,
     store::inbox::{Body, GoesOn, Item, Kept},
-    worker::offers,
+    worker::suggestions,
 };
 use meh_daemon_common::formatting::format_question;
 use meh_link::api::{Asks, Finished};
@@ -46,7 +46,7 @@ impl Item {
                 from,
                 ..
             } => match (offer, from) {
-                (Some(offer), _) => offers::answered(offer, answer),
+                (Some(offer), _) => suggestions::answered(offer, answer),
                 (None, Some(Sender { title, .. })) => format!(
                     "The thread \"{title}\", not the person, answered your question \"{asked}\": \
                      {answer}"

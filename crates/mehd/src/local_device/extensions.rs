@@ -1,10 +1,10 @@
 mod adapters;
+mod cleanup;
 mod group_access_fix;
 pub(super) mod installed;
-mod tidying;
 
+pub use cleanup::Leftover;
 pub use installed::{InstalledExtensions, fits_here, folder_of};
-pub use tidying::Leftover;
 
 use super::LocalDevice;
 use crate::{

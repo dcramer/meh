@@ -1,18 +1,18 @@
-mod carried;
 mod clone;
 mod commits;
 pub mod egress_proxy;
+mod eligibility;
+mod file_transfer;
 #[cfg(test)]
 mod fixture;
-mod inside;
+mod guest_git;
 mod instance;
 pub mod isolation;
 pub mod layout;
+mod legacy_read;
 mod objects;
-mod older;
 mod on_device;
 mod port_forward;
-mod refused;
 mod requests;
 mod starting;
 mod store;

@@ -1,19 +1,19 @@
-mod commanded;
 mod commands;
 pub(crate) mod devices;
+mod gateway_client;
 mod logs;
 mod manual;
 mod out;
 mod plumbing;
-mod reach;
-mod sending;
 mod service;
 mod setup;
-mod standing;
+mod shim_exec;
+mod status;
 mod updates;
+mod upload_builds;
 
 pub use commands::{Cli, Command, Listen, Run};
-pub use reach::with_itself;
+pub use gateway_client::with_itself;
 pub use setup::join;
 
 use crate::{
@@ -148,9 +148,9 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 
 async fn perform(command: Option<Command>, out: Out) -> Result<()> {
     match command {
-        None => standing::show(out).await,
+        None => status::show(out).await,
         Some(Command::Device { what }) => devices::run(what, out).await,
-        Some(Command::Status) => standing::status(out).await,
+        Some(Command::Status) => status::status(out).await,
         Some(Command::Doctor { device, report }) => {
             tokio::select! {
                 done = devices::doctor(device.as_deref(), report, out) => done,
@@ -165,7 +165,7 @@ async fn perform(command: Option<Command>, out: Out) -> Result<()> {
             from,
         }) => {
             if let Some(from) = from {
-                return sending::send(&from, out).await;
+                return upload_builds::send(&from, out).await;
             }
             let wanted = match (device, all) {
                 (Some(device), _) => updates::Whose::Named(device),

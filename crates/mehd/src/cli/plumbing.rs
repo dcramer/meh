@@ -1,4 +1,4 @@
-use super::{commanded, reach, runtime};
+use super::{gateway_client, runtime, shim_exec};
 #[cfg(target_os = "macos")]
 use crate::habitat::sandbox::isolation::seatbelt;
 use crate::{
@@ -95,7 +95,7 @@ pub fn run(command: Plumbing) -> Result<()> {
         Plumbing::Mcp(server) => mcp(server),
         Plumbing::AcpBridge(config) => acp_bridge(&config),
         Plumbing::Hook => hook(),
-        Plumbing::Command { name, args } => commanded::run(name, args),
+        Plumbing::Command { name, args } => shim_exec::run(name, args),
         Plumbing::Token { socket, name } => token(&socket, &name),
         #[cfg(target_os = "macos")]
         Plumbing::Guard { file, command } => Ok(seatbelt::guard::run_guard(&file, &command)?),
@@ -113,7 +113,7 @@ pub fn run(command: Plumbing) -> Result<()> {
 }
 
 async fn what_gateway_runs() -> Result<String> {
-    let reach = reach::connect().await?;
+    let reach = gateway_client::connect().await?;
     let info = reach.index.workers.get(&reach.gateway());
     let runs = info.and_then(|info| {
         let kind = System::that_runs(&info.update.build.as_ref()?.file)?;

@@ -510,7 +510,7 @@ async fn a_thread_stopped_after_it_was_told_hears_of_new_tools_with_the_next_mes
 async fn an_agent_at_its_limit_hears_why_it_goes_on_and_of_its_new_tools() {
     let mut bench = Bench::new();
     let thread = bench.told_in_its_turn().await;
-    bench.fake.say(super::holds::limit_is_reached());
+    bench.fake.say(super::pause_reasons::limit_is_reached());
     bench.finish().await;
     bench.started().await;
     bench.is_settled().await;

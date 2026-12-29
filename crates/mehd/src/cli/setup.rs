@@ -1,8 +1,8 @@
 use super::{
     commands::{Listen, Setup},
     confirm,
+    gateway_client::{app_folder, not_set_up, way},
     out::Out,
-    reach::{app_folder, not_set_up, way},
     service::{is_already_up, owner, say_started, start_service, wait_for},
 };
 use crate::{
@@ -307,7 +307,8 @@ async fn join_as_script(address: &str, code: Option<Code>, name: &str, out: Out)
     };
     let device = introduction.id;
     let joined = client::pair(address, &code, introduction).await;
-    let (paired, another_name) = joined.map_err(|error| super::reach::problem(error, false))?;
+    let (paired, another_name) =
+        joined.map_err(|error| super::gateway_client::problem(error, false))?;
     let gateway = paired.gateway_name.clone();
     let settings_text = serde_json::to_vec_pretty(&json!({"device": device, "paired": paired}));
     let settings_text = settings_text.map_err(|error| error.to_string())?;

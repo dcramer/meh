@@ -1,4 +1,4 @@
-use super::{holds::limit_is_reached, interrupting::ItsAgent, *};
+use super::{interrupting::ItsAgent, pause_reasons::limit_is_reached, *};
 use WaitsForYou::YouStoppedIt;
 use meh_proto::thread::{Does, OnItsDevice, Status};
 use std::{os::unix::process::CommandExt, process::Command as Process};

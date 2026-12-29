@@ -11,7 +11,7 @@ use mehd::{
     runner::{
         ProgramMatch, RunningScript, Runtime, SignInSpec, StartResult, StartScript, StartSession,
         Uses,
-        pretend::{self, Says},
+        fake_session::{self, Says},
         scripts,
     },
     store::Store,
@@ -31,7 +31,7 @@ struct Office {
 
 impl Catalog for Office {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
-        pretend::ready(launch.pretend(Harness::ClaudeCode))
+        fake_session::ready(launch.pretend(Harness::ClaudeCode))
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
     fn inspect<'a>(&'a self, _: Harness, _: &'a SignInSpec) -> Reply<'a, Inspected> {
@@ -53,7 +53,7 @@ impl Runtime for Office {
                 self.is_free.notified().await;
             }
             let reads = |says: &Says, handover: &str, _: &[Block]| says.heard(handover);
-            Ok(pretend::started((says, outputs), reads))
+            Ok(fake_session::started((says, outputs), reads))
         })
     }
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {

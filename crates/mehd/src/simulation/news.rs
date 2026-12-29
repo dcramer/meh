@@ -6,7 +6,7 @@ use super::{
     DATABASE, LOCAL_DEVICE, MAY_REPEAT, REMOTE_DEVICE, Simulation, database, rows, turn_ends,
 };
 use crate::{
-    now_ms, runner::DurableOutput, store::inbox::begin::tests::what_was_there, tools::Tools,
+    now_ms, runner::DurableOutput, store::inbox::migration_v1::tests::what_was_there, tools::Tools,
     worker::Worker,
 };
 use meh_link::{api::Finished, shared::Setup};

@@ -1,13 +1,13 @@
 use super::{
-    code_of, may_pass,
-    packing::{Packed, Printed, pack},
-    put_file, put_printed,
+    code_of,
+    compression::{Packed, Printed, pack},
+    may_pass, put_file, put_printed,
 };
 use crate::{
     log_error,
     store::{
         APART, ExtractedBlob, OUTPUT_APART, Result, Store, StoreError, WAITS, exists,
-        tidying::has_expired,
+        retention_queries::has_expired,
     },
 };
 use meh_daemon_common::{disk_reserve::check_room, update::rollback};
@@ -84,7 +84,7 @@ impl Piece {
             },
             Self::Files(files) => {
                 let packed = files.iter().map(|(thread, file)| {
-                    let packed = super::packing::pack_blob(file).map_err(StoreError::Output)?;
+                    let packed = super::compression::pack_blob(file).map_err(StoreError::Output)?;
                     Ok((*thread, packed.into_owned()))
                 });
                 Moves::Files(packed.collect::<Result<_>>()?)

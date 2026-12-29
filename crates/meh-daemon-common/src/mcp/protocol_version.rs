@@ -1,6 +1,6 @@
 use super::{
     APPS, Cause, Elicitation, Link, PAGE, Place, Refusal, STOPPED, TOO_LONG, Trouble,
-    hidden::Hidden, mirrored, skills::SKILLS,
+    header_mapping, redaction::Hidden, skills::SKILLS,
 };
 use crate::rpc;
 use meh_cards::card_meta::{CARD, LARGEST_FILE};
@@ -367,17 +367,17 @@ impl Speaks {
         if self.era == Era::Handshake {
             return Ok(headers);
         }
-        headers.insert("Mcp-Method", mirrored::encoded(method));
+        headers.insert("Mcp-Method", header_mapping::encoded(method));
         let subject = match method {
             "tools/call" | "prompts/get" => params["name"].as_str(),
             "resources/read" => params["uri"].as_str(),
             _ => None,
         };
         if let Some(subject) = subject {
-            headers.insert("Mcp-Name", mirrored::encoded(subject));
+            headers.insert("Mcp-Name", header_mapping::encoded(subject));
         }
         if let Some(tool) = tool {
-            headers.extend(mirrored::headers(tool, &params["arguments"])?);
+            headers.extend(header_mapping::headers(tool, &params["arguments"])?);
         }
         Ok(headers)
     }

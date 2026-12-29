@@ -1,5 +1,5 @@
 use super::{
-    inside::parts::{DEEPEST, Entry, Kind, Listing, MOST_ENTRIES, Mark, PART},
+    guest_git::parts::{DEEPEST, Entry, Kind, Listing, MOST_ENTRIES, Mark, PART},
     instance::{Outcome, Sandbox},
     requests::SandboxAction,
 };

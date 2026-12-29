@@ -1,6 +1,7 @@
 mod agent_events;
 pub(super) mod delivery;
 mod elicitation;
+mod event_commit;
 mod expiring;
 pub(super) mod folder;
 mod goal;
@@ -8,16 +9,15 @@ mod idle;
 pub(super) mod inbox;
 pub(super) mod interrupting;
 mod item_text;
-mod next_step;
 mod permissions;
 pub(super) mod process;
 mod question;
 pub(super) mod recovery;
+mod scheduler;
+pub(super) mod session_handoff;
 pub(super) mod session_probe;
 mod signing_in;
-pub(super) mod starting_over;
 mod stopping;
-mod writing;
 
 use super::{Ask, Command, Result, Shared, Update, WorkerError, plans, slots::Slot};
 use crate::{
@@ -34,6 +34,7 @@ use crate::{
     traced::Traced,
 };
 use delivery::requeue_handover_and_withdraw_history;
+use event_commit::{Unsaved, failed, stopped};
 use folder::{Cleaning, SettingUp, Unpacking, finished};
 use meh_daemon_common::thread_validation::{
     ThreadValidationError, parse_goal_action, validate_message,
@@ -66,7 +67,6 @@ use tokio::{
     sync::{mpsc, oneshot},
     time::Instant,
 };
-use writing::{Unsaved, failed, stopped};
 
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
 const MINUTE_MS: u64 = 60 * 1000;

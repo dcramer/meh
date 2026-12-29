@@ -1,4 +1,4 @@
-use super::{Local, Reads, Result, Store, tidying::id};
+use super::{Local, Reads, Result, Store, retention_queries::id};
 use crate::habitat::LivesIn;
 use meh_proto::id::{ProfileId, ThreadId};
 use rusqlite::{Connection, params};

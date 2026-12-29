@@ -48,7 +48,7 @@ A request's scope goes by the worst it can lead to. Take the first that covers i
   settings, since it's easier to lose. It can't say whether a device is yours either.
 - **A request doesn't compile without a scope.**
 - **What also depends on how things stand** is `beyond_doubt`, `not_itself` or `not_the_gateway`, beside the table.
-- **`meh` is a client,** so on a worker it needs an app's or a script's key. `cli/reach.rs` picks it.
+- **`meh` is a client,** so on a worker it needs an app's or a script's key. `cli/gateway_client.rs` picks it.
 
 ## What a worker may do
 

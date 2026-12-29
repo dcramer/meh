@@ -1,6 +1,6 @@
 use super::{
     Actor,
-    writing::{ends_the_turn, stopped},
+    event_commit::{ends_the_turn, stopped},
 };
 use crate::{
     runner::{CloseWhen, InterruptOutcome},

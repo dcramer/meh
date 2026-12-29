@@ -1,9 +1,7 @@
-mod kept;
-mod line;
+mod preview_cache;
+mod priority_queue;
 
 use crate::blob_extraction::{decode_inline, exceeds_inline_limit};
-pub use kept::{Kept, Previews};
-use line::{For, Line};
 use meh_cards::{Preview, compress_textures, make};
 use meh_link::{
     api::threads::Version,
@@ -16,6 +14,8 @@ use meh_proto::{
     event::EventKind,
     id::{BlobId, ThreadId},
 };
+pub use preview_cache::{Kept, Previews};
+use priority_queue::{For, Line};
 use std::{
     collections::VecDeque,
     mem::replace,
