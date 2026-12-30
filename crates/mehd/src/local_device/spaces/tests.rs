@@ -113,7 +113,7 @@ async fn a_space_starts_in_its_folder_with_what_the_person_set() {
     assert!(worker.is_space(thread));
     assert_eq!(worker.target(thread).unwrap(), bench.space.into());
     assert_eq!(
-        worker.habitat(thread).unwrap().runs_in(),
+        worker.habitat(thread).unwrap().work_dir(),
         bench.device.space_folder(bench.space).path()
     );
     let summary = worker.summary(thread).unwrap();

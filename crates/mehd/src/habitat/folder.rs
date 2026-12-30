@@ -1,5 +1,6 @@
 use super::{
-    ExportError, ExportLimits, ExportedFile, Habitat, OnUnsaved, Pushed, Question, Reply, Restored,
+    ExportError, ExportLimits, ExportedFile, Habitat, HabitatQuery, Pushed, Reply, Restored,
+    UnsavedPolicy,
     exported_file::resolve_path_with_home,
     worktree::{StagedDeletion, WorktreeStatus},
 };
@@ -22,7 +23,7 @@ impl Folder {
         }
     }
 
-    fn does<T, E>(
+    fn run_blocking<T, E>(
         &self,
         work: impl FnOnce(&PathBuf) -> Result<T, E> + Send + 'static,
     ) -> Reply<'_, T>
@@ -50,16 +51,16 @@ impl Habitat for Folder {
         self.exists()
     }
 
-    fn runs_in(&self) -> PathBuf {
+    fn work_dir(&self) -> PathBuf {
         self.path.clone()
     }
 
-    fn opened(&self) -> Result<PathBuf, WorkerError> {
+    fn host_path(&self) -> Result<PathBuf, WorkerError> {
         Ok(self.path.clone())
     }
 
-    fn ask(&self, question: Question) -> Reply<'_, Value> {
-        self.does(move |path| question.answer_in_folder(path))
+    fn query(&self, question: HabitatQuery) -> Reply<'_, Value> {
+        self.run_blocking(move |path| question.answer_in_folder(path))
     }
 
     fn export_file(
@@ -67,7 +68,7 @@ impl Habitat for Folder {
         path: String,
         limits: ExportLimits,
     ) -> Reply<'_, Result<ExportedFile, ExportError>> {
-        self.does(move |root| {
+        self.run_blocking(move |root| {
             let resolved =
                 resolve_path_with_home(root, limits.home.as_deref(), &path, limits.allow_directory);
             let resolved = resolved.and_then(|found| {
@@ -75,7 +76,7 @@ impl Habitat for Folder {
                     meh_daemon_common::files::path_touches_secrets(files_root, &found)
                 });
                 match is_secret {
-                    true => Err(ExportError::IsASecret),
+                    true => Err(ExportError::SecretPath),
                     false => Ok(ExportedFile::in_place(found)),
                 }
             });
@@ -139,12 +140,12 @@ impl Habitat for Folder {
         Box::pin(async { Ok(false) })
     }
 
-    fn prepare_removal(&self, _on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>> {
+    fn prepare_removal(&self, _policy: UnsavedPolicy) -> Reply<'_, Option<StagedDeletion>> {
         Box::pin(async { Ok(None) })
     }
 
     fn restore(&self) -> Reply<'_, Restored> {
-        Box::pin(async { Ok(Restored::AsItWas) })
+        Box::pin(async { Ok(Restored::Existing) })
     }
 
     fn checkout_matches_expectations(&self) -> Reply<'_, bool> {

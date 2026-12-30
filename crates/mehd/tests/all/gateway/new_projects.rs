@@ -11,7 +11,7 @@ use meh_link::{
     habitat::HabitatKind,
 };
 use meh_proto::folder::{Found, Look};
-use mehd::habitat::LivesIn;
+use mehd::habitat::HabitatLocation;
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 fn new(device: DeviceId, name: &str) -> StartProject {
@@ -94,7 +94,7 @@ async fn a_name_and_a_device_are_enough_to_start_a_first_thread() {
 
     r.project = id;
     let thread = r.start("one").await;
-    let tree = r.local_device.worker().habitat(thread).unwrap().runs_in();
+    let tree = r.local_device.worker().habitat(thread).unwrap().work_dir();
     let base = r.local_device.worker().local(thread).unwrap().worktree.base;
     assert!(tree.join(".git").exists());
     assert_eq!(base, git(&repo, "rev-parse HEAD"));
@@ -324,10 +324,10 @@ async fn a_folder_of_repositories_becomes_a_plain_folder_project() {
     r.project = id;
     let thread = r.start("work across repos").await;
     let local = r.local_device.worker().local(thread).unwrap();
-    assert_eq!(local.lives_in, LivesIn::Folder);
+    assert_eq!(local.lives_in, HabitatLocation::Folder);
     assert!(local.worktree.branch.is_empty());
     let habitat = r.local_device.worker().habitat(thread).unwrap();
-    assert_eq!(habitat.runs_in(), code);
+    assert_eq!(habitat.work_dir(), code);
     assert!(!code.join(".git").exists());
 
     let read = r
@@ -359,7 +359,7 @@ async fn a_folder_of_repositories_becomes_a_plain_folder_project() {
         .clean(
             thread,
             Some("false".into()),
-            mehd::worker::OnUnsaved::SaveSome,
+            mehd::worker::UnsavedPolicy::BestEffort,
         )
         .await
         .unwrap();

@@ -3813,7 +3813,10 @@ async fn a_folder_that_comes_back_is_set_up_again() {
         .join(".git-ignored");
     assert!(made.exists());
     worker.archive(thread, Archived::ByHand).await.unwrap();
-    let cleaned = worker.clean(thread, None, OnUnsaved::Save).await.unwrap();
+    let cleaned = worker
+        .clean(thread, None, UnsavedPolicy::SaveAll)
+        .await
+        .unwrap();
     assert_eq!(cleaned, Cleanup::Removed);
     assert!(!made.exists());
 
@@ -3844,7 +3847,7 @@ async fn an_archived_thread_keeps_its_port_until_its_worktree_goes() {
     assert_eq!(told(), first);
     worker.archive(thread, Archived::ByHand).await.unwrap();
     assert_eq!(port(), first);
-    let clean = worker.clean(thread, None, OnUnsaved::Save);
+    let clean = worker.clean(thread, None, UnsavedPolicy::SaveAll);
     assert_eq!(clean.await.unwrap(), Cleanup::Removed);
     assert_eq!(port(), None);
 
@@ -3962,7 +3965,8 @@ async fn a_cleanup_script_that_hangs_is_stopped_and_not_run_again_at_once() {
     let hangs = format!("echo x >> {}; sleep 600", began.display());
     let worker = bench.worker.clone();
     let script = Some(hangs.clone());
-    let cleaning = tokio::spawn(async move { worker.clean(thread, script, OnUnsaved::Save).await });
+    let cleaning =
+        tokio::spawn(async move { worker.clean(thread, script, UnsavedPolicy::SaveAll).await });
     appears(&began).await;
     passes(CLEANUP_LIMIT).await;
     assert_eq!(cleaning.await.unwrap().unwrap(), Cleanup::Kept);
@@ -3973,13 +3977,13 @@ async fn a_cleanup_script_that_hangs_is_stopped_and_not_run_again_at_once() {
 
     let again = bench
         .worker
-        .clean(thread, Some(hangs), OnUnsaved::Save)
+        .clean(thread, Some(hangs), UnsavedPolicy::SaveAll)
         .await;
     assert_eq!(again.unwrap(), Cleanup::Kept);
     assert_eq!(std::fs::read_to_string(&began).unwrap(), "x\n", "ran once");
     let fixed = bench
         .worker
-        .clean(thread, Some("true".into()), OnUnsaved::Save)
+        .clean(thread, Some("true".into()), UnsavedPolicy::SaveAll)
         .await;
     assert_eq!(fixed.unwrap(), Cleanup::Removed, "a new script is tried");
     assert!(!folder.exists());
@@ -3992,8 +3996,11 @@ async fn a_message_doesnt_wait_for_a_cleanup_script() {
     let began = bench.dir.join("began");
     let hangs = format!("touch {}; sleep 600", began.display());
     let worker = bench.worker.clone();
-    let cleaning =
-        tokio::spawn(async move { worker.clean(thread, Some(hangs), OnUnsaved::Save).await });
+    let cleaning = tokio::spawn(async move {
+        worker
+            .clean(thread, Some(hangs), UnsavedPolicy::SaveAll)
+            .await
+    });
     appears(&began).await;
     bench.tell(thread, "two").await;
     bench.started().await;
@@ -4863,7 +4870,10 @@ async fn an_archived_folder_goes_and_comes_back_with_its_commits() {
         bench.worker.local(thread).unwrap().worktree,
     );
     assert_eq!(
-        worker.clean(thread, None, OnUnsaved::Save).await.unwrap(),
+        worker
+            .clean(thread, None, UnsavedPolicy::SaveAll)
+            .await
+            .unwrap(),
         Cleanup::Kept,
         "still in use"
     );
@@ -4877,7 +4887,10 @@ async fn an_archived_folder_goes_and_comes_back_with_its_commits() {
     give_identity(tree.folder());
     commit(tree.folder(), "work.txt");
     assert_eq!(
-        worker.clean(thread, None, OnUnsaved::Save).await.unwrap(),
+        worker
+            .clean(thread, None, UnsavedPolicy::SaveAll)
+            .await
+            .unwrap(),
         Cleanup::Removed
     );
     assert!(!tree.folder().exists());

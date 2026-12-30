@@ -28,7 +28,7 @@ static SYSTEM_ROOT_CERTS: OnceCell<String> = OnceCell::const_new();
 #[derive(Deserialize)]
 struct Anchor {
     #[serde(rename = "type")]
-    whose: String,
+    anchor_type: String,
     #[serde(default)]
     oids: Vec<String>,
     sha2: String,
@@ -42,7 +42,7 @@ impl Anchor {
             .map(|oid| oid.strip_prefix(APPLE_SSL_POLICY_OID));
         let matches_oid =
             |rest: Option<&str>| rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
-        self.whose == "system" && (self.oids.is_empty() || stripped.any(matches_oid))
+        self.anchor_type == "system" && (self.oids.is_empty() || stripped.any(matches_oid))
     }
 }
 

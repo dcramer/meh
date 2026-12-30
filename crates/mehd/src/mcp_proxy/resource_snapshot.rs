@@ -1,6 +1,6 @@
 use super::{McpProxy, Server, ServerTarget, server_connection};
 use crate::{
-    habitat::{cant_show, sniff_mime},
+    habitat::{sniff_mime, unpreviewable_file_size},
     local_device::LocalDevice,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -344,9 +344,10 @@ async fn place_for_snapshot(
     preferred_mime: Option<String>,
 ) -> Result<Place, RpcError> {
     let display = path.to_string_lossy().into_owned();
-    let (saves, sniffed) = meh_telemetry::blocking(move || (cant_show(&path), sniff_mime(&path)))
-        .await
-        .map_err(error_string)?;
+    let (saves, sniffed) =
+        meh_telemetry::blocking(move || (unpreviewable_file_size(&path), sniff_mime(&path)))
+            .await
+            .map_err(error_string)?;
     let mime = preferred_mime.or(sniffed);
     Ok(Place {
         path: display,

@@ -16,8 +16,8 @@ fn head(repo: &Path) -> String {
 fn a_store_has_a_name_that_two_spellings_share() {
     let stores = Path::new("/stores");
     let at = Path::new("/stores/acme/api.git");
-    assert_eq!(store_of(stores, "acme/api"), at);
-    assert_eq!(store_of(stores, "Acme/API"), at);
+    assert_eq!(store_path(stores, "acme/api"), at);
+    assert_eq!(store_path(stores, "Acme/API"), at);
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn nothing_that_isnt_on_the_remote_gets_into_the_store() {
     git(&repo, ["replace", &public, &not_pushed]).unwrap();
 
     fs::remove_dir_all(store).unwrap();
-    project.updates_the_store();
+    project.sync_store();
     assert!(has(store, &public));
     for private in [of_a_thread, stashed, not_pushed] {
         assert!(!has(store, &private), "{private}");
@@ -65,7 +65,7 @@ fn the_store_follows_the_remote_and_keeps_what_rooms_borrow() {
     let one = head(&repo);
     git(&repo, ["tag", "-a", "-m", "v1", "v1"]).unwrap();
     push(&["main", "main:topic", "v1"]);
-    project.updates_the_store();
+    project.sync_store();
     assert_eq!(commit_at(store, "refs/heads/topic"), Some(one.clone()));
     assert_eq!(commit_at(store, "refs/tags/v1^{commit}"), Some(one.clone()));
     assert_eq!(
@@ -77,7 +77,7 @@ fn the_store_follows_the_remote_and_keeps_what_rooms_borrow() {
     commit(&repo, "instead");
     push(&["main", ":topic", ":v1"]);
     push(&["main:topic/under"]);
-    project.updates_the_store();
+    project.sync_store();
     let (of_the_store, of_the_remote) = (refs(store).unwrap(), refs(&remote).unwrap());
     assert_eq!(of_the_store, of_the_remote);
     assert!(has(store, &one), "a room may still borrow it");
@@ -93,7 +93,7 @@ fn what_someone_else_pushed_is_fetched_first() {
     give_identity(&other);
     commit(&other, "theirs");
     git(&other, ["push", "--quiet"]).unwrap();
-    project.updates_the_store();
+    project.sync_store();
     assert_eq!(commit_at(&project.store, "HEAD"), Some(head(&other)));
 }
 
@@ -103,13 +103,13 @@ fn a_store_that_was_cut_short_is_made_again() {
     let store = &project.store;
     let was = refs(store).unwrap();
     git(store, ["update-ref", "-d", "refs/heads/main"]).unwrap();
-    project.updates_the_store();
+    project.sync_store();
     assert_eq!(refs(store).unwrap(), was);
 
     fs::remove_dir_all(store).unwrap();
     let unfinished = store.with_extension("making");
     fs::create_dir_all(unfinished.join("objects")).unwrap();
-    project.updates_the_store();
+    project.sync_store();
     assert_eq!(refs(store).unwrap(), was);
     assert!(!unfinished.exists());
 }
@@ -119,7 +119,7 @@ fn callers_at_once_share_one_store() {
     let project = Project::new();
     let store = project.fixture.dir.join("stores/acme/new.git");
     std::thread::scope(|scope| {
-        let ask = || bring_up_to_date(&store, &project.repo(), None);
+        let ask = || sync_store(&store, &project.repo(), None);
         let all: Vec<_> = (0..6).map(|_| scope.spawn(ask)).collect();
         for one in all {
             one.join().unwrap().unwrap();
@@ -134,7 +134,7 @@ fn an_unreachable_remote_is_an_error_and_changes_nothing() {
     let was = refs(&project.store).unwrap();
     let gone = ["remote", "set-url", "origin", "/nowhere"];
     git(&project.repo(), gone).unwrap();
-    assert!(bring_up_to_date(&project.store, &project.repo(), None).is_err());
+    assert!(sync_store(&project.store, &project.repo(), None).is_err());
     assert_eq!(refs(&project.store).unwrap(), was);
 }
 
@@ -150,7 +150,7 @@ fn branches_that_differ_only_by_case_dont_stop_a_store_on_a_mac() {
     let config = ["config", "core.ignoreCase"];
     let named = |ignores: &str| {
         git(&project.store, config.iter().chain(&[ignores])).unwrap();
-        project.updates_the_store();
+        project.sync_store();
         let all = refs(&project.store).unwrap();
         all.into_keys().filter(|name| name.contains("opic")).count()
     };
@@ -174,13 +174,13 @@ fn many_small_packs_become_few_and_nothing_is_lost() {
         commit(&repo, name);
         all.push(head(&repo));
         git(&repo, ["push", "--quiet", "--force", "origin", "main"]).unwrap();
-        project.updates_the_store();
+        project.sync_store();
         git(&repo, ["reset", "--quiet", "--hard", "HEAD~1"]).unwrap();
     }
     assert_eq!(packs(), 5);
-    tidy(store, 5).unwrap();
+    repack_if_needed(store, 5).unwrap();
     assert_eq!(packs(), 5);
-    tidy(store, 4).unwrap();
+    repack_if_needed(store, 4).unwrap();
     assert!(packs() < 5);
     assert!(all.iter().all(|commit| has(store, commit)));
 }

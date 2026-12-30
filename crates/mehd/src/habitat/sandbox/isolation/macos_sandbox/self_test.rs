@@ -58,7 +58,7 @@ impl MacosSandbox {
         let probe_bin = spec.layout.shared_dir().join("tries");
         write_atomically(&probe_bin, meh_macos_sandbox::SANDBOX_PROBE, 0o755)
             .map_err(err_string)?;
-        let job = format!("{}.job", guard.name);
+        let job = format!("{}.job", guard.run_tag);
         let mut command = Command::new(SANDBOX_EXEC_BIN);
         command
             .arg("-f")
@@ -67,14 +67,17 @@ impl MacosSandbox {
             .args([&probe_bin, &hidden, &folder.join("planted")])
             .arg(spec.work_dir.join("own"))
             .arg(&job)
-            .args([outside.0, binding.port, guard.block, BLOCK_SIZE].map(|n| n.to_string()))
+            .args(
+                [outside.0, binding.port, guard.port_block_start, BLOCK_SIZE]
+                    .map(|n| n.to_string()),
+            )
             .arg(std::process::id().to_string())
             .arg(&self.home)
             .env_clear()
             .envs(environment)
             .current_dir(&spec.work_dir);
         let output = answer_within(SELF_TEST_TIMEOUT, command).await;
-        let running = processes::pids_with_tag(&guard.name)?;
+        let running = processes::pids_with_tag(&guard.run_tag)?;
         let cleaned = prepared.cleanup().await;
         cleaned?;
         let output = output

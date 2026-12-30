@@ -4,7 +4,8 @@ use meh_proto::{id::ThreadId, profile::Harness};
 use mehd::{
     git::git,
     habitat::{
-        ExportError, ExportLimits, Habitat, LivesIn, NewTree, OnUnsaved, Repo, Repos, Worktree,
+        ExportError, ExportLimits, Habitat, HabitatLocation, NewWorktree, Repo, RepoLookup,
+        UnsavedPolicy, Worktree,
         sandbox::{
             LocalSandboxProvider, NewSandbox, Sandbox, SandboxLookup, layout::SandboxLayout,
         },
@@ -23,18 +24,18 @@ use std::{
 struct OneProject {
     repo: PathBuf,
     turn: RwLock<()>,
-    lives: (Worktree, LivesIn),
+    lives: (Worktree, HabitatLocation),
 }
 
-impl Repos for OneProject {
-    fn repo_of(&self, _: ThreadId) -> Result<Repo<'_>, WorkerError> {
-        let stays = self.turn.read().unwrap();
-        Ok(Repo::while_it_stays(self.repo.clone(), stays))
+impl RepoLookup for OneProject {
+    fn repo_for(&self, _: ThreadId) -> Result<Repo<'_>, WorkerError> {
+        let guard = self.turn.read().unwrap();
+        Ok(Repo::guarded(self.repo.clone(), guard))
     }
 }
 
 impl SandboxLookup for OneProject {
-    fn lives_in(&self, _: ThreadId) -> Result<Option<(Worktree, LivesIn)>, String> {
+    fn thread_habitat(&self, _: ThreadId) -> Result<Option<(Worktree, HabitatLocation)>, String> {
         Ok(Some(self.lives.clone()))
     }
 }
@@ -74,7 +75,7 @@ fn a_life() -> Life {
 
     let thread = ThreadId::made_at(1);
     let layout = SandboxLayout::for_thread(&home.sandboxes(), thread);
-    let new = NewTree {
+    let new = NewWorktree {
         repo: repo.clone(),
         root: home.worktrees(),
         title: "Fix race".to_owned(),
@@ -90,7 +91,7 @@ fn a_life() -> Life {
     let project = Arc::new(OneProject {
         repo: repo.clone(),
         turn: RwLock::default(),
-        lives: (tree.clone(), LivesIn::Sandbox(instance.clone())),
+        lives: (tree.clone(), HabitatLocation::Sandbox(instance.clone())),
     });
     let config = sandbox_config(home.clone(), Internet::nowhere());
     let on_host = Runners::new(home.clone(), config.program.clone(), Arc::new(Nobody));
@@ -122,11 +123,11 @@ impl Life {
     }
 
     fn at(&self) -> PathBuf {
-        self.sandbox.runs_in()
+        self.sandbox.work_dir()
     }
 
-    async fn remove_worktree(&self, on_unsaved: OnUnsaved) -> bool {
-        let staged = self.sandbox.prepare_removal(on_unsaved).await.unwrap();
+    async fn remove_worktree(&self, unsaved_policy: UnsavedPolicy) -> bool {
+        let staged = self.sandbox.prepare_removal(unsaved_policy).await.unwrap();
         staged.map(|staged| staged.delete().unwrap()).is_some()
     }
 }
@@ -137,7 +138,7 @@ async fn a_sandboxed_thread_works_closes_idle_and_restores() {
     let mut its = a_life();
     let habitat: &dyn Habitat = &its.sandbox;
     assert!(habitat.is_untouched().await.unwrap());
-    assert!(habitat.opened().is_err());
+    assert!(habitat.host_path().is_err());
     let named = habitat.name_branch("Mend the race".to_owned()).await;
     let named = named.unwrap().unwrap();
     let id = &its.sandbox.tree.branch[.."meh/".len() + 7];
@@ -175,11 +176,11 @@ async fn a_sandboxed_thread_works_closes_idle_and_restores() {
         })
     };
     assert_eq!(exported("fix").await.unwrap(), "fixed\n");
-    assert_eq!(exported("some").await, Err(ExportError::IsAFolder));
+    assert_eq!(exported("some").await, Err(ExportError::IsDirectory));
     for hidden in ["planted", secret.to_str().unwrap(), "none"] {
         assert_eq!(
             exported(hidden).await,
-            Err(ExportError::IsMissing),
+            Err(ExportError::NotFound),
             "{hidden}"
         );
     }
@@ -247,7 +248,7 @@ async fn a_sandboxed_thread_works_closes_idle_and_restores() {
     habitat.changes().await.unwrap();
     fs::write(its.at().join("half"), "done\n").unwrap();
     assert!(habitat.worktree_status().await.unwrap().unsaved.uncommitted);
-    assert!(its.remove_worktree(OnUnsaved::Save).await);
+    assert!(its.remove_worktree(UnsavedPolicy::SaveAll).await);
     assert!(!its.at().exists());
     assert!(!habitat.has_nothing_saved().await.unwrap());
     assert!(habitat.needs_sandbox_restore());

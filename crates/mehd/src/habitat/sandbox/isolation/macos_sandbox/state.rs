@@ -14,7 +14,8 @@ const MAX_BIND_ATTEMPTS: usize = 1000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MacosSandboxState {
-    pub name: String,
+    #[serde(rename = "name")]
+    pub sandbox_tag: String,
     #[serde(rename = "door")]
     pub proxy_port: u16,
 }
@@ -58,8 +59,8 @@ impl MacosSandboxState {
                 Ok(listener) => return Ok((existing.clone(), listener)),
                 Err(error) if error.kind() != io::ErrorKind::AddrInUse => return Err(error),
                 Err(error) => {
-                    let running =
-                        processes::pids_with_tag(&existing.name).map_err(io::Error::other)?;
+                    let running = processes::pids_with_tag(&existing.sandbox_tag)
+                        .map_err(io::Error::other)?;
                     if !running.is_empty() {
                         return Err(error);
                     }
@@ -73,9 +74,16 @@ impl MacosSandboxState {
                 rand::random::<u128>()
             )
         };
-        let name = existing.map_or_else(new_tag, |existing| existing.name);
+        let sandbox_tag = existing.map_or_else(new_tag, |existing| existing.sandbox_tag);
         let (proxy_port, listener) = bind_random_proxy_port()?;
-        Ok((Self { name, proxy_port }.save(layout)?, listener))
+        Ok((
+            Self {
+                sandbox_tag,
+                proxy_port,
+            }
+            .save(layout)?,
+            listener,
+        ))
     }
 }
 
@@ -93,7 +101,7 @@ mod tests {
         let (reopened, listener) = MacosSandboxState::open_or_create(&layout).unwrap();
         assert_eq!(reopened, state);
         let (moved, _new) = MacosSandboxState::open_or_create(&layout).unwrap();
-        assert_eq!(moved.name, state.name);
+        assert_eq!(moved.sandbox_tag, state.sandbox_tag);
         assert_ne!(moved.proxy_port, state.proxy_port);
         drop(listener);
         assert_eq!(MacosSandboxState::load(&layout).unwrap(), Some(moved));

@@ -7,15 +7,15 @@ mod slots;
 pub mod suggestions;
 mod trails;
 
-pub use crate::habitat::OnUnsaved;
+pub use crate::habitat::UnsavedPolicy;
 pub use actor::recovery::had_active_work;
 
 use crate::{
     adapter::Catalog,
     git::GitError,
     habitat::{
-        self, Counted, Folder, Habitat, Host, LivesIn, MadeSince, NewSandbox, NewTree, Repo, Repos,
-        Worktree, sandbox::Sandbox,
+        self, CommitStatsCursor, CommitStatsResult, Folder, Habitat, HabitatLocation, Host,
+        NewSandbox, NewWorktree, Repo, RepoLookup, Worktree, sandbox::Sandbox,
     },
     log_error, now_ms, repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
@@ -208,7 +208,7 @@ pub struct NewThread {
     pub choice: ModelChoice,
     pub repo: PathBuf,
     pub is_chat: bool,
-    pub opens: Option<LivesIn>,
+    pub opens: Option<HabitatLocation>,
     pub root: PathBuf,
     pub from: String,
     pub sandbox: Option<NewSandbox>,
@@ -394,7 +394,7 @@ enum Command {
     Restore(oneshot::Sender<Result<()>>),
     Clean {
         cleanup: Option<String>,
-        on_unsaved: OnUnsaved,
+        unsaved_policy: UnsavedPolicy,
         done: oneshot::Sender<Result<Cleanup>>,
     },
     Forget,
@@ -501,12 +501,12 @@ struct Shared {
     media: Arc<Media>,
 }
 
-impl Repos for Shared {
-    fn repo_of(&self, thread: ThreadId) -> Result<Repo<'_>> {
+impl RepoLookup for Shared {
+    fn repo_for(&self, thread: ThreadId) -> Result<Repo<'_>> {
         let turn = self.repos_stay.read();
         let stays = turn.unwrap_or_else(PoisonError::into_inner);
         let path = self.store.with(|store| store.local(thread))?.repo;
-        Ok(Repo::while_it_stays(path, stays))
+        Ok(Repo::guarded(path, stays))
     }
 }
 
@@ -540,9 +540,9 @@ impl Shared {
 
     fn habitat(self: &Arc<Self>, thread: ThreadId, local: &Local) -> Arc<dyn Habitat> {
         match &local.lives_in {
-            LivesIn::Host => Arc::new(Host::new(thread, self.clone(), local)),
-            LivesIn::Folder | LivesIn::Space => Arc::new(Folder::new(local)),
-            LivesIn::Sandbox(instance) => Arc::new(Sandbox {
+            HabitatLocation::Host => Arc::new(Host::new(thread, self.clone(), local)),
+            HabitatLocation::Folder | HabitatLocation::Space => Arc::new(Folder::new(local)),
+            HabitatLocation::Sandbox(instance) => Arc::new(Sandbox {
                 thread,
                 repos: self.clone(),
                 runtime: self.runtime.clone(),
@@ -555,7 +555,7 @@ impl Shared {
     async fn brings_commits(self: &Arc<Self>, of: ThreadId, to: ThreadId) -> Result<()> {
         let local = |thread| self.store.with(|store| store.local(thread));
         let (its, to_its) = (local(of)?, local(to)?);
-        let apart = |local: &Local| matches!(local.lives_in, LivesIn::Sandbox(_));
+        let apart = |local: &Local| matches!(local.lives_in, HabitatLocation::Sandbox(_));
         if !apart(&its) || !apart(&to_its) {
             return Ok(());
         }
@@ -1146,7 +1146,7 @@ impl Worker {
 
     pub fn is_space(&self, thread: ThreadId) -> bool {
         self.local(thread)
-            .is_ok_and(|local| local.lives_in == LivesIn::Space)
+            .is_ok_and(|local| local.lives_in == HabitatLocation::Space)
     }
 
     pub async fn brings_commits(&self, of: ThreadId, to: ThreadId) -> Result<()> {
@@ -1155,7 +1155,7 @@ impl Worker {
 
     pub fn is_sandboxed(&self, thread: ThreadId) -> Result<bool> {
         let lives_in = self.local(thread)?.lives_in;
-        Ok(matches!(lives_in, LivesIn::Sandbox(_)))
+        Ok(matches!(lives_in, HabitatLocation::Sandbox(_)))
     }
 
     pub fn can_reach(&self, from: ThreadId, to: ThreadId) -> bool {
@@ -1221,7 +1221,7 @@ impl Worker {
             .look_up(|reads| reads.next_turn_began_ms(thread, after))?)
     }
 
-    pub fn commits_counted(&self, thread: ThreadId) -> Result<Counted> {
+    pub fn commits_counted(&self, thread: ThreadId) -> Result<CommitStatsCursor> {
         Ok(self.shared.look_up(|reads| reads.commits_counted(thread))?)
     }
 
@@ -1231,7 +1231,13 @@ impl Worker {
             .look_up(|reads| reads.commits_uncounted(only, now_ms()))?)
     }
 
-    pub fn made(&self, thread: ThreadId, seq: u64, its: &MadeSince, until_ms: u64) -> Result<()> {
+    pub fn made(
+        &self,
+        thread: ThreadId,
+        seq: u64,
+        its: &CommitStatsResult,
+        until_ms: u64,
+    ) -> Result<()> {
         if self
             .shared
             .store
@@ -1330,7 +1336,7 @@ impl Worker {
             let tree = meh_telemetry::blocking(open).await??;
             (tree, lives_in, false)
         } else {
-            let its = NewTree {
+            let spec = NewWorktree {
                 repo: new.repo.clone(),
                 root: new.root,
                 title: title.clone(),
@@ -1338,9 +1344,9 @@ impl Worker {
             };
             let sandbox = new.sandbox;
             let make = move || {
-                let (tree, lives_in) = habitat::make(&its, sandbox)?;
+                let (tree, lives_in) = habitat::create(&spec, sandbox)?;
                 let gets_files =
-                    !is_chat && repository::has_worktree_includes(&its.repo, &tree.base);
+                    !is_chat && repository::has_worktree_includes(&spec.repo, &tree.base);
                 Ok::<_, WorkerError>((tree, lives_in, gets_files))
             };
             meh_telemetry::blocking(make).await??
@@ -1352,7 +1358,7 @@ impl Worker {
             profile,
             choice,
             parent,
-            is_sandboxed: matches!(lives_in, LivesIn::Sandbox(_)),
+            is_sandboxed: matches!(lives_in, HabitatLocation::Sandbox(_)),
         };
         let setup = Some(new.setup).filter(|setup| gets_files || *setup != Setup::default());
         let unattended = new.automation.is_some_and(|its| its.unattended);
@@ -2014,12 +2020,12 @@ impl Worker {
         &self,
         thread: ThreadId,
         cleanup: Option<String>,
-        on_unsaved: OnUnsaved,
+        unsaved_policy: UnsavedPolicy,
     ) -> Result<Cleanup> {
         let (done, result) = oneshot::channel();
         let clean = Command::Clean {
             cleanup,
-            on_unsaved,
+            unsaved_policy,
             done,
         };
         self.ask(thread, clean).await?;

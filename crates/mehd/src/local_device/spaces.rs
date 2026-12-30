@@ -1,6 +1,6 @@
 use super::{LocalDevice, TRY_AGAIN};
 use crate::{
-    habitat::LivesIn,
+    habitat::HabitatLocation,
     log_error, now_ms, search_path,
     space_folder::{self, SpaceFolder, SpaceFolderError},
     worker::{NewThread, PreparedSpace, Said, WorkerError},
@@ -617,7 +617,7 @@ impl LocalDevice {
             choice,
             repo: folder,
             is_chat: false,
-            opens: Some(LivesIn::Space),
+            opens: Some(HabitatLocation::Space),
             root: PathBuf::new(),
             from: String::new(),
             sandbox: None,

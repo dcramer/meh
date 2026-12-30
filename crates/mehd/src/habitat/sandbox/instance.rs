@@ -10,9 +10,9 @@ use crate::{
     git::Result as Done,
     git_proxy::{GitProxy, ProxyUse},
     habitat::{
-        ExportError, ExportLimits, ExportedFile, Habitat, NewTree, OnUnsaved, Pushed, Question,
-        Reply, Repos, Restored, StagedDeletion, WorktreeStatus,
-        worktree::{self, Within, Worktree, why_off_its_own},
+        ExportError, ExportLimits, ExportedFile, Habitat, HabitatQuery, NewWorktree, Pushed, Reply,
+        RepoLookup, Restored, StagedDeletion, UnsavedPolicy, WorktreeStatus,
+        worktree::{self, PushContext, Worktree, off_branch_error},
     },
     repository::{
         self, ForAgents, Toward, agent_worktree_include_files, for_agents, worktree_include_files,
@@ -46,7 +46,7 @@ pub struct SandboxInstance {
 #[derive(Clone)]
 pub struct Sandbox {
     pub thread: ThreadId,
-    pub repos: Arc<dyn Repos>,
+    pub repos: Arc<dyn RepoLookup>,
     pub runtime: Arc<dyn Runtime>,
     pub tree: Worktree,
     pub instance: SandboxInstance,
@@ -54,7 +54,8 @@ pub struct Sandbox {
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const MAX_SYNC_ATTEMPTS: usize = 5;
-const CACHED_IDLE_QUESTIONS: [Question; 2] = [Question::LastWorkedIn, Question::IsUntouched];
+const CACHED_IDLE_QUESTIONS: [HabitatQuery; 2] =
+    [HabitatQuery::LastWorkedIn, HabitatQuery::IsUntouched];
 
 pub(super) type Outcome<T> = Result<T, WorkerError>;
 
@@ -69,7 +70,7 @@ pub struct NewSandbox {
 }
 
 impl NewSandbox {
-    pub fn create(self, new: &NewTree) -> Outcome<(Worktree, SandboxInstance)> {
+    pub fn create(self, new: &NewWorktree) -> Outcome<(Worktree, SandboxInstance)> {
         let Self {
             layout,
             stores,
@@ -77,8 +78,8 @@ impl NewSandbox {
         } = self;
         let repository =
             super::eligibility::github_repository_of(&new.repo, &new.from).map_err(agent_error)?;
-        let store = store::store_of(&stores, &repository);
-        if let Err(error) = store::bring_up_to_date(&store, &new.repo, git_proxy.as_ref()) {
+        let store = store::store_path(&stores, &repository);
+        if let Err(error) = store::sync_store(&store, &new.repo, git_proxy.as_ref()) {
             if !store.exists() {
                 return Err(error.into());
             }
@@ -88,7 +89,7 @@ impl NewSandbox {
             .remove()
             .and_then(|()| layout.create_dirs())
             .map_err(agent_error)?;
-        let made = clone::create(&clone::New {
+        let made = clone::create(&clone::CloneSpec {
             store: &store,
             repo: &new.repo,
             root: &new.root,
@@ -115,12 +116,12 @@ impl Sandbox {
 
     pub(super) async fn send_request<T: DeserializeOwned>(
         &self,
-        what: SandboxAction,
+        action: SandboxAction,
     ) -> Result<T, NoAnswer> {
         let tree = self.tree.clone();
         let request = self
             .runtime
-            .sandbox_request(self.thread, SandboxRequest { tree, what });
+            .sandbox_request(self.thread, SandboxRequest { tree, action });
         let reply = timeout(REQUEST_TIMEOUT, request).await;
         let reply = reply.map_err(|_| "the sandbox doesn't answer".to_owned())?;
         serde_json::from_value(reply?).map_err(|error| error.to_string().into())
@@ -138,7 +139,7 @@ impl Sandbox {
     }
 
     async fn capture_idle_status(&self) -> Outcome<CachedStatus> {
-        let status = self.request(SandboxAction::Look).await?;
+        let status = self.request(SandboxAction::InspectWorktree).await?;
         let mut answers = vec![];
         for question in CACHED_IDLE_QUESTIONS {
             let action = SandboxAction::Question {
@@ -146,10 +147,7 @@ impl Sandbox {
             };
             answers.push((question, self.request(action).await?));
         }
-        Ok(CachedStatus {
-            answers,
-            look: status,
-        })
+        Ok(CachedStatus { answers, status })
     }
 
     async fn in_repo<T, E>(
@@ -162,7 +160,7 @@ impl Sandbox {
     {
         let sandbox = self.clone();
         meh_telemetry::blocking(move || {
-            let repo = sandbox.repos.repo_of(sandbox.thread)?;
+            let repo = sandbox.repos.repo_for(sandbox.thread)?;
             work(&repo, &sandbox).map_err(E::into)
         })
         .await?
@@ -172,16 +170,16 @@ impl Sandbox {
         for _ in 0..MAX_SYNC_ATTEMPTS {
             let baseline = self.in_repo(|repo, sandbox| {
                 let last_synced =
-                    commits::last_home(repo, &sandbox.tree.branch).map_err(agent_error)?;
+                    commits::last_synced_commit(repo, &sandbox.tree.branch).map_err(agent_error)?;
                 Ok::<_, WorkerError>((last_synced, store::tips(&sandbox.instance.store)?))
             });
             let (last_synced, known) = baseline.await?;
             let packed: Packed = self.request(SandboxAction::Pack { known }).await?;
             let applied = self.in_repo(move |repo, sandbox| {
                 let (store, branch) = (&sandbox.instance.store, &sandbox.tree.branch);
-                match commits::take_in(store, repo, branch, &last_synced, &packed) {
+                match commits::sync_commits(store, repo, branch, &last_synced, &packed) {
                     Ok(()) => Ok(Some(packed.commit)),
-                    Err(commits::NotTaken::Outrun(_)) => Ok(None),
+                    Err(commits::SyncError::StaleBaseline(_)) => Ok(None),
                     Err(error) => Err(agent_error(error)),
                 }
             });
@@ -213,7 +211,7 @@ impl Sandbox {
         let packed: Packed = sandbox.request(SandboxAction::Pack { known }).await?;
         self.in_repo(move |repo, sandbox| {
             let (store, branch) = (&sandbox.instance.store, &sandbox.tree.branch);
-            commits::take_in_beside(store, repo, branch, &packed).map_err(agent_error)
+            commits::import_to_fallback_branch(store, repo, branch, &packed).map_err(agent_error)
         })
         .await
     }
@@ -242,25 +240,26 @@ impl Sandbox {
             None => None,
         };
         self.in_repo(move |repo, sandbox| {
-            commits::was_pushed(repo, &sandbox.tree.branch, git_proxy.as_ref()).map_err(agent_error)
+            commits::fetch_remote_head(repo, &sandbox.tree.branch, git_proxy.as_ref())
+                .map_err(agent_error)
         })
         .await
     }
 
     async fn rename_branch_if_untouched(&self, title: &str) -> Outcome<Option<String>> {
-        let question = Question::Folder(InFolder::Branch);
+        let question = HabitatQuery::Folder(InFolder::Branch);
         let current: Option<String> = self.request(SandboxAction::Question { question }).await?;
         let own = &self.tree.branch;
         let to = match current {
             Some(current) if current == *own => {
-                let question = Question::IsUntouched;
+                let question = HabitatQuery::IsUntouched;
                 let is_untouched: bool = self.request(SandboxAction::Question { question }).await?;
                 if !is_untouched {
                     return Ok(None);
                 }
                 let title = title.to_owned();
                 let named = self.in_repo(move |repo, sandbox| {
-                    worktree::free_name(repo, &sandbox.tree.branch, &title)
+                    worktree::available_branch_name(repo, &sandbox.tree.branch, &title)
                 });
                 let Some(to) = named.await? else {
                     return Ok(None);
@@ -289,11 +288,13 @@ impl Sandbox {
         self.request(rename).await
     }
 
-    async fn prepare_for_removal(&self, on_unsaved: OnUnsaved) -> Outcome<bool> {
+    async fn prepare_for_removal(&self, policy: UnsavedPolicy) -> Outcome<bool> {
         let marker = self.instance.layout.no_extra_work_marker();
-        let saved: Outcome<SaveResult> = self.request(SandboxAction::Save { on_unsaved }).await;
+        let saved: Outcome<SaveResult> = self
+            .request(SandboxAction::Save { on_unsaved: policy })
+            .await;
         let saved = match saved {
-            Err(error) if on_unsaved == OnUnsaved::GoAnyway => {
+            Err(error) if policy == UnsavedPolicy::ForceDiscard => {
                 tracing::warn!("exception.message" = %error, "a sandbox goes without its last word");
                 remove(&marker).map_err(agent_error)?;
                 return Ok(true);
@@ -304,13 +305,13 @@ impl Sandbox {
             return Ok(false);
         }
         let synced = match self.sync_commits_to_repo().await {
-            Err(error) if on_unsaved != OnUnsaved::Save => {
+            Err(error) if policy != UnsavedPolicy::SaveAll => {
                 tracing::warn!("exception.message" = %error, "only a sandbox's own repository has its last commits");
                 false
             }
             synced => synced.map(|_| true)?,
         };
-        match synced && saved.leaves_nothing_else {
+        match synced && saved.no_extra_git_state {
             true => fs::write(marker, "").map_err(agent_error)?,
             false => remove(&marker).map_err(agent_error)?,
         }
@@ -331,15 +332,15 @@ impl Habitat for Sandbox {
         self.exists() && self.is_running()
     }
 
-    fn runs_in(&self) -> PathBuf {
+    fn work_dir(&self) -> PathBuf {
         self.tree.path.clone()
     }
 
-    fn opened(&self) -> Result<PathBuf, WorkerError> {
+    fn host_path(&self) -> Result<PathBuf, WorkerError> {
         Err(agent_error("that doesn't work in a sandbox yet"))
     }
 
-    fn ask(&self, question: Question) -> Reply<'_, Value> {
+    fn query(&self, question: HabitatQuery) -> Reply<'_, Value> {
         Box::pin(async move {
             let cached = self.cached_status().into_iter();
             let mut answers = cached.flat_map(|cached| cached.answers);
@@ -364,8 +365,8 @@ impl Habitat for Sandbox {
                 return Ok(WorktreeStatus::NONE_UNSAVED);
             }
             match self.cached_status() {
-                Some(cached) => Ok(cached.look),
-                None => self.request(SandboxAction::Look).await,
+                Some(cached) => Ok(cached.status),
+                None => self.request(SandboxAction::InspectWorktree).await,
             }
         })
     }
@@ -405,12 +406,12 @@ impl Habitat for Sandbox {
 
     fn push(&self, gateway_client: Option<GatewayClient>) -> Reply<'_, Pushed> {
         Box::pin(async move {
-            let question = Question::CheckedOut;
+            let question = HabitatQuery::CheckedOut;
             let checked: Option<(String, Option<String>)> =
                 self.request(SandboxAction::Question { question }).await?;
             let own = &self.tree.branch;
-            let why =
-                checked.and_then(|(_, on)| why_off_its_own(own, on.as_deref(), Within::ASandbox));
+            let why = checked
+                .and_then(|(_, on)| off_branch_error(own, on.as_deref(), PushContext::Sandbox));
             if let Some(why) = why {
                 return Err(agent_error(why));
             }
@@ -446,7 +447,8 @@ impl Habitat for Sandbox {
                     .map_err(agent_error)
             });
             let packed = packed.await?;
-            self.request(SandboxAction::BringIn { packed, name }).await
+            self.request(SandboxAction::ImportBranch { packed, name })
+                .await
         })
     }
 
@@ -510,15 +512,15 @@ impl Habitat for Sandbox {
         })
     }
 
-    fn prepare_removal(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>> {
+    fn prepare_removal(&self, policy: UnsavedPolicy) -> Reply<'_, Option<StagedDeletion>> {
         Box::pin(async move {
-            if self.exists() && !self.prepare_for_removal(on_unsaved).await? {
+            if self.exists() && !self.prepare_for_removal(policy).await? {
                 return Ok(None);
             }
             let ended = self.runtime.stop_sandbox(self.thread).await;
             ended.map_err(WorkerError::Agent)?;
             self.in_repo(move |repo, sandbox| {
-                let staged = clone::put_away(repo, &sandbox.tree)?;
+                let staged = clone::stage_removal(repo, &sandbox.tree)?;
                 sandbox.instance.layout.cleanup_ephemeral();
                 Ok::<_, WorkerError>(Some(staged))
             })
@@ -532,11 +534,11 @@ impl Habitat for Sandbox {
             remove(&self.instance.layout.no_extra_work_marker()).map_err(agent_error)?;
             let git = self.instance.layout.git_dir();
             let () = self.request(SandboxAction::Restore { git }).await?;
-            let is_back = self.in_repo(|repo, sandbox| clone::is_back(repo, &sandbox.tree));
+            let is_back = self.in_repo(|repo, sandbox| clone::mark_restored(repo, &sandbox.tree));
             if let Err(error) = is_back.await {
                 tracing::warn!("exception.message" = %error, "a sandbox is back, but not all its refs are");
             }
-            Ok(Restored::AsItWas)
+            Ok(Restored::Existing)
         })
     }
 

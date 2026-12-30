@@ -20,7 +20,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-pub const LARGEST_SHOWN: u64 = 512 * 1024;
+pub const MAX_INLINE_FILE_BYTES: u64 = 512 * 1024;
 
 pub fn file_stamp(path: &Path, is_copy: bool) -> Option<String> {
     let meta = fs::metadata(path).ok()?;
@@ -28,7 +28,7 @@ pub fn file_stamp(path: &Path, is_copy: bool) -> Option<String> {
         return None;
     }
     if is_copy {
-        if meta.len() <= LARGEST_SHOWN
+        if meta.len() <= MAX_INLINE_FILE_BYTES
             && let Ok(bytes) = fs::read(path)
         {
             return Some(sum_of(&bytes));
@@ -42,7 +42,7 @@ pub fn file_stamp(path: &Path, is_copy: bool) -> Option<String> {
         meta.mtime(),
         meta.mtime_nsec(),
     );
-    if meta.len() <= LARGEST_SHOWN
+    if meta.len() <= MAX_INLINE_FILE_BYTES
         && let Ok(bytes) = fs::read(path)
     {
         return Some(mark_of(&(meta_stamp, sum_of(&bytes))));
@@ -51,12 +51,12 @@ pub fn file_stamp(path: &Path, is_copy: bool) -> Option<String> {
 }
 
 fn file_stamp_in(root: &Path, path: &str) -> Result<Option<String>, String> {
-    Ok(file_stamp(&there(root, path)?, false))
+    Ok(file_stamp(&existing_path(root, path)?, false))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "question", content = "about", rename_all = "snake_case")]
-pub enum Question {
+pub enum HabitatQuery {
     Folder(Look),
     FileStamp {
         path: String,
@@ -64,35 +64,38 @@ pub enum Question {
     LastWorkedIn,
     IsUntouched,
     CommitAll {
-        why: String,
+        #[serde(rename = "why")]
+        message: String,
     },
     CheckedOut,
-    MadeSince {
-        counted: worktree::Counted,
+    #[serde(rename = "made_since")]
+    CommitStats {
+        #[serde(rename = "counted")]
+        cursor: worktree::CommitStatsCursor,
         until_ms: Option<u64>,
     },
 }
 
-impl Question {
+impl HabitatQuery {
     pub(super) fn answer(&self, tree: &Worktree) -> Result<Value, WorkerError> {
         Ok(match self {
-            Self::Folder(look) => look_in(tree, look).map_err(WorkerError::Agent)?,
+            Self::Folder(look) => query_worktree(tree, look).map_err(WorkerError::Agent)?,
             Self::FileStamp { path } => {
                 json!(file_stamp_in(&tree.path, path).map_err(WorkerError::Agent)?)
             }
             Self::LastWorkedIn => json!(worktree::last_worked_in_ms(tree)?),
             Self::IsUntouched => json!(is_untouched(tree)?),
             Self::CheckedOut => json!(worktree::commit_and_branch(tree)),
-            Self::CommitAll { why } => json!(worktree::commit_all(tree, why)?),
-            Self::MadeSince { counted, until_ms } => {
-                json!(worktree::made_since(tree, counted, *until_ms)?)
+            Self::CommitAll { message } => json!(worktree::commit_all(tree, message)?),
+            Self::CommitStats { cursor, until_ms } => {
+                json!(worktree::compute_commit_stats(tree, cursor, *until_ms)?)
             }
         })
     }
 
     pub(super) fn answer_in_folder(&self, root: &Path) -> Result<Value, WorkerError> {
         Ok(match self {
-            Self::Folder(look) => look_in_folder(root, look).map_err(WorkerError::Agent)?,
+            Self::Folder(look) => query_folder(root, look).map_err(WorkerError::Agent)?,
             Self::FileStamp { path } => {
                 json!(file_stamp_in(root, path).map_err(WorkerError::Agent)?)
             }
@@ -100,7 +103,7 @@ impl Question {
             Self::IsUntouched => json!(false),
             Self::CheckedOut => json!(Option::<(String, Option<String>)>::None),
             Self::CommitAll { .. } => json!(()),
-            Self::MadeSince { .. } => json!(Option::<worktree::MadeSince>::None),
+            Self::CommitStats { .. } => json!(Option::<worktree::CommitStatsResult>::None),
         })
     }
 }
@@ -109,30 +112,30 @@ fn is_untouched(tree: &Worktree) -> Result<bool, GitError> {
     Ok(worktree::changes(tree)?.is_empty() && !worktree::has_commits(tree)?)
 }
 
-fn look_in(tree: &Worktree, look: &Look) -> Result<Value, String> {
+fn query_worktree(tree: &Worktree, look: &Look) -> Result<Value, String> {
     Ok(match look {
         Look::Changes => json!(worktree::changes(tree).map_err(error_string)?),
         Look::Diff { path } => {
-            within(&tree.path, path)?;
+            resolve_within_root(&tree.path, path)?;
             json!(worktree::diff(tree, path).map_err(error_string)?)
         }
-        Look::List { path } => json!(entries(&there(&tree.path, path)?)?),
-        Look::Read { path } => json!(read_file(&there(&tree.path, path)?)?),
+        Look::List { path } => json!(entries(&existing_path(&tree.path, path)?)?),
+        Look::Read { path } => json!(read_file(&existing_path(&tree.path, path)?)?),
         Look::Find { link } => json!(find(&tree.path, link)?),
         Look::Search { words } => json!(search::in_worktree(&tree.path, words)?),
         Look::Branch => json!(worktree::checked_out(tree).map_err(error_string)?),
     })
 }
 
-fn look_in_folder(root: &Path, look: &Look) -> Result<Value, String> {
+fn query_folder(root: &Path, look: &Look) -> Result<Value, String> {
     Ok(match look {
         Look::Changes => json!(Vec::<meh_proto::event::FileChange>::new()),
         Look::Diff { path } => {
-            within(root, path)?;
+            resolve_within_root(root, path)?;
             json!("")
         }
-        Look::List { path } => json!(entries(&there(root, path)?)?),
-        Look::Read { path } => json!(read_file(&there(root, path)?)?),
+        Look::List { path } => json!(entries(&existing_path(root, path)?)?),
+        Look::Read { path } => json!(read_file(&existing_path(root, path)?)?),
         Look::Find { link } => json!(find(root, link)?),
         Look::Search { words } => json!(search::in_folder(root, words)),
         Look::Branch => json!(Option::<String>::None),
@@ -149,10 +152,10 @@ pub fn is_external_spelling(path: &str) -> bool {
         || path == ".."
         || path.starts_with("../")
         || path.starts_with("..\\")
-        || in_wsl(path).is_some()
+        || windows_to_wsl_path(path).is_some()
 }
 
-pub fn within(root: &Path, path: &str) -> Result<PathBuf, String> {
+pub fn resolve_within_root(root: &Path, path: &str) -> Result<PathBuf, String> {
     let outside = || "that's outside this thread's folder".to_owned();
     if is_home_path(path) {
         return Err(outside());
@@ -177,12 +180,14 @@ pub fn resolve_in_folder(root: &Path, link: &str) -> Result<Option<(String, Opti
     if is_home_path(link) {
         return Ok(None);
     }
-    let written = inside(root, link).ok();
+    let written = normalize_relative(root, link).ok();
     let is_there = |path: &String| root.join(path).exists();
-    let (candidate, path, line) = match (without_line(link), written) {
-        (Some((candidate, line)), written) if !written.as_ref().is_some_and(is_there) => {
-            (candidate, inside(root, candidate).ok(), Some(line))
-        }
+    let (candidate, path, line) = match (strip_line_suffix(link), written) {
+        (Some((candidate, line)), written) if !written.as_ref().is_some_and(is_there) => (
+            candidate,
+            normalize_relative(root, candidate).ok(),
+            Some(line),
+        ),
         (_, written) => (link, written, None),
     };
     let Some(path) = path else {
@@ -198,8 +203,8 @@ fn find(root: &Path, link: &str) -> Result<Option<Place>, String> {
     let Some((path, line)) = resolve_in_folder(root, link)? else {
         return Ok(None);
     };
-    let full = there(root, &path)?;
-    let saves = cant_show(&full);
+    let full = existing_path(root, &path)?;
+    let saves = unpreviewable_file_size(&full);
     let mime = sniff_mime(&full);
     Ok(Some(Place {
         path,
@@ -210,7 +215,7 @@ fn find(root: &Path, link: &str) -> Result<Option<Place>, String> {
 }
 
 fn lexically_inside(folder: &Path, path: &str) -> bool {
-    let path = in_wsl(path).unwrap_or_else(|| path.to_owned());
+    let path = windows_to_wsl_path(path).unwrap_or_else(|| path.to_owned());
     let path = Path::new(&path);
     if !path.is_absolute() {
         return false;
@@ -237,7 +242,7 @@ pub fn sniff_mime_of(path: &Path, head: &[u8]) -> Option<String> {
     mime_of(&path.to_string_lossy()).map(str::to_owned)
 }
 
-pub fn cant_show(path: &Path) -> Option<u64> {
+pub fn unpreviewable_file_size(path: &Path) -> Option<u64> {
     let size = path.metadata().ok().filter(fs::Metadata::is_file)?.len();
     match read_file(path) {
         Ok(File::Text(_)) => None,
@@ -245,7 +250,7 @@ pub fn cant_show(path: &Path) -> Option<u64> {
     }
 }
 
-pub fn without_line(link: &str) -> Option<(&str, u32)> {
+pub fn strip_line_suffix(link: &str) -> Option<(&str, u32)> {
     link.match_indices([':', '#']).find_map(|(at, mark)| {
         let after = &link[at + 1..];
         let (after, more) = match mark {
@@ -260,8 +265,8 @@ pub fn without_line(link: &str) -> Option<(&str, u32)> {
     })
 }
 
-fn inside(folder: &Path, path: &str) -> Result<String, String> {
-    let path = in_wsl(path).unwrap_or_else(|| path.to_owned());
+fn normalize_relative(folder: &Path, path: &str) -> Result<String, String> {
+    let path = windows_to_wsl_path(path).unwrap_or_else(|| path.to_owned());
     let path = Path::new(&path);
     let root = folder.canonicalize().map_err(error_string)?;
     let relative = [folder, root.as_path()]
@@ -271,11 +276,11 @@ fn inside(folder: &Path, path: &str) -> Result<String, String> {
     let parts = relative.components().filter(|it| *it != Component::CurDir);
     let parts = parts.map(|it| it.as_os_str().to_string_lossy());
     let relative = parts.collect::<Vec<_>>().join("/");
-    within(folder, &relative)?;
+    resolve_within_root(folder, &relative)?;
     Ok(relative)
 }
 
-pub fn in_wsl(path: &str) -> Option<String> {
+pub fn windows_to_wsl_path(path: &str) -> Option<String> {
     let of_a_drive = |path: &str| {
         let (drive, rest) = path.split_once(':')?;
         let is_a_drive = drive.len() == 1 && drive.bytes().all(|it| it.is_ascii_alphabetic());
@@ -295,8 +300,8 @@ pub fn in_wsl(path: &str) -> Option<String> {
     Some(path.replace('\\', "/"))
 }
 
-fn there(root: &Path, path: &str) -> Result<PathBuf, String> {
-    let full = within(root, path)?;
+fn existing_path(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let full = resolve_within_root(root, path)?;
     if full.exists() {
         Ok(full)
     } else {
@@ -321,14 +326,14 @@ fn entries(folder: &Path) -> Result<Option<Vec<Entry>>, String> {
 }
 
 pub fn read_file(path: &Path) -> Result<File, String> {
-    if path.metadata().map_err(error_string)?.len() > LARGEST_SHOWN {
+    if path.metadata().map_err(error_string)?.len() > MAX_INLINE_FILE_BYTES {
         return Ok(File::TooBig(true));
     }
-    Ok(shown(fs::read(path).map_err(error_string)?))
+    Ok(bytes_to_file(fs::read(path).map_err(error_string)?))
 }
 
-fn shown(bytes: Vec<u8>) -> File {
-    if bytes.len() as u64 > LARGEST_SHOWN {
+fn bytes_to_file(bytes: Vec<u8>) -> File {
+    if bytes.len() as u64 > MAX_INLINE_FILE_BYTES {
         return File::TooBig(true);
     }
     String::from_utf8(bytes).map_or(File::NotText(true), File::Text)
@@ -358,7 +363,10 @@ mod tests {
             path: dir.join("tree"),
             ..Worktree::default()
         };
-        assert_eq!(look_in(&tree, &read("ok.txt")), Ok(json!({"text": "fine"})));
+        assert_eq!(
+            query_worktree(&tree, &read("ok.txt")),
+            Ok(json!({"text": "fine"}))
+        );
         let paths = [
             "../secret",
             "/etc/passwd",
@@ -394,13 +402,13 @@ mod tests {
                 }
             }
             for look in looks {
-                let why = look_in(&tree, &look).unwrap_err();
+                let why = query_worktree(&tree, &look).unwrap_err();
                 assert!(why.starts_with("that's outside"), "{look:?}: {why}");
             }
         }
         for home_link in ["~/.local/share/report.md", "~/report.md:4", "~\\report.md"] {
             assert_eq!(find(&tree.path, home_link), Ok(None), "{home_link}");
-            let why = look_in(&tree, &read(home_link)).unwrap_err();
+            let why = query_worktree(&tree, &read(home_link)).unwrap_err();
             assert!(why.starts_with("that's outside"), "{home_link}: {why}");
         }
     }
@@ -465,7 +473,7 @@ mod tests {
             ("src/a.rs:4", None),
         ];
         for (path, there) in ways {
-            assert_eq!(in_wsl(path).as_deref(), there, "{path}");
+            assert_eq!(windows_to_wsl_path(path).as_deref(), there, "{path}");
         }
         let tree = Worktree {
             path: std::env::temp_dir(),
@@ -483,19 +491,19 @@ mod tests {
             path: dir.clone(),
             ..Worktree::default()
         };
-        let list = |path: &str| look_in(&tree, &Look::List { path: path.into() });
+        let list = |path: &str| query_worktree(&tree, &Look::List { path: path.into() });
         let all = json!([{"name": "a.bin", "folder": false}, {"name": "src", "folder": true}]);
         assert_eq!(list(""), Ok(all));
         assert_eq!(list("src"), Ok(json!([])));
         assert_eq!(list("a.bin"), Ok(Value::Null));
         let search = Look::Search { words: "a".into() };
-        assert_eq!(look_in_folder(&dir, &search), Ok(json!(["a.bin"])));
+        assert_eq!(query_folder(&dir, &search), Ok(json!(["a.bin"])));
         assert_eq!(
-            look_in(&tree, &read("a.bin")),
+            query_worktree(&tree, &read("a.bin")),
             Ok(json!({"not_text": true}))
         );
         assert_eq!(
-            look_in(&tree, &read("gone")),
+            query_worktree(&tree, &read("gone")),
             Err("gone isn't there".into())
         );
     }

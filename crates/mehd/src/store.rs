@@ -19,7 +19,7 @@ mod turns;
 mod usage_backfill;
 
 use crate::{
-    habitat::{LivesIn, Worktree},
+    habitat::{HabitatLocation, Worktree},
     log_error,
 };
 use inbox::{ItemChange, Told};
@@ -314,7 +314,7 @@ pub struct Local {
     pub is_chat: bool,
     pub worktree: Worktree,
     #[serde(default)]
-    pub lives_in: LivesIn,
+    pub lives_in: HabitatLocation,
     pub session: Option<String>,
     #[serde(default)]
     pub is_new_session: bool,
@@ -1596,14 +1596,14 @@ pub mod tests {
 
         let mut store = Store::open(&path).unwrap();
         let mut local = store.local(thread).unwrap();
-        assert_eq!(local.lives_in, LivesIn::Host);
+        assert_eq!(local.lives_in, HabitatLocation::Host);
         assert_eq!(local.repo, PathBuf::from("/r"));
         let instance = SandboxInstance {
             layout: SandboxLayout::for_thread(&folder.join("rooms"), thread),
             store: folder.join("stores/acme/api.git"),
             repository: "acme/api".to_owned(),
         };
-        local.lives_in = LivesIn::Sandbox(instance);
+        local.lives_in = HabitatLocation::Sandbox(instance);
         let change = Change {
             local: Some(local.clone()),
             ..Change::default()
@@ -1719,8 +1719,8 @@ pub mod tests {
 
         let mut store = Store::open(&path).unwrap();
         let mut local = store.local(thread).unwrap();
-        assert_eq!(local.lives_in, LivesIn::Host);
-        local.lives_in = LivesIn::Folder;
+        assert_eq!(local.lives_in, HabitatLocation::Host);
+        local.lives_in = HabitatLocation::Folder;
         let change = Change {
             local: Some(local.clone()),
             ..Change::default()

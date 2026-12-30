@@ -1,5 +1,5 @@
 use super::{Local, Reads, Result, Store, retention_queries::id};
-use crate::habitat::LivesIn;
+use crate::habitat::HabitatLocation;
 use meh_proto::id::{ProfileId, ThreadId};
 use rusqlite::{Connection, params};
 
@@ -42,7 +42,7 @@ pub struct Left {
 }
 
 pub fn note(db: &Connection, thread: ThreadId, local: &Local) -> Result<()> {
-    let is_kept_in_a_sandbox = matches!(local.lives_in, LivesIn::Sandbox(_));
+    let is_kept_in_a_sandbox = matches!(local.lives_in, HabitatLocation::Sandbox(_));
     if let Some(session) = local.session.as_ref().filter(|_| !is_kept_in_a_sandbox) {
         db.prepare_cached(
             "INSERT OR IGNORE INTO sessions (thread, id, profile)
@@ -107,7 +107,7 @@ mod tests {
         all.into_iter().map(|(_, left)| left).collect()
     }
 
-    fn is_in(store: &mut Store, thread: ThreadId, session: &str, lives_in: LivesIn) {
+    fn is_in(store: &mut Store, thread: ThreadId, session: &str, lives_in: HabitatLocation) {
         let local = Local {
             session: Some(session.to_owned()),
             lives_in,
@@ -152,7 +152,7 @@ mod tests {
         let mut store = Store::in_memory().unwrap();
         let both = [with_thread(&mut store).0, with_thread(&mut store).0];
         for thread in both {
-            is_in(&mut store, thread, "one", LivesIn::Host);
+            is_in(&mut store, thread, "one", HabitatLocation::Host);
         }
         store.delete(both[0], 6).unwrap();
         assert_eq!(left(&store), []);
@@ -165,7 +165,7 @@ mod tests {
         let mut store = Store::in_memory().unwrap();
         let (expired, open) = (with_thread(&mut store).0, with_thread(&mut store).0);
         for (thread, session) in [(expired, "own"), (expired, "shared"), (open, "shared")] {
-            is_in(&mut store, thread, session, LivesIn::Host);
+            is_in(&mut store, thread, session, HabitatLocation::Host);
         }
         assert_eq!(left(&store), []);
         store
@@ -185,7 +185,12 @@ mod tests {
             store: "/stores/acme/api.git".into(),
             repository: "acme/api".to_owned(),
         };
-        is_in(&mut store, thread, "one", LivesIn::Sandbox(instance));
+        is_in(
+            &mut store,
+            thread,
+            "one",
+            HabitatLocation::Sandbox(instance),
+        );
         store.delete(thread, 6).unwrap();
         assert_eq!(left(&store), []);
     }

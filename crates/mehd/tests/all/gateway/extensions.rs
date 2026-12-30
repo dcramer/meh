@@ -17,7 +17,7 @@ use mehd::{
     habitat::sandbox::SandboxContext as _,
     local_device::sandbox_host::SandboxHost,
     runner::{CallContext, HostCall as _},
-    worker::{Cleanup, OnUnsaved},
+    worker::{Cleanup, UnsavedPolicy},
 };
 
 pub(super) const TOY: &str = "own:toy";
@@ -372,7 +372,7 @@ async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
     let given = async |about: Value| remote.calls(thread, "given", about).await;
     let read = |said: String| serde_json::from_str::<Value>(&said).unwrap();
     let habitat = remote.local_device.worker().habitat(thread).unwrap();
-    let worktree = habitat.runs_in().canonicalize().unwrap();
+    let worktree = habitat.work_dir().canonicalize().unwrap();
     let name = worktree.file_name().unwrap().to_str().unwrap();
 
     let said = read(given(json!({"app": "build/Toy.app"})).await.unwrap());
@@ -447,7 +447,7 @@ async fn an_agent_reads_that_a_folder_is_gone_as_the_person_sees_it() {
     let worker = remote.local_device.worker();
     settled(worker).await;
     worker.archive(thread, Archived::ByHand).await.unwrap();
-    let removed = worker.clean(thread, None, OnUnsaved::Save).await;
+    let removed = worker.clean(thread, None, UnsavedPolicy::SaveAll).await;
     assert_eq!(removed.unwrap(), Cleanup::Removed);
     let gone = View::no_folder().to_plain_text();
     for panel in ["Terminal", "Files", "Changes"] {
@@ -917,11 +917,11 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
 
     let sandbox_host = Arc::<SandboxHost>::default();
     sandbox_host.connect(remote.local_device.clone());
-    assert!(sandbox_host.read_by_extensions().is_empty());
+    assert!(sandbox_host.extension_read_paths().is_empty());
     remote.answers(r#"{"ready": true, "reads": ["/opt/toy"]}"#);
     remote.checks_again(Works::READY, true).await;
     assert_eq!(
-        sandbox_host.read_by_extensions(),
+        sandbox_host.extension_read_paths(),
         [PathBuf::from("/opt/toy")]
     );
     remote.is_tagged(true).await;
@@ -1033,7 +1033,12 @@ async fn one_that_asks_to_cleans_up_once_its_data_goes() {
     let asks = fourth.join("clean-up");
     std::fs::write(&asks, "").unwrap();
     let worker = remote.local_device.worker();
-    let makes_room = async || worker.clean(finished, None, OnUnsaved::Save).await.unwrap();
+    let makes_room = async || {
+        worker
+            .clean(finished, None, UnsavedPolicy::SaveAll)
+            .await
+            .unwrap()
+    };
     meh_testing::until(makes_room, |it| *it == Cleanup::Removed).await;
     remote.tidies().await;
     remote.tidies().await;
@@ -1099,7 +1104,7 @@ impl Trial {
             .worker()
             .habitat(thread)
             .unwrap()
-            .runs_in();
+            .work_dir();
         let trial = Self {
             folder: folder.join("panels/toy"),
             remote,

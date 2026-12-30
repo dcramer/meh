@@ -10,8 +10,8 @@ use std::{
     time::Duration,
 };
 
-pub const MOST_PACKED: usize = 40 * 1024 * 1024;
-const OBJECTS_AT: usize = 8;
+pub const MAX_PACK_BYTES: usize = 40 * 1024 * 1024;
+const PACK_OBJECT_COUNT_OFFSET: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Packed {
@@ -19,12 +19,12 @@ pub struct Packed {
     pub objects: Bytes,
 }
 
-const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
+const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub fn existing(dir: &Path, objects: &[String]) -> Result<HashSet<String>> {
     let ask = ["cat-file", "--batch-check=%(objectname)"];
     let said = fed(
-        ANSWERS_WITHIN,
+        GIT_TIMEOUT,
         exact(),
         dir,
         objects.join("\n").as_bytes(),
@@ -44,14 +44,19 @@ pub fn change_refs(dir: &Path, changes: &[String]) -> Result<()> {
     }
     let ask = ["update-ref", "-m", "meh", "--stdin", "-z"];
     let changes = changes.concat();
-    fed(ANSWERS_WITHIN, exact(), dir, changes.as_bytes(), ask).map(drop)
+    fed(GIT_TIMEOUT, exact(), dir, changes.as_bytes(), ask).map(drop)
 }
 
 pub fn pack(dir: &Path, commit: String, known: &[String]) -> Result<Packed> {
-    pack_up_to(MOST_PACKED, dir, commit, known)
+    pack_up_to(MAX_PACK_BYTES, dir, commit, known)
 }
 
-pub fn pack_up_to(most: usize, dir: &Path, commit: String, known: &[String]) -> Result<Packed> {
+pub fn pack_up_to(
+    max_bytes: usize,
+    dir: &Path,
+    commit: String,
+    known: &[String],
+) -> Result<Packed> {
     let temp_dir = TempDir::new()?;
     let (which, packed) = (temp_dir.join("which"), temp_dir.join("packed"));
     let known = existing(dir, known)?;
@@ -61,12 +66,12 @@ pub fn pack_up_to(most: usize, dir: &Path, commit: String, known: &[String]) -> 
     git.stdin(File::open(which)?).stdout(File::create(&packed)?);
     let all = ["--revs", "--thin", "--delta-base-offset", "--stdout"];
     run(git, dir, ["pack-objects", "--quiet"].into_iter().chain(all))?;
-    if packed.metadata()?.len() > most as u64 {
+    if packed.metadata()?.len() > max_bytes as u64 {
         let why = "the commits that aren't pushed are too big to bring over";
         return Err(GitError::Git(why.to_owned()));
     }
     let mut objects = fs::read(packed)?;
-    if objects.get(OBJECTS_AT..OBJECTS_AT + 4) == Some(&[0; 4]) {
+    if objects.get(PACK_OBJECT_COUNT_OFFSET..PACK_OBJECT_COUNT_OFFSET + 4) == Some(&[0; 4]) {
         objects.clear();
     }
     Ok(Packed {

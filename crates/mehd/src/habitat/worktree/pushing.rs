@@ -1,35 +1,35 @@
-use super::{Worktree, own_branch};
+use super::{Worktree, branch_ref};
 use crate::{
     git::{GitError, Result, git},
     git_proxy::GitProxy,
     remote_git::{self, PushedWith},
 };
 
-const HAS_OTHER_COMMITS: [&str; 2] = ["(non-fast-forward)", "(fetch first)"];
+const NON_FAST_FORWARD_MARKERS: [&str; 2] = ["(non-fast-forward)", "(fetch first)"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Within {
-    ThisComputer,
-    ASandbox,
+pub enum PushContext {
+    Host,
+    Sandbox,
 }
 
 pub fn push(tree: &Worktree, git_proxy: Option<&GitProxy>) -> Result<PushedWith> {
-    is_on_its_own(tree, Within::ThisComputer)?;
-    let own = own_branch(&tree.branch);
+    ensure_on_thread_branch(tree, PushContext::Host)?;
+    let own = branch_ref(&tree.branch);
     let to = format!("{own}:{own}");
-    remote_git::push(&tree.path, &to, git_proxy).map_err(|error| why_not(tree, error))
+    remote_git::push(&tree.path, &to, git_proxy).map_err(|error| format_push_error(tree, error))
 }
 
-pub fn is_on_its_own(tree: &Worktree, within: Within) -> Result<()> {
+pub fn ensure_on_thread_branch(tree: &Worktree, context: PushContext) -> Result<()> {
     let on = git(&tree.path, ["symbolic-ref", "--quiet", "HEAD"]).ok();
     let on = on.as_deref().and_then(|on| on.strip_prefix("refs/heads/"));
-    match why_off_its_own(&tree.branch, on, within) {
+    match off_branch_error(&tree.branch, on, context) {
         Some(why) => Err(GitError::Git(why)),
         None => Ok(()),
     }
 }
 
-pub fn why_off_its_own(branch: &str, on: Option<&str>, within: Within) -> Option<String> {
+pub fn off_branch_error(branch: &str, on: Option<&str>, context: PushContext) -> Option<String> {
     let (is_on, first) = match on {
         Some(on) if on == branch => return None,
         Some(on) => (
@@ -43,13 +43,13 @@ pub fn why_off_its_own(branch: &str, on: Option<&str>, within: Within) -> Option
              with `git switch -c` and a new name.",
         ),
     };
-    let apart = match within {
-        Within::ThisComputer => {
+    let apart = match context {
+        PushContext::Host => {
             "put only its commits on a new branch made for it, push that with git and open the \
              pull request with gh. meh follows it too."
                 .to_owned()
         }
-        Within::ASandbox => format!(
+        PushContext::Sandbox => format!(
             "start another thread for it with thread_start. That one starts from `{branch}` and \
              doesn't get these commits, so tell it what to change."
         ),
@@ -66,11 +66,14 @@ pub fn why_off_its_own(branch: &str, on: Option<&str>, within: Within) -> Option
     ))
 }
 
-pub fn why_not(tree: &Worktree, error: GitError) -> GitError {
+pub fn format_push_error(tree: &Worktree, error: GitError) -> GitError {
     let GitError::Git(said) = &error else {
         return error;
     };
-    if !HAS_OTHER_COMMITS.iter().any(|why| said.contains(why)) {
+    if !NON_FAST_FORWARD_MARKERS
+        .iter()
+        .any(|why| said.contains(why))
+    {
         return error;
     }
     let branch = &tree.branch;
@@ -91,7 +94,7 @@ mod tests {
     fn there(tree: &Worktree) -> Option<String> {
         let all = git(
             &tree.path,
-            ["ls-remote", "origin", &own_branch(&tree.branch)],
+            ["ls-remote", "origin", &branch_ref(&tree.branch)],
         )
         .unwrap();
         all.split_whitespace().next().map(str::to_owned)
@@ -137,7 +140,7 @@ mod tests {
         let said = refused(&tree);
         assert!(said.starts_with("You're on no branch"), "{said}");
         assert!(said.contains("finish it first"), "{said}");
-        let said = is_on_its_own(&tree, Within::ASandbox).unwrap_err();
+        let said = ensure_on_thread_branch(&tree, PushContext::Sandbox).unwrap_err();
         assert!(said.to_string().contains("thread_start"), "{said}");
         assert!(!said.to_string().contains("gh."), "it has none: {said}");
     }

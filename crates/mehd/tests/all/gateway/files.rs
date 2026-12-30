@@ -23,14 +23,14 @@ use meh_proto::{
     id::{BlobId, ParcelId},
 };
 use meh_testing::media::{file, noise};
-use mehd::worker::{Cleanup, OnUnsaved};
+use mehd::worker::{Cleanup, UnsavedPolicy};
 use std::{fs, path::Path, time::SystemTime};
 
 const TASK: &str = "Look at the build";
 const SOME_CHUNKS: usize = 600 * 1024;
 
 fn folder_of(local_device: &LocalDevice, thread: ThreadId) -> PathBuf {
-    local_device.worker().habitat(thread).unwrap().runs_in()
+    local_device.worker().habitat(thread).unwrap().work_dir()
 }
 
 fn paths_said(local_device: &LocalDevice, thread: ThreadId, nth: usize) -> Vec<PathBuf> {
@@ -299,7 +299,7 @@ async fn received_files_go_with_the_worktree() {
     worker.archive(child, Archived::ByHand).await.unwrap();
     clean().await;
     assert!(its.exists(), "its worktree is still there");
-    let removed = worker.clean(child, None, OnUnsaved::Save).await;
+    let removed = worker.clean(child, None, UnsavedPolicy::SaveAll).await;
     assert_eq!(removed.unwrap(), Cleanup::Removed);
     let folder = fs::File::open(&its).unwrap();
     folder.set_modified(SystemTime::now()).unwrap();
@@ -347,7 +347,7 @@ async fn a_file_passed_on_stays_until_all_who_have_it_are_archived() {
 
     let archive = async |thread: ThreadId| {
         worker.archive(thread, Archived::ByHand).await.unwrap();
-        let removed = worker.clean(thread, None, OnUnsaved::Save).await;
+        let removed = worker.clean(thread, None, UnsavedPolicy::SaveAll).await;
         assert_eq!(removed.unwrap(), Cleanup::Removed);
         was_made_yesterday(&files.join(thread.to_string()));
         office.own.clean_files().await.unwrap();

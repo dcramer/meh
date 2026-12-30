@@ -122,7 +122,7 @@ impl LocalDevice {
             return Ok((pushed, vec![]));
         }
         let is_told = |commit: &str| known.iter().any(|pr| pr.head == commit);
-        let tree = worker.habitat(thread)?.runs_in();
+        let tree = worker.habitat(thread)?.work_dir();
         let mut all = repository::pushed_branches(&local.repo, &tree);
         all.retain(|(branch, _)| branch != own && !has_open(branch));
         if !all.is_empty() {
@@ -146,7 +146,7 @@ impl LocalDevice {
             return Ok(None);
         }
         let known = self.known_prs(thread);
-        let (tree, branch) = (worker.habitat(thread)?.runs_in(), &local.worktree.branch);
+        let (tree, branch) = (worker.habitat(thread)?.work_dir(), &local.worktree.branch);
         let push = repository::last_push(&local.repo, &tree, branch);
         let push = push.filter(|push| !known.iter().any(|pr| pr.head == *push));
         let origin = repository::remote_called(&local.repo, "origin");

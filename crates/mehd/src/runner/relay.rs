@@ -10,25 +10,25 @@ use tokio::{
     time::sleep,
 };
 
-pub const PORT: u16 = 7429;
-pub const WAITING: usize = 4;
-pub const DIALLED: &str = "in.sock";
+pub const PROXY_PORT: u16 = 7429;
+pub const FORWARD_POOL_SIZE: usize = 4;
+pub const FORWARD_SOCKET_NAME: &str = "in.sock";
 const RELAY_RETRY_DELAY: Duration = Duration::from_secs(1);
-const AFTER_A_FAILED_ACCEPT: Duration = Duration::from_millis(200);
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(200);
 
-pub async fn leads_to(proxy_socket: PathBuf) -> io::Result<()> {
-    leads_from(
-        TcpListener::bind((Ipv4Addr::LOCALHOST, PORT)).await?,
+pub async fn start_proxy_relay(proxy_socket: PathBuf) -> io::Result<()> {
+    spawn_proxy_relay(
+        TcpListener::bind((Ipv4Addr::LOCALHOST, PROXY_PORT)).await?,
         proxy_socket,
     );
     Ok(())
 }
 
-fn leads_from(listener: TcpListener, proxy_socket: PathBuf) {
+fn spawn_proxy_relay(listener: TcpListener, proxy_socket: PathBuf) {
     tokio::spawn(async move {
         loop {
             let Ok((mut here, _)) = listener.accept().await else {
-                sleep(AFTER_A_FAILED_ACCEPT).await;
+                sleep(ACCEPT_RETRY_DELAY).await;
                 continue;
             };
             let proxy_socket = proxy_socket.clone();
@@ -43,7 +43,7 @@ fn leads_from(listener: TcpListener, proxy_socket: PathBuf) {
 }
 
 pub fn start_port_forward_relay(forward_socket: PathBuf) {
-    for _ in 0..WAITING {
+    for _ in 0..FORWARD_POOL_SIZE {
         tokio::spawn(run_port_forward_relay(forward_socket.clone()));
     }
 }
@@ -86,7 +86,7 @@ mod tests {
         let proxy_socket = folder.join("door.sock");
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let at = listener.local_addr().unwrap();
-        leads_from(listener, proxy_socket.clone());
+        spawn_proxy_relay(listener, proxy_socket.clone());
         let mut nobody = TcpStream::connect(at).await.unwrap();
         assert_eq!(soon(nobody.read(&mut [0; 1])).await.unwrap(), 0);
         for _ in 0..2 {

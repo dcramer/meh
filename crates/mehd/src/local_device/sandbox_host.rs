@@ -3,7 +3,7 @@ use crate::{
     adapter::Reply,
     gateway_client::GatewayClient,
     habitat::{
-        LivesIn,
+        HabitatLocation,
         sandbox::{
             SandboxContext,
             egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
@@ -16,9 +16,9 @@ use meh_proto::id::{ProfileId, ThreadId};
 use std::{path::PathBuf, sync::OnceLock};
 use url::{Host, Url};
 
-const NOT_ITS_PAGE: &str =
+const DISALLOWED_SANDBOX_URL_ERROR: &str =
     "a thread in a sandbox only opens its own dev server, or a site on the internet over https";
-const NOT_STARTED: &str = "meh is still starting";
+const NOT_STARTED_ERROR: &str = "meh is still starting";
 
 impl LocalDevice {
     pub(super) fn model_service_for_profile(
@@ -39,7 +39,7 @@ impl LocalDevice {
 
     fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         let local = self.0.worker.local(thread).map_err(error_string)?;
-        let LivesIn::Sandbox(instance) = local.lives_in else {
+        let HabitatLocation::Sandbox(instance) = local.lives_in else {
             return Err("that thread has no sandbox".to_owned());
         };
         let profile = self.0.worker.summary(thread).map_err(error_string)?.profile;
@@ -73,7 +73,7 @@ impl LocalDevice {
         };
         match Url::parse(address) {
             Ok(its) if its_own(&its) || leads_out(&its).await => Ok(()),
-            _ => Err(NOT_ITS_PAGE.to_owned()),
+            _ => Err(DISALLOWED_SANDBOX_URL_ERROR.to_owned()),
         }
     }
 
@@ -118,7 +118,7 @@ impl ProxyHost for SandboxHost {
         let local_device = self
             .local_device
             .get()
-            .ok_or_else(|| NOT_STARTED.to_owned());
+            .ok_or_else(|| NOT_STARTED_ERROR.to_owned());
         let key = local_device.and_then(|local_device| local_device.model_key(profile));
         Box::pin(async { key })
     }
@@ -139,11 +139,11 @@ impl SandboxContext for SandboxHost {
     fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         self.local_device
             .get()
-            .ok_or(NOT_STARTED)?
+            .ok_or(NOT_STARTED_ERROR)?
             .proxy_config(thread)
     }
 
-    fn read_by_extensions(&self) -> Vec<PathBuf> {
+    fn extension_read_paths(&self) -> Vec<PathBuf> {
         let local_device = self.local_device.get();
         local_device.map_or_else(Vec::new, |local_device| {
             local_device

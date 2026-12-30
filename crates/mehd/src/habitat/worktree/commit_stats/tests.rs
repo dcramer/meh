@@ -1,4 +1,4 @@
-use super::{A_SECOND_MS, Counted, MadeSince, at_ms, made_since};
+use super::{CommitStatsCursor, CommitStatsResult, MS_PER_SECOND, at_ms, compute_commit_stats};
 use crate::{
     git::git,
     habitat::worktree::Worktree,
@@ -10,20 +10,20 @@ fn run(tree: &Worktree, line: &str) {
     git(&tree.path, line.split(' ')).unwrap();
 }
 
-fn since(tree: &Worktree, upto: Option<&MadeSince>) -> MadeSince {
-    let counted = Counted {
-        upto: upto.and_then(|its| its.upto.clone()),
+fn since(tree: &Worktree, previous: Option<&CommitStatsResult>) -> CommitStatsResult {
+    let cursor = CommitStatsCursor {
+        reflog_cursor: previous.and_then(|its| its.reflog_cursor.clone()),
         since_ms: 0,
     };
-    made_since(tree, &counted, None).unwrap()
+    compute_commit_stats(tree, &cursor, None).unwrap()
 }
 
-fn commits(its: &MadeSince) -> u64 {
-    its.made.unwrap().commits
+fn commits(its: &CommitStatsResult) -> u64 {
+    its.stats.unwrap().commits
 }
 
 fn commit_at(tree: &Worktree, name: &str, at_ms: u64) {
-    let date = format!("{} +0000", at_ms / A_SECOND_MS);
+    let date = format!("{} +0000", at_ms / MS_PER_SECOND);
     let empty = ["commit", "-q", "--allow-empty", "-m", name];
     let mut git = std::process::Command::new("git");
     git.current_dir(&tree.path).env("GIT_COMMITTER_DATE", date);
@@ -35,7 +35,7 @@ fn each_commit_counts_once_and_only_where_it_was_made() {
     let repo = Repo::new();
     let tree = repo.thread("Count");
     let start = since(&tree, None);
-    assert_eq!(start.made, Some(Made::default()));
+    assert_eq!(start.stats, Some(Made::default()));
 
     commit(&tree.path, "one");
     commit(&tree.path, "two");
@@ -45,7 +45,7 @@ fn each_commit_counts_once_and_only_where_it_was_made() {
         added: 2,
         removed: 0,
     };
-    assert_eq!(two.made, Some(made));
+    assert_eq!(two.stats, Some(made));
     assert_eq!(commits(&since(&tree, Some(&two))), 0);
 
     run(&tree, "commit -q --amend -m again");
@@ -68,12 +68,12 @@ fn where_the_last_look_isnt_known_it_goes_by_when_that_was() {
     let soon = crate::now_ms() + 1_000_000;
     commit_at(&tree, "old", soon);
     commit_at(&tree, "new", soon + 20_000);
-    let counted = |upto: Option<&str>| Counted {
-        upto: upto.map(str::to_owned),
+    let cursor = |upto: Option<&str>| CommitStatsCursor {
+        reflog_cursor: upto.map(str::to_owned),
         since_ms: soon + 10_000,
     };
     for upto in [None, Some("gone")] {
-        let made = made_since(&tree, &counted(upto), None).unwrap();
+        let made = compute_commit_stats(&tree, &cursor(upto), None).unwrap();
         assert_eq!(commits(&made), 1);
     }
 }
@@ -86,17 +86,17 @@ fn what_the_next_turn_commits_is_left_for_it() {
     let soon = crate::now_ms() + 1_000_000;
     commit_at(&tree, "one", soon);
     commit_at(&tree, "two", soon + 20_000);
-    let counted = |its: &MadeSince| Counted {
-        upto: its.upto.clone(),
+    let cursor = |its: &CommitStatsResult| CommitStatsCursor {
+        reflog_cursor: its.reflog_cursor.clone(),
         since_ms: 0,
     };
-    let first = made_since(&tree, &counted(&start), Some(soon + 10_000)).unwrap();
+    let first = compute_commit_stats(&tree, &cursor(&start), Some(soon + 10_000)).unwrap();
     assert_eq!(commits(&first), 1);
     assert_eq!(
-        at_ms(first.upto.as_deref().unwrap()),
-        soon / A_SECOND_MS * A_SECOND_MS
+        at_ms(first.reflog_cursor.as_deref().unwrap()),
+        soon / MS_PER_SECOND * MS_PER_SECOND
     );
-    let second = made_since(&tree, &counted(&first), None).unwrap();
+    let second = compute_commit_stats(&tree, &cursor(&first), None).unwrap();
     assert_eq!(commits(&second), 1);
 }
 
@@ -106,6 +106,6 @@ fn without_a_log_of_its_own_nobody_knows_what_was_made() {
     let tree = repo.thread("Unlogged");
     commit(&tree.path, "one");
     run(&tree, "reflog expire --expire=all --all");
-    let made = made_since(&tree, &Counted::default(), None).unwrap();
-    assert_eq!(made, MadeSince::default());
+    let made = compute_commit_stats(&tree, &CommitStatsCursor::default(), None).unwrap();
+    assert_eq!(made, CommitStatsResult::default());
 }

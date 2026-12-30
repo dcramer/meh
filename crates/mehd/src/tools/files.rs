@@ -40,7 +40,7 @@ pub async fn shown(
         .worker()
         .habitat(thread)
         .ok()
-        .map(|habitat| habitat.runs_in());
+        .map(|habitat| habitat.work_dir());
     let rels = relative_names(&show.files, base.as_deref(), Some(local_device.user()));
     let mut left = MOST_DELIVERY;
     let mut all = Vec::with_capacity(show.files.len());

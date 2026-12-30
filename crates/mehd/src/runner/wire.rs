@@ -490,8 +490,10 @@ pub enum RunnerRequest {
         #[serde(default)]
         program_match: Option<ProgramMatch>,
     },
-    AskRoom {
-        asked: SandboxRequest,
+    #[serde(rename = "ask_room")]
+    Sandbox {
+        #[serde(rename = "asked")]
+        request: SandboxRequest,
     },
     StopServer {
         thread: ThreadId,

@@ -17,7 +17,7 @@ use crate::{
 };
 use naming::{is_taken, new_names};
 pub(super) use removal::{apply_unsaved_work_policy, stage_for_deletion, update_saved_head};
-pub(super) use snapshot::bring_back;
+pub(super) use snapshot::restore_snapshot;
 use std::{
     collections::HashSet,
     ffi::OsStr,
@@ -25,22 +25,24 @@ use std::{
     time::Duration,
 };
 
-const LOOKS_WITHIN: Duration = Duration::from_secs(5);
+const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[cfg(test)]
 pub(crate) use submodules::tests::Project;
 
-pub use branches::{PutAwayTree, drop_merged};
+pub use branches::{ArchivedWorktree, drop_merged};
 pub use changes::{changes, diff};
 pub use chat::{commit_all, start_chat, start_chat_over};
-pub use commit_stats::{Counted, MadeSince, made_since};
-pub use naming::{free_name, is_named_after, name_branch, slug};
-pub use pushing::{Within, is_on_its_own, push, why_not, why_off_its_own};
+pub use commit_stats::{CommitStatsCursor, CommitStatsResult, compute_commit_stats};
+pub use naming::{available_branch_name, is_named_after, name_branch, slug};
+pub use pushing::{
+    PushContext, ensure_on_thread_branch, format_push_error, off_branch_error, push,
+};
 pub use removal::{
     STAGED_DELETE_PREFIX, StagedDeletion, checkout_matches_expectations, cleanup_staged_deletions,
     delete, delete_saved_refs, discard, prepare_removal, restore, thread_branch_tip_or_saved_head,
 };
-pub use status::{OnUnsaved, WorktreeStatus, inspect, last_worked_in_ms};
+pub use status::{UnsavedPolicy, WorktreeStatus, inspect, last_worked_in_ms};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -69,7 +71,7 @@ pub fn create(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Workt
 }
 
 fn add(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
-    let tree = free_spot(repo, root, title, from)?;
+    let tree = allocate_worktree(repo, root, title, from)?;
     let args: [&OsStr; 7] = [
         "worktree".as_ref(),
         "add".as_ref(),
@@ -83,7 +85,12 @@ fn add(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
     Ok(tree)
 }
 
-pub(super) fn free_spot(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
+pub(super) fn allocate_worktree(
+    repo: &Path,
+    root: &Path,
+    title: &str,
+    from: &str,
+) -> Result<Worktree> {
     let base = git(
         repo,
         [
@@ -107,8 +114,11 @@ pub fn has_commits(tree: &Worktree) -> Result<bool> {
 }
 
 pub fn has_nothing_saved(repo: &Path, tree: &Worktree) -> Result<bool> {
-    let ended_at = git(repo, ["rev-parse", "--verify", &kept(&tree.branch)])?;
-    Ok(commit_at(repo, &uncommitted(&tree.branch)).is_none() && ended_at == tree.base)
+    let ended_at = git(
+        repo,
+        ["rev-parse", "--verify", &saved_head_ref(&tree.branch)],
+    )?;
+    Ok(commit_at(repo, &uncommitted_snapshot_ref(&tree.branch)).is_none() && ended_at == tree.base)
 }
 
 pub fn checked_out(tree: &Worktree) -> Result<Option<String>> {
@@ -118,7 +128,7 @@ pub fn checked_out(tree: &Worktree) -> Result<Option<String>> {
 
 pub fn commit_and_branch(tree: &Worktree) -> Option<(String, Option<String>)> {
     let args = ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"];
-    let said = git_within(LOOKS_WITHIN, &tree.path, args).ok()?;
+    let said = git_within(GIT_TIMEOUT, &tree.path, args).ok()?;
     let said = String::from_utf8(said).ok()?;
     let (commit, name) = said.split_once('\n')?;
     let branch = name
@@ -128,41 +138,41 @@ pub fn commit_and_branch(tree: &Worktree) -> Option<(String, Option<String>)> {
     Some((commit.to_owned(), branch))
 }
 
-pub(super) fn own_branch(branch: &str) -> String {
+pub(super) fn branch_ref(branch: &str) -> String {
     format!("refs/heads/{branch}")
 }
 
-pub(super) fn kept(branch: &str) -> String {
-    format!("refs/meh/{}", own_name(branch))
+pub(super) fn saved_head_ref(branch: &str) -> String {
+    format!("refs/meh/{}", strip_meh_prefix(branch))
 }
 
-fn was_on(branch: &str) -> String {
-    format!("refs/meh-on/{}", own_name(branch))
+fn checked_out_branch_ref(branch: &str) -> String {
+    format!("refs/meh-on/{}", strip_meh_prefix(branch))
 }
 
-pub fn where_it_ended(repo: &Path, branch: &str) -> Option<String> {
-    let mut there = [own_branch(branch), kept(branch)].into_iter();
-    there.find(|its| commit_at(repo, its).is_some())
+pub fn branch_or_saved_ref(repo: &Path, branch: &str) -> Option<String> {
+    let mut candidates = [branch_ref(branch), saved_head_ref(branch)].into_iter();
+    candidates.find(|ref_name| commit_at(repo, ref_name).is_some())
 }
 
-pub(super) fn uncommitted(branch: &str) -> String {
-    format!("refs/meh-uncommitted/{}", own_name(branch))
+pub(super) fn uncommitted_snapshot_ref(branch: &str) -> String {
+    format!("refs/meh-uncommitted/{}", strip_meh_prefix(branch))
 }
 
-pub(super) fn came_home(branch: &str) -> String {
-    format!("refs/meh-home/{}", own_name(branch))
+pub(super) fn synced_home_ref(branch: &str) -> String {
+    format!("refs/meh-home/{}", strip_meh_prefix(branch))
 }
 
-pub fn has_any_of(repo: &Path, trees: &[Worktree]) -> Result<bool> {
+pub fn repo_has_any_worktree_refs(repo: &Path, trees: &[Worktree]) -> Result<bool> {
     let ask = ["for-each-ref", "--format=%(refname:lstrip=2)"];
     let known = git(repo, ask.into_iter().chain(["refs/heads/meh", "refs/meh"]))?;
-    let known = known.lines().map(own_name).collect::<HashSet<_>>();
+    let known = known.lines().map(strip_meh_prefix).collect::<HashSet<_>>();
     Ok(trees
         .iter()
-        .any(|tree| known.contains(own_name(&tree.branch))))
+        .any(|tree| known.contains(strip_meh_prefix(&tree.branch))))
 }
 
-fn own_name(branch: &str) -> &str {
+fn strip_meh_prefix(branch: &str) -> &str {
     branch.trim_start_matches("meh/")
 }
 

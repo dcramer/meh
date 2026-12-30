@@ -1,5 +1,5 @@
 use super::{Local, Reads, Result, Store, StoreError};
-use crate::habitat::{LivesIn, Worktree};
+use crate::habitat::{HabitatLocation, Worktree};
 use meh_daemon_common::target_columns;
 use meh_proto::{
     id::{ProjectId, ThreadId},
@@ -200,7 +200,7 @@ impl Reads<'_> {
         })
     }
 
-    pub fn worktrees(&self) -> Result<Vec<(ThreadId, Worktree, LivesIn)>> {
+    pub fn worktrees(&self) -> Result<Vec<(ThreadId, Worktree, HabitatLocation)>> {
         self.each("SELECT id, local FROM threads", [], |row| {
             let local = json::<Local>(row, 1)?;
             Ok((id(row)?, local.worktree, local.lives_in))

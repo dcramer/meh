@@ -1,7 +1,7 @@
 use super::{
     super::{
-        clone::{New, create},
-        fixture::{Inhabited, Project},
+        clone::{CloneSpec, create},
+        fixture::{MockSandboxRuntime, Project},
     },
     *,
 };
@@ -13,12 +13,9 @@ struct OneRepo {
     turn: RwLock<()>,
 }
 
-impl Repos for OneRepo {
-    fn repo_of(&self, _: ThreadId) -> Result<Repo<'_>, WorkerError> {
-        Ok(Repo::while_it_stays(
-            self.at.clone(),
-            self.turn.read().unwrap(),
-        ))
+impl RepoLookup for OneRepo {
+    fn repo_for(&self, _: ThreadId) -> Result<Repo<'_>, WorkerError> {
+        Ok(Repo::guarded(self.at.clone(), self.turn.read().unwrap()))
     }
 }
 
@@ -26,7 +23,7 @@ fn a_sandbox(project: &Project) -> Sandbox {
     let thread = ThreadId::made_at(1);
     let layout = SandboxLayout::for_thread(&project.fixture.dir.join("rooms"), thread);
     layout.create_dirs().unwrap();
-    let tree = create(&New {
+    let tree = create(&CloneSpec {
         store: &project.store,
         repo: &project.repo(),
         root: &project.fixture.dir.join("trees"),
@@ -40,9 +37,9 @@ fn a_sandbox(project: &Project) -> Sandbox {
             at: project.repo(),
             turn: RwLock::default(),
         }),
-        runtime: Arc::new(Inhabited {
+        runtime: Arc::new(MockSandboxRuntime {
             is_older: false,
-            lies: Box::new(|_| {}),
+            mutate_listing: Box::new(|_| {}),
         }),
         tree: tree.unwrap(),
         instance: SandboxInstance {
@@ -63,7 +60,7 @@ async fn removed_sandbox_with_commits_that_cant_sync_to_repo(
     let add = ["worktree", "add", "--quiet", &elsewhere, &its.tree.branch];
     git(&project.repo(), add).unwrap();
     let staged = its
-        .prepare_removal(OnUnsaved::SaveSome)
+        .prepare_removal(UnsavedPolicy::BestEffort)
         .await
         .unwrap()
         .unwrap();
@@ -119,7 +116,11 @@ async fn commits_that_still_cant_sync_to_repo_get_a_branch_of_their_own() {
 async fn a_sandbox_that_came_back_may_have_new_commits() {
     let project = Project::new();
     let its = a_sandbox(&project);
-    let staged = its.prepare_removal(OnUnsaved::Save).await.unwrap().unwrap();
+    let staged = its
+        .prepare_removal(UnsavedPolicy::SaveAll)
+        .await
+        .unwrap()
+        .unwrap();
     staged.delete().unwrap();
     its.restore().await.unwrap();
     commit(&its.tree.path, "later");
@@ -140,7 +141,7 @@ async fn the_name_of_a_branch_means_its_new_end_once_a_sandbox_came_back() {
             git(&repo, ["branch", "--force", &its.tree.branch]).unwrap();
         }
         let staged = its
-            .prepare_removal(OnUnsaved::SaveSome)
+            .prepare_removal(UnsavedPolicy::BestEffort)
             .await
             .unwrap()
             .unwrap();
@@ -172,7 +173,7 @@ async fn removed_sandbox_with(project: &Project, more: &[&[&str]]) -> (Sandbox, 
     )
     .unwrap();
     let staged = its
-        .prepare_removal(OnUnsaved::SaveSome)
+        .prepare_removal(UnsavedPolicy::BestEffort)
         .await
         .unwrap()
         .unwrap();

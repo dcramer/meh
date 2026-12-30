@@ -31,14 +31,14 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-const ONLY_THIS_ONE: &str = "127.0.0.1";
-const PLAIN_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
-const LANGUAGE: &str = "C.UTF-8";
-const ONLY_YOU: u32 = 0o700;
+const LOOPBACK_IP: &str = "127.0.0.1";
+const DEFAULT_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+const DEFAULT_LANG: &str = "C.UTF-8";
+const DIR_MODE_PRIVATE: u32 = 0o700;
 
 pub struct SandboxRuntimeConfig {
     pub home: Home,
-    pub person: PathBuf,
+    pub user_home: PathBuf,
     pub program: PathBuf,
     pub agents: Vec<PathBuf>,
     pub isolation: Arc<dyn IsolationBackend>,
@@ -63,14 +63,14 @@ pub struct SandboxLauncher {
     network: Mutex<Option<Arc<SandboxNetwork>>>,
 }
 
-fn said(error: io::Error) -> String {
+fn err_string(error: io::Error) -> String {
     error.to_string()
 }
 
-struct OwnSignIn {
+struct SandboxSignIn {
     folder: PathBuf,
     file: String,
-    told_in: Option<&'static str>,
+    env_var: Option<&'static str>,
 }
 
 impl SandboxLauncher {
@@ -97,13 +97,13 @@ impl SandboxLauncher {
         }
         let context = &self.config.context;
         let config = context.proxy_config(self.thread)?;
-        self.layout.create_dirs().map_err(said)?;
-        let keys = ProxyKeys::load_or_create(&self.layout.keys_file()).map_err(said)?;
+        self.layout.create_dirs().map_err(err_string)?;
+        let keys = ProxyKeys::load_or_create(&self.layout.keys_file()).map_err(err_string)?;
         let binding = self
             .config
             .isolation
             .bind_proxy(&self.layout)
-            .map_err(said)?;
+            .map_err(err_string)?;
         let binds_it_itself = binding.forward_socket.is_none();
         let forwarder =
             binding
@@ -120,7 +120,7 @@ impl SandboxLauncher {
             port: binding.port,
             relay_socket: binding.relay_socket,
             preview_host: match &forwarder {
-                Some(_) => Some(ONLY_THIS_ONE),
+                Some(_) => Some(LOOPBACK_IP),
                 None => binds_it_itself.then_some(LOCALHOST),
             },
             _forwarder: forwarder,
@@ -129,11 +129,11 @@ impl SandboxLauncher {
         Ok(network)
     }
 
-    pub fn closes(&self) {
+    pub fn close_network(&self) {
         self.network.lock().unwrap().take();
     }
 
-    fn own_sign_in(&self, network: &SandboxNetwork) -> Result<Option<OwnSignIn>, String> {
+    fn sandbox_sign_in(&self, network: &SandboxNetwork) -> Result<Option<SandboxSignIn>, String> {
         let at_first = &network.proxy.config().models;
         if !matches!(at_first, GetsToItsModels::Itself { .. }) {
             return Ok(None);
@@ -143,16 +143,16 @@ impl SandboxLauncher {
             return Ok(None);
         };
         let all = self.config.home.sign_ins_of_sandboxes();
-        Ok(Some(OwnSignIn {
+        Ok(Some(SandboxSignIn {
             folder: all.join(now.profile.to_string()),
             file,
-            told_in,
+            env_var: told_in,
         }))
     }
 
     fn environment(&self, network: &SandboxNetwork) -> Environment {
         let own = |path: &Path| path.display().to_string();
-        let path = search_path::latest().map_or_else(|| PLAIN_PATH.to_owned(), |(_, path)| path);
+        let path = search_path::latest().map_or_else(|| DEFAULT_PATH.to_owned(), |(_, path)| path);
         let path = self.rewrite_path(path);
         let mut all = network.proxy.environment(network.port);
         let its = [
@@ -160,27 +160,27 @@ impl SandboxLauncher {
             ("HOME", own(&self.layout.home_dir())),
             ("TMPDIR", own(&self.config.isolation.temp_dir(&self.layout))),
             ("XDG_CACHE_HOME", own(&self.layout.cache_dir())),
-            ("LANG", LANGUAGE.to_owned()),
+            ("LANG", DEFAULT_LANG.to_owned()),
         ];
         all.extend(its.map(|(name, value)| (name.to_owned(), value)));
-        all.extend(rustup_home_env(&self.config.person));
+        all.extend(rustup_home_env(&self.config.user_home));
         all
     }
 
-    fn reads(&self) -> Vec<PathBuf> {
+    fn readonly_mount_paths(&self) -> Vec<PathBuf> {
         let config = &self.config;
         let files = config.home.files().of(self.thread);
-        let mut reads = host_toolchain_dirs(&config.person);
+        let mut reads = host_toolchain_dirs(&config.user_home);
         reads.extend([config.program.clone(), self.store.clone(), files]);
         reads.push(config.home.code_of_extensions());
         reads.extend(config.agents.iter().cloned());
         let holds_everything = |path: &PathBuf| {
             let really = path.canonicalize().unwrap_or_default();
-            [&config.person, &config.home.0]
+            [&config.user_home, &config.home.0]
                 .iter()
                 .any(|it| it.canonicalize().is_ok_and(|it| it.starts_with(&really)))
         };
-        let more = config.context.read_by_extensions().into_iter();
+        let more = config.context.extension_read_paths().into_iter();
         reads.extend(more.filter(|path| !holds_everything(path)));
         reads.retain(|path| path.exists());
         reads
@@ -189,28 +189,28 @@ impl SandboxLauncher {
     fn sandbox_spec(&self, network: &SandboxNetwork) -> io::Result<SandboxSpec> {
         fs::create_dir_all(self.config.home.files().of(self.thread))?;
         let mut write_paths = vec![];
-        if let Ok(Some(OwnSignIn { folder, .. })) = self.own_sign_in(network) {
+        if let Ok(Some(SandboxSignIn { folder, .. })) = self.sandbox_sign_in(network) {
             fs::create_dir_all(&folder)?;
-            fs::set_permissions(&folder, fs::Permissions::from_mode(ONLY_YOU))?;
+            fs::set_permissions(&folder, fs::Permissions::from_mode(DIR_MODE_PRIVATE))?;
             write_paths.push(folder);
         }
         Ok(SandboxSpec {
             layout: self.layout.clone(),
             work_dir: self.work.clone(),
-            read_paths: self.reads(),
+            read_paths: self.readonly_mount_paths(),
             write_paths,
             dev_port: network.proxy.config().dev_server_port,
             environment: self.environment(network),
         })
     }
 
-    async fn starts(&self, new: New<'_>) -> Result<u32, String> {
+    async fn launch_runner(&self, new: New<'_>) -> Result<u32, String> {
         let network = self.open_network()?;
-        self.layout.create_dirs().map_err(said)?;
-        self.layout.clear_cached_status().map_err(said)?;
-        fs::create_dir_all(&self.work).map_err(said)?;
-        let spec = self.sandbox_spec(&network).map_err(said)?;
-        let listener = UnixListener::bind(&new.socket).map_err(said)?;
+        self.layout.create_dirs().map_err(err_string)?;
+        self.layout.clear_cached_status().map_err(err_string)?;
+        fs::create_dir_all(&self.work).map_err(err_string)?;
+        let spec = self.sandbox_spec(&network).map_err(err_string)?;
+        let listener = UnixListener::bind(&new.socket).map_err(err_string)?;
         let (isolation, program) = (&self.config.isolation, &self.config.program);
         let mut command = vec![
             program.clone().into(),
@@ -232,11 +232,11 @@ impl SandboxLauncher {
         };
         let spawned = isolation.spawn(&spec, launch).await?;
         let file = runner_pid_file(&self.layout.sockets_dir(), new.id);
-        fs::write(file, spawned.supervisor_pid.to_string()).map_err(said)?;
+        fs::write(file, spawned.supervisor_pid.to_string()).map_err(err_string)?;
         Ok(spawned.supervisor_pid)
     }
 
-    fn gives_skills(&self, packs: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+    fn stage_skills(&self, packs: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
         let given = self.layout.skills_dir();
         delete(&given)?;
         let mut all = vec![];
@@ -250,7 +250,7 @@ impl SandboxLauncher {
         Ok(all)
     }
 
-    fn gives_models(&self, spec: &StartSession) -> io::Result<Option<PathBuf>> {
+    fn stage_models_file(&self, spec: &StartSession) -> io::Result<Option<PathBuf>> {
         let its = on_device(spec.harness);
         let Some(known) = its.models_file(&spec.sign_in, spec.program.version) else {
             return Ok(None);
@@ -263,21 +263,21 @@ impl SandboxLauncher {
         }
     }
 
-    fn fit_in(&self, mut spec: StartSession) -> Result<StartSession, String> {
+    fn configure_session(&self, mut spec: StartSession) -> Result<StartSession, String> {
         let network = self.open_network()?;
         spec.path = spec.path.map(|path| self.rewrite_path(path));
         spec.commands = None;
-        spec.skills = self.gives_skills(&spec.skills).map_err(said)?;
-        let models = self.gives_models(&spec).map_err(said)?;
+        spec.skills = self.stage_skills(&spec.skills).map_err(err_string)?;
+        let models = self.stage_models_file(&spec).map_err(err_string)?;
         let headers = spec.sign_in.provider.as_ref();
         let headers = headers.map(|its| its.headers.clone()).unwrap_or_default();
         spec.told = network.proxy.model_config(models.as_deref(), &headers);
-        let own = self.own_sign_in(&network)?;
-        if let Some((name, own)) = own.as_ref().and_then(|own| Some((own.told_in?, own))) {
+        let own = self.sandbox_sign_in(&network)?;
+        if let Some((name, own)) = own.as_ref().and_then(|own| Some((own.env_var?, own))) {
             let folder = own.folder.display().to_string();
             spec.told.environment.insert(name.to_owned(), folder);
         }
-        let kept_in = own.and_then(|own| own.told_in.is_none().then_some(own.folder));
+        let kept_in = own.and_then(|own| own.env_var.is_none().then_some(own.folder));
         if let Some(name) = on_device(spec.harness).temporary_variable() {
             let folder = self.config.isolation.temp_dir(&self.layout);
             let folder = folder.display().to_string();
@@ -312,7 +312,7 @@ impl SandboxLauncher {
 
 impl Starts for SandboxLauncher {
     fn start<'a>(&'a self, new: New<'a>) -> Reply<'a, u32> {
-        Box::pin(self.starts(new))
+        Box::pin(self.launch_runner(new))
     }
 
     fn pid_of(&self, id: &str, _said: u32, _peer: Option<u32>) -> Option<u32> {
@@ -331,8 +331,8 @@ impl Starts for SandboxLauncher {
     fn clears(&self) -> Reply<'_, ()> {
         Box::pin(async {
             self.config.isolation.terminate(&self.layout).await?;
-            self.closes();
-            delete(&self.layout.sockets_dir()).map_err(said)
+            self.close_network();
+            delete(&self.layout.sockets_dir()).map_err(err_string)
         })
     }
 }
@@ -354,20 +354,20 @@ impl SandboxHandle for SandboxLauncher {
         self.config
             .isolation
             .probe_local_port(&self.layout, port)
-            .map_err(said)
+            .map_err(err_string)
     }
 
     fn rewrite_path(&self, given: String) -> String {
         self.config
             .isolation
-            .rewrite_path(&self.layout, &self.reads(), given)
+            .rewrite_path(&self.layout, &self.readonly_mount_paths(), given)
     }
 
     fn passes_sign_in_precheck(&self) -> bool {
         let Ok(network) = self.open_network() else {
             return true;
         };
-        let Ok(Some(own)) = self.own_sign_in(&network) else {
+        let Ok(Some(own)) = self.sandbox_sign_in(&network) else {
             return true;
         };
         let kept = own.folder.join(own.file).symlink_metadata();
@@ -376,7 +376,7 @@ impl SandboxHandle for SandboxLauncher {
 
     fn prepare_session(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession> {
         Box::pin(async move {
-            let fits = meh_telemetry::blocking(move || self.fit_in(spec)).await;
+            let fits = meh_telemetry::blocking(move || self.configure_session(spec)).await;
             fits.map_err(|error| error.to_string())?
         })
     }

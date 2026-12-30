@@ -8,94 +8,101 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const MOST_ENTRIES: usize = 20_000;
-pub const DEEPEST: usize = 32;
-pub const PART: u64 = 8 * 1024 * 1024;
-const ANY_EXECUTES: u32 = 0o111;
+pub const MAX_ENTRIES: usize = 20_000;
+pub const MAX_DEPTH: usize = 32;
+pub const CHUNK_BYTES: u64 = 8 * 1024 * 1024;
+const EXEC_MODE_BITS: u32 = 0o111;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Mark {
-    file: u64,
-    changed: (i64, i64),
+pub struct FileFingerprint {
+    #[serde(rename = "file")]
+    inode: u64,
+    #[serde(rename = "changed")]
+    mtime: (i64, i64),
     pub bytes: u64,
 }
 
-impl Mark {
-    fn of(is: &Metadata) -> Self {
+impl FileFingerprint {
+    fn from_metadata(meta: &Metadata) -> Self {
         Self {
-            file: is.ino(),
-            changed: (is.mtime(), is.mtime_nsec()),
-            bytes: is.len(),
+            inode: meta.ino(),
+            mtime: (meta.mtime(), meta.mtime_nsec()),
+            bytes: meta.len(),
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Kind {
+pub enum EntryKind {
     Folder,
-    File { mark: Mark, is_executable: bool },
+    File {
+        #[serde(rename = "mark")]
+        fingerprint: FileFingerprint,
+        is_executable: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub name: String,
-    pub kind: Kind,
+    pub kind: EntryKind,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listing {
-    pub within: PathBuf,
+    #[serde(rename = "within")]
+    pub base_dir: PathBuf,
     pub entries: Vec<Entry>,
 }
 
-fn entry(name: &Path, is: &Metadata) -> Result<Entry, ExportError> {
+fn entry(name: &Path, meta: &Metadata) -> Result<Entry, ExportError> {
     let shown = name.to_string_lossy().into_owned();
-    let kind = match (name.to_str(), is.is_dir(), is.is_file()) {
-        (Some(_), true, _) => Kind::Folder,
-        (Some(_), _, true) => Kind::File {
-            mark: Mark::of(is),
-            is_executable: is.mode() & ANY_EXECUTES != 0,
+    let kind = match (name.to_str(), meta.is_dir(), meta.is_file()) {
+        (Some(_), true, _) => EntryKind::Folder,
+        (Some(_), _, true) => EntryKind::File {
+            fingerprint: FileFingerprint::from_metadata(meta),
+            is_executable: meta.mode() & EXEC_MODE_BITS != 0,
         },
-        _ => return Err(ExportError::Holds { name: shown }),
+        _ => return Err(ExportError::UnsupportedEntry { name: shown }),
     };
     Ok(Entry { name: shown, kind })
 }
 
-pub fn list(root: &Path, given: &str, may_be_a_folder: bool) -> Result<Listing, ExportError> {
+pub fn list(root: &Path, given: &str, allow_directory: bool) -> Result<Listing, ExportError> {
     let gone = |_| ExportError::Changed;
-    let found = resolve_path(root, given, may_be_a_folder)?;
-    let (Some(within), Some(name)) = (found.parent(), found.file_name()) else {
-        return Err(ExportError::IsNoFile);
+    let found = resolve_path(root, given, allow_directory)?;
+    let (Some(base_dir), Some(name)) = (found.parent(), found.file_name()) else {
+        return Err(ExportError::NotRegularFile);
     };
-    let is = found.symlink_metadata().map_err(gone)?;
-    let mut entries = vec![entry(Path::new(name), &is)?];
+    let meta = found.symlink_metadata().map_err(gone)?;
+    let mut entries = vec![entry(Path::new(name), &meta)?];
     let mut next = 0;
     while let Some(one) = entries.get(next) {
         next += 1;
-        if one.kind != Kind::Folder {
+        if one.kind != EntryKind::Folder {
             continue;
         }
         let folder = PathBuf::from(&one.name);
-        if folder.components().count() > DEEPEST {
-            return Err(ExportError::HasTooMany);
+        if folder.components().count() > MAX_DEPTH {
+            return Err(ExportError::TooManyEntries);
         }
-        for its in fs::read_dir(within.join(&folder)).map_err(gone)? {
+        for its in fs::read_dir(base_dir.join(&folder)).map_err(gone)? {
             let its = its.map_err(gone)?;
-            let is = its.metadata().map_err(gone)?;
-            entries.push(entry(&folder.join(its.file_name()), &is)?);
-            if entries.len() > MOST_ENTRIES {
-                return Err(ExportError::HasTooMany);
+            let meta = its.metadata().map_err(gone)?;
+            entries.push(entry(&folder.join(its.file_name()), &meta)?);
+            if entries.len() > MAX_ENTRIES {
+                return Err(ExportError::TooManyEntries);
             }
         }
     }
     Ok(Listing {
-        within: within.to_owned(),
+        base_dir: base_dir.to_owned(),
         entries,
     })
 }
 
-pub fn read(file: &Path, mark: Mark, from: u64) -> Result<Bytes, ExportError> {
+pub fn read(file: &Path, fingerprint: FileFingerprint, offset: u64) -> Result<Bytes, ExportError> {
     let gone = |_| ExportError::Changed;
     let never_waits = OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let file = fs::OpenOptions::new()
@@ -103,14 +110,14 @@ pub fn read(file: &Path, mark: Mark, from: u64) -> Result<Bytes, ExportError> {
         .custom_flags(never_waits.bits().cast_signed())
         .open(file)
         .map_err(gone)?;
-    let is = file.metadata().map_err(gone)?;
-    if !is.is_file() || Mark::of(&is) != mark {
+    let meta = file.metadata().map_err(gone)?;
+    if !meta.is_file() || FileFingerprint::from_metadata(&meta) != fingerprint {
         return Err(ExportError::Changed);
     }
-    let most = mark.bytes.saturating_sub(from).min(PART);
-    let mut part = vec![0; most as usize];
-    file.read_exact_at(&mut part, from).map_err(gone)?;
-    Ok(Bytes(part))
+    let count = fingerprint.bytes.saturating_sub(offset).min(CHUNK_BYTES);
+    let mut chunk = vec![0; count as usize];
+    file.read_exact_at(&mut chunk, offset).map_err(gone)?;
+    Ok(Bytes(chunk))
 }
 
 #[cfg(test)]
@@ -130,7 +137,10 @@ mod tests {
     fn a_folder_is_listed_from_its_own_name_on() {
         let folder = an_app();
         let listing = list(&folder, "build/Toy.app", true).unwrap();
-        assert_eq!(listing.within, folder.join("build").canonicalize().unwrap());
+        assert_eq!(
+            listing.base_dir,
+            folder.join("build").canonicalize().unwrap()
+        );
         let mut names: Vec<_> = listing.entries.iter().map(|it| &*it.name).collect();
         assert_eq!(names[0], "Toy.app");
         names.sort_unstable();
@@ -142,7 +152,7 @@ mod tests {
         ];
         assert_eq!(names, all);
         let refused = list(&folder, "build/Toy.app", false);
-        assert_eq!(refused, Err(ExportError::IsAFolder));
+        assert_eq!(refused, Err(ExportError::IsDirectory));
     }
 
     #[test]
@@ -156,7 +166,7 @@ mod tests {
             };
             let name = format!("Toy.app/Frameworks/{name}");
             let refused = list(&folder, "build/Toy.app", true);
-            assert_eq!(refused, Err(ExportError::Holds { name }));
+            assert_eq!(refused, Err(ExportError::UnsupportedEntry { name }));
         }
     }
 
@@ -164,27 +174,27 @@ mod tests {
     fn a_file_is_read_in_parts_only_while_its_the_one_that_was_listed() {
         let folder = meh_testing::TestDir::new();
         let file = folder.join("big");
-        let bytes: Vec<u8> = (0..PART + 3).map(|at| (at % 251) as u8).collect();
+        let bytes: Vec<u8> = (0..CHUNK_BYTES + 3).map(|at| (at % 251) as u8).collect();
         fs::write(&file, &bytes).unwrap();
         let Listing { entries, .. } = list(&folder, "big", false).unwrap();
         let [
             Entry {
-                kind: Kind::File { mark, .. },
+                kind: EntryKind::File { fingerprint, .. },
                 ..
             },
         ] = entries.as_slice()
         else {
             panic!("{entries:?}");
         };
-        let part = |from| read(&file, *mark, from).map(|Bytes(part)| part);
-        let all = [part(0).unwrap(), part(PART).unwrap()];
-        assert_eq!(all.each_ref().map(Vec::len), [PART as usize, 3]);
+        let chunk = |offset| read(&file, *fingerprint, offset).map(|Bytes(chunk)| chunk);
+        let all = [chunk(0).unwrap(), chunk(CHUNK_BYTES).unwrap()];
+        assert_eq!(all.each_ref().map(Vec::len), [CHUNK_BYTES as usize, 3]);
         assert!(all.concat() == bytes);
 
         fs::write(&file, "smaller").unwrap();
-        assert_eq!(part(0), Err(ExportError::Changed));
+        assert_eq!(chunk(0), Err(ExportError::Changed));
         fs::remove_file(&file).unwrap();
         symlink("/etc/hosts", &file).unwrap();
-        assert_eq!(part(0), Err(ExportError::Changed));
+        assert_eq!(chunk(0), Err(ExportError::Changed));
     }
 }

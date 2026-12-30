@@ -2,7 +2,7 @@ use super::{fetch, has_commit};
 use crate::{
     git::{GitError, Result, commit_at, git, git_bytes},
     git_proxy::GitProxy,
-    habitat::where_it_ended,
+    habitat::branch_or_saved_ref,
 };
 use meh_daemon_common::temp_dir::TempDir;
 use meh_link::{api::Commits, pairing::Bytes};
@@ -11,7 +11,7 @@ use std::{ffi::OsStr, path::Path};
 const MOST_PACKED: usize = 32 * 1024 * 1024;
 
 pub fn pack(repo: &Path, branch: &str) -> Result<Commits> {
-    let own = where_it_ended(repo, branch);
+    let own = branch_or_saved_ref(repo, branch);
     let own = own.and_then(|own| Some((commit_at(repo, &own)?, own)));
     let (commit, own) = own.ok_or_else(|| GitError::Git(format!("{branch} is gone")))?;
     let theirs = "--remotes=origin";
@@ -89,7 +89,7 @@ fn take_in(repo: &Path, commit: &str, bundle: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
     use crate::{
-        habitat::{OnUnsaved, create, restore},
+        habitat::{UnsavedPolicy, create_worktree as create, restore},
         repository::{
             DEVICES, clone,
             fixture::{Repo, commit, give_identity},
@@ -104,7 +104,7 @@ mod tests {
         let tree = here.thread("Work");
         commit(tree.folder(), "work");
         let ended = git(tree.folder(), ["rev-parse", "HEAD"]).unwrap();
-        assert!(here.puts_away(&tree, OnUnsaved::Save));
+        assert!(here.puts_away(&tree, UnsavedPolicy::SaveAll));
         assert!(here.drops_branch(&tree, &ended));
 
         let sent = pack(&here.repo(), &tree.branch).unwrap();

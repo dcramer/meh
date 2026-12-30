@@ -3437,7 +3437,7 @@ mod tests {
             },
             repo: repo.to_path_buf(),
             is_chat: false,
-            opens: Some(crate::habitat::LivesIn::Folder),
+            opens: Some(crate::habitat::HabitatLocation::Folder),
             root: repo.to_path_buf(),
             from: String::new(),
             sandbox: None,

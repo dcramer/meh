@@ -635,7 +635,7 @@ impl Engine {
                 scripts::stop_processes(&threads, program_match).await;
                 RunnerReply::Ok
             }
-            RunnerRequest::AskRoom { asked } => {
+            RunnerRequest::Sandbox { request: asked } => {
                 let said = meh_telemetry::blocking(move || asked.execute()).await;
                 match said.map_err(WorkerError::from).flatten() {
                     Ok(said) => RunnerReply::RoomSaid { said },

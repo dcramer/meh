@@ -356,13 +356,13 @@ impl IsolationBackend for Bubblewrap {
 
     fn bind_proxy(&self, layout: &SandboxLayout) -> io::Result<ProxyBinding> {
         let proxy_socket = layout.proxy_dir().join("out.sock");
-        let forward_socket = layout.proxy_dir().join(relay::DIALLED);
+        let forward_socket = layout.proxy_dir().join(relay::FORWARD_SOCKET_NAME);
         for socket in [&proxy_socket, &forward_socket] {
             private::remove(socket)?;
         }
         Ok(ProxyBinding {
             listener: ProxyListener::Unix(bind_unix(&proxy_socket)?),
-            port: relay::PORT,
+            port: relay::PROXY_PORT,
             relay_socket: Some(proxy_socket),
             forward_socket: Some(forward_socket),
         })

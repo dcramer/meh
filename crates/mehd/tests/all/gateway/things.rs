@@ -12,7 +12,7 @@ async fn what_an_agent_showed_is_listed_searched_and_opened_through_the_gateway(
         .worker()
         .habitat(thread)
         .unwrap()
-        .runs_in();
+        .work_dir();
     let names: Vec<_> = (0..3).map(|at| format!("picture-{at}.gif")).collect();
     for name in &names {
         std::fs::write(folder.join(name), b"GIF89a\x01\x00\x01\x00").unwrap();

@@ -540,7 +540,7 @@ async fn attach_keeps_cleanup_script_running_and_adopts_clean() {
     let clean_worker = bench.worker.clone();
     let clean_task = tokio::spawn(async move {
         clean_worker
-            .clean(thread, Some("true".into()), OnUnsaved::Save)
+            .clean(thread, Some("true".into()), UnsavedPolicy::SaveAll)
             .await
     });
     meh_testing::comes_to_rest().await;

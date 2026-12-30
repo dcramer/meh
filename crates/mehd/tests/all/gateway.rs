@@ -2002,7 +2002,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         ..remote.new_thread("Parent")
     };
     let parent = remote.app.ask(start).await.unwrap().thread;
-    let folder = here.worker().habitat(parent).unwrap().runs_in();
+    let folder = here.worker().habitat(parent).unwrap().work_dir();
     std::fs::write(folder.join("plan"), "plan").unwrap();
     git(&folder, "add plan");
     git(&folder, "commit -qm plan");
@@ -2071,7 +2071,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         here.worker().summary(child).is_err(),
         "it isn't on this device"
     );
-    let its = there.worker().habitat(child).unwrap().runs_in();
+    let its = there.worker().habitat(child).unwrap().work_dir();
     let name = its.file_name().unwrap().to_str().unwrap();
     assert!(
         its.join("plan").exists(),
@@ -3986,7 +3986,7 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
         looks_after(4 * looks.get(), local_device, thread, &pr).await;
     };
     let still_fails = "Checks still fail on #482: test.";
-    let folder = worker.habitat(thread).unwrap().runs_in();
+    let folder = worker.habitat(thread).unwrap().work_dir();
     let push = || {
         git(&folder, "commit --quiet --allow-empty -m more");
         git(&folder, "update-ref refs/remotes/origin/meh/fix-it HEAD");

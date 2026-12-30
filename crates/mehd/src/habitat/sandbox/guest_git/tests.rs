@@ -1,16 +1,16 @@
 use super::{
     super::{
-        clone::put_away,
-        fixture::{Project, Room},
+        clone::stage_removal,
+        fixture::{Project, SandboxCheckout},
     },
     *,
 };
 use crate::repository::fixture::commit;
 
-fn is_put_away(project: &Project, room: &Room, on_unsaved: OnUnsaved) -> bool {
-    let is_saved = save(&room.tree, on_unsaved).unwrap();
+fn is_put_away(project: &Project, sandbox: &SandboxCheckout, policy: UnsavedPolicy) -> bool {
+    let is_saved = save(&sandbox.tree, policy).unwrap();
     if is_saved {
-        put_away(&project.repo(), &room.tree)
+        stage_removal(&project.repo(), &sandbox.tree)
             .unwrap()
             .delete()
             .unwrap();
@@ -18,47 +18,47 @@ fn is_put_away(project: &Project, room: &Room, on_unsaved: OnUnsaved) -> bool {
     is_saved
 }
 
-fn status(room: &Room) -> String {
-    room.does(&["status", "--porcelain"])
+fn status(sandbox: &SandboxCheckout) -> String {
+    sandbox.git(&["status", "--porcelain"])
 }
 
-fn with_work_of_every_kind(project: &Project, title: &str) -> Room {
-    let room = project.room(title, "main");
-    let at = |name: &str| room.tree.path.join(name);
+fn with_work_of_every_kind(project: &Project, title: &str) -> SandboxCheckout {
+    let sandbox = project.create_sandbox(title, "main");
+    let at = |name: &str| sandbox.tree.path.join(name);
     for name in ["both", "gone", "unstaged"] {
         fs::write(at(name), "committed").unwrap();
     }
-    commit(&room.tree.path, "all");
+    commit(&sandbox.tree.path, "all");
     fs::write(at("stashed"), "x").unwrap();
-    room.does(&["stash", "--quiet", "--include-untracked"]);
-    room.does(&["branch", "side"]);
+    sandbox.git(&["stash", "--quiet", "--include-untracked"]);
+    sandbox.git(&["branch", "side"]);
     fs::write(at("both"), "staged").unwrap();
     fs::write(at("new"), "staged").unwrap();
-    room.does(&["add", "--all"]);
+    sandbox.git(&["add", "--all"]);
     fs::write(at("both"), "later").unwrap();
     fs::write(at("unstaged"), "later").unwrap();
     fs::write(at("untracked"), "later").unwrap();
     fs::remove_file(at("gone")).unwrap();
-    room
+    sandbox
 }
 
 #[test]
 fn only_the_commit_that_came_home_is_pushed_and_only_from_its_branch() {
     let project = Project::new();
-    let room = project.room("Pushes", "main");
+    let room = project.create_sandbox("Pushes", "main");
     commit(&room.tree.path, "one");
     let home = room.head();
     commit(&room.tree.path, "two");
     push(&room.tree, &home).unwrap();
     let there = format!("origin/{}", room.tree.branch);
-    assert_eq!(room.does(&["rev-parse", &there]), home);
-    assert_eq!(room.does(&["rev-parse", "@{upstream}"]), home);
+    assert_eq!(room.git(&["rev-parse", &there]), home);
+    assert_eq!(room.git(&["rev-parse", "@{upstream}"]), home);
 
-    room.does(&["switch", "--quiet", "-c", "side"]);
+    room.git(&["switch", "--quiet", "-c", "side"]);
     let why = push(&room.tree, &home).unwrap_err().to_string();
     assert!(why.contains("You're on `side`"), "{why}");
     assert!(why.contains("thread_start"), "{why}");
-    assert_eq!(room.does(&["rev-parse", &there]), home, "nothing is pushed");
+    assert_eq!(room.git(&["rev-parse", &there]), home, "nothing is pushed");
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn everything_comes_back_while_the_room_keeps_its_repository() {
     let (before, head) = (status(&room), room.head());
     assert_eq!(before.lines().count(), 5, "{before}");
     for _ in 0..2 {
-        assert!(is_put_away(&project, &room, OnUnsaved::Save));
+        assert!(is_put_away(&project, &room, UnsavedPolicy::SaveAll));
         assert!(!room.tree.path.exists());
         restore(&room.git, &room.tree).unwrap();
         assert_eq!((status(&room), room.head()), (before.clone(), head.clone()));
@@ -78,9 +78,9 @@ fn everything_comes_back_while_the_room_keeps_its_repository() {
         (read("both"), read("untracked")),
         ("later".into(), "later".into())
     );
-    assert_eq!(room.does(&["show", ":both"]), "staged");
-    assert_eq!(room.does(&["rev-parse", "side"]), head);
-    room.does(&["stash", "show", "stash@{0}"]);
+    assert_eq!(room.git(&["show", ":both"]), "staged");
+    assert_eq!(room.git(&["rev-parse", "side"]), head);
+    room.git(&["stash", "show", "stash@{0}"]);
 }
 
 #[test]
@@ -89,9 +89,9 @@ fn coming_back_goes_on_from_wherever_it_stopped() {
     for stopped_at in ["files", "link", "snapshot"] {
         let room = with_work_of_every_kind(&project, stopped_at);
         let before = status(&room);
-        assert!(is_put_away(&project, &room, OnUnsaved::Save));
+        assert!(is_put_away(&project, &room, UnsavedPolicy::SaveAll));
         fs::create_dir(&room.tree.path).unwrap();
-        fs::write(room.git.join(IS_COMING_BACK), "").unwrap();
+        fs::write(room.git.join(RESTORE_MARKER), "").unwrap();
         match stopped_at {
             "files" => {
                 fs::write(room.git.join("index.lock"), "").unwrap();
@@ -99,9 +99,9 @@ fn coming_back_goes_on_from_wherever_it_stopped() {
             }
             "link" => fs::write(room.tree.path.join(".git.meh-new"), "gitd").unwrap(),
             _ => {
-                check_out_again(&room.git, &room.tree).unwrap();
-                assert!(!save(&room.tree, OnUnsaved::Save).unwrap());
-                assert!(save(&room.tree, OnUnsaved::SaveSome).unwrap());
+                reset_and_link_worktree(&room.git, &room.tree).unwrap();
+                assert!(!save(&room.tree, UnsavedPolicy::SaveAll).unwrap());
+                assert!(save(&room.tree, UnsavedPolicy::BestEffort).unwrap());
             }
         }
         for _ in 0..2 {
@@ -115,13 +115,13 @@ fn coming_back_goes_on_from_wherever_it_stopped() {
 fn a_removal_that_stopped_before_the_files_went_never_brings_old_work_back() {
     let project = Project::new();
     let room = with_work_of_every_kind(&project, "Stopped");
-    assert!(save(&room.tree, OnUnsaved::Save).unwrap());
+    assert!(save(&room.tree, UnsavedPolicy::SaveAll).unwrap());
     restore(&room.git, &room.tree).unwrap();
-    room.does(&["add", "--all"]);
-    room.does(&["commit", "--quiet", "-m", "went on"]);
+    room.git(&["add", "--all"]);
+    room.git(&["commit", "--quiet", "-m", "went on"]);
     fs::write(room.tree.path.join("both"), "newest").unwrap();
-    room.does(&["commit", "--quiet", "--all", "-m", "newest"]);
-    assert!(is_put_away(&project, &room, OnUnsaved::Save));
+    room.git(&["commit", "--quiet", "--all", "-m", "newest"]);
+    assert!(is_put_away(&project, &room, UnsavedPolicy::SaveAll));
     restore(&room.git, &room.tree).unwrap();
     assert_eq!(status(&room), "");
     let both = fs::read_to_string(room.tree.path.join("both")).unwrap();

@@ -1,6 +1,6 @@
 use super::Actor;
 use crate::{
-    habitat::LivesIn,
+    habitat::HabitatLocation,
     store::{Change, Local},
 };
 use meh_proto::event::EventKind;
@@ -15,7 +15,7 @@ impl Actor {
         let Some(prepare) = self.shared.space_preparer.get().cloned() else {
             return Ok(());
         };
-        if self.local.lives_in != LivesIn::Space {
+        if self.local.lives_in != HabitatLocation::Space {
             return Ok(());
         }
         let target = self

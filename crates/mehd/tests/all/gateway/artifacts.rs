@@ -258,7 +258,7 @@ async fn meh_artifacts_mcp_server_creates_edits_reads_mutates_and_manages_end_to
         "explicit icon: null must clear the icon across the worker RPC boundary: {cleared_icon_json}"
     );
 
-    let workdir = local_device.worker().habitat(thread).unwrap().runs_in();
+    let workdir = local_device.worker().habitat(thread).unwrap().work_dir();
     let folder = workdir.join("my-artifact");
     std::fs::create_dir_all(folder.join("src")).unwrap();
     std::fs::write(

@@ -161,7 +161,7 @@ mod tests {
     use super::*;
     use crate::{
         git::git,
-        habitat::{OnUnsaved, discard, thread_branch_tip_or_saved_head},
+        habitat::{UnsavedPolicy, discard, thread_branch_tip_or_saved_head},
         repository::{
             clone, fetch,
             fixture::{Repo, commit, give_identity},
@@ -306,7 +306,7 @@ mod tests {
         let tree = repo.thread("Ship");
         create_dir_all(tree.folder().join(".agents/skills/own")).unwrap();
         commit(tree.folder(), ".agents/skills/own/SKILL.md");
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         let has_its_own = || {
             let at = thread_branch_tip_or_saved_head(&repo.repo(), &tree).unwrap();
             let its = for_agents(repo.repo(), &at, &[]).unwrap();

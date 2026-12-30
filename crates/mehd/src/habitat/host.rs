@@ -1,6 +1,6 @@
 use super::{
-    ExportError, ExportLimits, ExportedFile, Habitat, OnUnsaved, Pushed, Question, Reply, Repos,
-    Restored,
+    ExportError, ExportLimits, ExportedFile, Habitat, HabitatQuery, Pushed, Reply, RepoLookup,
+    Restored, UnsavedPolicy,
     exported_file::resolve_path_with_home,
     worktree::{self, StagedDeletion, Worktree, WorktreeStatus},
 };
@@ -27,13 +27,13 @@ use std::{
 #[derive(Clone)]
 pub struct Host {
     thread: ThreadId,
-    repos: Arc<dyn Repos>,
+    repos: Arc<dyn RepoLookup>,
     tree: Worktree,
     is_chat: bool,
 }
 
 impl Host {
-    pub fn new(thread: ThreadId, repos: Arc<dyn Repos>, local: &Local) -> Self {
+    pub fn new(thread: ThreadId, repos: Arc<dyn RepoLookup>, local: &Local) -> Self {
         Self {
             thread,
             repos,
@@ -42,7 +42,10 @@ impl Host {
         }
     }
 
-    fn does<T, E>(&self, work: impl FnOnce(&Self) -> Result<T, E> + Send + 'static) -> Reply<'_, T>
+    fn run_blocking<T, E>(
+        &self,
+        work: impl FnOnce(&Self) -> Result<T, E> + Send + 'static,
+    ) -> Reply<'_, T>
     where
         T: Send + 'static,
         E: Into<WorkerError> + Send + 'static,
@@ -61,8 +64,8 @@ impl Host {
         T: Send + 'static,
         E: Into<WorkerError> + Send + 'static,
     {
-        self.does(move |host| {
-            let repo = host.repos.repo_of(host.thread)?;
+        self.run_blocking(move |host| {
+            let repo = host.repos.repo_for(host.thread)?;
             work(&repo, host).map_err(E::into)
         })
     }
@@ -81,16 +84,16 @@ impl Habitat for Host {
         self.exists()
     }
 
-    fn runs_in(&self) -> PathBuf {
+    fn work_dir(&self) -> PathBuf {
         self.tree.path.clone()
     }
 
-    fn opened(&self) -> Result<PathBuf, WorkerError> {
+    fn host_path(&self) -> Result<PathBuf, WorkerError> {
         Ok(self.tree.path.clone())
     }
 
-    fn ask(&self, question: Question) -> Reply<'_, Value> {
-        self.does(move |host| question.answer(&host.tree))
+    fn query(&self, question: HabitatQuery) -> Reply<'_, Value> {
+        self.run_blocking(move |host| question.answer(&host.tree))
     }
 
     fn export_file(
@@ -98,7 +101,7 @@ impl Habitat for Host {
         path: String,
         limits: ExportLimits,
     ) -> Reply<'_, Result<ExportedFile, ExportError>> {
-        self.does(move |host| {
+        self.run_blocking(move |host| {
             let resolved = resolve_path_with_home(
                 &host.tree.path,
                 limits.home.as_deref(),
@@ -110,7 +113,7 @@ impl Habitat for Host {
                     meh_daemon_common::files::path_touches_secrets(files_root, &found)
                 });
                 match is_secret {
-                    true => Err(ExportError::IsASecret),
+                    true => Err(ExportError::SecretPath),
                     false => Ok(ExportedFile::in_place(found)),
                 }
             });
@@ -153,7 +156,7 @@ impl Habitat for Host {
                 None => None,
             };
             search_path::now().await;
-            self.does(move |host| push(&host.tree, git_proxy.as_ref()))
+            self.run_blocking(move |host| push(&host.tree, git_proxy.as_ref()))
                 .await
         })
     }
@@ -195,18 +198,18 @@ impl Habitat for Host {
         Box::pin(async { Ok(false) })
     }
 
-    fn prepare_removal(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<StagedDeletion>> {
+    fn prepare_removal(&self, policy: UnsavedPolicy) -> Reply<'_, Option<StagedDeletion>> {
         self.in_repo(move |repo, host| {
-            worktree::prepare_removal(repo, &host.tree, on_unsaved, host.is_chat)
+            worktree::prepare_removal(repo, &host.tree, policy, host.is_chat)
         })
     }
 
     fn restore(&self) -> Reply<'_, Restored> {
         self.in_repo(|repo, host| {
             if host.is_chat && !repo.exists() {
-                return worktree::start_chat_over(repo, &host.tree).map(Restored::StartedOver);
+                return worktree::start_chat_over(repo, &host.tree).map(Restored::Recreated);
             }
-            worktree::restore(repo, &host.tree).map(|()| Restored::AsItWas)
+            worktree::restore(repo, &host.tree).map(|()| Restored::Existing)
         })
     }
 

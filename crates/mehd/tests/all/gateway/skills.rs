@@ -21,7 +21,7 @@ use meh_link::api::{
 };
 use meh_link::shared::SkillOrigin;
 use meh_testing::{Committed, GitQuery, GitServer};
-use mehd::worker::{Cleanup, OnUnsaved};
+use mehd::worker::{Cleanup, UnsavedPolicy};
 use std::{os::unix::fs::PermissionsExt, path::Path};
 use tokio::sync::watch;
 
@@ -487,14 +487,14 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     has_a_skill(&repository, "not-committed");
     let cleaned = remote.start("two").await;
     let worker = remote.local_device.worker();
-    let worktree = |thread| worker.habitat(thread).unwrap().runs_in();
+    let worktree = |thread| worker.habitat(thread).unwrap().work_dir();
     has_a_skill(&worktree(thread), "own");
     has_a_skill(&worktree(cleaned), "back");
     git(&worktree(cleaned), "add .");
     git(&worktree(cleaned), "commit -q -m Back");
     settled(worker).await;
     worker.archive(cleaned, Archived::ByHand).await.unwrap();
-    let clean = worker.clean(cleaned, None, OnUnsaved::Save).await;
+    let clean = worker.clean(cleaned, None, UnsavedPolicy::SaveAll).await;
     assert_eq!(clean.unwrap(), Cleanup::Removed);
     assert!(!worktree(cleaned).exists());
     for by in [&remote.app, &phone] {

@@ -3,26 +3,27 @@ use meh_link::pairing::Bytes;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-const LARGEST: u64 = 40 * 1024 * 1024;
+const MAX_LEGACY_READ_BYTES: u64 = 40 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Refused {
+pub enum LegacyReadError {
     #[serde(rename = "is_missing")]
-    Missing,
+    NotFound,
     #[serde(rename = "is_a_folder")]
-    Folder,
+    IsDirectory,
     #[serde(rename = "is_no_file")]
-    NoFile,
+    NotRegularFile,
     #[serde(rename = "is_too_big")]
-    TooBig,
+    TooLarge,
 }
 
-pub fn read_file_in(root: &Path, given: &str) -> Result<Bytes, Refused> {
-    let read = resolve_path(root, given, false).and_then(|path| read_up_to(LARGEST, &path));
+pub fn read_file_in(root: &Path, given: &str) -> Result<Bytes, LegacyReadError> {
+    let read =
+        resolve_path(root, given, false).and_then(|path| read_up_to(MAX_LEGACY_READ_BYTES, &path));
     read.map(Bytes).map_err(|why| match why {
-        ExportError::IsAFolder => Refused::Folder,
-        ExportError::IsNoFile => Refused::NoFile,
-        ExportError::IsTooBig { .. } => Refused::TooBig,
-        _ => Refused::Missing,
+        ExportError::IsDirectory => LegacyReadError::IsDirectory,
+        ExportError::NotRegularFile => LegacyReadError::NotRegularFile,
+        ExportError::TooLarge { .. } => LegacyReadError::TooLarge,
+        _ => LegacyReadError::NotFound,
     })
 }

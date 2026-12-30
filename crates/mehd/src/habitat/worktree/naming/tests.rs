@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    habitat::worktree::{OnUnsaved, push, restore},
+    habitat::worktree::{UnsavedPolicy, push, restore},
     repository::fixture::{Repo, commit, words_in},
 };
 
@@ -71,7 +71,7 @@ fn a_branch_gets_the_threads_title_and_its_folder_and_files_stay() {
     assert_eq!(named(&repo, &mut b, "Fix race"), None, "it has that name");
 
     commit(&a.path, "work.txt");
-    assert!(repo.puts_away(&a, OnUnsaved::Save));
+    assert!(repo.puts_away(&a, UnsavedPolicy::SaveAll));
     restore(&repo.repo(), &a).unwrap();
     assert_eq!(head(&a), a.branch);
     assert!(folder.join("work.txt").exists());
@@ -97,7 +97,7 @@ fn a_name_stays_taken_while_a_sandbox_has_it() {
     let repo = Repo::new();
     let is_taken = || is_taken(&repo.repo(), "a3f9c21-mine").unwrap();
     assert!(!is_taken());
-    let home = came_home("meh/a3f9c21-mine");
+    let home = synced_home_ref("meh/a3f9c21-mine");
     git(&repo.repo(), ["update-ref", &home, "HEAD"]).unwrap();
     assert!(is_taken());
 }
@@ -116,16 +116,16 @@ fn a_branch_from_before_names_had_an_id_keeps_its_name() {
 fn a_worktree_keeps_its_name_until_all_of_it_came_back() {
     let repo = Repo::new();
     let mut tree = repo.thread(SAID);
-    assert!(repo.puts_away(&tree, OnUnsaved::Save));
+    assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
     assert_eq!(
-        free_name(&repo.repo(), &tree.branch, "Better").unwrap(),
+        available_branch_name(&repo.repo(), &tree.branch, "Better").unwrap(),
         None
     );
     restore(&repo.repo(), &tree).unwrap();
     assert!(named(&repo, &mut tree, "Better").is_some());
 
     let mut half_back = repo.thread("Half back");
-    let left = uncommitted(&half_back.branch);
+    let left = uncommitted_snapshot_ref(&half_back.branch);
     git(&repo.repo(), ["update-ref", &left, "HEAD"]).unwrap();
     assert_eq!(named(&repo, &mut half_back, "Better"), None);
 }

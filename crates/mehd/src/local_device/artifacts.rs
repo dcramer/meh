@@ -188,7 +188,7 @@ impl LocalDevice {
         source_path: &str,
     ) -> Result<BTreeMap<String, Bytes>, String> {
         let habitat = self.worker().habitat(thread).map_err(error_string)?;
-        let workspace_root = habitat.runs_in();
+        let workspace_root = habitat.work_dir();
         let user_home = self.0.user.clone();
         let limits = ExportLimits {
             allow_directory: true,

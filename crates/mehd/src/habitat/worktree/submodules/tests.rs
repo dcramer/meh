@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    habitat::worktree::{OnUnsaved, WorktreeStatus, inspect, last_worked_in_ms, restore},
+    habitat::worktree::{UnsavedPolicy, WorktreeStatus, inspect, last_worked_in_ms, restore},
     repository::fixture::{Repo, commit, give_identity},
 };
 use meh_testing::TestDir;
@@ -94,8 +94,8 @@ impl Thread<'_> {
         self.status().unsaved.uncommitted
     }
 
-    fn goes_if(&self, on_unsaved: OnUnsaved) -> bool {
-        self.project.repo.puts_away(&self.tree, on_unsaved)
+    fn goes_if(&self, unsaved_policy: UnsavedPolicy) -> bool {
+        self.project.repo.puts_away(&self.tree, unsaved_policy)
     }
 
     fn is_gone(&self) -> bool {
@@ -108,7 +108,7 @@ fn goes(project: &Project, change: impl FnOnce(&Thread)) {
     let thread = project.with_submodules("Goes");
     change(&thread);
     assert!(!thread.says_it_has_work());
-    assert!(thread.goes_if(OnUnsaved::Save));
+    assert!(thread.goes_if(UnsavedPolicy::SaveAll));
     assert!(thread.is_gone());
 }
 
@@ -118,9 +118,12 @@ fn stays(project: &Project, change: impl FnOnce(&Thread)) {
     let left = thread.status().unsaved;
     assert!(left.uncommitted, "the thread says so");
     assert!(!thread.can_be_saved());
-    assert!(!thread.goes_if(OnUnsaved::Save), "while its thread is open");
+    assert!(
+        !thread.goes_if(UnsavedPolicy::SaveAll),
+        "while its thread is open"
+    );
     assert!(thread.tree.path.exists());
-    assert!(thread.goes_if(OnUnsaved::SaveSome));
+    assert!(thread.goes_if(UnsavedPolicy::BestEffort));
     assert!(thread.is_gone(), "once it's archived");
     restore(&project.repo.repo(), &thread.tree).unwrap();
 }
@@ -152,7 +155,7 @@ fn a_submodule_pinned_to_a_tag_on_no_branch_isnt_work() {
     run(&repo, "commit --quiet --all -m pin");
     let thread = project.with_submodules("Pinned");
     assert!(!thread.says_it_has_work());
-    assert!(thread.goes_if(OnUnsaved::Save));
+    assert!(thread.goes_if(UnsavedPolicy::SaveAll));
     assert!(thread.is_gone());
 }
 
@@ -164,9 +167,9 @@ fn a_submodule_that_was_never_filled_isnt_in_the_way_and_a_file_put_there_is_kep
     thread.write("libs/sub/work");
     assert!(thread.says_it_has_work());
     assert!(!thread.can_be_saved());
-    assert!(!thread.goes_if(OnUnsaved::Save));
+    assert!(!thread.goes_if(UnsavedPolicy::SaveAll));
     fs::remove_file(thread.at("libs/sub/work")).unwrap();
-    assert!(thread.goes_if(OnUnsaved::Save));
+    assert!(thread.goes_if(UnsavedPolicy::SaveAll));
 }
 
 #[test]
@@ -254,7 +257,7 @@ fn a_submodules_files_are_kept_without_its_repository() {
     let thread = project.with_submodules("Damaged");
     fs::remove_file(thread.at("libs/sub/.git")).unwrap();
     assert!(thread.says_it_has_work());
-    assert!(!thread.goes_if(OnUnsaved::Save));
+    assert!(!thread.goes_if(UnsavedPolicy::SaveAll));
 }
 
 #[test]
@@ -442,7 +445,7 @@ fn unsaved_work_beside_clean_submodules_goes_in_the_snapshot() {
     let thread = project.with_submodules("Snapshot");
     thread.write("new");
     assert!(thread.can_be_saved());
-    assert!(thread.goes_if(OnUnsaved::Save));
+    assert!(thread.goes_if(UnsavedPolicy::SaveAll));
     assert!(thread.is_gone());
     restore(&repo, &thread.tree).unwrap();
     assert_eq!(fs::read_to_string(thread.at("new")).unwrap(), "work");
@@ -465,7 +468,7 @@ fn a_submodule_moved_to_another_commit_cant_go_in_the_snapshot() {
     assert!(!thread.can_be_saved());
     run(&thread.tree.path, "commit --quiet --all -m bump");
     assert!(!thread.says_it_has_work());
-    assert!(thread.goes_if(OnUnsaved::Save));
+    assert!(thread.goes_if(UnsavedPolicy::SaveAll));
 }
 
 #[test]
@@ -482,7 +485,7 @@ fn a_worktree_stays_if_git_cant_read_a_submodule() {
         let thread = project.with_submodules(&format!("Broken {n}"));
         break_it(&thread.at("libs/sub/.git"));
         assert!(thread.says_it_has_work(), "nobody can tell");
-        assert!(!thread.goes_if(OnUnsaved::Save));
+        assert!(!thread.goes_if(UnsavedPolicy::SaveAll));
         assert!(thread.tree.path.exists());
     }
 }

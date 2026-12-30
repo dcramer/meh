@@ -1,6 +1,6 @@
 use super::count_what_each_did;
 use crate::{
-    habitat::{Counted, MadeSince},
+    habitat::{CommitStatsCursor, CommitStatsResult},
     store::{Change, Store, tests::with_thread},
 };
 use meh_link::api::usage::{Did, Made};
@@ -167,17 +167,17 @@ fn what_a_turn_made_replaces_it_and_comes_after_the_rest() {
         commits: 3,
         ..Made::default()
     };
-    let its = |commits| MadeSince {
-        made: Some(Made {
+    let its = |commits| CommitStatsResult {
+        stats: Some(Made {
             commits,
             ..Made::default()
         }),
-        upto: Some("here".into()),
+        reflog_cursor: Some("here".into()),
     };
     assert!(!store.made(thread, 999, &its(1), 50).unwrap());
     assert_eq!(
         store.reads().commits_counted(thread).unwrap(),
-        Counted::default()
+        CommitStatsCursor::default()
     );
     assert!(store.made(thread, first.seq, &its(3), 50).unwrap());
     assert!(
@@ -188,8 +188,8 @@ fn what_a_turn_made_replaces_it_and_comes_after_the_rest() {
     assert_eq!(turns.len(), 2);
     assert_eq!((turns[1].seq, turns[1].number), (first.seq, 3));
     assert_eq!((turns[1].made, turns[1].did), (Some(commits), first.did));
-    let counted = Counted {
-        upto: Some("here".into()),
+    let counted = CommitStatsCursor {
+        reflog_cursor: Some("here".into()),
         since_ms: 50,
     };
     assert_eq!(store.reads().commits_counted(thread).unwrap(), counted);
@@ -219,7 +219,7 @@ fn only_recent_turns_since_the_last_count_are_made_up_for() {
             .len()
     };
     assert_eq!((of(thread), of(ThreadId::made_at(9))), (1, 0));
-    let unknown = MadeSince::default();
+    let unknown = CommitStatsResult::default();
     let last = store.reads().used_after(1, 1).unwrap().remove(0);
     assert!(!store.made(thread, last.seq, &unknown, 30).unwrap());
     assert_eq!(uncounted(&store, 20), [0; 0], "it stays unknown");

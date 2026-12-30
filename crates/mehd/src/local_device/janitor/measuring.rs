@@ -1,5 +1,5 @@
 use crate::{
-    habitat::{measured, sandbox::layout::SandboxLayout},
+    habitat::{sandbox::layout::SandboxLayout, worktree_path},
     local_device::LocalDevice,
     store::{StoreError, output::expiry::output_sizes_in},
     worker::WorkerError,
@@ -84,7 +84,7 @@ impl LocalDevice {
         let mut owners = Owners::new();
         for (thread, tree, lives_in) in self.worker().look_up(|reads| reads.worktrees())? {
             if !lives_in.is_plain_folder() {
-                owners.insert(measured(&tree), (thread, Part::Worktree));
+                owners.insert(worktree_path(&tree), (thread, Part::Worktree));
             }
             owners.insert(files.of(thread), (thread, Part::Files));
             let layout = SandboxLayout::for_thread(&sandboxes, thread);

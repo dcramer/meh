@@ -128,7 +128,7 @@ async fn a_key_isnt_shown_or_passed_on_and_goes_with_its_thread_or_its_time() {
         .worker()
         .habitat(thread)
         .unwrap()
-        .runs_in();
+        .work_dir();
     let link = folder.join("link");
     std::os::unix::fs::symlink(&path, &link).unwrap();
     let around = path.with_file_name("../secrets/STRIPE_KEY");
@@ -187,7 +187,7 @@ async fn named_fallback_never_bypasses_within_or_reads_meh_home() {
         .worker()
         .habitat(thread)
         .unwrap()
-        .runs_in();
+        .work_dir();
     let outside = remote.net.dir.join("outside-key.pem");
     std::fs::write(&outside, "PRIVATE KEY").unwrap();
     std::fs::create_dir_all(folder.join("docs")).unwrap();

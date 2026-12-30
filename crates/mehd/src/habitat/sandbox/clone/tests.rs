@@ -19,16 +19,16 @@ fn files(folder: &Path) -> Vec<PathBuf> {
 #[test]
 fn a_clone_is_on_its_branch_and_borrows_everything() {
     let project = Project::new();
-    let room = project.room("Fix race", "main");
+    let room = project.create_sandbox("Fix race", "main");
     let tree = &room.tree;
     assert_eq!(words_in(&tree.branch), "fix-race");
     let folder = tree.branch.strip_prefix("meh/").unwrap();
     assert_eq!(tree.path, project.fixture.dir.join("trees").join(folder));
-    assert_eq!(room.does(&["branch", "--show-current"]), tree.branch);
+    assert_eq!(room.git(&["branch", "--show-current"]), tree.branch);
     assert_eq!(room.head(), tree.base);
-    assert_eq!(room.does(&["status", "--porcelain"]), "");
+    assert_eq!(room.git(&["status", "--porcelain"]), "");
     assert!(tree.path.join("README.md").exists());
-    let main = room.does(&["rev-parse", "origin/main", "origin/HEAD"]);
+    let main = room.git(&["rev-parse", "origin/main", "origin/HEAD"]);
     assert_eq!(main, format!("{0}\n{0}", tree.base));
 
     let link = fs::read_to_string(tree.path.join(".git")).unwrap();
@@ -37,7 +37,7 @@ fn a_clone_is_on_its_branch_and_borrows_everything() {
     for file in files(&room.git).into_iter().chain(files(&tree.path)) {
         assert_eq!(file.metadata().unwrap().nlink(), 1, "{}", file.display());
     }
-    let again = project.room("Fix race 2", "main");
+    let again = project.create_sandbox("Fix race 2", "main");
     assert_ne!(again.tree.path, tree.path);
 }
 
@@ -51,11 +51,11 @@ fn a_parents_commit_comes_along_and_nothing_else_private_does() {
     commit(&parent.path, "from-parent");
     commit(&other.path, "from-other");
     let of_other = git(&other.path, ["rev-parse", "HEAD"]).unwrap();
-    let child = project.room("Child", &parent.branch);
+    let child = project.create_sandbox("Child", &parent.branch);
     assert!(child.tree.path.join("from-parent").exists());
     assert!(!project.has("nothing") && project.has(&of_other));
     assert!(git(&child.tree.path, ["cat-file", "-e", &of_other]).is_err());
-    let own = child.does(&["count-objects", "-v"]);
+    let own = child.git(&["count-objects", "-v"]);
     assert!(own.contains("in-pack: 3"), "{own}");
 }
 
@@ -77,12 +77,12 @@ fn only_a_name_and_an_origin_without_its_token_come_from_the_main_repository() {
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
     fs::write(hook, "").unwrap();
 
-    let room = project.room("Quiet", "main");
+    let room = project.create_sandbox("Quiet", "main");
     let config = fs::read_to_string(room.git.join("config")).unwrap();
     for left_out in ["secret", "extraHeader", "hooksPath", "alias"] {
         assert!(!config.contains(left_out), "{config}");
     }
-    let says = |name: &str| room.does(&["config", "--local", name]);
+    let says = |name: &str| room.git(&["config", "--local", name]);
     let plain = "https://github.com/acme/api.git";
     assert_eq!(says("remote.origin.url"), plain);
     assert_eq!(says("remote.origin.pushurl"), plain);
@@ -98,7 +98,7 @@ fn a_clone_that_fails_leaves_nothing_and_never_takes_whats_there() {
     let was = project.refs();
     let git_folder = project.fixture.dir.join("room-git");
     let new = |store: &Path| {
-        create(&New {
+        create(&CloneSpec {
             store,
             repo: &repo,
             root: &root,
@@ -120,7 +120,10 @@ fn a_clone_that_fails_leaves_nothing_and_never_takes_whats_there() {
 #[test]
 fn a_branch_gets_another_name_with_all_thats_known_of_it() {
     let project = Project::new();
-    let (room, other) = (project.room("Old", "main"), project.room("Other", "main"));
+    let (room, other) = (
+        project.create_sandbox("Old", "main"),
+        project.create_sandbox("Other", "main"),
+    );
     let repo = project.repo();
     let was = project.refs();
     assert!(rename(&repo, &room.tree.branch, &other.tree.branch).is_err());
@@ -130,13 +133,13 @@ fn a_branch_gets_another_name_with_all_thats_known_of_it() {
         branch: "meh/new".into(),
         ..room.tree.clone()
     };
-    room.does(&["branch", "-m", &room.tree.branch, &named.branch]);
+    room.git(&["branch", "-m", &room.tree.branch, &named.branch]);
     commit(&named.path, "later");
-    let room = super::super::fixture::Room {
+    let room = super::super::fixture::SandboxCheckout {
         tree: named,
         ..room
     };
-    project.takes(&room, &project.packs(&room)).unwrap();
+    project.sync(&room, &project.pack(&room)).unwrap();
     assert_eq!(commit_at(&repo, "refs/heads/meh/new"), Some(room.head()));
 }
 
@@ -147,8 +150,8 @@ fn taking_the_files_away_follows_no_link_that_an_agent_left() {
     fs::create_dir(&keeps).unwrap();
     fs::write(keeps.join("file"), "x").unwrap();
     for title in ["inside", "instead"] {
-        let room = project.room(title, "main");
-        let ran = room.plants_programs();
+        let room = project.create_sandbox(title, "main");
+        let ran = room.plant_malicious_config();
         let path = &room.tree.path;
         if title == "instead" {
             fs::remove_dir_all(path).unwrap();
@@ -157,12 +160,12 @@ fn taking_the_files_away_follows_no_link_that_an_agent_left() {
             fs::remove_file(path.join(".git")).unwrap();
             symlink(&keeps, path.join(".git")).unwrap();
         }
-        put_away(&project.repo(), &room.tree)
+        stage_removal(&project.repo(), &room.tree)
             .unwrap()
             .delete()
             .unwrap();
         assert!(path.symlink_metadata().is_err() && keeps.join("file").exists());
-        let kept = commit_at(&project.repo(), &kept(&room.tree.branch));
+        let kept = commit_at(&project.repo(), &saved_head_ref(&room.tree.branch));
         assert_eq!(kept.as_ref(), Some(&room.tree.base));
         assert!(!ran.exists());
     }

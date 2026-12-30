@@ -1,13 +1,13 @@
 use super::{
-    guest_git::{self, parts},
+    guest_git::{self, file_chunks},
     legacy_read,
     objects::Packed,
 };
 use crate::{
     git::git,
     habitat::{
-        Question,
-        worktree::{self, OnUnsaved, Worktree, uncommitted},
+        HabitatQuery,
+        worktree::{self, UnsavedPolicy, Worktree, uncommitted_snapshot_ref},
     },
     repository,
     worker::WorkerError,
@@ -19,32 +19,39 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SandboxRequest {
     pub tree: Worktree,
-    pub what: SandboxAction,
+    #[serde(rename = "what")]
+    pub action: SandboxAction,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "snake_case")]
 pub enum SandboxAction {
     Question {
-        question: Question,
+        question: HabitatQuery,
     },
-    Look,
-    TakeOut {
+    #[serde(rename = "look")]
+    InspectWorktree,
+    #[serde(rename = "take_out")]
+    LegacyReadFile {
         file: String,
     },
     List {
         path: String,
-        may_be_a_folder: bool,
+        #[serde(rename = "may_be_a_folder")]
+        allow_directory: bool,
     },
     Read {
         file: PathBuf,
-        mark: parts::Mark,
-        from: u64,
+        #[serde(rename = "mark")]
+        fingerprint: file_chunks::FileFingerprint,
+        #[serde(rename = "from")]
+        offset: u64,
     },
     Pack {
         known: Vec<String>,
     },
-    BringIn {
+    #[serde(rename = "bring_in")]
+    ImportBranch {
         packed: Packed,
         name: String,
     },
@@ -60,7 +67,7 @@ pub enum SandboxAction {
         to: String,
     },
     Save {
-        on_unsaved: OnUnsaved,
+        on_unsaved: UnsavedPolicy,
     },
     Restore {
         git: PathBuf,
@@ -70,26 +77,33 @@ pub enum SandboxAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveResult {
     pub is_saved: bool,
-    pub leaves_nothing_else: bool,
+    #[serde(rename = "leaves_nothing_else")]
+    pub no_extra_git_state: bool,
 }
 
 impl SandboxRequest {
     pub fn execute(self) -> Result<Value, WorkerError> {
-        let Self { tree, what } = self;
-        Ok(match what {
+        let Self { tree, action } = self;
+        Ok(match action {
             SandboxAction::Question { question } => question.answer(&tree)?,
-            SandboxAction::Look => json!(worktree::inspect(&tree.path, &tree)?),
-            SandboxAction::TakeOut { file } => json!(legacy_read::read_file_in(&tree.path, &file)),
+            SandboxAction::InspectWorktree => json!(worktree::inspect(&tree.path, &tree)?),
+            SandboxAction::LegacyReadFile { file } => {
+                json!(legacy_read::read_file_in(&tree.path, &file))
+            }
             SandboxAction::List {
                 path,
-                may_be_a_folder,
-            } => json!(parts::list(&tree.path, &path, may_be_a_folder)),
-            SandboxAction::Read { file, mark, from } => json!(parts::read(&file, mark, from)),
+                allow_directory,
+            } => json!(file_chunks::list(&tree.path, &path, allow_directory)),
+            SandboxAction::Read {
+                file,
+                fingerprint,
+                offset,
+            } => json!(file_chunks::read(&file, fingerprint, offset)),
             SandboxAction::Pack { known } => {
                 json!(guest_git::pack_branch(&tree.path, &tree.branch, &known)?)
             }
-            SandboxAction::BringIn { packed, name } => {
-                json!(guest_git::bring_in(&tree.path, &packed, &name)?)
+            SandboxAction::ImportBranch { packed, name } => {
+                json!(guest_git::import_branch(&tree.path, &packed, &name)?)
             }
             SandboxAction::CopyIn { from, files } => {
                 let copied = repository::copy(&from, &tree.path, &files);
@@ -106,17 +120,17 @@ impl SandboxRequest {
     }
 }
 
-fn apply_save_request(tree: &Worktree, on_unsaved: OnUnsaved) -> Result<SaveResult, WorkerError> {
+fn apply_save_request(tree: &Worktree, policy: UnsavedPolicy) -> Result<SaveResult, WorkerError> {
     Ok(SaveResult {
-        is_saved: guest_git::save(tree, on_unsaved)?,
-        leaves_nothing_else: has_no_extra_git_state(&tree.path, tree),
+        is_saved: guest_git::save(tree, policy)?,
+        no_extra_git_state: has_no_extra_git_state(&tree.path, tree),
     })
 }
 
 fn has_no_extra_git_state(git_dir: &Path, tree: &Worktree) -> bool {
     let (own, unsaved) = (
-        worktree::own_branch(&tree.branch),
-        uncommitted(&tree.branch),
+        worktree::branch_ref(&tree.branch),
+        uncommitted_snapshot_ref(&tree.branch),
     );
     let args = ["for-each-ref", "--format=%(refname)"];
     let list_refs = |refs: &[&str]| git(git_dir, args.iter().chain(refs));

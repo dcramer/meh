@@ -303,7 +303,7 @@ impl LocalDevice {
         };
         match of.thread.and_then(its) {
             Some(habitat) => {
-                let opened = habitat.exists().then(|| habitat.opened().ok());
+                let opened = habitat.exists().then(|| habitat.host_path().ok());
                 if let Some(folder) = opened.flatten() {
                     return Ok(folder);
                 }

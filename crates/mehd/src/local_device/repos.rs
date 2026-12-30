@@ -420,7 +420,8 @@ impl LocalDevice {
                 )
             })
             .collect();
-        let is_it = |path: &Path| habitat::has_any_of(path, &trees).unwrap_or(false);
+        let is_it =
+            |path: &Path| habitat::repo_has_any_worktree_refs(path, &trees).unwrap_or(false);
         if let Some((path, _)) = found.iter().find(|(path, _)| is_it(path)) {
             follow(&self.0.worker, &gone, path).map_err(error_string)?;
             let mut held = self.0.held.lock().unwrap();

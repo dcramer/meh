@@ -586,7 +586,7 @@ async fn catch_what_a_hook_sees(remote: &Remote, thread: ThreadId) -> PathBuf {
         .worker()
         .habitat(thread)
         .unwrap()
-        .runs_in();
+        .work_dir();
     let hooks = remote.net.dir.join("hooks");
     std::fs::create_dir_all(&hooks).unwrap();
     let seen = remote.net.dir.join("seen");
@@ -717,7 +717,7 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     let thread = remote.start("one").await;
     remote.idle_after(thread, 0).await;
     let there = github.repositories.join("acme/api.git");
-    let tree = local_device.worker().habitat(thread).unwrap().runs_in();
+    let tree = local_device.worker().habitat(thread).unwrap().work_dir();
     let branch = local_device.worker().local(thread).unwrap().worktree.branch;
     git(&tree, "remote add origin https://github.com/acme/api.git");
     let nearby = format!("config remote.origin.pushurl '{}'", there.display());
@@ -945,7 +945,7 @@ async fn a_pull_request_opened_without_meh_is_the_threads_too() {
         .worker()
         .habitat(thread)
         .unwrap()
-        .runs_in();
+        .work_dir();
     let branch = remote
         .local_device
         .worker()

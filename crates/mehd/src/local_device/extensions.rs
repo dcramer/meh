@@ -8,7 +8,7 @@ pub use installed::{InstalledExtensions, fits_here, folder_of};
 
 use super::LocalDevice;
 use crate::{
-    habitat::{LivesIn, SandboxInstance},
+    habitat::{HabitatLocation, SandboxInstance},
     process::Process,
     processes::{self, Environment},
     program_lookup,
@@ -238,12 +238,19 @@ impl LocalDevice {
         let root = self.root_of(id, mark);
         let (data, cache, opens) = match self.worker().local(thread).map_err(error_string)?.lives_in
         {
-            LivesIn::Sandbox(SandboxInstance { layout, .. }) if !package.runs_on_the_device() => (
-                layout.extension_data_dir(&folder),
-                layout.extension_cache_dir(&folder),
-                None,
-            ),
-            LivesIn::Host | LivesIn::Folder | LivesIn::Space | LivesIn::Sandbox(_) => {
+            HabitatLocation::Sandbox(SandboxInstance { layout, .. })
+                if !package.runs_on_the_device() =>
+            {
+                (
+                    layout.extension_data_dir(&folder),
+                    layout.extension_cache_dir(&folder),
+                    None,
+                )
+            }
+            HabitatLocation::Host
+            | HabitatLocation::Folder
+            | HabitatLocation::Space
+            | HabitatLocation::Sandbox(_) => {
                 let data = all.join(DATA).join(thread.to_string()).join(&folder);
                 (data, all.join(CACHE).join(folder), opens)
             }

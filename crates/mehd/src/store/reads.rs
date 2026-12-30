@@ -3,7 +3,7 @@ use super::{
     retention_queries::{id, json, project, target},
     search::Marks,
 };
-use crate::habitat::{LivesIn, Worktree, sandbox::SandboxLookup};
+use crate::habitat::{HabitatLocation, Worktree, sandbox::SandboxLookup};
 use meh_daemon_common::blocking_mutex::BlockingMutex;
 use meh_proto::{
     event::{Event, EventKind, Usage},
@@ -147,10 +147,10 @@ impl Reads<'_> {
 }
 
 impl SandboxLookup for BlockingMutex<Reader> {
-    fn lives_in(
+    fn thread_habitat(
         &self,
         thread: ThreadId,
-    ) -> std::result::Result<Option<(Worktree, LivesIn)>, String> {
+    ) -> std::result::Result<Option<(Worktree, HabitatLocation)>, String> {
         match self.with(|reader| read_local(&reader.db, thread)) {
             Ok(local) => Ok(Some((local.worktree, local.lives_in))),
             Err(StoreError::NoThread) => Ok(None),

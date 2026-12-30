@@ -78,31 +78,33 @@ pub fn is_dirty(folder: &Path) -> Result<bool> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum OnUnsaved {
-    Save,
-    SaveSome,
+pub enum UnsavedPolicy {
+    #[serde(rename = "save")]
+    SaveAll,
+    #[serde(rename = "save_some")]
+    BestEffort,
     #[serde(rename = "lose")]
-    GoAnyway,
+    ForceDiscard,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeStatus {
     pub unsaved: Unsaved,
     can_be_saved: bool,
-    #[serde(default)]
-    has_too_much_new: bool,
+    #[serde(default, rename = "has_too_much_new")]
+    exceeds_untracked_limit: bool,
 }
 
 impl WorktreeStatus {
     pub const NONE_UNSAVED: Self = Self {
         unsaved: Unsaved { uncommitted: false },
         can_be_saved: true,
-        has_too_much_new: false,
+        exceeds_untracked_limit: false,
     };
     const UNKNOWN: Self = Self {
         unsaved: Unsaved { uncommitted: true },
         can_be_saved: false,
-        has_too_much_new: false,
+        exceeds_untracked_limit: false,
     };
 
     pub fn can_remove_without_saving(&self) -> bool {
@@ -110,7 +112,7 @@ impl WorktreeStatus {
     }
 
     pub fn is_full_snapshot_eligible(&self) -> bool {
-        self.can_be_saved && !self.has_too_much_new
+        self.can_be_saved && !self.exceeds_untracked_limit
     }
 }
 
@@ -184,7 +186,7 @@ fn inspect_checkout(tree: &Worktree) -> Result<WorktreeStatus> {
                 uncommitted: only_here || !entries.is_empty(),
             },
             can_be_saved: !only_here && !entries.iter().any(|entry| entry_blocks_snapshot(entry)),
-            has_too_much_new: exceeds_untracked_limit(tree, &entries),
+            exceeds_untracked_limit: exceeds_untracked_limit(tree, &entries),
         })
     })
 }

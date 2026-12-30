@@ -1,5 +1,5 @@
 use super::LocalDevice;
-use crate::habitat::{LivesIn, Question, is_external_spelling};
+use crate::habitat::{HabitatLocation, HabitatQuery, is_external_spelling};
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
     api::views::mark_of,
@@ -29,7 +29,7 @@ impl LocalDevice {
             None if local.removed => (Found::Gone, None),
             None => {
                 let habitat = self.worker().habitat_of(thread, &local);
-                let found = habitat.ask(Question::Folder(look.clone())).await;
+                let found = habitat.query(HabitatQuery::Folder(look.clone())).await;
                 let found =
                     found.map_or_else(|error| Found::Failed(error_string(error)), Found::Answer);
                 (found, None)
@@ -43,7 +43,7 @@ impl LocalDevice {
         {
             let habitat = self.worker().habitat_of(thread, &local);
             extra_stamp = habitat
-                .ask(Question::FileStamp { path: path.clone() })
+                .query(HabitatQuery::FileStamp { path: path.clone() })
                 .await
                 .ok()
                 .and_then(|value| value.as_str().map(str::to_owned));
@@ -78,12 +78,12 @@ impl LocalDevice {
                 if local.removed {
                     return None;
                 }
-                if matches!(local.lives_in, LivesIn::Sandbox(_)) {
+                if matches!(local.lives_in, HabitatLocation::Sandbox(_)) {
                     return None;
                 }
                 let habitat = self.worker().habitat_of(thread, &local);
                 let is_list = matches!(look, Look::List { .. });
-                let folder = habitat.runs_in();
+                let folder = habitat.work_dir();
                 let local_device = self.clone();
                 let rel = path.clone();
                 let checked = meh_telemetry::blocking(move || {

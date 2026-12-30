@@ -1,4 +1,4 @@
-use super::{Worktree, kept, own_branch};
+use super::{Worktree, branch_ref, saved_head_ref};
 use crate::{
     git::{Result, commit_at, git},
     repository::one_at_a_time,
@@ -7,7 +7,7 @@ use std::{collections::HashMap, path::Path};
 
 const MAIN: &str = "refs/remotes/origin/HEAD";
 
-pub struct PutAwayTree {
+pub struct ArchivedWorktree {
     pub tree: Worktree,
     pub merged_at: Vec<String>,
 }
@@ -18,21 +18,21 @@ struct End {
     is_checked_out: bool,
 }
 
-pub fn drop_merged(repo: &Path, put_away: &[PutAwayTree]) -> Result<usize> {
+pub fn drop_merged(repo: &Path, archived: &[ArchivedWorktree]) -> Result<usize> {
     if !repo.try_exists()? {
         return Ok(0);
     }
     one_at_a_time(repo, || {
         let ends = ends(repo)?;
-        let goes = |its: &&PutAwayTree| {
-            let branch = ends.get(&own_branch(&its.tree.branch));
-            let ended = ends.get(&kept(&its.tree.branch));
+        let goes = |its: &&ArchivedWorktree| {
+            let branch = ends.get(&branch_ref(&its.tree.branch));
+            let ended = ends.get(&saved_head_ref(&its.tree.branch));
             branch.zip(ended).is_some_and(|(branch, ended)| {
                 let is_merged = branch.is_in_main || its.merged_at.contains(&branch.commit);
                 is_merged && branch.commit == ended.commit && !branch.is_checked_out
             })
         };
-        let goes = put_away.iter().filter(goes);
+        let goes = archived.iter().filter(goes);
         let goes: Vec<_> = goes.map(|its| &*its.tree.branch).collect();
         if !goes.is_empty() {
             let drop = ["branch", "--quiet", "-D", "--"].into_iter();
@@ -75,12 +75,12 @@ fn ends(repo: &Path) -> Result<HashMap<String, End>> {
 mod tests {
     use super::{super::restore, *};
     use crate::{
-        habitat::OnUnsaved,
+        habitat::UnsavedPolicy,
         repository::fixture::{Repo, commit},
     };
 
-    fn put_away(tree: &Worktree) -> PutAwayTree {
-        PutAwayTree {
+    fn archived(tree: &Worktree) -> ArchivedWorktree {
+        ArchivedWorktree {
             tree: tree.clone(),
             merged_at: vec![],
         }
@@ -94,24 +94,24 @@ mod tests {
         let trees = ["Merged", "Only-here", "Moved-on", "In-use"].map(|title| {
             let tree = repo.thread(title);
             commit(&tree.path, title);
-            assert!(repo.puts_away(&tree, OnUnsaved::Save));
+            assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
             tree
         });
         let [merged, _, moved_on, in_use] = &trees;
-        let all = trees.each_ref().map(put_away);
+        let all = trees.each_ref().map(archived);
         let drops = || drop_merged(&main, &all).unwrap();
         let there = || {
-            let end = |tree: &Worktree| commit_at(&main, &own_branch(&tree.branch));
+            let end = |tree: &Worktree| commit_at(&main, &branch_ref(&tree.branch));
             trees.each_ref().map(|tree| end(tree).is_some())
         };
         run(&format!(
             "push --quiet origin {0}:{0}",
-            own_branch(&merged.branch)
+            branch_ref(&merged.branch)
         ));
         for tree in [merged, moved_on, in_use] {
             run(&format!(
                 "merge --quiet --no-edit {}",
-                own_branch(&tree.branch)
+                branch_ref(&tree.branch)
             ));
         }
         run("remote set-head origin main");
@@ -136,8 +136,8 @@ mod tests {
         let main = repo.repo();
         let tree = repo.thread("Work");
         commit(&tree.path, "work");
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
-        let ended = commit_at(&main, &kept(&tree.branch)).unwrap();
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
+        let ended = commit_at(&main, &saved_head_ref(&tree.branch)).unwrap();
         let older = commit_at(&main, "main").unwrap();
         assert!(!repo.drops_branch(&tree, &older));
         assert!(repo.drops_branch(&tree, &ended));

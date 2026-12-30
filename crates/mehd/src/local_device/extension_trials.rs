@@ -1,7 +1,7 @@
 use super::LocalDevice;
 use crate::{
     cli_error::{self, CliError},
-    habitat::within,
+    habitat::resolve_within_root,
     log_error,
     panels::extension::not_from_the_gateway,
     tools::html::{self, PageShots},
@@ -211,7 +211,7 @@ impl LocalDevice {
             return Err(CliError::usage(words).hint("coverage"));
         }
         let habitat = self.worker().habitat(thread).map_err(error_string)?;
-        let tree = habitat.opened().map_err(error_string)?;
+        let tree = habitat.host_path().map_err(error_string)?;
         let kept = self.state().extensions.remove(&own_id(name));
         let kept = match kept {
             Some(kept) => match kept.package() {
@@ -518,7 +518,7 @@ enum Made {
 }
 
 fn make(tree: &Path, folder: &str, name: &str, kept: Option<&Package>) -> Result<Made, String> {
-    let root = within(tree, folder)?;
+    let root = resolve_within_root(tree, folder)?;
     let (manifest, code) = (root.join(MANIFEST), root.join(CODE));
     if manifest.exists() || code.exists() {
         return Ok(Made::Already);
@@ -549,7 +549,7 @@ fn make(tree: &Path, folder: &str, name: &str, kept: Option<&Package>) -> Result
         }
     };
     let places = files.into_iter().map(|(file, text)| {
-        let place = within(tree, &format!("{folder}/{file}"))?;
+        let place = resolve_within_root(tree, &format!("{folder}/{file}"))?;
         match fs::symlink_metadata(&place) {
             Ok(_) => Err(format!(
                 "{folder}/{file} is there already, and it would be overwritten. Give another folder"

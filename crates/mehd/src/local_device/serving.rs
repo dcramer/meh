@@ -108,7 +108,7 @@ impl LocalDevice {
             secrets,
             token,
             signed_in_ms,
-            folder: self.0.worker.habitat_of(thread, &local).runs_in(),
+            folder: self.0.worker.habitat_of(thread, &local).work_dir(),
             port: local.port,
         })
     }

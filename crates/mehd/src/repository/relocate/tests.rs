@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
-    habitat::{OnUnsaved, Project, create, has_any_of, inspect, prepare_removal, restore},
+    habitat::{
+        Project, UnsavedPolicy, create_worktree as create, inspect, prepare_removal,
+        repo_has_any_worktree_refs, restore,
+    },
     repository::fixture::Repo,
 };
 use std::os::unix::fs::symlink;
@@ -17,7 +20,7 @@ fn a_repository_moves_with_its_worktrees_and_what_was_saved() {
     let (live, archived) = (repo.thread("Live"), repo.thread("Archived"));
     fs::write(live.folder().join("work"), "work").unwrap();
     fs::write(archived.folder().join("work"), "work").unwrap();
-    assert!(repo.puts_away(&archived, OnUnsaved::Save));
+    assert!(repo.puts_away(&archived, UnsavedPolicy::SaveAll));
     says(&from, "worktree add --quiet --detach .inside");
 
     check_relocate(&from, &to).unwrap();
@@ -34,8 +37,8 @@ fn a_repository_moves_with_its_worktrees_and_what_was_saved() {
     assert!(!says(&to, "worktree list --porcelain").contains("prunable"));
     restore(&to, &archived).unwrap();
     assert!(archived.folder().join("work").exists());
-    assert!(has_any_of(&to, &[live]).unwrap());
-    assert!(!has_any_of(&to, &[]).unwrap());
+    assert!(repo_has_any_worktree_refs(&to, &[live]).unwrap());
+    assert!(!repo_has_any_worktree_refs(&to, &[]).unwrap());
 }
 
 #[test]
@@ -83,7 +86,7 @@ fn submodules_move_along_more_than_once() {
         assert!(!inspect(&to, &thread.tree).unwrap().unsaved.uncommitted);
         from = to;
     }
-    let staged = prepare_removal(&from, &thread.tree, OnUnsaved::Save, false).unwrap();
+    let staged = prepare_removal(&from, &thread.tree, UnsavedPolicy::SaveAll, false).unwrap();
     staged.unwrap().delete().unwrap();
     assert!(!thread.tree.folder().exists());
 }

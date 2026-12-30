@@ -33,7 +33,7 @@ impl Bench {
         std::fs::create_dir(&folder).unwrap();
         let new = NewThread {
             target: SpaceId::made_at(1).into(),
-            opens: Some(LivesIn::Space),
+            opens: Some(HabitatLocation::Space),
             repo: folder,
             root: PathBuf::new(),
             from: String::new(),
@@ -130,7 +130,10 @@ async fn a_space_keeps_its_folder_when_its_archived_or_deleted() {
     std::fs::write(folder.join("MEMORY.md"), "Fridays").unwrap();
     let archives = bench.worker.archive(thread, Archived::ByHand);
     archives.await.unwrap();
-    let cleaned = bench.worker.clean(thread, None, OnUnsaved::Save).await;
+    let cleaned = bench
+        .worker
+        .clean(thread, None, UnsavedPolicy::SaveAll)
+        .await;
     cleaned.ok();
     assert!(folder.join("MEMORY.md").exists());
     bench.worker.delete(thread).await.unwrap();

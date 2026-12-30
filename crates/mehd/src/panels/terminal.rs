@@ -49,7 +49,7 @@ impl Panel for Terminal {
                 .start_terminal(TerminalSpec {
                     id: id.clone(),
                     command: vec![],
-                    folder: habitat.runs_in(),
+                    folder: habitat.work_dir(),
                     environment,
                     removed_env: vec![],
                 })

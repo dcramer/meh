@@ -1,5 +1,5 @@
 use crate::{
-    habitat::{PutAwayTree, drop_merged},
+    habitat::{ArchivedWorktree, drop_merged},
     local_device::LocalDevice,
     now_ms,
     worker::WorkerError,
@@ -16,7 +16,7 @@ impl LocalDevice {
             let known = its.has_pr.then(|| self.known_prs(its.thread));
             let mut merged = known.unwrap_or_default();
             merged.retain(|pr| pr.state == PrState::Merged);
-            repos.entry(its.repo).or_default().push(PutAwayTree {
+            repos.entry(its.repo).or_default().push(ArchivedWorktree {
                 tree: its.tree,
                 merged_at: merged.into_iter().map(|pr| pr.head).collect(),
             });

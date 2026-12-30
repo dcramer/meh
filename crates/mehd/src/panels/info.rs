@@ -44,7 +44,7 @@ impl Panel for Info {
             } else {
                 code.extend(["Folder", "Worktree"].map(str::to_owned));
                 let habitat = local_device.worker().habitat_of(thread, &local);
-                habitat.runs_in().display().to_string()
+                habitat.work_dir().display().to_string()
             };
             let mut rows = vec![];
             if local.is_chat || local.lives_in.is_plain_folder() {

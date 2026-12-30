@@ -1,6 +1,6 @@
 use super::LocalDevice;
 use crate::{
-    habitat::MadeSince,
+    habitat::CommitStatsResult,
     log_error, now_ms,
     store::Local,
     worker::{Update, WorkerError},
@@ -175,16 +175,16 @@ impl LocalDevice {
         let (made, until) = loop {
             let now = now_ms();
             let made = if local.is_chat {
-                Some(MadeSince {
-                    made: Some(Made::default()),
-                    upto: None,
+                Some(CommitStatsResult {
+                    stats: Some(Made::default()),
+                    reflog_cursor: None,
                 })
             } else {
                 let habitat = worker.habitat_of(thread, local);
                 if !habitat.is_ready_for_live_queries() {
                     return Ok(false);
                 }
-                habitat.made_since(counted.clone(), next).await?
+                habitat.commit_stats_since(counted.clone(), next).await?
             };
             let since = worker.next_turn_began_ms(thread, turn.seq)?;
             if since == next {

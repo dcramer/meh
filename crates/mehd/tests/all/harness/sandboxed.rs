@@ -21,7 +21,7 @@ use mehd::{
     },
     git::git,
     habitat::{
-        LivesIn, NewSandbox, Worktree,
+        HabitatLocation, NewSandbox, Worktree,
         sandbox::{
             LocalSandboxProvider, SandboxContext, SandboxLookup, SandboxRuntimeConfig,
             egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
@@ -95,7 +95,10 @@ fn acme() -> Provider {
 struct Saved(PathBuf);
 
 impl SandboxLookup for Saved {
-    fn lives_in(&self, thread: ThreadId) -> Result<Option<(Worktree, LivesIn)>, String> {
+    fn thread_habitat(
+        &self,
+        thread: ThreadId,
+    ) -> Result<Option<(Worktree, HabitatLocation)>, String> {
         let local = Store::open(&self.0).unwrap().local(thread).ok();
         Ok(local.map(|local| (local.worktree, local.lives_in)))
     }
@@ -201,7 +204,7 @@ impl Sandboxed {
             program: program.clone(),
             agents: vec![agents, packages, bench.node.parent().unwrap().to_owned()],
             isolation: platform_backend(person.clone()),
-            person,
+            user_home: person,
             context: Arc::new(Owner {
                 harness: bench.harness,
                 account: self.account.clone(),

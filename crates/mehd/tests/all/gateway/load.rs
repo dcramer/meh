@@ -198,7 +198,7 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
         HostStorage::default(),
     );
     local_device.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
-    let folder = worker.habitat(thread).unwrap().runs_in();
+    let folder = worker.habitat(thread).unwrap().work_dir();
     let edited = folder.join("notes.txt");
     std::fs::write(&edited, "by hand").unwrap();
     let is_removed_in = async |hours: u64| {
@@ -251,7 +251,7 @@ async fn a_pinned_threads_worktree_stays_until_its_archived_and_then_always_goes
     settled(worker).await;
     let pinned = true;
     remote.app.ask(PinThread { thread, pinned }).await.unwrap();
-    let folder = worker.habitat(thread).unwrap().runs_in();
+    let folder = worker.habitat(thread).unwrap().work_dir();
     let (edited, nested) = (folder.join("notes.txt"), folder.join("nested"));
     std::fs::write(&edited, "not committed").unwrap();
     mehd::git::git(&folder, ["init", "--quiet", "nested"]).unwrap();
@@ -292,9 +292,9 @@ async fn clean_worktrees_handles_missing_and_unreachable_worktrees() {
     }
     settled(worker).await;
     let [clean_missing, dirty_missing, broken_repo] = [threads[0], threads[1], threads[2]];
-    let clean_dir = worker.habitat(clean_missing).unwrap().runs_in();
-    let dirty_dir = worker.habitat(dirty_missing).unwrap().runs_in();
-    let broken_dir = worker.habitat(broken_repo).unwrap().runs_in();
+    let clean_dir = worker.habitat(clean_missing).unwrap().work_dir();
+    let dirty_dir = worker.habitat(dirty_missing).unwrap().work_dir();
+    let broken_dir = worker.habitat(broken_repo).unwrap().work_dir();
 
     std::fs::remove_dir_all(&clean_dir).unwrap();
     std::fs::write(dirty_dir.join("staged.txt"), "keep").unwrap();
@@ -391,7 +391,7 @@ async fn unreachable_worktree_parent_stays_under_disk_pressure_until_it_returns(
     until(&mut news, &mut index, finished(other_thread)).await;
     settled(worker).await;
 
-    let project_dir = worker.habitat(project_thread).unwrap().runs_in();
+    let project_dir = worker.habitat(project_thread).unwrap().work_dir();
     let project_parent = project_dir.parent().unwrap().to_owned();
     let away = project_parent.with_file_name("away");
     std::fs::rename(&project_parent, &away).unwrap();

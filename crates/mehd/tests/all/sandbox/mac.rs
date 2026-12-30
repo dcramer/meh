@@ -121,7 +121,7 @@ async fn sandbox_keeps_same_proxy_port_after_mehd_restart() {
     let proxy_port = its.says("echo ${http_proxy##*:}").await;
     let port = proxy_port.trim().parse::<u16>().unwrap();
     assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err());
-    its.its.closes();
+    its.its.close_network();
     let again = its.again(Internet::nowhere());
     again.ensure_proxy_open().unwrap();
     assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err());

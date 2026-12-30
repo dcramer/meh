@@ -1,16 +1,18 @@
 use super::{
-    super::fixture::{Inhabited, Project},
+    super::fixture::{MockSandboxRuntime, Project},
     *,
 };
-use crate::habitat::{Habitat as _, Repo, Repos, SandboxInstance, sandbox::layout::SandboxLayout};
+use crate::habitat::{
+    Habitat as _, Repo, RepoLookup, SandboxInstance, sandbox::layout::SandboxLayout,
+};
 use meh_proto::id::ThreadId;
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt as _, sync::Arc};
 
 struct Nowhere;
 
-impl Repos for Nowhere {
-    fn repo_of(&self, _: ThreadId) -> Result<Repo<'_>, WorkerError> {
+impl RepoLookup for Nowhere {
+    fn repo_for(&self, _: ThreadId) -> Result<Repo<'_>, WorkerError> {
         unreachable!()
     }
 }
@@ -21,20 +23,23 @@ struct Life {
 }
 
 impl Life {
-    fn with(is_older: bool, lies: impl Fn(&mut Value) + Send + Sync + 'static) -> Self {
+    fn with(is_older: bool, mutate_listing: impl Fn(&mut Value) + Send + Sync + 'static) -> Self {
         let project = Project::new();
-        let tree = project.room("app", "main").tree;
+        let tree = project.create_sandbox("app", "main").tree;
         let app = tree.path.join("Toy.app");
         fs::create_dir_all(app.join("Frameworks")).unwrap();
         fs::write(app.join("Toy"), "runs").unwrap();
         fs::set_permissions(app.join("Toy"), fs::Permissions::from_mode(0o755)).unwrap();
         fs::write(app.join("Frameworks/Kit"), "helps").unwrap();
         let thread = ThreadId::made_at(1);
-        let lies = Box::new(lies);
+        let mutate_listing = Box::new(mutate_listing);
         let sandbox = Sandbox {
             thread,
             repos: Arc::new(Nowhere),
-            runtime: Arc::new(Inhabited { is_older, lies }),
+            runtime: Arc::new(MockSandboxRuntime {
+                is_older,
+                mutate_listing,
+            }),
             tree,
             instance: SandboxInstance {
                 layout: SandboxLayout::for_thread(&project.fixture.dir.join("rooms"), thread),
@@ -78,7 +83,7 @@ async fn an_app_is_copied_out_whole_and_goes_when_its_been_used() {
     assert_eq!(fs::read(app.join("Toy")).unwrap(), b"runs");
     assert_eq!(fs::read(app.join("Frameworks/Kit")).unwrap(), b"helps");
     let modes = ["Toy", "Frameworks/Kit"].map(mode);
-    assert_eq!(modes, [ONLY_YOU_EXECUTE, ONLY_YOU]);
+    assert_eq!(modes, [FILE_MODE_RWX, FILE_MODE_RW]);
     drop(exported);
     assert!(!app.exists());
     assert_eq!(its.left(), 0);
@@ -92,10 +97,10 @@ async fn what_cant_be_taken_says_why_and_leaves_nothing() {
         max_bytes: 8,
         ..ExportLimits::APP
     };
-    let too_big = ExportError::IsTooBig { bytes: 9, most: 8 };
+    let too_big = ExportError::TooLarge { bytes: 9, limit: 8 };
     for (path, limits, why) in [
-        ("none", ExportLimits::APP, ExportError::IsMissing),
-        ("Toy.app", A_FILE, ExportError::IsAFolder),
+        ("none", ExportLimits::APP, ExportError::NotFound),
+        ("Toy.app", A_FILE, ExportError::IsDirectory),
         ("Toy.app", small(true), too_big),
     ] {
         assert_eq!(its.takes(path, limits).await.unwrap_err(), why, "{path}");
@@ -111,7 +116,7 @@ async fn a_room_cant_make_mehd_write_anywhere_else() {
         let its = Life::with(false, named(name));
         let why = its.takes("Toy.app", ExportLimits::APP).await.unwrap_err();
         let name = name.to_owned();
-        assert_eq!(why, ExportError::Holds { name });
+        assert_eq!(why, ExportError::UnsupportedEntry { name });
         assert_eq!(its.left(), 0);
     }
 }
@@ -125,7 +130,7 @@ async fn a_room_cant_send_more_or_other_than_it_listed() {
     };
     let its = Life::with(false, is_one_file);
     let why = its.takes("Toy.app/Toy", A_FILE).await.unwrap_err();
-    assert_eq!(why, ExportError::IsNoFile);
+    assert_eq!(why, ExportError::NotRegularFile);
 
     let its = Life::with(false, |said| {
         said["Ok"]["entries"][0]["kind"]["file"]["mark"]["bytes"] = json!(3);
@@ -145,7 +150,7 @@ async fn an_older_room_waits_until_it_rests() {
     ] {
         assert_eq!(
             its.takes(path, limits).await.unwrap_err(),
-            ExportError::WaitsForRest,
+            ExportError::RunnerOutdated,
             "{path}"
         );
     }
@@ -184,13 +189,13 @@ async fn home_paths_expand_in_the_room_and_secrets_and_agent_state_are_refused()
         its.takes("~/agent/state", limits.clone())
             .await
             .unwrap_err(),
-        ExportError::IsASecret
+        ExportError::SecretPath
     );
     assert_eq!(
         its.takes(&secrets.join("KEY").display().to_string(), limits.clone())
             .await
             .unwrap_err(),
-        ExportError::IsASecret
+        ExportError::SecretPath
     );
 
     let mut folder_limits = ExportLimits::APP;
@@ -205,7 +210,7 @@ async fn home_paths_expand_in_the_room_and_secrets_and_agent_state_are_refused()
         )
         .await
         .unwrap_err(),
-        ExportError::IsASecret
+        ExportError::SecretPath
     );
 
     let sign_ins = its._project.fixture.dir.join("accounts/sandboxes");
@@ -218,7 +223,7 @@ async fn home_paths_expand_in_the_room_and_secrets_and_agent_state_are_refused()
         its.takes(&creds.display().to_string(), sign_in_limits)
             .await
             .unwrap_err(),
-        ExportError::IsASecret
+        ExportError::SecretPath
     );
 
     let real_rooms = its._project.fixture.dir.join("real-rooms");
@@ -236,7 +241,7 @@ async fn home_paths_expand_in_the_room_and_secrets_and_agent_state_are_refused()
     .unwrap();
     assert_eq!(
         symlinked.takes("~/agent/token", A_FILE).await.unwrap_err(),
-        ExportError::IsASecret
+        ExportError::SecretPath
     );
 }
 
@@ -307,7 +312,7 @@ async fn declared_agent_artifacts_export_from_sandbox_while_hidden_and_symlinks_
     ] {
         assert_eq!(
             its.takes(denied, limits.clone()).await.unwrap_err(),
-            ExportError::IsASecret,
+            ExportError::SecretPath,
             "{denied}"
         );
     }
@@ -318,7 +323,7 @@ async fn declared_agent_artifacts_export_from_sandbox_while_hidden_and_symlinks_
         its.takes("~/agent/projects/my-repo/memory", dir_limits)
             .await
             .unwrap_err(),
-        ExportError::IsASecret
+        ExportError::SecretPath
     );
 
     let older = Life::with(true, |_| {});
@@ -327,7 +332,7 @@ async fn declared_agent_artifacts_export_from_sandbox_while_hidden_and_symlinks_
             .takes("~/agent/plans/spec.md", limits.clone())
             .await
             .unwrap_err(),
-        ExportError::WaitsForRest
+        ExportError::RunnerOutdated
     );
 
     let real_rooms = its._project.fixture.dir.join("real-art-rooms");

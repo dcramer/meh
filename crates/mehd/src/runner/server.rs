@@ -116,8 +116,8 @@ pub async fn run(
         }
     };
     if let Some(proxy_socket) = args.door {
-        relay::start_port_forward_relay(proxy_socket.with_file_name(relay::DIALLED));
-        relay::leads_to(proxy_socket).await?;
+        relay::start_port_forward_relay(proxy_socket.with_file_name(relay::FORWARD_SOCKET_NAME));
+        relay::start_proxy_relay(proxy_socket).await?;
     }
     let listener = match args.part {
         Part::RunsOnStdin => RunnerListener::Sandbox(handed_on_stdin()?),

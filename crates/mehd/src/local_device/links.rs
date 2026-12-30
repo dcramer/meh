@@ -4,9 +4,9 @@ use super::{
 };
 use crate::{
     habitat::{
-        ExportError, ExportLimits, ExportedFile, LARGEST_SHOWN, Question, cant_show, expand_home,
-        in_wsl, is_external_spelling, is_procfs, read_file, resolve_in_folder, sniff_mime, within,
-        without_line,
+        ExportError, ExportLimits, ExportedFile, HabitatQuery, MAX_INLINE_FILE_BYTES, expand_home,
+        is_external_spelling, is_procfs, read_file, resolve_in_folder, resolve_within_root,
+        sniff_mime, strip_line_suffix, unpreviewable_file_size, windows_to_wsl_path,
     },
     harness::on_device,
 };
@@ -60,10 +60,10 @@ pub(super) struct Linked {
 
 pub(super) fn why_not(why: ExportError) -> RpcError {
     match why {
-        ExportError::IsMissing => RpcError::new(RpcErrorKind::Gone, GONE),
-        ExportError::IsAFolder => "that's a folder".into(),
-        ExportError::IsNoFile => "that isn't a file".into(),
-        ExportError::IsASecret => SECRET.into(),
+        ExportError::NotFound => RpcError::new(RpcErrorKind::Gone, GONE),
+        ExportError::IsDirectory => "that's a folder".into(),
+        ExportError::NotRegularFile => "that isn't a file".into(),
+        ExportError::SecretPath => SECRET.into(),
         why => why.describe("that").into(),
     }
 }
@@ -117,17 +117,21 @@ fn is_hidden_component(part: &OsStr) -> bool {
 
 fn is_a_file(thread: ThreadId, path: PathBuf) -> Result<ExportedFile, RpcError> {
     if is_procfs(&path) || path.canonicalize().is_ok_and(|real| is_procfs(&real)) {
-        return Err(deny(thread, Denied::Procfs, why_not(ExportError::IsNoFile)));
+        return Err(deny(
+            thread,
+            Denied::Procfs,
+            why_not(ExportError::NotRegularFile),
+        ));
     }
     match path.metadata() {
         Ok(is) if is.is_file() => Ok(ExportedFile::in_place(path)),
-        Ok(is) if is.is_dir() => Err(why_not(ExportError::IsAFolder)),
+        Ok(is) if is.is_dir() => Err(why_not(ExportError::IsDirectory)),
         Ok(_) => Err(deny(
             thread,
             Denied::NotRegularFile,
-            why_not(ExportError::IsNoFile),
+            why_not(ExportError::NotRegularFile),
         )),
-        Err(_) => Err(why_not(ExportError::IsMissing)),
+        Err(_) => Err(why_not(ExportError::NotFound)),
     }
 }
 
@@ -138,7 +142,7 @@ fn openable(thread: ThreadId, user: &Path, path: &Path) -> Result<PathBuf, RpcEr
     match FolderGuard::for_home(user).resolve(path, &AllowedFolder::NONE) {
         PathAccess::Allowed(path) => Ok(path),
         PathAccess::Protected => Err(deny(thread, Denied::MacOsGuarded, GUARDED.into())),
-        PathAccess::Unresolved => Err(why_not(ExportError::IsMissing)),
+        PathAccess::Unresolved => Err(why_not(ExportError::NotFound)),
     }
 }
 
@@ -231,14 +235,16 @@ impl LocalDevice {
             }
         };
         push(path.to_owned());
-        let on_it = in_wsl(path).unwrap_or_else(|| path.to_owned());
+        let on_it = windows_to_wsl_path(path).unwrap_or_else(|| path.to_owned());
         push(on_it.clone());
         let sandbox_home =
             self.worker()
                 .local(thread)
                 .ok()
                 .and_then(|local| match local.lives_in {
-                    crate::habitat::LivesIn::Sandbox(instance) => Some(instance.layout.home_dir()),
+                    crate::habitat::HabitatLocation::Sandbox(instance) => {
+                        Some(instance.layout.home_dir())
+                    }
                     _ => None,
                 });
         if let Some(home) = &sandbox_home {
@@ -291,7 +297,7 @@ impl LocalDevice {
 
     pub(super) async fn linked(&self, thread: ThreadId, link: &str) -> Result<Linked, RpcError> {
         let whole = std::iter::once((link, None));
-        let ways = whole.chain(without_line(link).map(|(path, line)| (path, Some(line))));
+        let ways = whole.chain(strip_line_suffix(link).map(|(path, line)| (path, Some(line))));
         let ways: Vec<_> = ways.collect();
         let place = |path: &str, line| Place {
             path: path.to_owned(),
@@ -312,13 +318,13 @@ impl LocalDevice {
             }
         }
         let local = self.worker().local(thread).map_err(error_string)?;
-        let is_sandboxed = matches!(local.lives_in, crate::habitat::LivesIn::Sandbox(_));
+        let is_sandboxed = matches!(local.lives_in, crate::habitat::HabitatLocation::Sandbox(_));
         if !local.removed {
             let habitat = self.worker().habitat_of(thread, &local);
             let try_in_folder = match is_sandboxed {
                 true => true,
                 false => {
-                    let folder = habitat.runs_in();
+                    let folder = habitat.work_dir();
                     let local_device = self.clone();
                     let candidate = link.to_owned();
                     meh_telemetry::blocking(move || {
@@ -330,7 +336,9 @@ impl LocalDevice {
             };
             if try_in_folder {
                 let link = link.to_owned();
-                let found = habitat.ask(Question::Folder(Look::Find { link })).await;
+                let found = habitat
+                    .query(HabitatQuery::Folder(Look::Find { link }))
+                    .await;
                 let found: Option<Place> =
                     serde_json::from_value(found.map_err(error_string)?).map_err(error_string)?;
                 if let Some(place) = found {
@@ -339,7 +347,7 @@ impl LocalDevice {
                 }
             }
         }
-        let folder = self.worker().habitat_of(thread, &local).runs_in();
+        let folder = self.worker().habitat_of(thread, &local).work_dir();
         let safe_meh_folder = self.is_safe_meh_folder(thread, &folder);
         for (path, line) in ways.iter().rev() {
             if !is_external_spelling(path) {
@@ -645,7 +653,7 @@ impl LocalDevice {
                 return Err(deny(
                     thread,
                     Denied::Secret,
-                    why_not(ExportError::IsASecret),
+                    why_not(ExportError::SecretPath),
                 ));
             }
             if is_procfs(path) {
@@ -686,7 +694,7 @@ impl LocalDevice {
             return Err(deny(
                 thread,
                 Denied::Secret,
-                why_not(ExportError::IsASecret),
+                why_not(ExportError::SecretPath),
             ));
         }
         if is_procfs(&path) {
@@ -697,12 +705,12 @@ impl LocalDevice {
         }
         let canonical = path
             .canonicalize()
-            .map_err(|_| why_not(ExportError::IsMissing))?;
+            .map_err(|_| why_not(ExportError::NotFound))?;
         if self.holds_a_secret_at(&canonical) {
             return Err(deny(
                 thread,
                 Denied::Secret,
-                why_not(ExportError::IsASecret),
+                why_not(ExportError::SecretPath),
             ));
         }
         if is_procfs(&canonical) {
@@ -735,7 +743,7 @@ impl LocalDevice {
     }
 
     fn is_resource_snapshot_path(&self, thread: ThreadId, path: &str) -> bool {
-        let on_it = in_wsl(path).unwrap_or_else(|| path.to_owned());
+        let on_it = windows_to_wsl_path(path).unwrap_or_else(|| path.to_owned());
         let candidate = Path::new(&on_it);
         if !candidate.is_absolute()
             || candidate
@@ -785,7 +793,7 @@ impl LocalDevice {
                 return Err(deny(
                     thread,
                     Denied::Secret,
-                    why_not(ExportError::IsASecret),
+                    why_not(ExportError::SecretPath),
                 ));
             }
             if is_procfs(candidate) {
@@ -811,7 +819,7 @@ impl LocalDevice {
     }
 
     fn was_given(&self, thread: ThreadId, path: &str) -> Result<bool, RpcError> {
-        let path = in_wsl(path).unwrap_or_else(|| path.to_owned());
+        let path = windows_to_wsl_path(path).unwrap_or_else(|| path.to_owned());
         let Ok(uri) = Url::from_file_path(path) else {
             return Ok(false);
         };
@@ -828,7 +836,7 @@ impl LocalDevice {
         most_bytes: u64,
     ) -> Result<Result<ExportedFile, ExportError>, RpcError> {
         let path = &linked.place.path;
-        let on_it = in_wsl(path).unwrap_or_else(|| path.clone());
+        let on_it = windows_to_wsl_path(path).unwrap_or_else(|| path.clone());
         if linked.is == Is::Given {
             let user = self.0.user.clone();
             let local_device = self.clone();
@@ -865,7 +873,7 @@ impl LocalDevice {
                 .worker()
                 .habitat(thread)
                 .map_err(error_string)?
-                .runs_in();
+                .work_dir();
             let expanded = expand_home(Some(&user), &on_it);
             let path = match expanded.is_absolute() {
                 true => expanded,
@@ -884,7 +892,7 @@ impl LocalDevice {
                         .ok()
                         .and_then(|rel| rel.to_str());
                     match rel {
-                        Some(rel) => within(&folder, rel).map_err(|_| {
+                        Some(rel) => resolve_within_root(&folder, rel).map_err(|_| {
                             let reason = match has_git_component(Path::new(rel)) {
                                 true => Denied::GitInternal,
                                 false => Denied::OutsideWorktree,
@@ -910,12 +918,17 @@ impl LocalDevice {
         if linked.is == Is::InTheFolder {
             return Ok(linked.place);
         }
-        let (saves, mime) = match self.take(thread, &linked, LARGEST_SHOWN).await? {
+        let (saves, mime) = match self.take(thread, &linked, MAX_INLINE_FILE_BYTES).await? {
             Ok(exported) => {
-                let looks = move || (cant_show(exported.path()), sniff_mime(exported.path()));
+                let looks = move || {
+                    (
+                        unpreviewable_file_size(exported.path()),
+                        sniff_mime(exported.path()),
+                    )
+                };
                 meh_telemetry::blocking(looks).await.map_err(error_string)?
             }
-            Err(ExportError::IsTooBig { bytes, .. }) => {
+            Err(ExportError::TooLarge { bytes, .. }) => {
                 let mime = mime_of(&linked.place.path).map(str::to_owned);
                 (Some(bytes), mime)
             }
@@ -938,7 +951,7 @@ impl LocalDevice {
             return Ok(None);
         }
         Ok(Some(
-            match self.take(thread, &linked, LARGEST_SHOWN).await? {
+            match self.take(thread, &linked, MAX_INLINE_FILE_BYTES).await? {
                 Ok(exported) => {
                     let read = meh_telemetry::blocking(move || {
                         let file = read_file(exported.path())?;
@@ -951,7 +964,7 @@ impl LocalDevice {
                     });
                     read.await.map_err(error_string)??
                 }
-                Err(ExportError::IsTooBig { bytes, .. }) => (
+                Err(ExportError::TooLarge { bytes, .. }) => (
                     File::TooBig(true),
                     Some(meh_link::api::views::mark_of(&bytes)),
                 ),

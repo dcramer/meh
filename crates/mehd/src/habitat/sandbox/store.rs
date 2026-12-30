@@ -13,10 +13,10 @@ use std::{
     time::Duration,
 };
 
-const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
-const COPIED_WITHIN: Duration = Duration::from_secs(30 * 60);
-const MOST_PACKS: usize = 50;
-const SERVES_ANY_COMMIT_AS_IT_IS: &str = "--upload-pack=env GIT_GRAFT_FILE=/dev/null/none \
+const LS_REMOTE_TIMEOUT: Duration = Duration::from_secs(60);
+const FETCH_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const MAX_PACK_COUNT: usize = 50;
+const SAFE_UPLOAD_PACK_ARG: &str = "--upload-pack=env GIT_GRAFT_FILE=/dev/null/none \
      GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 \
      git -c uploadpack.allowAnySHA1InWant=true upload-pack";
 const SETTINGS: &str = "
@@ -30,7 +30,7 @@ const SETTINGS: &str = "
 \tauto = false
 ";
 
-pub fn store_of(stores: &Path, repository: &str) -> PathBuf {
+pub fn store_path(stores: &Path, repository: &str) -> PathBuf {
     stores.join(format!("{}.git", repository.to_ascii_lowercase()))
 }
 
@@ -39,31 +39,31 @@ pub fn tips(store: &Path) -> Result<Vec<String>> {
     Ok(all.into_iter().collect())
 }
 
-pub fn bring_up_to_date(store: &Path, repo: &Path, git_proxy: Option<&GitProxy>) -> Result<()> {
-    let store = really(store)?;
+pub fn sync_store(store: &Path, repo: &Path, git_proxy: Option<&GitProxy>) -> Result<()> {
+    let store = canonicalize_store_path(store)?;
     one_at_a_time(&store, || {
-        make(&store)?;
-        let mut there = ask_the_remote(repo, git_proxy, &["HEAD", "refs/heads/*", "refs/tags/*"])?;
-        if lacks_a_branch(repo, &there)?
+        init_bare_store(&store)?;
+        let mut remote_refs = ls_remote(repo, git_proxy, &["HEAD", "refs/heads/*", "refs/tags/*"])?;
+        if missing_remote_branches(repo, &remote_refs)?
             && let Err(error) = fetch(repo, git_proxy)
         {
             tracing::warn!("exception.message" = %error, "couldn't fetch what a sandbox's store lacks");
         }
         if ignores_case(&store)? {
             let mut names = HashSet::new();
-            there
+            remote_refs
                 .refs
                 .retain(|name, _| names.insert(name.to_lowercase()));
         }
-        copy(&store, repo, &there)?;
-        if let Err(error) = tidy(&store, MOST_PACKS) {
+        sync_objects_and_refs(&store, repo, &remote_refs)?;
+        if let Err(error) = repack_if_needed(&store, MAX_PACK_COUNT) {
             tracing::warn!("exception.message" = %error, "couldn't tidy a sandbox's store");
         }
         Ok(())
     })
 }
 
-fn really(store: &Path) -> io::Result<PathBuf> {
+fn canonicalize_store_path(store: &Path) -> io::Result<PathBuf> {
     let above = store.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(above)?;
     Ok(above
@@ -71,7 +71,7 @@ fn really(store: &Path) -> io::Result<PathBuf> {
         .join(store.file_name().unwrap_or_default()))
 }
 
-fn make(store: &Path) -> Result<()> {
+fn init_bare_store(store: &Path) -> Result<()> {
     if store.exists() {
         return Ok(());
     }
@@ -86,34 +86,34 @@ fn make(store: &Path) -> Result<()> {
 }
 
 #[derive(Default)]
-pub struct There {
+pub struct RemoteRefs {
     main: Option<String>,
     pub refs: BTreeMap<String, String>,
 }
 
-pub fn ask_the_remote(repo: &Path, git_proxy: Option<&GitProxy>, which: &[&str]) -> Result<There> {
+pub fn ls_remote(repo: &Path, git_proxy: Option<&GitProxy>, which: &[&str]) -> Result<RemoteRefs> {
     let ask = [&GIVES_UP[..], &["ls-remote", "--symref", "origin"], which].concat();
     let look = Read {
         dir: repo,
         remote: "origin",
         clones_to: None,
-        limit: Some(ANSWERS_WITHIN),
+        limit: Some(LS_REMOTE_TIMEOUT),
     };
     let said = look.run(&ask, git_proxy)?;
-    let mut there = There::default();
+    let mut remote_refs = RemoteRefs::default();
     for line in String::from_utf8_lossy(&said).lines() {
         let Some((what, name)) = line.split_once('\t') else {
             continue;
         };
         if let Some(main) = what.strip_prefix("ref: ").filter(|_| name == "HEAD") {
-            there.main = Some(main.to_owned());
+            remote_refs.main = Some(main.to_owned());
         }
         let is_readable = !name.ends_with("^{}") && !name.contains(char::REPLACEMENT_CHARACTER);
         if is_full_id(what) && name.starts_with("refs/") && is_readable {
-            there.refs.insert(name.to_owned(), what.to_owned());
+            remote_refs.refs.insert(name.to_owned(), what.to_owned());
         }
     }
-    Ok(there)
+    Ok(remote_refs)
 }
 
 fn refs(store: &Path) -> Result<BTreeMap<String, String>> {
@@ -124,8 +124,8 @@ fn refs(store: &Path) -> Result<BTreeMap<String, String>> {
         .collect())
 }
 
-fn lacks_a_branch(repo: &Path, there: &There) -> Result<bool> {
-    let branches = there.refs.iter();
+fn missing_remote_branches(repo: &Path, remote_refs: &RemoteRefs) -> Result<bool> {
+    let branches = remote_refs.refs.iter();
     let branches = branches.filter(|(name, _)| name.starts_with("refs/heads/"));
     let all: Vec<_> = branches.map(|(_, id)| id.clone()).collect();
     let known = existing(repo, &all)?;
@@ -142,11 +142,11 @@ fn ignores_case(store: &Path) -> Result<bool> {
     Ok(git(store, ask)? == "true")
 }
 
-fn copy(store: &Path, repo: &Path, there: &There) -> Result<()> {
+fn sync_objects_and_refs(store: &Path, repo: &Path, remote_refs: &RemoteRefs) -> Result<()> {
     let now = refs(store)?;
-    let all: Vec<_> = there.refs.values().cloned().collect();
+    let all: Vec<_> = remote_refs.refs.values().cloned().collect();
     let known = existing(repo, &all)?;
-    let changed = there
+    let changed = remote_refs
         .refs
         .iter()
         .filter(|(name, id)| now.get(*name) != Some(*id) && known.contains(*id));
@@ -154,34 +154,36 @@ fn copy(store: &Path, repo: &Path, there: &There) -> Result<()> {
     if !changed.is_empty() {
         let from = repo.canonicalize()?;
         let only_that = ["fetch", "--quiet", "--stdin", "--no-tags"].map(AsRef::as_ref);
-        let nothing_else = ["--no-write-fetch-head", SERVES_ANY_COMMIT_AS_IT_IS].map(AsRef::as_ref);
+        let nothing_else = ["--no-write-fetch-head", SAFE_UPLOAD_PACK_ARG].map(AsRef::as_ref);
         let args = only_that.into_iter().chain(nothing_else);
         let wanted: String = changed.iter().map(|(_, id)| format!("{id}\n")).collect();
         fed(
-            COPIED_WITHIN,
+            FETCH_TIMEOUT,
             exact(),
             store,
             wanted.as_bytes(),
             args.chain([from.as_os_str()]),
         )?;
     }
-    let gone = now.keys().filter(|name| !there.refs.contains_key(*name));
+    let gone = now
+        .keys()
+        .filter(|name| !remote_refs.refs.contains_key(*name));
     let gone: Vec<_> = gone.map(|name| format!("delete {name}\0\0")).collect();
     change_refs(store, &gone)?;
     let new = changed
         .iter()
         .map(|(name, id)| format!("update {name}\0{id}\0\0"));
     change_refs(store, &new.collect::<Vec<_>>())?;
-    if let Some(main) = &there.main {
+    if let Some(main) = &remote_refs.main {
         git(store, ["symbolic-ref", "HEAD", main])?;
     }
     Ok(())
 }
 
-fn tidy(store: &Path, most: usize) -> Result<()> {
+fn repack_if_needed(store: &Path, max_packs: usize) -> Result<()> {
     let packs = fs::read_dir(store.join("objects/pack"))?.flatten();
     let is_one = |file: &fs::DirEntry| file.path().extension().is_some_and(|it| it == "pack");
-    if packs.filter(is_one).count() > most {
+    if packs.filter(is_one).count() > max_packs {
         git(store, ["repack", "--quiet", "--geometric=2", "-d"])?;
     }
     Ok(())

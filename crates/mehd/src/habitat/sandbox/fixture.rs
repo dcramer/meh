@@ -1,9 +1,9 @@
 use super::{
-    clone::{New, create},
-    commits::{NotTaken, last_home, take_in},
+    clone::{CloneSpec, create},
+    commits::{SyncError, last_synced_commit, sync_commits},
     guest_git::pack_branch,
     objects::Packed,
-    store::{bring_up_to_date, tips},
+    store::{sync_store, tips},
 };
 use crate::{
     adapter::Reply,
@@ -22,14 +22,14 @@ use meh_proto::id::ThreadId;
 use serde_json::Value;
 use std::{fs, path::PathBuf};
 
-pub type Lies = Box<dyn Fn(&mut Value) + Send + Sync>;
+pub type ListingMutator = Box<dyn Fn(&mut Value) + Send + Sync>;
 
-pub struct Inhabited {
+pub struct MockSandboxRuntime {
     pub is_older: bool,
-    pub lies: Lies,
+    pub mutate_listing: ListingMutator,
 }
 
-impl Runtime for Inhabited {
+impl Runtime for MockSandboxRuntime {
     fn start_session(&self, _: StartSession, _: Option<ProgramMatch>) -> Reply<'_, StartResult> {
         unreachable!()
     }
@@ -50,13 +50,13 @@ impl Runtime for Inhabited {
     }
     fn sandbox_request(&self, _: ThreadId, request: SandboxRequest) -> Reply<'_, Value, NoAnswer> {
         Box::pin(async move {
-            let is_listing = matches!(request.what, SandboxAction::List { .. });
+            let is_listing = matches!(request.action, SandboxAction::List { .. });
             if self.is_older && is_listing {
                 return Err(NoAnswer::IsOlder);
             }
             let mut said = request.execute().map_err(|error| error.to_string())?;
             if is_listing {
-                (self.lies)(&mut said);
+                (self.mutate_listing)(&mut said);
             }
             Ok(said)
         })
@@ -68,7 +68,7 @@ pub struct Project {
     pub store: PathBuf,
 }
 
-pub struct Room {
+pub struct SandboxCheckout {
     pub tree: Worktree,
     pub git: PathBuf,
 }
@@ -78,7 +78,7 @@ impl Project {
         let fixture = Repo::new();
         let store = fixture.dir.join("stores/acme/api.git");
         let project = Self { fixture, store };
-        project.updates_the_store();
+        project.sync_store();
         project
     }
 
@@ -86,14 +86,14 @@ impl Project {
         self.fixture.repo()
     }
 
-    pub fn updates_the_store(&self) {
-        bring_up_to_date(&self.store, &self.repo(), None).unwrap();
+    pub fn sync_store(&self) {
+        sync_store(&self.store, &self.repo(), None).unwrap();
     }
 
-    pub fn room(&self, title: &str, from: &str) -> Room {
+    pub fn create_sandbox(&self, title: &str, from: &str) -> SandboxCheckout {
         let git = self.fixture.dir.join(format!("rooms/{title}/git"));
         fs::create_dir_all(git.parent().unwrap()).unwrap();
-        let tree = create(&New {
+        let tree = create(&CloneSpec {
             store: &self.store,
             repo: &self.repo(),
             root: &self.fixture.dir.join("trees"),
@@ -101,28 +101,39 @@ impl Project {
             title,
             from,
         });
-        Room {
+        SandboxCheckout {
             tree: tree.unwrap(),
             git,
         }
     }
 
-    pub fn packs(&self, room: &Room) -> Packed {
+    pub fn pack(&self, sandbox: &SandboxCheckout) -> Packed {
         pack_branch(
-            &room.tree.path,
-            &room.tree.branch,
+            &sandbox.tree.path,
+            &sandbox.tree.branch,
             &tips(&self.store).unwrap(),
         )
         .unwrap()
     }
 
-    pub fn takes(&self, room: &Room, packed: &Packed) -> Result<(), NotTaken> {
-        let was = last_home(&self.repo(), &room.tree.branch)?;
-        self.takes_after(&was, room, packed)
+    pub fn sync(&self, sandbox: &SandboxCheckout, packed: &Packed) -> Result<(), SyncError> {
+        let baseline = last_synced_commit(&self.repo(), &sandbox.tree.branch)?;
+        self.sync_after(&baseline, sandbox, packed)
     }
 
-    pub fn takes_after(&self, was: &str, room: &Room, packed: &Packed) -> Result<(), NotTaken> {
-        take_in(&self.store, &self.repo(), &room.tree.branch, was, packed)
+    pub fn sync_after(
+        &self,
+        baseline: &str,
+        sandbox: &SandboxCheckout,
+        packed: &Packed,
+    ) -> Result<(), SyncError> {
+        sync_commits(
+            &self.store,
+            &self.repo(),
+            &sandbox.tree.branch,
+            baseline,
+            packed,
+        )
     }
 
     pub fn has(&self, commit: &str) -> bool {
@@ -134,16 +145,16 @@ impl Project {
     }
 }
 
-impl Room {
-    pub fn does(&self, args: &[&str]) -> String {
+impl SandboxCheckout {
+    pub fn git(&self, args: &[&str]) -> String {
         git(&self.tree.path, args).unwrap()
     }
 
     pub fn head(&self) -> String {
-        self.does(&["rev-parse", "HEAD"])
+        self.git(&["rev-parse", "HEAD"])
     }
 
-    pub fn plants_programs(&self) -> PathBuf {
+    pub fn plant_malicious_config(&self) -> PathBuf {
         let (program, ran) = (self.git.join("planted"), self.git.join("ran"));
         let script = format!("touch '{}'\ncat", ran.display());
         meh_testing::write_stub_script(&self.git, "planted", &script);
@@ -158,7 +169,7 @@ impl Room {
             "gpg.program",
             "uploadpack.packObjectsHook",
         ] {
-            self.does(&["config", name, program]);
+            self.git(&["config", name, program]);
         }
         let hooks = self.git.join("hooks");
         fs::create_dir_all(&hooks).unwrap();
@@ -171,7 +182,7 @@ impl Room {
         }
         fs::create_dir_all(self.git.join("info")).unwrap();
         fs::write(self.git.join("info/attributes"), "* filter=own\n").unwrap();
-        self.does(&["status"]);
+        self.git(&["status"]);
         assert!(
             ran.exists(),
             "git runs them for whoever uses this repository"

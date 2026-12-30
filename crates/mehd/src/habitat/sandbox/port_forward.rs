@@ -36,7 +36,7 @@ impl PortForwarder {
         port: u16,
         unix_listener: UnixListener,
     ) -> io::Result<Self> {
-        let (relay_tx, relay_rx) = channel(relay::WAITING);
+        let (relay_tx, relay_rx) = channel(relay::FORWARD_POOL_SIZE);
         let mut tasks = JoinSet::new();
         tasks.spawn(accept_relay_connections(unix_listener, relay_tx));
         tasks.spawn(forward_connections(tcp_listener, port, relay_rx));

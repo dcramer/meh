@@ -78,7 +78,7 @@ impl PreparedMacosSandbox {
     async fn wait_until_running(&self, guard: &mut Child) -> bool {
         let start = Instant::now();
         while start.elapsed() < START_TIMEOUT {
-            if processes::pids_with_tag(&self.guard.name).is_ok_and(|pids| !pids.is_empty()) {
+            if processes::pids_with_tag(&self.guard.run_tag).is_ok_and(|pids| !pids.is_empty()) {
                 return true;
             }
             if !matches!(guard.try_wait(), Ok(None)) {
@@ -97,7 +97,7 @@ impl MacosSandbox {
             .map_err(err_string)?
             .ok_or(NO_PROXY_STATE_ERROR)?;
         let port_block = run_blocking(PortBlock::allocate).await?;
-        let run_tag = format!("{}.{:08x}", state.name, rand::random::<u32>());
+        let run_tag = format!("{}.{:08x}", state.sandbox_tag, rand::random::<u32>());
         let macos = MacosPaths::detect();
         let root_certs = certificates::system_root_certificates().await;
         let environment =
@@ -114,7 +114,7 @@ impl MacosSandbox {
             spec,
             &profile::ProfileParams {
                 mach_tags: &[
-                    state.name.clone(),
+                    state.sandbox_tag.clone(),
                     run_tag.clone(),
                     port_block::mach_tag_for_port(port_block.start_port),
                 ],

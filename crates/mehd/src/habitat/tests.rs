@@ -14,11 +14,11 @@ struct OneRepo {
     turn: RwLock<()>,
 }
 
-impl Repos for OneRepo {
-    fn repo_of(&self, _: ThreadId) -> Result<Repo<'_>, WorkerError> {
-        let stays = self.turn.read().unwrap_or_else(PoisonError::into_inner);
+impl RepoLookup for OneRepo {
+    fn repo_for(&self, _: ThreadId) -> Result<Repo<'_>, WorkerError> {
+        let guard = self.turn.read().unwrap_or_else(PoisonError::into_inner);
         let path = self.at.lock().unwrap().clone();
-        Ok(Repo::while_it_stays(path, stays))
+        Ok(Repo::guarded(path, guard))
     }
 }
 
@@ -53,13 +53,13 @@ fn a_thread() -> Lives {
 }
 
 impl Lives {
-    async fn remove_worktree(&self, on_unsaved: OnUnsaved) -> bool {
-        let staged = self.habitat.prepare_removal(on_unsaved).await.unwrap();
+    async fn remove_worktree(&self, unsaved_policy: UnsavedPolicy) -> bool {
+        let staged = self.habitat.prepare_removal(unsaved_policy).await.unwrap();
         staged.map(|staged| staged.delete().unwrap()).is_some()
     }
 
     fn has(&self, file: &str) -> bool {
-        self.habitat.runs_in().join(file).exists()
+        self.habitat.work_dir().join(file).exists()
     }
 }
 
@@ -67,25 +67,25 @@ impl Lives {
 async fn a_thread_comes_back_with_all_it_had() {
     let its = a_thread();
     assert!(its.habitat.is_untouched().await.unwrap());
-    commit(&its.habitat.runs_in(), "committed");
-    fs::write(its.habitat.runs_in().join("untracked"), "u").unwrap();
+    commit(&its.habitat.work_dir(), "committed");
+    fs::write(its.habitat.work_dir().join("untracked"), "u").unwrap();
     assert!(!its.habitat.is_untouched().await.unwrap());
     assert_eq!(its.habitat.changes().await.unwrap().len(), 2);
 
-    assert!(its.remove_worktree(OnUnsaved::Save).await);
+    assert!(its.remove_worktree(UnsavedPolicy::SaveAll).await);
     assert!(!its.habitat.exists());
     assert!(!its.habitat.has_nothing_saved().await.unwrap());
 
     let restored = its.habitat.restore().await.unwrap();
-    assert!(matches!(restored, Restored::AsItWas));
+    assert!(matches!(restored, Restored::Existing));
     assert!(its.has("committed") && its.has("untracked"));
 }
 
 #[tokio::test]
 async fn a_thread_goes_on_after_its_repository_moved() {
     let its = a_thread();
-    commit(&its.habitat.runs_in(), "committed");
-    assert!(its.remove_worktree(OnUnsaved::Save).await);
+    commit(&its.habitat.work_dir(), "committed");
+    assert!(its.remove_worktree(UnsavedPolicy::SaveAll).await);
     let to = its.fixture.dir.join("moved");
     fs::rename(its.fixture.repo(), &to).unwrap();
     assert!(its.habitat.restore().await.is_err());
@@ -99,19 +99,19 @@ async fn a_chat_that_was_forgotten_starts_over_where_it_was() {
     let fixture = Fixture::new();
     let repo = fixture.dir.join("chat");
     start_chat(&repo).unwrap();
-    let new = NewTree {
+    let spec = NewWorktree {
         repo: repo.clone(),
         root: fixture.dir.join("chats"),
         title: "Ideas".to_owned(),
         from: "HEAD".to_owned(),
     };
-    let (tree, _) = make(&new, None).unwrap();
+    let (tree, _) = create(&spec, None).unwrap();
     let its = lives(fixture, tree.clone(), repo.clone(), true);
-    fs::write(its.habitat.runs_in().join("notes"), "n").unwrap();
+    fs::write(its.habitat.work_dir().join("notes"), "n").unwrap();
     its.habitat.discard(true).await.unwrap();
     fs::remove_dir_all(&repo).unwrap();
 
-    let Restored::StartedOver(again) = its.habitat.restore().await.unwrap() else {
+    let Restored::Recreated(again) = its.habitat.restore().await.unwrap() else {
         panic!("its repository is gone, so nothing can be as it was");
     };
     assert_eq!(
@@ -125,7 +125,7 @@ async fn a_chat_that_was_forgotten_starts_over_where_it_was() {
 #[tokio::test]
 async fn what_a_chat_has_is_committed_for_its_subthread() {
     let its = a_thread();
-    fs::write(its.habitat.runs_in().join("notes"), "n").unwrap();
+    fs::write(its.habitat.work_dir().join("notes"), "n").unwrap();
     its.habitat.commit_all("For a subthread").await.unwrap();
     let from = its.habitat.thread_branch_tip_or_saved_head().await.unwrap();
     let files = ["ls-tree", "--name-only", &from];
@@ -136,7 +136,7 @@ async fn what_a_chat_has_is_committed_for_its_subthread() {
 #[tokio::test]
 async fn a_pull_request_is_opened_where_its_worktree_pushed() {
     let its = a_thread();
-    let (tree, repo) = (its.habitat.runs_in(), its.fixture.repo());
+    let (tree, repo) = (its.habitat.work_dir(), its.fixture.repo());
     let fork = its.fixture.dir.join("fork.git");
     let fork = fork.to_str().unwrap();
     git(&repo, ["clone", "--quiet", "--bare", ".", fork]).unwrap();
@@ -158,8 +158,8 @@ async fn a_pull_request_is_opened_where_its_worktree_pushed() {
 #[tokio::test]
 async fn a_deleted_thread_leaves_nothing_saved() {
     let its = a_thread();
-    fs::write(its.habitat.runs_in().join("untracked"), "u").unwrap();
-    assert!(its.remove_worktree(OnUnsaved::Save).await);
+    fs::write(its.habitat.work_dir().join("untracked"), "u").unwrap();
+    assert!(its.remove_worktree(UnsavedPolicy::SaveAll).await);
     its.habitat.discard(false).await.unwrap();
     let saved = ["for-each-ref", "refs/meh", "refs/meh-uncommitted"];
     assert_eq!(git(&its.fixture.repo(), saved).unwrap(), "");

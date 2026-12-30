@@ -1,4 +1,4 @@
-use super::{Worktree, own_branch};
+use super::{Worktree, branch_ref};
 use crate::{
     git::{Result, commit_at, git},
     repository::DEVICES,
@@ -24,7 +24,7 @@ pub fn give_branches(
     let log = where_head_was(&ask)?;
     let head = ask(&["rev-parse", "--verify", "HEAD"])?;
     let commits = [head.as_str()].into_iter().chain(left_by_a_checkout(&log));
-    let is_free = |name: &String| commit_at(repo, &own_branch(name)).is_none();
+    let is_free = |name: &String| commit_at(repo, &branch_ref(name)).is_none();
     let names = (1..).map(|at| format!("{}-detached-{at}", tree.branch));
     let mut names = names.filter(is_free).take(MOST_NEW_BRANCHES);
     for commit in commits {

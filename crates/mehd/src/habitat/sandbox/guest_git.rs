@@ -1,31 +1,31 @@
-pub mod parts;
+pub mod file_chunks;
 
 use super::objects::{Packed, pack, unpack};
 use crate::{
     git::{GitError, Result, exact, git},
     habitat::worktree::{
-        OnUnsaved, Within, Worktree, apply_unsaved_work_policy, bring_back, is_on_its_own,
-        own_branch, uncommitted, why_not,
+        PushContext, UnsavedPolicy, Worktree, apply_unsaved_work_policy, branch_ref,
+        ensure_on_thread_branch, format_push_error, restore_snapshot, uncommitted_snapshot_ref,
     },
 };
 use meh_daemon_common::private::remove;
 use std::{ffi::OsString, fs, path::Path, time::Duration};
 
-const UNPACKED_WITHIN: Duration = Duration::from_secs(10 * 60);
-const IS_COMING_BACK: &str = "meh-is-coming-back";
+const UNPACK_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const RESTORE_MARKER: &str = "meh-is-coming-back";
 
 pub fn pack_branch(tree: &Path, branch: &str, known: &[String]) -> Result<Packed> {
-    let own = format!("{}^{{commit}}", own_branch(branch));
+    let own = format!("{}^{{commit}}", branch_ref(branch));
     let commit = git(tree, ["rev-parse", "--verify", &own])?;
     pack(tree, commit, known)
 }
 
 pub fn push(tree: &Worktree, commit: &str) -> Result<()> {
-    let own = own_branch(&tree.branch);
-    is_on_its_own(tree, Within::ASandbox)?;
+    let own = branch_ref(&tree.branch);
+    ensure_on_thread_branch(tree, PushContext::Sandbox)?;
     let to = format!("{commit}:{own}");
     let pushed = git(&tree.path, ["push", "--quiet", "origin", &to]);
-    pushed.map_err(|error| why_not(tree, error))?;
+    pushed.map_err(|error| format_push_error(tree, error))?;
     let follows = [("remote", "origin"), ("merge", &*own)];
     for (name, value) in follows {
         let name = format!("branch.{}.{name}", tree.branch);
@@ -34,42 +34,45 @@ pub fn push(tree: &Worktree, commit: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn bring_in(tree: &Path, packed: &Packed, name: &str) -> Result<()> {
-    unpack(UNPACKED_WITHIN, exact(), tree, &packed.objects, &[])?;
+pub fn import_branch(tree: &Path, packed: &Packed, name: &str) -> Result<()> {
+    unpack(UNPACK_TIMEOUT, exact(), tree, &packed.objects, &[])?;
     let name = format!("refs/remotes/{name}");
     git(tree, ["update-ref", &name, &packed.commit]).map(drop)
 }
 
-pub fn save(tree: &Worktree, on_unsaved: OnUnsaved) -> Result<bool> {
+pub fn save(tree: &Worktree, policy: UnsavedPolicy) -> Result<bool> {
     let own = git(&tree.path, ["rev-parse", "--absolute-git-dir"])?;
-    if Path::new(&own).join(IS_COMING_BACK).exists() {
-        return Ok(on_unsaved != OnUnsaved::Save);
+    if Path::new(&own).join(RESTORE_MARKER).exists() {
+        return Ok(policy != UnsavedPolicy::SaveAll);
     }
-    git(&tree.path, ["update-ref", "-d", &uncommitted(&tree.branch)])?;
-    apply_unsaved_work_policy(&tree.path, tree, on_unsaved, false)
+    git(
+        &tree.path,
+        ["update-ref", "-d", &uncommitted_snapshot_ref(&tree.branch)],
+    )?;
+    apply_unsaved_work_policy(&tree.path, tree, policy, false)
 }
 
 pub fn restore(own: &Path, tree: &Worktree) -> Result<()> {
-    let is_coming_back = own.join(IS_COMING_BACK);
+    let marker = own.join(RESTORE_MARKER);
     let link = tree.path.join(".git");
-    if link.exists() && !is_coming_back.exists() {
+    if link.exists() && !marker.exists() {
         return Ok(());
     }
     fs::create_dir_all(&tree.path)?;
     let has_files = fs::read_dir(&tree.path)?.next().is_some();
-    if has_files && !is_coming_back.exists() {
+    if has_files && !marker.exists() {
         let why = format!("{} has files, but no repository", tree.path.display());
         return Err(GitError::Git(why));
     }
-    fs::write(&is_coming_back, "")?;
+    fs::write(&marker, "")?;
     if !link.exists() {
-        check_out_again(own, tree)?;
+        reset_and_link_worktree(own, tree)?;
     }
-    bring_back(&tree.path, tree)?;
-    Ok(remove(&is_coming_back)?)
+    restore_snapshot(&tree.path, tree)?;
+    Ok(remove(&marker)?)
 }
 
-fn check_out_again(own: &Path, tree: &Worktree) -> Result<()> {
+fn reset_and_link_worktree(own: &Path, tree: &Worktree) -> Result<()> {
     remove(&own.join("index.lock"))?;
     let place = |name: &str, path: &Path| {
         let mut place = OsString::from(name);

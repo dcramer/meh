@@ -1,9 +1,10 @@
 use super::{
-    OnUnsaved, Worktree, checked_out, kept, off_branch, own_branch,
+    UnsavedPolicy, Worktree, branch_or_saved_ref, branch_ref, checked_out, checked_out_branch_ref,
+    off_branch,
     record::Record,
-    snapshot,
+    saved_head_ref, snapshot,
     status::{inspect_with_existence, worktree_exists},
-    submodules, uncommitted, was_on, where_it_ended,
+    submodules, uncommitted_snapshot_ref,
 };
 use crate::{
     git::{GitError, Result, commit_at, git},
@@ -37,27 +38,27 @@ impl StagedDeletion {
 pub fn prepare_removal(
     repo: &Path,
     tree: &Worktree,
-    on_unsaved: OnUnsaved,
+    unsaved_policy: UnsavedPolicy,
     is_chat: bool,
 ) -> Result<Option<StagedDeletion>> {
     one_at_a_time(repo, || {
         let Some(existed) =
-            apply_unsaved_work_policy_with_existence(repo, tree, on_unsaved, is_chat)?
+            apply_unsaved_work_policy_with_existence(repo, tree, unsaved_policy, is_chat)?
         else {
             return Ok(None);
         };
-        ignore_error_on_go_anyway(on_unsaved, record_head_ref(repo, tree))?;
+        ignore_error_on_force_discard(unsaved_policy, record_head_ref(repo, tree))?;
         if !existed {
-            ignore_error_on_go_anyway(on_unsaved, save_off_branch_commits(repo, tree))?;
-            return detach_missing_worktree(repo, tree, on_unsaved);
+            ignore_error_on_force_discard(unsaved_policy, save_off_branch_commits(repo, tree))?;
+            return detach_missing_worktree(repo, tree, unsaved_policy);
         }
         detach_worktree(repo, tree).map(Some)
     })
 }
 
-fn ignore_error_on_go_anyway(on_unsaved: OnUnsaved, saved: Result<()>) -> Result<()> {
+fn ignore_error_on_force_discard(unsaved_policy: UnsavedPolicy, saved: Result<()>) -> Result<()> {
     match saved {
-        Err(error) if on_unsaved == OnUnsaved::GoAnyway => {
+        Err(error) if unsaved_policy == UnsavedPolicy::ForceDiscard => {
             tracing::warn!("exception.message" = %error, "a worktree goes without all of its work");
             Ok(())
         }
@@ -68,16 +69,16 @@ fn ignore_error_on_go_anyway(on_unsaved: OnUnsaved, saved: Result<()>) -> Result
 pub fn apply_unsaved_work_policy(
     repo: &Path,
     tree: &Worktree,
-    on_unsaved: OnUnsaved,
+    unsaved_policy: UnsavedPolicy,
     is_chat: bool,
 ) -> Result<bool> {
-    Ok(apply_unsaved_work_policy_with_existence(repo, tree, on_unsaved, is_chat)?.is_some())
+    Ok(apply_unsaved_work_policy_with_existence(repo, tree, unsaved_policy, is_chat)?.is_some())
 }
 
 fn apply_unsaved_work_policy_with_existence(
     repo: &Path,
     tree: &Worktree,
-    on_unsaved: OnUnsaved,
+    unsaved_policy: UnsavedPolicy,
     is_chat: bool,
 ) -> Result<Option<bool>> {
     let (existed, status) = inspect_with_existence(repo, tree)?;
@@ -88,17 +89,17 @@ fn apply_unsaved_work_policy_with_existence(
         true => snapshot::save(repo, tree),
         false => Ok(false),
     };
-    let may_lose_some = match on_unsaved {
-        OnUnsaved::Save => false,
-        OnUnsaved::SaveSome => all_saved.is_ok(),
-        OnUnsaved::GoAnyway => true,
+    let may_lose_some = match unsaved_policy {
+        UnsavedPolicy::SaveAll => false,
+        UnsavedPolicy::BestEffort => all_saved.is_ok(),
+        UnsavedPolicy::ForceDiscard => true,
     };
     if !may_lose_some || matches!(all_saved, Ok(true)) {
         return Ok(all_saved?.then_some(existed));
     }
     if existed && worktree_exists(tree)? {
-        ignore_error_on_go_anyway(on_unsaved, save_off_branch_commits(repo, tree))?;
-        ignore_error_on_go_anyway(on_unsaved, snapshot::save_some(repo, tree, is_chat))?;
+        ignore_error_on_force_discard(unsaved_policy, save_off_branch_commits(repo, tree))?;
+        ignore_error_on_force_discard(unsaved_policy, snapshot::save_some(repo, tree, is_chat))?;
     }
     Ok(Some(existed))
 }
@@ -125,7 +126,7 @@ fn record_head_ref(repo: &Path, tree: &Worktree) -> Result<()> {
         Err(error) => return Err(error),
     };
     let Some(head) = head else {
-        let candidates = [kept(&tree.branch), own_branch(&tree.branch)];
+        let candidates = [saved_head_ref(&tree.branch), branch_ref(&tree.branch)];
         let ended = candidates
             .iter()
             .find_map(|ref_name| commit_at(repo, ref_name));
@@ -149,15 +150,27 @@ fn record_checked_out_branch(
 ) -> Result<()> {
     let tree_ref = format!("{commit}^{{tree}}");
     let marker_commit = snapshot::commit_of(repo, &tree_ref, &[commit], branch)?;
-    git(repo, ["update-ref", &was_on(&tree.branch), &marker_commit]).map(drop)
+    git(
+        repo,
+        [
+            "update-ref",
+            &checked_out_branch_ref(&tree.branch),
+            &marker_commit,
+        ],
+    )
+    .map(drop)
 }
 
 fn delete_checkout_marker(repo: &Path, tree: &Worktree) -> Result<()> {
-    git(repo, ["update-ref", "-d", &was_on(&tree.branch)]).map(drop)
+    git(
+        repo,
+        ["update-ref", "-d", &checked_out_branch_ref(&tree.branch)],
+    )
+    .map(drop)
 }
 
 fn recorded_checked_out_branch(repo: &Path, tree: &Worktree) -> Result<Option<String>> {
-    let ref_name = was_on(&tree.branch);
+    let ref_name = checked_out_branch_ref(&tree.branch);
     let branch = git(
         repo,
         ["for-each-ref", "--format=%(contents:subject)", &ref_name],
@@ -166,7 +179,7 @@ fn recorded_checked_out_branch(repo: &Path, tree: &Worktree) -> Result<Option<St
 }
 
 pub fn update_saved_head(repo: &Path, tree: &Worktree, commit: &str) -> Result<()> {
-    git(repo, ["update-ref", &kept(&tree.branch), commit]).map(drop)
+    git(repo, ["update-ref", &saved_head_ref(&tree.branch), commit]).map(drop)
 }
 
 pub fn stage_for_deletion(tree: &Worktree) -> Result<StagedDeletion> {
@@ -192,12 +205,12 @@ fn remove_worktree_records(repo: &Path, tree: &Worktree) -> Result<()> {
 fn detach_missing_worktree(
     repo: &Path,
     tree: &Worktree,
-    on_unsaved: OnUnsaved,
+    unsaved_policy: UnsavedPolicy,
 ) -> Result<Option<StagedDeletion>> {
     if worktree_exists(tree)? {
         return Ok(None);
     }
-    ignore_error_on_go_anyway(on_unsaved, remove_worktree_records(repo, tree))?;
+    ignore_error_on_force_discard(unsaved_policy, remove_worktree_records(repo, tree))?;
     Ok(Some(StagedDeletion(None)))
 }
 
@@ -258,9 +271,12 @@ pub fn delete_saved_refs(repo: &Path, tree: &Worktree) -> Result<()> {
     if !repo.try_exists()? {
         return Ok(());
     }
-    git(repo, ["update-ref", "-d", &uncommitted(&tree.branch)])?;
+    git(
+        repo,
+        ["update-ref", "-d", &uncommitted_snapshot_ref(&tree.branch)],
+    )?;
     delete_checkout_marker(repo, tree)?;
-    git(repo, ["update-ref", "-d", &kept(&tree.branch)]).map(drop)
+    git(repo, ["update-ref", "-d", &saved_head_ref(&tree.branch)]).map(drop)
 }
 
 pub fn discard(repo: &Path, tree: &Worktree, has_folder: bool) -> Result<()> {
@@ -290,8 +306,8 @@ pub fn restore(repo: &Path, tree: &Worktree) -> Result<()> {
         true => Ok(()),
         false => recreate_worktree(repo, tree),
     })?;
-    snapshot::bring_back(repo, tree)?;
-    git(repo, ["update-ref", "-d", &kept(&tree.branch)]).map(drop)
+    snapshot::restore_snapshot(repo, tree)?;
+    git(repo, ["update-ref", "-d", &saved_head_ref(&tree.branch)]).map(drop)
 }
 
 fn prepare_existing_checkout(repo: &Path, tree: &Worktree) -> Result<bool> {
@@ -314,7 +330,7 @@ pub fn checkout_matches_expectations(repo: &Path, tree: &Worktree) -> Result<boo
 }
 
 pub fn thread_branch_tip_or_saved_head(repo: &Path, tree: &Worktree) -> Result<String> {
-    let ended = where_it_ended(repo, &tree.branch);
+    let ended = branch_or_saved_ref(repo, &tree.branch);
     ended
         .and_then(|ref_name| commit_at(repo, &ref_name))
         .ok_or_else(missing_branch_error)
@@ -329,8 +345,8 @@ fn recreate_worktree(repo: &Path, tree: &Worktree) -> Result<()> {
     remove_worktree_records(repo, tree)?;
     let mut branch =
         recorded_checked_out_branch(repo, tree)?.unwrap_or_else(|| tree.branch.clone());
-    let own = own_branch(&branch);
-    let candidates = [kept(&tree.branch), own.clone()];
+    let own = branch_ref(&branch);
+    let candidates = [saved_head_ref(&tree.branch), own.clone()];
     let commit = candidates
         .iter()
         .find_map(|ref_name| commit_at(repo, ref_name));
@@ -342,7 +358,7 @@ fn recreate_worktree(repo: &Path, tree: &Worktree) -> Result<()> {
     }
     let path: &OsStr = tree.path.as_ref();
     let add = ["worktree", "add", "--quiet"].map(OsStr::new).into_iter();
-    if commit_at(repo, &own_branch(&branch)).is_some() {
+    if commit_at(repo, &branch_ref(&branch)).is_some() {
         return git(repo, add.chain([path, branch.as_ref()])).map(drop);
     }
     let create_args = ["-b".as_ref(), branch.as_ref(), path, commit.as_ref()];
@@ -351,14 +367,14 @@ fn recreate_worktree(repo: &Path, tree: &Worktree) -> Result<()> {
 
 fn allocate_fallback_branch(repo: &Path, tree: &Worktree) -> String {
     let mut candidates = (2..).map(|suffix| format!("{}-{suffix}", tree.branch));
-    let is_free = |name: &String| commit_at(repo, &own_branch(name)).is_none();
+    let is_free = |name: &String| commit_at(repo, &branch_ref(name)).is_none();
     candidates.find(is_free).expect("some number is free")
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        super::{inspect, own_name},
+        super::{inspect, strip_meh_prefix},
         *,
     };
     use crate::repository::{
@@ -375,7 +391,7 @@ mod tests {
         let nested = tree.path.join("nested");
         let goes = std::thread::scope(|scope| {
             let going = one_at_a_time(&main, || {
-                let going = scope.spawn(|| repo.puts_away(&tree, OnUnsaved::Save));
+                let going = scope.spawn(|| repo.puts_away(&tree, UnsavedPolicy::SaveAll));
                 meh_testing::blocks_until(|| in_line(&main), |in_line| *in_line == 2);
                 fs::create_dir(&nested).unwrap();
                 git(&nested, ["init", "--quiet"]).unwrap();
@@ -392,7 +408,7 @@ mod tests {
         let (tree, old) = (repo.thread("Work"), repo.thread("Old"));
         fs::write(tree.path.join("new"), "x").unwrap();
         discard(&repo.repo(), &tree, true).unwrap();
-        assert!(repo.puts_away(&old, OnUnsaved::Save));
+        assert!(repo.puts_away(&old, UnsavedPolicy::SaveAll));
         assert!(
             !git(&repo.repo(), ["for-each-ref", "refs/meh"])
                 .unwrap()
@@ -414,7 +430,7 @@ mod tests {
     fn nothing_is_left_to_forget_once_the_repository_is_gone() {
         let repo = Repo::new();
         let tree = repo.thread("Work");
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         fs::remove_dir_all(repo.repo()).unwrap();
         delete_saved_refs(&repo.repo(), &tree).unwrap();
 
@@ -431,10 +447,10 @@ mod tests {
         let branch = format!("refs/heads/{}", tree.branch);
         let has_branch = || git(&repo.repo(), ["rev-parse", "--verify", &branch]);
         let go = || {
-            assert!(repo.puts_away(&tree, OnUnsaved::Save));
+            assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
             assert!(repo.drops_branch(&tree, &merged));
         };
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         assert!(!repo.drops_branch(&tree, "some older commit"));
         assert!(has_branch().is_ok());
         restore(&repo.repo(), &tree).unwrap();
@@ -485,14 +501,14 @@ mod tests {
             fs::write(tree.path.join("README.md"), "changed").unwrap();
             let status = || git(&tree.path, ["status", "--porcelain"]).unwrap();
             let before = (head(&tree), status());
-            assert!(repo.puts_away(&tree, OnUnsaved::Save));
+            assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
             for _ in 0..2 {
                 restore(&main, &tree).unwrap();
                 assert_eq!(checked_out(&tree).unwrap().as_ref(), Some(&other));
                 assert_eq!((head(&tree), status()), before);
                 assert!(!tree.path.join("first").exists());
             }
-            assert!(commit_at(&main, &own_branch(&tree.branch)).is_some());
+            assert!(commit_at(&main, &branch_ref(&tree.branch)).is_some());
             delete_saved_refs(&main, &tree).unwrap();
             assert_eq!(refs_of_meh(&repo), "");
         }
@@ -502,10 +518,10 @@ mod tests {
     fn a_worktree_comes_back_on_its_own_branch_once_it_left_the_other() {
         let repo = Repo::new();
         let (tree, _) = goes_to_another_branch(&repo, "back");
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         restore(&repo.repo(), &tree).unwrap();
         git(&tree.path, ["switch", "--quiet", &tree.branch]).unwrap();
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(checked_out(&tree).unwrap().as_ref(), Some(&tree.branch));
     }
@@ -516,7 +532,7 @@ mod tests {
         let (tree, other) = goes_to_another_branch(&repo, "deleted");
         commit(&tree.path, "second");
         let ended = head(&tree);
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         git(&repo.repo(), ["branch", "--quiet", "-D", &other]).unwrap();
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(checked_out(&tree).unwrap(), Some(other));
@@ -529,8 +545,8 @@ mod tests {
         let main = repo.repo();
         let (tree, other) = goes_to_another_branch(&repo, "busy");
         commit(&tree.path, "second");
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
-        let ended = commit_at(&main, &own_branch(&other));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
+        let ended = commit_at(&main, &branch_ref(&other));
         git(&main, ["switch", "--quiet", &other]).unwrap();
         commit(&main, "theirs");
         let new = format!("{}-2", tree.branch);
@@ -540,7 +556,7 @@ mod tests {
             assert_eq!(Some(head(&tree)), ended);
         }
         commit(&tree.path, "third");
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         restore(&main, &tree).unwrap();
         assert_eq!(checked_out(&tree).unwrap(), Some(new));
         assert!(tree.path.join("third").exists());
@@ -550,7 +566,7 @@ mod tests {
     fn git_finds_nothing_wrong_once_the_branch_a_worktree_was_on_is_deleted() {
         let repo = Repo::new();
         let (tree, other) = goes_to_another_branch(&repo, "merged");
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         git(&repo.repo(), ["branch", "--quiet", "-D", &other]).unwrap();
         git(&repo.repo(), ["fsck"]).unwrap();
     }
@@ -563,15 +579,18 @@ mod tests {
         commit(&tree.path, "second");
         let ended = head(&tree);
         for _ in 0..2 {
-            assert!(repo.puts_away(&tree, OnUnsaved::Save));
-            assert_eq!(commit_at(&main, &kept(&tree.branch)).as_ref(), Some(&ended));
+            assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
+            assert_eq!(
+                commit_at(&main, &saved_head_ref(&tree.branch)).as_ref(),
+                Some(&ended)
+            );
         }
         restore(&main, &tree).unwrap();
         assert_eq!(checked_out(&tree).unwrap().as_ref(), Some(&other));
 
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         discard(&main, &tree, false).unwrap();
-        assert_eq!(commit_at(&main, &own_branch(&other)), Some(ended));
+        assert_eq!(commit_at(&main, &branch_ref(&other)), Some(ended));
         assert_eq!(refs_of_meh(&repo), "");
     }
 
@@ -581,7 +600,7 @@ mod tests {
         let (tree, other) = goes_to_another_branch(&repo, "short");
         commit(&tree.path, "second");
         stage_for_deletion(&tree).unwrap().delete().unwrap();
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(checked_out(&tree).unwrap(), Some(other));
     }
@@ -597,7 +616,7 @@ mod tests {
         let trees = tree.path.parent().unwrap();
         let there = || fs::read_dir(trees).unwrap().count();
 
-        let staged = prepare_removal(&repo.repo(), &tree, OnUnsaved::Save, false).unwrap();
+        let staged = prepare_removal(&repo.repo(), &tree, UnsavedPolicy::SaveAll, false).unwrap();
         assert!(!tree.path.exists() && there() == 1);
         restore(&repo.repo(), &tree).unwrap();
         assert!(tree.path.join("README.md").exists(), "it isn't in the way");
@@ -615,9 +634,9 @@ mod tests {
             commit(&tree.path, "work");
         }
         fs::rename(&moved.path, repo.dir.join("elsewhere")).unwrap();
-        assert!(repo.puts_away(&moved, OnUnsaved::Save));
+        assert!(repo.puts_away(&moved, UnsavedPolicy::SaveAll));
 
-        fs::remove_dir_all(records.join(own_name(&forgotten.branch))).unwrap();
+        fs::remove_dir_all(records.join(strip_meh_prefix(&forgotten.branch))).unwrap();
         assert!(
             inspect(&repo.repo(), &forgotten)
                 .unwrap()
@@ -625,10 +644,10 @@ mod tests {
                 .uncommitted
         );
         assert!(
-            !repo.puts_away(&forgotten, OnUnsaved::Save),
+            !repo.puts_away(&forgotten, UnsavedPolicy::SaveAll),
             "nobody can tell"
         );
-        assert!(repo.puts_away(&forgotten, OnUnsaved::GoAnyway));
+        assert!(repo.puts_away(&forgotten, UnsavedPolicy::ForceDiscard));
 
         assert!(!records.join("moved").exists());
         for tree in [&moved, &forgotten] {
@@ -645,12 +664,12 @@ mod tests {
         let head = |tree: &Worktree| git(&tree.path, ["rev-parse", "HEAD"]).unwrap();
         commit(&merged.path, "merged");
         let merged_at = head(&merged);
-        assert!(repo.puts_away(&merged, OnUnsaved::Save));
+        assert!(repo.puts_away(&merged, UnsavedPolicy::SaveAll));
         restore(&main, &merged).unwrap();
         commit(&merged.path, "later");
         let later = head(&merged);
         fs::remove_dir_all(&merged.path).unwrap();
-        assert!(repo.puts_away(&merged, OnUnsaved::Save));
+        assert!(repo.puts_away(&merged, UnsavedPolicy::SaveAll));
         assert!(!repo.drops_branch(&merged, &merged_at));
         restore(&main, &merged).unwrap();
         assert_eq!(head(&merged), later);
@@ -664,15 +683,15 @@ mod tests {
             let moved = repo.dir.join("moved");
             fs::rename(&tree.path, &moved).unwrap();
             assert!(inspect(&main, tree).unwrap().unsaved.uncommitted);
-            assert!(!repo.puts_away(tree, OnUnsaved::Save));
+            assert!(!repo.puts_away(tree, UnsavedPolicy::SaveAll));
             fs::rename(&moved, &tree.path).unwrap();
         }
         assert_eq!(head(&detached), only_there);
         fs::remove_dir_all(&detached.path).unwrap();
-        assert!(repo.puts_away(&detached, OnUnsaved::GoAnyway));
+        assert!(repo.puts_away(&detached, UnsavedPolicy::ForceDiscard));
         let has_it = ["branch", "--contains", &only_there];
         assert_eq!(
-            commit_at(&main, &kept(&detached.branch)).as_ref(),
+            commit_at(&main, &saved_head_ref(&detached.branch)).as_ref(),
             Some(&only_there)
         );
         delete_saved_refs(&main, &detached).unwrap();
@@ -693,7 +712,7 @@ mod tests {
             }),
             ("Given up", |repo, tree| {
                 fs::remove_dir_all(&tree.path).unwrap();
-                assert!(repo.puts_away(tree, OnUnsaved::GoAnyway));
+                assert!(repo.puts_away(tree, UnsavedPolicy::ForceDiscard));
             }),
         ];
         for (title, goes) in goes {
@@ -726,9 +745,9 @@ mod tests {
             .join("index.lock");
         fs::write(&lock, "").unwrap();
         let goes = |on_unsaved| prepare_removal(&repo.repo(), &tree, on_unsaved, false);
-        assert!(goes(OnUnsaved::SaveSome).is_err());
+        assert!(goes(UnsavedPolicy::BestEffort).is_err());
         assert!(tree.path.exists());
-        goes(OnUnsaved::GoAnyway)
+        goes(UnsavedPolicy::ForceDiscard)
             .unwrap()
             .unwrap()
             .delete()
@@ -743,10 +762,10 @@ mod tests {
         let repo = Repo::new();
         let (tree, orphan) = (repo.thread("Alone"), repo.thread("Orphan"));
         git(&orphan.path, ["switch", "--quiet", "--orphan", "empty"]).unwrap();
-        assert!(repo.puts_away(&orphan, OnUnsaved::GoAnyway));
+        assert!(repo.puts_away(&orphan, UnsavedPolicy::ForceDiscard));
         fs::rename(repo.repo(), repo.dir.join("elsewhere")).unwrap();
-        assert!(!repo.puts_away(&tree, OnUnsaved::Save));
-        assert!(repo.puts_away(&tree, OnUnsaved::GoAnyway));
+        assert!(!repo.puts_away(&tree, UnsavedPolicy::SaveAll));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::ForceDiscard));
         assert!(!tree.path.exists() && !orphan.path.exists());
     }
 
@@ -756,17 +775,20 @@ mod tests {
         let tree = repo.thread("Left");
         fs::write(tree.path.join("staged"), "x").unwrap();
         git(&tree.path, ["add", "staged"]).unwrap();
-        let name = own_name(&tree.branch);
+        let name = strip_meh_prefix(&tree.branch);
         fs::create_dir(
             tree.path
                 .with_file_name(format!("{STAGED_DELETE_PREFIX}{name}-1")),
         )
         .unwrap();
         fs::rename(&tree.path, repo.dir.join("elsewhere")).unwrap();
-        assert!(!repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(!repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         let link = repo.repo().join(format!(".git/worktrees/{name}/gitdir"));
         fs::write(link, format!("../../../../trees/{name}/.git")).unwrap();
-        assert!(!repo.puts_away(&tree, OnUnsaved::Save), "a relative path");
+        assert!(
+            !repo.puts_away(&tree, UnsavedPolicy::SaveAll),
+            "a relative path"
+        );
     }
 
     #[test]
@@ -779,11 +801,11 @@ mod tests {
         record_head_ref(&repo.repo(), &tree).unwrap();
         let left = format!(
             "{STAGED_DELETE_PREFIX}{}-{}",
-            own_name(&tree.branch),
+            strip_meh_prefix(&tree.branch),
             now_ms() + 1
         );
         fs::rename(&tree.path, tree.path.with_file_name(left)).unwrap();
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         restore(&repo.repo(), &tree).unwrap();
         assert!(tree.path.join("staged").exists());
     }
@@ -800,7 +822,7 @@ mod tests {
             Err(GitError::Unreachable(_))
         ));
         assert!(matches!(
-            prepare_removal(&repo.repo(), &tree, OnUnsaved::GoAnyway, false),
+            prepare_removal(&repo.repo(), &tree, UnsavedPolicy::ForceDiscard, false),
             Err(GitError::Unreachable(_))
         ));
         std::os::unix::fs::symlink(repo.dir.join("unmounted"), trees).unwrap();
@@ -809,7 +831,7 @@ mod tests {
             Err(GitError::Unreachable(_))
         ));
         assert!(matches!(
-            prepare_removal(&repo.repo(), &tree, OnUnsaved::GoAnyway, false),
+            prepare_removal(&repo.repo(), &tree, UnsavedPolicy::ForceDiscard, false),
             Err(GitError::Unreachable(_))
         ));
         fs::remove_file(trees).unwrap();
@@ -824,7 +846,7 @@ mod tests {
         let draft = tree.path.join("draft.txt");
         fs::write(&draft, "unsaved").unwrap();
         assert!(
-            detach_missing_worktree(&repo.repo(), &tree, OnUnsaved::Save)
+            detach_missing_worktree(&repo.repo(), &tree, UnsavedPolicy::SaveAll)
                 .unwrap()
                 .is_none()
         );
@@ -832,19 +854,19 @@ mod tests {
 
         fs::remove_dir_all(&tree.path).unwrap();
         assert!(
-            detach_missing_worktree(&repo.repo(), &tree, OnUnsaved::Save)
+            detach_missing_worktree(&repo.repo(), &tree, UnsavedPolicy::SaveAll)
                 .unwrap()
                 .is_some()
         );
         let record = repo
             .repo()
             .join(".git/worktrees")
-            .join(own_name(&tree.branch));
+            .join(strip_meh_prefix(&tree.branch));
         assert!(!record.exists());
 
         let not_a_repo = repo.dir.join("not-a-repo");
         fs::create_dir(&not_a_repo).unwrap();
-        assert!(detach_missing_worktree(&not_a_repo, &tree, OnUnsaved::Save).is_err());
+        assert!(detach_missing_worktree(&not_a_repo, &tree, UnsavedPolicy::SaveAll).is_err());
     }
 
     #[test]
@@ -856,11 +878,11 @@ mod tests {
         fs::remove_dir_all(&clean.path).unwrap();
         fs::remove_dir_all(&dirty.path).unwrap();
 
-        assert!(repo.puts_away(&clean, OnUnsaved::Save));
+        assert!(repo.puts_away(&clean, UnsavedPolicy::SaveAll));
         restore(&repo.repo(), &clean).unwrap();
         assert!(clean.path.exists());
         assert!(inspect(&repo.repo(), &dirty).unwrap().unsaved.uncommitted);
-        assert!(!repo.puts_away(&dirty, OnUnsaved::Save));
+        assert!(!repo.puts_away(&dirty, UnsavedPolicy::SaveAll));
     }
 
     #[test]
@@ -869,8 +891,8 @@ mod tests {
         let tree = repo.thread("Locked");
         let path = tree.path.to_str().unwrap();
         git(&repo.repo(), ["worktree", "lock", path]).unwrap();
-        assert!(!repo.puts_away(&tree, OnUnsaved::Save));
-        assert!(repo.puts_away(&tree, OnUnsaved::SaveSome));
+        assert!(!repo.puts_away(&tree, UnsavedPolicy::SaveAll));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::BestEffort));
         restore(&repo.repo(), &tree).unwrap();
     }
 
@@ -882,8 +904,10 @@ mod tests {
             let tree = repo.thread(stopped_at);
             fs::write(tree.path.join("README.md"), "changed").unwrap();
             fs::write(tree.path.join("new"), "new").unwrap();
-            assert!(repo.puts_away(&tree, OnUnsaved::Save));
-            let own = main.join(".git/worktrees").join(own_name(&tree.branch));
+            assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
+            let own = main
+                .join(".git/worktrees")
+                .join(strip_meh_prefix(&tree.branch));
             if stopped_at == "snapshot" {
                 recreate_worktree(&main, &tree).unwrap();
             } else {
@@ -900,7 +924,10 @@ mod tests {
                     ("changed".into(), "new".into())
                 );
             }
-            assert_eq!(commit_at(&main, &uncommitted(&tree.branch)), None);
+            assert_eq!(
+                commit_at(&main, &uncommitted_snapshot_ref(&tree.branch)),
+                None
+            );
         }
     }
 }

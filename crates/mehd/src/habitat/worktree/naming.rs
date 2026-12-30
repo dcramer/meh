@@ -1,4 +1,7 @@
-use super::{Worktree, came_home, checked_out, has_commits, kept, own_branch, uncommitted, was_on};
+use super::{
+    Worktree, branch_ref, checked_out, checked_out_branch_ref, has_commits, saved_head_ref,
+    synced_home_ref, uncommitted_snapshot_ref,
+};
 use crate::{
     git::{Result, git},
     repository::one_at_a_time,
@@ -53,12 +56,19 @@ fn id_in(name: &str) -> Option<&str> {
 }
 
 pub(super) fn is_taken(repo: &Path, name: &str) -> Result<bool> {
-    let branch = own_branch(&format!("meh/{name}"));
-    Ok(is_there(repo, &[&branch, &came_home(name)])? || was_put_away(repo, name)?)
+    let branch = branch_ref(&format!("meh/{name}"));
+    Ok(is_there(repo, &[&branch, &synced_home_ref(name)])? || has_saved_refs(repo, name)?)
 }
 
-fn was_put_away(repo: &Path, name: &str) -> Result<bool> {
-    is_there(repo, &[&kept(name), &uncommitted(name), &was_on(name)])
+fn has_saved_refs(repo: &Path, name: &str) -> Result<bool> {
+    is_there(
+        repo,
+        &[
+            &saved_head_ref(name),
+            &uncommitted_snapshot_ref(name),
+            &checked_out_branch_ref(name),
+        ],
+    )
 }
 
 fn is_there(repo: &Path, refs: &[&str]) -> Result<bool> {
@@ -67,7 +77,7 @@ fn is_there(repo: &Path, refs: &[&str]) -> Result<bool> {
 }
 
 fn is_pushed(repo: &Path, branch: &str) -> Result<bool> {
-    let own = own_branch(branch);
+    let own = branch_ref(branch);
     let follows = git(repo, ["for-each-ref", "--format=%(upstream)", &own])?;
     let there = format!("refs/remotes/*/{branch}");
     Ok(!follows.is_empty() || is_there(repo, &[&there])?)
@@ -90,10 +100,10 @@ fn rename(repo: &Path, tree: &Worktree, to: String) -> Result<Option<String>> {
         return Ok(None);
     };
     if now != tree.branch {
-        let was_renamed = now == to && !is_there(repo, &[&own_branch(&tree.branch)])?;
+        let was_renamed = now == to && !is_there(repo, &[&branch_ref(&tree.branch)])?;
         return Ok(was_renamed.then_some(now));
     }
-    let is_known = has_commits(tree)? || is_pushed(repo, &now)? || was_put_away(repo, &now)?;
+    let is_known = has_commits(tree)? || is_pushed(repo, &now)? || has_saved_refs(repo, &now)?;
     if now == to || is_known {
         return Ok(None);
     }
@@ -105,11 +115,11 @@ pub fn is_named_after(title: &str, was: &str, now: &str) -> bool {
     named(was, title).is_some_and(|named| named == now)
 }
 
-pub fn free_name(repo: &Path, now: &str, title: &str) -> Result<Option<String>> {
+pub fn available_branch_name(repo: &Path, now: &str, title: &str) -> Result<Option<String>> {
     let Some(to) = named(now, title) else {
         return Ok(None);
     };
-    let is_known = is_pushed(repo, now)? || was_put_away(repo, now)?;
+    let is_known = is_pushed(repo, now)? || has_saved_refs(repo, now)?;
     Ok((to != now && !is_known).then_some(to))
 }
 

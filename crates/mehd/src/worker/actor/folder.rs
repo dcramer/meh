@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     git::GitError,
-    habitat::{Habitat, OnUnsaved, Restored},
+    habitat::{Habitat, Restored, UnsavedPolicy},
     now_ms,
     runner::{AttachedScript, ScriptId, ScriptKind, StartScript},
     search_path,
@@ -61,7 +61,7 @@ pub(super) type Unpacking = Beside<Result<Restored>>;
 pub(super) struct Cleaning {
     script: String,
     pub(super) running: CleaningRun,
-    on_unsaved: OnUnsaved,
+    on_unsaved: UnsavedPolicy,
     done: Option<oneshot::Sender<Result<Cleanup>>>,
 }
 
@@ -94,7 +94,7 @@ impl Actor {
                 running.disarm();
                 (Some(script_id), done)
             }),
-            on_unsaved: OnUnsaved::Save,
+            on_unsaved: UnsavedPolicy::SaveAll,
             done: None,
         });
     }
@@ -102,7 +102,7 @@ impl Actor {
     pub(super) async fn clean(
         &mut self,
         cleanup: Option<String>,
-        on_unsaved: OnUnsaved,
+        on_unsaved: UnsavedPolicy,
         done: oneshot::Sender<Result<Cleanup>>,
     ) {
         if let Some(cleaning) = self.cleaning.as_mut()
@@ -124,7 +124,7 @@ impl Actor {
         let Some(script) = cleanup.filter(|_| habitat.exists()) else {
             return self.remove_folder(on_unsaved, Some(done)).await;
         };
-        let (folder, thread, port) = (habitat.runs_in(), self.thread, self.local.port);
+        let (folder, thread, port) = (habitat.work_dir(), self.thread, self.local.port);
         let runs = script.clone();
         let runtime = self.shared.runtime.clone();
         self.cleaning = Some(Cleaning {
@@ -159,7 +159,7 @@ impl Actor {
     async fn can_clean(
         &mut self,
         cleanup: Option<&str>,
-        on_unsaved: OnUnsaved,
+        on_unsaved: UnsavedPolicy,
     ) -> Result<Option<Cleanup>> {
         if self.local.lives_in.is_plain_folder() {
             return Ok(Some(Cleanup::Kept));
@@ -179,7 +179,7 @@ impl Actor {
         if just_failed || self.is_used(on_unsaved) || is_coming_back || self.cleaning.is_some() {
             return Ok(Some(Cleanup::Kept));
         }
-        if on_unsaved != OnUnsaved::Save {
+        if on_unsaved != UnsavedPolicy::SaveAll {
             return Ok(None);
         }
         let status = self.habitat().worktree_status().await?;
@@ -263,9 +263,9 @@ impl Actor {
             && self.is_next_step_idle()
     }
 
-    fn is_used(&self, on_unsaved: OnUnsaved) -> bool {
+    fn is_used(&self, on_unsaved: UnsavedPolicy) -> bool {
         let is_archived = self.summary.archived.is_some();
-        let may_be_open = on_unsaved == OnUnsaved::Save;
+        let may_be_open = on_unsaved == UnsavedPolicy::SaveAll;
         self.summary.as_stored().running || !(is_archived || may_be_open && self.is_over())
     }
 
@@ -285,7 +285,7 @@ impl Actor {
 
     async fn remove_folder(
         &mut self,
-        on_unsaved: OnUnsaved,
+        on_unsaved: UnsavedPolicy,
         done: Option<oneshot::Sender<Result<Cleanup>>>,
     ) {
         let mut removal = self.habitat().prepare_removal(on_unsaved).await;
@@ -294,7 +294,10 @@ impl Actor {
             && self.gives_up()
         {
             meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "deletes a worktree that couldn't be saved");
-            removal = self.habitat().prepare_removal(OnUnsaved::GoAnyway).await;
+            removal = self
+                .habitat()
+                .prepare_removal(UnsavedPolicy::ForceDiscard)
+                .await;
         }
         if matches!(removal, Ok(Some(_))) {
             let mut local = self.next_local();
@@ -391,8 +394,8 @@ impl Actor {
         };
         let mut local = self.next_local();
         let mut items = vec![];
-        let has_started_over = matches!(restored, Restored::StartedOver(_));
-        if let Restored::StartedOver(worktree) = restored {
+        let has_started_over = matches!(restored, Restored::Recreated(_));
+        if let Restored::Recreated(worktree) = restored {
             local.worktree = worktree;
             let item = NewItem {
                 id: Id::NextOf("emptied".to_owned()),
@@ -474,7 +477,7 @@ impl Actor {
         let (thread, port) = (self.thread, self.local.port);
         let runtime = self.shared.runtime.clone();
         self.setup = Some(Box::pin(async move {
-            let folder = habitat.runs_in();
+            let folder = habitat.work_dir();
             if let Err(error) = habitat.copy_included_files().await {
                 return SetUp::without_a_script(Err(error.to_string()));
             }

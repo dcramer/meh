@@ -26,11 +26,16 @@ const PORT_RECHECK_DELAY: Duration = Duration::from_secs(1);
 
 #[derive(Serialize, Deserialize)]
 pub struct GuardState {
-    pub name: String,
-    pub room: String,
-    folder: PathBuf,
-    leads_in_from: Option<UserFolders>,
-    pub block: u16,
+    #[serde(rename = "name")]
+    pub run_tag: String,
+    #[serde(rename = "room")]
+    pub sandbox_tag: String,
+    #[serde(rename = "folder")]
+    state_dir: PathBuf,
+    #[serde(rename = "leads_in_from")]
+    user_folders: Option<UserFolders>,
+    #[serde(rename = "block")]
+    pub port_block_start: u16,
 }
 
 pub fn run_guard(file: &Path, command: &[OsString]) -> io::Result<()> {
@@ -53,39 +58,39 @@ async fn terminate_child(child: &mut Child) {
 
 impl GuardState {
     pub fn new(
-        name: String,
+        run_tag: String,
         state: &MacosSandboxState,
         layout: &SandboxLayout,
-        leads_in_from: Option<UserFolders>,
-        block: u16,
+        user_folders: Option<UserFolders>,
+        port_block_start: u16,
     ) -> Self {
         Self {
-            leads_in_from,
-            folder: layout.isolation_dir().join(&name),
-            name,
-            room: state.name.clone(),
-            block,
+            user_folders,
+            state_dir: layout.isolation_dir().join(&run_tag),
+            run_tag,
+            sandbox_tag: state.sandbox_tag.clone(),
+            port_block_start,
         }
     }
 
     pub fn profile_path(&self) -> PathBuf {
-        self.folder.join("profile.sb")
+        self.state_dir.join("profile.sb")
     }
 
     pub fn write_files(&self, profile: &str) -> io::Result<PathBuf> {
-        fs::create_dir_all(&self.folder)?;
+        fs::create_dir_all(&self.state_dir)?;
         fs::write(self.profile_path(), profile)?;
-        let file = self.folder.join("guarded.json");
+        let file = self.state_dir.join("guarded.json");
         fs::write(&file, serde_json::to_vec(self)?)?;
         Ok(file)
     }
 
     pub fn cleanup(&self) -> Result<(), String> {
-        processes::kill_all_with_tag(&self.name)?;
-        if let Some(folders) = &self.leads_in_from {
-            folders.remove_files_with_prefix(&self.name);
+        processes::kill_all_with_tag(&self.run_tag)?;
+        if let Some(folders) = &self.user_folders {
+            folders.remove_files_with_prefix(&self.run_tag);
         }
-        delete(&self.folder).map_err(|error| error.to_string())
+        delete(&self.state_dir).map_err(|error| error.to_string())
     }
 
     pub fn load_existing(layout: &SandboxLayout) -> Vec<Self> {
@@ -100,7 +105,7 @@ impl GuardState {
     }
 
     async fn scan_external_listeners(&self) -> io::Result<BTreeSet<u32>> {
-        let (start_port, sandbox_tag) = (self.block, self.room.clone());
+        let (start_port, sandbox_tag) = (self.port_block_start, self.sandbox_tag.clone());
         let scan = move || port_block::observed_external_listeners(start_port, &sandbox_tag);
         Ok(meh_telemetry::blocking(scan).await?)
     }

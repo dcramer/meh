@@ -171,7 +171,7 @@ async fn how_long_a_threads_tabs_take_while_it_works() {
         .worker()
         .habitat(thread)
         .unwrap()
-        .runs_in();
+        .work_dir();
     let mut work = Work::begins(tree);
     let asked = || GetPanels { thread, only: None };
 

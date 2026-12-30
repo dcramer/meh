@@ -859,7 +859,7 @@ impl Store {
                 EventKind::Asked { question, .. } => (&[][..], Some(question)),
                 EventKind::Step(step) => {
                     let in_files = step.files.iter().any(|file| {
-                        let wsl = crate::habitat::in_wsl(&file.path);
+                        let wsl = crate::habitat::windows_to_wsl_path(&file.path);
                         paths.iter().any(|candidate| {
                             file.path == *candidate || wsl.as_deref() == Some(candidate.as_str())
                         })
@@ -1273,7 +1273,7 @@ fn blocks_name_file(blocks: &[Block], paths: &[String]) -> bool {
         let Some(path) = file_uri_path(uri) else {
             return false;
         };
-        let wsl = crate::habitat::in_wsl(&path);
+        let wsl = crate::habitat::windows_to_wsl_path(&path);
         paths
             .iter()
             .any(|candidate| path == *candidate || wsl.as_deref() == Some(candidate.as_str()))
@@ -1285,7 +1285,8 @@ fn names_path(text: &str, path: &str) -> bool {
         return false;
     }
     let in_markdown_link = markdown_link_destinations(text).into_iter().any(|dest| {
-        dest == path || crate::habitat::without_line(&dest).is_some_and(|(bare, _)| bare == path)
+        dest == path
+            || crate::habitat::strip_line_suffix(&dest).is_some_and(|(bare, _)| bare == path)
     });
     if in_markdown_link {
         return true;

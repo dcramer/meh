@@ -862,9 +862,9 @@ impl Actor {
             Command::Restore(done) => self.restore(done),
             Command::Clean {
                 cleanup,
-                on_unsaved,
+                unsaved_policy,
                 done,
-            } => self.clean(cleanup, on_unsaved, done).await,
+            } => self.clean(cleanup, unsaved_policy, done).await,
             Command::Forget => self.forget_folder().await?,
             Command::Know(_)
             | Command::Stop(_)

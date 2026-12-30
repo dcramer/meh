@@ -180,7 +180,7 @@ impl LocalDevice {
             .push(self.gateway_client())
             .await
             .map_err(error_string)?;
-        for repository in pushed.without_the_gateway {
+        for repository in pushed.direct_push_repos {
             self.tells_of_a_push(thread, repository, pushed.branch.clone());
         }
         if let Some(known) = self.open_pr_from(thread, &pushed.branch) {

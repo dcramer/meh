@@ -1,5 +1,7 @@
 use super::{
-    guest_git::parts::{DEEPEST, Entry, Kind, Listing, MOST_ENTRIES, Mark, PART},
+    guest_git::file_chunks::{
+        CHUNK_BYTES, Entry, EntryKind, FileFingerprint, Listing, MAX_DEPTH, MAX_ENTRIES,
+    },
     instance::{Outcome, Sandbox},
     requests::SandboxAction,
 };
@@ -22,27 +24,27 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const ONLY_YOU: u32 = 0o600;
-const ONLY_YOU_EXECUTE: u32 = 0o700;
+const FILE_MODE_RW: u32 = 0o600;
+const FILE_MODE_RWX: u32 = 0o700;
 
-pub enum Stops {
+pub enum TransferError {
     Refused(ExportError),
     Failed(WorkerError),
 }
 
-impl From<ExportError> for Stops {
+impl From<ExportError> for TransferError {
     fn from(why: ExportError) -> Self {
         Self::Refused(why)
     }
 }
 
-impl From<WorkerError> for Stops {
+impl From<WorkerError> for TransferError {
     fn from(error: WorkerError) -> Self {
         Self::Failed(error)
     }
 }
 
-impl From<io::Error> for Stops {
+impl From<io::Error> for TransferError {
     fn from(error: io::Error) -> Self {
         Self::Failed(WorkerError::Agent(describe_write_error(&error)))
     }
@@ -50,52 +52,52 @@ impl From<io::Error> for Stops {
 
 async fn blocking<T: Send + 'static>(
     does: impl FnOnce() -> io::Result<T> + Send + 'static,
-) -> Result<T, Stops> {
+) -> Result<T, TransferError> {
     let done = meh_telemetry::blocking(does).await;
     Ok(done.map_err(WorkerError::from)??)
 }
 
-fn checked(listing: &Listing, limits: &ExportLimits) -> Result<u64, ExportError> {
+fn validate_listing(listing: &Listing, limits: &ExportLimits) -> Result<u64, ExportError> {
     let Listing { entries, .. } = listing;
     let is_one = matches!(
         entries.as_slice(),
         [Entry {
-            kind: Kind::File { .. },
+            kind: EntryKind::File { .. },
             ..
         }]
     );
     if entries.is_empty() || !(is_one || limits.allow_directory) {
-        return Err(ExportError::IsNoFile);
+        return Err(ExportError::NotRegularFile);
     }
-    if entries.len() > MOST_ENTRIES {
-        return Err(ExportError::HasTooMany);
+    if entries.len() > MAX_ENTRIES {
+        return Err(ExportError::TooManyEntries);
     }
     let mut seen = HashSet::new();
-    let (mut bytes, most) = (0_u64, limits.max_bytes);
+    let (mut bytes, limit) = (0_u64, limits.max_bytes);
     for Entry { name, kind } in entries {
         let parts: Vec<_> = Path::new(name).components().collect();
         let is_plain = |part: &Component| matches!(part, Component::Normal(_));
         let is_within = !parts.is_empty() && parts.iter().all(is_plain);
         if !is_within || !seen.insert(name.to_lowercase()) {
-            return Err(ExportError::Holds { name: name.clone() });
+            return Err(ExportError::UnsupportedEntry { name: name.clone() });
         }
-        if parts.len() > DEEPEST + 1 {
-            return Err(ExportError::HasTooMany);
+        if parts.len() > MAX_DEPTH + 1 {
+            return Err(ExportError::TooManyEntries);
         }
-        if let Kind::File { mark, .. } = kind {
-            bytes = bytes.saturating_add(mark.bytes);
+        if let EntryKind::File { fingerprint, .. } = kind {
+            bytes = bytes.saturating_add(fingerprint.bytes);
         }
     }
-    match bytes > most {
-        true => Err(ExportError::IsTooBig { bytes, most }),
+    match bytes > limit {
+        true => Err(ExportError::TooLarge { bytes, limit }),
         false => Ok(bytes),
     }
 }
 
-fn makes(at: &Path, is_executable: bool) -> io::Result<File> {
+fn create_file(at: &Path, is_executable: bool) -> io::Result<File> {
     let mode = match is_executable {
-        true => ONLY_YOU_EXECUTE,
-        false => ONLY_YOU,
+        true => FILE_MODE_RWX,
+        false => FILE_MODE_RW,
     };
     let mut options = OpenOptions::new();
     options.write(true).create_new(true).mode(mode).open(at)
@@ -115,11 +117,11 @@ fn resolve_protected_roots(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
 }
 
 fn touches_any(listing: &Listing, roots: &[PathBuf]) -> bool {
-    lexical_is_under(&listing.within, roots)
+    lexical_is_under(&listing.base_dir, roots)
         || listing
             .entries
             .iter()
-            .any(|entry| lexical_is_under(&listing.within.join(&entry.name), roots))
+            .any(|entry| lexical_is_under(&listing.base_dir.join(&entry.name), roots))
 }
 
 fn normalize_lexical(path: &Path) -> PathBuf {
@@ -178,13 +180,13 @@ fn is_allowed_agent_artifact(
     let [
         Entry {
             name,
-            kind: Kind::File { .. },
+            kind: EntryKind::File { .. },
         },
     ] = listing.entries.as_slice()
     else {
         return false;
     };
-    let full = listing.within.join(name);
+    let full = listing.base_dir.join(name);
     let Some(rel) = agent_roots
         .iter()
         .find_map(|root| full.strip_prefix(root).ok())
@@ -203,29 +205,33 @@ impl Sandbox {
         path: String,
         limits: ExportLimits,
     ) -> Outcome<Result<ExportedFile, ExportError>> {
-        match self.copies(path, limits).await {
+        match self.copy_out(path, limits).await {
             Ok(exported) => Ok(Ok(exported)),
-            Err(Stops::Refused(why)) => Ok(Err(why)),
-            Err(Stops::Failed(error)) => Err(error),
+            Err(TransferError::Refused(why)) => Ok(Err(why)),
+            Err(TransferError::Failed(error)) => Err(error),
         }
     }
 
-    async fn copies(&self, path: String, limits: ExportLimits) -> Result<ExportedFile, Stops> {
+    async fn copy_out(
+        &self,
+        path: String,
+        limits: ExportLimits,
+    ) -> Result<ExportedFile, TransferError> {
         let home = self.instance.layout.home_dir();
         let path = expand_home(Some(&home), &path)
             .to_string_lossy()
             .into_owned();
         let action = SandboxAction::List {
             path: path.clone(),
-            may_be_a_folder: limits.allow_directory,
+            allow_directory: limits.allow_directory,
         };
         let listed: Result<Listing, ExportError> = match self.send_request(action).await {
-            Err(NoAnswer::IsOlder) => return Err(ExportError::WaitsForRest.into()),
+            Err(NoAnswer::IsOlder) => return Err(ExportError::RunnerOutdated.into()),
             said => said.map_err(WorkerError::from)?,
         };
         let listing = listed?;
-        if is_procfs(&listing.within) {
-            return Err(ExportError::IsNoFile.into());
+        if is_procfs(&listing.base_dir) {
+            return Err(ExportError::NotRegularFile.into());
         }
         let agent_dir = self.instance.layout.agent_dir();
         let sign_ins = limits.sandbox_sign_ins.clone();
@@ -238,76 +244,82 @@ impl Sandbox {
         })
         .await?;
         if !sign_in_roots.is_empty() && touches_any(&listing, &sign_in_roots) {
-            return Err(ExportError::IsASecret.into());
+            return Err(ExportError::SecretPath.into());
         }
         if let Some(files_root) = limits.files_root.clone() {
-            let within = listing.within.clone();
+            let base_dir = listing.base_dir.clone();
             let names: Vec<String> = listing
                 .entries
                 .iter()
                 .map(|entry| entry.name.clone())
                 .collect();
             let touches = blocking(move || {
-                Ok(path_touches_secrets(&files_root, &within)
+                Ok(path_touches_secrets(&files_root, &base_dir)
                     || names
                         .iter()
-                        .any(|name| path_touches_secrets(&files_root, &within.join(name))))
+                        .any(|name| path_touches_secrets(&files_root, &base_dir.join(name))))
             })
             .await?;
             if touches {
-                return Err(ExportError::IsASecret.into());
+                return Err(ExportError::SecretPath.into());
             }
         }
         let requested_in_agent = requested_touches_any(&self.tree.path, &path, &agent_roots);
         if (requested_in_agent || touches_any(&listing, &agent_roots))
             && !is_allowed_agent_artifact(&listing, &agent_roots, &limits)
         {
-            return Err(ExportError::IsASecret.into());
+            return Err(ExportError::SecretPath.into());
         }
-        let bytes = checked(&listing, &limits)?;
-        let copy = self.makes_a_place(bytes).await?;
-        let Listing { within, entries } = listing;
+        let bytes = validate_listing(&listing, &limits)?;
+        let copy = self.create_export_dir(bytes).await?;
+        let Listing { base_dir, entries } = listing;
         let first = copy.join(&entries[0].name);
         for Entry { name, kind } in entries {
             let to = copy.join(&name);
             match kind {
-                Kind::Folder => {
+                EntryKind::Folder => {
                     let mut folder = DirBuilder::new();
-                    folder.mode(ONLY_YOU_EXECUTE);
+                    folder.mode(FILE_MODE_RWX);
                     blocking(move || folder.create(to)).await?;
                 }
-                Kind::File {
-                    mark,
+                EntryKind::File {
+                    fingerprint,
                     is_executable,
                 } => {
-                    let file = blocking(move || makes(&to, is_executable)).await?;
-                    self.fills(file, within.join(name), mark).await?;
+                    let file = blocking(move || create_file(&to, is_executable)).await?;
+                    self.write_chunks(file, base_dir.join(name), fingerprint)
+                        .await?;
                 }
             }
         }
         Ok(ExportedFile::copied(first, copy))
     }
 
-    async fn fills(&self, mut to: File, file: PathBuf, mark: Mark) -> Result<(), Stops> {
-        let mut from = 0;
-        while from < mark.bytes {
+    async fn write_chunks(
+        &self,
+        mut to: File,
+        file: PathBuf,
+        fingerprint: FileFingerprint,
+    ) -> Result<(), TransferError> {
+        let mut offset = 0;
+        while offset < fingerprint.bytes {
             let action = SandboxAction::Read {
                 file: file.clone(),
-                mark,
-                from,
+                fingerprint,
+                offset,
             };
             let read: Result<Bytes, ExportError> = self.request(action).await?;
-            let Bytes(part) = read?;
-            if part.len() as u64 != (mark.bytes - from).min(PART) {
+            let Bytes(chunk) = read?;
+            if chunk.len() as u64 != (fingerprint.bytes - offset).min(CHUNK_BYTES) {
                 return Err(ExportError::Changed.into());
             }
-            from += part.len() as u64;
-            to = blocking(move || to.write_all(&part).map(|()| to)).await?;
+            offset += chunk.len() as u64;
+            to = blocking(move || to.write_all(&chunk).map(|()| to)).await?;
         }
         Ok(())
     }
 
-    async fn makes_a_place(&self, bytes: u64) -> Result<TempDir, Stops> {
+    async fn create_export_dir(&self, bytes: u64) -> Result<TempDir, TransferError> {
         let layout = self.instance.layout.clone();
         let makes = move || {
             layout.cleanup_stale_exports();

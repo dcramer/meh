@@ -3,7 +3,7 @@ mod turn_metrics;
 pub use turn_metrics::{COUNTED, count_what_each_did};
 
 use super::{Failure, Reads, Result, Store, read_target};
-use crate::habitat::MadeSince;
+use crate::habitat::CommitStatsResult;
 use meh_link::api::usage::TurnUsed;
 use meh_proto::{
     event::{Event, EventKind, ModelChoice},
@@ -229,7 +229,7 @@ impl Store {
         &mut self,
         thread: ThreadId,
         seq: u64,
-        its: &MadeSince,
+        its: &CommitStatsResult,
         until_ms: u64,
     ) -> Result<bool> {
         let tx = self.db.transaction()?;

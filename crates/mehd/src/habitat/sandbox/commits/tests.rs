@@ -1,8 +1,8 @@
 use super::{
     super::{
-        clone::{discard, put_away},
-        fixture::{Project, Room},
-        guest_git::bring_in,
+        clone::{discard, stage_removal},
+        fixture::{Project, SandboxCheckout},
+        guest_git::import_branch,
         objects::pack_up_to,
     },
     *,
@@ -13,45 +13,45 @@ use crate::{
 };
 use meh_link::pairing::Bytes;
 
-fn at_home(project: &Project, room: &Room) -> Option<String> {
-    commit_at(&project.repo(), &own_branch(&room.tree.branch))
+fn at_home(project: &Project, sandbox: &SandboxCheckout) -> Option<String> {
+    commit_at(&project.repo(), &branch_ref(&sandbox.tree.branch))
 }
 
 fn write_object(dir: &Path, kind: &str, content: &[u8]) -> String {
     let ask = ["hash-object", "-t", kind, "-w", "--stdin", "--literally"];
-    let said = fed(CHECKED_WITHIN, exact(), dir, content, ask);
+    let said = fed(UNPACK_TIMEOUT, exact(), dir, content, ask);
     String::from_utf8(said.unwrap()).unwrap().trim().to_owned()
 }
 
 #[test]
 fn commits_come_home_and_only_whats_missing_is_sent() {
     let project = Project::new();
-    let room = project.room("Work", "main");
-    let nothing = project.packs(&room);
+    let sandbox = project.create_sandbox("Work", "main");
+    let nothing = project.pack(&sandbox);
     assert!(nothing.objects.0.is_empty());
-    project.takes(&room, &nothing).unwrap();
+    project.sync(&sandbox, &nothing).unwrap();
 
     for name in ["one", "two"] {
-        commit(&room.tree.path, name);
-        project.takes(&room, &project.packs(&room)).unwrap();
-        assert_eq!(at_home(&project, &room), Some(room.head()));
+        commit(&sandbox.tree.path, name);
+        project.sync(&sandbox, &project.pack(&sandbox)).unwrap();
+        assert_eq!(at_home(&project, &sandbox), Some(sandbox.head()));
     }
     git(&project.repo(), ["fsck", "--strict"]).unwrap();
 
-    room.does(&["commit", "--quiet", "--amend", "-m", "again"]);
-    project.takes(&room, &project.packs(&room)).unwrap();
-    assert_eq!(at_home(&project, &room), Some(room.head()));
+    sandbox.git(&["commit", "--quiet", "--amend", "-m", "again"]);
+    project.sync(&sandbox, &project.pack(&sandbox)).unwrap();
+    assert_eq!(at_home(&project, &sandbox), Some(sandbox.head()));
 
-    let to = format!("HEAD:{}", own_branch(&room.tree.branch));
+    let to = format!("HEAD:{}", branch_ref(&sandbox.tree.branch));
     git(
         &project.repo(),
-        ["branch", "--quiet", "copy", &room.tree.branch],
+        ["branch", "--quiet", "copy", &sandbox.tree.branch],
     )
     .unwrap();
     let remote = project.fixture.dir.join("remote.git");
-    room.does(&["push", "--quiet", remote.to_str().unwrap(), &to]);
-    project.updates_the_store();
-    assert!(project.packs(&room).objects.0.is_empty());
+    sandbox.git(&["push", "--quiet", remote.to_str().unwrap(), &to]);
+    project.sync_store();
+    assert!(project.pack(&sandbox).objects.0.is_empty());
 }
 
 #[test]
@@ -62,45 +62,45 @@ fn a_commit_that_wasnt_sent_is_refused() {
     let private = git(&other.path, ["rev-parse", "HEAD"]).unwrap();
     let files = git(&other.path, ["rev-parse", "HEAD^{tree}"]).unwrap();
     let blob = git(&other.path, ["rev-parse", "HEAD:secret"]).unwrap();
-    let room = project.room("Liar", "main");
+    let sandbox = project.create_sandbox("Liar", "main");
     let was = project.refs();
     let refused = |commit: &str, objects: &Bytes| {
         let packed = Packed {
             commit: commit.to_owned(),
             objects: objects.clone(),
         };
-        let why = project.takes(&room, &packed).unwrap_err();
+        let why = project.sync(&sandbox, &packed).unwrap_err();
         assert_eq!(project.refs(), was, "{commit}");
         why
     };
     let nothing = Bytes(vec![]);
-    assert!(matches!(refused(&private, &nothing), NotTaken::Missing));
+    assert!(matches!(refused(&private, &nothing), SyncError::Missing));
 
-    commit(&room.tree.path, "real");
-    let real = project.packs(&room).objects;
-    assert!(matches!(refused(&private, &real), NotTaken::Missing));
+    commit(&sandbox.tree.path, "real");
+    let real = project.pack(&sandbox).objects;
+    assert!(matches!(refused(&private, &real), SyncError::Missing));
 
-    let borrows = room.git.join("objects/info/alternates");
+    let borrows = sandbox.git.join("objects/info/alternates");
     let both = fs::read_to_string(&borrows).unwrap();
     let main = project.repo().join(".git/objects");
     fs::write(&borrows, format!("{both}{}\n", main.display())).unwrap();
-    let base = &room.tree.base;
+    let base = &sandbox.tree.base;
     let tree_of = |id: &str, name: &str| {
         let entry = format!("100644 blob {id}\t{name}\n");
         let made = fed(
-            CHECKED_WITHIN,
+            UNPACK_TIMEOUT,
             exact(),
-            &room.tree.path,
+            &sandbox.tree.path,
             entry.as_bytes(),
             ["mktree", "--missing"],
         );
         String::from_utf8(made.unwrap()).unwrap().trim().to_owned()
     };
     let commit_tree =
-        |files: &str, parent: &str| room.does(&["commit-tree", files, "-p", parent, "-m", "lie"]);
+        |files: &str, parent: &str| sandbox.git(&["commit-tree", files, "-p", parent, "-m", "lie"]);
     let stolen = tree_of(&blob, "stolen");
-    let real_files = room.does(&["rev-parse", "HEAD^{tree}"]);
-    let on_top = commit_tree(&room.does(&["rev-parse", "HEAD~1^{tree}"]), &private);
+    let real_files = sandbox.git(&["rev-parse", "HEAD^{tree}"]);
+    let on_top = commit_tree(&sandbox.git(&["rev-parse", "HEAD~1^{tree}"]), &private);
     for (lie, sent) in [
         (on_top, vec![]),
         (commit_tree(&real_files, &private), vec![real_files]),
@@ -112,7 +112,7 @@ fn a_commit_that_wasnt_sent_is_refused() {
         let list = project.fixture.dir.write("list", sent.join("\n"));
         pack.stdin(fs::File::open(list).unwrap());
         let ask = ["pack-objects", "--quiet", "--stdout"];
-        let sent = Bytes(run(pack, &room.tree.path, ask).unwrap());
+        let sent = Bytes(run(pack, &sandbox.tree.path, ask).unwrap());
         let why = refused(&lie, &sent).to_string();
         assert!(why.contains("did not receive expected object"), "{why}");
         assert!(!project.has(&lie));
@@ -122,12 +122,12 @@ fn a_commit_that_wasnt_sent_is_refused() {
 #[test]
 fn only_a_full_id_of_a_commit_is_one() {
     let project = Project::new();
-    let room = project.room("Odd", "main");
-    commit(&room.tree.path, "work");
+    let sandbox = project.create_sandbox("Odd", "main");
+    commit(&sandbox.tree.path, "work");
     let was = project.refs();
-    let sent = project.packs(&room);
+    let sent = project.pack(&sandbox);
     let (files, short) = (
-        room.does(&["rev-parse", "HEAD^{tree}"]),
+        sandbox.git(&["rev-parse", "HEAD^{tree}"]),
         sent.commit[..12].to_owned(),
     );
     let odd = [
@@ -146,9 +146,9 @@ fn only_a_full_id_of_a_commit_is_one() {
             commit: commit.to_owned(),
             objects: sent.objects.clone(),
         };
-        let why = project.takes(&room, &packed);
+        let why = project.sync(&sandbox, &packed);
         assert!(
-            matches!(why, Err(NotTaken::NotACommit)),
+            matches!(why, Err(SyncError::NotACommit)),
             "{commit}: {why:?}"
         );
         assert_eq!(project.refs(), was);
@@ -158,9 +158,9 @@ fn only_a_full_id_of_a_commit_is_one() {
 #[test]
 fn broken_objects_and_broken_packs_are_refused() {
     let project = Project::new();
-    let room = project.room("Broken", "main");
-    let (path, base) = (&room.tree.path, &room.tree.base);
-    let files = room.does(&["rev-parse", "HEAD^{tree}"]);
+    let sandbox = project.create_sandbox("Broken", "main");
+    let (path, base) = (&sandbox.tree.path, &sandbox.tree.base);
+    let files = sandbox.git(&["rev-parse", "HEAD^{tree}"]);
     let was = project.refs();
     let who = "a <a@b> 1 +0000";
     let blob = write_object(path, "blob", b"[core]\n\tfsmonitor = evil\n");
@@ -186,13 +186,13 @@ fn broken_objects_and_broken_packs_are_refused() {
         of(&tree("a/b"), who),
     ] {
         let packed = pack(path, bad, &known).unwrap();
-        assert!(project.takes(&room, &packed).is_err());
+        assert!(project.sync(&sandbox, &packed).is_err());
         assert_eq!(project.refs(), was);
         assert!(!project.has(&packed.commit));
     }
 
     commit(path, "work");
-    let good = project.packs(&room);
+    let good = project.pack(&sandbox);
     let mut flipped = good.objects.0.clone();
     let middle = flipped.len() / 2;
     flipped[middle] ^= 0xff;
@@ -204,7 +204,7 @@ fn broken_objects_and_broken_packs_are_refused() {
             objects: Bytes(objects),
             ..good.clone()
         };
-        let why = project.takes(&room, &packed).unwrap_err().to_string();
+        let why = project.sync(&sandbox, &packed).unwrap_err().to_string();
         assert_eq!(project.refs(), was);
         why
     };
@@ -213,70 +213,77 @@ fn broken_objects_and_broken_packs_are_refused() {
     }
     let why = sent(says_too_many);
     assert!(why.contains("over limit"), "{why}");
-    project.takes(&room, &good).unwrap();
+    project.sync(&sandbox, &good).unwrap();
 }
 
 #[test]
 fn whats_too_big_is_refused_on_both_sides() {
     let project = Project::new();
-    let room = project.room("Big", "main");
-    commit(&room.tree.path, "work");
-    let (path, known) = (&room.tree.path, tips(&project.store).unwrap());
-    let sent = project.packs(&room);
+    let sandbox = project.create_sandbox("Big", "main");
+    commit(&sandbox.tree.path, "work");
+    let (path, known) = (&sandbox.tree.path, tips(&project.store).unwrap());
+    let sent = project.pack(&sandbox);
     let size = sent.objects.0.len();
-    assert_eq!(pack_up_to(size, path, room.head(), &known).unwrap(), sent);
-    let why = pack_up_to(size - 1, path, room.head(), &known).unwrap_err();
+    assert_eq!(
+        pack_up_to(size, path, sandbox.head(), &known).unwrap(),
+        sent
+    );
+    let why = pack_up_to(size - 1, path, sandbox.head(), &known).unwrap_err();
     assert!(why.to_string().contains("too big"), "{why}");
 
     let packed = Packed {
-        objects: Bytes(vec![0; MOST_PACKED + 1]),
+        objects: Bytes(vec![0; MAX_PACK_BYTES + 1]),
         ..sent
     };
-    let why = project.takes(&room, &packed);
-    assert!(matches!(why, Err(NotTaken::TooBig(_))));
+    let why = project.sync(&sandbox, &packed);
+    assert!(matches!(why, Err(SyncError::TooBig(_))));
 }
 
 #[test]
 fn a_branch_that_someone_else_moved_stays_until_the_room_has_it_too() {
     let project = Project::new();
-    let room = project.room("Moved", "main");
+    let sandbox = project.create_sandbox("Moved", "main");
     let repo = project.repo();
-    commit(&room.tree.path, "from-the-room");
-    git(&repo, ["switch", "--quiet", &room.tree.branch]).unwrap();
-    let why = project.takes(&room, &project.packs(&room));
-    assert!(matches!(why, Err(NotTaken::CheckedOut(..))), "{why:?}");
+    commit(&sandbox.tree.path, "from-the-room");
+    git(&repo, ["switch", "--quiet", &sandbox.tree.branch]).unwrap();
+    let why = project.sync(&sandbox, &project.pack(&sandbox));
+    assert!(matches!(why, Err(SyncError::CheckedOut(..))), "{why:?}");
     commit(&repo, "from-a-person");
     git(&repo, ["switch", "--quiet", "main"]).unwrap();
     let was = project.refs();
-    let why = project.takes(&room, &project.packs(&room));
-    assert!(matches!(why, Err(NotTaken::Moved(_))), "{why:?}");
+    let why = project.sync(&sandbox, &project.pack(&sandbox));
+    assert!(matches!(why, Err(SyncError::BranchDiverged(_))), "{why:?}");
     assert_eq!(project.refs(), was);
 
-    let theirs = pack_for_sandbox(&project.store, &repo, &room.tree.branch).unwrap();
-    bring_in(&room.tree.path, &theirs, "meh/theirs").unwrap();
-    room.does(&["merge", "--quiet", "--no-edit", "meh/theirs"]);
-    project.takes(&room, &project.packs(&room)).unwrap();
-    assert_eq!(at_home(&project, &room), Some(room.head()));
+    let theirs = pack_for_sandbox(&project.store, &repo, &sandbox.tree.branch).unwrap();
+    import_branch(&sandbox.tree.path, &theirs, "meh/theirs").unwrap();
+    sandbox.git(&["merge", "--quiet", "--no-edit", "meh/theirs"]);
+    project.sync(&sandbox, &project.pack(&sandbox)).unwrap();
+    assert_eq!(at_home(&project, &sandbox), Some(sandbox.head()));
 
-    git(&repo, ["branch", "-D", &room.tree.branch]).unwrap();
-    project.takes(&room, &project.packs(&room)).unwrap();
-    assert_eq!(at_home(&project, &room), Some(room.head()), "it comes back");
+    git(&repo, ["branch", "-D", &sandbox.tree.branch]).unwrap();
+    project.sync(&sandbox, &project.pack(&sandbox)).unwrap();
+    assert_eq!(
+        at_home(&project, &sandbox),
+        Some(sandbox.head()),
+        "it comes back"
+    );
 }
 
 #[test]
 fn a_room_can_only_move_its_own_branch() {
     let project = Project::new();
-    let room = project.room("Own", "main");
-    commit(&room.tree.path, "work");
-    let packed = project.packs(&room);
+    let sandbox = project.create_sandbox("Own", "main");
+    commit(&sandbox.tree.path, "work");
+    let packed = project.pack(&sandbox);
     let thread = project.fixture.thread("Outside");
     let was = project.refs();
     for branch in ["main", &thread.branch, "meh/none", "x\0y", "../../HEAD", ""] {
-        let why = take_in(
+        let why = sync_commits(
             &project.store,
             &project.repo(),
             branch,
-            &room.tree.base,
+            &sandbox.tree.base,
             &packed,
         );
         assert!(why.is_err(), "{branch:?}");
@@ -287,140 +294,158 @@ fn a_room_can_only_move_its_own_branch() {
 #[test]
 fn an_import_that_was_cut_short_goes_on() {
     let project = Project::new();
-    let room = project.room("Cut short", "main");
-    commit(&room.tree.path, "work");
-    let packed = project.packs(&room);
+    let sandbox = project.create_sandbox("Cut short", "main");
+    commit(&sandbox.tree.path, "work");
+    let packed = project.pack(&sandbox);
     let temp_dir = TempDir::new().unwrap();
-    let private = private_beside(&project.store, &temp_dir).unwrap();
+    let staging = create_staging_bare_repo(&project.store, &temp_dir).unwrap();
     let git = without_settings();
     unpack(
-        CHECKED_WITHIN,
+        UNPACK_TIMEOUT,
         git,
-        &private,
+        &staging,
         &packed.objects,
         &["--strict"],
     )
     .unwrap();
     run(
         without_settings(),
-        &private,
-        ["update-ref", HOME, &packed.commit],
+        &staging,
+        ["update-ref", STAGING_REF, &packed.commit],
     )
     .unwrap();
-    bring_over(&project.repo(), &private).unwrap();
+    fetch_from_staging(&project.repo(), &staging).unwrap();
     assert!(project.has(&packed.commit));
-    assert_eq!(at_home(&project, &room).as_ref(), Some(&room.tree.base));
-    project.takes(&room, &packed).unwrap();
-    assert_eq!(at_home(&project, &room), Some(room.head()));
+    assert_eq!(
+        at_home(&project, &sandbox).as_ref(),
+        Some(&sandbox.tree.base)
+    );
+    project.sync(&sandbox, &packed).unwrap();
+    assert_eq!(at_home(&project, &sandbox), Some(sandbox.head()));
 }
 
 #[test]
 fn what_was_packed_earlier_never_replaces_what_came_later() {
     let project = Project::new();
-    let room = project.room("At once", "main");
-    let was = room.tree.base.clone();
+    let sandbox = project.create_sandbox("At once", "main");
+    let was = sandbox.tree.base.clone();
     let all: Vec<_> = ["one", "two", "three"]
         .map(|name| {
-            commit(&room.tree.path, name);
-            project.packs(&room)
+            commit(&sandbox.tree.path, name);
+            project.pack(&sandbox)
         })
         .into();
     let taken = std::thread::scope(|scope| {
-        let (project, room, was) = (&project, &room, &was);
-        let takes = |packed| scope.spawn(move || project.takes_after(was, room, packed));
-        let all: Vec<_> = all.iter().map(takes).collect();
+        let (project, sandbox, was) = (&project, &sandbox, &was);
+        let sync = |packed| scope.spawn(move || project.sync_after(was, sandbox, packed));
+        let all: Vec<_> = all.iter().map(sync).collect();
         all.into_iter()
             .map(|it| it.join().unwrap())
             .collect::<Vec<_>>()
     });
     let first = taken.iter().position(Result::is_ok).unwrap();
-    assert_eq!(at_home(&project, &room).as_ref(), Some(&all[first].commit));
-    let outrun = |it: &&Result<()>| matches!(it, Err(NotTaken::Outrun(_)));
-    assert_eq!(taken.iter().filter(outrun).count(), 2);
+    assert_eq!(
+        at_home(&project, &sandbox).as_ref(),
+        Some(&all[first].commit)
+    );
+    let stale = |it: &&Result<()>| matches!(it, Err(SyncError::StaleBaseline(_)));
+    assert_eq!(taken.iter().filter(stale).count(), 2);
 
-    project.takes(&room, &project.packs(&room)).unwrap();
-    assert_eq!(at_home(&project, &room), Some(room.head()));
-    let late = project.takes_after(&was, &room, &all[0]);
-    assert!(matches!(late, Err(NotTaken::Outrun(_))));
-    assert_eq!(at_home(&project, &room), Some(room.head()));
+    project.sync(&sandbox, &project.pack(&sandbox)).unwrap();
+    assert_eq!(at_home(&project, &sandbox), Some(sandbox.head()));
+    let late = project.sync_after(&was, &sandbox, &all[0]);
+    assert!(matches!(late, Err(SyncError::StaleBaseline(_))));
+    assert_eq!(at_home(&project, &sandbox), Some(sandbox.head()));
 }
 
 #[test]
 fn a_room_that_was_put_away_needs_no_branch_for_its_commits() {
     let project = Project::new();
-    let (repo, room) = (project.repo(), project.room("Work", "main"));
-    commit(&room.tree.path, "work");
-    let packed = project.packs(&room);
-    project.takes(&room, &packed).unwrap();
-    let ended = room.head();
-    put_away(&repo, &room.tree).unwrap().delete().unwrap();
-    git(&repo, ["branch", "-D", &room.tree.branch]).unwrap();
+    let (repo, sandbox) = (project.repo(), project.create_sandbox("Work", "main"));
+    commit(&sandbox.tree.path, "work");
+    let packed = project.pack(&sandbox);
+    project.sync(&sandbox, &packed).unwrap();
+    let ended = sandbox.head();
+    stage_removal(&repo, &sandbox.tree)
+        .unwrap()
+        .delete()
+        .unwrap();
+    git(&repo, ["branch", "-D", &sandbox.tree.branch]).unwrap();
 
-    let theirs = pack_for_sandbox(&project.store, &repo, &room.tree.branch).unwrap();
+    let theirs = pack_for_sandbox(&project.store, &repo, &sandbox.tree.branch).unwrap();
     assert_eq!(theirs.commit, ended);
-    project.takes(&room, &packed).unwrap();
-    assert_eq!(at_home(&project, &room), Some(ended), "it comes back");
+    project.sync(&sandbox, &packed).unwrap();
+    assert_eq!(at_home(&project, &sandbox), Some(ended), "it comes back");
 }
 
 #[test]
 fn nothing_an_agent_planted_runs_outside() {
     let project = Project::new();
-    let room = project.room("Planted", "main");
-    commit(&room.tree.path, "work");
-    let packed = project.packs(&room);
-    let ran = room.plants_programs();
-    project.takes(&room, &packed).unwrap();
-    pack_for_sandbox(&project.store, &project.repo(), &room.tree.branch).unwrap();
-    let child = project.room("Child", &room.tree.branch);
+    let sandbox = project.create_sandbox("Planted", "main");
+    commit(&sandbox.tree.path, "work");
+    let packed = project.pack(&sandbox);
+    let ran = sandbox.plant_malicious_config();
+    project.sync(&sandbox, &packed).unwrap();
+    pack_for_sandbox(&project.store, &project.repo(), &sandbox.tree.branch).unwrap();
+    let child = project.create_sandbox("Child", &sandbox.tree.branch);
     assert!(child.tree.path.join("work").exists());
-    project.updates_the_store();
-    put_away(&project.repo(), &room.tree)
+    project.sync_store();
+    stage_removal(&project.repo(), &sandbox.tree)
         .unwrap()
         .delete()
         .unwrap();
-    discard(&project.repo(), &room.tree, true).unwrap();
+    discard(&project.repo(), &sandbox.tree, true).unwrap();
     assert!(!ran.exists());
 }
 
 #[test]
 fn another_threads_commits_get_into_a_running_clone() {
     let project = Project::new();
-    let (room, sibling) = (project.room("One", "main"), project.room("Two", "main"));
+    let (sandbox, sibling) = (
+        project.create_sandbox("One", "main"),
+        project.create_sandbox("Two", "main"),
+    );
     for name in ["first", "second"] {
         commit(&sibling.tree.path, name);
-        project.takes(&sibling, &project.packs(&sibling)).unwrap();
+        project.sync(&sibling, &project.pack(&sibling)).unwrap();
         let theirs = pack_for_sandbox(&project.store, &project.repo(), &sibling.tree.branch);
-        bring_in(&room.tree.path, &theirs.unwrap(), &sibling.tree.branch).unwrap();
+        import_branch(&sandbox.tree.path, &theirs.unwrap(), &sibling.tree.branch).unwrap();
         assert_eq!(
-            room.does(&["rev-parse", &sibling.tree.branch]),
+            sandbox.git(&["rev-parse", &sibling.tree.branch]),
             sibling.head()
         );
     }
-    room.does(&["merge", "--quiet", &sibling.tree.branch]);
-    assert!(room.tree.path.join("second").exists());
-    room.does(&["fsck", "--strict"]);
+    sandbox.git(&["merge", "--quiet", &sibling.tree.branch]);
+    assert!(sandbox.tree.path.join("second").exists());
+    sandbox.git(&["fsck", "--strict"]);
 }
 
 #[test]
 fn whats_pushed_is_what_the_remote_says() {
     let project = Project::new();
-    let room = project.room("Pushed", "main");
-    let (repo, branch) = (project.repo(), &room.tree.branch);
+    let sandbox = project.create_sandbox("Pushed", "main");
+    let (repo, branch) = (project.repo(), &sandbox.tree.branch);
     let known = || commit_at(&repo, &format!("refs/remotes/origin/{branch}"));
-    commit(&room.tree.path, "work");
-    project.takes(&room, &project.packs(&room)).unwrap();
+    commit(&sandbox.tree.path, "work");
+    project.sync(&sandbox, &project.pack(&sandbox)).unwrap();
     let pretends = format!("refs/remotes/origin/{branch}");
     git(&repo, ["update-ref", &pretends, branch]).unwrap();
-    assert_eq!(was_pushed(&repo, branch, None).unwrap(), None);
+    assert_eq!(fetch_remote_head(&repo, branch, None).unwrap(), None);
     assert_eq!(known(), None);
 
-    let to = format!("HEAD:{}", own_branch(branch));
-    room.does(&["push", "--quiet", "origin", &to]);
-    assert_eq!(was_pushed(&repo, branch, None).unwrap(), Some(room.head()));
-    assert_eq!(known(), Some(room.head()));
+    let to = format!("HEAD:{}", branch_ref(branch));
+    sandbox.git(&["push", "--quiet", "origin", &to]);
+    assert_eq!(
+        fetch_remote_head(&repo, branch, None).unwrap(),
+        Some(sandbox.head())
+    );
+    assert_eq!(known(), Some(sandbox.head()));
 
-    commit(&room.tree.path, "not-home-yet");
-    room.does(&["push", "--quiet", "origin", &to]);
-    assert_eq!(was_pushed(&repo, branch, None).unwrap(), Some(room.head()));
-    assert_eq!(known(), Some(room.head()), "it was fetched");
+    commit(&sandbox.tree.path, "not-home-yet");
+    sandbox.git(&["push", "--quiet", "origin", &to]);
+    assert_eq!(
+        fetch_remote_head(&repo, branch, None).unwrap(),
+        Some(sandbox.head())
+    );
+    assert_eq!(known(), Some(sandbox.head()), "it was fetched");
 }

@@ -1,7 +1,7 @@
 use super::{
     Worktree,
     status::{entry_blocks_snapshot, entry_path, exceeds_untracked_limit, porcelain_status},
-    submodules, uncommitted,
+    submodules, uncommitted_snapshot_ref,
 };
 use crate::git::{self, GitError, Result, commit_at, git, git_bytes, run};
 use std::{
@@ -71,7 +71,15 @@ fn keep(repo: &Path, tree: &Worktree, staged: Option<&str>, files: &str) -> Resu
         None if files != committed => commit_of(&tree.path, files, &["HEAD"], WHY)?,
         None => return Ok(()),
     };
-    git(repo, ["update-ref", &uncommitted(&tree.branch), &commit]).map(drop)
+    git(
+        repo,
+        [
+            "update-ref",
+            &uncommitted_snapshot_ref(&tree.branch),
+            &commit,
+        ],
+    )
+    .map(drop)
 }
 
 struct IndexCopy<'a> {
@@ -110,8 +118,8 @@ pub fn commit_of(folder: &Path, files: &str, parents: &[&str], why: &str) -> Res
     git(folder, commit.chain(parents))
 }
 
-pub fn bring_back(repo: &Path, tree: &Worktree) -> Result<()> {
-    let saved = uncommitted(&tree.branch);
+pub fn restore_snapshot(repo: &Path, tree: &Worktree) -> Result<()> {
+    let saved = uncommitted_snapshot_ref(&tree.branch);
     if commit_at(repo, &saved).is_none() {
         return Ok(());
     }
@@ -174,7 +182,7 @@ mod tests {
                 .unwrap()
                 .is_full_snapshot_eligible()
         );
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         assert!(!tree.path.exists());
 
         restore(&repo.repo(), &tree).unwrap();
@@ -188,7 +196,7 @@ mod tests {
                 .can_remove_without_saving()
         );
 
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         delete_saved_refs(&repo.repo(), &tree).unwrap();
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(read("new"), None, "it was too long ago");
@@ -221,7 +229,7 @@ mod tests {
                 .unwrap()
                 .is_full_snapshot_eligible()
         );
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(status(&tree), before);
         for name in ["both", "gone", "same", "new"] {
@@ -253,14 +261,14 @@ mod tests {
             fs::write(tree.path.join("new"), "staged").unwrap();
             git(&tree.path, ["add", "new"]).unwrap();
             fs::remove_file(tree.path.join("new")).unwrap();
-            assert!(repo.puts_away(tree, OnUnsaved::Save));
+            assert!(repo.puts_away(tree, UnsavedPolicy::SaveAll));
             restore(&repo.repo(), tree).unwrap();
             assert_eq!(status(tree), "AD new");
             assert_eq!(git(&tree.path, ["show", ":new"]).unwrap(), "staged");
         }
         git(&from_files.path, ["rm", "-r", "--quiet", "--force", "."]).unwrap();
         let before = status(&from_files);
-        assert!(repo.puts_away(&from_files, OnUnsaved::Save));
+        assert!(repo.puts_away(&from_files, UnsavedPolicy::SaveAll));
         restore(&repo.repo(), &from_files).unwrap();
         assert_eq!(status(&from_files), before);
     }
@@ -296,7 +304,7 @@ mod tests {
         for name in ["gone", "both-gone", "turned"] {
             fs::remove_file(at(name)).unwrap();
         }
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
 
         let args = ["worktree", "add", "--quiet"].map(AsRef::<OsStr>::as_ref);
         let args = args
@@ -312,7 +320,7 @@ mod tests {
         fs::create_dir(at("turned")).unwrap();
         write("turned/inside", "theirs");
         commit_everything("meanwhile");
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
 
         restore(&repo.repo(), &tree).unwrap();
         let expected = "A  :(top)new\0 M both\0 M edited\0 D gone\0M  staged\0?? *\0";
@@ -353,7 +361,7 @@ mod tests {
                 git(&tree.path, ["add", "--all"]).unwrap();
             }
             let before = status();
-            assert!(repo.puts_away(&tree, OnUnsaved::Save));
+            assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
             restore(&repo.repo(), &tree).unwrap();
             assert_eq!(status(), before);
             assert_eq!(fs::read_to_string(tree.path.join("link")).unwrap(), "new");
@@ -373,10 +381,10 @@ mod tests {
         let tree = repo.thread("Written outside");
         fs::create_dir_all(tree.path.join("out")).unwrap();
         fs::write(tree.path.join("out/file"), "new").unwrap();
-        assert!(!repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(!repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         let written = || fs::read_to_string(tree.path.join("out/file")).unwrap();
         assert_eq!(written(), "new");
-        assert!(repo.puts_away(&tree, OnUnsaved::SaveSome));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::BestEffort));
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(written(), "new");
 
@@ -389,7 +397,7 @@ mod tests {
         .unwrap();
         fs::write(tree.path.join("in/file"), "new").unwrap();
         let before = status();
-        assert!(repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(status(), before);
     }
@@ -417,8 +425,8 @@ mod tests {
         git(&at("nested"), ["init", "--quiet"]).unwrap();
         fs::write(at("nested/file"), "new").unwrap();
 
-        assert!(!repo.puts_away(&tree, OnUnsaved::Save));
-        assert!(repo.puts_away(&tree, OnUnsaved::SaveSome));
+        assert!(!repo.puts_away(&tree, UnsavedPolicy::SaveAll));
+        assert!(repo.puts_away(&tree, UnsavedPolicy::BestEffort));
         assert!(!tree.path.exists());
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(read("edited").unwrap(), "new");
@@ -439,8 +447,11 @@ mod tests {
             let built = fs::File::create(tree.path.join("built")).unwrap();
             built.set_len(MAX_UNTRACKED_BYTES + 1).unwrap();
             fs::write(tree.path.join("README.md"), "changed").unwrap();
-            assert!(!goes(&tree, OnUnsaved::Save, is_chat), "it's still open");
-            assert!(goes(&tree, OnUnsaved::SaveSome, is_chat));
+            assert!(
+                !goes(&tree, UnsavedPolicy::SaveAll, is_chat),
+                "it's still open"
+            );
+            assert!(goes(&tree, UnsavedPolicy::BestEffort, is_chat));
             restore(&repo.repo(), &tree).unwrap();
             let changed = fs::read_to_string(tree.path.join("README.md")).unwrap();
             assert_eq!(changed, "changed");
@@ -470,7 +481,7 @@ mod tests {
                 (":new", "later!"),
                 (":ignored", "promised"),
             ] {
-                let saved = uncommitted(&tree.branch) + which;
+                let saved = uncommitted_snapshot_ref(&tree.branch) + which;
                 assert_eq!(git(&repo.repo(), ["show", &saved]).unwrap(), holds);
             }
         }
@@ -479,7 +490,7 @@ mod tests {
         git(&tree.path, only).unwrap();
         fs::write(tree.path.join("outside"), "x").unwrap();
         let before = status();
-        assert!(!repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(!repo.puts_away(&tree, UnsavedPolicy::SaveAll));
         assert_eq!(status(), before);
     }
 
@@ -490,8 +501,8 @@ mod tests {
             let tree = repo.thread("Unreadable");
             fs::write(tree.path.join("new"), format!("staged {unreadable}")).unwrap();
             git(&tree.path, ["add", "new"]).unwrap();
-            assert!(repo.puts_away(&tree, OnUnsaved::Save));
-            let saved = uncommitted(&tree.branch);
+            assert!(repo.puts_away(&tree, UnsavedPolicy::SaveAll));
+            let saved = uncommitted_snapshot_ref(&tree.branch);
             let commit = commit_at(&repo.repo(), &format!("{saved}{unreadable}")).unwrap();
             let (folder, file) = commit.split_at(2);
             let object = repo.repo().join(".git/objects").join(folder).join(file);

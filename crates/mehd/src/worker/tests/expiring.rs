@@ -100,7 +100,7 @@ async fn an_expired_threads_worktree_and_unsaved_work_go_at_once_and_its_branch_
     let refs = |of: &str| git(&local.repo, ["for-each-ref", "--format=%(refname)", of]).unwrap();
     bench.expires(thread).await;
     let worker = bench.worker.clone();
-    let clean = worker.clean(thread, Some("exit 1".into()), OnUnsaved::SaveSome);
+    let clean = worker.clean(thread, Some("exit 1".into()), UnsavedPolicy::BestEffort);
     assert_eq!(
         clean.await.unwrap(),
         Cleanup::Removed,
@@ -122,7 +122,7 @@ async fn what_was_let_go_before_a_thread_expired_is_looked_at_again() {
     let mut bench = Bench::new();
     let (thread, _) = archived(&mut bench).await;
     let worker = bench.worker.clone();
-    let clean = worker.clean(thread, None, OnUnsaved::SaveSome).await;
+    let clean = worker.clean(thread, None, UnsavedPolicy::BestEffort).await;
     assert_eq!(clean.unwrap(), Cleanup::Removed);
     worker.forget_folder(thread).await.unwrap();
     assert!(!worker.local(thread).unwrap().forgotten, "it can come back");
@@ -146,7 +146,7 @@ async fn an_archive_that_couldnt_come_back_can_still_expire() {
     let mut bench = Bench::new();
     let (thread, _) = archived(&mut bench).await;
     let worker = bench.worker.clone();
-    let clean = worker.clean(thread, None, OnUnsaved::SaveSome).await;
+    let clean = worker.clean(thread, None, UnsavedPolicy::BestEffort).await;
     assert_eq!(clean.unwrap(), Cleanup::Removed);
     let local = worker.local(thread).unwrap();
     let aside = local.repo.with_extension("aside");
@@ -155,7 +155,7 @@ async fn an_archive_that_couldnt_come_back_can_still_expire() {
     std::fs::rename(&aside, &local.repo).unwrap();
     assert!(worker.local(thread).unwrap().is_wanted_back);
     bench.expires(thread).await;
-    let clean = worker.clean(thread, None, OnUnsaved::SaveSome).await;
+    let clean = worker.clean(thread, None, UnsavedPolicy::BestEffort).await;
     assert_eq!(clean.unwrap(), Cleanup::Removed);
     worker.forget_folder(thread).await.unwrap();
     assert!(worker.local(thread).unwrap().forgotten);
@@ -166,7 +166,7 @@ async fn someone_elses_worktree_where_an_archives_was_stays() {
     let mut bench = Bench::new();
     let (thread, folder) = archived(&mut bench).await;
     let worker = bench.worker.clone();
-    let clean = worker.clean(thread, None, OnUnsaved::SaveSome).await;
+    let clean = worker.clean(thread, None, UnsavedPolicy::BestEffort).await;
     assert_eq!(clean.unwrap(), Cleanup::Removed);
     let repo = worker.local(thread).unwrap().repo;
     let path = folder.to_str().unwrap();
@@ -176,7 +176,9 @@ async fn someone_elses_worktree_where_an_archives_was_stays() {
     assert!(worker.local(thread).unwrap().is_wanted_back);
     bench.expires(thread).await;
     assert!(worker.local(thread).unwrap().removed);
-    let clean = worker.clean(thread, None, OnUnsaved::GoAnyway).await;
+    let clean = worker
+        .clean(thread, None, UnsavedPolicy::ForceDiscard)
+        .await;
     assert_eq!(clean.unwrap(), Cleanup::Removed);
     worker.forget_folder(thread).await.unwrap();
     assert!(folder.join("notes").exists());
@@ -189,7 +191,10 @@ async fn a_worktree_that_came_back_just_before_meh_stopped_isnt_left_behind() {
     let mut bench = Bench::new();
     let (thread, folder) = archived(&mut bench).await;
     git(&folder, ["switch", "--quiet", "-c", "fix/x"]).unwrap();
-    let clean = bench.worker.clean(thread, None, OnUnsaved::SaveSome).await;
+    let clean = bench
+        .worker
+        .clean(thread, None, UnsavedPolicy::BestEffort)
+        .await;
     assert_eq!(clean.unwrap(), Cleanup::Removed);
     bench.worker.stop().await;
     let mut local = bench.worker.local(thread).unwrap();
@@ -198,7 +203,10 @@ async fn a_worktree_that_came_back_just_before_meh_stopped_isnt_left_behind() {
     bench.restart_with_its(thread, local);
     bench.expires(thread).await;
     assert!(!bench.worker.local(thread).unwrap().removed);
-    let clean = bench.worker.clean(thread, None, OnUnsaved::SaveSome).await;
+    let clean = bench
+        .worker
+        .clean(thread, None, UnsavedPolicy::BestEffort)
+        .await;
     assert_eq!(clean.unwrap(), Cleanup::Removed);
     assert!(!folder.exists());
 }

@@ -154,7 +154,7 @@ async fn run(way: Way, given: Given, network: Network) -> (Vec<Asked>, Vec<Asked
         soon(updates.recv()).await.unwrap();
     }
 
-    let tree = worker.habitat(thread).unwrap().runs_in();
+    let tree = worker.habitat(thread).unwrap().work_dir();
     write(&tree.join(".claude/settings.json"), given.later);
     tokio::time::sleep(Duration::from_secs(3)).await;
     let person = Some(DeviceId::made_at(1));

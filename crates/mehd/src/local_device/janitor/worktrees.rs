@@ -4,7 +4,7 @@ use crate::{
     habitat,
     local_device::LocalDevice,
     log_error, system_load,
-    worker::{Cleanup, OnUnsaved, WorkerError},
+    worker::{Cleanup, UnsavedPolicy, WorkerError},
 };
 use meh_link::{
     shared::limits::TemporaryLimit,
@@ -205,8 +205,8 @@ impl LocalDevice {
         let project = state.project_of(folder.target);
         let script = project.and_then(|project| project.setup.cleanup.clone());
         let on_unsaved = match folder.is_archived() {
-            true => OnUnsaved::SaveSome,
-            false => OnUnsaved::Save,
+            true => UnsavedPolicy::BestEffort,
+            false => UnsavedPolicy::SaveAll,
         };
         worker.clean(thread, script, on_unsaved).await
     }

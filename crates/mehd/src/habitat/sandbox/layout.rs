@@ -1,6 +1,6 @@
 use crate::{
     habitat::{
-        Question, WorktreeStatus,
+        HabitatQuery, WorktreeStatus,
         worktree::{STAGED_DELETE_PREFIX, delete},
     },
     log_error,
@@ -25,8 +25,9 @@ pub struct SandboxLayout(PathBuf);
 
 #[derive(Serialize, Deserialize)]
 pub struct CachedStatus {
-    pub answers: Vec<(Question, Value)>,
-    pub look: WorktreeStatus,
+    pub answers: Vec<(HabitatQuery, Value)>,
+    #[serde(rename = "look")]
+    pub status: WorktreeStatus,
 }
 
 pub fn list_sandbox_threads(sandboxes_dir: &Path) -> BTreeSet<ThreadId> {

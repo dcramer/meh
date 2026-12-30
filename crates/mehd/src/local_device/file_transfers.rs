@@ -82,8 +82,8 @@ pub struct FileContents {
 fn export_error_to_problem(given: &str, why: ExportError) -> CliError {
     let problem = CliError::usage(why.describe(given));
     match why {
-        ExportError::IsAFolder => problem.hint("an archive of it"),
-        ExportError::IsASecret => CliError::refused(problem.text),
+        ExportError::IsDirectory => problem.hint("an archive of it"),
+        ExportError::SecretPath => CliError::refused(problem.text),
         _ => problem,
     }
 }

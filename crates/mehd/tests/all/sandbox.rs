@@ -103,7 +103,7 @@ impl SandboxContext for Owner {
         })
     }
 
-    fn read_by_extensions(&self) -> Vec<PathBuf> {
+    fn extension_read_paths(&self) -> Vec<PathBuf> {
         self.reads.clone()
     }
 }
@@ -151,7 +151,7 @@ pub fn sandbox_config(home: Home, internet: Internet) -> SandboxRuntimeConfig {
         program: PathBuf::from(env!("CARGO_BIN_EXE_mehd")),
         agents: vec![],
         isolation: platform_backend(person.clone()),
-        person,
+        user_home: person,
         context: Arc::new(Owner::default()),
         internet,
     }
@@ -531,7 +531,7 @@ async fn restarted_mehd_reattaches_to_running_sandbox() {
     its.runners.prepare_detach().await;
     its.runners.close_connections();
 
-    its.its.closes();
+    its.its.close_network();
     let again = its.again(Internet::nowhere());
     let next = runners(&again);
     let mut attached = next.attach_all(false).await.unwrap();
@@ -570,7 +570,7 @@ async fn updated_mehd_reuses_existing_sandbox_runner_until_idle() {
     assert_eq!(older.len(), 1);
     its.runners.prepare_detach().await;
     its.runners.close_connections();
-    its.its.closes();
+    its.its.close_network();
 
     let newer: Version = "999.0.0".parse().unwrap();
     let again = its.again(Internet::nowhere());
@@ -673,7 +673,7 @@ async fn an_agent_asks_its_models_with_a_placeholder_also_after_mehd_restarts() 
     let everywhere = "env; cat /proc/*/environ; grep -rs sk-the-real \"$HOME/..\"";
     assert!(!its.says(everywhere).await.contains(REAL));
 
-    its.its.closes();
+    its.its.close_network();
     let again = its.again(leads_to(at));
     again.ensure_proxy_open().unwrap();
     assert_eq!(its.says(&ask).await, "answered");

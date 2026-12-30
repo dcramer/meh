@@ -6,7 +6,7 @@ use meh_link::api::{
 };
 use mehd::{
     runner::SessionSetup as _,
-    worker::{Cleanup, OnUnsaved},
+    worker::{Cleanup, UnsavedPolicy},
 };
 use std::{fs, time::SystemTime};
 
@@ -37,7 +37,7 @@ impl Chats {
     }
 
     fn folder(&self, chat: ThreadId) -> PathBuf {
-        self.worker().habitat(chat).unwrap().runs_in()
+        self.worker().habitat(chat).unwrap().work_dir()
     }
 
     fn repository(&self, chat: ThreadId) -> PathBuf {
@@ -62,8 +62,8 @@ impl Chats {
         self.remote.app.ask(of).await.unwrap()
     }
 
-    async fn clean(&self, chat: ThreadId, on_unsaved: OnUnsaved) -> Cleanup {
-        let cleaned = self.worker().clean(chat, None, on_unsaved).await;
+    async fn clean(&self, chat: ThreadId, unsaved_policy: UnsavedPolicy) -> Cleanup {
+        let cleaned = self.worker().clean(chat, None, unsaved_policy).await;
         cleaned.unwrap()
     }
 }
@@ -192,7 +192,10 @@ async fn an_archived_chats_files_are_saved_restored_and_then_forgotten() {
     let worker = c.worker();
     let archive = async || worker.archive(chat, Archived::ByHand).await.unwrap();
     archive().await;
-    assert_eq!(c.clean(chat, OnUnsaved::SaveSome).await, Cleanup::Removed);
+    assert_eq!(
+        c.clean(chat, UnsavedPolicy::BestEffort).await,
+        Cleanup::Removed
+    );
     assert!(!folder.exists());
     was_made_yesterday(&repository);
     c.remote.local_device.clean_chats().await.unwrap();
@@ -204,7 +207,10 @@ async fn an_archived_chats_files_are_saved_restored_and_then_forgotten() {
     assert_eq!(back.unwrap(), "a,b");
 
     archive().await;
-    assert_eq!(c.clean(chat, OnUnsaved::Save).await, Cleanup::Removed);
+    assert_eq!(
+        c.clean(chat, UnsavedPolicy::SaveAll).await,
+        Cleanup::Removed
+    );
     worker.forget_folder(chat).await.unwrap();
     c.remote.local_device.clean_chats().await.unwrap();
     assert!(repository.exists(), "it's only archived");

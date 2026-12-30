@@ -339,7 +339,7 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
         let tools = tools.clone();
         async move { soon(tools.run(parent, name, arguments)).await }
     };
-    let folder = two.own.worker().habitat(parent).unwrap().runs_in();
+    let folder = two.own.worker().habitat(parent).unwrap().work_dir();
     std::fs::write(folder.join("notes"), "for web").unwrap();
     let told = async || {
         let events = two.own.worker().after(parent, 0, 1000).unwrap();
@@ -372,7 +372,7 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
         let its = all.iter().find(|(_, (_, its))| its.title == title);
         let (&child, (target, its)) = its.unwrap();
         assert_eq!((*target, its.parent), (web.into(), Some(parent)));
-        let runs_in = local_device.worker().habitat(child).unwrap().runs_in();
+        let runs_in = local_device.worker().habitat(child).unwrap().work_dir();
         assert!(runs_in.join("only-in-web").exists(), "web's own branch");
         let first = local_device.worker().after(child, 0, 1000).unwrap();
         let first = format!("{first:?}");

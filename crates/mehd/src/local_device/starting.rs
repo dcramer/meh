@@ -1,7 +1,7 @@
 use super::LocalDevice;
 use crate::{
     git_proxy::ProxyUse,
-    habitat::{self, LivesIn, NewSandbox, sandbox::layout::SandboxLayout},
+    habitat::{self, HabitatLocation, NewSandbox, sandbox::layout::SandboxLayout},
     repository::{self, Toward},
     search_path,
     worker::{NewThread, WorkerError},
@@ -123,7 +123,7 @@ impl LocalDevice {
             Ok::<_, WorkerError>((local, habitat))
         });
         let is_sandboxed = match &parent {
-            Some(Ok((parent, _))) => matches!(parent.lives_in, LivesIn::Sandbox(_)),
+            Some(Ok((parent, _))) => matches!(parent.lives_in, HabitatLocation::Sandbox(_)),
             _ => habitat == HabitatKind::Sandbox,
         };
         let used = ProxyUse::to_read(is_sandboxed);
@@ -195,7 +195,7 @@ impl LocalDevice {
             choice: start.choice,
             repo,
             is_chat,
-            opens: is_folder.then_some(LivesIn::Folder),
+            opens: is_folder.then_some(HabitatLocation::Folder),
             root,
             from,
             parent: start.parent,

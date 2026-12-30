@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     adapter::Reply,
-    habitat::{LivesIn, Worktree, measured},
+    habitat::{HabitatLocation, Worktree, worktree_path},
     runner::multi_runtime::{SandboxHandle, SandboxProvider},
 };
 use meh_link::habitat::SandboxUnavailable;
@@ -17,13 +17,16 @@ use std::{
 };
 
 pub trait SandboxLookup: Send + Sync {
-    fn lives_in(&self, thread: ThreadId) -> Result<Option<(Worktree, LivesIn)>, String>;
+    fn thread_habitat(
+        &self,
+        thread: ThreadId,
+    ) -> Result<Option<(Worktree, HabitatLocation)>, String>;
 }
 
 pub trait SandboxContext: ProxyHost {
     fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String>;
 
-    fn read_by_extensions(&self) -> Vec<PathBuf> {
+    fn extension_read_paths(&self) -> Vec<PathBuf> {
         vec![]
     }
 }
@@ -43,20 +46,20 @@ impl LocalSandboxProvider {
         }
     }
 
-    fn place_of(&self, thread: ThreadId) -> Result<Option<Arc<SandboxLauncher>>, String> {
+    fn launcher_for(&self, thread: ThreadId) -> Result<Option<Arc<SandboxLauncher>>, String> {
         if let Some(known) = self.known.lock().unwrap().get(&thread) {
             return Ok(known.clone());
         }
-        let Some((tree, lives_in)) = self.lookup.lives_in(thread)? else {
+        let Some((tree, location)) = self.lookup.thread_habitat(thread)? else {
             return match SandboxLayout::for_thread(&self.config.home.sandboxes(), thread).exists() {
                 true => Err("a sandbox has no thread".to_owned()),
                 false => Ok(None),
             };
         };
-        let place = match lives_in {
-            LivesIn::Host | LivesIn::Folder | LivesIn::Space => None,
-            LivesIn::Sandbox(instance) => {
-                let (config, work) = (self.config.clone(), measured(&tree));
+        let place = match location {
+            HabitatLocation::Host | HabitatLocation::Folder | HabitatLocation::Space => None,
+            HabitatLocation::Sandbox(instance) => {
+                let (config, work) = (self.config.clone(), worktree_path(&tree));
                 Some(Arc::new(SandboxLauncher::new(
                     config, thread, instance, work,
                 )))
@@ -77,7 +80,7 @@ impl SandboxProvider for LocalSandboxProvider {
     }
 
     fn sandbox_for(&self, thread: ThreadId) -> Result<Option<Arc<dyn SandboxHandle>>, String> {
-        let place = self.place_of(thread)?;
+        let place = self.launcher_for(thread)?;
         Ok(place.map(|sandbox| sandbox as Arc<dyn SandboxHandle>))
     }
 

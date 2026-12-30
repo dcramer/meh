@@ -1,6 +1,6 @@
 use crate::{
     git::git,
-    habitat::worktree::{OnUnsaved, Worktree, commit_all, inspect, restore},
+    habitat::worktree::{UnsavedPolicy, Worktree, commit_all, inspect, restore},
     repository::fixture::{Repo, commit},
 };
 use std::fs;
@@ -21,7 +21,7 @@ fn stays(repo: &Repo, tree: &Worktree) {
             .is_full_snapshot_eligible(),
         "{title}"
     );
-    assert!(!repo.puts_away(tree, OnUnsaved::Save), "{title}");
+    assert!(!repo.puts_away(tree, UnsavedPolicy::SaveAll), "{title}");
     assert!(tree.path.exists(), "{title}");
 }
 
@@ -37,7 +37,7 @@ fn goes(repo: &Repo, tree: &Worktree) {
             .is_full_snapshot_eligible(),
         "{title}"
     );
-    assert!(repo.puts_away(tree, OnUnsaved::Save));
+    assert!(repo.puts_away(tree, UnsavedPolicy::SaveAll));
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn once_archived_commits_on_no_branch_get_one_and_the_worktree_goes() {
     commit(&tree.path, "last");
     let last = head();
     stays(&repo, &tree);
-    assert!(repo.puts_away(&tree, OnUnsaved::SaveSome));
+    assert!(repo.puts_away(&tree, UnsavedPolicy::BestEffort));
     let on = |at: u32| {
         let name = format!("refs/heads/{}-detached-{at}", tree.branch);
         git(&repo.repo(), ["rev-parse", "--verify", "--quiet", &name]).ok()

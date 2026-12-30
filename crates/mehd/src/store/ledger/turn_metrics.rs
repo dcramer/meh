@@ -1,5 +1,5 @@
 use super::super::{Failure, Reads, Result};
-use crate::habitat::{Counted, MadeSince};
+use crate::habitat::{CommitStatsCursor, CommitStatsResult};
 use meh_link::api::usage::{Did, TurnUsed};
 use meh_proto::id::ThreadId;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -122,13 +122,13 @@ pub fn count_what_each_did(tx: &Transaction) -> std::result::Result<(), Failure>
 }
 
 impl Reads<'_> {
-    pub fn commits_counted(&self, thread: ThreadId) -> Result<Counted> {
+    pub fn commits_counted(&self, thread: ThreadId) -> Result<CommitStatsCursor> {
         let mut query = self
             .db
             .prepare_cached("SELECT upto, since_ms FROM commits_counted WHERE thread = ?1")?;
         let counted = query.query_row([thread.to_string()], |row| {
-            Ok(Counted {
-                upto: row.get(0)?,
+            Ok(CommitStatsCursor {
+                reflog_cursor: row.get(0)?,
                 since_ms: row.get::<_, i64>(1)?.cast_unsigned(),
             })
         });
@@ -164,7 +164,7 @@ pub fn made(
     tx: &Transaction,
     thread: ThreadId,
     seq: u64,
-    its: &MadeSince,
+    its: &CommitStatsResult,
     until_ms: u64,
 ) -> Result<bool> {
     let id = thread.to_string();
@@ -181,9 +181,9 @@ pub fn made(
     let Some((number, turn)) = written else {
         return Ok(false);
     };
-    if its.made.is_some() {
+    if its.stats.is_some() {
         let turn = TurnUsed {
-            made: its.made,
+            made: its.stats,
             ..serde_json::from_str(&turn)?
         };
         tx.execute("DELETE FROM used WHERE number = ?1", [number])?;
@@ -192,9 +192,9 @@ pub fn made(
     tx.execute(
         "INSERT OR REPLACE INTO commits_counted (thread, upto, since_ms)
              SELECT id, ?2, ?3 FROM threads WHERE id = ?1",
-        params![id, its.upto, until_ms.cast_signed()],
+        params![id, its.reflog_cursor, until_ms.cast_signed()],
     )?;
-    Ok(its.made.is_some())
+    Ok(its.stats.is_some())
 }
 
 #[cfg(test)]

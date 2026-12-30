@@ -92,7 +92,7 @@ impl Daemon {
         let [internet, switches] = meh_telemetry::blocking(both).await?;
         let sandbox_config = SandboxRuntimeConfig {
             home: home.clone(),
-            person: home_folder(),
+            user_home: home_folder(),
             program,
             agents: installer.where_they_are(),
             isolation: isolation::platform_backend(home_folder()),
