@@ -277,7 +277,7 @@ async fn dibs_starts_in_no_project_and_at_its_usual_server_each_time_you_add_it(
     assert!(!state.uses(shop, id.as_str()));
     let kept = &state.extensions[id.as_str()];
     assert_eq!(kept.chosen_host, None);
-    assert_eq!(kept.service.as_ref().unwrap().host(), "dibs.meh.tools");
+    assert_eq!(kept.service.as_ref().unwrap().host(), "dibs.sentry.dev");
 }
 
 #[tokio::test]

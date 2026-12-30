@@ -11,13 +11,15 @@
       "display": { "experimental": true },
       "self_hostable": true,
       "opt_in": true,
-      "page": { "name": "dibs", "icon": "armchair", "of": "account" },
+      "scopes": { "say": true },
+      "panel": { "name": "dibs", "icon": "armchair" },
+      "resources": { "board": "dibs://board/{repository}" },
       "account": {
-        "authorize": "https://dibs.meh.tools/authorize",
-        "token": "https://dibs.meh.tools/token",
+        "authorize": "https://dibs.sentry.dev/authorize",
+        "token": "https://dibs.sentry.dev/token",
         "client": "meh",
-        "who": { "url": "https://dibs.meh.tools/mcp/boards", "pointer": "/login" },
-        "hosts": { "dibs.meh.tools": "Bearer" }
+        "who": { "url": "https://dibs.sentry.dev/mcp/boards", "pointer": "/login" },
+        "hosts": { "dibs.sentry.dev": "Bearer" }
       }
     }
   }

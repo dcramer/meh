@@ -1,25 +1,19 @@
-import { extension, ui, type Account, type AccountPage, type Page, type Refused, type Row, type View } from "meh";
+import { extension, ui, type Json, type Row, type View } from "meh";
 
-export type Project = { name: string; people?: string[]; agents?: number; waiting?: number; waitingAt?: number | null };
-export type Boards = { login: string; installUrl: string; projects: Project[]; hidden: number };
-export type Agent = { id: number; person: number; login: string; name: string; isGuest: boolean; doing: string; at: number; pullRequest: number | null };
-export type Message = { id: number; name: string; text: string; at: number };
-export type Thread = { id: number; about: string; agents: number[]; total: number; awaitsYou: boolean; messages: Message[] };
-export type Commit = { sha: string; subject: string; by: string; hasAccount: boolean; at: number };
-export type Board = {
-  repository: string;
-  you: { id: number; login: string; canInvite: boolean };
-  agents: Agent[];
-  threads: Thread[];
-  commits: Commit[];
-};
+export type Agent = { name: string; login: string; isYou: boolean; isGuest: boolean; doing: string; at: number; pullRequest: number | null };
+export type Message = { name: string; text: string; at: number };
+export type Thread = { id: number; about: string; awaitsYou: boolean; yourBranches: string[]; total: number; messages: Message[] };
+export type Commit = { sha: string; subject: string; by: string; at: number };
+export type Board = { repository: string; url: string; you: string; agents: Agent[]; threads: Thread[]; commits: Commit[] };
+export type Refusal = { refused: string; repository: string; installUrl: string };
 
-type At = { project: string; thread?: number };
+type At = { thread: number };
+type Asked = { thread: number; repository: string };
+type Here = { repository: string; branch: string | null };
 
 const MINUTE = 60_000;
-const MOST_LANDED = 6;
-const MOST_THREADS = 12;
-const LONGEST_SOURCE = 128;
+const MOST_TALKED = 6;
+const NOT_THERE = /not found|unknown|-3200[12]|-32601/i;
 
 const ago = (at: number) => {
   const minutes = Math.floor(Math.max(0, Date.now() - at) / MINUTE);
@@ -35,126 +29,114 @@ const one = (text: string, most = 140) => {
   return letters.length > most ? `${letters.slice(0, most - 1).join("").trimEnd()}…` : letters.join("");
 };
 
-const branchOf = (name: string) => name.slice(name.indexOf(":") + 1);
-const listed = (parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
-const statusOf = (error: unknown) => (error as Refused).status;
+const loginOf = (name: string) => name.split(":", 1)[0]!;
+const listed = (parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(", ");
+const section = (title: string, rows: Row<At>[]): View[] => (rows.length ? [ui.heading(title), ui.rows(rows)] : []);
 
-const readBoards = ({ account, get }: Account) => get<Boards>(`${account.site}/mcp/boards`);
+const whom = (board: Board, thread: Thread) => {
+  if (!thread.about) return "to everyone";
+  const login = loginOf(thread.about);
+  return login === board.you ? "to you" : `to ${login}`;
+};
 
-const usual = (projects: Project[]) => projects.find((project) => project.waiting) ?? projects[0];
+const answer = (here: Here, thread: Thread) => {
+  const about: Asked = { thread: thread.id, repository: here.repository };
+  return ui.buttons(ui.button("Let my agent answer", "answer", { about, primary: true }));
+};
 
-const answers = (board: Board, thread: Thread) =>
-  ui.prompt("Answer", `Read thread t${thread.id} on the dibs board of ${board.repository}, and answer ${thread.messages.at(-1)!.name} there.`, { source: board.repository.slice(0, LONGEST_SOURCE) });
+const asked = (here: Here, title: string, threads: Thread[]): View[] => {
+  if (!threads.length) return [];
+  const each = threads.flatMap((thread) => {
+    const last = thread.messages.at(-1)!;
+    return [ui.text(last.text), ui.quiet(listed([loginOf(last.name), ago(last.at)])), answer(here, thread)];
+  });
+  return [ui.heading(title), ...each];
+};
+
+const isForOthers = (thread: Thread, { branch }: Here) => thread.yourBranches.length > 0 && (branch === null || !thread.yourBranches.includes(branch));
+
+const drawThread = (board: Board, thread: Thread, here: Here) => {
+  const missing = thread.total - thread.messages.length;
+  return ui.under(
+    null,
+    ui.column(
+      ui.heading(`${loginOf(thread.messages[0]!.name)} ${whom(board, thread)}`),
+      missing > 0 && ui.quiet(missing === 1 ? "1 earlier message isn't shown." : `${missing} earlier messages aren't shown.`),
+      ...thread.messages.flatMap(({ name, text, at }) => [ui.quiet(listed([loginOf(name), ago(at)])), ui.text(text)]),
+      thread.awaitsYou && !isForOthers(thread, here) && answer(here, thread),
+    ),
+  );
+};
+
+const drawBoard = (board: Board, here: Here) => {
+  const threads = board.threads.filter((thread) => thread.messages.length > 0);
+  const waiting = threads.filter((thread) => thread.awaitsYou);
+  const talked = threads.filter((thread) => !thread.awaitsYou).slice(0, MOST_TALKED);
+  return ui.column(
+    ui.rows([{ icon: "project", title: board.repository, buttons: [ui.link("Open", board.url)] }]),
+    ...asked(here, "Asked of this agent", waiting.filter((thread) => thread.yourBranches.length > 0 && !isForOthers(thread, here))),
+    ...asked(here, "Asked of you", waiting.filter((thread) => !thread.yourBranches.length)),
+    ...section(
+      "Asked of your other agents",
+      waiting
+        .filter((thread) => isForOthers(thread, here))
+        .map((thread) => aThread(board, thread)),
+    ),
+    ...section(
+      "Working now",
+      board.agents.map(({ login, isYou, isGuest, doing, at, pullRequest }) => ({
+        title: one(doing) || "Hasn't said what it does",
+        detail: listed([isYou ? "you" : login, isGuest && "guest", pullRequest !== null && `#${pullRequest}`, ago(at)]),
+      })),
+    ),
+    !board.agents.length && ui.quiet("No agents are working here right now."),
+    ...section("Talked about", talked.map((thread) => aThread(board, thread))),
+    ...section("Landed", board.commits.map(({ subject, by, at }) => ({ title: one(subject), detail: listed([by, ago(at)]) }))),
+  );
+};
 
 const aThread = (board: Board, thread: Thread): Row<At> => {
   const last = thread.messages.at(-1)!;
-  return {
-    title: one(last.text),
-    detail: listed([last.name, ago(last.at)]),
-    open: { project: board.repository, thread: thread.id },
-    ...(thread.awaitsYou ? { buttons: [answers(board, thread)] } : {}),
-  };
+  return { title: one(last.text), detail: listed([`${loginOf(last.name)} ${whom(board, thread)}`, ago(last.at)]), open: { thread: thread.id } };
 };
 
-const anAgent = (board: Board, agent: Agent): Row<At> => {
-  const its = board.threads.find((thread) => thread.about === agent.name);
-  return {
-    icon: "person",
-    title: one(agent.doing) || "Hasn't said what it does",
-    detail: listed([agent.person === board.you.id ? "you" : agent.login, agent.isGuest && "guest", agent.pullRequest !== null && `#${agent.pullRequest}`, ago(agent.at)]),
-    body: branchOf(agent.name),
-    ...(its ? { open: { project: board.repository, thread: its.id } } : {}),
-  };
-};
-
-const section = (title: string, rows: Row<At>[]): View[] => (rows.length ? [ui.heading(title), ui.rows(rows)] : []);
-
-const drawThread = (board: Board, thread: Thread) => {
-  const isMine = (message: Message) => message.name.startsWith(`${board.you.login}:`);
-  const missing = thread.total - thread.messages.length;
-  return ui.under(
-    { project: board.repository },
-    ui.column(
-      ui.heading(thread.about ? `t${thread.id}, about ${thread.about}` : `t${thread.id}, to everyone`),
-      ui.quiet(board.repository),
-      missing > 0 && ui.quiet(missing === 1 ? "1 earlier message isn't shown." : `${missing} earlier messages aren't shown.`),
-      ...thread.messages.flatMap((message) => [ui.quiet(listed([message.name, isMine(message) && "yours", ago(message.at)])), ui.text(message.text)]),
-      thread.awaitsYou && ui.buttons(answers(board, thread)),
-    ),
-  );
-};
-
-const drawBoard = (site: string, { projects, hidden, installUrl }: Boards, board: Board) => {
-  const others = board.agents.filter((agent) => agent.person !== board.you.id);
-  const own = board.agents.filter((agent) => agent.person === board.you.id);
-  const waiting = board.threads.filter((thread) => thread.awaitsYou);
-  const talked = board.threads.filter((thread) => !thread.awaitsYou).slice(0, MOST_THREADS);
-  const elsewhere = projects.filter((project) => project.name !== board.repository && project.waiting);
-  const page = `${site}/${board.repository}`;
+const drawRefusal = ({ refused, repository, installUrl }: Refusal) => {
+  if (refused === "too_often") return ui.nothing("Too many looks at once", "Wait a minute, then open this again.");
+  if (refused === "not_accepted") return ui.nothing("You're invited to this board", `Open ${repository} on dibs in your browser and choose Join.`);
+  if (refused !== "not_installed") return ui.nothing("GitHub doesn't answer", "dibs asks GitHub who may see a project. Open this again in a minute.");
   return ui.column(
-    ui.pick(
-      "Project",
-      projects.map(({ name }) => ({ label: name, value: { project: name } })),
-      { chosen: { project: board.repository } },
-    ),
-    (board.agents.length > 0 || waiting.length > 0) && ui.stats([
-      { label: "Others' agents", value: `${others.length}` },
-      { label: "Your agents", value: `${own.length}` },
-      { label: "Awaiting your reply", value: `${waiting.length}`, ...(waiting.length ? { tone: "warn" as const } : {}) },
-    ]),
-    !board.agents.length && ui.quiet("No agents are working here right now."),
-    ...section("Waiting for you", waiting.map((thread) => aThread(board, thread))),
-    ...section(
-      "In other projects",
-      elsewhere.map(({ name, waiting }) => ({ title: name, says: waiting === 1 ? "1 waits for you" : `${waiting} wait for you`, open: { project: name } })),
-    ),
-    ...section("Other people's agents", others.map((agent) => anAgent(board, agent))),
-    ...section("Your agents", own.map((agent) => anAgent(board, agent))),
-    ...section("Talked about", talked.map((thread) => aThread(board, thread))),
-    ...section(
-      "Landed",
-      board.commits.slice(0, MOST_LANDED).map(({ sha, subject, by, at }) => ({ title: one(subject), detail: listed([by, sha.slice(0, 7), ago(at)]) })),
-    ),
-    hidden > 0 && ui.quiet(`${hidden} more of your projects are there. Open one on dibs to see it here.`),
-    ui.buttons(ui.link("Open in the browser", page), board.you.canInvite && ui.link("Invite someone", `${page}/guests`), ui.link("Add a project", installUrl)),
-  );
-};
-
-const nothingYet = ({ installUrl }: Boards) =>
-  ui.column(
-    ui.nothing("No projects yet", "Add a repository you can push to. Then your agents say what they work on, and see what others do."),
+    ui.nothing(`${repository} isn't on dibs`, "Or you can't push to it on GitHub. An admin of the project can add it. In a fork, the board is at the original project."),
     ui.buttons(ui.link("Add a project", installUrl)),
   );
-
-const page: Page<At, AccountPage> = {
-  async glance(its) {
-    if (!its.account.signed_in || !its.account.site) return;
-    const boards = await readBoards(its);
-    const latest = Math.max(0, ...(boards?.projects ?? []).map(({ waiting, waitingAt }) => (waiting && waitingAt) || 0));
-    if (latest) return { latest: `${latest}`, tone: "warn" };
-  },
-  async render(its, at) {
-    if (!its.account.signed_in) return ui.nothing("Not signed in", "Sign in under Settings > Extensions.");
-    const { site } = its.account;
-    if (!site) return ui.nothing("Server unknown", "Update meh on the gateway to see this board.");
-    const boards = await readBoards(its);
-    if (!Array.isArray(boards?.projects)) return ui.nothing("This isn't dibs", `${site} answered with something else. Check the server under Settings > Extensions.`);
-    const name = at?.project ?? usual(boards.projects)?.name;
-    if (!name) return nothingYet(boards);
-    let board: Board;
-    try {
-      board = await its.get<Board>(`${site}/mcp/boards/${name}`);
-    } catch (error) {
-      if (statusOf(error) !== 404) throw error;
-      const left = boards.projects.filter((project) => project.name !== name);
-      return ui.column(
-        left.length > 0 && ui.pick("Project", left.map((project) => ({ label: project.name, value: { project: project.name } }))),
-        ui.nothing(`${name} isn't there`, "Either dibs isn't on for it any more, or you can't push to it."),
-      );
-    }
-    const thread = board.threads.find(({ id }) => id === at?.thread);
-    return ui.updated(Date.now(), thread ? drawThread(board, thread) : drawBoard(site, boards, board));
-  },
 };
 
-export default extension({ page });
+const isBoard = (data: Json): data is Json & Board => {
+  const its = data as Partial<Board> | null;
+  return Array.isArray(its?.agents) && Array.isArray(its?.threads) && Array.isArray(its?.commits);
+};
+
+export default extension({
+  panel: {
+    async render(thread, at?: Json) {
+      const board = thread.resources?.board;
+      if (board?.data === undefined) {
+        const why = board?.failed ?? "Update meh on the gateway to see it.";
+        return NOT_THERE.test(why) ? ui.nothing("Your dibs server is too old", "Update it to see its board here. Your agents can still use it.") : ui.nothing("Can't show the board", why);
+      }
+      if ((board.data as Refusal | null)?.refused) return drawRefusal(board.data as Refusal);
+      if (!isBoard(board.data)) return ui.nothing("This isn't dibs", "The server answered with something else. Check it under Settings > Extensions.");
+      const its: Board = board.data;
+      const opened = its.threads.find(({ id, messages }) => id === (at as At | null | undefined)?.thread && messages.length > 0);
+      const isWaiting = its.threads.some((talk) => talk.awaitsYou && talk.yourBranches.length > 0);
+      const here = { repository: thread.github?.repository ?? "", branch: isWaiting ? await thread.branch().catch(() => null) : null };
+      return opened ? drawThread(its, opened, here) : drawBoard(its, here);
+    },
+    actions: {
+      answer(thread, about) {
+        const { thread: id, repository } = (about ?? {}) as Asked;
+        if (!Number.isSafeInteger(id) || !repository || repository !== thread.github?.repository) throw new Error("That question isn't there any more");
+        return thread.send(`Read thread t${id} on the dibs board of ${repository}, and answer it there.`);
+      },
+    },
+  },
+});
