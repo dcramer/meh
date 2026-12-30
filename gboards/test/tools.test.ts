@@ -251,6 +251,7 @@ it("says so when GitHub's news is missing", async () => {
 });
 
 it("doesn't let one person's lookups use up GitHub for everyone", async () => {
+  board.useOneServer();
   const before = board.github.requests.length;
   let refused = 0;
   for (let i = 0; i < 30; i++) if ((await carol.call("look", { about: `#${5000 + i}` })).text.includes("too many")) refused++;

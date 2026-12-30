@@ -1,65 +1,76 @@
-import { chmodSync } from "node:fs";
+import { chmodSync, existsSync, rmSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { Row, Rows, Sql, SqlValue } from "../../host.ts";
 
 const MOST_KEPT_STATEMENTS = 200;
 const HAS_SEVERAL_STATEMENTS = /;\s*\S/;
+const ONLY_READS = /^\s*SELECT\b/i;
+const nothing = new DatabaseSync(":memory:");
 
 export class Database implements Sql {
-  private readonly connection: DatabaseSync;
+  private connection: DatabaseSync | undefined;
   private readonly statements = new Map<string, StatementSync>();
 
-  constructor(readonly file: string) {
-    this.connection = new DatabaseSync(file, { timeout: 5_000 });
-    chmodSync(file, 0o600);
-    this.connection.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON");
+  constructor(private readonly file: string) {
+    if (existsSync(file)) this.open();
+  }
+
+  get isOnDisk(): boolean {
+    return this.connection !== undefined;
   }
 
   exec<Of extends Row = Row>(query: string, ...values: SqlValue[]): Rows<Of> {
-    if (!values.length && HAS_SEVERAL_STATEMENTS.test(query)) {
-      this.connection.exec(query);
-      return rowsOf<Of>([]);
-    }
-    return rowsOf(this.prepare(query).all(...values).map((row) => ({ ...row }) as Of));
+    if (!this.connection && ONLY_READS.test(query)) return runQuery<Of>(nothing, query, values);
+    return runQuery<Of>(this.open(), query, values, this.statements);
   }
 
   transaction<T>(act: () => T): T {
-    this.connection.exec("BEGIN IMMEDIATE");
-    try {
-      const result = act();
-      this.connection.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.connection.exec("ROLLBACK");
-      throw error;
-    }
+    return runTransaction(this.open(), act);
   }
 
   clear() {
-    this.statements.clear();
-    const tables = this.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").toArray();
-    this.transaction(() => {
-      for (const { name } of tables) this.connection.exec(`DROP TABLE "${name}"`);
-    });
-    this.connection.exec("VACUUM");
-  }
-
-  isEmpty(): boolean {
-    return !this.exec("SELECT 1 FROM sqlite_master LIMIT 1").toArray().length;
+    this.close();
+    for (const end of ["", "-wal", "-shm"]) rmSync(this.file + end, { force: true });
   }
 
   close() {
     this.statements.clear();
-    this.connection.close();
+    this.connection?.close();
+    this.connection = undefined;
   }
 
-  private prepare(query: string): StatementSync {
-    const known = this.statements.get(query);
-    if (known) return known;
-    if (this.statements.size >= MOST_KEPT_STATEMENTS) this.statements.clear();
-    const statement = this.connection.prepare(query);
-    this.statements.set(query, statement);
-    return statement;
+  private open(): DatabaseSync {
+    if (this.connection) return this.connection;
+    const connection = new DatabaseSync(this.file, { timeout: 5_000 });
+    chmodSync(this.file, 0o600);
+    connection.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON");
+    this.connection = connection;
+    return connection;
+  }
+}
+
+export function runQuery<Of extends Row>(connection: DatabaseSync, query: string, values: SqlValue[], statements?: Map<string, StatementSync>): Rows<Of> {
+  if (!values.length && HAS_SEVERAL_STATEMENTS.test(query)) {
+    connection.exec(query);
+    return rowsOf<Of>([]);
+  }
+  const statement = statements?.get(query) ?? connection.prepare(query);
+  if (statements) {
+    if (statements.size >= MOST_KEPT_STATEMENTS) statements.clear();
+    statements.set(query, statement);
+  }
+  return rowsOf(statement.all(...values).map((row) => ({ ...row }) as Of));
+}
+
+export function runTransaction<T>(connection: DatabaseSync, act: () => T): T {
+  connection.exec("BEGIN IMMEDIATE");
+  try {
+    const result = act();
+    connection.exec("COMMIT");
+    return result;
+  } catch (error) {
+    if (connection.isTransaction) connection.exec("ROLLBACK");
+    throw error;
   }
 }
 

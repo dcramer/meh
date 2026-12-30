@@ -35,7 +35,7 @@ class Counter {
   }
 
   async peek(): Promise<number> {
-    return this.storage.id;
+    return this.storage.sql.exec("SELECT 1 FROM sqlite_master").toArray().length;
   }
 
   async alarm() {
@@ -61,10 +61,10 @@ it("keeps what an object wrote when it's closed and opened again", async () => {
   second.stop();
 });
 
-it("keeps no file for an object that wrote nothing", async () => {
+it("keeps no file and no memory for an object that wrote nothing", async () => {
   const { objects, stop } = counters();
-  expect(await objects.get(9).peek()).toBe(9);
-  objects.closeIdle(Date.now() + 1);
+  expect(await objects.get(9).peek()).toBe(0);
+  expect((objects as any).open.size).toBe(0);
   expect(readdirSync(join(folder, "counters"))).toEqual([]);
   await expect(objects.get(-1).peek()).rejects.toThrow("whole number");
   stop();
@@ -76,6 +76,7 @@ it("runs an alarm once, also after a restart, and then deletes everything", asyn
   first.stop();
   const second = counters();
   await second.objects.runAlarms();
+  expect(readdirSync(join(folder, "counters"))).toEqual([]);
   expect(await second.objects.get(7).add({ amount: 1 })).toEqual({ total: 1 });
   await second.objects.runAlarms();
   expect(await second.objects.get(7).add({ amount: 1 })).toEqual({ total: 2 });
@@ -148,11 +149,13 @@ it("never takes another address for its own", async () => {
   expect(await asked("//evil.example/a", "board.example")).toBe("https://evil.example");
   expect(await asked("https://evil.example/", "board.example")).toBe("https://evil.example");
   expect(await asked("/", "a b")).toBe(400);
+  expect(await asked("https://me:secret@board.example/", "board.example")).toBe(400);
 });
 
 it("says what's missing, and refuses an address that isn't encrypted", () => {
   expect(() => readSettings({})).toThrow("PUBLIC_URL, GITHUB_CLIENT_ID");
   expect(() => readSettings({ ...SETTINGS, PUBLIC_URL: "http://board.example" })).toThrow("https://");
+  expect(readSettings({ ...SETTINGS, GITHUB_APP_SLUG: '"c"' }).GITHUB_APP_SLUG).toBe("c");
   expect(readSettings(SETTINGS)).toMatchObject({ port: 8787, address: "127.0.0.1", isBehindProxy: false, dataFolder: "data" });
 });
 
@@ -171,6 +174,8 @@ it("starts from its one built file, serves its files, and stops when asked", asy
   expect([style.headers.get("Content-Type"), style.headers.get("X-Content-Type-Options")]).toEqual(["text/css; charset=utf-8", "nosniff"]);
   expect(other.status).toBe(404);
   expect((await fetch(`${url}/token`, { method: "POST", body: "a".repeat(1_100_000) }).catch(() => ({ status: 413 }))).status).toBe(413);
+  for (let i = 1; i <= 20; i++) expect((await fetch(`${url}/a/b/board.json`, { headers: { Cookie: `__Host-gboards=${i}.${"a".repeat(72)}` } })).status).toBe(401);
+  expect(readdirSync(join(data, "accounts"))).toEqual([]);
   const wrong = await new Promise((resolve) => request({ port, headers: { Host: "evil.example" } }, (response) => resolve(response.resume().statusCode)).end());
   expect(wrong).toBe(421);
   expect([statSync(data).mode & 0o777, statSync(join(data, "gboards.sqlite")).mode & 0o777]).toEqual([0o700, 0o600]);

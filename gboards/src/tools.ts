@@ -1,6 +1,6 @@
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { type Board, refusal, type Reply } from "./board.ts";
+import { type Board, refusal, type Reply, type Waiting } from "./board.ts";
 import { type Env, installUrl, type Person } from "./env.ts";
 import type { Remote } from "./host.ts";
 import { repositoryName } from "./text.ts";
@@ -17,6 +17,19 @@ const branch = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9._/+-]{0,199}$/, "Use the name of your Git branch")
   .describe("The Git branch you work on. It's your name here, so always send the same one");
+
+const WAIT_MS = 50_000;
+const SOON_MS = 10_000;
+
+async function waitForAnswer(board: Remote<Board>, person: Person, waiting: Waiting): Promise<Reply> {
+  const began = Date.now();
+  let isAnswered = await board.hasAnswer(waiting);
+  while (!isAnswered && Date.now() - began < WAIT_MS) {
+    await new Promise((resolve) => setTimeout(resolve, Date.now() - began < SOON_MS ? 500 : 2_000));
+    isAnswered = await board.hasAnswer(waiting);
+  }
+  return board.stopWaiting(person, waiting, isAnswered);
+}
 
 const answer = ({ text, isError }: Reply) => ({ content: [{ type: "text" as const, text }], isError: isError ?? false });
 
@@ -80,7 +93,11 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
           }),
           annotations: { destructiveHint: false, openWorldHint: false },
         },
-        (args) => ask(args.repository, (board) => board.say(person, args.branch, args.text, args.to, args.wait)),
+        (args) =>
+          ask(args.repository, async (board) => {
+            const reply = await board.say(person, args.branch, args.text, args.to, args.wait);
+            return reply.waiting ? waitForAnswer(board, person, reply.waiting) : reply;
+          }),
       );
       return server;
     },

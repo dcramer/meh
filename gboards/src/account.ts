@@ -26,13 +26,17 @@ export class Account {
   private readonly sql;
   private readonly lookups = new Map<string, Lookup>();
   private readonly calls: Counts = new Map();
-  private isKept: boolean;
+  private isKept = false;
 
   constructor(
     private readonly storage: Storage,
     private readonly env: Env,
   ) {
     this.sql = storage.sql;
+    this.reload();
+  }
+
+  reload() {
     this.isKept = this.sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'account'").toArray().length > 0;
   }
 
@@ -63,8 +67,10 @@ export class Account {
 
   async signOut() {
     if (!this.isKept) return;
-    this.sql.exec("UPDATE account SET generation = generation + 1, signed_out_at = ?", Date.now());
-    this.sql.exec("DELETE FROM sessions");
+    this.storage.transaction(() => {
+      this.sql.exec("UPDATE account SET generation = generation + 1, signed_out_at = ?", Date.now());
+      this.sql.exec("DELETE FROM sessions");
+    });
   }
 
   async openSession(generation: number): Promise<string | undefined> {

@@ -26,8 +26,10 @@ export class AccessControl {
   constructor(
     private readonly sql: Sql,
     private readonly app: RepositoryApp,
-  ) {
-    sql.exec(`
+  ) {}
+
+  createTables() {
+    this.sql.exec(`
       CREATE TABLE IF NOT EXISTS people (
         id INTEGER PRIMARY KEY, login TEXT NOT NULL, can_push INTEGER NOT NULL, checked_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS guests (
