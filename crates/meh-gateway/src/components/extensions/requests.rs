@@ -4,7 +4,7 @@ use super::{
     full_package, icons,
     installing::{InstallExtension, ToInstall, to_install},
     mark_of_the_one_kept, repositories,
-    storage::{CHANGED, add, refused},
+    storage::{CHANGED, add, choose_server, refused},
     store, validate_package_migrations,
     view_model::{ApprovalOutcome, ExtensionViewModel},
 };
@@ -26,7 +26,7 @@ use meh_link::{
         endpoint::File,
         extensions::{
             AccountAnswer, AccountUser, AddExtension, AddFromRepository, AddRepository,
-            CheckExtension, ExtensionFrom, GetAccountUser, GetDrawing, GetExtension,
+            CheckExtension, ChooseServer, ExtensionFrom, GetAccountUser, GetDrawing, GetExtension,
             GetExtensionPackage, GetExtensions, GetOfferedExtensions, OfferedExtensions, PinPage,
             ReadAccount, RemoveRepository, TurnOption, WriteToAccount, Written,
             view_model::{Another, ExtensionPageView, ExtensionsView},
@@ -51,6 +51,7 @@ pub fn routes() -> Routes {
         .on(add_from_repository)
         .on(set::<PinPage>)
         .on(set::<TurnOption>)
+        .on(choose_server_of)
         .file(get_package)
         .file(get_drawing)
         .on(read_account)
@@ -168,6 +169,10 @@ pub async fn add_extension(
             .refreshed_prompt(&extension, Origin::Meh);
         another.map(Some).ok_or_else(|| refused(CHANGED))
     })
+}
+
+pub async fn choose_server_of(gateway: Gateway, caller: Caller, asked: ChooseServer) -> Result<()> {
+    gateway.with(|core| core.act(&caller, Keep::ForSure, |step| choose_server(step, asked)))
 }
 
 pub async fn add_repository(gateway: Gateway, caller: Caller, asked: AddRepository) -> Result<()> {

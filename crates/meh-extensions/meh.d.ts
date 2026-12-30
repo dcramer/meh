@@ -117,7 +117,7 @@ declare module "meh" {
   }
 
   interface AccountKnows {
-    readonly account: { readonly signed_in: boolean; readonly user_id?: string };
+    readonly account: { readonly signed_in: boolean; readonly site?: string; readonly user_id?: string };
     readonly sends_to?: Readonly<Choice>;
   }
   export interface Account extends AccountKnows {

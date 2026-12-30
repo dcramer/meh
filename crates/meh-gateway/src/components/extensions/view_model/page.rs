@@ -8,7 +8,9 @@ use crate::now_ms;
 use meh_link::{
     api::{
         Index,
-        extensions::view_model::{Button, Choice, ExtensionAction, ExtensionPageView, Gets},
+        extensions::view_model::{
+            Button, Choice, ChosenServer, ExtensionAction, ExtensionPageView, Gets,
+        },
         permissions::{Question, Source},
         settings::Change,
         updates::UpdateCommand,
@@ -18,7 +20,7 @@ use meh_link::{
     shared::{GITHUB, ProjectScope, State},
 };
 use meh_proto::{
-    extension::{ExtensionId, InstalledExtension, is_own, ours_in},
+    extension::{ExtensionId, InstalledExtension, Origin, is_own, ours_in},
     formatting,
     id::{ConnectorId, DeviceId},
 };
@@ -79,6 +81,7 @@ impl ExtensionViewModel {
             runs_on: placement,
             gets: service.map_or_else(Vec::new, |service| self.provided_items(id, kept, &service)),
             options: self.extension_options(kept),
+            server: self.chosen_server(id, kept),
             may: asked.as_ref().map(|asked| asked.may.clone()),
             brings: asked.map(|asked| asked.brings).unwrap_or_default(),
             once_added: post_add_step(index, id),
@@ -87,6 +90,13 @@ impl ExtensionViewModel {
             source,
             runs,
         })
+    }
+
+    fn chosen_server(&self, id: ExtensionId, kept: &InstalledExtension) -> Option<ChosenServer> {
+        let usual = self.usual_hosts.get(id.as_str()).cloned();
+        let usual = usual.filter(|_| self.can_manage && kept.origin() == Origin::Meh)?;
+        let host = kept.service.as_ref()?.host().to_owned();
+        Some(ChosenServer { host, usual })
     }
 
     fn extension_options(&self, kept: &InstalledExtension) -> Vec<Choice> {

@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import { createServer as createProxy } from 'node:http';
 import { createServer } from 'node:https';
 import { join, resolve } from 'node:path';
+import * as dibs from './dibs.mjs';
 import * as github from './github.mjs';
 import * as icons from './icons.mjs';
 import * as opencodeGo from './opencode-go.mjs';
@@ -73,7 +74,7 @@ export const ODD = {
   variables: { command: 'tickets', env: Object.fromEntries(many(150, (at) => [`VARIABLE_${at}`, '1'])) },
 };
 
-export const hosts = () => [...new Set([SENTRY, TAKES_A_TOKEN, ...sentry.hosts(), ...PROVIDERS.flatMap((it) => it.hosts()), ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
+export const hosts = () => [...new Set([dibs.host, SENTRY, TAKES_A_TOKEN, ...sentry.hosts(), ...PROVIDERS.flatMap((it) => it.hosts()), ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
 
 export function certify(folder) {
   const at = (name) => join(folder, name);
@@ -150,12 +151,18 @@ async function answer(request, response) {
     const expires_in = host === SIGNS_OUT_SOON ? 5 : 3600;
     return say({ access_token: 'pretend', refresh_token: 'pretend', expires_in, scope: MAY[host], ...(host !== SENTRY && { id_token: WHO }) });
   }
-  if (pathname === '/pretend/authorize') return response.writeHead(302, { location: sendBack(host, searchParams) }).end();
+  if (pathname === '/pretend/authorize' || (host === dibs.host && pathname === '/authorize')) return response.writeHead(302, { location: sendBack(host, searchParams) }).end();
+  if (host === dibs.host && request.method === 'GET') {
+    if (!isLetIn(host, request.headers.authorization)) return say({}, 401);
+    const board = dibs.read(pathname);
+    return board ? say(board) : say({}, 404);
+  }
   if (request.method !== 'POST') return say({}, 404);
   if (!isLetIn(host, request.headers.authorization)) return say({}, 401);
   const { id, method, params } = JSON.parse(body);
   if (id === undefined) return response.writeHead(202).end();
-  return say({ jsonrpc: '2.0', id, result: (host === SENTRY ? sentry.does : answers)[method]?.(params ?? {}) ?? {} });
+  const service = host === dibs.host ? dibs.does : host === SENTRY ? sentry.does : answers;
+  return say({ jsonrpc: '2.0', id, result: service[method]?.(params ?? {}) ?? {} });
 }
 
 export async function serve(folder, hasConnectors) {

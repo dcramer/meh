@@ -18,6 +18,7 @@ use meh_link::api::{
     },
     settings::Change,
 };
+use meh_proto::extension::ExtensionId;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -51,6 +52,7 @@ struct Going {
 pub struct State {
     going: BTreeMap<String, Going>,
     pub trouble: Option<String>,
+    pub refused_server: Option<(ExtensionId, String)>,
     pub dialog: Option<Dialog>,
 }
 

@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "dibs": { "type": "http", "url": "https://dibs.meh.tools/mcp" }
+  }
+}

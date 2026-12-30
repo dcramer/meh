@@ -10,7 +10,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::{FileChange, PullRequest},
-    extension::{ExtensionMetadata, TEST, fits, fits_a_project},
+    extension::{ExtensionMetadata, Service, TEST, fits, fits_a_project},
     folder::{Entry, Look, PathQuery},
     id::{ProjectId, ThreadId},
 };
@@ -72,11 +72,11 @@ impl MockFixture {
         Ok((given, names))
     }
 
-    pub fn known_to(&self, extension: &str) -> Result<ResolvedFixture, String> {
+    pub fn known_to(&self, extension: &Extension) -> Result<ResolvedFixture, String> {
         Ok(match self {
-            Self::Thread(its) => ResolvedFixture::Thread(Box::new(its.known_to(extension)?)),
+            Self::Thread(its) => ResolvedFixture::Thread(Box::new(its.known_to(&extension.id)?)),
             Self::Project(its) => ResolvedFixture::Project(its.known()),
-            Self::Account(its) => ResolvedFixture::Account(its.known()),
+            Self::Account(its) => ResolvedFixture::Account(its.known(extension)),
         })
     }
 }
@@ -300,11 +300,14 @@ impl MockProject {
 }
 
 impl MockAccount {
-    pub fn known(&self) -> InAccount {
+    pub fn known(&self, extension: &Extension) -> InAccount {
+        let account = extension.is.account.as_ref();
+        let site = account.map(|its| its.site()).unwrap_or_default();
         InAccount {
             sign_in: "pretend".to_owned(),
             account: Account {
                 signed_in: self.signed_in,
+                site,
                 user_id: self.user_id.clone(),
             },
             sends_to: self.sends_to.clone().map(|its| SendsTo {
@@ -479,10 +482,19 @@ impl<'a> MockHost<'a> {
         Value::Null
     }
 
-    fn may_go_to(&self, url: &str) -> Result<String, String> {
+    fn may_read(&self, url: &str) -> Result<String, String> {
+        let at = address::read(url)?;
+        let server = self.of.service.as_ref();
+        self.may_go_to(url, self.of.is.keeps_reads_from(server, at.as_str()))
+    }
+
+    fn may_write_to(&self, url: &str) -> Result<String, String> {
+        self.may_go_to(url, self.of.service.as_ref())
+    }
+
+    fn may_go_to(&self, url: &str, server: Option<&Service>) -> Result<String, String> {
         let at = address::read(url)?;
         let host = at.host_str().unwrap_or_default();
-        let server = self.of.service.as_ref();
         self.account()?.may_go_to((host, is_usual(&at)), server)?;
         Ok(host.to_owned())
     }
@@ -546,7 +558,7 @@ impl<'a> MockHost<'a> {
         }
         match ask {
             OfAccount::Get { url, max_pages, .. } => {
-                let host = match self.may_go_to(&url) {
+                let host = match self.may_read(&url) {
                     Ok(host) => host,
                     Err(why) => return Some(Err(why)),
                 };
@@ -559,7 +571,7 @@ impl<'a> MockHost<'a> {
                 )
             }
             OfAccount::Post { url, body } => {
-                let host = match self.may_go_to(&url) {
+                let host = match self.may_write_to(&url) {
                     Ok(host) => host,
                     Err(why) => return Some(Err(why)),
                 };
@@ -599,7 +611,7 @@ impl<'a> MockHost<'a> {
             value,
         } = to;
         let may = Picked::check(label, value).map_err(|why| why.to_string());
-        let host = match may.and_then(|()| self.may_go_to(url)) {
+        let host = match may.and_then(|()| self.may_read(url)) {
             Ok(host) => host,
             Err(why) => return Some(Err(why)),
         };

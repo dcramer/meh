@@ -229,13 +229,21 @@ impl Acme {
     }
 
     pub async fn signs_in_to(&self, extension: ExtensionId) {
-        let connector = ToolOwner::from(extension);
         let url = self.opens_the_sign_in_of(extension).await;
+        self.finishes_that_of(extension, &url).await.unwrap();
+    }
+
+    pub async fn finishes(&self, url: &url::Url) -> crate::Result<()> {
+        self.finishes_that_of(self.id, url).await
+    }
+
+    async fn finishes_that_of(&self, extension: ExtensionId, url: &url::Url) -> crate::Result<()> {
+        let connector = ToolOwner::from(extension);
         let state = url.query_pairs().find(|(name, _)| name == "state");
         let back = Hidden(format!("{REDIRECT}?code=c&state={}", state.unwrap().1));
         let asked = FinishSignIn { connector, back };
         let finishes = sign_ins::finish(self.gateway.clone(), self.caller(), asked, |_, _, _| ());
-        self.while_it_works(finishes).await.unwrap();
+        self.while_it_works(finishes).await
     }
 
     pub async fn signs_out(&self) {

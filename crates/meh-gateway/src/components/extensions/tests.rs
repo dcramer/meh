@@ -1,6 +1,7 @@
 mod approval;
 mod from_repository;
 mod fuzz;
+mod self_hosted;
 
 use super::{
     catalog::{Offer, yours},

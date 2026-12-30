@@ -62,26 +62,41 @@ pub fn is_still(settings: &Settings, id: ExtensionId, drawn_for: &str) -> Result
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asks {
+    ToRead,
+    ToWrite,
+}
+
 struct Asking {
     http: ScopedHttpClient,
     keyed: OriginBoundClient,
     token: Token,
 }
 
-fn account_it_reads(settings: &Settings, id: ExtensionId) -> Result<Account> {
-    let ours = that_is_on(settings, id)?;
+fn account_it_reads(ours: &Ours) -> Result<&Account> {
     let reads = ours.reads_its_account();
-    let account = ours.account.filter(|_| reads);
+    let account = ours.account.as_ref().filter(|_| reads);
     account.ok_or_else(|| refused("nothing in it reads an account"))
 }
 
-fn asking(view: &View, id: ExtensionId, drawn_for: &str, at: &Url) -> Result<Asking> {
+fn asking(
+    view: &View,
+    (id, drawn_for): (ExtensionId, &str),
+    asks: Asks,
+    at: &Url,
+) -> Result<Asking> {
     view.still_works()?;
     let settings = &view.index().state;
-    let account = account_it_reads(settings, id)?;
+    let ours = that_is_on(settings, id)?;
+    let account = account_it_reads(&ours)?;
     let host = at.host_str().unwrap_or_default();
     let kept = settings.extensions.get(id.as_str());
     let server = kept.and_then(|kept| kept.service.as_ref());
+    let server = match asks {
+        Asks::ToRead => ours.keeps_reads_from(server, at.as_str()),
+        Asks::ToWrite => server,
+    };
     let word = account.may_go_to((host, is_usual(at)), server);
     let word = word.map_err(refused)?;
     is_still(settings, id, drawn_for)?;
@@ -121,7 +136,7 @@ pub async fn read(gateway: &Gateway, asked: ReadAccount) -> Result<AccountAnswer
 
 pub fn user(view: &View, asked: &GetAccountUser) -> Result<AccountUser> {
     let settings = &view.index().state;
-    account_it_reads(settings, asked.extension)?;
+    account_it_reads(&that_is_on(settings, asked.extension)?)?;
     is_still(settings, asked.extension, &asked.drawn_for)?;
     let user_id = sign_ins::user_id(view, asked.extension.into());
     Ok(AccountUser { user_id })
@@ -180,7 +195,7 @@ async fn page(
     room: &mut usize,
 ) -> Result<Page> {
     sign_ins::until_renewed(gateway, id.into()).await;
-    let its = gateway.with(|core| asking(&core.view(), id, drawn_for, at))?;
+    let its = gateway.with(|core| asking(&core.view(), (id, drawn_for), Asks::ToRead, at))?;
     let Asking { http, keyed, token } = its;
     let host = at.host_str().unwrap_or_default();
     let hidden = Hidden::new([], Some(&token));
@@ -204,7 +219,7 @@ async fn page(
     let json = serde_json::from_slice(&bytes);
     let mut json = json.map_err(|_| refused(format!("{host} answered with something else")))?;
     hidden.leave(&mut json);
-    gateway.with(|core| asking(&core.view(), id, drawn_for, at).map(drop))?;
+    gateway.with(|core| asking(&core.view(), (id, drawn_for), Asks::ToRead, at).map(drop))?;
     Ok(Page {
         status: status.as_u16(),
         json,

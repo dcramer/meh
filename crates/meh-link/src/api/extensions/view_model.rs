@@ -171,6 +171,7 @@ pub struct ExtensionPageView {
     pub runs_on: Option<DeviceSelectionView>,
     pub gets: Vec<Gets>,
     pub options: Vec<Choice>,
+    pub server: Option<ChosenServer>,
     pub brings: Vec<Line>,
     pub runs: Option<String>,
     pub may: Option<Vec<Line>>,
@@ -208,6 +209,13 @@ pub enum NextStep {
     #[default]
     #[serde(other)]
     Waits,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChosenServer {
+    pub host: String,
+    pub usual: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

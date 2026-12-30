@@ -526,7 +526,7 @@ impl TestRunner {
     ) -> Result<Said, String> {
         let from_the_start = at.clone().unwrap_or_default();
         let its_at = from_the_start.clone();
-        let known = host.given().known_to(&self.it.id)?;
+        let known = host.given().known_to(&self.it)?;
         let call = match (part, &known) {
             (Part::Panel, _) => Call::Panel { at: from_the_start },
             (Part::Settings, _) => Call::Settings { at },
@@ -557,7 +557,7 @@ impl TestRunner {
         page: Option<PageId>,
         host: Arc<MockHost<'_>>,
     ) -> Result<Said, String> {
-        let known = host.given().known_to(&self.it.id)?;
+        let known = host.given().known_to(&self.it)?;
         let asks = |ask| host.answer(ask);
         let glance = match (part, &known) {
             (Part::Panel, _) => {
@@ -586,7 +586,7 @@ impl TestRunner {
         action: Value,
     ) -> Result<Said, String> {
         let Action { does, about } = Action::of(action)?;
-        let known = host.given().known_to(&self.it.id)?;
+        let known = host.given().known_to(&self.it)?;
         let call = match part {
             Part::Settings => Call::ClickInSettings { does, about },
             Part::Panel | Part::Page => Call::Click {

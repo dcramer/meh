@@ -707,6 +707,7 @@ pub(super) fn signed_in() -> InAccount {
         sign_in: "dana".into(),
         account: Account {
             signed_in: true,
+            site: "https://acme.dev".into(),
             user_id: None,
         },
         sends_to: None,
@@ -1200,6 +1201,7 @@ async fn a_page_of_an_account_reads_it_and_knows_no_project() {
         sign_in: String::new(),
         account: Account {
             signed_in: true,
+            site: "https://acme.dev".into(),
             user_id: Some("7".to_owned()),
         },
         sends_to: None,

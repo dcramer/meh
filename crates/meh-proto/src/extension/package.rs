@@ -1,9 +1,10 @@
 use super::{
     Agent, MANIFEST, MIGRATIONS, Migration, Ours, Program, SERVERS, SINCE_ACCOUNTS, SINCE_DATABASE,
-    SINCE_WHOLE_FOLDERS, Server, Service, VIEW, VIEW_CODE, command, is_migration_path, is_name,
-    needs_api, ours_in, program::is_file, validate_migrations,
+    SINCE_WHOLE_FOLDERS, Server, Service, VIEW, VIEW_CODE, account::is_public_host, command,
+    is_migration_path, is_name, needs_api, ours_in, program::is_file, validate_migrations,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -52,6 +53,26 @@ impl PageSource {
 
     pub fn files(&self) -> [(&'static str, &Arc<str>); 2] {
         [(VIEW, &self.html), (VIEW_CODE, &self.code)]
+    }
+}
+
+fn moves_to(all: &mut Value, from: &str, to: &str) {
+    match all {
+        Value::String(text) => {
+            let its = text.strip_prefix("https://");
+            let its = its.and_then(|its| its.strip_prefix(from));
+            if let Some(path) = its.filter(|path| path.is_empty() || path.starts_with('/')) {
+                *text = format!("https://{to}{path}");
+            }
+        }
+        Value::Array(all) => all.iter_mut().for_each(|its| moves_to(its, from, to)),
+        Value::Object(all) => {
+            if let Some(its) = all.remove(from) {
+                all.insert(to.to_owned(), its);
+            }
+            all.values_mut().for_each(|its| moves_to(its, from, to));
+        }
+        _ => {}
     }
 }
 
@@ -139,6 +160,9 @@ impl Package {
         if !ours.widgets.is_empty() && self.server()?.is_none() {
             return Err(format!("{MANIFEST}: widgets needs a server in {SERVERS}"));
         }
+        if ours.self_hostable {
+            self.only_host()?;
+        }
         if self.view.is_some() {
             ours.check_html_scope(VIEW)?;
         }
@@ -178,6 +202,60 @@ impl Package {
         Ok(ours.account.is_none() || has_a_use || self.service()?.is_some())
     }
 
+    fn only_host(&self) -> Result<String, String> {
+        let account = ours_in(&self.manifest)?.account;
+        let service = self.service()?;
+        let hosts: BTreeSet<_> = account
+            .iter()
+            .flat_map(|its| its.hosts().chain([its.signs_in_at()]))
+            .chain(service.iter().map(Service::host))
+            .collect();
+        let mut all = hosts.into_iter();
+        match (all.next(), all.next()) {
+            (Some(host), None) if account.is_some() && service.is_some() => Ok(host.to_owned()),
+            _ => Err(format!(
+                "{MANIFEST}: self_hostable needs an account and a server, both at one host"
+            )),
+        }
+    }
+
+    pub fn self_hosted_at(&self) -> Option<String> {
+        let is_whole = self.to_fetch.is_none();
+        let is_self_hostable = is_whole && ours_in(&self.manifest).ok()?.self_hostable;
+        is_self_hostable.then(|| self.only_host().ok())?
+    }
+
+    pub fn hosted_at(&self, host: &str) -> Result<Self, String> {
+        let had = self.self_hosted_at();
+        let had = had.ok_or_else(|| "it only works with its own server".to_owned())?;
+        if !is_public_host(host) {
+            return Err(format!(
+                "{host:?} isn't a public name, such as {had}. Leave out the port and what comes after it"
+            ));
+        }
+        if had == host {
+            return Ok(self.clone());
+        }
+        let moves = |text: &str| {
+            let mut all: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+            moves_to(&mut all, &had, host);
+            serde_json::to_string_pretty(&all).map_err(|error| error.to_string())
+        };
+        let mut manifest: Value =
+            serde_json::from_str(&self.manifest).map_err(|error| error.to_string())?;
+        let account = manifest.pointer_mut("/extensions/tools.meh/account");
+        moves_to(account.ok_or("it has no account")?, &had, host);
+        let mut moved = self.clone();
+        moved.manifest = serde_json::to_string_pretty(&manifest)
+            .map_err(|error| error.to_string())?
+            .into();
+        let servers = self.files.get(SERVERS).ok_or("it has no server")?;
+        moved
+            .files
+            .insert(SERVERS.to_owned(), moves(servers)?.into());
+        moved.only_host().map(|_| moved)
+    }
+
     pub fn can_be_yours(&self) -> Result<(), String> {
         if self.to_fetch.is_some() {
             return Err("its files are missing".to_owned());
@@ -190,6 +268,8 @@ impl Package {
         };
         let only_mehs = [
             (ours.server.runs_on.is_some(), runs_on),
+            (ours.self_hostable, "self_hostable"),
+            (ours.opt_in, "opt_in"),
             (ours.agent.is_some(), "agent"),
             (ours.provider.is_some(), "provider"),
         ];
@@ -337,7 +417,7 @@ impl Package {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension::InstalledExtension;
+    use crate::extension::{API, InstalledExtension};
     use serde_json::json;
 
     #[test]
@@ -591,5 +671,102 @@ mod tests {
         changed.migrations[0].sql = "CREATE TABLE items (id INTEGER PRIMARY KEY, x INT);".into();
         assert!(!valid.is_same(&changed));
         assert_ne!(valid.mark(), changed.mark());
+    }
+
+    fn hosted(account: &Value, url: &str) -> Package {
+        let ours = json!({"api": API, "name": "Acme", "self_hostable": true, "account": account,
+            "page": {"of": "account"}});
+        let all = json!({"name": "acme", "homepage": "https://acme.dev/docs", "extensions": {"tools.meh": ours}});
+        let mut its = Package::new(all.to_string(), "");
+        let servers = json!({"mcpServers": {"acme": {"type": "http", "url": url}}});
+        let servers = servers.to_string().into();
+        its.files.insert(SERVERS.to_owned(), servers);
+        its
+    }
+
+    fn at_acme() -> Value {
+        json!({
+            "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token", "client": "meh",
+            "who": {"url": "https://acme.dev/me", "pointer": "/login"}, "hosts": {"acme.dev": "Bearer"},
+        })
+    }
+
+    #[test]
+    fn one_that_can_be_self_hosted_moves_whole_to_another_host_and_back() {
+        let its = hosted(&at_acme(), "https://acme.dev/mcp");
+        assert_eq!(its.is_all_known(), Ok(()));
+        assert!(its.can_be_yours().unwrap_err().contains("come with meh"));
+        assert_eq!(its.hosted_at("acme.dev").unwrap(), its);
+        let moved = its.hosted_at("dibs.example.org").unwrap();
+        assert_eq!(moved.self_hosted_at().as_deref(), Some("dibs.example.org"));
+        assert_ne!(moved.mark(), its.mark());
+        let account = ours_in(&moved.manifest).unwrap().account.unwrap();
+        assert_eq!(account.hosts().collect::<Vec<_>>(), ["dibs.example.org"]);
+        assert_eq!(account.authorize(), "https://dibs.example.org/authorize");
+        assert_eq!(account.token(), "https://dibs.example.org/token");
+        assert_eq!(account.who().unwrap().url(), "https://dibs.example.org/me");
+        assert_eq!(
+            moved.service().unwrap().unwrap().url,
+            "https://dibs.example.org/mcp"
+        );
+        assert!(moved.manifest.contains("https://acme.dev/docs"));
+        assert_eq!(
+            moved.hosted_at("dibs.example.org").unwrap().mark(),
+            moved.mark()
+        );
+        let back = moved.hosted_at("acme.dev").unwrap();
+        assert_eq!(ours_in(&back.manifest), ours_in(&its.manifest));
+        for host in [
+            "",
+            "localhost",
+            "10.0.0.5",
+            "acme.internal",
+            "a.dev:8443",
+            "https://a.dev",
+            "a.dev/mcp",
+            "A.dev",
+            "a.dev\"",
+            "you@a.dev",
+        ] {
+            assert!(its.hosted_at(host).is_err(), "{host}");
+        }
+    }
+
+    #[test]
+    fn one_that_uses_two_hosts_cant_be_self_hosted() {
+        let mut two = at_acme();
+        two["hosts"]["eu.acme.dev"] = json!("Bearer");
+        for its in [
+            hosted(&two, "https://acme.dev/mcp"),
+            hosted(&at_acme(), "https://mcp.acme.dev/mcp"),
+        ] {
+            assert!(its.is_all_known().unwrap_err().contains("both at one host"));
+            assert_eq!(its.self_hosted_at(), None);
+            assert!(its.hosted_at("b.dev").is_err());
+        }
+    }
+
+    #[test]
+    fn only_a_self_hosted_one_reads_below_its_server() {
+        let its = hosted(&at_acme(), "https://acme.dev/mcp");
+        let service = its.service().unwrap();
+        let ours = ours_in(&its.manifest).unwrap();
+        let is_kept =
+            |ours: &Ours, url: &str| ours.keeps_reads_from(service.as_ref(), url).is_some();
+        assert!(!is_kept(&ours, "https://acme.dev/mcp/boards"));
+        for url in [
+            "https://acme.dev/mcp",
+            "https://acme.dev/mcp/",
+            "https://acme.dev/mcp?a=1",
+            "https://acme.dev/mcpx/a",
+            "https://acme.dev/token",
+        ] {
+            assert!(is_kept(&ours, url), "{url}");
+        }
+        let usual = Ours {
+            self_hostable: false,
+            ..ours
+        };
+        assert!(is_kept(&usual, "https://acme.dev/mcp/boards"));
     }
 }

@@ -1,5 +1,5 @@
 use super::{
-    Asking, LONGEST, State, asking, is_the_one_it_was_drawn_by, refused, that_is_on, whole,
+    Asking, Asks, LONGEST, State, asking, is_the_one_it_was_drawn_by, refused, that_is_on, whole,
 };
 use crate::{Gateway, Result, View, shared::sign_ins};
 use meh_daemon_common::mcp::Hidden;
@@ -25,7 +25,8 @@ fn is_agreed_to(settings: &Settings, asked: &WriteToAccount) -> Result<()> {
 
 fn may_write(view: &View, asked: &WriteToAccount, at: &Url) -> Result<Asking> {
     is_agreed_to(&view.index().state, asked)?;
-    asking(view, asked.extension, &asked.drawn_for, at)
+    let whose = (asked.extension, &*asked.drawn_for);
+    asking(view, whose, Asks::ToWrite, at)
 }
 
 enum Sent {

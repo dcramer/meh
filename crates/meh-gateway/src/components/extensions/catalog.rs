@@ -10,6 +10,7 @@ use meh_proto::extension::{
 };
 use serde::Deserialize as _;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 const RECOMMENDED: [&str; 4] = [
     "own:browser",
@@ -59,6 +60,19 @@ impl Offer {
             kept: loaded.kept.clone(),
             source: Some(source),
         }
+    }
+
+    fn at_its_host(self, settings: &shared::State) -> Option<Self> {
+        let kept = settings.extensions.get(&self.id);
+        let kept = kept.filter(|_| settings.has_on(&self.id));
+        match kept.and_then(|kept| kept.chosen_host.as_deref()) {
+            Some(host) => self.hosted_at(host).ok(),
+            None => Some(self),
+        }
+    }
+
+    pub(super) fn hosted_at(&self, host: &str) -> Result<Self, String> {
+        Ok(Self::named(self.id.clone(), self.package.hosted_at(host)?))
     }
 
     pub(super) fn repository(&self) -> Option<u64> {
@@ -121,6 +135,19 @@ pub(super) fn recommended() -> Vec<String> {
     RECOMMENDED.map(str::to_owned).to_vec()
 }
 
+pub(super) fn offered(state: &State, settings: &shared::State) -> impl Iterator<Item = Offer> {
+    let all = state.offered.iter().cloned();
+    all.filter_map(|offer| offer.at_its_host(settings))
+}
+
+pub(super) fn usual_hosts(state: &State) -> BTreeMap<String, String> {
+    let hosts = state.offered.iter().filter_map(|offer| {
+        let host = offer.package.self_hosted_at()?;
+        Some((offer.id.clone(), host))
+    });
+    hosts.collect()
+}
+
 pub(super) fn yours(state: &State, settings: &shared::State, offer: &Offer, own: Version) -> Yours {
     let Some(kept) = settings.extensions.get(&offer.id) else {
         return Yours::Nothing;
@@ -150,16 +177,16 @@ pub(super) fn yours(state: &State, settings: &shared::State, offer: &Offer, own:
 
 pub(super) fn now(state: &State, settings: &shared::State, own: Version) -> Vec<(Offer, Yours)> {
     let is_removed = |id: &str| settings.extensions_off.contains(id);
-    let offered = state.offered.iter().filter_map(|offer| {
+    let offered = offered(state, settings).filter_map(|offer| {
         let kept = settings.extensions.get(&offer.id);
         let is_from_a_repository = kept.is_some_and(|kept| kept.source.is_some());
-        let yours = match yours(state, settings, offer, own) {
+        let yours = match yours(state, settings, &offer, own) {
             _ if is_removed(&offer.id) && is_from_a_repository => Yours::Nothing,
             Yours::Own | Yours::Unknown if is_removed(&offer.id) => return None,
             _ if is_removed(&offer.id) => Yours::Nothing,
             yours => yours,
         };
-        Some((offer.clone(), yours))
+        Some((offer, yours))
     });
     let mut all: Vec<_> = offered.collect();
     let kept = settings.extensions.iter().filter_map(|(id, kept)| {

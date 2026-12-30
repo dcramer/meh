@@ -5,10 +5,13 @@ use super::{
     repositories, store,
     view_model::{ApprovalOutcome, approval_digest},
 };
-use crate::{GatewayError, Result, Step, StoreError, shared::devices};
+use crate::{
+    GatewayError, Result, Step, StoreError,
+    shared::{devices, sign_ins},
+};
 use meh_link::{
     api::{
-        extensions::{AddExtension, ExtensionFrom, KeepExtension, Yours},
+        extensions::{AddExtension, ChooseServer, ExtensionFrom, KeepExtension, Yours},
         settings::Change,
     },
     placement,
@@ -82,6 +85,62 @@ pub(super) fn keep(
     put_files(step, &keeps.package)
 }
 
+pub(super) fn choose_server(step: &mut Step, asked: ChooseServer) -> Result<()> {
+    let id = asked.extension.as_str();
+    let mut offered = step.mine::<State>().offered.iter();
+    let offer = offered.find(|offer| offer.id == id).cloned();
+    let kept = step.settings().extensions.get(id);
+    let kept = kept.filter(|kept| kept.origin() == Origin::Meh && step.settings().has_on(id));
+    let (offer, kept) = offer.zip(kept).ok_or(CantSet::Gone("extension"))?;
+    if kept.installation != asked.installation {
+        return Err(refused(CHANGED));
+    }
+    let usual = offer
+        .package
+        .self_hosted_at()
+        .ok_or_else(only_with_its_own)?;
+    let chosen_host = asked.host.map(|typed| host_of(&typed));
+    let chosen_host = chosen_host.filter(|host| *host != usual);
+    if kept.chosen_host == chosen_host {
+        return Ok(());
+    }
+    let now = kept.chosen_host.as_ref().unwrap_or(&usual);
+    if asked.instead_of.is_some_and(|was| was != *now) {
+        return Err(refused(CHANGED));
+    }
+    let installed = store::package(step.tx(), &kept.mark)?.ok_or(CantSet::Gone("extension"))?;
+    let at = installed.self_hosted_at().ok_or_else(only_with_its_own)?;
+    let is_the_one_offered = offer.hosted_at(&at).is_ok_and(|its| its.mark == kept.mark);
+    let moved = match is_the_one_offered {
+        true => &offer.package,
+        false => &installed,
+    };
+    let moved = moved.hosted_at(chosen_host.as_ref().unwrap_or(&usual));
+    let package = Package {
+        release: kept.release.clone(),
+        ..moved.map_err(|why| refused(&why))?
+    };
+    sign_ins::ends(step, asked.extension.into())?;
+    let id = offer.id;
+    step.edit(|state| {
+        if let Some(kept) = state.extensions.get_mut(&id) {
+            kept.chosen_host = chosen_host;
+        }
+        Ok(())
+    })?;
+    keep(step, id, package, None)
+}
+
+fn only_with_its_own() -> GatewayError {
+    refused("it only works with its own server")
+}
+
+fn host_of(typed: &str) -> String {
+    let typed = typed.trim().to_lowercase();
+    let host = typed.strip_prefix("https://").unwrap_or(&typed);
+    host.strip_suffix('/').unwrap_or(host).to_owned()
+}
+
 pub(super) fn turn_on(step: &mut Step, extension: &str) -> Result<()> {
     let now_ms = step.now_ms();
     step.edit(|state| {
@@ -147,7 +206,8 @@ pub(super) fn add(step: &mut Step, asked: AddExtension) -> Result<ApprovalOutcom
         };
     }
     let is_shipped = !is_own(&offer.id);
-    let is_from_meh = is_shipped || step.mine::<State>().offered.contains(&offer);
+    let is_offered = |its: Offer| its == offer;
+    let is_from_meh = is_shipped || catalog::offered(step.mine(), step.settings()).any(is_offered);
     let from_elsewhere = step
         .settings()
         .same_name_from_elsewhere(&offer.id, Origin::Meh);

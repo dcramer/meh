@@ -411,6 +411,7 @@ pub struct InAccount {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Account {
     pub signed_in: bool,
+    pub site: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_id: Option<String>,
 }

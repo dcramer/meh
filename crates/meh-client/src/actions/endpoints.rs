@@ -22,8 +22,8 @@ use meh_link::{
         devices::{GetDebugReport, UseCloneFolder},
         exports::{SetExport, TryExport},
         extensions::{
-            AddExtension, AddFromRepository, AddRepository, CheckExtension, GetExtension,
-            GetExtensions, RemoveRepository, SetUpExtension,
+            AddExtension, AddFromRepository, AddRepository, CheckExtension, ChooseServer,
+            GetExtension, GetExtensions, RemoveRepository, SetUpExtension,
         },
         members::{MakeCode, TurnAway, TypeCode},
         profiles::{
@@ -176,6 +176,9 @@ acts! {
         same by it.agent;
     CheckExtension: |it, index| format!("check {}", index.state.device_name(it.device)),
         same by it;
+    ChooseServer: |it, index| "use that server",
+        replaces it.extension,
+        makes old GetExtensions and GetExtension;
     CreateAutomation: |it, index| format!("create automation {}", it.input.name.trim()),
         makes old ListAutomationRuns;
     CreateSpace: |it, index| "create that space",

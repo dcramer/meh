@@ -1,6 +1,6 @@
 use super::{
     State,
-    catalog::{Offer, yours},
+    catalog::{Offer, offered, yours},
     repositories,
     storage::keep_offered,
 };
@@ -33,7 +33,7 @@ pub(super) fn due(state: &State, settings: &shared::State) -> Vec<Offer> {
             Yours::Older { .. }
         )
     };
-    let from_meh = state.offered.iter().filter(is_due).cloned();
+    let from_meh = offered(state, settings).filter(|offer| is_due(&offer));
     from_meh.chain(repositories::due(state, settings)).collect()
 }
 
