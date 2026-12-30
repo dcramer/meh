@@ -1,6 +1,18 @@
 use crate::{
+    event::{PrState, PrStatus},
+    id::{AutomationId, DeviceId, LivingArtifactId, ProfileId, ProjectId, SpaceId, ThreadId},
     living_artifact::{INDEX_HTML, guess_mime, validate_rel_path},
-    ui::html_page::{Platform, Theme},
+    pr::Size as PrSize,
+    ui::{
+        artifact::{
+            ArtifactAutomationStatus, ArtifactAutomationView, ArtifactContextView,
+            ArtifactDeviceLoadView, ArtifactDeviceStatus, ArtifactDeviceView, ArtifactIdentityView,
+            ArtifactOwnerView, ArtifactPrView, ArtifactProfileView, ArtifactProjectView,
+            ArtifactQuotaView, ArtifactScopeView, ArtifactSpaceView, ArtifactSummaryView,
+            ArtifactThreadPrView, ArtifactThreadState, ArtifactThreadView,
+        },
+        html_page::{Platform, Theme},
+    },
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -41,148 +53,207 @@ pub fn sample_check_fixtures(
     version: u64,
 ) -> Value {
     let now_ms: u64 = 1_767_000_000_000;
-    let project_id = if scope_kind == "project" {
-        scope_id.to_owned()
-    } else {
-        "01SAMPLEPROJECT00000000000".to_owned()
+    let device_id = DeviceId::made_at(1);
+    let profile_id = ProfileId::made_at(2);
+    let default_project = ProjectId::made_at(3);
+    let default_space = SpaceId::made_at(4);
+    let default_thread = ThreadId::made_at(5);
+    let second_thread = ThreadId::made_at(6);
+    let automation_id = AutomationId::made_at(7);
+    let parsed_artifact_id = artifact_id
+        .parse::<LivingArtifactId>()
+        .unwrap_or_else(|_| LivingArtifactId::made_at(8));
+
+    let (scope, thread_id, space_id, project_id) = match scope_kind {
+        "project" => {
+            let pid = scope_id.parse::<ProjectId>().unwrap_or(default_project);
+            (
+                ArtifactScopeView::Project { id: pid },
+                None,
+                None,
+                Some(pid),
+            )
+        }
+        "space" => {
+            let sid = scope_id.parse::<SpaceId>().unwrap_or(default_space);
+            (
+                ArtifactScopeView::Space { id: sid },
+                Some(default_thread),
+                Some(sid),
+                Some(default_project),
+            )
+        }
+        _ => {
+            let tid = scope_id.parse::<ThreadId>().unwrap_or(default_thread);
+            (
+                ArtifactScopeView::Thread { id: tid },
+                Some(tid),
+                None,
+                Some(default_project),
+            )
+        }
     };
-    let space_id = if scope_kind == "space" {
-        Some(scope_id.to_owned())
-    } else {
-        None
-    };
-    let thread_id = if scope_kind == "thread" {
-        Some(scope_id.to_owned())
-    } else {
-        Some("01SAMPLETHREAD000000000001".to_owned())
-    };
-    json!({
-        "context": {
-            "artifact": artifact_id,
-            "name": artifact_name,
-            "version": version,
-            "scope_kind": scope_kind,
-            "scope_id": scope_id,
-            "thread_id": thread_id,
-            "space_id": space_id,
-            "project_id": project_id,
-            "project_name": "sample-project",
-            "space_name": space_id.as_ref().map(|_| "Sample Space"),
+    let effective_project = project_id.unwrap_or(default_project);
+    let effective_space = space_id.unwrap_or(default_space);
+    let effective_thread = thread_id.unwrap_or(default_thread);
+
+    let context = ArtifactContextView {
+        artifact: ArtifactIdentityView {
+            id: parsed_artifact_id,
+            name: artifact_name.to_owned(),
+            icon: Some("layout-grid".to_owned()),
+            version,
+            scope,
+            has_errors: false,
         },
-        "devices": [
-            {
-                "id": "01SAMPLEDEVICE000000000001",
-                "name": "workstation",
-                "kind": "computer",
-                "online": true,
-                "status": "online",
-                "os": "linux",
-                "arch": "x86_64",
-                "tags": ["linux", "x86-64"],
-                "busy": 1,
-                "limit": 4,
-                "load": {
-                    "cpu_percent": 28,
-                    "memory_used_bytes": 12_884_901_888u64,
-                    "memory_total_bytes": 34_359_738_368u64,
-                    "disk_used_bytes": 120_000_000_000u64,
-                    "disk_total_bytes": 500_000_000_000u64,
-                }
-            }
-        ],
-        "profiles": [
-            {
-                "id": "01SAMPLEPROFILE00000000001",
-                "name": "Primary",
-                "harness": "sample",
-                "default_model": "sample-model",
-                "has_sign_in": true,
-                "quota": {
-                    "left_percent": 74,
-                    "window_label": "week",
-                    "resets_at_ms": now_ms + 86_400_000,
-                }
-            }
-        ],
-        "projects": [
-            {
-                "id": project_id,
-                "name": "sample-project",
-                "remote": "https://github.com/example/sample-project",
-                "devices": ["01SAMPLEDEVICE000000000001"],
-            }
-        ],
-        "spaces": [
-            {
-                "id": space_id.clone().unwrap_or_else(|| "01SAMPLESPACE0000000000001".to_owned()),
-                "name": "Sample Space",
-                "thread_id": "01SAMPLETHREAD000000000001",
-                "pinned": true,
-            }
-        ],
-        "threads": [
-            {
-                "id": "01SAMPLETHREAD000000000001",
-                "title": "Sample active thread",
-                "state": "working",
-                "project_id": project_id,
-                "space_id": space_id,
-                "device_id": "01SAMPLEDEVICE000000000001",
-                "model": "sample-model",
-                "unread": false,
-                "pinned": false,
-                "archived": false,
-                "updated_at_ms": now_ms,
-            },
-            {
-                "id": "01SAMPLETHREAD000000000002",
-                "title": "Sample finished thread",
-                "state": "idle",
-                "project_id": project_id,
-                "space_id": space_id,
-                "device_id": "01SAMPLEDEVICE000000000001",
-                "model": "sample-model",
-                "unread": true,
-                "pinned": false,
-                "archived": false,
-                "updated_at_ms": now_ms - 300_000,
-            }
-        ],
-        "prs": [
-            {
-                "thread_id": "01SAMPLETHREAD000000000001",
-                "project_id": project_id,
-                "number": 42,
-                "title": "Sample pull request",
-                "url": "https://github.com/example/sample-project/pull/42",
-                "state": "open",
-                "checks": "passing",
-                "draft": false,
-            }
-        ],
-        "artifacts": [
-            {
-                "id": artifact_id,
-                "name": artifact_name,
-                "icon": "layout-grid",
-                "scope_kind": scope_kind,
-                "scope_id": scope_id,
-                "version": version,
-                "has_errors": false,
-                "pinned": false,
-                "archived": false,
-                "updated_at_ms": now_ms,
-            }
-        ],
-        "automations": [
-            {
-                "id": "01SAMPLEAUTO00000000000001",
-                "name": "Sample scheduled check",
-                "enabled": true,
-                "schedule": "0 * * * *",
-                "last_run_at_ms": now_ms - 3_600_000,
-            }
-        ],
+        thread_id,
+        space_id,
+        project_id,
+    };
+    let devices = vec![ArtifactDeviceView {
+        id: device_id,
+        name: "workstation".to_owned(),
+        status: ArtifactDeviceStatus::Online,
+        is_online: true,
+        seen_ms: Some(now_ms),
+        system: "linux".to_owned(),
+        machine: Some("x86_64".to_owned()),
+        tags: vec!["linux".to_owned(), "x86-64".to_owned()],
+        problems_count: 0,
+        load: Some(ArtifactDeviceLoadView {
+            cores: 8,
+            cpu_percent: 28,
+            average: 1.4,
+            memory_used_bytes: 12_884_901_888,
+            memory_total_bytes: 34_359_738_368,
+            disk_used_bytes: 120_000_000_000,
+            disk_total_bytes: 500_000_000_000,
+            most_turns: 4,
+        }),
+    }];
+    let profiles = vec![ArtifactProfileView {
+        id: profile_id,
+        name: "Primary".to_owned(),
+        harness: "sample".to_owned(),
+        group: None,
+        needs_sign_in: false,
+        quotas: vec![ArtifactQuotaView {
+            limit: "weekly".to_owned(),
+            name: "Weekly".to_owned(),
+            window: "week".to_owned(),
+            used_percent: 26.0,
+            left_percent: Some(74.0),
+            resets_at_ms: Some(now_ms + 86_400_000),
+            as_of_ms: now_ms,
+        }],
+    }];
+    let projects = vec![ArtifactProjectView {
+        id: effective_project,
+        name: "sample-project".to_owned(),
+        group: None,
+        remote: Some("https://github.com/example/sample-project".to_owned()),
+        is_for_chats: false,
+        is_folder: false,
+        devices: vec![device_id],
+    }];
+    let spaces = vec![ArtifactSpaceView {
+        id: effective_space,
+        name: "Sample Space".to_owned(),
+        group: None,
+        thread_id: effective_thread,
+        owner_device_id: device_id,
+        linked_projects: vec![effective_project],
+        has_begun: true,
+        unavailable: false,
+    }];
+    let threads = vec![
+        ArtifactThreadView {
+            id: effective_thread,
+            title: "Sample active thread".to_owned(),
+            state: ArtifactThreadState::Working,
+            project: Some(effective_project),
+            space: space_id,
+            device: device_id,
+            profile: profile_id,
+            model: "sample-model".to_owned(),
+            parent: None,
+            pinned: false,
+            unread: false,
+            archived: false,
+            is_sandboxed: false,
+            updated_at_ms: now_ms,
+            pr: Some(ArtifactThreadPrView {
+                number: 42,
+                title: "Sample pull request".to_owned(),
+                state: PrState::Open,
+                url: "https://github.com/example/sample-project/pull/42".to_owned(),
+            }),
+        },
+        ArtifactThreadView {
+            id: second_thread,
+            title: "Sample finished thread".to_owned(),
+            state: ArtifactThreadState::Quiet,
+            project: Some(effective_project),
+            space: space_id,
+            device: device_id,
+            profile: profile_id,
+            model: "sample-model".to_owned(),
+            parent: None,
+            pinned: false,
+            unread: true,
+            archived: false,
+            is_sandboxed: false,
+            updated_at_ms: now_ms - 300_000,
+            pr: None,
+        },
+    ];
+    let prs = vec![ArtifactPrView {
+        id: "sample-project#42".to_owned(),
+        number: 42,
+        title: "Sample pull request".to_owned(),
+        url: "https://github.com/example/sample-project/pull/42".to_owned(),
+        state: PrState::Open,
+        status: Some(PrStatus::Ready),
+        size: Some(PrSize {
+            added: 120,
+            removed: 34,
+            files: 5,
+        }),
+    }];
+    let artifacts = vec![ArtifactSummaryView {
+        id: parsed_artifact_id,
+        name: artifact_name.to_owned(),
+        icon: Some("layout-grid".to_owned()),
+        scope,
+        version,
+        updated_at_ms: now_ms,
+        has_errors: false,
+        archived: false,
+        pinned: false,
+    }];
+    let automations = vec![ArtifactAutomationView {
+        id: automation_id,
+        name: "Sample scheduled check".to_owned(),
+        enabled: true,
+        owner: ArtifactOwnerView::Project {
+            id: effective_project,
+        },
+        last_status: Some(ArtifactAutomationStatus::Reported),
+        last_started_at_ms: Some(now_ms - 3_600_000),
+        next_run_ms: Some(now_ms + 3_600_000),
+        consecutive_failures: 0,
+        findings_count: 1,
+    }];
+    json!({
+        "context": context,
+        "devices": devices,
+        "profiles": profiles,
+        "projects": projects,
+        "spaces": spaces,
+        "threads": threads,
+        "prs": prs,
+        "artifacts": artifacts,
+        "automations": automations,
     })
 }
 
@@ -304,6 +375,15 @@ const isCheckMode = checkFixtures !== null;
 const { port1: port, port2: remotePort } = new MessageChannel();
 if (!isCheckMode) {
   parent.postMessage({ view: 1 }, "*", [remotePort]);
+  let readySent = false;
+  const sendReady = () => {
+    if (readySent) return;
+    readySent = true;
+    parent.postMessage({ ready: 1 }, "*");
+  };
+  const scheduleReady = () => requestAnimationFrame(() => requestAnimationFrame(sendReady));
+  if (document.readyState === "complete") scheduleReady();
+  else window.addEventListener("load", scheduleReady, { once: true });
 }
 const postRaw = (req) => {
   if (!isCheckMode) parent.postMessage({ request: JSON.stringify(req) }, "*");
@@ -461,6 +541,8 @@ port.onmessage = ({ data }) => {
         try { fn(cloneObj(ev.data)); } catch (_) {}
       }
     }
+  } else if (ev.type === "view_state") {
+    curViewState = (ev.state !== undefined && ev.state !== null) ? ev.state : null;
   }
 };
 
@@ -577,10 +659,24 @@ const bytesToBase64 = (bytes) => {
 };
 
 let viewTimer = null;
+let viewDirty = false;
+let lastViewSentAt = 0;
 const flushViewState = () => {
-  viewTimer = null;
+  if (viewTimer !== null) {
+    clearTimeout(viewTimer);
+    viewTimer = null;
+  }
+  if (!viewDirty || isCheckMode) return;
+  viewDirty = false;
+  lastViewSentAt = Date.now();
   postRaw({ type: "view_state", state: curViewState });
 };
+if (!isCheckMode) {
+  window.addEventListener("pagehide", flushViewState);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushViewState();
+  });
+}
 
 const meh = {
   state: {
@@ -639,8 +735,13 @@ const meh = {
       }
       curViewState = JSON.parse(serialized);
       if (!isCheckMode) {
-        if (viewTimer !== null) clearTimeout(viewTimer);
-        viewTimer = setTimeout(flushViewState, 120);
+        viewDirty = true;
+        const elapsed = Date.now() - lastViewSentAt;
+        if (elapsed >= 120) {
+          flushViewState();
+        } else if (viewTimer === null) {
+          viewTimer = setTimeout(flushViewState, 120 - elapsed);
+        }
       }
     },
   },

@@ -10,7 +10,7 @@ use crate::{
         MAX_ARTIFACT_MESSAGE_BYTES, MAX_DIAGNOSTIC_MESSAGE_BYTES, MAX_DIAGNOSTIC_SOURCE_BYTES,
         StateOp, sanitize_diagnostic_text,
     },
-    ui::html_page::{Platform, Theme, sanitize_prompt},
+    ui::html_page::{Platform, Theme, is_hidden_format_char, sanitize_prompt},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -208,7 +208,13 @@ impl ArtifactRequest {
                 if name.trim().is_empty() {
                     return Err("download filename cannot be empty".to_owned());
                 }
-                let estimated = data_base64.len() / 4 * 3;
+                let padding = data_base64
+                    .bytes()
+                    .rev()
+                    .take(2)
+                    .take_while(|&b| b == b'=')
+                    .count();
+                let estimated = (data_base64.len() / 4) * 3 - padding;
                 if estimated > MAX_ARTIFACT_DOWNLOAD_BYTES {
                     return Err(format!(
                         "download exceeds {MAX_ARTIFACT_DOWNLOAD_BYTES} bytes"
@@ -248,7 +254,9 @@ impl ArtifactRequest {
                     || trimmed.starts_with("mailto:");
                 if trimmed.is_empty()
                     || trimmed.len() > MAX_ARTIFACT_URL_BYTES
-                    || trimmed.chars().any(char::is_control)
+                    || trimmed
+                        .chars()
+                        .any(|c| c.is_control() || is_hidden_format_char(c))
                     || !allowed_scheme
                 {
                     return Err(
@@ -355,6 +363,10 @@ pub enum ArtifactEvent {
         topic: ArtifactQueryTopic,
         data: ArtifactTopicData,
     },
+    ViewState {
+        #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
+        state: Value,
+    },
 }
 
 #[cfg(test)]
@@ -422,6 +434,48 @@ mod tests {
             ArtifactRequest::parse(
                 &json!({"type": "view_state", "state": "x".repeat(MAX_ARTIFACT_VIEW_STATE_BYTES + 1)})
                     .to_string()
+            )
+            .is_err()
+        );
+        assert!(
+            ArtifactRequest::parse(
+                &json!({"type": "open_link", "id": 11, "url": "https://example.com/\u{202E}txt"})
+                    .to_string()
+            )
+            .is_err()
+        );
+        assert!(
+            ArtifactRequest::parse(
+                &json!({"type": "open_link", "id": 12, "url": "https://exa\u{200B}mple.com"})
+                    .to_string()
+            )
+            .is_err()
+        );
+        let exact_4mib_b64 = format!("{}==", "A".repeat(5_592_406));
+        assert!(
+            ArtifactRequest::parse(
+                &json!({
+                    "type": "download",
+                    "id": 13,
+                    "name": "export.bin",
+                    "mime": "application/octet-stream",
+                    "data_base64": exact_4mib_b64
+                })
+                .to_string()
+            )
+            .is_ok()
+        );
+        let over_4mib_b64 = format!("{}A=", "A".repeat(5_592_406));
+        assert!(
+            ArtifactRequest::parse(
+                &json!({
+                    "type": "download",
+                    "id": 14,
+                    "name": "export.bin",
+                    "mime": "application/octet-stream",
+                    "data_base64": over_4mib_b64
+                })
+                .to_string()
             )
             .is_err()
         );

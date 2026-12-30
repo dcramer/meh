@@ -287,6 +287,33 @@ impl ArtifactView {
             .update(cx, |frame, _| frame.host.cancel_eval())
     }
 
+    pub fn displayed_version(&self, cx: &App) -> Option<u64> {
+        self.mounted
+            .as_ref()
+            .and_then(|mounted| mounted.frame.read(cx).host.displayed_version())
+    }
+
+    pub fn active_eval_id(&self, cx: &App) -> Option<String> {
+        self.mounted.as_ref().and_then(|mounted| {
+            mounted
+                .frame
+                .read(cx)
+                .host
+                .active_eval_id()
+                .map(str::to_owned)
+        })
+    }
+
+    pub fn is_request_current(
+        &self,
+        req: meh_client::artifact_host::ArtifactRequestRef,
+        cx: &App,
+    ) -> bool {
+        self.mounted
+            .as_ref()
+            .is_some_and(|mounted| mounted.frame.read(cx).host.is_request_current(req))
+    }
+
     pub fn begin_capture(&mut self, cx: &mut Context<Self>) {
         if let Some(mounted) = &self.mounted {
             mounted

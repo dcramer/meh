@@ -185,6 +185,8 @@ pub struct ArtifactHost<V> {
     is_covered: bool,
     look: Option<ThemePalette>,
     look_dirty: bool,
+    pending_look_dirty: bool,
+    pending_view_dirty: bool,
     state_dirty: bool,
     reload_pending: bool,
     crashes: Crashes,
@@ -210,6 +212,8 @@ impl<V: View> ArtifactHost<V> {
             is_covered: false,
             look: None,
             look_dirty: false,
+            pending_look_dirty: false,
+            pending_view_dirty: false,
             state_dirty: false,
             reload_pending: false,
             crashes: Crashes::default(),
@@ -249,6 +253,16 @@ impl<V: View> ArtifactHost<V> {
         self.loaded.as_ref().is_some_and(|loaded| loaded.has_loaded) && self.closed.is_none()
     }
 
+    pub fn displayed_version(&self) -> Option<u64> {
+        self.loaded.as_ref().map(|loaded| loaded.key.version)
+    }
+
+    pub fn is_request_current(&self, request: ArtifactRequestRef) -> bool {
+        self.loaded.as_ref().is_some_and(|loaded| {
+            loaded.document == request.document && loaded.pending_requests.contains(&request.id)
+        })
+    }
+
     pub fn active_eval_id(&self) -> Option<&str> {
         self.in_eval.as_ref().map(|(_, id)| id.as_str())
     }
@@ -256,6 +270,9 @@ impl<V: View> ArtifactHost<V> {
     pub fn start_eval(&mut self, eval_id: String, script: String) -> Result<(), &'static str> {
         if self.paused || !self.is_visible() {
             return Err("frame is not visible");
+        }
+        if self.pending_swap.is_some() {
+            return Err("artifact is updating");
         }
         if self.in_eval.is_some() {
             return Err("another evaluation is already running");
@@ -289,6 +306,8 @@ impl<V: View> ArtifactHost<V> {
         self.in_capture = false;
         self.closed = None;
         self.pending_swap = None;
+        self.pending_look_dirty = false;
+        self.pending_view_dirty = false;
         self.crashes.clear();
         if let Some(loaded) = &mut self.loaded {
             loaded.has_loaded = false;
@@ -341,6 +360,9 @@ impl<V: View> ArtifactHost<V> {
             return;
         }
         self.look = Some(*look);
+        if self.pending_swap.is_some() {
+            self.pending_look_dirty = true;
+        }
         if self.paused {
             self.look_dirty = true;
             return;
@@ -496,7 +518,11 @@ impl<V: View> ArtifactHost<V> {
         self.is_ready = false;
         self.in_eval = None;
         self.in_capture = false;
-        self.pending_swap = None;
+        self.pending_look_dirty = false;
+        self.pending_view_dirty = false;
+        if let Some(pending) = self.pending_swap.take() {
+            self.loaded = Some(pending);
+        }
         self.crashes.add();
         if let Some(loaded) = &mut self.loaded {
             loaded.has_loaded = false;
@@ -516,6 +542,8 @@ impl<V: View> ArtifactHost<V> {
         self.reload_pending = false;
         self.state_dirty = false;
         self.pending_swap = None;
+        self.pending_look_dirty = false;
+        self.pending_view_dirty = false;
         let Some(loaded) = self.loaded.take() else {
             return;
         };
@@ -539,6 +567,13 @@ impl<V: View> ArtifactHost<V> {
         pending: usize,
         has_conflict: bool,
     ) {
+        if let Some(swap) = &mut self.pending_swap {
+            swap.state = state.clone();
+            swap.state_rev = state_rev;
+            swap.state_schema_version = state_schema_version;
+            swap.pending_count = pending;
+            swap.has_conflict = has_conflict;
+        }
         let Some(loaded) = &mut self.loaded else {
             return;
         };
@@ -624,6 +659,22 @@ impl<V: View> ArtifactHost<V> {
                         store.revoke(old_doc);
                     }
                     self.in_eval = None;
+                    if std::mem::take(&mut self.pending_look_dirty)
+                        && let Some(look) = self.look
+                    {
+                        self.post_now(&ArtifactEvent::ThemeChanged {
+                            theme: look.page_theme(),
+                            style: look.page_style(),
+                        });
+                    }
+                    if std::mem::take(&mut self.pending_view_dirty) {
+                        let view_val = self
+                            .loaded
+                            .as_ref()
+                            .and_then(|l| self.current_view_state(l.key.gateway, l.key.artifact))
+                            .unwrap_or(Value::Null);
+                        self.post_now(&ArtifactEvent::ViewState { state: view_val });
+                    }
                     self.post_current_state();
                     return Some(ArtifactAction::Loaded);
                 }
@@ -639,11 +690,24 @@ impl<V: View> ArtifactHost<V> {
                     .is_some_and(|pending| pending.document == document)
                 {
                     self.pending_swap = None;
+                    self.pending_look_dirty = false;
+                    self.pending_view_dirty = false;
                     let mut store = self.server.0.lock().unwrap_or_else(PoisonError::into_inner);
                     store.revoke(document);
                     return None;
                 }
-                let loaded = self.loaded.as_mut().filter(|l| l.document == document)?;
+                let matches_loaded = self.loaded.as_ref().is_some_and(|l| l.document == document);
+                if !matches_loaded {
+                    return None;
+                }
+                if let Some(pending) = self.pending_swap.take() {
+                    self.pending_look_dirty = false;
+                    self.pending_view_dirty = false;
+                    self.loaded = Some(pending);
+                    self.load();
+                    return None;
+                }
+                let loaded = self.loaded.as_mut()?;
                 if loaded.loads > MAX_RELOADS {
                     self.close(KEEPS_LEAVING);
                 } else {
@@ -716,6 +780,19 @@ impl<V: View> ArtifactHost<V> {
                 }
             };
             return Some(ArtifactAction::EvalFinished { eval_id, reply });
+        }
+
+        if let ArtifactRequest::ViewState { state } = request {
+            let loaded = self.loaded.as_ref()?;
+            if state.is_null() {
+                self.view_state = None;
+            } else {
+                self.view_state = Some((loaded.key.gateway, loaded.key.artifact, state));
+            }
+            if self.pending_swap.is_some() {
+                self.pending_view_dirty = true;
+            }
+            return None;
         }
 
         if self.is_inspecting() {
@@ -889,15 +966,7 @@ impl<V: View> ArtifactHost<V> {
                     url: cleaned,
                 })
             }
-            ArtifactRequest::ViewState { state } => {
-                let loaded = self.loaded.as_ref()?;
-                if state.is_null() {
-                    self.view_state = None;
-                } else {
-                    self.view_state = Some((loaded.key.gateway, loaded.key.artifact, state));
-                }
-                None
-            }
+            ArtifactRequest::ViewState { .. } => None,
             ArtifactRequest::Toast { id, message } => {
                 if !has_activation {
                     self.post_now(&ArtifactEvent::Rejected {
@@ -1132,6 +1201,13 @@ impl<V: View> ArtifactHost<V> {
     }
 
     fn accept_state_mutate(&mut self, id: u64, ops: Vec<StateOp>) -> Option<ArtifactAction> {
+        if self.pending_swap.is_some() {
+            self.post_now(&ArtifactEvent::Rejected {
+                id,
+                reason: "Artifact is updating to a new version".to_owned(),
+            });
+            return None;
+        }
         let loaded = self.loaded.as_mut()?;
         if loaded.pending_requests.len() >= MAX_ARTIFACT_PENDING_REQUESTS {
             self.post_now(&ArtifactEvent::Rejected {
@@ -1192,7 +1268,10 @@ impl<V: View> ArtifactHost<V> {
             view_state,
             check_fixtures: None,
         };
+        self.pending_look_dirty = false;
+        self.pending_view_dirty = false;
         let Some((index_html, assets)) = prepare_bundle_assets(&pending.files, &options) else {
+            self.close("Missing index.html in artifact bundle");
             return;
         };
         let mut store = self.server.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1749,5 +1828,131 @@ mod tests {
                 .unwrap()
                 .contains("\"camera\":[12,34]")
         );
+    }
+
+    #[test]
+    fn pending_swap_guards_mutations_reconciles_state_theme_view_and_handles_crash_and_nav() {
+        let mut host = ArtifactHost::new(
+            MockView::default(),
+            "meh-app://frame/".into(),
+            Platform::Desktop,
+        );
+        host.set_look(&ThemePalette::of(crate::theme::Theme::MehDark, true));
+        let v1 = input(1, json!({"count": 1}));
+        let gw = v1.gateway;
+        let art = v1.summary.id;
+        host.show(v1);
+        host.handle_message(&json!({"type": "ready"}));
+        let token = host.token.clone();
+        let doc1 = host.loaded.as_ref().unwrap().document;
+        assert_eq!(
+            host.handle_message(&json!({"token": token, "type": "loaded", "document": doc1})),
+            Some(ArtifactAction::Loaded)
+        );
+        assert_eq!(host.displayed_version(), Some(1));
+
+        host.set_covered(true);
+        host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc1,
+            "message": json!({"type": "view_state", "state": {"tab": "map"}}).to_string(),
+            "user_activation": false
+        }));
+        assert_eq!(
+            host.view_state.as_ref().map(|(_, _, v)| v.clone()),
+            Some(json!({"tab": "map"}))
+        );
+        host.set_covered(false);
+
+        let link_action = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc1,
+            "message": json!({"type": "open_link", "id": 50, "url": "https://example.com"}).to_string(),
+            "user_activation": true
+        }));
+        let link_req = match link_action {
+            Some(ArtifactAction::OpenLink { request, .. }) => request,
+            other => panic!("expected OpenLink, got {other:?}"),
+        };
+        assert!(host.is_request_current(link_req));
+
+        let mut v2 = input(2, json!({"count": 2}));
+        v2.gateway = gw;
+        v2.summary.id = art;
+        host.show(v2);
+        assert_eq!(host.displayed_version(), Some(1));
+        assert!(
+            host.start_eval("eval-swap".into(), "return 1;".into())
+                .is_err()
+        );
+
+        let rejected_v1_mutate = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc1,
+            "message": json!({"type": "state_mutate", "id": 51, "ops": [{"op": "set", "path": ["count"], "value": 99}]}).to_string(),
+            "user_activation": false
+        }));
+        assert!(rejected_v1_mutate.is_none());
+
+        host.update_state(json!({"count": 42}), 7, 2, 0, false);
+        host.set_look(&ThemePalette::of(crate::theme::Theme::MehLight, false));
+        host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc1,
+            "message": json!({"type": "view_state", "state": {"tab": "economy"}}).to_string(),
+            "user_activation": false
+        }));
+
+        let doc2 = host.pending_swap.as_ref().unwrap().document;
+        let before = host.view().ran.borrow().len();
+        assert_eq!(
+            host.handle_message(&json!({"token": token, "type": "loaded", "document": doc2})),
+            Some(ArtifactAction::Loaded)
+        );
+        assert_eq!(host.displayed_version(), Some(2));
+        assert!(!host.is_request_current(link_req));
+        let promoted_cmds = host.view().ran.borrow()[before..].join("\n");
+        assert!(promoted_cmds.contains("theme_changed"), "{promoted_cmds}");
+        assert!(promoted_cmds.contains("view_state"), "{promoted_cmds}");
+        assert!(promoted_cmds.contains("economy"), "{promoted_cmds}");
+        assert!(
+            promoted_cmds.contains("\\\"count\\\":42"),
+            "{promoted_cmds}"
+        );
+
+        let mut v3 = input(3, json!({"count": 43}));
+        v3.gateway = gw;
+        v3.summary.id = art;
+        host.show(v3);
+        host.crashed();
+        assert!(host.pending_swap.is_none());
+        assert_eq!(host.displayed_version(), Some(3));
+        host.handle_message(&json!({"type": "ready"}));
+        let doc3 = host.loaded.as_ref().unwrap().document;
+        assert_eq!(
+            host.handle_message(&json!({"token": token, "type": "loaded", "document": doc3})),
+            Some(ArtifactAction::Loaded)
+        );
+
+        let mut v4 = input(4, json!({"count": 44}));
+        v4.gateway = gw;
+        v4.summary.id = art;
+        host.show(v4);
+        host.handle_message(&json!({"token": token, "type": "navigated_away", "document": doc3}));
+        assert!(host.pending_swap.is_none());
+        assert_eq!(host.displayed_version(), Some(4));
+
+        let mut bad_v5 = input(5, json!({}));
+        bad_v5.gateway = gw;
+        bad_v5.summary.id = art;
+        bad_v5.files.clear();
+        let doc4 = host.loaded.as_ref().unwrap().document;
+        host.handle_message(&json!({"token": token, "type": "loaded", "document": doc4}));
+        host.show(bad_v5);
+        assert!(host.closed_reason().is_some());
     }
 }

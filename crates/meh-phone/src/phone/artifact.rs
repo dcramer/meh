@@ -807,6 +807,14 @@ impl Actor {
         };
         match action {
             ArtifactAction::Loaded => {
+                self.artifact.clear_stale_pending_link();
+                if self.artifact.active_eval().is_some() && self.artifact.active_eval_id().is_none()
+                {
+                    self.clear_active_eval_for_reload(
+                        artifact,
+                        "artifact updated while inspecting",
+                    );
+                }
                 self.push_artifact_inspect_state();
                 self.tell_artifact();
             }
@@ -1044,8 +1052,9 @@ impl Actor {
                 }
             }
             ArtifactAction::OpenLink { request: req, url } => {
-                let ask = self.artifact.confirm_link(req, url);
-                self.tell(ask);
+                if let Some(ask) = self.artifact.confirm_link(req, url) {
+                    self.tell(ask);
+                }
             }
             ArtifactAction::Toast {
                 request: req,
@@ -1114,7 +1123,7 @@ impl Actor {
 
     pub(super) fn answer_artifact_confirmation(&mut self, number: u64, yes: bool) {
         if let Some((req, url, confirmed)) = self.artifact.answer_confirmation(number, yes) {
-            if confirmed {
+            if confirmed && self.artifact.is_request_current(req) {
                 self.open_link(&url);
                 self.artifact.resolve_ok(req);
             } else {

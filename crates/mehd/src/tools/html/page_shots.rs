@@ -199,7 +199,7 @@ impl Session<'_> {
             ),
         ]);
         let sized = (viewport.size, viewport.is_dark());
-        let target = self.chrome.opens(HOST_URL, pages, sized).await?;
+        let target = self.chrome.opens(HOST_URL, pages, sized, false).await?;
         self.chrome.waits_for = "its first frame";
         let tree = self.chrome.ask("Page.getFrameTree", json!({})).await?;
         let frame = &tree["frameTree"]["childFrames"][0]["frame"]["id"];

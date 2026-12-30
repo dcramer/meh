@@ -189,13 +189,33 @@ impl ArtifactView {
 
     pub fn current_inspect_state(&self) -> ArtifactInspectState {
         ArtifactInspectState {
-            version: self.loaded_version.unwrap_or(0),
+            version: self
+                .host
+                .displayed_version()
+                .or(self.loaded_version)
+                .unwrap_or(0),
             visible: self.active.is_some()
                 && self.visible
                 && !self.deleted
                 && self.host.is_visible(),
             eval_allowed: self.eval_allowed,
             seq: self.inspect_seq,
+        }
+    }
+
+    pub fn active_eval_id(&self) -> Option<&str> {
+        self.host.active_eval_id()
+    }
+
+    pub fn is_request_current(&self, req: ArtifactRequestRef) -> bool {
+        self.host.is_request_current(req)
+    }
+
+    pub fn clear_stale_pending_link(&mut self) {
+        if let Some((_, req, _)) = &self.pending_link
+            && !self.host.is_request_current(*req)
+        {
+            self.pending_link = None;
         }
     }
 
@@ -327,20 +347,25 @@ impl ArtifactView {
         self.host.reject(req, reason);
     }
 
-    pub fn confirm_link(&mut self, req: ArtifactRequestRef, url: String) -> Value {
-        if let Some((_, prev_req, _)) = self.pending_link.take() {
-            self.host.reject(prev_req, "Cancelled");
+    pub fn confirm_link(&mut self, req: ArtifactRequestRef, url: String) -> Option<Value> {
+        if let Some((_, existing_req, _)) = &self.pending_link {
+            if self.host.is_request_current(*existing_req) {
+                self.host
+                    .reject(req, "Another confirmation is already open");
+                return None;
+            }
+            self.pending_link = None;
         }
         self.confirm_seq = self.confirm_seq.wrapping_add(1);
         let number = self.confirm_seq;
         let question = format!("Open this link?\n\n{url}");
         self.pending_link = Some((number, req, url));
-        json!({
+        Some(json!({
             "heard": "confirm_artifact_action",
             "number": number,
             "question": question,
             "button": "Open link",
-        })
+        }))
     }
 
     pub fn answer_confirmation(

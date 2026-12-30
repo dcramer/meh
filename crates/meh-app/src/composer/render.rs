@@ -480,8 +480,29 @@ impl Shell {
             return None;
         };
         let reply = self.reply_to(window, cx)?;
+        if reply.is_open_only
+            && self
+                .hub
+                .read(cx)
+                .drafts()
+                .artifact_origin(&Of::Thread(thread))
+                .is_some()
+        {
+            return None;
+        }
         let look = look(cx);
-        let shown = meh_client::replies::present(&reply);
+        let mut shown = meh_client::replies::present(&reply);
+        if let meh_proto::event::ReplyTarget::LivingArtifact { id, .. } = &reply.to
+            && let Some(icon) = self
+                .hub
+                .read(cx)
+                .index
+                .living_artifacts
+                .get(id)
+                .and_then(|summary| summary.icon.as_deref())
+        {
+            shown.icon = Some(ui::known_icon(icon).to_owned());
+        }
         let destination = meh_client::replies::destination(&reply);
         let is_file = shown.icon.is_some();
         let is_open_only = reply.is_open_only;
@@ -495,7 +516,7 @@ impl Shell {
                     .map(std::path::Path::to_path_buf)
             })
             .flatten();
-        let ambient_target = reply.to.clone();
+        let ambient_key = crate::composer::ambient_suppression_key(&reply.to);
         let clear_label = if is_open_only {
             "Dismiss context"
         } else {
@@ -507,11 +528,14 @@ impl Shell {
                 if is_open_only {
                     shell
                         .suppressed_ambient
-                        .insert((thread, ambient_target.clone()));
+                        .insert((thread, ambient_key.clone()));
                     cx.notify();
                 } else {
                     if let Some((active_thread, ambient)) = shell.raw_ambient_reply(window, cx) {
-                        shell.suppressed_ambient.insert((active_thread, ambient.to));
+                        shell.suppressed_ambient.insert((
+                            active_thread,
+                            crate::composer::ambient_suppression_key(&ambient.to),
+                        ));
                     }
                     shell.hub.update(cx, |hub, cx| {
                         hub.set_reply_to(&Of::Thread(thread), None, cx)

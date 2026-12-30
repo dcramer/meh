@@ -283,7 +283,12 @@ impl LivingArtifactView {
 
     fn current_inspect_state(&self, cx: &App) -> ArtifactInspectState {
         ArtifactInspectState {
-            version: self.loaded_version.unwrap_or(0),
+            version: self
+                .view
+                .read(cx)
+                .displayed_version(cx)
+                .or(self.loaded_version)
+                .unwrap_or(0),
             visible: self.is_shown && !self.deleted && self.view.read(cx).is_visible(cx),
             eval_allowed: self.eval_allowed,
             seq: self.inspect_seq,
@@ -985,6 +990,9 @@ impl LivingArtifactView {
     ) {
         match action {
             ArtifactAction::Loaded => {
+                if self.active_eval.is_some() && self.view.read(cx).active_eval_id(cx).is_none() {
+                    self.clear_active_eval_for_reload("artifact updated while inspecting", cx);
+                }
                 self.push_inspect_state(cx);
                 cx.notify();
             }
@@ -1166,8 +1174,8 @@ impl LivingArtifactView {
                 });
                 cx.spawn(async move |this, cx| {
                     let confirmed = rx.await.is_ok();
-                    let _ = this.update(cx, |_, cx| {
-                        if confirmed {
+                    let _ = this.update(cx, |this, cx| {
+                        if confirmed && this.view.read(cx).is_request_current(req, cx) {
                             cx.emit(CardEvent::OpenLink(url));
                             Self::reply_ok(&frame, req, cx);
                         } else {

@@ -1,8 +1,16 @@
 import type { FrameCommand, FrameEvent } from "../proto.ts";
 import { MAX_FRAME_MESSAGE_BYTES } from "./limits.ts";
 
-type LoadedPage = { document: number; frame: HTMLIFrameElement; port: MessagePort | null };
+type LoadedPage = {
+  document: number;
+  frame: HTMLIFrameElement;
+  port: MessagePort | null;
+  readyTimer: number | null;
+  queued: string[];
+};
 
+const MAX_PENDING_QUEUED_REQUESTS = 64;
+const SWAP_READY_TIMEOUT_MS = 1500;
 const encoder = new TextEncoder();
 const ipc = (window as unknown as { ipc: { postMessage(message: string): void } }).ipc;
 let token = "";
@@ -13,8 +21,13 @@ const hasActivation = () => navigator.userActivation?.isActive === true;
 const send = (event: FrameEvent) => ipc.postMessage(JSON.stringify({ token, ...event }));
 
 function removePage(page: LoadedPage | null) {
-  page?.port?.close();
-  page?.frame.remove();
+  if (!page) return;
+  if (page.readyTimer !== null) {
+    clearTimeout(page.readyTimer);
+    page.readyTimer = null;
+  }
+  page.port?.close();
+  page.frame.remove();
 }
 
 function unload() {
@@ -34,17 +47,35 @@ function makeFrame(url: string, title: string, isPending: boolean): HTMLIFrameEl
   return frame;
 }
 
+function promotePending(incoming: LoadedPage) {
+  if (pending !== incoming || !incoming.port) return;
+  if (incoming.readyTimer !== null) {
+    clearTimeout(incoming.readyTimer);
+    incoming.readyTimer = null;
+  }
+  incoming.frame.removeAttribute("data-pending");
+  removePage(loaded);
+  loaded = incoming;
+  pending = null;
+  send({ type: "loaded", document: incoming.document });
+  const queued = incoming.queued.splice(0);
+  for (const message of queued) {
+    if (loaded !== incoming) break;
+    send({ type: "message", document: incoming.document, message, user_activation: false });
+  }
+}
+
 function load(documentId: number, url: string, title: string, swap: boolean) {
   if (swap && loaded?.port) {
     removePage(pending);
     const frame = makeFrame(url, title, true);
-    pending = { document: documentId, frame, port: null };
+    pending = { document: documentId, frame, port: null, readyTimer: null, queued: [] };
     document.body.append(frame);
     return;
   }
   unload();
   const frame = makeFrame(url, title, false);
-  loaded = { document: documentId, frame, port: null };
+  loaded = { document: documentId, frame, port: null, readyTimer: null, queued: [] };
   document.body.append(frame);
 }
 
@@ -81,14 +112,28 @@ addEventListener("message", ({ source, data, ports }: MessageEvent<unknown>) => 
       pending = null;
       return send({ type: "navigated_away", document: incoming.document });
     }
+    if ("ready" in data) {
+      if (incoming.port) promotePending(incoming);
+      return;
+    }
+    if ("request" in data) {
+      const { request: message } = data;
+      if (
+        !incoming.port ||
+        typeof message !== "string" ||
+        encoder.encode(message).length > MAX_FRAME_MESSAGE_BYTES ||
+        incoming.queued.length >= MAX_PENDING_QUEUED_REQUESTS
+      ) {
+        return;
+      }
+      incoming.queued.push(message);
+      return;
+    }
     const [port] = ports;
     if (!("view" in data) || !port || incoming.port) return;
     incoming.port = port;
-    incoming.frame.removeAttribute("data-pending");
-    removePage(loaded);
-    loaded = incoming;
-    pending = null;
-    return send({ type: "loaded", document: incoming.document });
+    incoming.readyTimer = window.setTimeout(() => promotePending(incoming), SWAP_READY_TIMEOUT_MS);
+    return;
   }
   if (!loaded || source !== loaded.frame.contentWindow) return;
   const { document: from } = loaded;

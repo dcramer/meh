@@ -40,6 +40,29 @@ const MOST_ROWS: usize = 14;
 const REPEAT_FOLLOWS_RELEASE_WITHIN: Duration = Duration::from_millis(40);
 const FIRST_REPEAT_WITHIN: Duration = Duration::from_millis(1200);
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum AmbientSuppressionKey {
+    LivingArtifact(meh_proto::id::LivingArtifactId),
+    File(String),
+    Block(meh_proto::artifact::ArtifactRef),
+    Other(meh_proto::event::ReplyTarget),
+}
+
+pub(crate) fn ambient_suppression_key(
+    target: &meh_proto::event::ReplyTarget,
+) -> AmbientSuppressionKey {
+    match target {
+        meh_proto::event::ReplyTarget::LivingArtifact { id, .. } => {
+            AmbientSuppressionKey::LivingArtifact(*id)
+        }
+        meh_proto::event::ReplyTarget::File { path, .. } => {
+            AmbientSuppressionKey::File(path.clone())
+        }
+        meh_proto::event::ReplyTarget::Block { at, .. } => AmbientSuppressionKey::Block(*at),
+        other => AmbientSuppressionKey::Other(other.clone()),
+    }
+}
+
 #[derive(Default)]
 pub struct PromptEnterGuard {
     armed_at: Option<Instant>,
@@ -586,7 +609,7 @@ impl Shell {
         let (thread, reply) = self.raw_ambient_reply(window, cx)?;
         if self
             .suppressed_ambient
-            .contains(&(thread, reply.to.clone()))
+            .contains(&(thread, ambient_suppression_key(&reply.to)))
         {
             return None;
         }
@@ -598,7 +621,8 @@ impl Shell {
         thread: ThreadId,
         target: &meh_proto::event::ReplyTarget,
     ) {
-        self.suppressed_ambient.remove(&(thread, target.clone()));
+        self.suppressed_ambient
+            .remove(&(thread, ambient_suppression_key(target)));
     }
 
     fn reply_to(&self, window: &Window, cx: &App) -> Option<meh_proto::event::ReplyTo> {

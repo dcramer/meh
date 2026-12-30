@@ -413,16 +413,19 @@ struct ArtifactPage: View {
             isPresented: Binding(
                 get: { gateway.artifact.confirmation != nil },
                 set: { shown in
-                    if !shown, let asked = gateway.artifact.confirmation {
-                        gateway.artifact.answer(asked, false)
+                    if !shown {
+                        Task { @MainActor in
+                            if let asked = gateway.artifact.confirmation {
+                                gateway.artifact.answer(asked, false)
+                            }
+                        }
                     }
                 }
-            )
-        ) {
-            if let asked = gateway.artifact.confirmation {
-                Button(asked.button) { gateway.artifact.answer(asked, true) }
-                Button("Cancel", role: .cancel) { gateway.artifact.answer(asked, false) }
-            }
+            ),
+            presenting: gateway.artifact.confirmation
+        ) { asked in
+            Button(asked.button) { gateway.artifact.answer(asked, true) }
+            Button("Cancel", role: .cancel) { gateway.artifact.answer(asked, false) }
         }
         .onAppear { gateway.artifact.open(thread: thread, artifact: artifactId) }
         .onDisappear { gateway.artifact.closePanel() }

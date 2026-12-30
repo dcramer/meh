@@ -274,7 +274,7 @@ pub struct Shell {
     pub escape: EscapeKey,
     pub prompt_enter_guard: PromptEnterGuard,
     pub(crate) suppressed_ambient:
-        std::collections::HashSet<(ThreadId, meh_proto::event::ReplyTarget)>,
+        std::collections::HashSet<(ThreadId, crate::composer::AmbientSuppressionKey)>,
     pub talk: Option<Talk>,
     pub talk_key: TalkKey,
     pub(crate) standalone_artifact: Option<(
@@ -1920,8 +1920,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.suppressed_ambient
-            .remove(&(thread, reply_to.to.clone()));
+        self.suppressed_ambient.remove(&(
+            thread,
+            crate::composer::ambient_suppression_key(&reply_to.to),
+        ));
         self.hub.update(cx, |hub, cx| {
             hub.set_reply_to_with_snapshot(
                 &meh_client::drafts::Of::Thread(thread),

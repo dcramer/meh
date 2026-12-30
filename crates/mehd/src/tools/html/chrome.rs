@@ -119,15 +119,47 @@ impl ArtifactBundlePage {
         let mut out = BTreeMap::new();
         let look = self.look();
         if let Some(colours) = look["colours"].as_object() {
-            for (name, value) in colours {
-                if let Some(hex) = value.as_str() {
-                    out.insert(format!("--meh-{name}"), hex.to_owned());
+            let mappings = [
+                ("background", "ink"),
+                ("raised", "raise"),
+                ("raised-more", "raise_2"),
+                ("line", "branch"),
+                ("text", "text"),
+                ("quiet", "quiet"),
+                ("focus", "focus"),
+                ("needs-you", "needs_you"),
+                ("failed", "failed"),
+                ("news", "news"),
+                ("added", "added"),
+                ("removed", "removed"),
+            ];
+            for (css, key) in mappings {
+                if let Some(hex) = colours.get(key).and_then(Value::as_str) {
+                    out.insert(format!("--meh-{css}"), hex.to_owned());
                 }
             }
-            if let Some(bg) = colours.get("ink").and_then(Value::as_str) {
-                out.insert("--meh-background".to_owned(), bg.to_owned());
+            let terminal_fallbacks = [
+                ("red", "failed"),
+                ("green", "added"),
+                ("yellow", "needs_you"),
+                ("blue", "news"),
+                ("magenta", "merged"),
+                ("cyan", "focus"),
+            ];
+            for (css, key) in terminal_fallbacks {
+                if let Some(hex) = colours.get(key).and_then(Value::as_str) {
+                    out.insert(format!("--meh-{css}"), hex.to_owned());
+                }
             }
         }
+        out.insert(
+            "--meh-font".to_owned(),
+            "\"Geist\", system-ui, sans-serif".to_owned(),
+        );
+        out.insert(
+            "--meh-mono".to_owned(),
+            "\"Geist Mono\", ui-monospace, monospace".to_owned(),
+        );
         out
     }
 }
@@ -153,6 +185,8 @@ fn binary_answer_with_csp(mime: &str, csp: &str, bytes: &[u8]) -> Value {
         "responseHeaders": [
             header("Content-Type", mime),
             header("Content-Security-Policy", csp),
+            header("Access-Control-Allow-Origin", "*"),
+            header("Cross-Origin-Resource-Policy", "cross-origin"),
             header("X-Content-Type-Options", "nosniff"),
             header("Referrer-Policy", "no-referrer"),
         ],
@@ -330,6 +364,7 @@ impl Chrome {
         address: &str,
         pages: BTreeMap<String, Value>,
         (size, is_dark): ((u32, u32), bool),
+        touch: bool,
     ) -> Result<Value, String> {
         self.pages = pages;
         self.session = None;
@@ -352,6 +387,13 @@ impl Chrome {
             {"name": "prefers-reduced-motion", "value": "reduce"},
         ]});
         self.ask("Emulation.setEmulatedMedia", media).await?;
+        if touch {
+            self.ask(
+                "Emulation.setTouchEmulationEnabled",
+                json!({"enabled": true}),
+            )
+            .await?;
+        }
         self.resize(size.0, size.1).await?;
         self.waits_for = "the page to load";
         let opened = self.ask("Page.navigate", json!({"url": address})).await?;
@@ -412,10 +454,8 @@ impl Chrome {
             binary_answer_with_csp("text/html; charset=utf-8", &csp, &index_bytes),
         )]);
         let sized = ((bundle.width, FIRST_HEIGHT), bundle.is_dark);
-        self.opens(&index_url, pages, sized).await?;
-        if bundle.is_mobile {
-            self.resize_mode(bundle.width, FIRST_HEIGHT, true).await?;
-        }
+        self.opens(&index_url, pages, sized, bundle.is_mobile)
+            .await?;
         self.waits_for = "its fonts and its first frame";
         let card = &look["colours"]["raise"];
         self.evaluate(&format!("({ON_ITS_CARD})({card})")).await?;
@@ -437,8 +477,7 @@ impl Chrome {
         );
         let pictured = height.min(PICTURE_HEIGHT * MOST_PICTURES);
         self.waits_for = "a frame at its full height";
-        self.resize_mode(bundle.width, pictured, bundle.is_mobile)
-            .await?;
+        self.resize(bundle.width, pictured).await?;
         self.evaluate(IS_DRAWN).await?;
         self.waits_for = "its pictures";
         let mut pictures = vec![];
@@ -465,7 +504,7 @@ impl Chrome {
         address.set_fragment(Some(&encoded(&look.to_string())));
         let pages = BTreeMap::from([(ADDRESS.to_owned(), page.answer())]);
         let sized = ((page.width, FIRST_HEIGHT), page.is_dark);
-        self.opens(address.as_str(), pages, sized).await?;
+        self.opens(address.as_str(), pages, sized, false).await?;
         self.waits_for = "its fonts and its first frame";
         let card = &look["colours"]["raise"];
         self.evaluate(&format!("({ON_ITS_CARD})({card})")).await?;
@@ -513,17 +552,8 @@ impl Chrome {
     }
 
     async fn resize(&mut self, width: u32, height: u32) -> Result<Value, String> {
-        self.resize_mode(width, height, false).await
-    }
-
-    async fn resize_mode(
-        &mut self,
-        width: u32,
-        height: u32,
-        mobile: bool,
-    ) -> Result<Value, String> {
         let size =
-            json!({"width": width, "height": height, "deviceScaleFactor": 1, "mobile": mobile});
+            json!({"width": width, "height": height, "deviceScaleFactor": 1, "mobile": false});
         self.ask("Emulation.setDeviceMetricsOverride", size).await
     }
 
@@ -941,5 +971,58 @@ mod tests {
         assert!(csp.contains("sandbox allow-scripts allow-forms"));
         assert!(csp.contains("'wasm-unsafe-eval'"));
         assert!(csp.contains("media-src data: blob:"));
+        let answer = binary_answer_with_csp("application/javascript", &csp, b"export const x = 1;");
+        let headers = answer["responseHeaders"].as_array().unwrap();
+        assert!(
+            headers
+                .iter()
+                .any(|h| { h["name"] == "Access-Control-Allow-Origin" && h["value"] == "*" })
+        );
+
+        let bundle = ArtifactBundlePage {
+            artifact_id: "01ART".to_owned(),
+            artifact_name: "Demo".to_owned(),
+            scope_kind: "thread".to_owned(),
+            scope_id: "01THR".to_owned(),
+            version: 1,
+            files,
+            state: json!({}),
+            width: 390,
+            is_dark: true,
+            is_mobile: true,
+            script: None,
+        };
+        let vars = bundle.style_vars();
+        assert!(vars.contains_key("--meh-background"));
+        assert!(vars.contains_key("--meh-raised"));
+        assert!(vars.contains_key("--meh-needs-you"));
+        assert!(vars.contains_key("--meh-font"));
+        assert!(vars.contains_key("--meh-mono"));
+
+        let fixtures = sample_check_fixtures(
+            &meh_proto::id::LivingArtifactId::made_at(1).to_string(),
+            "Demo",
+            "thread",
+            &meh_proto::id::ThreadId::made_at(2).to_string(),
+            1,
+        );
+        let _: meh_proto::ui::artifact::ArtifactContextView =
+            serde_json::from_value(fixtures["context"].clone()).unwrap();
+        let _: Vec<meh_proto::ui::artifact::ArtifactDeviceView> =
+            serde_json::from_value(fixtures["devices"].clone()).unwrap();
+        let _: Vec<meh_proto::ui::artifact::ArtifactProfileView> =
+            serde_json::from_value(fixtures["profiles"].clone()).unwrap();
+        let _: Vec<meh_proto::ui::artifact::ArtifactProjectView> =
+            serde_json::from_value(fixtures["projects"].clone()).unwrap();
+        let _: Vec<meh_proto::ui::artifact::ArtifactSpaceView> =
+            serde_json::from_value(fixtures["spaces"].clone()).unwrap();
+        let _: Vec<meh_proto::ui::artifact::ArtifactThreadView> =
+            serde_json::from_value(fixtures["threads"].clone()).unwrap();
+        let _: Vec<meh_proto::ui::artifact::ArtifactPrView> =
+            serde_json::from_value(fixtures["prs"].clone()).unwrap();
+        let _: Vec<meh_proto::ui::artifact::ArtifactSummaryView> =
+            serde_json::from_value(fixtures["artifacts"].clone()).unwrap();
+        let _: Vec<meh_proto::ui::artifact::ArtifactAutomationView> =
+            serde_json::from_value(fixtures["automations"].clone()).unwrap();
     }
 }

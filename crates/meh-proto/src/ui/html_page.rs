@@ -83,20 +83,23 @@ pub fn sanitize_prompt(text: &str) -> String {
     out
 }
 
+pub fn is_hidden_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{061C}'
+            | '\u{200B}'..='\u{200D}'
+            | '\u{FEFF}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
+}
+
 fn is_stripped_prompt_char(c: char) -> bool {
-    (c.is_ascii_control() && c != '\n' && c != '\t')
-        || matches!(
-            c,
-            '\u{202A}'..='\u{202E}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{200E}'
-                | '\u{200F}'
-                | '\u{061C}'
-                | '\u{200B}'..='\u{200D}'
-                | '\u{FEFF}'
-                | '\u{2060}'..='\u{2064}'
-                | '\u{E0000}'..='\u{E007F}'
-        )
+    (c.is_ascii_control() && c != '\n' && c != '\t') || is_hidden_format_char(c)
 }
 
 pub fn is_valid_prompt_source(source: &str) -> bool {
