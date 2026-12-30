@@ -701,3 +701,36 @@ async fn an_older_format_is_refused_before_changed_even_when_hash_is_stale() {
         "{err:?}"
     );
 }
+
+#[tokio::test]
+async fn sending_to_an_automation_run_preserves_promoted_automation_metadata() {
+    let mock = Mock::new(Scenario::Automations, Pacing::Instant);
+    let link = mock.link(Handle::current());
+    let index = link.index().await.unwrap();
+    let run_thread = index
+        .automation_findings
+        .values()
+        .find_map(|f| f.thread_id)
+        .expect("seeded automation run thread");
+    assert!(
+        index.threads[&run_thread]
+            .automation
+            .is_some_and(|a| !a.promoted)
+    );
+    link.tell(SendMessage {
+        thread: run_thread,
+        id: MessageId::made_at(999),
+        content: vec![Block::text("Investigate this")],
+        seen: None,
+        reply_to: None,
+    })
+    .await
+    .unwrap();
+    let after = link.index().await.unwrap();
+    assert!(
+        after.threads[&run_thread]
+            .automation
+            .is_some_and(|a| a.promoted),
+        "append_event via listed_after must preserve promoted automation metadata"
+    );
+}
