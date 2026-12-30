@@ -17,16 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withLink
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -192,7 +184,7 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
         "heading" -> Text(text, Modifier.semantics { heading() }, style = Type.heading, color = look.text)
         "text" -> Text(text, style = Type.reading, color = look.text)
         "quiet" -> Text(text, style = Type.besideTitle, color = look.quiet)
-        "markdown" -> Text(markdown(on.gateway, text, look), style = Type.reading, color = look.text)
+        "markdown" -> PanelMarkdown(on.gateway, node)
         "rows" -> {
             var typed by rememberSaveable { mutableStateOf("") }
             val find = node.str("find")
@@ -325,27 +317,4 @@ private fun between(before: String, next: String): Dp = when {
     before == "heading" -> 12.dp
     next == "quiet" -> 10.dp
     else -> 14.dp
-}
-
-private val inline = Regex("""\*\*(.+?)\*\*|\*([^*]+)\*|`([^`]+)`|\[([^]]+)]\(([^)]+)\)""")
-
-private fun markdown(gateway: Gateway, text: String, look: Look) = buildAnnotatedString {
-    var offset = 0
-    for (match in inline.findAll(text)) {
-        append(text.substring(offset, match.range.first))
-        val groups = match.groupValues
-        when {
-            groups[1].isNotEmpty() -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(groups[1]) }
-            groups[2].isNotEmpty() -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(groups[2]) }
-            groups[3].isNotEmpty() -> withStyle(SpanStyle(fontFamily = Face.mono)) { append(groups[3]) }
-            else -> {
-                val styles = TextLinkStyles(SpanStyle(color = look.text, textDecoration = TextDecoration.Underline))
-                withLink(LinkAnnotation.Clickable(groups[5], styles) { gateway.ask("open_link", "url" to groups[5]) }) {
-                    append(groups[4])
-                }
-            }
-        }
-        offset = match.range.last + 1
-    }
-    append(text.substring(offset))
 }

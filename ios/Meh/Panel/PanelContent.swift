@@ -139,8 +139,8 @@ struct PanelNodeView: View {
             Text(text).font(.reading).foregroundStyle(look.text).fixedSize(horizontal: false, vertical: true)
         case .quiet(let text):
             Text(text).font(.besideTitle).foregroundStyle(look.quiet).fixedSize(horizontal: false, vertical: true)
-        case .markdown(let text):
-            Text(LocalizedStringKey(text)).font(.reading).foregroundStyle(look.text).fixedSize(horizontal: false, vertical: true)
+        case .markdown(let text, let blocks):
+            PanelMarkdownView(text: text, blocks: blocks)
         case .facts(let rows, let code):
             VStack(spacing: 2) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, pair in

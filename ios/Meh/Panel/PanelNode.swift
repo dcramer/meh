@@ -255,7 +255,7 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
     case heading(String)
     case text(String)
     case quiet(String)
-    case markdown(String)
+    case markdown(text: String, blocks: [MarkdownBlock]?)
     case facts(rows: [[String]], code: [String])
     case rows(rows: [PanelRow], find: String?, totalMs: Double?, timingTicks: [String])
     case diff(Diff)
@@ -279,7 +279,7 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case view, children, text, rows, code, find, totalMs, timingTicks, path, line, buttons, label, values, first, last, percent, title, button, name, mark, most, shares, stats, head, thing
+        case view, children, text, blocks, rows, code, find, totalMs, timingTicks, path, line, buttons, label, values, first, last, percent, title, button, name, mark, most, shares, stats, head, thing
     }
 
     init(from decoder: Decoder) throws {
@@ -294,7 +294,10 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
         case "quiet":
             self = .quiet(try c.decodeIfPresent(String.self, forKey: .text) ?? "")
         case "markdown":
-            self = .markdown(try c.decodeIfPresent(String.self, forKey: .text) ?? "")
+            self = .markdown(
+                text: try c.decodeIfPresent(String.self, forKey: .text) ?? "",
+                blocks: try c.decodeIfPresent([MarkdownBlock].self, forKey: .blocks)
+            )
         case "facts":
             self = .facts(
                 rows: try c.decodeIfPresent([[String]].self, forKey: .rows) ?? [],

@@ -468,8 +468,12 @@ fn the_brief_is_read_from_the_gateway_even_while_its_device_is_away() {
     let mut its = visit();
     let brief = its.looks("Old laptop", BRIEF, None);
     assert_eq!(brief["title"], "Brief");
-    let said = json!({"view": "markdown", "text": "What's still on the old laptop."});
-    assert_eq!(brief["view"], said);
+    assert_eq!(brief["view"]["view"], "markdown");
+    assert_eq!(brief["view"]["text"], "What's still on the old laptop.");
+    assert_eq!(
+        brief["view"]["blocks"],
+        json!([{"kind": "paragraph", "runs": [{"text": "What's still on the old laptop."}]}])
+    );
     let none = its.looks("Pantry", BRIEF, None);
     assert_eq!(none["view"]["view"], "nothing");
     assert!(
@@ -490,6 +494,11 @@ fn memory_is_live_or_says_how_old_it_is_and_never_looks_empty_when_its_unknown()
             .expect("words")
             .starts_with("# House")
     );
+    assert_eq!(live["view"]["blocks"][0]["kind"], "heading");
+    assert_eq!(live["view"]["blocks"][0]["level"], 1);
+    assert_eq!(live["view"]["blocks"][0]["runs"][0]["text"], "House");
+    assert_eq!(live["view"]["blocks"][1]["kind"], "list");
+    assert_eq!(live["view"]["blocks"][1]["ordered"], false);
 
     let snapshot = its.looks("Old laptop", MEMORY, None);
     let parts = snapshot["view"]["children"].as_array().expect("parts");

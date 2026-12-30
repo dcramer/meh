@@ -54,6 +54,7 @@ pub mod live_sessions;
 pub mod load;
 pub mod load_trace;
 pub mod local;
+pub mod markdown;
 pub mod models;
 pub mod notifications;
 pub mod oauth_callback;

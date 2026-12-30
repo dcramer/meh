@@ -361,6 +361,11 @@ fn drawn(view: &View, around: &Around) -> Value {
                 "last": layout.last,
             })
         }
+        View::Markdown { text } => json!({
+            "view": "markdown",
+            "text": text,
+            "blocks": meh_client::markdown::parse(text),
+        }),
         View::Graph { .. }
         | View::Html(_)
         | View::Page { .. }
