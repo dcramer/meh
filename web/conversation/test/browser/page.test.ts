@@ -158,6 +158,8 @@ test("a shown key keeps focus for replacement and Enter, then masks in place", a
   await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", windowsVirtualKeyCode: 13 });
   assert.equal((await givenBy(tab))[0]!.value, "three\nfour");
   assert.equal(await height(), before);
+  await tab.run(secretTold("offline"));
+  assert.equal(await height(), before);
 });
 
 test("changing a key with several lines starts it over, so none are lost unseen", async () => {

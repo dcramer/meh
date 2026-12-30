@@ -89,8 +89,7 @@ export class SecretCard {
     this.#give.classList.toggle("is-sent", this.#isGoing);
     this.#give.setAttribute("aria-busy", String(this.#isGoing));
     this.#eye.classList.toggle("unused", isLocked || !this.#typed.value);
-    if (!isLocked) this.#field.style.minHeight = "";
-    else {
+    if (isLocked) {
       if (!this.#preview.hidden) this.#field.style.minHeight = `${this.#field.offsetHeight}px`;
       this.#show(false);
     }
@@ -123,10 +122,10 @@ export class SecretCard {
 
   #changed(lines: string | null) {
     if (lines !== null || this.#lines !== null) {
+      this.#field.style.minHeight = "";
       this.#lines = lines;
       const count = lines?.trim().split(/\r\n?|\n/).length ?? 0;
       this.#count.textContent = count ? `${count} lines` : "";
-      this.#preview.rows = Math.max(3, Math.min(6, count));
       this.#show(this.#typed.type === "text");
     }
     this.#trouble = "";
@@ -140,6 +139,12 @@ export class SecretCard {
     this.#typed.hidden = this.#count.hidden = preview;
     this.#preview.hidden = !preview;
     this.#preview.value = preview ? this.#value : "";
+    if (preview) {
+      this.#field.style.minHeight = "";
+      const rows = Math.min(6, this.#preview.value.split("\n").length);
+      this.#preview.rows = rows;
+      if (this.#preview.scrollWidth > this.#preview.clientWidth) this.#preview.rows++;
+    }
     if (focused) (preview ? this.#preview : this.#typed).focus();
     setIcon(this.#eye, on ? "hidden" : "shown");
     name(this.#eye, on ? "Hide" : "Show");
