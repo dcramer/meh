@@ -308,6 +308,81 @@ impl Closed {
     }
 }
 
+pub const NOT_CLOSED: &str = "This system can't close it off from the network";
+
+pub fn frame_origin() -> String {
+    format!("{}/", origin("meh-app", "frame"))
+}
+
+pub fn serve_frame_host() -> Serve {
+    Box::new(|_, request, responder| {
+        responder.respond(match request.uri().path() {
+            "/" => its_page(meh_pages::FRAME),
+            _ => missing(404),
+        });
+    })
+}
+
+pub struct SandboxedFrame {
+    pub web: Weak<Web>,
+    pub key: String,
+    pub names: InPage,
+    pub frame: Serve,
+    pub on_panel: bool,
+}
+
+impl SandboxedFrame {
+    pub fn spawn<T: 'static>(
+        self,
+        entity: WeakEntity<T>,
+        window: &Window,
+        cx: &App,
+        on_failed: impl FnOnce(&mut T, String, &mut Context<T>) + 'static,
+        on_message: impl Fn(&mut T, &WebMessage, &mut Context<T>) + 'static,
+    ) {
+        let (post, mut posts) = unbounded_channel();
+        let closed = Closed {
+            reaches: Reaches::Nothing,
+            page: serve_frame_host(),
+            frame: self.frame,
+            names: self.names,
+            key: self.key,
+            post,
+            on_panel: self.on_panel,
+        };
+        let web = self.web;
+        window
+            .spawn(cx, async move |cx| {
+                let made = closed.make(&web, cx).await;
+                let why = match made {
+                    Ok(true) => None,
+                    Ok(false) => Some(NOT_CLOSED.to_owned()),
+                    Err(error) => Some(error.to_string()),
+                };
+                if let Some(why) = why {
+                    let _ = entity.update(cx, |this, cx| on_failed(this, why, cx));
+                    return;
+                }
+                while let Some(message) = posts.recv().await {
+                    let heard = entity.update(cx, |this, cx| on_message(this, &message, cx));
+                    if heard.is_err() {
+                        return;
+                    }
+                }
+            })
+            .detach();
+    }
+}
+
+pub fn render_frame_region(region: &crate::panel::Region) -> AnyElement {
+    let region = region.clone();
+    let its = canvas(move |at, _, _| region.set(Some(at)), |_, (), _, _| {});
+    let above_the_round_corners = div().size_full().pb(px(8.));
+    above_the_round_corners
+        .child(its.size_full())
+        .into_any_element()
+}
+
 pub fn origin(scheme: &str, host: &str) -> String {
     if cfg!(windows) {
         format!("http://{scheme}.localhost")

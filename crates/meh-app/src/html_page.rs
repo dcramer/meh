@@ -1,10 +1,12 @@
 use crate::{
-    page::{Closed, InWindow, Serve, WebMessage, its_frame, its_page, missing, origin},
+    page::{
+        InWindow, SandboxedFrame, Serve, WebMessage, frame_origin, its_frame, render_frame_region,
+    },
     panel::Region,
     ui_inspector::InPage,
 };
 use gpui_kit::*;
-use meh_app_web::{web::Web, webview_sandbox::Reaches};
+use meh_app_web::web::Web;
 use meh_client::html_page::{Page, PageAction, PageHost, PageKey, PageLocation, PageServer};
 use meh_link::api::views::Looked;
 use meh_proto::extension::PageId;
@@ -15,11 +17,9 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::mpsc::unbounded_channel;
 
 const KEEPS_HOST_FOR: Duration = Duration::from_secs(60);
 const MAX_HISTORY: usize = 50;
-const NOT_CLOSED: &str = "This system can't close it off from the network";
 
 pub struct Frame {
     host: PageHost<InWindow>,
@@ -47,15 +47,6 @@ impl DerefMut for Frame {
     }
 }
 
-fn serve_host() -> Serve {
-    Box::new(|_, request, responder| {
-        responder.respond(match request.uri().path() {
-            "/" => its_page(meh_pages::FRAME),
-            _ => missing(404),
-        });
-    })
-}
-
 fn serve_pages(server: PageServer) -> Serve {
     Box::new(move |_, request, responder| {
         responder.respond(its_frame(server.frame(request.uri().path())));
@@ -64,47 +55,34 @@ fn serve_pages(server: PageServer) -> Serve {
 
 impl Frame {
     fn new(on_panel: bool, window: &Window, cx: &mut App) -> Entity<Self> {
-        let frames = format!("{}/", origin("meh-app", "frame"));
         let host = PageHost::new(
             InWindow::default(),
-            frames,
+            frame_origin(),
             meh_pages::VIEW_HEAD,
             meh_proto::ui::html_page::Platform::Desktop,
         );
         let web = Rc::downgrade(&host.view().web);
+        let key = host.view().key.clone();
+        let serve = serve_pages(host.server().clone());
         let names = InPage::default();
-        let (post, mut posts) = unbounded_channel();
-        let closed = Closed {
-            reaches: Reaches::Nothing,
-            page: serve_host(),
-            frame: serve_pages(host.server().clone()),
+        let frame = cx.new(|_| Self {
+            host,
             names: names.clone(),
-            key: host.view().key.clone(),
-            post,
+        });
+        SandboxedFrame {
+            web,
+            key,
+            names,
+            frame: serve,
             on_panel,
-        };
-        let frame = cx.new(|_| Self { host, names });
-        let receiver = frame.downgrade();
-        window
-            .spawn(cx, async move |cx| {
-                let made = closed.make(&web, cx).await;
-                let why = match made {
-                    Ok(true) => None,
-                    Ok(false) => Some(NOT_CLOSED.to_owned()),
-                    Err(error) => Some(error.to_string()),
-                };
-                if let Some(why) = why {
-                    let _ = receiver.update(cx, |_, cx| cx.emit(HostEvent::Failed(why)));
-                    return;
-                }
-                while let Some(message) = posts.recv().await {
-                    let heard = receiver.update(cx, |frame, cx| frame.receive(&message, cx));
-                    if heard.is_err() {
-                        return;
-                    }
-                }
-            })
-            .detach();
+        }
+        .spawn(
+            frame.downgrade(),
+            window,
+            cx,
+            |_, why, cx| cx.emit(HostEvent::Failed(why)),
+            Self::receive,
+        );
         frame
     }
 
@@ -414,12 +392,7 @@ impl HtmlView {
     }
 
     pub fn render(&self) -> AnyElement {
-        let region = self.region.clone();
-        let its = canvas(move |at, _, _| region.set(Some(at)), |_, (), _, _| {});
-        let above_the_round_corners = div().size_full().pb(px(8.));
-        above_the_round_corners
-            .child(its.size_full())
-            .into_any_element()
+        render_frame_region(&self.region)
     }
 }
 

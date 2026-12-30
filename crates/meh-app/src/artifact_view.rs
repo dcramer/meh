@@ -1,10 +1,10 @@
 use crate::{
-    page::{Closed, InWindow, Serve, WebMessage, its_page, missing, origin},
+    page::{InWindow, SandboxedFrame, Serve, WebMessage, frame_origin, render_frame_region},
     panel::Region,
     ui_inspector::InPage,
 };
 use gpui_kit::*;
-use meh_app_web::{web::Web, webview_sandbox::Reaches};
+use meh_app_web::web::Web;
 use meh_client::{
     artifact_bundle::BundleResponse,
     artifact_host::{ArtifactAction, ArtifactBundleServer, ArtifactHost, ArtifactViewInput},
@@ -17,11 +17,9 @@ use std::{
     rc::Rc,
     time::Duration,
 };
-use tokio::sync::mpsc::unbounded_channel;
 use wry::http::Response;
 
 const KEEPS_HOST_FOR: Duration = Duration::from_secs(60);
-const NOT_CLOSED: &str = "This system can't close it off from the network";
 
 pub struct ArtifactFrame {
     host: ArtifactHost<InWindow>,
@@ -47,15 +45,6 @@ impl DerefMut for ArtifactFrame {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.host
     }
-}
-
-fn serve_host() -> Serve {
-    Box::new(|_, request, responder| {
-        responder.respond(match request.uri().path() {
-            "/" => its_page(meh_pages::FRAME),
-            _ => missing(404),
-        });
-    })
 }
 
 fn bundle_http_response(resp: Option<BundleResponse>) -> Response<Cow<'static, [u8]>> {
@@ -105,42 +94,29 @@ fn serve_artifact(server: ArtifactBundleServer) -> Serve {
 
 impl ArtifactFrame {
     fn new(on_panel: bool, window: &Window, cx: &mut App) -> Entity<Self> {
-        let frames = format!("{}/", origin("meh-app", "frame"));
-        let host = ArtifactHost::new(InWindow::default(), frames, Platform::Desktop);
+        let host = ArtifactHost::new(InWindow::default(), frame_origin(), Platform::Desktop);
         let web = Rc::downgrade(&host.view().web);
+        let key = host.view().key.clone();
+        let serve = serve_artifact(host.server());
         let names = InPage::default();
-        let (post, mut posts) = unbounded_channel();
-        let closed = Closed {
-            reaches: Reaches::Nothing,
-            page: serve_host(),
-            frame: serve_artifact(host.server()),
+        let frame = cx.new(|_| Self {
+            host,
             names: names.clone(),
-            key: host.view().key.clone(),
-            post,
+        });
+        SandboxedFrame {
+            web,
+            key,
+            names,
+            frame: serve,
             on_panel,
-        };
-        let frame = cx.new(|_| Self { host, names });
-        let receiver = frame.downgrade();
-        window
-            .spawn(cx, async move |cx| {
-                let made = closed.make(&web, cx).await;
-                let why = match made {
-                    Ok(true) => None,
-                    Ok(false) => Some(NOT_CLOSED.to_owned()),
-                    Err(error) => Some(error.to_string()),
-                };
-                if let Some(why) = why {
-                    let _ = receiver.update(cx, |_, cx| cx.emit(ArtifactFrameEvent::Failed(why)));
-                    return;
-                }
-                while let Some(message) = posts.recv().await {
-                    let heard = receiver.update(cx, |frame, cx| frame.receive(&message, cx));
-                    if heard.is_err() {
-                        return;
-                    }
-                }
-            })
-            .detach();
+        }
+        .spawn(
+            frame.downgrade(),
+            window,
+            cx,
+            |_, why, cx| cx.emit(ArtifactFrameEvent::Failed(why)),
+            Self::receive,
+        );
         frame
     }
 
@@ -347,11 +323,6 @@ impl ArtifactView {
     }
 
     pub fn render(&self) -> AnyElement {
-        let region = self.region.clone();
-        let its = canvas(move |at, _, _| region.set(Some(at)), |_, (), _, _| {});
-        let above_the_round_corners = div().size_full().pb(px(8.));
-        above_the_round_corners
-            .child(its.size_full())
-            .into_any_element()
+        render_frame_region(&self.region)
     }
 }
