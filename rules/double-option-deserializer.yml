@@ -27,7 +27,7 @@ rule:
   not:
     follows:
       kind: attribute_item
-      regex: '\b(deserialize_with|with|skip|skip_deserializing)\b'
+      regex: '^#\[serde\([^]]*[(,\s](?:(?:deserialize_with|with)\s*=|(?:skip|skip_deserializing)\s*[,)])'
       stopBy:
         not:
           any:

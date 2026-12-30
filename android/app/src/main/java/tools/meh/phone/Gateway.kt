@@ -35,7 +35,7 @@ fun JSONObject.rows(key: String): List<JSONObject> {
 
 internal fun JSONObject.strings(key: String): List<String> {
     val values = optJSONArray(key) ?: return emptyList()
-    return List(values.length()) { values.getString(it) }
+    return List(values.length()) { if (values.isNull(it)) "" else values.getString(it) }
 }
 
 class Gateway(val context: Context, intent: Intent) : Native.Listener {

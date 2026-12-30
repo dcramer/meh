@@ -17,6 +17,10 @@ impl GatewayStorage {
     pub const VISITED_REPOSITORIES: &str = "visited-repositories";
     pub const EXTENSION_DBS: &str = "extension-dbs";
     pub const SKILLS: &str = "skills";
+    pub const SKILLS_COPIES_NAME: &str = "copies";
+    pub const SKILLS_NEWEST_NAME: &str = "newest";
+    pub const SKILLS_PACKS_NAME: &str = "packs";
+    pub const SKILLS_CONNECTORS_NAME: &str = "connectors";
     pub const SKILLS_COPIES: &str = "skills/copies";
     pub const SKILLS_NEWEST: &str = "skills/newest";
     pub const SKILLS_PACKS: &str = "skills/packs";

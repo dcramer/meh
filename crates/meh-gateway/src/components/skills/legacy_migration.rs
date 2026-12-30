@@ -43,8 +43,8 @@ pub const INTO_ONE_SYSTEM: &str = r#"
     UPDATE settings SET json = json_set(json, '$.picked', json('{"only":[]}'))
         WHERE kind = 'skills' AND json_valid(json);"#;
 
-const PACKS: &str = "packs";
-const CONNECTORS: &str = "connectors";
+const PACKS: &str = GatewayStorage::SKILLS_PACKS_NAME;
+const CONNECTORS: &str = GatewayStorage::SKILLS_CONNECTORS_NAME;
 const LOST: &str = "its approved copy was missing when meh was updated";
 const SEVERAL: &str = "several versions of it were approved";
 const WAS_CHANGED: &str = "it changed";

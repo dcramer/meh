@@ -83,14 +83,6 @@ pub mod lenient_de {
             .collect()
     }
 
-    pub fn double_option<'de, D, T>(from: D) -> Result<Option<Option<T>>, D::Error>
-    where
-        D: Deserializer<'de>,
-        T: Deserialize<'de>,
-    {
-        Option::<T>::deserialize(from).map(Some)
-    }
-
     pub fn known<'de, D, K, V>(from: D) -> Result<BTreeMap<K, V>, D::Error>
     where
         D: Deserializer<'de>,

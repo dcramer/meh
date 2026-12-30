@@ -1,6 +1,7 @@
 use super::{State, from_github::unsaved};
 use crate::{
     Result, Step,
+    base::GatewayStorage,
     shared::partial_file::{PartialFile, is_partial_file},
 };
 use meh_daemon_common::{
@@ -101,8 +102,8 @@ impl Of {
 
     fn folder(self) -> &'static str {
         match self {
-            Self::Approved => "copies",
-            Self::Newest => "newest",
+            Self::Approved => GatewayStorage::SKILLS_COPIES_NAME,
+            Self::Newest => GatewayStorage::SKILLS_NEWEST_NAME,
         }
     }
 }

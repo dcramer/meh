@@ -47,22 +47,27 @@ mod tests {
             };
             kept_by_db.entry(db).or_default().push(line);
         }
-        kept_by_db.into_iter().all(|(db, old_lines)| {
-            by_db
-                .get(db)
-                .is_some_and(|new_lines| new_lines.starts_with(&old_lines))
-        })
+        !kept_by_db.is_empty()
+            && kept_by_db.into_iter().all(|(db, old_lines)| {
+                by_db
+                    .get(db)
+                    .is_some_and(|new_lines| new_lines.starts_with(&old_lines))
+            })
     }
 
     #[test]
     fn steps_that_shipped_stay_as_they_were() {
         let list = super::list().unwrap();
         let file = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join(LIST);
-        let kept = fs::read_to_string(&file).unwrap_or_default();
-        if std::env::var_os(WRITE).is_some() && can_append_only(&kept, &list) {
+        let kept = fs::read_to_string(&file).ok();
+        if std::env::var_os(WRITE).is_some()
+            && let Some(existing) = kept.as_deref()
+            && can_append_only(existing, &list)
+        {
             fs::write(&file, &list).unwrap();
             return;
         }
+        let kept = kept.unwrap_or_default();
         assert_eq!(
             kept, list,
             "add a step instead of changing one. mise types (or {WRITE}=1) appends new steps to {LIST}"
@@ -78,6 +83,8 @@ mod tests {
         let dropped_db = "threads 1 aaa one\nthreads 2 bbb two\n";
         assert!(can_append_only(before, before));
         assert!(can_append_only(before, appended));
+        assert!(!can_append_only("", appended));
+        assert!(!can_append_only("\n", appended));
         assert!(!can_append_only(before, mutated));
         assert!(!can_append_only(before, removed));
         assert!(!can_append_only(before, dropped_db));
