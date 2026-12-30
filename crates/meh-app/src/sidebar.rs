@@ -779,22 +779,6 @@ impl Shell {
         let own = id.clone();
         let is_live = !self.is_disconnected(cx);
         let has_menu = self.has_menu_of(thread);
-        let base_ground = if selected {
-            look.pick
-        } else if has_menu {
-            look.hover
-        } else {
-            look.rail
-        };
-        let hover_ground = if selected { look.pick } else { look.hover };
-        let tile = self.render_tile(
-            &row,
-            group.clone(),
-            (base_ground, hover_ground),
-            is_live,
-            cx,
-        );
-        let (pr, detail) = (row.pr.as_ref(), row.detail.clone());
         let active_artifact_space = match self.at {
             At::Artifact(id) => sidebar::space_of_artifact(&self.hub.read(cx).index, id),
             _ => None,
@@ -803,6 +787,33 @@ impl Shell {
             .space
             .as_ref()
             .is_some_and(|space| selected || active_artifact_space == Some(space.id));
+        let on_visible_space_artifact = selected
+            && row.space.as_ref().is_some_and(|space| {
+                space.total_artifacts > 0
+                    && self.showing.is_space_expanded(space.id, space_is_active)
+                    && matches!(
+                        self.side.tabs.main_current().map(|tab| &tab.key),
+                        Some(meh_client::tabs::Key::Artifact(id))
+                            if space.artifacts.iter().any(|art| art.id == *id)
+                    )
+            });
+        let row_lit = selected && !on_visible_space_artifact;
+        let base_ground = if row_lit {
+            look.pick
+        } else if has_menu {
+            look.hover
+        } else {
+            look.rail
+        };
+        let hover_ground = if row_lit { look.pick } else { look.hover };
+        let tile = self.render_tile(
+            &row,
+            group.clone(),
+            (base_ground, hover_ground),
+            is_live,
+            cx,
+        );
+        let (pr, detail) = (row.pr.as_ref(), row.detail.clone());
         let space_toggle = row.space.as_ref().and_then(|space| {
             if space.total_artifacts == 0 {
                 return None;
@@ -904,14 +915,14 @@ impl Shell {
             .rounded(px(6.))
             .cursor_pointer()
             .text_size(ui::CONTROL)
-            .text_color(if selected || is_for_you {
+            .text_color(if row_lit || is_for_you {
                 look.text
             } else {
                 look.thread
             })
             .when(is_for_you, |line| line.font_weight(FontWeight::SEMIBOLD))
-            .lit(selected.then_some(look.pick), look.hover)
-            .when(has_menu && !selected, |line| line.bg(look.hover))
+            .lit(row_lit.then_some(look.pick), look.hover)
+            .when(has_menu && !row_lit, |line| line.bg(look.hover))
             .ring(look.focus)
             .child(self.spots.record(id.clone().into()))
             .child(tile)
@@ -1123,20 +1134,8 @@ impl Shell {
                                     .child(more),
                             ),
                     )
-                    .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
-                        let in_tab = event.modifiers().secondary(cx) || event.modifiers().control;
-                        let Some(summary) =
-                            shell.hub.read(cx).index.artifacts.get(&art_id).cloned()
-                        else {
-                            return;
-                        };
-                        shell.go_and_open(
-                            thread,
-                            meh_client::tabs::Tab::artifact(&summary),
-                            in_tab,
-                            window,
-                            cx,
-                        );
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.open_sidebar_artifact(thread, art_id, window, cx);
                     }))
                     .on_mouse_down(
                         MouseButton::Right,
@@ -1185,6 +1184,25 @@ impl Shell {
             })
     }
 
+    pub(crate) fn open_sidebar_artifact(
+        &mut self,
+        thread: ThreadId,
+        artifact: meh_proto::id::ArtifactId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(summary) = self.hub.read(cx).index.artifacts.get(&artifact).cloned() else {
+            return;
+        };
+        self.go_and_open(
+            thread,
+            meh_client::tabs::Tab::artifact(&summary),
+            true,
+            window,
+            cx,
+        );
+    }
+
     fn show_sidebar_artifact_menu(
         &mut self,
         thread: ThreadId,
@@ -1206,11 +1224,11 @@ impl Shell {
         let archive_name = summary.name.clone();
         let delete_name = summary.name.clone();
         let lines = vec![
-            Line::new("Open in split", move |shell, window, cx| {
-                shell.go_and_open(thread, tab_split.clone(), false, window, cx);
-            }),
             Line::new("Open in full tab", move |shell, window, cx| {
                 shell.go_and_open(thread, tab_full.clone(), true, window, cx);
+            }),
+            Line::new("Open in split", move |shell, window, cx| {
+                shell.go_and_open_in_split(thread, tab_split.clone(), window, cx);
             }),
             Line::default(),
             Line {
@@ -1961,6 +1979,351 @@ mod tests {
                     Some(true),
                     "artifact is pinned even when dragging from another screen"
                 );
+            },
+        );
+    }
+
+    #[test]
+    fn left_sidebar_space_artifact_opens_as_full_screen_tab() {
+        use crate::linux::mock_shell::until;
+        use meh_client::{
+            tabs::{Key, RowTab, Tab},
+            webview_inbound::Opens,
+        };
+        use meh_link::api::family;
+
+        runs_in_a_window(
+            "sidebar::tests::left_sidebar_space_artifact_opens_as_full_screen_tab",
+            Scenario::Spaces,
+            async move |shell, window, cx| {
+                async fn click_at(pos: Point<Pixels>, window: AnyWindowHandle, cx: &mut AsyncApp) {
+                    assert!(
+                        pos.x > px(0.) && pos.y > px(0.),
+                        "expected recorded element bounds, got {pos:?}"
+                    );
+                    let down = PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: pos,
+                        click_count: 1,
+                        ..MouseDownEvent::default()
+                    });
+                    let up = PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: pos,
+                        click_count: 1,
+                        ..MouseUpEvent::default()
+                    });
+                    window
+                        .update(cx, |_, window, cx| {
+                            window.dispatch_event(down, cx);
+                            window.dispatch_event(up, cx);
+                        })
+                        .unwrap();
+                    draws(2, window, cx).await;
+                }
+
+                let (launch_space, launch_thread, launch_sub, home_thread) =
+                    until(cx, "Launch and Home spaces", |cx| {
+                        let index = &shell.read(cx).hub.read(cx).index;
+                        let (&launch_space, launch) =
+                            index.spaces.iter().find(|(_, s)| s.name == "Launch")?;
+                        let (_, home) = index.spaces.iter().find(|(_, s)| s.name == "Home")?;
+                        let sub = family(&index.threads, launch.thread_id)
+                            .into_iter()
+                            .next()?;
+                        Some((launch_space, launch.thread_id, sub, home.thread_id))
+                    })
+                    .await;
+
+                let art_id = ArtifactId::made_at(9001);
+                let summary = ArtifactSummary {
+                    id: art_id,
+                    kind: ArtifactKind::Widget,
+                    scope: ArtifactScope::Space(launch_space),
+                    name: "Launch Board".to_owned(),
+                    icon: Some("layout-grid".to_owned()),
+                    latest_version: 1,
+                    state_schema_version: 1,
+                    state_rev: 1,
+                    has_errors: false,
+                    is_sandboxed: false,
+                    created_at_ms: 1_700_000_000_000,
+                    updated_at_ms: 1_700_000_000_000,
+                    archived_at_ms: None,
+                };
+                let art_spot = SharedString::from(format!("space-art-row-{art_id}"));
+                let launch_spot = SharedString::from(format!("thread-{launch_thread}"));
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.hub.update(cx, |hub, cx| {
+                                hub.board.index.beneath(|index| {
+                                    index.artifacts.insert(art_id, summary.clone());
+                                });
+                                cx.notify();
+                            });
+                            shell.go_to_conversation(launch_thread, window, cx);
+                        });
+                    })
+                    .unwrap();
+                draws(3, window, cx).await;
+
+                let art_pos =
+                    cx.update(|cx| shell.read(cx).spots.bounds_of(art_spot.clone()).center());
+                click_at(art_pos, window, cx).await;
+                let state = window
+                    .update(cx, |_, window, cx| {
+                        let s = shell.read(cx);
+                        (
+                            s.at,
+                            s.side.tabs.main_at.clone(),
+                            s.is_on_main_tab(),
+                            s.is_side_alone(window),
+                            s.is_right_pane_visible(window),
+                            s.side.tabs.has_split_key(&Key::Artifact(art_id)),
+                        )
+                    })
+                    .unwrap();
+                assert_eq!(state.0, At::Thread(launch_thread));
+                assert_eq!(state.1, Some(Key::Artifact(art_id)));
+                assert!(state.2, "left-sidebar Space artifact must open as main tab");
+                assert!(state.3, "full-screen artifact tab covers main area");
+                assert!(!state.4, "right split panel must not be shown");
+                assert!(!state.5, "artifact should not open in split pane");
+
+                let launch_pos =
+                    cx.update(|cx| shell.read(cx).spots.bounds_of(launch_spot.clone()).center());
+                click_at(launch_pos, window, cx).await;
+                let (at, on_main, still_in_top_bar) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (
+                        s.at,
+                        s.is_on_main_tab(),
+                        s.side.tabs.has_main(&Key::Artifact(art_id)),
+                    )
+                });
+                assert_eq!(at, At::Thread(launch_thread));
+                assert!(!on_main, "clicking Space row returns to Space conversation");
+                assert!(still_in_top_bar, "artifact remains open in top tab bar");
+
+                let art_pos =
+                    cx.update(|cx| shell.read(cx).spots.bounds_of(art_spot.clone()).center());
+                click_at(art_pos, window, cx).await;
+                assert!(cx.update(|cx| shell.read(cx).is_on_main_tab()));
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.select_row_tab(RowTab::Thread(launch_thread), window, cx);
+                        });
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+                assert!(!cx.update(|cx| shell.read(cx).is_on_main_tab()));
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.close_main_tab(&Key::Artifact(art_id), window, cx);
+                            shell.showing.expanded_spaces.insert(launch_space);
+                            shell.go_to_conversation(home_thread, window, cx);
+                        });
+                    })
+                    .unwrap();
+                draws(3, window, cx).await;
+                let art_pos =
+                    cx.update(|cx| shell.read(cx).spots.bounds_of(art_spot.clone()).center());
+                click_at(art_pos, window, cx).await;
+                let (at, main_at, right_visible) = window
+                    .update(cx, |_, window, cx| {
+                        let s = shell.read(cx);
+                        (
+                            s.at,
+                            s.side.tabs.main_at.clone(),
+                            s.is_right_pane_visible(window),
+                        )
+                    })
+                    .unwrap();
+                assert_eq!(at, At::Thread(launch_thread));
+                assert_eq!(main_at, Some(Key::Artifact(art_id)));
+                assert!(!right_visible);
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.close_main_tab(&Key::Artifact(art_id), window, cx);
+                            shell.open_from_page(
+                                Opens::Artifact,
+                                &art_id.to_string(),
+                                false,
+                                window,
+                                cx,
+                            );
+                        });
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+                let (on_main, split_active, right_open) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (
+                        s.is_on_main_tab(),
+                        s.side.tabs.split_active_key().cloned(),
+                        s.is_right_pane_open(),
+                    )
+                });
+                assert!(!on_main, "timeline click opens in split, not main tab");
+                assert_eq!(split_active, Some(Key::Artifact(art_id)));
+                assert!(right_open, "timeline click opens the right pane");
+
+                let art_pos =
+                    cx.update(|cx| shell.read(cx).spots.bounds_of(art_spot.clone()).center());
+                click_at(art_pos, window, cx).await;
+                let (on_main, has_split, narrow_open) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (
+                        s.is_on_main_tab(),
+                        s.side.tabs.has_split_key(&Key::Artifact(art_id)),
+                        s.side.narrow_pane_open,
+                    )
+                });
+                assert!(on_main, "sidebar click promotes split artifact to main tab");
+                assert!(!has_split);
+                assert!(
+                    !narrow_open,
+                    "promoting the last split tab clears narrow_pane_open"
+                );
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.go_and_open_in_split(
+                                launch_thread,
+                                Tab::artifact(&summary),
+                                window,
+                                cx,
+                            );
+                        });
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+                let (on_main, split_active) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (s.is_on_main_tab(), s.side.tabs.split_active_key().cloned())
+                });
+                assert!(!on_main, "Open in split moves an open main tab to split");
+                assert_eq!(split_active, Some(Key::Artifact(art_id)));
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.close_split_tab(&Key::Artifact(art_id), window, cx);
+                            shell.open_tab_in(
+                                launch_thread,
+                                Tab::artifact(&summary),
+                                false,
+                                window,
+                                cx,
+                            );
+                        });
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+                let (on_main, split_active, right_open) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (
+                        s.is_on_main_tab(),
+                        s.side.tabs.split_active_key().cloned(),
+                        s.is_right_pane_open(),
+                    )
+                });
+                assert!(!on_main, "Overview click opens in split, not main tab");
+                assert_eq!(split_active, Some(Key::Artifact(art_id)));
+                assert!(right_open, "Overview click opens the right pane");
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.close_split_tab(&Key::Artifact(art_id), window, cx);
+                            shell.go_and_open(
+                                launch_sub,
+                                Tab::artifact(&summary),
+                                false,
+                                window,
+                                cx,
+                            );
+                        });
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+                assert_eq!(cx.update(|cx| shell.read(cx).at), At::Thread(launch_sub));
+                assert!(!cx.update(|cx| shell.read(cx).is_on_main_tab()));
+
+                let art_pos =
+                    cx.update(|cx| shell.read(cx).spots.bounds_of(art_spot.clone()).center());
+                click_at(art_pos, window, cx).await;
+                let (on_main, main_at, sub_has_split) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    let hub = s.hub.read(cx);
+                    let sub_split = s
+                        .tabs_of_thread(launch_sub, hub)
+                        .is_some_and(|t| t.has_split_key(&Key::Artifact(art_id)));
+                    (s.is_on_main_tab(), s.side.tabs.main_at.clone(), sub_split)
+                });
+                assert!(
+                    on_main,
+                    "sidebar click must open full-screen even when open in subthread split"
+                );
+                assert_eq!(main_at, Some(Key::Artifact(art_id)));
+                assert!(
+                    !sub_has_split,
+                    "sibling split tab is promoted to main without leaving a split copy"
+                );
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.go_and_open_in_split(
+                                launch_thread,
+                                Tab::artifact(&summary),
+                                window,
+                                cx,
+                            );
+                        });
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+                let (on_main, split_active) = cx.update(|cx| {
+                    let s = shell.read(cx);
+                    (s.is_on_main_tab(), s.side.tabs.split_active_key().cloned())
+                });
+                assert!(
+                    !on_main,
+                    "Open in split moves a sibling-owned main tab back to split"
+                );
+                assert_eq!(split_active, Some(Key::Artifact(art_id)));
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.hub.update(cx, |hub, cx| {
+                                hub.board.index.beneath(|index| {
+                                    index.state.artifacts_pinned.insert(art_id, true);
+                                });
+                                cx.notify();
+                            });
+                            shell.open_artifact_from_place(art_id, window, cx);
+                        });
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+                let (at, right_visible) = window
+                    .update(cx, |_, window, cx| {
+                        let s = shell.read(cx);
+                        (s.at, s.is_right_pane_visible(window))
+                    })
+                    .unwrap();
+                assert_eq!(at, At::Artifact(art_id));
+                assert!(!right_visible);
             },
         );
     }

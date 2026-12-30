@@ -372,17 +372,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(existing) = self.existing_sibling_tab(&tab.key, cx) {
-            self.activate_sibling_tab(existing, initial_at, window, cx);
-            return;
-        }
-        if !in_tab && self.side.tabs.has_main(&tab.key) {
-            self.open_main_tab_at(tab, initial_at, window, cx);
-            return;
-        }
-        if !in_tab && self.side.tabs.has_split_key(&tab.key) {
-            self.open_split_tab_at(tab, initial_at, mode, window, cx);
-            return;
+        if !in_tab {
+            if let Some(existing) = self.existing_sibling_tab(&tab.key, cx) {
+                self.activate_sibling_tab(existing, initial_at, window, cx);
+                return;
+            }
+            if self.side.tabs.has_main(&tab.key) {
+                self.open_main_tab_at(tab, initial_at, window, cx);
+                return;
+            }
+            if self.side.tabs.has_split_key(&tab.key) {
+                self.open_split_tab_at(tab, initial_at, mode, window, cx);
+                return;
+            }
         }
         if in_tab || self.is_on_main_tab() {
             self.open_main_tab_at(tab, initial_at, window, cx);
@@ -400,6 +402,58 @@ impl Shell {
     ) {
         let mode = default_split_mode(&tab.key);
         self.open_where(tab, None, mode, in_tab, window, cx);
+    }
+
+    pub(crate) fn go_and_open_in_split(
+        &mut self,
+        thread: ThreadId,
+        tab: Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hub.read(cx).shut_out().is_some() {
+            return;
+        }
+        let key = tab.key.clone();
+        if !self.is_there(At::Thread(thread), cx) {
+            self.go_and_open(thread, tab, false, window, cx);
+            return;
+        }
+        let same_family = self.side.thread.is_some_and(|cur| {
+            let index = &self.hub.read(cx).index;
+            root_of(index, cur) == root_of(index, thread)
+        });
+        if same_family && self.side.tabs.has_main(&key) {
+            self.move_main_tab_to_split(&key, None, window, cx);
+            return;
+        }
+        if self.at != At::Thread(thread) {
+            self.go_to_conversation(thread, window, cx);
+        }
+        if self.side.thread != Some(thread) {
+            return;
+        }
+        if self.side.tabs.has_main(&key) {
+            self.move_main_tab_to_split(&key, None, window, cx);
+            return;
+        }
+        if let Some(existing) = self.existing_sibling_tab(&key, cx) {
+            match existing {
+                ExistingSiblingTab::Main(RowTab::Item { owner, key }) => {
+                    self.go_to_conversation(owner, window, cx);
+                    if self.side.thread == Some(owner) && self.side.tabs.has_main(&key) {
+                        self.move_main_tab_to_split(&key, None, window, cx);
+                        return;
+                    }
+                }
+                ExistingSiblingTab::Split { .. } => {
+                    self.activate_sibling_tab(existing, None, window, cx);
+                    return;
+                }
+                ExistingSiblingTab::Main(RowTab::Thread(_)) => {}
+            }
+        }
+        self.open_split_tab(tab, SplitOpen::Pinned, window, cx);
     }
 
     pub(crate) fn open_split_tab(
@@ -457,14 +511,29 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if let Some(existing) = self.existing_sibling_tab(&tab.key, cx) {
-            self.activate_sibling_tab(existing, initial_at, window, cx);
-            return;
+            match existing {
+                ExistingSiblingTab::Main(_) => {
+                    self.activate_sibling_tab(existing, initial_at, window, cx);
+                    return;
+                }
+                ExistingSiblingTab::Split { owner, key } => {
+                    self.update_thread_tabs(owner, |tabs| drop(tabs.move_split_to_main(&key)), cx);
+                    self.go_with_main_key(owner, key.clone(), window, cx);
+                    if let Some(at) = initial_at
+                        && let Some(card) = self.cards.get_mut(&CardId::new(owner, key))
+                    {
+                        card.open_at(at, window, cx);
+                    }
+                    return;
+                }
+            }
         }
         self.side.clicked = None;
         self.side.subthreads = AllSubthreads::default();
         let key = self.side.tabs.open_in_main(tab);
         if !self.side.tabs.has_split() {
             self.side.temp_right_open = false;
+            self.side.narrow_pane_open = false;
         }
         if let Some(thread) = self.side.thread {
             let id = CardId::new(thread, key);

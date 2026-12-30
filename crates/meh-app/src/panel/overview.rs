@@ -1038,7 +1038,7 @@ impl Shell {
                             let tab_full = menu_tab.clone();
                             let lines = vec![
                                 crate::overlays::Line::new("Open in split", move |shell, w, cx| {
-                                    shell.open_tab_in(thread, tab_split.clone(), false, w, cx);
+                                    shell.go_and_open_in_split(thread, tab_split.clone(), w, cx);
                                 }),
                                 crate::overlays::Line::new(
                                     "Open in full tab",
