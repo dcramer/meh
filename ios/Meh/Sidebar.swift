@@ -195,6 +195,7 @@ struct Sidebar: View {
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
+            .refreshable { await gateway.refresh() }
             bottomBar
         }
         .padding(gutter)
@@ -566,6 +567,7 @@ struct Sidebar: View {
                 .foregroundStyle(look.text)
                 .accessibilityAddTraits(.isHeader)
                 .named("Logo")
+            if let note = gateway.syncNote, note.isUpdating { SyncNoteLabel(note: note).padding(.leading, 10) }
             Spacer(minLength: 0)
             if !isPage {
                 HStack(spacing: 0) {

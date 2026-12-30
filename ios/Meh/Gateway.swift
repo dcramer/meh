@@ -531,6 +531,7 @@ final class Gateway {
     var gatewayAddress: String?
     var pushRelay = true
     var lastHeardAt: Date?
+    private(set) var syncNote: SyncNote?
     var outboxWaiting = 0
     var isNetworkSatisfied = true
     var networkLabel = "Online"
@@ -710,6 +711,11 @@ final class Gateway {
 
     func lookAgain() {
         tell(["ask": "look_again"])
+    }
+
+    func refresh() async {
+        let answer = Task { _ = try? await ask(["ask": "refresh"]) }
+        await answer.value
     }
 
     var hasPages: Bool { !pageGroups.isEmpty || !globalArtifacts.isEmpty }
@@ -1121,6 +1127,7 @@ final class Gateway {
         else { return }
         switch kind {
         case "standing": hearStanding(said)
+        case "sync_note": syncNote = SyncNote(said)
         case "lock": lock.hear(said)
         case "view": hearView(data)
         case "usage": usage = Self.read(Usage.self, from: data)
@@ -1348,6 +1355,7 @@ final class Gateway {
 
     private func leavesItsGateway() {
         lastHeardAt = nil
+        syncNote = nil
         hasView = false
         isSynced = false
         pinnedPages = []

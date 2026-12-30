@@ -134,6 +134,7 @@ export type Call =
   | { "call": "system", lessMotion: boolean }
   | { "call": "pressed" }
   | { "call": "entered" }
+  | { "call": "refresh" }
   | { "call": "frame", id: number, of: FrameOf }
   | { "call": "leaveFrame", id: number }
   | { "call": "app", id: number, block: BlockRef, method: "tools/call" | "resources/read" | "ui/message" | "ui/update-model-context", params: unknown };
@@ -599,6 +600,7 @@ export type Tell =
   | { "tell": "strip", on: boolean }
   | { "tell": "corners", bottomLeft: boolean, bottomRight: boolean }
   | { "tell": "onPanel", on: boolean }
+  | { "tell": "refreshed" }
   | { "tell": "choose", number: number | null }
   | { "tell": "answering", answer: Answering | null }
   | { "tell": "reply", text: string }

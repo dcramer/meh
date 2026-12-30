@@ -145,6 +145,7 @@ pub struct ClientState {
     artifacts: ArtifactStore,
     is_online: bool,
     has_the_list: bool,
+    is_listening: bool,
     has_heard_from_it: bool,
     is_away: bool,
     heard_ms: u64,
@@ -293,6 +294,7 @@ impl ClientState {
             artifacts,
             is_online: false,
             has_the_list: false,
+            is_listening: false,
             has_heard_from_it: false,
             is_away: false,
             heard_ms: 0,
@@ -737,7 +739,7 @@ impl ClientState {
         if !std::mem::take(&mut self.keeps_index_soon) {
             return;
         }
-        let heard_ms = match self.has_the_list {
+        let heard_ms = match self.has_the_list && self.is_listening {
             true => now_ms(),
             false => self.heard_ms,
         };
@@ -924,6 +926,7 @@ impl ClientState {
             self.is_there();
         }
         self.has_the_list |= is_whole;
+        self.is_listening = true;
         self.has_heard_from_it |= is_whole;
         self.heard_ms = now_ms();
         if is_whole {
@@ -1025,10 +1028,18 @@ impl ClientState {
         }
     }
 
-    pub fn is_cut_off(&mut self) {
-        if self.has_the_list {
+    pub fn stop_listening(&mut self) {
+        let was_current = self.has_the_list && self.is_listening;
+        self.is_listening = false;
+        if was_current {
             self.heard_ms = now_ms();
+            self.keeps_index_soon = true;
+            self.keeps_index();
         }
+    }
+
+    pub fn is_cut_off(&mut self) {
+        self.stop_listening();
         self.is_not_there();
         self.is_away = true;
         self.queries.is_cut_off(Some(self.cant_reach()));

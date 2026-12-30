@@ -121,8 +121,12 @@ impl Bench {
     }
 
     fn comes(&mut self, what: What) {
-        let opened = self.page.opened;
-        self.page.came(Came { opened, what }, &self.board);
+        let came = Came {
+            opened: self.page.opened,
+            subscription: self.page.subscription,
+            what,
+        };
+        self.page.came(came, &self.board);
     }
 
     fn is_in(&mut self, around: Around) {
@@ -270,7 +274,12 @@ async fn what_was_asked_in_one_thread_isnt_told_in_the_next() {
     let page = bench.page.page_generation;
     let answers = || What::AppAnswered(AppCall { page, id: 7 }, Ok(json!({"a": 1})));
     let what = answers();
-    bench.page.came(Came { opened, what }, &bench.board);
+    let came = Came {
+        opened,
+        subscription: bench.page.subscription,
+        what,
+    };
+    bench.page.came(came, &bench.board);
     assert_eq!(bench.told("appReply"), [] as [Value; 0]);
     bench.comes(answers());
     let lost = Err(ClientError::Lost);

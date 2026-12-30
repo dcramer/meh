@@ -1,7 +1,7 @@
 use super::{Actor, DOESNT_MANAGE, Done, ON_YOUR_COMPUTER, ToastKind, ToastWords};
 use crate::{
     commands::Does, draft_migration, menu::Pick, new_thread::Starting,
-    notification_reply::FromOutside, panel::expanded_item::ShownId,
+    notification_reply::FromOutside, panel::expanded_item::ShownId, sync_status::RefreshedBy,
 };
 use meh_client::{
     answers::Answer,
@@ -295,6 +295,7 @@ impl Actor {
                 }
             }
             Wants::Queues => {}
+            Wants::Refresh => self.refresh(Some(RefreshedBy::ConversationPage)),
             Wants::Place(_) => self.you.scrolls(Instant::now()),
             Wants::Pressed | Wants::Key { .. } => self.you.uses(),
             Wants::DiscussAutomationFinding(run) => {

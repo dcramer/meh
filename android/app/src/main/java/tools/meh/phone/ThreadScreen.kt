@@ -8,7 +8,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
@@ -179,7 +181,6 @@ private fun TopBar(
         val opensParent = parent.isNotEmpty() && within.isNotEmpty()
         val isElsewhere = opensParent && info.bool("in_another_project")
         val title = info.str("title")
-        val pr = info.obj("pr")
         val space = info.obj("space")
         if (space != null) {
             ProjectIconView(info.obj("project_tile"))
@@ -193,39 +194,14 @@ private fun TopBar(
             verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)
         ) {
             Text(title, style = Type.barTitle, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.weight(1f, fill = false)) {
-                    if (space != null) Text(
-                        space.str("where"), style = Type.besideTitle, color = look.quiet,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                    ) else if (opensParent) Within(within) else BesideProject(
-                        info.obj("project_tile"),
-                        info.str("project_icon"),
-                        info.str("project_name")
-                    )
-                }
-                if (isElsewhere) {
-                    Box(Modifier.weight(1f, fill = false)) {
-                        BesideProject(
-                            info.obj("project_tile"),
-                            info.str("project_icon"),
-                            info.str("project_name")
-                        )
-                    }
-                }
-                val profileName = info.str("profile_name")
-                if (space == null && profileName.isNotEmpty()) {
-                    BesideTitle(info.str("profile_icon"), profileName.takeUnless { isElsewhere })
-                }
-                if (space == null && (gateway.state.optInt("workers") > 1 || !info.bool("online"))) {
-                    val name = info.str("worker_name")
-                    val device = if (info.bool("online")) name else "$name, ${info.str("worker_state").lowercase()}"
-                    BesideTitle(info.str("worker_icon"), device.takeUnless { isElsewhere })
-                }
-                if (pr != null) PullRequestNumber(pr)
+            val syncNote = gateway.syncNote
+            if (syncNote?.isUpdating == false) {
+                FirstThatFits(
+                    { BesideTitleLine(gateway, info, syncNote, namesDevice = true) },
+                    { BesideTitleLine(gateway, info, syncNote, namesDevice = false) }
+                )
+            } else {
+                BesideTitleLine(gateway, info, syncNote, namesDevice = true)
             }
         }
         val spaceView = space?.str("view").orEmpty()
@@ -267,6 +243,68 @@ private fun BesideProject(tile: JSONObject?, fallbackIcon: String, words: String
             Icon(fallbackIcon, 12.dp, look.faint)
         }
         Text(words, style = Type.besideTitle, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun BesideTitleLine(gateway: Gateway, info: JSONObject, syncNote: SyncNote?, namesDevice: Boolean) {
+    val within = info.str("parent_title")
+    val opensParent = info.str("parent").isNotEmpty() && within.isNotEmpty()
+    val isElsewhere = opensParent && info.bool("in_another_project")
+    val space = info.obj("space")
+    val pr = info.obj("pr")
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f, fill = false)) {
+            if (space != null) Text(
+                space.str("where"), style = Type.besideTitle, color = LocalLook.current.quiet,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            ) else if (opensParent) Within(within) else BesideProject(
+                info.obj("project_tile"),
+                info.str("project_icon"),
+                info.str("project_name")
+            )
+        }
+        if (isElsewhere) {
+            Box(Modifier.weight(1f, fill = false)) {
+                BesideProject(
+                    info.obj("project_tile"),
+                    info.str("project_icon"),
+                    info.str("project_name")
+                )
+            }
+        }
+        val profileName = info.str("profile_name")
+        val hasProfile = space == null && profileName.isNotEmpty()
+        val profile = @Composable { BesideTitle(info.str("profile_icon"), profileName.takeUnless { isElsewhere }) }
+        if (syncNote != null) {
+            Box(contentAlignment = Alignment.CenterStart) {
+                if (syncNote.isUpdating && hasProfile) Box(Modifier.alpha(0f).clearAndSetSemantics {}) { profile() }
+                SyncNoteLabel(syncNote)
+            }
+        } else if (hasProfile) {
+            profile()
+        }
+        if (space == null && (gateway.state.optInt("workers") > 1 || !info.bool("online"))) {
+            val name = info.str("worker_name")
+            val device = if (info.bool("online")) name else "$name, ${info.str("worker_state").lowercase()}"
+            BesideTitle(info.str("worker_icon"), device.takeIf { namesDevice && !isElsewhere })
+        }
+        if (pr != null) PullRequestNumber(pr)
+    }
+}
+
+@Composable
+private fun FirstThatFits(vararg candidates: @Composable () -> Unit) {
+    SubcomposeLayout { constraints ->
+        val fitting = candidates.indices.firstNotNullOf { at ->
+            val measurables = subcompose(at, candidates[at])
+            val isLast = at == candidates.lastIndex
+            measurables.takeIf { isLast || it.sumOf { part -> part.maxIntrinsicWidth(constraints.maxHeight) } <= constraints.maxWidth }
+        }
+        val placed = fitting.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        layout(placed.maxOfOrNull { it.width } ?: 0, placed.maxOfOrNull { it.height } ?: 0) {
+            placed.forEach { it.place(0, 0) }
+        }
     }
 }
 

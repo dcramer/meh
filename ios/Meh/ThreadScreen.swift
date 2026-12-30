@@ -40,7 +40,7 @@ struct ThreadScreen: View {
                 title: info?.title ?? "", titleIcon: space == nil ? nil : info?.projectTile,
                 note: space?.where ?? info?.projectName, noteIcon: space == nil ? info?.projectIcon : nil,
                 noteProjectIcon: space == nil ? info?.projectTile : nil, parent: parent,
-                profile: profile, device: device, pr: info?.pr, back: back, backToThreads: true
+                profile: profile, syncNote: gateway.syncNote, device: device, pr: info?.pr, back: back, backToThreads: true
             ) { if !hasSideButtons { menu } }
             VStack(spacing: 0) {
                 ZStack {

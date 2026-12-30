@@ -325,6 +325,7 @@ pub enum WebviewCall {
     },
     Pressed,
     Entered,
+    Refresh,
     Frame {
         id: u64,
         of: FrameOf,
@@ -450,6 +451,7 @@ impl WebviewCall {
             | Self::System { .. }
             | Self::Pressed
             | Self::Entered
+            | Self::Refresh
             | Self::Frame { .. }
             | Self::LeaveFrame { .. }
             | Self::App { .. } => false,

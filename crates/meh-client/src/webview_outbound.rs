@@ -271,6 +271,7 @@ pub enum WebviewMessage<'a> {
     OnPanel {
         on: bool,
     },
+    Refreshed,
     Choose {
         number: Option<usize>,
     },

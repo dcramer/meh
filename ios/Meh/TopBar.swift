@@ -52,6 +52,7 @@ struct TopBar<Trailing: View>: View {
     var noteProjectIcon: ProjectIconInfo?
     var parent: TopBarParent?
     var profile: TopBarItem?
+    var syncNote: SyncNote?
     var device: TopBarItem?
     var pr: PullRequests?
     var back: (() -> Void)?
@@ -102,7 +103,7 @@ struct TopBar<Trailing: View>: View {
                             Text(note).lineLimit(1)
                         }
                     }
-                    if let profile { BesideItem(icon: profile.icon, name: isElsewhere ? nil : profile.name).fixedSize() }
+                    profileOrSyncNote.fixedSize()
                     if let device { BesideItem(icon: device.icon, name: isElsewhere ? nil : device.name).fixedSize() }
                 }
                 .font(.besideTitle)
@@ -123,7 +124,7 @@ struct TopBar<Trailing: View>: View {
                 }
                 .buttonStyle(Press())
                 .accessibilityLabel(
-                    [title, "in \(parent.title)", parent.project.map { "project \($0.name)" }, profile?.name, pr?.says].compactMap(\.self).joined(separator: ", "))
+                    [title, "in \(parent.title)", parent.project.map { "project \($0.name)" }, syncNote?.words ?? profile?.name, pr?.says].compactMap(\.self).joined(separator: ", "))
                 .accessibilityHint("Opens \(parent.title)")
                 .named("Back to \(parent.title)")
             } else {
@@ -151,34 +152,57 @@ struct TopBar<Trailing: View>: View {
                 .font(.barTitle)
                 .foregroundStyle(look.text)
                 .lineLimit(1)
-            if note != nil || parent != nil || profile != nil || device != nil {
-                InALine(spacing: 10) {
-                    if let parent {
-                        Within(title: parent.title)
-                        if let project = parent.project {
-                            BesideProject(tile: project.tile, icon: project.icon, name: project.name)
+            if note != nil || parent != nil || profile != nil || device != nil || syncNote != nil {
+                Group {
+                    if syncNote?.isUpdating == false {
+                        ViewThatFits(in: .horizontal) {
+                            noteLine(deviceName: device?.name)
+                            noteLine(deviceName: nil)
                         }
-                    } else if let note {
-                        HStack(spacing: 5) {
-                            if let noteProjectIcon {
-                                ProjectIconView(icon: noteProjectIcon, size: 14)
-                            } else if let noteIcon {
-                                Icon(name: noteIcon, size: 12).foregroundStyle(look.faint)
-                            }
-                            Text(note).lineLimit(1)
-                        }
+                    } else {
+                        noteLine(deviceName: device?.name)
                     }
-                    if let profile {
-                        BesideItem(icon: profile.icon, name: isElsewhere ? nil : profile.name)
-                    }
-                    if let device {
-                        BesideItem(icon: device.icon, name: isElsewhere ? nil : device.name).layoutPriority(1)
-                    }
-                    if let pr { PullRequestNumber(pr: pr) }
                 }
                 .font(.besideTitle)
                 .foregroundStyle(look.quiet)
             }
+        }
+    }
+
+    private func noteLine(deviceName: String?) -> some View {
+        InALine(spacing: 10) {
+            if let parent {
+                Within(title: parent.title)
+                if let project = parent.project {
+                    BesideProject(tile: project.tile, icon: project.icon, name: project.name)
+                }
+            } else if let note {
+                HStack(spacing: 5) {
+                    if let noteProjectIcon {
+                        ProjectIconView(icon: noteProjectIcon, size: 14)
+                    } else if let noteIcon {
+                        Icon(name: noteIcon, size: 12).foregroundStyle(look.faint)
+                    }
+                    Text(note).lineLimit(1)
+                }
+            }
+            profileOrSyncNote
+            if let device {
+                BesideItem(icon: device.icon, name: isElsewhere ? nil : deviceName).layoutPriority(1)
+            }
+            if let pr { PullRequestNumber(pr: pr) }
+        }
+    }
+
+    @ViewBuilder private var profileOrSyncNote: some View {
+        let profileItem = profile.map { BesideItem(icon: $0.icon, name: isElsewhere ? nil : $0.name) }
+        if let syncNote {
+            ZStack(alignment: .leading) {
+                if syncNote.isUpdating { profileItem.hidden() }
+                SyncNoteLabel(note: syncNote)
+            }
+        } else {
+            profileItem
         }
     }
 }
