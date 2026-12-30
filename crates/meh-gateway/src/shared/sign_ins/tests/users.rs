@@ -115,22 +115,21 @@ async fn somebody_is_who_the_service_says_and_only_without_an_id_who_has_that_ad
 }
 
 #[tokio::test]
-async fn session_name_captures_preserves_on_same_user_clears_on_different_user_and_keeps_db_generation()
+async fn session_name_captures_preserves_on_same_user_clears_on_different_user_and_keeps_cache_generation()
  {
     let (acme, bench) = Acme::opens().await;
     acme.renews();
-    let db_package = crate::test_harness::acme::package(|its| {
+    let cache_package = crate::test_harness::acme::package(|its| {
         its["api"] = json!(20);
-        its["scopes"] = json!({"database": true});
         its["page"] = json!({"name": "Home", "icon": "box", "of": "account"});
     });
-    acme.keeps(db_package);
+    acme.keeps(cache_package);
 
     let whose = acme.id.into();
     let read_name = || acme.gateway.with(|core| user_name(&core.view(), whose));
     let generation = || {
         acme.gateway.with(|core| {
-            crate::components::extensions::account_db_access(&core.view(), acme.id)
+            crate::components::extensions::account_cache_access(&core.view(), acme.id)
                 .unwrap()
                 .generation
         })

@@ -121,7 +121,7 @@ pub fn show(view: &mut View) {
     exports::follow(view);
     extensions::show(view);
     extensions::follow(view);
-    extensions::sync_databases(view);
+    extensions::sync_cache(view);
     github::show(view);
     notifications::show(view, now_ms());
     skills::follow(view);

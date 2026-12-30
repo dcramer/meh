@@ -630,99 +630,6 @@
               "api"
             ]
           }
-        },
-        {
-          "if": {
-            "properties": {
-              "scopes": {
-                "properties": {
-                  "database": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "database"
-                ]
-              }
-            },
-            "required": [
-              "scopes"
-            ]
-          },
-          "then": {
-            "properties": {
-              "api": {
-                "minimum": 19
-              }
-            },
-            "required": [
-              "api"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "scopes": {
-                "properties": {
-                  "database": {
-                    "const": true
-                  }
-                },
-                "required": [
-                  "database"
-                ]
-              }
-            },
-            "required": [
-              "scopes"
-            ]
-          },
-          "then": {
-            "anyOf": [
-              {
-                "properties": {
-                  "page": {
-                    "properties": {
-                      "of": {
-                        "const": "account"
-                      }
-                    },
-                    "required": [
-                      "of"
-                    ]
-                  }
-                },
-                "required": [
-                  "page"
-                ]
-              },
-              {
-                "properties": {
-                  "pages": {
-                    "not": {
-                      "additionalProperties": {
-                        "not": {
-                          "properties": {
-                            "of": {
-                              "const": "account"
-                            }
-                          },
-                          "required": [
-                            "of"
-                          ]
-                        }
-                      }
-                    },
-                    "type": "object"
-                  }
-                },
-                "required": [
-                  "pages"
-                ]
-              }
-            ]
-          }
         }
       ],
       "properties": {
@@ -897,10 +804,6 @@
       "additionalProperties": false,
       "properties": {
         "changes": {
-          "default": false,
-          "type": "boolean"
-        },
-        "database": {
           "default": false,
           "type": "boolean"
         },

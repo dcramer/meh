@@ -63,44 +63,75 @@
     throw Object.assign(new Error(`${hostOf(url)} answered ${status}`), { status, json: json ?? undefined });
   };
 
-  const checkParam = (value) => {
-    if (value === null) return null;
-    if (typeof value === "string") return value;
+  const checkCacheValue = (value, seen = new Set()) => {
+    if (value === null || typeof value === "boolean" || typeof value === "string") return value;
     if (typeof value === "number") {
-      if (!Number.isFinite(value)) throw new Error("SQL parameters must be finite numbers");
-      if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
-        throw new Error("SQL integer parameter is outside JavaScript's safe integer range");
-      }
+      if (!Number.isFinite(value)) throw new Error("cache values must use finite numbers");
       return value;
     }
-    throw new Error("SQL parameters can only be null, finite numbers, or strings");
-  };
-
-  const checkParams = (params = []) => {
-    if (!Array.isArray(params)) throw new Error("SQL params must be an array");
-    return params.map(checkParam);
-  };
-
-  const checkStatements = (statements) => {
-    if (!Array.isArray(statements)) throw new Error("db.batch expects an array of statements");
-    return statements.map((item) => {
-      if (!item || typeof item !== "object" || typeof item.sql !== "string") {
-        throw new Error("each batch statement needs a sql string");
+    if (value === undefined || typeof value !== "object") {
+      throw new Error("cache.set value must be JSON (use cache.delete to remove)");
+    }
+    if (seen.has(value)) throw new Error("cache values cannot contain circular references");
+    seen.add(value);
+    try {
+      if (typeof value.toJSON === "function") {
+        checkCacheValue(value.toJSON(), seen);
+        return value;
       }
-      return { sql: item.sql, params: checkParams(item.params) };
-    });
+      if (Array.isArray(value)) {
+        for (let i = 0, n = value.length; i < n; i += 1) {
+          if (!(i in value)) {
+            throw new Error("cache.set value must be JSON (use cache.delete to remove)");
+          }
+          checkCacheValue(value[i], seen);
+        }
+        return value;
+      }
+      const keys = Object.keys(value);
+      for (let i = 0, n = keys.length; i < n; i += 1) {
+        const v = value[keys[i]];
+        if (v !== undefined) checkCacheValue(v, seen);
+      }
+      return value;
+    } finally {
+      seen.delete(value);
+    }
   };
 
-  const dbOf = () => ({
-    query: async (sql, params) => {
-      if (typeof sql !== "string") throw new Error("db.query expects a SQL string");
-      return wants("db_query", { sql, params: checkParams(params) });
+  const checkCacheSetOptions = (options) => {
+    if (options === undefined) return {};
+    if (!options || typeof options !== "object" || Array.isArray(options)) {
+      throw new Error("cache.set options must be an object");
+    }
+    if (options.ttl_ms === undefined) return {};
+    if (typeof options.ttl_ms !== "number" || !Number.isSafeInteger(options.ttl_ms) || options.ttl_ms < 1) {
+      throw new Error("cache.set options.ttl_ms must be a positive integer");
+    }
+    return { ttl_ms: options.ttl_ms };
+  };
+
+  const cacheOf = () => ({
+    get: async (key) => {
+      if (typeof key !== "string") throw new Error("cache.get expects a string key");
+      const res = await wants("cache_get", { key });
+      return res?.hit ? res.value : undefined;
     },
-    exec: async (sql, params) => {
-      if (typeof sql !== "string") throw new Error("db.exec expects a SQL string");
-      return wants("db_exec", { sql, params: checkParams(params) });
+    set: async (key, value, options) => {
+      if (typeof key !== "string") throw new Error("cache.set expects a string key");
+      const checked = checkCacheValue(value);
+      await wants("cache_set", { key, value: checked, ...checkCacheSetOptions(options) });
     },
-    batch: async (statements) => wants("db_batch", { statements: checkStatements(statements) }),
+    delete: async (key) => {
+      if (typeof key !== "string") throw new Error("cache.delete expects a string key");
+      await wants("cache_delete", { key });
+    },
+    clear: async (prefix) => {
+      if (prefix !== undefined && typeof prefix !== "string") {
+        throw new Error("cache.clear expects a string prefix");
+      }
+      await wants("cache_clear", prefix === undefined ? {} : { prefix });
+    },
   });
 
   const checkGetOptions = (options) => {
@@ -223,7 +254,7 @@
     }
     if (call === "has_page_glance") return hasPageGlance(page);
     if (call === "page_glance") {
-      const of = account ? { ...readsOf(account), db: dbOf() } : projectOf(project);
+      const of = account ? { ...readsOf(account), cache: cacheOf() } : projectOf(project);
       return (await pageGlance(page, of)) ?? null;
     }
     if (call === "widget") {
@@ -231,7 +262,7 @@
       return rendered ?? null;
     }
     if (call === "page") return draws("page", page)(projectOf(project), at ?? undefined, { reload: Boolean(reload) });
-    if (call === "page_of_account") return draws("page", page)({ ...readsOf(account), db: dbOf() }, at ?? undefined, { reload: Boolean(reload) });
+    if (call === "page_of_account") return draws("page", page)({ ...readsOf(account), cache: cacheOf() }, at ?? undefined, { reload: Boolean(reload) });
     if (call === "settings") return isInSettings(await draws("settings")(readsOf(account), at));
     if (call === "click_in_settings") return clicks(actions("settings"), does, clickedOf(account), about);
     const thread = shown(known);

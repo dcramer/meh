@@ -372,6 +372,8 @@ async fn bundled_sentry_downgrades_cleanly_to_api_8_17_18_and_19() {
             Ask::Account(OfAccount::Get { .. }) => {
                 json!({"status": 200, "json": [], "requests": 1})
             }
+            Ask::Cache(CacheAsk::CacheGet { .. }) => json!({"hit": false}),
+            Ask::Cache(_) => Value::Null,
             _ => json!([]),
         })
     };
@@ -418,12 +420,8 @@ async fn bundled_sentry_downgrades_cleanly_to_api_8_17_18_and_19() {
         let downgraded = kept.package_known_to(api).unwrap();
         if api == 19 {
             assert!(!ours.pages.is_empty(), "api 19");
-            assert!(ours.scopes.database, "api 19");
-            assert!(!downgraded.migrations.is_empty(), "api 19");
         } else {
             assert!(ours.pages.is_empty(), "api 18");
-            assert!(!ours.scopes.database, "api 18");
-            assert!(downgraded.migrations.is_empty(), "api 18");
         }
 
         let ext = Extension::read(&downgraded).unwrap();
@@ -438,6 +436,8 @@ async fn an_account_page_draws_the_same_in_an_older_engine() {
             Ask::Account(OfAccount::Get { .. }) => {
                 json!({"status": 200, "json": [], "requests": 1})
             }
+            Ask::Cache(CacheAsk::CacheGet { .. }) => json!({"hit": false}),
+            Ask::Cache(_) => Value::Null,
             _ => json!([]),
         })
     };
@@ -524,7 +524,7 @@ fn a_file_is_said_to_an_app_that_cant_show_it_and_text_that_saves_is_shown() {
 
 #[tokio::test]
 async fn sentry_traces_handles_budget_exhaustion_and_retry_reuses_cached_metadata() {
-    use meh_extension_db::{ExtensionDb, MigrationStep, RenderBudget};
+    use crate::cache::{CacheBudget, MemoryCache, now_ms};
     use meh_proto::extension::PageId;
     use std::sync::{
         Arc, Mutex,
@@ -568,36 +568,21 @@ async fn sentry_traces_handles_budget_exhaustion_and_retry_reuses_cached_metadat
     let its = signed_in();
     let traces: PageId = "traces".parse().unwrap();
 
-    let steps: Vec<_> = package
-        .migrations
-        .iter()
-        .map(|m| MigrationStep {
-            name: &m.name,
-            sql: &m.sql,
-        })
-        .collect();
-    let db = Arc::new(Mutex::new(ExtensionDb::open_memory(&steps).unwrap()));
-    let run_db = |db: Arc<Mutex<ExtensionDb>>, db_ask: DbAsk| {
-        let mut db = db.lock().unwrap();
-        let mut b = RenderBudget::default();
-        match db_ask {
-            DbAsk::DbQuery { sql, params } => {
-                db.query(&sql, &params, &mut b, None).map(|r| json!(r))
-            }
-            DbAsk::DbExec { sql, params } => db.exec(&sql, &params, &mut b, None).map(|w| json!(w)),
-            DbAsk::DbBatch { statements } => db.batch(&statements, &mut b, None).map(|r| json!(r)),
-        }
-        .map_err(|e| e.to_string())
+    let cache = Arc::new(Mutex::new(MemoryCache::new()));
+    let run_cache = |cache: Arc<Mutex<MemoryCache>>, cache_ask: CacheAsk| {
+        let mut cache = cache.lock().unwrap();
+        let mut b = CacheBudget::default();
+        cache.run(&cache_ask, Some(&mut b), now_ms())
     };
 
     let first_budget = Arc::new(AtomicUsize::new(0));
     let render1 = ext
         .page_of_account(&its, Some(traces), Value::Null, false, |ask| {
-            let db = Arc::clone(&db);
+            let cache = Arc::clone(&cache);
             let used = Arc::clone(&first_budget);
             async move {
                 match ask {
-                    Ask::Db(db_ask) => run_db(db, db_ask),
+                    Ask::Cache(cache_ask) => run_cache(cache, cache_ask),
                     Ask::Account(OfAccount::Get { url, .. }) => {
                         if url.ends_with("/organizations/") {
                             used.fetch_add(1, Ordering::SeqCst);
@@ -645,12 +630,12 @@ async fn sentry_traces_handles_budget_exhaustion_and_retry_reuses_cached_metadat
     let meta_hits = Arc::new(AtomicUsize::new(0));
     let render2 = ext
         .page_of_account(&its, Some(traces), retry_at, false, |ask| {
-            let db = Arc::clone(&db);
+            let cache = Arc::clone(&cache);
             let reqs = Arc::clone(&retry_reqs);
             let meta = Arc::clone(&meta_hits);
             async move {
                 match ask {
-                    Ask::Db(db_ask) => run_db(db, db_ask),
+                    Ask::Cache(cache_ask) => run_cache(cache, cache_ask),
                     Ask::Account(OfAccount::Get { url, .. }) => {
                         reqs.fetch_add(1, Ordering::SeqCst);
                         if url.ends_with("/organizations/")
@@ -705,13 +690,13 @@ async fn sentry_traces_handles_budget_exhaustion_and_retry_reuses_cached_metadat
         "Retry should only fetch spans"
     );
 
-    let db_meta_fail = Arc::new(Mutex::new(ExtensionDb::open_memory(&steps).unwrap()));
+    let cache_meta_fail = Arc::new(Mutex::new(MemoryCache::new()));
     let meta_fail = ext
         .page_of_account(&its, Some(traces), Value::Null, false, |ask| {
-            let db = Arc::clone(&db_meta_fail);
+            let cache = Arc::clone(&cache_meta_fail);
             async move {
                 match ask {
-                    Ask::Db(db_ask) => run_db(db, db_ask),
+                    Ask::Cache(cache_ask) => run_cache(cache, cache_ask),
                     Ask::Account(OfAccount::Get { .. }) => {
                         Err("us.sentry.io has more than meh reads at once".to_owned())
                     }
@@ -728,15 +713,15 @@ async fn sentry_traces_handles_budget_exhaustion_and_retry_reuses_cached_metadat
     );
     assert!(find_row(&meta_view, "Retry").is_none());
 
-    let db_cum = Arc::new(Mutex::new(ExtensionDb::open_memory(&steps).unwrap()));
+    let cache_cum = Arc::new(Mutex::new(MemoryCache::new()));
     let cum_reqs = Arc::new(AtomicUsize::new(0));
     let cum1 = ext
         .page_of_account(&its, Some(traces), Value::Null, false, |ask| {
-            let db = Arc::clone(&db_cum);
+            let cache = Arc::clone(&cache_cum);
             let used = Arc::clone(&cum_reqs);
             async move {
                 match ask {
-                    Ask::Db(db_ask) => run_db(db, db_ask),
+                    Ask::Cache(cache_ask) => run_cache(cache, cache_ask),
                     Ask::Account(OfAccount::Get { url, .. }) => {
                         if url.ends_with("/organizations/") {
                             used.fetch_add(1, Ordering::SeqCst);
@@ -777,11 +762,11 @@ async fn sentry_traces_handles_budget_exhaustion_and_retry_reuses_cached_metadat
     let cum_org_proj_hits = Arc::new(AtomicUsize::new(0));
     let cum2 = ext
         .page_of_account(&its, Some(traces), cum_retry, false, |ask| {
-            let db = Arc::clone(&db_cum);
+            let cache = Arc::clone(&cache_cum);
             let hits = Arc::clone(&cum_org_proj_hits);
             async move {
                 match ask {
-                    Ask::Db(db_ask) => run_db(db, db_ask),
+                    Ask::Cache(cache_ask) => run_cache(cache, cache_ask),
                     Ask::Account(OfAccount::Get { url, .. }) => {
                         if url.ends_with("/organizations/") || url.contains("/projects/?") {
                             hits.fetch_add(1, Ordering::SeqCst);

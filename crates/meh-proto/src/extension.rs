@@ -8,7 +8,6 @@ mod agent;
 mod capabilities;
 mod check;
 mod command;
-mod database;
 mod display;
 mod folder;
 mod git;
@@ -37,10 +36,6 @@ pub use agent::{Acp, Agent, Discover, Installed, Local, PROTOCOL, SignIn};
 pub use capabilities::{ExtensionCapabilities, ToolServer};
 pub use check::{Answer, Checked, Fix, Lack, Works};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
-pub use database::{
-    MAX_MIGRATION_SIZE, MAX_MIGRATIONS, Migration, collect_migrations, is_migration_path,
-    migration_name_in, migration_number, validate_migrations,
-};
 pub use display::is_experimental;
 pub use folder::{
     Brought, InFolder, MOST_FILES, READ_FIRST, Reported, SampledPage, Tried, check_size,
@@ -75,7 +70,6 @@ pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const VIEW: &str = "tools.meh/view.html";
 pub const VIEW_CODE: &str = "tools.meh/view.ts";
-pub const MIGRATIONS: &str = "tools.meh/migrations";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const ACTIVITY_TYPES: &str = "tools.meh/thread_activity.d.ts";
 pub const SCHEMA: &str = "tools.meh/plugin.schema.json";
@@ -106,7 +100,6 @@ const SINCE_COMMANDS_AT_GITHUB: u32 = 15;
 const SINCE_OPTIONS: u32 = 16;
 pub const SINCE_HTML: u32 = 17;
 const SINCE_WHOLE_FOLDERS: u32 = 18;
-pub const SINCE_DATABASE: u32 = 19;
 pub const SINCE_PAGES: u32 = 19;
 pub const SINCE_UI_KIT: u32 = 19;
 pub const SINCE_WIDGETS: u32 = 20;
@@ -470,7 +463,6 @@ impl Ours {
                 "scopes.thread_activity",
                 SINCE_HTML,
             ),
-            (self.scopes.database, "scopes.database", SINCE_DATABASE),
             (!self.pages.is_empty(), "pages", SINCE_PAGES),
             (!self.widgets.is_empty(), "widgets", SINCE_WIDGETS),
             (
@@ -553,11 +545,6 @@ impl Ours {
         }
         if self.has_any_account_page() && !has_an_account {
             return Err(format!("{MANIFEST}: a page of an account needs an account"));
-        }
-        if self.scopes.database && !self.has_any_account_page() {
-            return Err(format!(
-                "{MANIFEST}: scopes.database needs a page of an account"
-            ));
         }
         if self.pages.len() > MAX_PAGES {
             return Err(format!(

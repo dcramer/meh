@@ -206,13 +206,7 @@ async fn in_an_extensions(
             said: runs.3,
             user_activation,
         };
-        let runs = Runs::loads(
-            runs.0,
-            Some(runs.1.into()),
-            runs.2,
-            clicks,
-            Arc::new(meh_extension_db::Cancellation::new()),
-        )?;
+        let runs = Runs::loads(runs.0, Some(runs.1.into()), runs.2, clicks)?;
         let runs = runs.map_err(refused)?;
         let gateway = &runs.host.gateway;
         let begins = |core: &mut Core| {
@@ -375,7 +369,6 @@ async fn in_its_settings(
             Some(runs.1.into()),
             runs.2,
             Clicks::InSettings(runs.3),
-            Arc::new(meh_extension_db::Cancellation::new()),
         )?;
         let runs = runs.map_err(refused)?;
         let answers = |ask| runs.host.answer(ask);

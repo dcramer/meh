@@ -1,21 +1,20 @@
 use super::settings_host::InSettings;
 use crate::{
     Gateway, GatewayError, Result,
-    components::extensions::{self, AccountDbAccess},
+    components::extensions::{self, AccountCacheAccess},
     shared::{
         access::Asker,
         account,
         api::{tells, where_it_runs},
     },
 };
-use meh_extension_db::{Cancellation, RenderBudget};
-use meh_extensions::{Ask, OfAccount, Say, ThreadInList};
+use meh_extensions::{Ask, CacheBudget, OfAccount, Say, ThreadInList};
 use meh_link::{
     api::{extensions::ReadAccount, gateway_rpc, thread_rpc, views::mark_of},
     rpc::read,
 };
 use meh_proto::{
-    extension::{ExtensionId, Migration},
+    extension::ExtensionId,
     folder::{Found, Look, Seen, Watched},
     id::ThreadId,
     ui::html_page::NO_USER_ACTIVATION,
@@ -84,10 +83,8 @@ pub struct Host {
     pub thread: Option<ThreadId>,
     pub listed: Vec<ThreadInList>,
     pub signed_in: Option<SignedIn>,
-    pub db_access: Option<AccountDbAccess>,
-    pub migrations: Arc<[Migration]>,
-    pub db_budget: Arc<tokio::sync::Mutex<RenderBudget>>,
-    pub cancel: Arc<Cancellation>,
+    pub cache_access: Option<AccountCacheAccess>,
+    pub cache_budget: Arc<Mutex<CacheBudget>>,
     pub trail: Mutex<Trail>,
     pub clicks: Clicks,
 }
@@ -147,34 +144,27 @@ impl Host {
                 Clicks::InSettings(its) => its.sends_threads_to(to).await,
                 Clicks::None | Clicks::InPanel { .. } => Err(ONLY_A_CLICK.to_owned()),
             },
-            Ask::Db(ask) => {
-                let expected = self
-                    .db_access
-                    .clone()
-                    .ok_or_else(|| "it can't ask for that here".to_owned())?;
-                let mut budget = self.db_budget.clone().lock_owned().await;
-                let pool = self
+            Ask::Cache(ask) => {
+                let Some(expected) = self.cache_access.clone() else {
+                    let why = match self.signed_in {
+                        Some(_) => "sign in again",
+                        None => "sign in first",
+                    };
+                    return Err(why.to_owned());
+                };
+                let cache = self
                     .gateway
                     .with(|core| {
                         let view = core.view();
-                        extensions::validate_account_db_access(&view, &expected)?;
-                        Result::Ok(extensions::databases(&view))
+                        extensions::validate_account_cache_access(&view, &expected)?;
+                        Result::Ok(extensions::cache(&view))
                     })
                     .map_err(|error| error.to_string())?;
-                let migrations = Arc::clone(&self.migrations);
-                let cancel = Arc::clone(&self.cancel);
-                let key = expected.key();
-                let revision_mark = expected.package_mark;
+                let budget = Arc::clone(&self.cache_budget);
+                let namespace = expected.namespace();
                 let answer = meh_telemetry::blocking(move || {
-                    pool.run_account(
-                        &key,
-                        &revision_mark,
-                        &migrations,
-                        &ask,
-                        &mut budget,
-                        Some(&cancel),
-                    )
-                    .map_err(|error| error.to_string())
+                    let mut budget = budget.lock().unwrap();
+                    cache.run(&namespace, &ask, &mut budget)
                 })
                 .await
                 .map_err(|error| error.to_string())

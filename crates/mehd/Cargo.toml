@@ -23,7 +23,6 @@ meh-cards.workspace = true
 meh-daemon-common.workspace = true
 meh-gateway.workspace = true
 meh-harness.workspace = true
-meh-extension-db.workspace = true
 meh-extensions.workspace = true
 meh-link.workspace = true
 meh-proto.workspace = true

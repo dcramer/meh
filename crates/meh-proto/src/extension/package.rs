@@ -1,7 +1,7 @@
 use super::{
-    Agent, MANIFEST, MIGRATIONS, Migration, Ours, Program, SERVERS, SINCE_ACCOUNTS, SINCE_DATABASE,
-    SINCE_WHOLE_FOLDERS, Server, Service, VIEW, VIEW_CODE, account::is_public_host, command,
-    is_migration_path, is_name, needs_api, ours_in, program::is_file, validate_migrations,
+    Agent, MANIFEST, Ours, Program, SERVERS, SINCE_ACCOUNTS, SINCE_WHOLE_FOLDERS, Server, Service,
+    VIEW, VIEW_CODE, account::is_public_host, command, is_name, needs_api, ours_in,
+    program::is_file,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,8 +20,6 @@ pub struct Package {
     pub files: BTreeMap<String, Arc<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<PageSource>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub migrations: Vec<Migration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -92,7 +90,6 @@ impl Package {
             code: code.into(),
             files: BTreeMap::new(),
             view: None,
-            migrations: Vec::new(),
             release: None,
             to_fetch: None,
         }
@@ -108,7 +105,6 @@ impl Package {
         files.retain(|path, _| path == SERVERS);
         Self {
             files,
-            migrations: Vec::new(),
             to_fetch: Some(ToFetch { mark, named }),
             ..self
         }
@@ -148,11 +144,6 @@ impl Package {
         {
             return Err(format!("{SERVERS} can't have {file}: it's for the page"));
         }
-        if ours.api >= SINCE_DATABASE
-            && let Some(file) = self.files.keys().find(|path| is_migration_path(path))
-        {
-            return Err(format!("{SERVERS} can't have {file}: it's a migration"));
-        }
         let has_service = self.service()?.is_some();
         if has_service && ours.api < SINCE_ACCOUNTS {
             return Err(needs_api("servers at an address", SINCE_ACCOUNTS));
@@ -165,19 +156,6 @@ impl Package {
         }
         if self.view.is_some() {
             ours.check_html_scope(VIEW)?;
-        }
-        if !self.migrations.is_empty() {
-            if ours.api < SINCE_DATABASE {
-                return Err(needs_api(MIGRATIONS, SINCE_DATABASE));
-            }
-            if !ours.scopes.database {
-                return Err(format!("{MIGRATIONS} needs \"database\": true in scopes"));
-            }
-            validate_migrations(&self.migrations)?;
-        } else if ours.scopes.database && self.to_fetch.is_none() {
-            return Err(format!(
-                "{MANIFEST}: scopes.database needs SQL files in {MIGRATIONS}/"
-            ));
         }
         if !ours.brings_its_folder() && self.needs_its_folder(&ours) {
             let what = "files that mcp.json doesn't name, or over 64 KB,";
@@ -296,19 +274,8 @@ impl Package {
     }
 
     pub fn is_same(&self, other: &Self) -> bool {
-        (
-            &self.manifest,
-            &self.code,
-            &self.files,
-            &self.view,
-            &self.migrations,
-        ) == (
-            &other.manifest,
-            &other.code,
-            &other.files,
-            &other.view,
-            &other.migrations,
-        )
+        (&self.manifest, &self.code, &self.files, &self.view)
+            == (&other.manifest, &other.code, &other.files, &other.view)
     }
 
     pub fn fits(&self) -> bool {
@@ -330,12 +297,7 @@ impl Package {
         let files: usize = files.map(|(path, text)| path.len() + text.len()).sum();
         let view = self.view.as_ref();
         let view = view.map_or(0, |its| its.html.len() + its.code.len());
-        let migrations: usize = self
-            .migrations
-            .iter()
-            .map(|its| MIGRATIONS.len() + 1 + its.name.len() + its.sql.len())
-            .sum();
-        self.manifest.len() + self.code.len() + files + view + migrations
+        self.manifest.len() + self.code.len() + files + view
     }
 
     fn has(&self, file_or_folder: &str) -> bool {
@@ -384,7 +346,7 @@ impl Package {
             all.update((text.len() as u64).to_le_bytes());
             all.update(text);
         };
-        if self.files.is_empty() && self.view.is_none() && self.migrations.is_empty() {
+        if self.files.is_empty() && self.view.is_none() {
             part(&self.manifest);
             all.update(&*self.code);
         } else {
@@ -398,13 +360,6 @@ impl Package {
             });
             if let Some(PageSource { html, code }) = &self.view {
                 [VIEW, html, code].into_iter().for_each(&mut part);
-            }
-            if !self.migrations.is_empty() {
-                part(MIGRATIONS);
-                for Migration { name, sql } in &self.migrations {
-                    part(name);
-                    part(sql);
-                }
             }
         }
         all.finalize().iter().fold(String::new(), |mut mark, byte| {
@@ -579,98 +534,6 @@ mod tests {
         for odd in ["../../.bashrc", "/etc/passwd", "a//b", ".hidden", ""] {
             assert!(with(odd).is_err(), "{odd}");
         }
-    }
-
-    #[test]
-    fn migrations_require_api_19_and_database_scope_and_affect_marks() {
-        let m1 = Migration {
-            name: "001_init.sql".to_owned(),
-            sql: "CREATE TABLE items (id INTEGER PRIMARY KEY);".into(),
-        };
-        let manifest = |api: u32, database: bool| {
-            json!({
-                "name": "toy",
-                "description": "",
-                "extensions": {"tools.meh": {
-                    "api": api,
-                    "name": "Toy",
-                    "page": {"of": "account"},
-                    "account": {
-                        "authorize": "https://acme.dev/a",
-                        "token": "https://acme.dev/t",
-                        "client": "1",
-                        "hosts": {"acme.dev": "Bearer"},
-                    },
-                    "scopes": {"database": database},
-                }}
-            })
-            .to_string()
-        };
-        let valid = Package {
-            migrations: vec![m1.clone()],
-            ..Package::new(manifest(19, true), "")
-        };
-        assert_eq!(valid.is_all_known(), Ok(()));
-        assert!(valid.can_be_sent_whole());
-        let fetched = valid.clone().to_be_fetched();
-        assert!(fetched.migrations.is_empty());
-        assert_eq!(fetched.mark(), valid.mark());
-        assert_eq!(fetched.is_all_known(), Ok(()));
-
-        let mut large = valid.clone();
-        large.files.insert(
-            SERVERS.to_owned(),
-            json!({"mcpServers": {"toy": {"command": "node", "args": ["${PLUGIN_ROOT}/s.mjs"]}}})
-                .to_string()
-                .into(),
-        );
-        large.files.insert(
-            "s.mjs".to_owned(),
-            "x".repeat(Package::LARGEST_SENT_WHOLE).into(),
-        );
-        assert!(!large.can_be_sent_whole());
-
-        let no_migrations = Package::new(manifest(19, true), "");
-        assert!(
-            no_migrations
-                .is_all_known()
-                .unwrap_err()
-                .contains("tools.meh/migrations")
-        );
-
-        let no_scope = Package {
-            migrations: vec![m1.clone()],
-            ..Package::new(manifest(19, false), "")
-        };
-        assert!(
-            no_scope
-                .is_all_known()
-                .unwrap_err()
-                .contains("\"database\": true")
-        );
-
-        let older_api = Package {
-            migrations: vec![m1.clone()],
-            ..Package::new(manifest(18, false), "")
-        };
-        assert!(
-            older_api
-                .is_all_known()
-                .unwrap_err()
-                .contains("\"api\": 19")
-        );
-
-        let mut in_files = Package::new(manifest(19, false), "");
-        in_files.files.insert(
-            "tools.meh/migrations/001_init.sql".to_owned(),
-            m1.sql.clone(),
-        );
-        assert!(in_files.is_all_known().unwrap_err().contains("migration"));
-
-        let mut changed = valid.clone();
-        changed.migrations[0].sql = "CREATE TABLE items (id INTEGER PRIMARY KEY, x INT);".into();
-        assert!(!valid.is_same(&changed));
-        assert_ne!(valid.mark(), changed.mark());
     }
 
     fn hosted(account: &Value, url: &str) -> Package {

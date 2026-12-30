@@ -1,4 +1,4 @@
-import {extension, ui, type Account, type AccountPage, type Choice, type Database, type Json, type Page, type PageGlance, type Point, type Refused, type Row as UiRow, type Settings, type SqlRow, type SqlStatement, type Stat, type Tone, type ToolStep, type Typed, type View} from "meh";
+import {extension, ui, type Account, type AccountPage, type Cache, type Choice, type Json, type Page, type PageGlance, type Point, type Refused, type Row as UiRow, type Settings, type Stat, type Tone, type ToolStep, type Typed, type View} from "meh";
 
 export type TraceRange = "24h" | "7d" | "14d" | "30d";
 export type TraceKind = "routes" | "mcp" | "agents" | "web";
@@ -170,19 +170,70 @@ const legacyMap = async (its: Reads, q: Str, keyField: Str | undefined, rows: Ro
  return {map, partial: res.partial || keys.length > 100 || (hasBlank && res.data.length >= 100)};
 };
 
-const trCached = async <T>(db: Database | undefined, key: Str, ttl: Num, now: Num, force: boolean, load: () => Promise<T>): Promise<{v: T; ms: Num; stale?: Str}> => {
- if (!db) return {v: await load(), ms: now};
- const row = (await db.query<SqlRow>("SELECT payload,fetched_ms,expires_ms FROM cache WHERE cache_key=?", [key]))[0];
- let hit: {v: T; ms: Num; exp: Num} | undefined;
- if (isS(row?.["payload"])) try {hit = {v: JSON.parse(row["payload"]) as T, ms: +(row["fetched_ms"] ?? 0), exp: +(row["expires_ms"] ?? 0)};} catch {}
+type CachedEntry<T> = {v: T; ms: Num; exp: Num};
+const utf8Len = (s: Str) => {
+ let n = 0;
+ for (let i = 0; i < s.length; i += 1) {
+  const c = s.charCodeAt(i);
+  if (c < 0x80) n += 1;
+  else if (c < 0x800) n += 2;
+  else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {n += 4; i += 1;}
+  else n += 3;
+ }
+ return n;
+};
+const CACHE_MAX_VALUE_BYTES = 512 * 1024;
+const hash64 = (s: Str): Str => {
+ let h1 = 0x811c9dc5, h2 = 0x01000193;
+ for (let i = 0; i < s.length; i += 1) {
+  const c = s.charCodeAt(i);
+  h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+  h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+ }
+ return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+};
+const safePrefix = (prefix: Str): Str =>
+ !prefix.includes("\0") && utf8Len(prefix) <= 180 ? prefix : `p|${hash64(prefix)}|`;
+const safePrefixedKey = (prefix: Str, suffix: Str): Str => {
+ const sp = safePrefix(prefix), full = `${sp}${suffix}`;
+ if (!full.includes("\0") && utf8Len(full) <= 256) return full;
+ return `${sp}h:${hash64(`${prefix}\0${suffix}`)}`;
+};
+const safeKey = (key: Str): Str => {
+ if (!key.includes("\0") && utf8Len(key) <= 256) return key;
+ let pfx = "";
+ for (let i = 0; i < key.length && utf8Len(pfx) < 120; i += 1) {
+  const c = key.charCodeAt(i);
+  if (c === 0) continue;
+  if (c >= 0xd800 && c <= 0xdbff && i + 1 < key.length) {pfx += key.slice(i, i + 2); i += 1;}
+  else pfx += key[i]!;
+ }
+ return `h|${pfx}|${hash64(key)}`;
+};
+const fitsCacheValue = (value: unknown): boolean => {
+ try {
+  const s = JSON.stringify(value);
+  return s !== U && (s.length * 3 <= CACHE_MAX_VALUE_BYTES || utf8Len(s) <= CACHE_MAX_VALUE_BYTES);
+ } catch {return false;}
+};
+const cachePut = async (cache: Cache, key: Str, value: unknown, ttlMs?: Num): Promise<boolean> => {
+ try {await cache.set(safeKey(key), value as Json, ttlMs ? {ttl_ms: ttlMs} : U); return true;} catch {return false;}
+};
+const readEntry = async <T>(cache: Cache, key: Str): Promise<CachedEntry<T> | undefined> => {
+ const raw = await cache.get<unknown>(safeKey(key));
+ if (!raw || typeof raw !== "object" || isArr(raw)) return U;
+ const r = raw as Record<Str, unknown>;
+ if (!("v" in r) || typeof r["ms"] !== "number" || typeof r["exp"] !== "number") return U;
+ return {v: r["v"] as T, ms: r["ms"], exp: r["exp"]};
+};
+
+const trCached = async <T>(cache: Cache | undefined, key: Str, ttl: Num, now: Num, force: boolean, load: () => Promise<T>): Promise<{v: T; ms: Num; stale?: Str}> => {
+ if (!cache) return {v: await load(), ms: now};
+ const hit = await readEntry<T>(cache, key);
  if (!force && hit && hit.exp > now) return {v: hit.v, ms: hit.ms};
  try {
   const v = await load();
-  await db.batch([
-   {sql: "INSERT OR REPLACE INTO cache VALUES (?,?,?,?)", params: [key, JSON.stringify(v), now, now + ttl]},
-   {sql: "DELETE FROM cache WHERE expires_ms<?", params: [now - DAY]},
-   {sql: "DELETE FROM cache WHERE cache_key NOT IN (SELECT cache_key FROM cache ORDER BY fetched_ms DESC LIMIT 200)"},
-  ]);
+  await cachePut(cache, key, {v, ms: now, exp: now + ttl}, max(DAY, ttl));
   return {v, ms: now};
  } catch (e) {
   const st = (e as Refused | undefined)?.status;
@@ -194,9 +245,9 @@ const trCached = async <T>(db: Database | undefined, key: Str, ttl: Num, now: Nu
 };
 
 type OrgMember = {id?: Str; name?: Str; email?: Str; user?: {id?: Str; name?: Str; username?: Str; email?: Str} | null};
-const loadMembers = async (get: Account["get"], db: Database | undefined, sent: Sent, now: Num, reload: boolean): Promise<Record<Str, Str>> => {
+const loadMembers = async (get: Account["get"], cache: Cache | undefined, sent: Sent, now: Num, reload: boolean): Promise<Record<Str, Str>> => {
  try {
-  const {v} = await trCached(db, `tr:members:${sent.organization}`, MEM_TTL, now, reload, async () => {
+  const {v} = await trCached(cache, `tr:members:${sent.organization}`, MEM_TTL, now, reload, async () => {
    const map: Record<Str, Str> = {};
    try {
     const raw = await get<OrgMember[]>(api0(sent.region, `organizations/${enc(sent.organization)}/members/`), {pages: 2});
@@ -558,11 +609,11 @@ const fetchTeamData = async (its: Reads, isSample: boolean): Promise<TeamData> =
  return {hasSample: rC(sRes.data[0] ?? {}) > 0, projects, people, failCmds, blocked, speedShifts, costShifts, partialCompare: !(rSpd.ok && rSt.ok && cDays.ok && cDaysLeg.ok) || truncCostCompare, partialData, hasAnyCompare};
 };
 
-const renderTeam = async (get: Account["get"], db: Database | undefined, sent: Sent, meId: Str | undefined, cur: {view: "team"; person: Str; project: Str; range: TranscriptsRange}, now: Num, reload: boolean): Promise<View> => {
+const renderTeam = async (get: Account["get"], cache: Cache | undefined, sent: Sent, meId: Str | undefined, cur: {view: "team"; person: Str; project: Str; range: TranscriptsRange}, now: Num, reload: boolean): Promise<View> => {
  const isSample = cur.range === "sample";
  const key = `tr:team:${sent.organization}:${sent.project}:${cur.person}:${cur.project}:${cur.range}`;
- const members = await loadMembers(get, db, sent, now, reload);
- const cached = await trCached(db, key, TR_TTL, now, reload, () => fetchTeamData({get, sent, person: cur.person, proj: cur.project, st: dayAt(0), en: now}, isSample));
+ const members = await loadMembers(get, cache, sent, now, reload);
+ const cached = await trCached(cache, key, TR_TTL, now, reload, () => fetchTeamData({get, sent, person: cur.person, proj: cur.project, st: dayAt(0), en: now}, isSample));
  const data = cached.v;
  if (!data.people.length && !data.projects.length && !data.hasSample && cur.project === "all" && cur.person === "all") {
   return withUp(cached.ms, No("Nothing yet", "It counts threads sent since you signed in."));
@@ -825,13 +876,13 @@ const fetchConversationsData = async (its: Reads, isSample: boolean, drill?: Tra
  };
 };
 
-const renderConversations = async (get: Account["get"], db: Database | undefined, sent: Sent, meId: Str | undefined, cur: {view: "conversations"; person: Str; project: Str; range: TranscriptsRange; drill?: TranscriptsDrill}, now: Num, reload: boolean): Promise<View> => {
+const renderConversations = async (get: Account["get"], cache: Cache | undefined, sent: Sent, meId: Str | undefined, cur: {view: "conversations"; person: Str; project: Str; range: TranscriptsRange; drill?: TranscriptsDrill}, now: Num, reload: boolean): Promise<View> => {
  const isSample = cur.range === "sample";
  const key = cur.drill
   ? `tr:drill:${sent.organization}:${sent.project}:${cur.person}:${cur.project}:${cur.range}:${JSON.stringify(cur.drill)}`
   : `tr:convs:${sent.organization}:${sent.project}:${cur.person}:${cur.project}:${cur.range}`;
- const members = await loadMembers(get, db, sent, now, reload);
- const cached = await trCached(db, key, TR_TTL, now, reload, () => fetchConversationsData({get, sent, person: cur.person, proj: cur.project, st: dayAt(0), en: now}, isSample, cur.drill));
+ const members = await loadMembers(get, cache, sent, now, reload);
+ const cached = await trCached(cache, key, TR_TTL, now, reload, () => fetchConversationsData({get, sent, person: cur.person, proj: cur.project, st: dayAt(0), en: now}, isSample, cur.drill));
  const data = cached.v;
  const spanNames: Record<Str, Str> = {};
  for (const p of data.people) if (p.id && p.spanName) spanNames[p.id] = p.spanName;
@@ -876,11 +927,11 @@ const renderConversations = async (get: Account["get"], db: Database | undefined
  return withUp(cached.ms, body);
 };
 
-const renderDetail = async (get: Account["get"], db: Database | undefined, sent: Sent, meId: Str | undefined, conversationId: Str, from: TranscriptsListAt | undefined, now: Num, reload: boolean): Promise<View> => {
+const renderDetail = async (get: Account["get"], cache: Cache | undefined, sent: Sent, meId: Str | undefined, conversationId: Str, from: TranscriptsListAt | undefined, now: Num, reload: boolean): Promise<View> => {
  const up: TranscriptsListAt = from ?? {view: "conversations", range: "month"};
  const reads: Reads = {get, sent, st: today() - 90 * DAY, en: now};
  const convQ = is(THD, conversationId);
- const members = await loadMembers(get, db, sent, now, reload);
+ const members = await loadMembers(get, cache, sent, now, reload);
  const [rootsRes, toolsRes] = await allP([
   rawTableMeta(reads, `${ROOT_Q} ${convQ}`, ["trace", "timestamp", DUR, TTL, PRJ, USR_ID, USR_NM, TR_AG, REQ_MOD, GCOST_F, MCOST_F, "error.type", BLK, BFOR, IN_MSG, OUT_MSG], "-timestamp", "50"),
   rawTableMeta(reads, `${GOP}:execute_tool ${convQ}`, ["trace", "timestamp", DUR, TL, CMD, "error.type", TL_ARG, TL_RES], "-timestamp", "100"),
@@ -993,18 +1044,18 @@ const renderDetail = async (get: Account["get"], db: Database | undefined, sent:
 };
 
 const page: Page<TranscriptsAt, AccountPage> = {
- async render({account: acc, sends_to: st, get, db}, at, options) {
+ async render({account: acc, sends_to: st, get, cache}, at, options) {
   if (!acc.signed_in) return No("Not signed in", `Sign in to Sentry ${EXT_SET}`);
   if (!st) return No("Your threads don't go to Sentry", `Pick a project for them ${EXT_SET}`);
-  const sent = st.value as Sent, now = Date.now(), hasDb = db as Database | undefined, reload = Boolean(options?.reload);
+  const sent = st.value as Sent, now = Date.now(), hasCache = cache as Cache | undefined, reload = Boolean(options?.reload);
   const run = () => {
    if (at && at.view === "detail" && isS(at.conversationId) && at.conversationId) {
-    return renderDetail(get, hasDb, sent, acc.user_id, at.conversationId, at.from, now, reload);
+    return renderDetail(get, hasCache, sent, acc.user_id, at.conversationId, at.from, now, reload);
    }
    const cur = normListAt(at && at.view !== "detail" ? at : U);
    return cur.view === "conversations"
-    ? renderConversations(get, hasDb, sent, acc.user_id, {...cur, view: "conversations"}, now, reload)
-    : renderTeam(get, hasDb, sent, acc.user_id, {...cur, view: "team"}, now, reload);
+    ? renderConversations(get, hasCache, sent, acc.user_id, {...cur, view: "conversations"}, now, reload)
+    : renderTeam(get, hasCache, sent, acc.user_id, {...cur, view: "team"}, now, reload);
   };
   return run().catch(e => orWhyNot(e, w => No("Nothing to show", w)));
  },
@@ -1047,10 +1098,7 @@ const [KINDS, RANGES] = [Object.keys(K_META) as Kind[], Object.keys(R_CFG) as Rn
 const [G_ERR, G_LAT, G_AG, G_MCP] = ["Investigate and fix the elevated error rate.", "Optimize latency on the critical path.", "Reduce cost, tokens, and redundant tool calls while preserving accuracy.", "Fix server errors on this MCP tool."];
 const HC = "Benchmark-first hill-climbing loop:\n1. Measure a local baseline before editing.\n2. Change one thing at a time.\n3. Compare 5 runs before vs 5 runs after.\n4. Keep only verified wins and revert regressions.";
 const NO: Promise<Row[]> = Promise.resolve([]);
-const [Q_INS, Q_DEL] = ["INSERT OR REPLACE INTO ", "DELETE FROM "],
- qS = (sql: Str, params?: (Str | Num)[]): SqlStatement => params ? {sql, params} : {sql},
- kvS = (k: Str, v: Str, t: Num) => qS(`${Q_INS}kv VALUES (?,?,?)`, [k, v, t]),
- tok = (r: Row) => N(r, IN_S) + N(r, OUT_S),
+const tok = (r: Row) => N(r, IN_S) + N(r, OUT_S),
  pair = (a: Num, b: Num, m = false) => m || (a > 0 && b > 0) ? null : a || b,
  toMs = (v: unknown) => typeof v === "number" && isFin(v) ? (v < 1e12 ? v * 1e3 : v) : Date.parse(S(v)) || 0,
  stCat = (s: unknown): 0 | 1 | 2 => (c => OK_ST.has(c) ? 0 : CLI_ERR.has(c) ? 2 : 1)(S(s).trim().toLowerCase()),
@@ -1150,20 +1198,17 @@ const validUrl = (raw: unknown, orig = false) => {
  return h && (h === "sentry.io" || h.endsWith(".sentry.io")) ? c : U;
 };
 
-const insRows = (tb: Str, cols: Str, rows: (Str | Num)[][]) => {
- const w = cols.split(",").length, step = max(1, floor(240 / w)), ph = `(${Array(w).fill("?").join(",")})`, out: SqlStatement[] = [];
- for (let i = 0; i < rows.length; i += step) {const ch = rows.slice(i, i + step); out.push(qS(`${Q_INS}${tb} (${cols}) VALUES ${ch.map(() => ph).join(",")}`, ch.flat()));}
- return out;
-};
-
-const cachedWithTtl = async <T>(db: Database, key: Str, ttl: Num, now: Num, force: boolean, load: () => Promise<T>, saveKey?: (v: T) => Str, clear?: Str | Str[]): Promise<{v: T; ms: Num; stale?: Str}> => {
- const row = (await db.query<SqlRow>("SELECT payload,fetched_ms,expires_ms FROM cache WHERE cache_key=?", [key]))[0];
- let hit: {v: T; ms: Num; exp: Num} | undefined;
- if (isS(row?.["payload"])) try {hit = {v: JSON.parse(row["payload"]) as T, ms: +(row["fetched_ms"] ?? 0), exp: +(row["expires_ms"] ?? 0)};} catch {}
+const cachedWithTtl = async <T>(cache: Cache, key: Str, ttl: Num, now: Num, force: boolean, load: () => Promise<T>, saveKey?: (v: T) => Str, clear?: Str | Str[]): Promise<{v: T; ms: Num; stale?: Str}> => {
+ const hit = await readEntry<T>(cache, key);
  if (!force && hit && hit.exp > now) return {v: hit.v, ms: hit.ms};
  try {
-  const v = await load(), dc = `${Q_DEL}cache WHERE `, clears = clear ? (isArr(clear) ? clear : [clear]) : [];
-  await db.batch([...clears.map(p => qS(`${dc}substr(cache_key,1,?)=?`, [p.length, p])), qS(`${Q_INS}cache VALUES (?,?,?,?)`, [saveKey ? saveKey(v) : key, JSON.stringify(v), now, now + ttl]), qS(`${dc}expires_ms<?`, [now - DAY]), qS(`${dc}cache_key NOT IN (SELECT cache_key FROM cache ORDER BY fetched_ms DESC LIMIT 200)`)]);
+  const v = await load(), clears = clear ? (isArr(clear) ? clear : [clear]) : [], entry = {v, ms: now, exp: now + ttl};
+  if (!clears.length) {
+   await cachePut(cache, saveKey ? saveKey(v) : key, entry, max(DAY, ttl));
+  } else if (fitsCacheValue(entry)) {
+   for (const p of clears) {try {await cache.clear(safePrefix(p));} catch {}}
+   await cachePut(cache, saveKey ? saveKey(v) : key, entry, max(DAY, ttl));
+  }
   return {v, ms: now};
  } catch (err) {
   if (isRet(err) && hit && hit.ms > 0 && now - hit.ms <= DAY) return {v: hit.v, ms: hit.ms, stale: staleMsg(err)};
@@ -1171,8 +1216,8 @@ const cachedWithTtl = async <T>(db: Database, key: Str, ttl: Num, now: Num, forc
  }
 };
 
-const cachedQ = <T>(db: Database, key: Str, r: Rng, now: Num, force: boolean, load: () => Promise<T>, saveKey?: (v: T) => Str, clear?: Str) =>
- cachedWithTtl(db, key, (r === "24h" ? 5 : 15) * MIN, now, force, load, saveKey, clear);
+const cachedQ = <T>(cache: Cache, key: Str, r: Rng, now: Num, force: boolean, load: () => Promise<T>, saveKey?: (v: T) => Str, clear?: Str) =>
+ cachedWithTtl(cache, key, (r === "24h" ? 5 : 15) * MIN, now, force, load, saveKey, clear);
 
 const kQ = (k: Kind) => k === "routes" ? `${TX1} !${OP}:[pageload,navigation,mcp.server,gen_ai.invoke_agent,gen_ai.chat,gen_ai.execute_tool,gen_ai.embeddings] !has:${GOP}` : k === "web" ? `${TX1} ${OP}:[pageload,navigation]` : k === "mcp" ? `${OP}:mcp.server has:${MCP}` : `${GOP}:invoke_agent has:${AG}`,
  iQ = (k: Kind, it: Str, op: Str) => k === "routes" || k === "web" ? `${op ? `${TX1} ${OP}:${qt(op)}${k === "routes" ? ` !has:${GOP}` : ""}` : kQ(k)} transaction:${qt(it)}` : k === "mcp" ? `${OP}:mcp.server ${MCP}:${qt(it)}` : `${GOP}:invoke_agent ${AG}:${qt(it)}`,
@@ -1474,9 +1519,9 @@ const detectRegressions = (
  return {findings, tones, comparedAny};
 };
 
-const loadOv = async (db: Database, kv: Map<Str, Str>, get: Account["get"], h: Hdr, pref: Kind | undefined, now: Num, force: boolean, clear: boolean, metaReqs = 0) => {
- const {o, p, sl, e, r: rg} = h, pfx = `ov6|${o}|${p}|${e}|${rg}|`, st0 = now - R_CFG[rg][0] * DAY, {t, s, g} = mkQuery(get, h, st0, now);
- const c = await cachedQ(db, `${pfx}${pref ?? ""}`, rg, now, force, async () => {
+const loadOv = async (cache: Cache, kv: Map<Str, Str>, get: Account["get"], h: Hdr, pref: Kind | undefined, now: Num, force: boolean, clear: boolean, metaReqs = 0) => {
+ const {o, p, sl, e, r: rg} = h, pfx = `ov6|${o}|${p}|${e}|${rg}|`, ovKey = (k?: Kind) => safePrefixedKey(pfx, k ?? ""), st0 = now - R_CFG[rg][0] * DAY, {t, s, g} = mkQuery(get, h, st0, now);
+ const c = await cachedQ(cache, ovKey(pref), rg, now, force, async () => {
   const vld = (k: Kind, rs: Row[]) => rs.filter(r => !!kOf(k, r)?.[0] && rC(r) > 0);
   const [rt, mcp, ag, wb] = await allP([t(kQ("routes"), TX_C, DS), t(kQ("mcp"), [MCP, ...T_COLS], DS), t(kQ("agents"), [AG, ...T_COLS, IN_S, OUT_S, COST_S], DS), t(kQ("web"), TX_C, DS)]);
   let reqs = metaReqs + 4;
@@ -1534,11 +1579,11 @@ const loadOv = async (db: Database, kv: Map<Str, Str>, get: Account["get"], h: H
   const sm = {...m, p75: N(x0, P75), errN, errR: m.n > 0 ? errN / m.n : 0, tc, partl};
   const {findings, tones, comparedAny} = detectRegressions(k, rg, rows, gTs, sETs, cETs, cTs, allRels, sm);
   return {e: false as const, k, ks, rows, sr, rels: relM(allRels, st0, now), st: st0, en: now, sm, findings, tones, comparedAny};
- }, v => `${pfx}${v.k ?? ""}`, clear ? pfx : U);
+ }, v => ovKey(v.k), clear ? pfx : U);
 
  const [fh, v] = [{...h, st: c.stale ?? h.st}, c.v];
- if (v.e) {if (kv.get("kind")) await db.batch([kvS("kind", "", now)]); return withUpdated(c.ms, emptyOf(`No spans in the last ${rg}`, `No spans for ${o}/${sl}.`, fh, U, rg !== "30d" ? at0(h, {range: "30d"}) : U));}
- if (kv.get("kind") !== v.k) await db.batch([kvS("kind", v.k, now)]);
+ if (v.e) {if (kv.get("kind")) {kv.set("kind", ""); await saveKvBag(cache, "kv:traces", kv);} return withUpdated(c.ms, emptyOf(`No spans in the last ${rg}`, `No spans for ${o}/${sl}.`, fh, U, rg !== "30d" ? at0(h, {range: "30d"}) : U));}
+ if (kv.get("kind") !== v.k) {kv.set("kind", v.k); await saveKvBag(cache, "kv:traces", kv);}
 
  const {k, ks, rows, sr, rels, st, en, sm, findings, tones, comparedAny} = v, lbl = K_META[k][0], [isM, isA] = [k === "mcp", k === "agents"], [del, src, grand] = [seriesDeltas(sr, st, en), pSrc(fh), max(sm.tt, sumOf(rows, r => r.tt), 1)];
  const stats = [mkS(K_META[k][1], k === "routes" ? rateOf(sm.n, rg) : fN(sm.n), del.count?.text), ...latS(sm.p50, sm.p95, del), isA && sm.tc !== null && sm.tc > 0 ? mkS("Total cost", usd(sm.tc), sm.n > 0 ? `${usd(sm.tc / sm.n)}/run` : U, sm.tc / max(1, sm.n) >= 0.25 ? "warn" : U) : errS(sm.errR, isA && sm.tc === null ? "Mixed billing" : `${grp(sm.errN)} errors`)];
@@ -1574,9 +1619,9 @@ const loadOv = async (db: Database, kv: Map<Str, Str>, get: Account["get"], h: H
  return withUpdated(c.ms, Cl(...ovPicks(fh, ks, k), fh.st && Q(fh.st), St(stats), Hd(standHd), outR.length ? Rw(outR) : Q(comparedAny ? `No clear regressions in the last ${rg}.` : `Not enough history in the last ${rg} to detect regressions yet.`), ...sec("Duration over time", mkChart(sr, rels, rg)), ...sec("Where time goes", capSh(rows.slice(0, 6).map(r => [r.it, r.tt]), grand)), Hd(lbl), Rw(allRows, {find: K_META[k][3]}), sm.partl && Q("Showing top 100 · totals reflect all spans.")));
 };
 
-const loadDt = async (db: Database, get: Account["get"], h: Hdr, dc: Dt, now: Num, force: boolean) => {
+const loadDt = async (cache: Cache, get: Account["get"], h: Hdr, dc: Dt, now: Num, force: boolean) => {
  const {o, p, sl, e, r: rg} = h, {kind: k, item, op} = dc, {up, cur, trail} = dtNav(h, dc), iq = iQ(k, item, op), st0 = now - R_CFG[rg][0] * DAY, {t, s} = mkQuery(get, h, st0, now);
- const c = await cachedQ(db, `dt4|${o}|${p}|${e}|${rg}|${k}|${item}|${op}`, rg, now, force, async () => {
+ const c = await cachedQ(cache, `dt4|${o}|${p}|${e}|${rg}|${k}|${item}|${op}`, rg, now, force, async () => {
   const [isM, isA] = [k === "mcp", k === "agents"], agQ = `(${AG}:${qt(item)} OR transaction:${qt(item)})`, exC = [TR, DUR, ST, REL, TS, DESC, ...(isM ? [CLI] : []), ...(isA ? [IN_T, OUT_T] : [])];
   const chSp: [Str, Str[], Str] = isM ? [iq, [CLI, ...T_COLS], DC] : isA ? [`${agQ} !${GOP}:invoke_agent (${GOP}:execute_tool OR ${GOP}:chat OR has:${TL} OR has:${MOD})`, [GOP, TL, MOD, UQ, ...T_COLS], DS] : [`transaction:${qt(item)} is_transaction:0`, [OP, DESC, UQ, ...T_COLS], DS];
   const [sR, sr, stR, chR, rR, slR, cS] = await allP([t(iq, [...T_COLS, P75, P99, ...(isA ? [IN_S, OUT_S, COST_S] : [])], DC, 1), s(iq), t(iq, [ST, CNT], DC, 20), t(...chSp, 50), t(`${iq} ${HR_Q}`, [REL, CNT, P50, P95, `min(${TS})`, `max(${TS})`], DC, 50), t(iq, exC, `-${DUR}`, 10), isA ? t(`${agQ} ${GOP}:chat`, AG_C, DC, 1) : NO]);
@@ -1704,12 +1749,12 @@ const summarizeCriticalPath = (spans: TreeSpan[], total_ms: Num, rootTitle: Str)
  return `Estimated from span timestamps: ${labelOf(topChild)} accounted for ${time(topChild.duration_ms)} (${cPct}% of the trace).${extra}`;
 };
 
-const loadTrace = async (db: Database, get: Account["get"], h: Hdr, traceId: Str, spanId: Str | undefined, trCtx: Dt | undefined, now: Num, force: boolean, explicitProj: boolean) => {
+const loadTrace = async (cache: Cache, get: Account["get"], h: Hdr, traceId: Str, spanId: Str | undefined, trCtx: Dt | undefined, now: Num, force: boolean, explicitProj: boolean) => {
  const {o, p, e, r: rg} = h;
  const st0 = now - 30 * DAY;
  const shortId = safeSlice(traceId, 8);
  const fetchSpans = async (projId?: Str) => (await asked(get<{data: Row[]}>(api0(h.rg, spPathOpt(o, projId, st0, now, "events", `trace:${qt(traceId)}`, [...F("field", TR_F), ["sort", TS], ["per_page", "100"]]))), b => isArr(b?.data))).data;
- const c = await cachedWithTtl(db, `tr2|${o}|${explicitProj ? p : "*"}|${traceId}`, 15 * MIN, now, force, async () => {
+ const c = await cachedWithTtl(cache, `tr2|${o}|${explicitProj ? p : "*"}|${traceId}`, 15 * MIN, now, force, async () => {
   let orgWide = !explicitProj || !p;
   let data = await fetchSpans(orgWide ? U : p);
   if (!data.length && !orgWide) {
@@ -1766,11 +1811,8 @@ const loadTrace = async (db: Database, get: Account["get"], h: Hdr, traceId: Str
  let routeP95: Num | undefined;
  if (trCtx && fh.p) {
   try {
-   const dRow = (await db.query<SqlRow>("SELECT payload FROM cache WHERE cache_key=?", [`dt4|${o}|${fh.p}|${e}|${rg}|${trCtx.kind}|${trCtx.item}|${trCtx.op}`]))[0];
-   if (isS(dRow?.["payload"])) {
-    const parsed = JSON.parse(dRow["payload"]) as {m?: {p95?: Num}};
-    if (typeof parsed?.m?.p95 === "number" && parsed.m.p95 > 0) routeP95 = parsed.m.p95;
-   }
+   const dEntry = await readEntry<{m?: {p95?: Num}}>(cache, `dt4|${o}|${fh.p}|${e}|${rg}|${trCtx.kind}|${trCtx.item}|${trCtx.op}`);
+   if (typeof dEntry?.v?.m?.p95 === "number" && dEntry.v.m.p95 > 0) routeP95 = dEntry.v.m.p95;
   } catch {}
  }
 
@@ -1877,22 +1919,47 @@ const toOrgInfo = (slug: Str, reg: unknown, url: unknown): OrgInfo | undefined =
  return slug && validReg ? {slug, reg: validReg, url: validUrl(url) ?? `${validReg}/organizations/${enc(slug)}`} : U;
 };
 
-const readKv = async (db: Database) =>
- new Map((await db.query<SqlRow>("SELECT key,value FROM kv")).flatMap(r => isS(r["key"]) && isS(r["value"]) ? ([[r["key"], r["value"]]] as const) : []));
+const readKvBag = async (cache: Cache, bag: Str): Promise<Map<Str, Str>> => {
+ const raw = await cache.get<unknown>(bag);
+ if (!raw || typeof raw !== "object" || isArr(raw)) return new Map<Str, Str>();
+ return new Map(Object.entries(raw as Record<Str, unknown>).flatMap(([k, v]) => isS(v) ? ([[k, v]] as const) : []));
+};
+
+const saveKvBag = async (cache: Cache, bag: Str, kv: Map<Str, Str>) => {
+ await cachePut(cache, bag, Object.fromEntries(kv));
+};
+
+const readKvStr = async (cache: Cache, key: Str): Promise<Str | undefined> => {
+ const v = await cache.get<unknown>(safeKey(key));
+ return isS(v) ? v : U;
+};
 
 const compareOrgSlug = (a: OrgInfo, b: OrgInfo) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0);
 
-const loadCachedOrgs = async (db: Database, kv: Map<Str, Str>, get: Account["get"], now: Num, force: boolean): Promise<{orgs: OrgInfo[]; stale?: Str; fetched: boolean}> => {
- const rows = await db.query<SqlRow>("SELECT slug,region_url,organization_url,fetched_ms FROM orgs ORDER BY slug");
- const cached = rows.flatMap(r => {const o = toOrgInfo(S(r["slug"]), r["region_url"] || "https://sentry.io", r["organization_url"]); return o ? [o] : [];}).sort(compareOrgSlug);
- const fetchedMs = +(kv.get("orgs_ms") ?? rows[0]?.["fetched_ms"] ?? 0);
+const readCachedOrgsList = async (cache: Cache): Promise<{orgs: OrgInfo[]; ms: Num}> => {
+ const raw = await cache.get<unknown>("meta:orgs");
+ if (!raw || typeof raw !== "object" || isArr(raw)) return {orgs: [], ms: 0};
+ const rec = raw as Record<Str, unknown>;
+ const ms = typeof rec["ms"] === "number" && isFin(rec["ms"]) ? rec["ms"] : 0;
+ const items = isArr(rec["items"]) ? rec["items"] : [];
+ const orgs = items
+  .flatMap(r => {
+   if (!r || typeof r !== "object" || isArr(r)) return [];
+   const o = r as Record<Str, unknown>;
+   const parsed = toOrgInfo(S(o["slug"]), o["reg"] || "https://sentry.io", o["url"]);
+   return parsed ? [parsed] : [];
+  })
+  .sort(compareOrgSlug);
+ return {orgs, ms};
+};
+
+const loadCachedOrgs = async (cache: Cache, get: Account["get"], now: Num, force: boolean): Promise<{orgs: OrgInfo[]; stale?: Str; fetched: boolean}> => {
+ const {orgs: cached, ms: fetchedMs} = await readCachedOrgsList(cache);
  if (!force && fetchedMs > 0 && now - fetchedMs < 30 * MIN) return {orgs: cached, fetched: false};
  try {
   const raw = await asked(get<any[]>(ORGS_U), isArr);
   const fresh = raw.flatMap(o => {const c = toOrgInfo(S(o?.slug), o?.links?.regionUrl, o?.links?.organizationUrl); return c ? [c] : [];}).sort(compareOrgSlug);
-  const stmts = [qS(`${Q_DEL}orgs`), ...insRows("orgs", "slug,region_url,organization_url,fetched_ms", fresh.map(o => [o.slug, o.reg, o.url, now])), kvS("orgs_ms", S(now), now)];
-  for (let i = 0; i < stmts.length; i += 64) await db.batch(stmts.slice(i, i + 64));
-  kv.set("orgs_ms", S(now));
+  await cachePut(cache, "meta:orgs", {ms: now, items: fresh}, DAY);
   return {orgs: fresh, fetched: true};
  } catch (err) {
   if (isRet(err) && fetchedMs > 0 && now - fetchedMs <= DAY) return {orgs: cached, stale: staleMsg(err), fetched: false};
@@ -1901,9 +1968,9 @@ const loadCachedOrgs = async (db: Database, kv: Map<Str, Str>, get: Account["get
 };
 
 const traces: Page<At, AccountPage> = {
- async render({account, sends_to: st, get, db}, at, opts) {
+ async render({account, sends_to: st, get, cache}, at, opts) {
   if (!account.signed_in) return No("Not signed in", `Sign in to Sentry ${EXT_SET}`);
-  const a = at && typeof at === "object" && !isArr(at) ? at : {}, now = Date.now(), dB = (st: SqlStatement[]) => db.batch(st), kv = await readKv(db), kg = (k: Str) => kv.get(k);
+  const a = at && typeof at === "object" && !isArr(at) ? at : {}, now = Date.now(), kv = await readKvBag(cache, "kv:traces"), kg = (k: Str) => kv.get(k);
   const [refT, retT] = [typeof a.refresh === "number" ? S(a.refresh) : "", typeof a.retry === "number" ? S(a.retry) : ""];
   const reM = Boolean(opts?.reload) || a.refresh === true || (refT !== "" && refT !== kg("last_refresh")), reX = reM || (retT !== "" && retT !== kg("last_retry"));
   const ls = (u: Str) => asked(get<any[]>(u), isArr), isK = (v: unknown): v is Kind => KINDS.includes(v as Kind);
@@ -1913,22 +1980,29 @@ const traces: Page<At, AccountPage> = {
   const isSub = Boolean(dt || trId);
   let [mSt, pHdr, mStg, mOk, mReqs]: [Str | undefined, Hdr | undefined, Str, boolean, Num] = [U, U, "", false, 0];
   const {refresh: _, retry: __, ...retry} = a;
-  const meta = async <T>(key: Str, ttl: Num, tb: Str, wh: Str, wp: Str[], cols: Str, map: (r: SqlRow) => T, load: () => Promise<T[]>, toR: (t: T) => (Str | Num)[], ok404 = false) => {
-   const cl = wh ? ` WHERE ${wh}` : "", c = await db.query<SqlRow>(`SELECT ${cols},fetched_ms FROM ${tb}${cl} ORDER BY ${cols.split(",")[0]}`, wp), ms = +(kg(key) ?? c[0]?.["fetched_ms"] ?? 0);
-   if (!reM && ms > 0 && now - ms < ttl) return c.map(map);
+  const meta = async <T>(key: Str, ttl: Num, load: () => Promise<T[]>, ok404 = false): Promise<T[]> => {
+   const cacheKey = safeKey(`meta:${key}`);
+   const raw = await cache.get<unknown>(cacheKey);
+   const rec = raw && typeof raw === "object" && !isArr(raw) ? (raw as Record<Str, unknown>) : U;
+   const cachedItems = isArr(rec?.["items"]) ? (rec["items"] as T[]) : [];
+   const ms = typeof rec?.["ms"] === "number" && isFin(rec["ms"]) ? rec["ms"] : 0;
+   if (!reM && ms > 0 && now - ms < ttl) return cachedItems;
    try {
-    const fr = await load(), st = [qS(`${Q_DEL}${tb}${cl}`, wp), ...insRows(tb, `${cols},fetched_ms`, fr.map(x => [...toR(x), now])), kvS(key, S(now), now)];
-    for (let i = 0; i < st.length; i += 64) await dB(st.slice(i, i + 64));
+    const fr = await load();
+    await cachePut(cache, cacheKey, {ms: now, items: fr}, DAY);
     mOk = true; mReqs += max(1, ceil(fr.length / 100)); return fr;
    } catch (err) {
-    if (isRet(err) && ms > 0 && now - ms <= DAY) {mSt = staleMsg(err); return c.map(map);}
-    if (ok404 && (err as Refused)?.status === 404) {await dB([qS(`${Q_DEL}${tb}${cl}`, wp), kvS(key, S(now), now)]); mOk = true; mReqs += 1; return [] as T[];}
+    if (isRet(err) && ms > 0 && now - ms <= DAY) {mSt = staleMsg(err); return cachedItems;}
+    if (ok404 && (err as Refused)?.status === 404) {
+     await cachePut(cache, cacheKey, {ms: now, items: []}, DAY);
+     mOk = true; mReqs += 1; return [] as T[];
+    }
     throw err;
    }
   };
   try {
    mStg = "organizations";
-   const loadedOrgs = await loadCachedOrgs(db, kv, get, now, reM);
+   const loadedOrgs = await loadCachedOrgs(cache, get, now, reM);
    if (loadedOrgs.fetched) {mOk = true; mReqs += max(1, ceil(loadedOrgs.orgs.length / 100));}
    if (loadedOrgs.stale) mSt = loadedOrgs.stale;
    const orgs = loadedOrgs.orgs;
@@ -1937,9 +2011,9 @@ const traces: Page<At, AccountPage> = {
    const prevO = kg("org"), sentOrg = !a.org && !prevO && isS(sent?.organization) ? orgs.find(o => o.slug === sent.organization) : U;
    const org = orgs.find(o => o.slug === a.org) ?? orgs.find(o => o.slug === prevO) ?? sentOrg ?? orgs[0]!, {slug: oS, reg: oR, url: oU} = org, oChg = prevO !== U && prevO !== oS;
    const range: Rng = a.range && a.range in R_CFG ? a.range : ((kg("range") ?? "") in R_CFG ? (kg("range") as Rng) : "7d");
-   const mkH = (x?: Partial<Hdr>): Hdr => ({os: orgs, o: oS, rg: oR, u: oU, ps: [], p: "", sl: "", es: [], e: "", r: range, ...(mSt ? {st: mSt} : {}), ...x}), OP_C = "org_slug,project_id";
+   const mkH = (x?: Partial<Hdr>): Hdr => ({os: orgs, o: oS, rg: oR, u: oU, ps: [], p: "", sl: "", es: [], e: "", r: range, ...(mSt ? {st: mSt} : {}), ...x});
    pHdr = mkH(); mStg = "projects";
-   const projs = await meta(`proj_ms:${oS}`, 15 * MIN, "projects", "org_slug=?", [oS], `slug,${OP_C}`, r => ({id: S(r["project_id"]), slug: S(r["slug"])}), async () => (await ls(projsUrl(oR, oS))).filter(p => p?.id && p?.slug).map(p => ({id: S(p.id), slug: S(p.slug)})), p => [p.slug, oS, p.id]);
+   const projs = await meta(`proj:${oS}`, 15 * MIN, async () => (await ls(projsUrl(oR, oS))).filter(p => p?.id && p?.slug).map(p => ({id: S(p.id), slug: S(p.slug)})).sort((a, b) => a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
    if (!projs.length && !trId) return emptyOf(`No projects in ${oS}`, "Create a project in Sentry to explore traces.", mkH());
    const explicitProj = Boolean(isS(a.project) && a.project.trim() && projs.some(p => p.id === a.project || p.slug === a.project));
    const prevP = kg("project"), sentProj = !a.project && !prevP && !oChg && isS(sent?.organization) && sent.organization === oS ? projs.find(p => (isS(sent.project) && p.id === sent.project) || (isS(sent.slug) && p.slug === sent.slug)) : U;
@@ -1947,14 +2021,14 @@ const traces: Page<At, AccountPage> = {
    const [pI, pS] = proj ? [proj.id, proj.slug] : ["", ""];
    const pChg = oChg || (prevP !== U && prevP !== pI), rawE = a.env !== U ? a.env : pChg ? "" : (kg("env") ?? "");
    pHdr = mkH({ps: projs, p: pI, sl: pS, e: isSub ? rawE : ""}); mStg = "environments";
-   const envs = isSub ? [] : (await meta<Str>(`env_ms:${oS}:${pI}`, 15 * MIN, "environments", "org_slug=? AND project_id=?", [oS, pI], `name,${OP_C}`, r => S(r["name"]), async () => [...new Set((await ls(api0(oR, `projects/${enc(oS)}/${enc(pS)}/environments/`))).map(e => S(e?.name).trim()).filter(Boolean))].sort(), n => [n, oS, pI], true)).filter(Boolean);
+   const envs = isSub ? [] : (await meta<Str>(`env:${oS}:${pI}`, 15 * MIN, async () => [...new Set((await ls(api0(oR, `projects/${enc(oS)}/${enc(pS)}/environments/`))).map(e => S(e?.name).trim()).filter(Boolean))].sort(), true)).filter(Boolean);
    mStg = "";
    const env = !isSub && rawE && !envs.includes(rawE) ? "" : rawE, pref = isK(a.kind) ? a.kind : !pChg && isK(kg("kind")) ? (kg("kind") as Kind) : U;
    const upd = ([...(trId && !explicitProj ? [] : ([["org", oS], ["project", pI], ["env", env], ["range", range], ...(pref ? [["kind", pref]] : pChg ? [["kind", ""]] : [])] as [Str, Str][])), ...(reM && refT ? [["last_refresh", refT]] : []), ...(reX && retT ? [["last_retry", retT]] : [])] as [Str, Str][]).filter(([k, v]) => kg(k) !== v);
-   if (upd.length) {await dB(upd.map(([k, v]) => kvS(k, v, now))); for (const [k, v] of upd) kv.set(k, v);}
+   if (upd.length) {for (const [k, v] of upd) kv.set(k, v); await saveKvBag(cache, "kv:traces", kv);}
    pHdr = mkH({ps: projs, p: pI, sl: pS, es: envs, e: env});
-   if (trId) return await loadTrace(db, get, pHdr, trId, isS(a.spanId) ? a.spanId : U, trCtx, now, reX, explicitProj);
-   return dt ? await loadDt(db, get, pHdr, dt, now, reX) : await loadOv(db, kv, get, pHdr, pref, now, reX, reM, mReqs);
+   if (trId) return await loadTrace(cache, get, pHdr, trId, isS(a.spanId) ? a.spanId : U, trCtx, now, reX, explicitProj);
+   return dt ? await loadDt(cache, get, pHdr, dt, now, reX) : await loadOv(cache, kv, get, pHdr, pref, now, reX, reM, mReqs);
   } catch (err) {
    const st = (err as Refused | undefined)?.status;
    if (st === 401 || st === 403) return emptyOf("Can't access Sentry", `Sign out and in ${EXT_SET}`, pHdr, dt ?? trCtx, U, U, now, trId);
@@ -2545,7 +2619,7 @@ const actionTone = (status: Str): Tone | undefined => {
 const invOvCacheKey = (orgSlug: Str, status: InvestigationStatus) => `inv_ov|${orgSlug}|${status}`;
 const invLegacyDtPrefix = (orgSlug: Str) => `inv_dt|${orgSlug}|`;
 const invDtPrefix = (orgSlug: Str) => `inv_dt2|${orgSlug}|`;
-const invDtCacheKey = (orgSlug: Str, id: Str) => `${invDtPrefix(orgSlug)}${id}`;
+const invDtCacheKey = (orgSlug: Str, id: Str) => safePrefixedKey(invDtPrefix(orgSlug), id);
 const invStateKey = (orgSlug: Str) => `inv_state:${orgSlug}`;
 const invCursorOf = (item?: InvestigationSummary) => item ? `${item.id}:${item.dateUpdated}` : "";
 
@@ -2717,14 +2791,8 @@ const destButton = (label: Str, target: {page?: Str; at?: Json}) => {
  return typeof destFn === "function" ? destFn(label, target) : false as const;
 };
 
-const runBatched = async (db: Database, stmts: SqlStatement[]) => {
- for (let i = 0; i < stmts.length; i += 64) {
-  await db.batch(stmts.slice(i, i + 64));
- }
-};
-
 const invCached = async <T>(
- db: Database,
+ cache: Cache,
  key: Str,
  ttlOf: (v: T) => Num,
  now: Num,
@@ -2732,21 +2800,16 @@ const invCached = async <T>(
  load: () => Promise<T>,
  clear?: Str | Str[],
 ): Promise<{v: T; ms: Num; stale?: Str; fromCache: boolean}> => {
- const row = (await db.query<SqlRow>("SELECT payload,fetched_ms,expires_ms FROM cache WHERE cache_key=?", [key]))[0];
- let hit: {v: T; ms: Num; exp: Num} | undefined;
- if (isS(row?.["payload"])) try {hit = {v: JSON.parse(row["payload"]) as T, ms: +(row["fetched_ms"] ?? 0), exp: +(row["expires_ms"] ?? 0)};} catch {}
+ const hit = await readEntry<T>(cache, key);
  if (!force && hit && hit.exp > now) return {v: hit.v, ms: hit.ms, fromCache: true};
  try {
   const v = await load();
   const ttl = ttlOf(v);
-  const dc = `${Q_DEL}cache WHERE `;
+  const entry = {v, ms: now, exp: now + ttl};
   const clears = clear ? (isArr(clear) ? clear : [clear]) : [];
-  await db.batch([
-   ...clears.map(p => qS(`${dc}substr(cache_key,1,?)=?`, [p.length, p])),
-   qS(`${Q_INS}cache VALUES (?,?,?,?)`, [key, JSON.stringify(v), now, now + ttl]),
-   qS(`${dc}expires_ms<?`, [now - DAY]),
-   qS(`${dc}cache_key NOT IN (SELECT cache_key FROM cache ORDER BY fetched_ms DESC LIMIT 200)`),
-  ]);
+  if (await cachePut(cache, key, entry, max(DAY, ttl))) {
+   for (const p of clears) {try {await cache.clear(safePrefix(p));} catch {}}
+  }
   return {v, ms: now, fromCache: false};
  } catch (err) {
   if (isRet(err) && hit && hit.ms > 0 && now - hit.ms <= DAY) return {v: hit.v, ms: hit.ms, stale: staleMsg(err), fromCache: true};
@@ -2754,59 +2817,43 @@ const invCached = async <T>(
  }
 };
 
-const readCachedActiveCursor = async (db: Database, orgSlug: Str): Promise<{present: boolean; cursor: Str | null}> => {
- const row = (await db.query<SqlRow>("SELECT payload FROM cache WHERE cache_key=?", [invOvCacheKey(orgSlug, "active")]))[0];
- if (!isS(row?.["payload"])) return {present: false, cursor: null};
- try {
-  const parsed = JSON.parse(row["payload"]) as {disabled?: boolean; items?: InvestigationSummary[]};
-  if (parsed?.disabled) return {present: true, cursor: null};
-  if (isArr(parsed?.items)) return {present: true, cursor: invCursorOf(parsed.items[0])};
- } catch {}
+const readCachedActiveCursor = async (cache: Cache, orgSlug: Str): Promise<{present: boolean; cursor: Str | null}> => {
+ const entry = await readEntry<{disabled?: boolean; items?: InvestigationSummary[]}>(cache, invOvCacheKey(orgSlug, "active"));
+ if (!entry) return {present: false, cursor: null};
+ const parsed = entry.v;
+ if (parsed?.disabled) return {present: true, cursor: null};
+ if (isArr(parsed?.items)) return {present: true, cursor: invCursorOf(parsed.items[0])};
  return {present: true, cursor: null};
 };
 
-const cachedOverviewNeedsInvalidation = async (db: Database, orgSlug: Str, status: InvestigationStatus, item: InvestigationDetail): Promise<boolean> => {
- const row = (await db.query<SqlRow>("SELECT payload FROM cache WHERE cache_key=?", [invOvCacheKey(orgSlug, status)]))[0];
- if (!isS(row?.["payload"])) return false;
- try {
-  const parsed = JSON.parse(row["payload"]) as {disabled?: boolean; items?: InvestigationSummary[]};
-  if (parsed?.disabled || !isArr(parsed?.items)) return true;
-  const match = parsed.items.find(i => i.id === item.id);
-  if (!match) return true;
-  return match.workflowStatus !== item.workflowStatus || match.dateUpdated !== item.dateUpdated || match.status !== item.status;
- } catch {
-  return true;
- }
+const cachedOverviewNeedsInvalidation = async (cache: Cache, orgSlug: Str, status: InvestigationStatus, item: InvestigationDetail): Promise<boolean> => {
+ const entry = await readEntry<{disabled?: boolean; items?: InvestigationSummary[]}>(cache, invOvCacheKey(orgSlug, status));
+ if (!entry) return false;
+ const parsed = entry.v;
+ if (parsed?.disabled || !isArr(parsed?.items)) return true;
+ const match = parsed.items.find(i => i.id === item.id);
+ if (!match) return true;
+ return match.workflowStatus !== item.workflowStatus || match.dateUpdated !== item.dateUpdated || match.status !== item.status;
 };
 
-const parseGlanceOrgsCache = (raw: Str | undefined): {ms: Num; orgs: OrgInfo[]} | undefined => {
- if (!raw) return U;
- try {
-  const parsed = JSON.parse(raw);
-  if (!isRecord(parsed) || !isArr(parsed["orgs"])) return U;
-  const ms = typeof parsed["ms"] === "number" && isFin(parsed["ms"]) && parsed["ms"] > 0 ? floor(parsed["ms"]) : 0;
-  const orgs = parsed["orgs"]
-   .flatMap(o => isRecord(o) ? (c => c ? [c] : [])(toOrgInfo(S(o["slug"]), o["reg"], o["url"])) : [])
-   .sort(compareOrgSlug);
-  return ms > 0 ? {ms, orgs} : U;
- } catch {
-  return U;
- }
+const parseGlanceOrgsCache = (parsed: unknown): {ms: Num; orgs: OrgInfo[]} | undefined => {
+ if (!isRecord(parsed) || !isArr(parsed["orgs"])) return U;
+ const ms = typeof parsed["ms"] === "number" && isFin(parsed["ms"]) && parsed["ms"] > 0 ? floor(parsed["ms"]) : 0;
+ const orgs = parsed["orgs"]
+  .flatMap(o => isRecord(o) ? (c => c ? [c] : [])(toOrgInfo(S(o["slug"]), o["reg"], o["url"])) : [])
+  .sort(compareOrgSlug);
+ return ms > 0 ? {ms, orgs} : U;
 };
 
-const loadGlanceOrgs = async (db: Database, kv: Map<Str, Str>, get: Account["get"], now: Num): Promise<{orgs: OrgInfo[]; requests: Num}> => {
- const rows = await db.query<SqlRow>("SELECT slug,region_url,organization_url,fetched_ms FROM orgs ORDER BY slug");
- const shared = rows.flatMap(r => {const o = toOrgInfo(S(r["slug"]), r["region_url"] || "https://sentry.io", r["organization_url"]); return o ? [o] : [];}).sort(compareOrgSlug);
- const sharedMs = +(kv.get("orgs_ms") ?? rows[0]?.["fetched_ms"] ?? 0);
+const loadGlanceOrgs = async (cache: Cache, get: Account["get"], now: Num): Promise<{orgs: OrgInfo[]; requests: Num}> => {
+ const {orgs: shared, ms: sharedMs} = await readCachedOrgsList(cache);
  if (sharedMs > 0 && now - sharedMs < 30 * MIN) return {orgs: shared, requests: 0};
- const glanceCached = parseGlanceOrgsCache(kv.get("inv_glance_orgs"));
+ const glanceCached = parseGlanceOrgsCache(await cache.get<unknown>("meta:inv_glance_orgs"));
  if (glanceCached && now - glanceCached.ms < 30 * MIN) return {orgs: glanceCached.orgs, requests: 0};
  try {
   const raw = await asked(get<any[]>(ORGS_U, {pages: 1}), isArr);
   const fresh = raw.flatMap(o => {const c = toOrgInfo(S(o?.slug), o?.links?.regionUrl, o?.links?.organizationUrl); return c ? [c] : [];}).sort(compareOrgSlug);
-  const serialized = JSON.stringify({ms: now, orgs: fresh});
-  await db.batch([kvS("inv_glance_orgs", serialized, now)]);
-  kv.set("inv_glance_orgs", serialized);
+  await cachePut(cache, "meta:inv_glance_orgs", {ms: now, orgs: fresh}, DAY);
   return {orgs: fresh, requests: 1};
  } catch (err) {
   if (isRet(err)) {
@@ -2818,14 +2865,13 @@ const loadGlanceOrgs = async (db: Database, kv: Map<Str, Str>, get: Account["get
 };
 
 const investigations: Page<InvAt, AccountPage> = {
- async glance({account, get, db}): Promise<PageGlance | undefined> {
+ async glance({account, get, cache}): Promise<PageGlance | undefined> {
   if (!account.signed_in) return U;
   const now = Date.now();
-  const kv = await readKv(db);
   let orgs: OrgInfo[];
   let requestsUsed = 0;
   try {
-   const loaded = await loadGlanceOrgs(db, kv, get, now);
+   const loaded = await loadGlanceOrgs(cache, get, now);
    orgs = loaded.orgs;
    requestsUsed = loaded.requests;
   } catch (err) {
@@ -2834,14 +2880,20 @@ const investigations: Page<InvAt, AccountPage> = {
    throw err;
   }
   if (!orgs.length) return U;
+  const [invOrg, glanceBag, tracesBag, ...rawStates] = await allP([
+   readKvStr(cache, "kv:inv_org"),
+   readKvBag(cache, "kv:inv_glance"),
+   readKvBag(cache, "kv:traces"),
+   ...orgs.map(o => readKvStr(cache, `kv:${invStateKey(o.slug)}`)),
+  ]);
   const budgetLeft = max(0, INV_GLANCE_BUDGET - requestsUsed);
   const maxChecks = min(3, budgetLeft);
-  const pref = kv.get("inv_org") || kv.get("org");
+  const pref = invOrg || tracesBag.get("org");
   const preferred = pref ? orgs.find(o => o.slug === pref) : U;
   const primary = preferred ?? orgs[0]!;
   const others = orgs.filter(o => o.slug !== primary.slug);
   const rotNeeded = others.length > 2;
-  const rawRot = +(kv.get("inv_glance_rot") ?? 0);
+  const rawRot = +(glanceBag.get("inv_glance_rot") ?? 0);
   const rotStart = rotNeeded && isFin(rawRot) && rawRot >= 0 ? floor(rawRot) % others.length : 0;
   const rotatedPool = rotNeeded
    ? [others[rotStart]!, others[(rotStart + 1) % others.length]!]
@@ -2850,15 +2902,20 @@ const investigations: Page<InvAt, AccountPage> = {
    ? [{org: primary, isRotated: false}, ...rotatedPool.slice(0, max(0, maxChecks - 1)).map(org => ({org, isRotated: rotNeeded}))]
    : [];
 
-  let globalRev = max(0, floor(+(kv.get("inv_glance_rev") ?? 0) || 0));
+  let globalRev = max(0, floor(+(glanceBag.get("inv_glance_rev") ?? 0) || 0));
+  const rawStateBySlug = new Map<Str, Str>();
   const states = new Map<Str, InvOrgState>();
-  for (const org of orgs) {
-   const parsed = parseInvOrgState(kv.get(invStateKey(org.slug)));
-   if (parsed) states.set(org.slug, parsed);
+  for (let i = 0; i < orgs.length; i += 1) {
+   const slug = orgs[i]!.slug, raw = rawStates[i];
+   if (raw !== U) rawStateBySlug.set(slug, raw);
+   const parsed = parseInvOrgState(raw);
+   if (parsed) states.set(slug, parsed);
   }
 
-  const cacheStmts: SqlStatement[] = [];
-  const kvStmts: SqlStatement[] = [];
+  const cacheDeletes = new Set<Str>();
+  const stateWrites: [Str, Str][] = [];
+  let glanceDirty = false;
+  let nextInvOrg: Str | undefined;
   const updates: {slug: Str; prev?: InvOrgState; fired: boolean; eventTone?: Tone; activeTone?: Tone; nextSeen: Record<Str, Str>; nextOrder: Str[]; nextTop: Str; baselineAtMs?: Num}[] = [];
   let anyFired = false;
   let primaryDisabled = false;
@@ -2917,14 +2974,12 @@ const investigations: Page<InvAt, AccountPage> = {
     nextTop: ev.nextTop,
     baselineAtMs: ev.baselineAtMs,
    });
-   const cachedOv = await readCachedActiveCursor(db, org.slug);
+   const cachedOv = await readCachedActiveCursor(cache, org.slug);
    if (ev.fired || ev.topChanged || ev.changedIds.length > 0 || (cachedOv.present && cachedOv.cursor !== ev.nextTop)) {
-    cacheStmts.push(qS(`${Q_DEL}cache WHERE cache_key=?`, [invOvCacheKey(org.slug, "active")]));
+    cacheDeletes.add(invOvCacheKey(org.slug, "active"));
     for (const id of ev.changedIds) {
-     cacheStmts.push(
-      qS(`${Q_DEL}cache WHERE cache_key=?`, [invDtCacheKey(org.slug, id)]),
-      qS(`${Q_DEL}cache WHERE cache_key=?`, [`${invLegacyDtPrefix(org.slug)}${id}`]),
-     );
+     cacheDeletes.add(invDtCacheKey(org.slug, id));
+     cacheDeletes.add(safePrefixedKey(invLegacyDtPrefix(org.slug), id));
     }
    }
   }
@@ -2964,22 +3019,24 @@ const investigations: Page<InvAt, AccountPage> = {
    }
    states.set(u.slug, nextState);
    const serialized = JSON.stringify(nextState);
-   if (serialized !== kv.get(invStateKey(u.slug))) kvStmts.push(kvS(invStateKey(u.slug), serialized, now));
+   if (serialized !== rawStateBySlug.get(u.slug)) {rawStateBySlug.set(u.slug, serialized); stateWrites.push([`kv:${invStateKey(u.slug)}`, serialized]);}
   }
   if (rotNeeded && rotatedAttempted > 0) {
-   kvStmts.push(kvS("inv_glance_rot", S((rotStart + rotatedAttempted) % others.length), now));
+   glanceBag.set("inv_glance_rot", S((rotStart + rotatedAttempted) % others.length));
+   glanceDirty = true;
   }
-  if (firstEnabledOrg && (!preferred || primaryDisabled) && kv.get("inv_org") !== firstEnabledOrg) {
-   kvStmts.push(kvS("inv_org", firstEnabledOrg, now));
+  if (firstEnabledOrg && (!preferred || primaryDisabled) && invOrg !== firstEnabledOrg) {
+   nextInvOrg = firstEnabledOrg;
   }
-  if (anyFired) kvStmts.push(kvS("inv_glance_rev", S(globalRev), now));
+  if (anyFired) {glanceBag.set("inv_glance_rev", S(globalRev)); glanceDirty = true;}
 
-  if (cacheStmts.length + kvStmts.length <= 64) {
-   if (cacheStmts.length + kvStmts.length > 0) await db.batch([...cacheStmts, ...kvStmts]);
-  } else {
-   await runBatched(db, cacheStmts);
-   await runBatched(db, kvStmts);
-  }
+  const pending: Promise<unknown>[] = [
+   ...[...cacheDeletes].map(k => cache.delete(safeKey(k)).catch(() => {})),
+   ...stateWrites.map(([k, v]) => cachePut(cache, k, v)),
+  ];
+  if (glanceDirty) pending.push(saveKvBag(cache, "kv:inv_glance", glanceBag));
+  if (nextInvOrg !== U) pending.push(cachePut(cache, "kv:inv_org", nextInvOrg));
+  if (pending.length > 0) await allP(pending);
 
   const unacked = orgs.flatMap(o => {
    const s = states.get(o.slug);
@@ -2991,12 +3048,25 @@ const investigations: Page<InvAt, AccountPage> = {
   return {latest, ...(aggTone ? {tone: aggTone} : {})};
  },
 
- async render({account, get, db}, at, options) {
+ async render({account, get, cache}, at, options) {
   if (!account.signed_in) return No("Not signed in", `Sign in to Sentry ${EXT_SET}`);
   const a: InvAt = at && typeof at === "object" && !isArr(at) ? at : {};
   const now = Date.now();
-  const kv = await readKv(db);
-  const kg = (k: Str) => kv.get(k);
+  const [invUi, invOrgInitial, tracesBag] = await allP([
+   readKvBag(cache, "kv:inv_ui"),
+   readKvStr(cache, "kv:inv_org"),
+   readKvBag(cache, "kv:traces"),
+  ]);
+  let invOrg = invOrgInitial;
+  const invStates = new Map<Str, Str>();
+  const kg = (k: Str) => k === "inv_org" ? invOrg : k === "org" ? tracesBag.get("org") : invUi.get(k);
+  const readInvState = async (slug: Str): Promise<Str | undefined> => {
+   const k = invStateKey(slug);
+   if (invStates.has(k)) return invStates.get(k);
+   const v = await readKvStr(cache, `kv:${k}`);
+   if (v !== U) {invStates.set(k, v); return v;}
+   return U;
+  };
   const reload = options?.reload === true;
   const refT = typeof a.refresh === "number" ? S(a.refresh) : "";
   const retT = typeof a.retry === "number" ? S(a.retry) : "";
@@ -3011,10 +3081,19 @@ const investigations: Page<InvAt, AccountPage> = {
   let orgStale: Str | undefined;
 
   const persistKv = async (pairs: [Str, Str][]) => {
-   const changed = pairs.filter(([k, v]) => kg(k) !== v);
-   if (!changed.length) return;
-   await db.batch(changed.map(([k, v]) => kvS(k, v, now)));
-   for (const [k, v] of changed) kv.set(k, v);
+   const writes: Promise<unknown>[] = [];
+   let uiDirty = false;
+   for (const [k, v] of pairs) {
+    if (k === "inv_org") {
+     if (invOrg !== v) {invOrg = v; writes.push(cachePut(cache, "kv:inv_org", v));}
+    } else if (k.startsWith("inv_state:")) {
+     if (invStates.get(k) !== v) {invStates.set(k, v); writes.push(cachePut(cache, `kv:${k}`, v));}
+    } else if (invUi.get(k) !== v) {
+     invUi.set(k, v); uiDirty = true;
+    }
+   }
+   if (uiDirty) writes.push(saveKvBag(cache, "kv:inv_ui", invUi));
+   if (writes.length) await allP(writes);
   };
 
   const renderError = (title: Str, msg: Str, allowRetry = false): View => {
@@ -3028,7 +3107,7 @@ const investigations: Page<InvAt, AccountPage> = {
   };
 
   try {
-   const loaded = await loadCachedOrgs(db, kv, get, now, reM);
+   const loaded = await loadCachedOrgs(cache, get, now, reM);
    orgs = loaded.orgs;
    orgStale = loaded.stale;
    if (!orgs.length) return No("No Sentry organizations", "Your account doesn't belong to any organization.");
@@ -3043,7 +3122,7 @@ const investigations: Page<InvAt, AccountPage> = {
     const up = mkInvAt(org.slug, status, workflow);
     const detailUrl = api0(org.reg, `organizations/${enc(org.slug)}/notebooks/${enc(detailId)}/`);
     const cached = await invCached<{missing: true} | {missing: false; item: InvestigationDetail}>(
-     db,
+     cache,
      invDtCacheKey(org.slug, detailId),
      v => !v.missing && isRunningWorkflow(v.item.workflowStatus) ? INV_RUNNING_TTL : INV_SETTLED_TTL,
      now,
@@ -3074,7 +3153,7 @@ const investigations: Page<InvAt, AccountPage> = {
     }
     const item = cached.v.item;
     const statePairs: [Str, Str][] = [["inv_org", org.slug]];
-    const prevState = parseInvOrgState(kg(invStateKey(org.slug)));
+    const prevState = parseInvOrgState(await readInvState(org.slug));
     if (!cached.stale && prevState) {
      const needsAck = prevState.rev > (prevState.ackRev ?? 0) || prevState.tone !== U;
      const needsSeen = item.status === "active" && (!hasOwn(prevState.seen, item.id) || prevState.seen[item.id] !== item.workflowStatus);
@@ -3093,10 +3172,10 @@ const investigations: Page<InvAt, AccountPage> = {
      }
     }
     await persistKv(statePairs);
-    if (!cached.stale && !cached.fromCache && await cachedOverviewNeedsInvalidation(db, org.slug, status, item)) {
-     await db.batch([
-      qS(`${Q_DEL}cache WHERE cache_key=?`, [invOvCacheKey(org.slug, "active")]),
-      qS(`${Q_DEL}cache WHERE cache_key=?`, [invOvCacheKey(org.slug, "archived")]),
+    if (!cached.stale && !cached.fromCache && await cachedOverviewNeedsInvalidation(cache, org.slug, status, item)) {
+     await allP([
+      cache.delete(safeKey(invOvCacheKey(org.slug, "active"))).catch(() => {}),
+      cache.delete(safeKey(invOvCacheKey(org.slug, "archived"))).catch(() => {}),
      ]);
     }
     const invUrl = investigationWebUrl(org, item.id);
@@ -3189,14 +3268,14 @@ const investigations: Page<InvAt, AccountPage> = {
     const listUrl = api0(candidate.reg, `organizations/${enc(candidate.slug)}/notebooks/?status=${status}&sort=dateUpdated&per_page=${INV_PAGE_LIMIT}`);
     let forceOv = reX;
     if (!forceOv && status === "active") {
-     const knownTop = parseInvOrgState(kg(invStateKey(candidate.slug)))?.top;
+     const knownTop = parseInvOrgState(await readInvState(candidate.slug))?.top;
      if (knownTop !== U) {
-      const cachedOv = await readCachedActiveCursor(db, candidate.slug);
+      const cachedOv = await readCachedActiveCursor(cache, candidate.slug);
       if (cachedOv.present && cachedOv.cursor !== knownTop) forceOv = true;
      }
     }
     const result = await invCached<{disabled: true} | {disabled: false; items: InvestigationSummary[]}>(
-     db,
+     cache,
      invOvCacheKey(candidate.slug, status),
      v => !v.disabled && v.items.some(item => isRunningWorkflow(item.workflowStatus)) ? INV_RUNNING_TTL : INV_SETTLED_TTL,
      now,
@@ -3235,7 +3314,7 @@ const investigations: Page<InvAt, AccountPage> = {
    }
    const items = cached.v.items;
    const syncPairs: [Str, Str][] = [["inv_org", org.slug]];
-   const prevState = parseInvOrgState(kg(invStateKey(org.slug)));
+   const prevState = parseInvOrgState(await readInvState(org.slug));
    if (status === "active" && !cached.stale && (!cached.fromCache || !prevState)) {
     const merged = mergeInvSeen(prevState, items);
     const baselineAtMs = prevState ? prevState.baselineAtMs : computeBaselineAt(items);

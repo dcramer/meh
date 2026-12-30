@@ -1,7 +1,4 @@
-use meh_proto::extension::{
-    CODE, InstalledExtension, Package, PageSource, VIEW, VIEW_CODE, collect_migrations,
-    is_migration_path,
-};
+use meh_proto::extension::{CODE, InstalledExtension, Package, PageSource, VIEW, VIEW_CODE};
 use std::collections::BTreeMap;
 
 const ITS_ICON: &str = "icon.svg";
@@ -46,7 +43,7 @@ const ALL: &[Folder] = folders![
     "opencode-go" with "icon.svg" [],
     "openrouter" with "icon.svg" [],
     "pi" with "icon.svg" "radius.svg" ["adapter.mjs", "ndjson.mjs", "pi_plugin.mjs", "probe.mjs", "rpc.mjs", "session.mjs", "settings.mjs", "steps.mjs", "thinking_summary.mjs"],
-    "sentry" with "icon.svg" ["mcp.json", "tools.meh/main.ts", "tools.meh/migrations/001_init.sql"],
+    "sentry" with "icon.svg" ["mcp.json", "tools.meh/main.ts"],
     "vercel" with "icon.svg" [],
 ];
 
@@ -69,18 +66,6 @@ pub fn package(name: &str) -> Package {
     let view = [VIEW, VIEW_CODE].map(|file| package.files.remove(file));
     let [html, code] = view;
     package.view = PageSource::of(html, code).unwrap_or_else(|why| panic!("{name}: {why}"));
-    let migration_paths: Vec<String> = package
-        .files
-        .keys()
-        .filter(|path| is_migration_path(path))
-        .cloned()
-        .collect();
-    let migration_entries: Vec<_> = migration_paths
-        .into_iter()
-        .filter_map(|path| Some((path.clone(), package.files.remove(&path)?)))
-        .collect();
-    package.migrations =
-        collect_migrations(migration_entries).unwrap_or_else(|why| panic!("{name}: {why}"));
     package
 }
 

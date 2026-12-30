@@ -312,13 +312,7 @@ async fn runs_all(
         let given = gateway.with(|core| its.given(&core.view(), Ok(package.clone()), Some(of)));
         let (given, _) = given?;
         let (gateway, asker) = (gateway.clone(), asker.clone());
-        let runs = Runs::loads(
-            gateway,
-            Some(asker),
-            given,
-            Clicks::None,
-            std::sync::Arc::new(meh_extension_db::Cancellation::new()),
-        )?;
+        let runs = Runs::loads(gateway, Some(asker), given, Clicks::None)?;
         runs.map_err(refused)
     };
     let beside = runs(Of::Thread(its.thread))?;
@@ -543,16 +537,6 @@ pub async fn keep_tried(
         agrees_to,
     } = asked;
     let its = Found::now(&gateway, &asker, thread).await;
-    if let Ok(Some(found)) = &its
-        && let Ok(package) = &found.newest
-        && !package.migrations.is_empty()
-    {
-        let package = package.clone();
-        meh_telemetry::blocking(move || extensions::validate_package_migrations(&package))
-            .await
-            .map_err(|error| refused(error.to_string()))?
-            .map_err(refused)?;
-    }
     let tries_it = |its: &Found| its.newest.as_ref().is_ok_and(|now| now.mark() == mark);
     let is_its = matches!(&its, Ok(Some(its)) if tries_it(its));
     let another = gateway.with(|core| {

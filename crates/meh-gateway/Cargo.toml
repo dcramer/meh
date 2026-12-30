@@ -16,7 +16,6 @@ test = ["meh-daemon-common/test", "dep:meh-testing"]
 meh-automations.workspace = true
 meh-bundle.workspace = true
 meh-daemon-common.workspace = true
-meh-extension-db.workspace = true
 meh-extensions.workspace = true
 meh-harness.workspace = true
 meh-link.workspace = true

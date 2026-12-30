@@ -6,16 +6,17 @@ pub mod report;
 mod ui_actions;
 
 use crate::{
-    Action, Ask, Call, Drew, Extension, Of, SqlStatement, SqlValue, WidgetStep, shown,
+    Action, Ask, CacheAsk, Call, Drew, Extension, MemoryCache, Of, WidgetStep,
+    cache::now_ms,
+    shown,
     ts_strip::strip_types,
     wasm_runtime::{
         Budget, CallOutcome, CompiledSnapshot, DEFAULT_FUEL, MAX_TEST_DURATION, WasmSandbox,
     },
 };
 use id_aliases::IdAliases;
-use meh_extension_db::{ExtensionDb, MigrationStep, RenderBudget};
 use meh_proto::{
-    extension::{Migration, Package, PageId, TEST},
+    extension::{Package, PageId, TEST},
     ui::select::SelectAction,
 };
 use mock_host::{Effects, MockFixture, MockHost, MockResponses, PendingRequest};
@@ -31,7 +32,7 @@ use std::{
 use ui_actions::{UiAction, format_drawn, format_rows, parse_drawn};
 
 const ALL_WORK: u64 = 20 * DEFAULT_FUEL;
-const MAX_TEST_DBS: usize = 16;
+const MAX_TEST_CACHES: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ran {
@@ -108,30 +109,26 @@ enum Tries {
     GoesOn {
         answers: MockResponses,
     },
-    DbOpen {
-        #[serde(default)]
-        step: Option<usize>,
-    },
-    DbQuery {
+    CacheOpen,
+    CacheGet {
         id: u32,
-        sql: String,
-        #[serde(default)]
-        params: Vec<SqlValue>,
+        key: String,
     },
-    DbExec {
+    CacheSet {
         id: u32,
-        sql: String,
+        key: String,
+        value: Value,
         #[serde(default)]
-        params: Vec<SqlValue>,
+        ttl_ms: Option<u64>,
     },
-    DbBatch {
+    CacheDelete {
         id: u32,
-        statements: Vec<SqlStatement>,
+        key: String,
     },
-    DbMigrate {
+    CacheClear {
         id: u32,
         #[serde(default)]
-        to: Option<usize>,
+        prefix: Option<String>,
     },
 }
 
@@ -145,89 +142,32 @@ struct Given {
     #[serde(default)]
     has_a_function: bool,
     #[serde(default)]
-    db: Option<u32>,
+    cache: Option<u32>,
 }
 
 #[derive(Default)]
-struct TestDbs {
+struct TestCaches {
     next_id: u32,
-    handles: BTreeMap<u32, Arc<Mutex<ExtensionDb>>>,
+    handles: BTreeMap<u32, Arc<Mutex<MemoryCache>>>,
 }
 
-fn migration_steps(migrations: &[Migration]) -> Vec<MigrationStep<'_>> {
-    migrations
-        .iter()
-        .map(|its| MigrationStep {
-            name: &its.name,
-            sql: &its.sql,
-        })
-        .collect()
-}
-
-impl TestDbs {
-    fn open(
-        &mut self,
-        migrations: &[Migration],
-        has_scope: bool,
-        step: Option<usize>,
-    ) -> Result<(u32, usize), String> {
-        if !has_scope {
-            return Err(
-                "db.open() needs \"database\": true in scopes and SQL files in tools.meh/migrations/"
-                    .to_owned(),
-            );
+impl TestCaches {
+    fn open(&mut self) -> Result<u32, String> {
+        if self.handles.len() >= MAX_TEST_CACHES {
+            return Err(format!("a test can open at most {MAX_TEST_CACHES} caches"));
         }
-        if self.handles.len() >= MAX_TEST_DBS {
-            return Err(format!("a test can open at most {MAX_TEST_DBS} databases"));
-        }
-        let target = step.unwrap_or(migrations.len());
-        if target > migrations.len() {
-            return Err(format!(
-                "db.open({target}) is past the {} migration(s) in tools.meh/migrations/",
-                migrations.len()
-            ));
-        }
-        let steps = migration_steps(&migrations[..target]);
-        let db = ExtensionDb::open_memory(&steps).map_err(|err| err.to_string())?;
-        let version = db.version().map_err(|err| err.to_string())?;
         self.next_id += 1;
         let id = self.next_id;
-        self.handles.insert(id, Arc::new(Mutex::new(db)));
-        Ok((id, version))
+        self.handles
+            .insert(id, Arc::new(Mutex::new(MemoryCache::new())));
+        Ok(id)
     }
 
-    fn get(&self, id: u32) -> Result<Arc<Mutex<ExtensionDb>>, String> {
+    fn get(&self, id: u32) -> Result<Arc<Mutex<MemoryCache>>, String> {
         self.handles
             .get(&id)
             .cloned()
-            .ok_or_else(|| "that database handle isn't open".to_owned())
-    }
-
-    fn migrate(
-        &self,
-        id: u32,
-        migrations: &[Migration],
-        to: Option<usize>,
-    ) -> Result<usize, String> {
-        let handle = self.get(id)?;
-        let target = to.unwrap_or(migrations.len());
-        if target > migrations.len() {
-            return Err(format!(
-                "db.migrate({target}) is past the {} migration(s) in tools.meh/migrations/",
-                migrations.len()
-            ));
-        }
-        let steps = migration_steps(&migrations[..target]);
-        let mut db = handle.lock().unwrap();
-        let current = db.version().map_err(|err| err.to_string())?;
-        if target < current {
-            return Err(format!(
-                "db.migrate({target}) can't downgrade from version {current}"
-            ));
-        }
-        db.migrate(&steps, false, None)
-            .map_err(|err| err.to_string())?;
-        db.version().map_err(|err| err.to_string())
+            .ok_or_else(|| "that cache handle isn't open".to_owned())
     }
 }
 
@@ -367,7 +307,7 @@ impl TestRunner {
     fn runs(&self, call: &Value) -> Result<String, String> {
         let mut sandbox = self.test.starts()?;
         let mut going = None;
-        let mut dbs = TestDbs::default();
+        let mut caches = TestCaches::default();
         let mut outcome = sandbox.call(call)?;
         loop {
             outcome = match outcome {
@@ -379,7 +319,7 @@ impl TestRunner {
                 CallOutcome::Asks(asks) => {
                     let all = asks.into_iter();
                     sandbox.answers(
-                        all.map(|ask| (ask.id, self.tries(&ask.words, &mut going, &mut dbs))),
+                        all.map(|ask| (ask.id, self.tries(&ask.words, &mut going, &mut caches))),
                     )?
                 }
             };
@@ -390,47 +330,40 @@ impl TestRunner {
         &'a self,
         words: &str,
         last: &mut Option<Going<'a>>,
-        dbs: &mut TestDbs,
+        caches: &mut TestCaches,
     ) -> Result<Value, String> {
         let mut going = match shown(words)? {
-            Tries::DbOpen { step } => {
-                let (id, version) =
-                    dbs.open(&self.it.migrations, self.it.is.scopes.database, step)?;
-                return Ok(json!({ "id": id, "version": version }));
+            Tries::CacheOpen => {
+                let id = caches.open()?;
+                return Ok(json!({ "id": id }));
             }
-            Tries::DbQuery { id, sql, params } => {
-                let handle = dbs.get(id)?;
-                let mut budget = RenderBudget::default();
-                let rows = handle
-                    .lock()
-                    .unwrap()
-                    .query(&sql, &params, &mut budget, None)
-                    .map_err(|err| err.to_string())?;
-                return Ok(json!(rows));
+            Tries::CacheGet { id, key } => {
+                let handle = caches.get(id)?;
+                let mut cache = handle.lock().unwrap();
+                return cache.run(&CacheAsk::CacheGet { key }, None, now_ms());
             }
-            Tries::DbExec { id, sql, params } => {
-                let handle = dbs.get(id)?;
-                let mut budget = RenderBudget::default();
-                let write = handle
-                    .lock()
-                    .unwrap()
-                    .exec(&sql, &params, &mut budget, None)
-                    .map_err(|err| err.to_string())?;
-                return Ok(json!(write));
+            Tries::CacheSet {
+                id,
+                key,
+                value,
+                ttl_ms,
+            } => {
+                let handle = caches.get(id)?;
+                let mut cache = handle.lock().unwrap();
+                cache.run(&CacheAsk::CacheSet { key, value, ttl_ms }, None, now_ms())?;
+                return Ok(json!({}));
             }
-            Tries::DbBatch { id, statements } => {
-                let handle = dbs.get(id)?;
-                let mut budget = RenderBudget::default();
-                let results = handle
-                    .lock()
-                    .unwrap()
-                    .batch(&statements, &mut budget, None)
-                    .map_err(|err| err.to_string())?;
-                return Ok(json!(results));
+            Tries::CacheDelete { id, key } => {
+                let handle = caches.get(id)?;
+                let mut cache = handle.lock().unwrap();
+                cache.run(&CacheAsk::CacheDelete { key }, None, now_ms())?;
+                return Ok(json!({}));
             }
-            Tries::DbMigrate { id, to } => {
-                let version = dbs.migrate(id, &self.it.migrations, to)?;
-                return Ok(json!({ "version": version }));
+            Tries::CacheClear { id, prefix } => {
+                let handle = caches.get(id)?;
+                let mut cache = handle.lock().unwrap();
+                cache.run(&CacheAsk::CacheClear { prefix }, None, now_ms())?;
+                return Ok(json!({}));
             }
             Tries::GoesOn { answers } => {
                 let going = last.take().ok_or("there's nothing to go on with")?;
@@ -439,17 +372,17 @@ impl TestRunner {
             }
             Tries::Draws { of, at, reload } => {
                 let at = at.map(|at| IdAliases::of(&mut of.given.clone()).known(at));
-                self.starts(of, dbs, |part, page, host| {
+                self.starts(of, caches, |part, page, host| {
                     Box::pin(self.draws(part, page, host, at, reload))
                 })?
             }
             Tries::Runs { of, action } => {
                 let action = IdAliases::of(&mut of.given.clone()).known(action);
-                self.starts(of, dbs, |part, _, host| {
+                self.starts(of, caches, |part, _, host| {
                     Box::pin(self.clicks(part, host, action))
                 })?
             }
-            Tries::Glance { of } => self.starts(of, dbs, |part, page, host| {
+            Tries::Glance { of } => self.starts(of, caches, |part, page, host| {
                 Box::pin(self.glances(part, page, host))
             })?,
             Tries::Widget { step } => {
@@ -468,7 +401,7 @@ impl TestRunner {
                 });
                 match taken? {
                     SelectAction::Opens(opens) => return Ok(json!(Said::Opens { opens })),
-                    SelectAction::Does(action) => self.starts(of, dbs, |part, _, host| {
+                    SelectAction::Does(action) => self.starts(of, caches, |part, _, host| {
                         Box::pin(self.clicks(part, host, action))
                     })?,
                 }
@@ -489,7 +422,7 @@ impl TestRunner {
     fn starts<'a>(
         &'a self,
         mut of: Given,
-        dbs: &TestDbs,
+        caches: &TestCaches,
         run: impl FnOnce(
             Part,
             Option<PageId>,
@@ -498,20 +431,25 @@ impl TestRunner {
     ) -> Result<Going<'a>, String> {
         let names = IdAliases::of(&mut of.given);
         let given = MockFixture::read(of.part, of.given)?;
-        let db = match of.db {
+        let cache = match of.cache {
             Some(id) => {
                 if of.part != Part::Page || !matches!(given, MockFixture::Account(_)) {
                     return Err(
-                        "db can only be passed to render.page({ account, db }) or render.glance({ account, db })"
+                        "cache can only be passed to render.page({ account, cache }) or render.glance({ account, cache })"
                             .to_owned(),
                     );
                 }
-                Some(dbs.get(id)?)
+                Some(caches.get(id)?)
             }
             None => None,
         };
         self.it.forgets();
-        let host = Arc::new(MockHost::with_db(&self.it, given, of.has_a_function, db));
+        let host = Arc::new(MockHost::with_cache(
+            &self.it,
+            given,
+            of.has_a_function,
+            cache,
+        ));
         let run = run(of.part, of.page, host.clone());
         Ok(Going { host, names, run })
     }

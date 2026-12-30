@@ -12,13 +12,13 @@ mod workflows;
 
 pub use base::GatewayStorage;
 #[cfg(any(test, feature = "test"))]
-pub use components::extensions::{DbKey, DbPool};
+pub use components::extensions::{ExtensionCache, namespace_for};
 #[cfg(any(test, feature = "test"))]
 pub use components::notifications::whats_news;
 pub use components::programs::agent_file;
 pub use components::{
     connectors::{ask as ask_connector, icons, proxy_request as proxy_service_request},
-    extensions::{App, Apps, delete_extension_databases},
+    extensions::{App, Apps, delete_extension_cache},
     github, programs, updates,
 };
 pub use links::Orders;
@@ -321,9 +321,9 @@ impl Gateway {
                 })?;
         }
         workflows::start::show(&mut gateway.core().view());
-        let startup_prune = gateway.core().parts.extensions.take_pending_db_prune();
-        if let Some(pool) = startup_prune {
-            pool.prune_orphans_on_disk();
+        let startup_prune = gateway.core().parts.extensions.take_pending_cache_prune();
+        if let Some(cache) = startup_prune {
+            cache.prune_orphans();
         }
         Ok(gateway)
     }
@@ -338,14 +338,14 @@ impl Gateway {
         }
     }
 
-    pub fn close_extension_databases(&self) {
-        let pool = self.with(|core| components::extensions::databases(&core.view()));
-        pool.close_all();
+    pub fn close_extension_cache(&self) {
+        let cache = self.with(|core| components::extensions::cache(&core.view()));
+        cache.close();
     }
 
     #[cfg(any(test, feature = "test"))]
-    pub fn extension_databases(&self) -> DbPool {
-        self.with(|core| components::extensions::databases(&core.view()))
+    pub fn extension_cache(&self) -> ExtensionCache {
+        self.with(|core| components::extensions::cache(&core.view()))
     }
 
     pub fn is_broken(&self) -> bool {
@@ -360,11 +360,11 @@ impl Gateway {
         let (out, prune) = {
             let mut core = self.core();
             let out = work(&mut core);
-            let prune = core.parts.extensions.take_pending_db_prune();
+            let prune = core.parts.extensions.take_pending_cache_prune();
             (out, prune)
         };
-        if let Some(pool) = prune {
-            pool.prune_orphans_on_disk();
+        if let Some(cache) = prune {
+            cache.prune_orphans();
         }
         out
     }

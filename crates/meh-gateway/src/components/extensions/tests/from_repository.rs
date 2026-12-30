@@ -54,17 +54,8 @@ struct Home {
 }
 
 fn manifest(name: &str, scopes: &Value) -> String {
-    let mut ours = json!({"api": API, "name": name.to_uppercase(), "scopes": scopes,
+    let ours = json!({"api": API, "name": name.to_uppercase(), "scopes": scopes,
         "panel": {"name": name.to_uppercase(), "icon": "box"}});
-    if scopes.get("database") == Some(&json!(true)) {
-        ours["page"] = json!({"of": "account"});
-        ours["account"] = json!({
-            "authorize": "https://acme.dev/a",
-            "token": "https://acme.dev/t",
-            "client": "1",
-            "hosts": {"acme.dev": "Bearer"},
-        });
-    }
     json!({"name": name, "description": format!("For {name}"), "extensions": {"tools.meh": ours}})
         .to_string()
 }
@@ -924,49 +915,4 @@ async fn whats_from_a_repository_is_there_after_a_restart_without_github() {
         "{names:?}"
     );
     assert_eq!(home.repository.fetches(), fetches);
-}
-
-#[tokio::test]
-async fn repository_migrations_validate_off_lock_and_count_in_update_diffs() {
-    let first = Folder::new()
-        .asking("toy", "1", &json!({"database": true, "say": true}))
-        .file(
-            "extensions/toy/tools.meh/migrations/001_init.sql",
-            "CREATE TABLE items (id INTEGER PRIMARY KEY);",
-        )
-        .asking("broken", "1", &json!({"database": true}))
-        .file(
-            "extensions/broken/tools.meh/migrations/001_init.sql",
-            "ATTACH DATABASE ':memory:' AS nope;",
-        );
-    let home = Home::with(first).await;
-    let rows = home.to_add().await;
-    let broken = rows.iter().find(|row| row.name == "BROKEN").unwrap();
-    assert!(broken.button.is_none());
-    assert!(broken.says.is_some());
-
-    home.adds("TOY").await;
-    let updated = Folder::new()
-        .asking("toy", "1", &json!({"database": true, "say": true}))
-        .file(
-            "extensions/toy/tools.meh/migrations/001_init.sql",
-            "CREATE TABLE items (id INTEGER PRIMARY KEY);",
-        )
-        .file(
-            "extensions/toy/tools.meh/migrations/002_extra.sql",
-            "ALTER TABLE items ADD COLUMN title TEXT;",
-        );
-    home.pushes(updated).await;
-    let page = home.page(TOY).await;
-    let review = &page.buttons[0];
-    assert_eq!(review.label, "Review");
-    let detail = &review
-        .asks
-        .as_ref()
-        .unwrap()
-        .source
-        .as_ref()
-        .unwrap()
-        .detail;
-    assert!(detail.starts_with("1 file changed"), "{detail}");
 }

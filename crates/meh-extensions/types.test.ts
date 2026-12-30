@@ -63,13 +63,13 @@ extension<Account>({ settings: { render: () => start }, page: { render: async (i
 extension({ page: { render: async (its) => ui.text(await its.get<string>("https://acme.dev/me")) } });
 
 const ofAnAccount: Page<number, AccountPage> = {
-  render: async ({ account, db }, days = 7) => ui.html({ data: { signed_in: account.signed_in, days, rows: await db.query("SELECT 1") } }),
+  render: async ({ account, cache }, days = 7) => ui.html({ data: { signed_in: account.signed_in, days, cached: (await cache.get<string>("k")) ?? null } }),
 };
 extension({ page: ofAnAccount });
 extension({ page: ofAnAccount, pages: { project: ofAProject, account: ofAnAccount } });
 extension({
   pages: {
-    account: { render: async (its: AccountPage) => ui.html({ data: await its.db.query("SELECT 1") }) },
+    account: { render: async (its: AccountPage) => ui.html({ data: (await its.cache.get<string>("k")) ?? null }) },
     project: { render: async (project: Project) => ui.text(project.name) },
   },
 });

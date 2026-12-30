@@ -59,7 +59,7 @@ const TO_CHECK_WITH: [(&str, &str); 4] = [
 
 const HOW: &str = r##"- `tools.meh/meh.d.ts` has everything it can use: read it first. `tools.meh/plugin.schema.json` checks `plugin.json`. Leave both as they are.
 - `tools.meh/main.ts` is the panel. It's about this thread, whose project, repository, pull request and branch it knows without asking. For something about the whole project, write a `page` with a `render` in place of `panel`, or both, in it and in `plugin.json`. An extension can also declare multiple named pages in `pages` (in `plugin.json` and `main.ts`), each with its own `name` and optional `"of": "account"`.
-- `plugin.json` has its name, a Lucide icon, and in `scopes` what it needs: `"read": ["coverage/"]` to read and list files there or `true` for any, which `search` needs, `"changes": true`, `"threads": true` to list threads, `"say": true` to message this thread or start another, `"html": true` for an HTML view, and `"database": true` for isolated per-extension SQLite on an account page (with sequential lowercase SQL files like `tools.meh/migrations/001_init.sql`). They see all of it before they agree, so ask for no more than it needs.
+- `plugin.json` has its name, a Lucide icon, and in `scopes` what it needs: `"read": ["coverage/"]` to read and list files there or `true` for any, which `search` needs, `"changes": true`, `"threads": true` to list threads, `"say": true` to message this thread or start another, and `"html": true` for an HTML view. They see all of it before they agree, so ask for no more than it needs.
 - It's drawn again when you save, and when something it read is different. There's no `fetch`, and no timers, Node or npm in `main.ts`.
 - Only a panel and settings have `actions`. A panel's can send or start something once somebody clicks, or save something. A page only shows things: what they open or pick draws it again with that as `at`.
 - `ui.pick` without `does` draws it again with the choice's `value` as `at`. With `does`, the action gets the whole choice, or nothing for `none`. `ui.button(label, does, { ask })` asks for text first, and the action gets `{ text, about }` with 1 to 80 characters. After a click it's drawn again, and an `Error` that an action throws is shown as you wrote it.
@@ -68,8 +68,8 @@ const HOW: &str = r##"- `tools.meh/meh.d.ts` has everything it can use: read it 
 - In `view.ts`, `meh.on_render` is called whenever something is different, with `at`, `data`, `theme`, `platform` (`"desktop"` or `"mobile"`), and `threads`. `meh.open({ at })` draws `main.ts` again (`at: null` goes back to the start), `meh.open({ prompt })` (string or `{ text, source }`) drafts a new thread, `meh.copy(text)` copies text, and `meh.refresh()` reloads `main.ts`. Opening a thread, link, or prompt, copying text, and an action that sends or starts something need a click or a key first. An action without one runs in each app that's open, so it should save the same thing twice without harm.
 - `threads` needs `"threads": true` to list them, and `"thread_activity": true` for what each did, which only the page gets. In a sample, `activity` is what they did, and `clicks` has the names to click before the pictures you get.
 - To read from a service they sign in to, give `plugin.json` an `account` as its schema has it, with the hosts that get the sign-in. They sign in with OAuth and PKCE. `client` is the ID of an app at the service that has no secret and allows http://127.0.0.1/auth/callback with any port. Only they can make one: ask for its ID, and never for a key.
-- Only two views can use the account. A page of all they have there has `"of": "account"` in `page` or `pages`, and its `render({ account, get, db }: AccountPage, at)` can also query its SQLite database (`db.query`/`exec`/`batch`) when `"database": true` is in `scopes` and `tools.meh/migrations/001_*.sql` exists. What they set up there is `settings`, with `"settings": {"writes": true}` so that a click can change something with `its.post`. meh keeps no choice from either. When the service refuses, `get(url)` throws an `Error` with its `status`. Both have to say something while `account.signed_in` is false: meh has the button for that, in Settings > Extensions.
-- `test/main.ts` has its tests, and in `samples` what each part is drawn with here: mock threads, projects, accounts and what a service answers. Use `await db.open(step?)` from `"meh/test"` to open an in-memory migrated SQLite database for account-page tests (`render.page({ account, db, page })`). Write a test for each thing somebody can click, pick or look for. Tests see only their mocks, and aren't kept with it. In `responses`, an address answers every method, and `"POST https://…"` wins over it for that one. Each `render` returns what it drew: its `requests` has what the last drawing read, and what was sent is in `effects.posted`.
+- Only two views can use the account. A page of all they have there has `"of": "account"` in `page` or `pages`, and its `render({ account, get, cache }: AccountPage, at)` can use its isolated per-extension cache (`cache.get`/`set`/`delete`/`clear`). What they set up there is `settings`, with `"settings": {"writes": true}` so that a click can change something with `its.post`. meh keeps no choice from either. When the service refuses, `get(url)` throws an `Error` with its `status`. Both have to say something while `account.signed_in` is false: meh has the button for that, in Settings > Extensions.
+- `test/main.ts` has its tests, and in `samples` what each part is drawn with here: mock threads, projects, accounts and what a service answers. Use `await cache.open()` from `"meh/test"` to open an in-memory cache for account-page tests (`render.page({ account, cache, page })`). Write a test for each thing somebody can click, pick or look for. Tests see only their mocks, and aren't kept with it. In `responses`, an address answers every method, and `"POST https://…"` wins over it for that one. Each `render` returns what it drew: its `requests` has what the last drawing read, and what was sent is in `effects.posted`.
 - With Node, `npx -y -p typescript tsc -p <its folder>` finds mistakes in code that no test runs. Use it before you're done.
 - `mcp.json` beside plugin.json can bring one MCP server, which gives you tools: `{"mcpServers": {"coverage": {"command": "node", "args": ["${PLUGIN_ROOT}/server.mjs"]}}}`. Name the file it starts like that: the rest of the folder comes along, except `test` and names with a dot first. Give npx packages an exact version. One at an address is `{"type": "http", "url": "https://…"}`, and works once it's kept.
 - Once kept it's in every thread, also of other projects, and a page is for every project. Leave out text that repeats a name, or says what the panel is for or that things will show up in it.
@@ -215,14 +215,6 @@ impl LocalDevice {
         let kept = self.state().extensions.remove(&own_id(name));
         let kept = match kept {
             Some(kept) => match kept.package() {
-                Some(package)
-                    if package.to_fetch.is_none()
-                        && package.migrations.is_empty()
-                        && meh_proto::extension::ours_in(&package.manifest)
-                            .is_ok_and(|ours| ours.scopes.database) =>
-                {
-                    Some(self.download_extension_mark(&kept.mark).await?)
-                }
                 Some(package) => Some(self.whole_extension(package).await?),
                 None => None,
             },
@@ -533,11 +525,6 @@ fn make(tree: &Path, folder: &str, name: &str, kept: Option<&Package>) -> Result
             files.extend(more.map(|(path, text)| (path.clone(), text.to_string())));
             let view = kept.view.iter().flat_map(PageSource::files);
             files.extend(view.map(|(path, text)| (path.to_owned(), text.to_string())));
-            let migrations = kept
-                .migrations
-                .iter()
-                .map(|its| (its.path(), its.sql.to_string()));
-            files.extend(migrations);
             files.insert(MANIFEST.to_owned(), kept.manifest.to_string());
             Made::FromKept
         }

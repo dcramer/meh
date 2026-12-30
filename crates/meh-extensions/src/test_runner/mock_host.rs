@@ -1,9 +1,8 @@
 use super::{Part, edge_cases::FallbackHost, id_aliases::IdAliases};
 use crate::{
-    Account, Ask, DbAsk, Destination, Extension, GitHub, InAccount, List, OfAccount, Project, Say,
-    SendsTo, Thread, ThreadInList,
+    Account, Ask, CacheAsk, CacheBudget, Destination, Extension, GitHub, InAccount, List,
+    MemoryCache, OfAccount, Project, Say, SendsTo, Thread, ThreadInList, cache::now_ms,
 };
-use meh_extension_db::{ExtensionDb, MigrationStep, RenderBudget};
 use meh_link::{
     address::{self, LARGEST_ANSWER, is_usual},
     api::{exports::Picked, extensions::WriteToAccount},
@@ -323,8 +322,8 @@ pub struct MockHost<'a> {
     given: MockFixture,
     known: Option<Mutex<MockResponses>>,
     otherwise: Option<FallbackHost>,
-    db: Mutex<Option<Arc<Mutex<ExtensionDb>>>>,
-    db_budget: Mutex<RenderBudget>,
+    cache: Mutex<Option<Arc<Mutex<MemoryCache>>>>,
+    cache_budget: Mutex<CacheBudget>,
     effects: Mutex<Effects>,
     seen: Mutex<Seen>,
 }
@@ -387,22 +386,22 @@ fn missing(ask: &Ask) -> String {
 
 impl<'a> MockHost<'a> {
     pub fn of(of: &'a Extension, given: MockFixture, has_a_function: bool) -> Self {
-        Self::with_db(of, given, has_a_function, None)
+        Self::with_cache(of, given, has_a_function, None)
     }
 
-    pub fn with_db(
+    pub fn with_cache(
         of: &'a Extension,
         given: MockFixture,
         has_a_function: bool,
-        db: Option<Arc<Mutex<ExtensionDb>>>,
+        cache: Option<Arc<Mutex<MemoryCache>>>,
     ) -> Self {
         Self {
             of,
             given,
             known: has_a_function.then(Mutex::default),
             otherwise: None,
-            db: Mutex::new(db),
-            db_budget: Mutex::default(),
+            cache: Mutex::new(cache),
+            cache_budget: Mutex::default(),
             effects: Mutex::default(),
             seen: Mutex::default(),
         }
@@ -456,7 +455,7 @@ impl<'a> MockHost<'a> {
                 MockFixture::Account(_) => None,
             },
             Ask::Account(ask) => self.in_account(ask).await,
-            Ask::Db(ask) => self.in_db(ask),
+            Ask::Cache(ask) => self.in_cache(ask),
         };
         answer.or(otherwise).unwrap_or_else(|| {
             self.seen.lock().unwrap().missing.push(lacks.clone());
@@ -504,7 +503,7 @@ impl<'a> MockHost<'a> {
         account.ok_or_else(|| "it has no account".to_owned())
     }
 
-    fn in_db(&self, ask: DbAsk) -> Option<Result<Value, String>> {
+    fn in_cache(&self, ask: CacheAsk) -> Option<Result<Value, String>> {
         let MockFixture::Account(its) = &self.given else {
             return None;
         };
@@ -512,41 +511,18 @@ impl<'a> MockHost<'a> {
             return Some(Err("sign in first".to_owned()));
         }
         let handle = {
-            let mut slot = self.db.lock().unwrap();
+            let mut slot = self.cache.lock().unwrap();
             if let Some(existing) = slot.as_ref() {
                 Arc::clone(existing)
             } else {
-                let steps: Vec<_> = self
-                    .of
-                    .migrations
-                    .iter()
-                    .map(|its| MigrationStep {
-                        name: &its.name,
-                        sql: &its.sql,
-                    })
-                    .collect();
-                let opened = match ExtensionDb::open_memory(&steps) {
-                    Ok(db) => Arc::new(Mutex::new(db)),
-                    Err(err) => return Some(Err(err.to_string())),
-                };
+                let opened = Arc::new(Mutex::new(MemoryCache::new()));
                 *slot = Some(Arc::clone(&opened));
                 opened
             }
         };
-        let mut db = handle.lock().unwrap();
-        let mut budget = self.db_budget.lock().unwrap();
-        let answer = match ask {
-            DbAsk::DbQuery { sql, params } => db
-                .query(&sql, &params, &mut budget, None)
-                .map(|rows| json!(rows)),
-            DbAsk::DbExec { sql, params } => db
-                .exec(&sql, &params, &mut budget, None)
-                .map(|write| json!(write)),
-            DbAsk::DbBatch { statements } => db
-                .batch(&statements, &mut budget, None)
-                .map(|results| json!(results)),
-        };
-        Some(answer.map_err(|err| err.to_string()))
+        let mut cache = handle.lock().unwrap();
+        let mut budget = self.cache_budget.lock().unwrap();
+        Some(cache.run(&ask, Some(&mut budget), now_ms()))
     }
 
     async fn in_account(&self, ask: OfAccount) -> Option<Result<Value, String>> {

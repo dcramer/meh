@@ -1,9 +1,8 @@
 use super::{
-    API, Account, Agent, Api, Commands, Migration, Options, Ours, Package, PageSource, Provider,
-    Runs, SINCE_ACCOUNTS, SINCE_ARTIFACT_FOLDERS, SINCE_DATABASE, SINCE_DISCOVER, SINCE_FILES,
-    SINCE_HTML, SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PAGES,
-    SINCE_PROGRAMS_OF_OURS, SINCE_SELF_HOSTABLE, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, Service,
-    ToFetch,
+    API, Account, Agent, Api, Commands, Options, Ours, Package, PageSource, Provider, Runs,
+    SINCE_ACCOUNTS, SINCE_ARTIFACT_FOLDERS, SINCE_DISCOVER, SINCE_FILES, SINCE_HTML,
+    SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PAGES, SINCE_PROGRAMS_OF_OURS,
+    SINCE_SELF_HOSTABLE, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, Service, ToFetch,
     manifest_compat::{
         Manifest, NormalizedManifest, ONE_SHAPE, as_an_older_engine_loads_it, as_written,
         first_that_says, its_provider_says,
@@ -46,8 +45,6 @@ pub struct InstalledExtension {
     files: BTreeMap<String, Arc<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     view: Option<PageSource>,
-    #[serde(skip)]
-    migrations: Vec<Migration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     to_fetch: Option<ToFetch>,
 }
@@ -106,9 +103,6 @@ fn leaves_out_what_is_newer(
     }
     if api < SINCE_HTML {
         leaves_out("scopes", "thread_activity");
-    }
-    if api < SINCE_DATABASE {
-        leaves_out("scopes", "database");
     }
     if api < SINCE_NAMED_PROVIDERS {
         leaves_out("provider", "name");
@@ -198,7 +192,6 @@ impl InstalledExtension {
             code: None,
             files: BTreeMap::new(),
             view: None,
-            migrations: Vec::new(),
             to_fetch: None,
         }
     }
@@ -334,9 +327,6 @@ impl InstalledExtension {
         let needs_folder = api >= SINCE_WHOLE_FOLDERS
             && self.package().is_some_and(|mut pkg| {
                 pkg.view = pkg.view.filter(|_| api >= SINCE_HTML && !drop_html);
-                if api < SINCE_DATABASE {
-                    pkg.migrations.clear();
-                }
                 pkg.needs_its_folder(&ours)
             });
         let whole_folder = needs_folder.then_some(SINCE_WHOLE_FOLDERS);
@@ -375,10 +365,6 @@ impl InstalledExtension {
                     .view
                     .clone()
                     .filter(|_| api >= SINCE_HTML && !drop_html),
-                migrations: match api >= SINCE_DATABASE {
-                    true => self.migrations.clone(),
-                    false => Vec::new(),
-                },
                 ..self.clone()
             };
             let package = kept.package().ok_or(false)?;
@@ -439,7 +425,6 @@ impl InstalledExtension {
             code: Some(package.code.clone()),
             files: package.files.clone(),
             view: package.view.clone(),
-            migrations: package.migrations.clone(),
             to_fetch: package.to_fetch.clone(),
             ..self
         }
@@ -460,7 +445,6 @@ impl InstalledExtension {
             code: self.code.clone()?,
             files: self.files.clone(),
             view: self.view.clone(),
-            migrations: self.migrations.clone(),
             release: self.release.clone(),
             to_fetch: self.to_fetch.clone(),
         })
@@ -517,89 +501,6 @@ mod tests {
     }
 
     #[test]
-    fn api_19_projects_across_64kib_boundary_after_stripping_migrations() {
-        use crate::extension::Migration;
-        let server = json!({"command": "node", "args": ["${PLUGIN_ROOT}/server.mjs"]});
-        let servers = json!({"mcpServers": {"toy": server}}).to_string();
-        let manifest = json!({
-            "name": "toy",
-            "description": "",
-            "extensions": {"tools.meh": {
-                "api": 19,
-                "name": "Toy",
-                "page": {"of": "account"},
-                "account": {
-                    "authorize": "https://acme.dev/a",
-                    "token": "https://acme.dev/t",
-                    "client": "1",
-                    "hosts": {"acme.dev": "Bearer"},
-                },
-                "scopes": {"database": true},
-            }}
-        })
-        .to_string();
-        let big_migration = Migration {
-            name: "001_init.sql".to_owned(),
-            sql: format!("CREATE TABLE t (id INT); -- {}", "x".repeat(45 * 1024)).into(),
-        };
-        let medium_server = "a".repeat(30 * 1024);
-        let full = Package {
-            files: [
-                (SERVERS.to_owned(), servers.clone().into()),
-                ("server.mjs".to_owned(), medium_server.into()),
-            ]
-            .into(),
-            migrations: vec![big_migration.clone()],
-            ..Package::new(manifest.clone(), "")
-        };
-        assert_eq!(full.is_all_known(), Ok(()));
-        assert!(!full.can_be_sent_whole());
-
-        let kept = InstalledExtension::without_files(&full).with_files_of(&full);
-        assert!(
-            !serde_json::to_string(&kept)
-                .unwrap()
-                .contains("CREATE TABLE")
-        );
-
-        let api17 = kept.as_known_to(17).unwrap();
-        assert!(api17.is_known_to(17));
-        assert!(api17.package().unwrap().to_fetch.is_none());
-        assert!(api17.package().unwrap().migrations.is_empty());
-        assert_eq!(api17.mark, api17.package().unwrap().mark());
-
-        let api18 = kept.as_known_to(18).unwrap();
-        assert!(api18.is_known_to(18));
-        assert!(api18.package().unwrap().to_fetch.is_none());
-        assert_eq!(api18.mark, api18.package().unwrap().mark());
-
-        let huge_server = "b".repeat(Package::LARGEST_SENT_WHOLE + 1024);
-        let huge = Package {
-            files: [
-                (SERVERS.to_owned(), servers.into()),
-                ("server.mjs".to_owned(), huge_server.into()),
-            ]
-            .into(),
-            migrations: vec![big_migration],
-            ..Package::new(manifest, "")
-        };
-        let kept_huge = InstalledExtension::without_files(&huge).with_files_of(&huge);
-        assert_eq!(kept_huge.as_known_to(17), None);
-        let projected18 = kept_huge.as_known_to(18).unwrap();
-        assert!(projected18.is_known_to(18));
-        assert!(projected18.package().unwrap().to_fetch.is_some());
-        assert!(projected18.package().unwrap().migrations.is_empty());
-        let whole18 = kept_huge.package_known_to(18).unwrap();
-        assert!(whole18.to_fetch.is_none());
-        assert!(whole18.migrations.is_empty());
-        assert_eq!(
-            whole18.files.get("server.mjs").map(|s| s.len()),
-            Some(Package::LARGEST_SENT_WHOLE + 1024)
-        );
-        assert_eq!(whole18.mark(), projected18.mark);
-    }
-
-    #[test]
     fn api_19_downgrade_strips_named_pages_and_keeps_default_page() {
         let account = json!({
             "authorize": "https://acme.dev/a",
@@ -638,7 +539,7 @@ mod tests {
 
     #[test]
     fn api_17_downgrade_drops_oversized_view_when_pages_are_stripped() {
-        use crate::extension::{Migration, PageSource};
+        use crate::extension::PageSource;
         let account = json!({
             "authorize": "https://acme.dev/a",
             "token": "https://acme.dev/t",
@@ -652,7 +553,7 @@ mod tests {
                 "api": 19,
                 "name": "Sentry",
                 "icon": "sentry",
-                "scopes": {"html": true, "database": true},
+                "scopes": {"html": true},
                 "account": account,
                 "page": {"name": "meh usage", "of": "account"},
                 "pages": {"traces": {"name": "Traces", "of": "account"}},
@@ -665,10 +566,6 @@ mod tests {
                 html: format!("<div>{}</div>", "x".repeat(45 * 1024)).into(),
                 code: format!("const s = \"{}\";", "y".repeat(30 * 1024)).into(),
             }),
-            migrations: vec![Migration {
-                name: "001_init.sql".to_owned(),
-                sql: "CREATE TABLE kv (k TEXT PRIMARY KEY);".into(),
-            }],
             ..Package::new(manifest, "export default {};")
         };
         assert_eq!(full.is_all_known(), Ok(()));
@@ -678,7 +575,7 @@ mod tests {
         assert!(api17.is_known_to(17));
         assert!(api17.view.is_none());
         let ours17 = ours_in(&api17.manifest).unwrap();
-        assert!(!ours17.scopes.html && !ours17.scopes.database);
+        assert!(!ours17.scopes.html);
         assert!(ours17.pages.is_empty());
         assert_eq!(ours17.page.unwrap().named.name, "meh usage");
         assert!(ours17.settings.is_some());
@@ -733,17 +630,12 @@ mod tests {
                 "name": "Sentry",
                 "icon": "sentry",
                 "account": account,
-                "scopes": {"database": true},
                 "page": {"name": "Issues", "of": "account"},
                 "widgets": ["get_issue_details", "search_issues"],
             }}
         })
         .to_string();
         let mut full = Package::new(manifest, "export default {};");
-        full.migrations.push(Migration {
-            name: "001_init.sql".to_owned(),
-            sql: "CREATE TABLE items (id INTEGER PRIMARY KEY);".into(),
-        });
         full.files.insert(
             SERVERS.to_owned(),
             json!({"mcpServers": {"sentry": {"type": "http", "url": "https://acme.dev/mcp"}}})
@@ -757,24 +649,15 @@ mod tests {
         assert!(api19.is_known_to(19));
         assert_ne!(api19.mark, kept.mark);
         assert_eq!(api19.mark, api19.package().unwrap().mark());
-        assert_eq!(api19.package().unwrap().migrations.len(), 1);
-        assert!(
-            !serde_json::to_string(&api19)
-                .unwrap()
-                .contains("CREATE TABLE")
-        );
         assert!(api19.service.is_some());
         let ours = ours_in(&api19.manifest).unwrap();
         assert!(ours.widgets.is_empty());
-        assert!(ours.scopes.database);
         assert_eq!(ours.page.unwrap().named.name, "Issues");
 
         let api18 = kept.as_known_to(18).unwrap();
         assert!(api18.is_known_to(18));
-        assert!(api18.package().unwrap().migrations.is_empty());
         let ours18 = ours_in(&api18.manifest).unwrap();
         assert!(ours18.widgets.is_empty());
-        assert!(!ours18.scopes.database);
     }
 
     #[test]

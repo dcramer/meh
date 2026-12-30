@@ -1211,7 +1211,7 @@ async fn a_page_of_an_account_reads_it_and_knows_no_project() {
         .page_of_account(&who, None, json!("a"), false, host)
         .await
         .unwrap();
-    assert_eq!(drawn.view, text("account,sends_to,get,db,7,a,Dana"));
+    assert_eq!(drawn.view, text("account,sends_to,get,cache,7,a,Dana"));
     assert_eq!(drawn.around.up, Some(json!(1)));
     let why = it
         .page(&project(), None, Value::Null, false, host)
@@ -1440,7 +1440,7 @@ async fn page_glance_supports_api_19_read_only_hosts_budget_validation_and_meh_t
             "tools.meh": {
                 "api": API,
                 "name": "Watcher",
-                "scopes": {"threads": true, "database": true},
+                "scopes": {"threads": true},
                 "account": {
                     "authorize": "https://acme.dev/a",
                     "token": "https://acme.dev/t",
@@ -1460,10 +1460,10 @@ async fn page_glance_supports_api_19_read_only_hosts_budget_validation_and_meh_t
     let code = r#"import { extension, ui, type AccountPage, type Project } from "meh";
 export default extension<AccountPage, { board: Project; quiet: Project }>({
   page: {
-    async glance({ get, db }) {
-      const rows = await db.query<{ cursor: string }>("SELECT cursor FROM meta");
+    async glance({ get, cache }) {
+      const cursor = await cache.get<string>("cursor");
       const remote = await get<{ latest: string }>("https://acme.dev/latest");
-      return { latest: `${rows[0]?.cursor ?? "none"}:${remote.latest}`, tone: "warn" };
+      return { latest: `${cursor ?? "none"}:${remote.latest}`, tone: "warn" };
     },
     render: () => ui.text("alerts"),
   },
@@ -1483,11 +1483,7 @@ export default extension<AccountPage, { board: Project; quiet: Project }>({
     render: () => ui.text("settings"),
   },
 });"#;
-    let mut pkg = Package::new(manifest.clone(), code);
-    pkg.migrations.push(extension::Migration {
-        name: "001_init.sql".to_owned(),
-        sql: "CREATE TABLE meta (cursor TEXT NOT NULL);".into(),
-    });
+    let pkg = Package::new(manifest.clone(), code);
     let it = Extension::own(&pkg).unwrap();
     let board: extension::PageId = "board".parse().unwrap();
     let quiet: extension::PageId = "quiet".parse().unwrap();
@@ -1498,7 +1494,7 @@ export default extension<AccountPage, { board: Project; quiet: Project }>({
 
     let account_host = |ask: Ask| async move {
         match ask {
-            Ask::Db(DbAsk::DbQuery { .. }) => Ok(json!([{"cursor": "db1"}])),
+            Ask::Cache(CacheAsk::CacheGet { .. }) => Ok(json!({"hit": true, "value": "c1"})),
             Ask::Account(OfAccount::Get { .. }) => {
                 Ok(json!({"status": 200, "json": {"latest": "evt9"}, "requests": 1}))
             }
@@ -1512,7 +1508,7 @@ export default extension<AccountPage, { board: Project; quiet: Project }>({
     assert_eq!(
         account_glance,
         Some(meh_proto::ui::PageGlance {
-            latest: Some("db1:evt9".into()),
+            latest: Some("c1:evt9".into()),
             unread: None,
             tone: Some(meh_proto::ui::Tone::Warn),
         })
@@ -1544,15 +1540,15 @@ export default extension<AccountPage, { board: Project; quiet: Project }>({
         Ok(None)
     );
 
-    let test_code = r#"import { assert, db, render, test } from "meh/test";
-test("page.glance works in meh/test for account + db and named project page", async () => {
-  const handle = await db.open();
-  await handle.exec("INSERT INTO meta (cursor) VALUES (?1)", ["c42"]);
+    let test_code = r#"import { assert, cache, render, test } from "meh/test";
+test("page.glance works in meh/test for account + cache and named project page", async () => {
+  const handle = await cache.open();
+  await handle.set("cursor", "c42");
   const acc = await render.glance({
     account: {
       responses: { "https://acme.dev/latest": { json: { latest: "r7" } } },
     },
-    db: handle,
+    cache: handle,
   });
   assert.deepEqual(acc, { latest: "c42:r7", tone: "warn" });
 

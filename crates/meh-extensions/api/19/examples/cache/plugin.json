@@ -1,6 +1,6 @@
 {
   "name": "cache",
-  "description": "Caches items in an isolated SQLite database",
+  "description": "Caches items in an isolated per-extension cache",
   "extensions": {
     "tools.meh": {
       "api": 19,
@@ -9,9 +9,6 @@
         "name": "Cache",
         "icon": "box",
         "of": "account"
-      },
-      "scopes": {
-        "database": true
       },
       "account": {
         "authorize": "https://acme.dev/authorize",

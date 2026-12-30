@@ -236,7 +236,7 @@ fn needs(ask: &Ask) -> Needs {
         Ask::Account(OfAccount::Get { .. }) => (None, &["settings", "page_of_account"]),
         Ask::Account(OfAccount::Post { .. }) => (Some("writes"), &["click_in_settings"]),
         Ask::Account(OfAccount::SendThreadsTo { .. }) => (Some("exports"), &["click_in_settings"]),
-        Ask::Db(_) => (Some("database"), &["page_of_account"]),
+        Ask::Cache(_) => (None, &["page_of_account"]),
     };
     Needs { scope, only_in }
 }

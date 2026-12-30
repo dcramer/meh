@@ -9,7 +9,7 @@
   const LONGEST = 300;
   const KINDS = ["thread", "project", "account"];
   const NOTHING = { sent: [], started: [], saved: [], saved_for_project: [], posted: [], sends_threads_to: [] };
-  const DB_ID = Symbol("db");
+  const CACHE_ID = Symbol("cache");
 
   const isFunction = (it) => typeof it === "function";
   const isObject = (it) => typeof it === "object" && it !== null;
@@ -186,111 +186,125 @@
     return JSON.parse(JSON.stringify(it), (_, its) => (typeof its === "string" ? back(its) : its));
   };
 
-  const checkParam = (value, stack) => {
-    if (value === null) return null;
-    if (typeof value === "string") return value;
+  const checkCacheValue = (value, stack, seen = new Set()) => {
+    if (value === null || typeof value === "boolean" || typeof value === "string") return value;
     if (typeof value === "number") {
-      if (!Number.isFinite(value)) throw thrown("SQL parameters must be finite numbers", stack);
-      if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
-        throw thrown("SQL integer parameter is outside JavaScript's safe integer range", stack);
-      }
+      if (!Number.isFinite(value)) throw thrown("cache values must use finite numbers", stack);
       return value;
     }
-    throw thrown("SQL parameters can only be null, finite numbers, or strings", stack);
-  };
-
-  const checkParams = (params, stack) => {
-    const list = params === undefined ? [] : params;
-    if (!Array.isArray(list)) throw thrown("SQL params must be an array", stack);
-    return list.map((value) => checkParam(value, stack));
-  };
-
-  const checkStatements = (statements, stack) => {
-    if (!Array.isArray(statements)) throw thrown("db.batch expects an array of statements", stack);
-    return statements.map((item) => {
-      if (!item || typeof item !== "object" || typeof item.sql !== "string") {
-        throw thrown("each batch statement needs a sql string", stack);
+    if (value === undefined || typeof value !== "object") {
+      throw thrown("cache.set value must be JSON (use cache.delete to remove)", stack);
+    }
+    if (seen.has(value)) throw thrown("cache values cannot contain circular references", stack);
+    seen.add(value);
+    try {
+      if (typeof value.toJSON === "function") {
+        checkCacheValue(value.toJSON(), stack, seen);
+        return value;
       }
-      return { sql: item.sql, params: checkParams(item.params, stack) };
-    });
-  };
-
-  const makeDb = (id, initialVersion) => {
-    let version = initialVersion;
-    return {
-      [DB_ID]: id,
-      get version() {
-        return version;
-      },
-      query: (sql, params) => {
-        const stack = place();
-        return waits(Promise.resolve().then(() => {
-          if (typeof sql !== "string") throw thrown("db.query expects a SQL string", stack);
-          return asks({ does: "db_query", id, sql, params: checkParams(params, stack) }, undefined, stack);
-        }));
-      },
-      exec: (sql, params) => {
-        const stack = place();
-        return waits(Promise.resolve().then(() => {
-          if (typeof sql !== "string") throw thrown("db.exec expects a SQL string", stack);
-          return asks({ does: "db_exec", id, sql, params: checkParams(params, stack) }, undefined, stack);
-        }));
-      },
-      batch: (statements) => {
-        const stack = place();
-        return waits(Promise.resolve().then(() => asks({ does: "db_batch", id, statements: checkStatements(statements, stack) }, undefined, stack)));
-      },
-      migrate: (to) => {
-        const stack = place();
-        return waits(Promise.resolve().then(async () => {
-          if (to !== undefined && (!Number.isInteger(to) || to < 0)) {
-            throw thrown("db.migrate expects a non-negative step number", stack);
+      if (Array.isArray(value)) {
+        for (let i = 0, n = value.length; i < n; i += 1) {
+          if (!(i in value)) {
+            throw thrown("cache.set value must be JSON (use cache.delete to remove)", stack);
           }
-          const res = await asks({ does: "db_migrate", id, to }, undefined, stack);
-          version = res.version;
-        }));
-      },
-    };
+          checkCacheValue(value[i], stack, seen);
+        }
+        return value;
+      }
+      const keys = Object.keys(value);
+      for (let i = 0, n = keys.length; i < n; i += 1) {
+        const v = value[keys[i]];
+        if (v !== undefined) checkCacheValue(v, stack, seen);
+      }
+      return value;
+    } finally {
+      seen.delete(value);
+    }
   };
 
-  const db = {
-    open: (step) => {
+  const checkCacheSetOptions = (options, stack) => {
+    if (options === undefined) return {};
+    if (!options || typeof options !== "object" || Array.isArray(options)) {
+      throw thrown("cache.set options must be an object", stack);
+    }
+    if (options.ttl_ms === undefined) return {};
+    if (typeof options.ttl_ms !== "number" || !Number.isSafeInteger(options.ttl_ms) || options.ttl_ms < 1) {
+      throw thrown("cache.set options.ttl_ms must be a positive integer", stack);
+    }
+    return { ttl_ms: options.ttl_ms };
+  };
+
+  const makeCache = (id) => ({
+    [CACHE_ID]: id,
+    get: (key) => {
       const stack = place();
       return waits(Promise.resolve().then(async () => {
-        if (step !== undefined && (!Number.isInteger(step) || step < 0)) {
-          throw thrown("db.open expects a non-negative step number", stack);
+        if (typeof key !== "string") throw thrown("cache.get expects a string key", stack);
+        const res = await asks({ does: "cache_get", id, key }, undefined, stack);
+        return res?.hit ? res.value : undefined;
+      }));
+    },
+    set: (key, value, options) => {
+      const stack = place();
+      return waits(Promise.resolve().then(async () => {
+        if (typeof key !== "string") throw thrown("cache.set expects a string key", stack);
+        const checked = checkCacheValue(value, stack);
+        await asks({ does: "cache_set", id, key, value: checked, ...checkCacheSetOptions(options, stack) }, undefined, stack);
+      }));
+    },
+    delete: (key) => {
+      const stack = place();
+      return waits(Promise.resolve().then(async () => {
+        if (typeof key !== "string") throw thrown("cache.delete expects a string key", stack);
+        await asks({ does: "cache_delete", id, key }, undefined, stack);
+      }));
+    },
+    clear: (prefix) => {
+      const stack = place();
+      return waits(Promise.resolve().then(async () => {
+        if (prefix !== undefined && typeof prefix !== "string") {
+          throw thrown("cache.clear expects a string prefix", stack);
         }
-        const res = await asks({ does: "db_open", step }, undefined, stack);
-        return makeDb(res.id, res.version);
+        await asks({ does: "cache_clear", id, ...(prefix === undefined ? {} : { prefix }) }, undefined, stack);
+      }));
+    },
+  });
+
+  const cache = {
+    open: () => {
+      const stack = place();
+      return waits(Promise.resolve().then(async () => {
+        const res = await asks({ does: "cache_open" }, undefined, stack);
+        return makeCache(res.id);
       }));
     },
   };
 
-  const extractDb = (given, stack) => {
-    if (!given || !Object.hasOwn(given, "db")) return { given, db_id: undefined };
-    const { db: handle, ...rest } = given;
-    if (handle === undefined) return { given: rest, db_id: undefined };
-    const id = handle?.[DB_ID];
-    if (typeof id !== "number") throw thrown("db must be a database opened with db.open()", stack);
-    return { given: rest, db_id: id };
+  const extractCache = (given, stack) => {
+    if (!given || !Object.hasOwn(given, "cache")) return { given, cache_id: undefined };
+    const { cache: handle, ...rest } = given;
+    if (handle === undefined) return { given: rest, cache_id: undefined };
+    const id = handle?.[CACHE_ID];
+    if (typeof id !== "number") throw thrown("cache must be a cache opened with cache.open()", stack);
+    return { given: rest, cache_id: id };
   };
 
-  const draws = async (part, rawGiven, at, stack, effects = NOTHING, inheritedDb = undefined, page = undefined, reload = false) => {
-    const { given, db_id } = inheritedDb !== undefined ? { given: rawGiven, db_id: inheritedDb } : extractDb(rawGiven, stack);
-    const drew = await asks({ does: "draws", part, page, at, db: db_id, reload: Boolean(reload) }, given, stack);
-    return tried({ part, page, given, at, effects, db_id, ...drew });
+  const draws = async (part, rawGiven, at, stack, effects = NOTHING, inheritedCache = undefined, page = undefined, reload = false) => {
+    const { given, cache_id } = inheritedCache !== undefined ? { given: rawGiven, cache_id: inheritedCache } : extractCache(rawGiven, stack);
+    const drew = await asks({ does: "draws", part, page, at, cache: cache_id, reload: Boolean(reload) }, given, stack);
+    return tried({ part, page, given, at, effects, cache_id, ...drew });
   };
 
   const rowsIn = ({ view, rows, total_ms, children = [] }) =>
     view === "rows" ? rows.map((row) => ({ row, total_ms })) : children.flatMap(rowsIn);
 
   const tried = (its) => {
-    const { part, page, given, at, text, data, rows, effects, requests, names, db_id } = its;
+    const { part, page, given, at, text, data, rows, effects, requests, names, cache_id } = its;
     const goes = async (step, stack) => {
-      const then = await asks({ does: "steps", part, page, at, data, step, db: db_id }, given, stack);
-      if (!then.effects) return draws(part, given, then.opens, stack, NOTHING, db_id, page);
+      const then = await asks({ does: "steps", part, page, at, data, step, cache: cache_id }, given, stack);
+      if (!then.effects) return draws(part, given, then.opens, stack, NOTHING, cache_id, page);
       const kind = KINDS.find((kind) => given[kind]);
-      return draws(part, { [kind]: { ...given[kind], ...then.changes } }, at, stack, named(then.effects, then.names), db_id, page);
+      return draws(part, { [kind]: { ...given[kind], ...then.changes } }, at, stack, named(then.effects, then.names), cache_id, page);
     };
     const steps = (step) => waits(goes(step, place()));
     const words = (it) => named(it, names);
@@ -323,8 +337,8 @@
       return named(glance, names) ?? undefined;
     }
     const { page, ...rest } = rawGiven ?? {};
-    const { given, db_id } = extractDb(rest, stack);
-    const { glance, names } = await asks({ does: "glance", part: "page", page, db: db_id }, given, stack);
+    const { given, cache_id } = extractCache(rest, stack);
+    const { glance, names } = await asks({ does: "glance", part: "page", page, cache: cache_id }, given, stack);
     return named(glance, names) ?? undefined;
   };
   const widgets = async (step, stack) => {
@@ -374,5 +388,5 @@
   });
   const load = (its) => (samples = its ?? {});
   Object.defineProperty(globalThis, "__load", { get: () => load, set: () => {} });
-  globalThis.__test = { assert, db, render, test };
+  globalThis.__test = { assert, cache, render, test };
 })();

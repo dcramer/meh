@@ -37,10 +37,16 @@ struct Shop {
 
 struct Files(Vec<(String, String)>);
 
-fn manifest(name: &str, title: &str, description: &str, scopes: &Value) -> String {
+fn manifest(
+    name: &str,
+    title: &str,
+    description: &str,
+    scopes: &Value,
+    with_account: bool,
+) -> String {
     let mut ours = json!({"api": API, "name": title, "scopes": scopes,
         "panel": {"name": title, "icon": "box"}});
-    if scopes.get("database") == Some(&json!(true)) {
+    if with_account {
         ours["page"] = json!({"of": "account"});
         ours["account"] = json!({
             "authorize": "https://acme.dev/a", "token": "https://acme.dev/t", "client": "1",
@@ -62,7 +68,7 @@ impl Files {
 
     fn described(self, name: &str, title: &str, description: &str, scopes: &Value) -> Self {
         let code = "export default extension({ panel: { render: () => ui.nothing(\"Hi\") } });";
-        let manifest = manifest(name, title, description, scopes);
+        let manifest = manifest(name, title, description, scopes, false);
         self.file(&format!("extensions/{name}/plugin.json"), &manifest)
             .file(&format!("extensions/{name}/tools.meh/main.ts"), code)
     }
@@ -82,18 +88,12 @@ impl Files {
     fn with_a_page_and_tools(self, name: &str) -> Self {
         let server = json!({"command": "node", "args": ["${PLUGIN_ROOT}/server.mjs"]});
         let servers = json!({"mcpServers": {name: server}}).to_string();
-        self.migration(
-            name,
-            "CREATE TABLE notes (id INTEGER PRIMARY KEY, words TEXT)",
-        )
-        .file(&format!("extensions/{name}/mcp.json"), &servers)
-        .file(&format!("extensions/{name}/server.mjs"), "")
-    }
-
-    fn migration(self, name: &str, sql: &str) -> Self {
-        let path = format!("extensions/{name}/tools.meh/migrations/001_first.sql");
-        self.described(name, name, "Keeps it", &json!({"database": true}))
-            .file(&path, sql)
+        let code = "export default extension({ panel: { render: () => ui.nothing(\"Hi\") } });";
+        let manifest = manifest(name, name, "Keeps it", &json!({}), true);
+        self.file(&format!("extensions/{name}/plugin.json"), &manifest)
+            .file(&format!("extensions/{name}/tools.meh/main.ts"), code)
+            .file(&format!("extensions/{name}/mcp.json"), &servers)
+            .file(&format!("extensions/{name}/server.mjs"), "")
     }
 
     fn committed(&self) -> Vec<Committed<'_>> {
@@ -846,21 +846,6 @@ async fn words_of_a_package_cant_pose_as_mehs() {
 }
 
 #[tokio::test]
-async fn a_database_that_cant_be_made_is_only_tried_after_the_yes_and_changes_nothing() {
-    let files = Files::new().migration("toy", "CREATE TABLE broken (");
-    let shop = Shop::with(files).await;
-    let id = shop.asked("1", json!({"repository": PUBLIC})).await;
-    shop.office.says_yes(id);
-    let trouble = async || shop.office.shown(id).and_then(|its| its.trouble);
-    let trouble = meh_testing::until(trouble, Option::is_some).await.unwrap();
-    assert!(trouble.contains("incomplete input"), "{trouble}");
-    assert_eq!(shop.office.state(id), Some(PermissionState::Waiting));
-    assert!(!shop.has(TOY) && !shop.lists_repository());
-    shop.office.says_no(id).unwrap();
-    shop.left_nothing();
-}
-
-#[tokio::test]
 async fn a_subthread_is_refused_before_anything_is_looked_for() {
     let shop = Shop::toy().await;
     let child = ThreadId::made_at(2);
@@ -1118,7 +1103,7 @@ async fn the_same_request_is_one_also_when_githubs_api_is_out() {
 #[tokio::test]
 async fn two_of_one_name_in_a_repository_are_said_to_be_unusable() {
     let toy = |files: Files, folder: &str| {
-        let manifest = manifest("toy", "TOY", "For it", &json!({}));
+        let manifest = manifest("toy", "TOY", "For it", &json!({}), false);
         files
             .file(&format!("extensions/{folder}/plugin.json"), &manifest)
             .file(&format!("extensions/{folder}/tools.meh/main.ts"), "")

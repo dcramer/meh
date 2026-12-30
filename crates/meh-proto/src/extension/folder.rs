@@ -1,7 +1,5 @@
 use super::{
-    CODE, MANIFEST, MAX_MIGRATIONS, MIGRATIONS, Migration, Package, PageSource, Program, SERVERS,
-    SINCE_DATABASE, Server, VIEW, VIEW_CODE, collect_migrations, is_migration_path, ours_in,
-    validate_migrations,
+    CODE, MANIFEST, Package, PageSource, Program, SERVERS, Server, VIEW, VIEW_CODE, ours_in,
 };
 use crate::folder::{Entry, File, Look, Seen, Watched};
 use serde::{Deserialize, Serialize};
@@ -20,10 +18,6 @@ fn needs_code(manifest: &str) -> bool {
 
 fn supports_html(manifest: &str) -> bool {
     ours_in(manifest).is_ok_and(|ours| ours.check_html_api().is_ok())
-}
-
-fn supports_database(manifest: &str) -> bool {
-    ours_in(manifest).is_ok_and(|ours| ours.api >= SINCE_DATABASE)
 }
 
 #[derive(Default)]
@@ -79,7 +73,6 @@ pub fn too_many_files() -> String {
 fn package(
     first: &BTreeMap<&str, Text>,
     files: BTreeMap<String, Arc<str>>,
-    migrations: Vec<Migration>,
 ) -> Result<Package, String> {
     let text = |file: &str| {
         let text = first.get(file).cloned();
@@ -97,7 +90,6 @@ fn package(
     Ok(Package {
         files,
         view,
-        migrations,
         ..Package::new(manifest, code)
     })
 }
@@ -109,20 +101,6 @@ pub fn package_of(mut texts: BTreeMap<String, Arc<str>>) -> Result<Package, Stri
     let first = READ_FIRST.into_iter();
     let first = first.filter_map(|file| Some((file, Ok(texts.get(file)?.clone()))));
     let first = first.collect();
-    let migrations = match texts
-        .get(MANIFEST)
-        .is_some_and(|manifest| supports_database(manifest))
-    {
-        true => {
-            let entries: Vec<_> = texts
-                .iter()
-                .filter(|(path, _)| is_migration_path(path))
-                .map(|(path, sql)| (path.clone(), sql.clone()))
-                .collect();
-            collect_migrations(entries)?
-        }
-        false => Vec::new(),
-    };
     let both = texts.get(MANIFEST).zip(texts.get(SERVERS));
     let brought = both.map_or_else(Brought::default, |(its, servers)| Brought::by(its, servers));
     texts.retain(|path, _| path == SERVERS || brought.has(path));
@@ -132,13 +110,12 @@ pub fn package_of(mut texts: BTreeMap<String, Arc<str>>) -> Result<Package, Stri
     if texts.len() > MOST_FILES {
         return Err(too_many_files());
     }
-    package(&first, texts, migrations)
+    package(&first, texts)
 }
 
 pub struct InFolder {
     pub read: Vec<Watched>,
     pub files: BTreeMap<String, Arc<str>>,
-    migrations: Vec<Migration>,
     first: BTreeMap<&'static str, Text>,
     problem: Option<String>,
 }
@@ -237,52 +214,7 @@ impl InFolder {
                 first.insert(file, looking.text(file).await?);
             }
         }
-        let mut migrations = Vec::new();
         let mut problem = None;
-        if first[MANIFEST]
-            .as_ref()
-            .is_ok_and(|its| supports_database(its))
-        {
-            let path = format!("{}/{MIGRATIONS}", looking.folder);
-            let listed = looking.found(Look::List { path }).await?;
-            if let Ok(value) = listed
-                && !value.is_null()
-            {
-                match Vec::<Entry>::deserialize(value) {
-                    Ok(mut entries) => {
-                        entries.sort_by(|a, b| a.name.cmp(&b.name));
-                        if entries.len() > MAX_MIGRATIONS {
-                            problem = Some(format!(
-                                "{MIGRATIONS} can have at most {MAX_MIGRATIONS} files"
-                            ));
-                        } else {
-                            for Entry { name, folder } in entries {
-                                if folder {
-                                    problem = Some(format!(
-                                        "{MIGRATIONS}/{name}: migrations must be SQL files directly inside {MIGRATIONS}/"
-                                    ));
-                                    break;
-                                }
-                                let file = format!("{MIGRATIONS}/{name}");
-                                match looking.text(&file).await? {
-                                    Ok(sql) => migrations.push(Migration { name, sql }),
-                                    Err(why) => {
-                                        problem = Some(why);
-                                        break;
-                                    }
-                                }
-                            }
-                            if problem.is_none()
-                                && let Err(why) = validate_migrations(&migrations)
-                            {
-                                problem = Some(why);
-                            }
-                        }
-                    }
-                    Err(why) => problem = Some(why.to_string()),
-                }
-            }
-        }
         let mut files = BTreeMap::new();
         if problem.is_none()
             && let Ok(servers) = &first[SERVERS]
@@ -327,7 +259,6 @@ impl InFolder {
         Ok(Self {
             read: looking.read,
             files,
-            migrations,
             first,
             problem,
         })
@@ -336,7 +267,7 @@ impl InFolder {
     pub fn package(self) -> Result<Package, String> {
         match self.problem {
             Some(why) => Err(why),
-            None => package(&self.first, self.files, self.migrations),
+            None => package(&self.first, self.files),
         }
     }
 }

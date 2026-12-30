@@ -237,13 +237,9 @@ async fn it_installs_for_a_device_thats_removed_after_its_yes() {
 }
 
 #[tokio::test]
-async fn one_whose_database_cant_be_made_isnt_installed() {
+async fn prepare_refuses_missing_package_and_stale_approval() {
     let home = Home::with(Folder::new().panel("toy", "1")).await;
-    let mut package = toy(&json!({"database": true}), "1");
-    package.migrations = vec![Migration {
-        name: "001_init.sql".into(),
-        sql: "CREATE TABL oops".into(),
-    }];
+    let package = toy(&json!({}), "2");
     let mut action = home.wants("toy");
     action.package = package.mark();
     let gone = home.approves(&home.caller(), action.clone());
@@ -251,8 +247,6 @@ async fn one_whose_database_cant_be_made_isnt_installed() {
     assert!(why.contains("isn't in its repository"), "{why}");
     home.changes(|step| storage::put_files(step, &package));
     let approval = home.approves(&home.caller(), action);
-    let why = home.prepares(&approval).await.unwrap_err().to_string();
-    assert!(why.contains("syntax error"), "{why}");
     let other = home.approves(&home.caller(), home.wants("toy"));
     let checked = home.prepares(&other).await.unwrap();
     let why = home.applies(approval, checked).unwrap_err().to_string();

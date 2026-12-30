@@ -720,9 +720,7 @@ fn a_sample_in_html_has_its_mock_activity_whole() {
 }
 
 #[test]
-fn database_tests_support_shared_cache_migrations_mixed_promises_and_guards() {
-    use meh_proto::extension::Migration;
-
+fn cache_tests_support_shared_cache_ttl_prefix_clear_mixed_promises_and_guards() {
     let account = json!({
         "authorize": "https://acme.dev/authorize",
         "token": "https://acme.dev/token",
@@ -732,30 +730,31 @@ fn database_tests_support_shared_cache_migrations_mixed_promises_and_guards() {
     let main = r#"import { extension, ui, type AccountPage } from "meh";
 export default extension<AccountPage>({
   page: {
-    async render({ account, get, db }, at) {
+    async render({ account, get, cache }, at) {
       if (!account.signed_in) {
-        if (at === "try_db") await db.query("SELECT 1");
+        if (at === "try_cache") await cache.get("items");
         return ui.nothing("Sign in", "Sign in first.");
       }
+      if (at === "bad_value") {
+        await cache.set("bad", undefined as never);
+      }
       if (at === "nan") {
-        await db.query("SELECT ?1 AS x", [NaN]);
+        await cache.set("bad", { x: NaN });
       }
       if (at === "mixed") {
         const [remote, local] = await Promise.all([
           get<{ label: string }>("https://acme.dev/item"),
-          db.query<{ name: string }>("SELECT name FROM items ORDER BY id"),
+          cache.get<{ id: number; name: string }[]>("items"),
         ]);
-        return ui.text(`${remote.label}:${local.map((r) => r.name).join(",")}`);
+        return ui.text(`${remote.label}:${(local ?? []).map((r) => r.name).join(",")}`);
       }
       if (at && typeof at === "object" && "detail" in at) {
-        const rows = await db.query<{ name: string; tag: string }>(
-          "SELECT name, tag FROM items WHERE id = ?1",
-          [at.detail as number],
-        );
-        return ui.text(`detail:${rows[0]?.name}:${rows[0]?.tag}`);
+        const items = (await cache.get<{ id: number; name: string; tag: string }[]>("items")) ?? [];
+        const row = items.find((r) => r.id === at.detail);
+        return ui.text(`detail:${row?.name}:${row?.tag}`);
       }
-      let rows = await db.query<{ id: number; name: string }>("SELECT id, name FROM items ORDER BY id");
-      if (rows.length === 0) {
+      let rows = await cache.get<{ id: number; name: string; tag: string }[]>("items");
+      if (!rows) {
         let fetched: unknown;
         try {
           fetched = await get("https://acme.dev/items");
@@ -765,13 +764,12 @@ export default extension<AccountPage>({
         if (!Array.isArray(fetched)) {
           return ui.nothing("Nothing here", "No items returned.");
         }
-        await db.batch(
-          fetched.map((item: { id: number; name: string }) => ({
-            sql: "INSERT INTO items (id, name, tag) VALUES (?1, ?2, 'cached')",
-            params: [item.id, item.name],
-          })),
-        );
-        rows = await db.query<{ id: number; name: string }>("SELECT id, name FROM items ORDER BY id");
+        rows = fetched.map((item: { id: number; name: string }) => ({
+          id: item.id,
+          name: item.name,
+          tag: "cached",
+        }));
+        await cache.set("items", rows, { ttl_ms: 60_000 });
       }
       return ui.rows(rows.map((r) => ({ title: r.name, open: { detail: r.id } })));
     },
@@ -784,25 +782,12 @@ export default extension<AccountPage>({
             "api": API,
             "name": "Cached",
             "page": {"name": "Cached", "icon": "box", "of": "account"},
-            "scopes": {"database": true},
             "account": account,
         }}
     });
-    let package = Package {
-        migrations: vec![
-            Migration {
-                name: "001_init.sql".to_owned(),
-                sql: "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL);".into(),
-            },
-            Migration {
-                name: "002_tag.sql".to_owned(),
-                sql: "ALTER TABLE items ADD COLUMN tag TEXT NOT NULL DEFAULT 'v1';".into(),
-            },
-        ],
-        ..Package::new(manifest.to_string(), main)
-    };
+    let package = Package::new(manifest.to_string(), main);
 
-    let test_code = r#"import { assert, db, render, test, type MockAccount, type Samples } from "meh/test";
+    let test_code = r#"import { assert, cache, render, test, type MockAccount, type Samples } from "meh/test";
 
 export const samples: Samples = {
   page: {
@@ -815,20 +800,19 @@ export const samples: Samples = {
   },
 };
 
-test("shared db caches across renders and preserves across open", async () => {
-  const handle = await db.open();
-  assert.equal(handle.version, 2);
+test("shared cache persists across renders and open", async () => {
+  const handle = await cache.open();
   const account: MockAccount = {
     signed_in: true,
     responses: {
       "https://acme.dev/items": { json: [{ id: 1, name: "Alpha" }, { id: 2, name: "Beta" }] },
     },
   };
-  const first = await render.page({ account, db: handle });
+  const first = await render.page({ account, cache: handle });
   assert.equal(first.requests.length, 1);
   assert.match(first.text, /Alpha/);
 
-  const second = await render.page({ account, db: handle });
+  const second = await render.page({ account, cache: handle });
   assert.equal(second.requests.length, 0);
   assert.match(second.text, /Beta/);
 
@@ -837,53 +821,71 @@ test("shared db caches across renders and preserves across open", async () => {
   assert.match(opened.text, /detail:Alpha:cached/);
 });
 
-test("db.open(1) -> populate -> migrate() upgrades schema and keeps rows", async () => {
-  const handle = await db.open(1);
-  assert.equal(handle.version, 1);
-  const wrote = await handle.exec("INSERT INTO items (id, name) VALUES (?1, ?2)", [9, "Legacy"]);
-  assert.equal(wrote.changes, 1);
-  await handle.migrate();
-  assert.equal(handle.version, 2);
-  const rows = await handle.query("SELECT id, name, tag FROM items WHERE id = ?1", [9]);
-  assert.deepEqual(rows, [{ id: 9, name: "Legacy", tag: "v1" }]);
+test("cache distinguishes null from miss and supports delete and clear(prefix)", async () => {
+  const handle = await cache.open();
+  assert.equal(await handle.get("missing"), undefined);
+  await handle.set("null_val", null);
+  assert.equal(await handle.get("null_val"), null);
+  await handle.set("ov:a", 1);
+  await handle.set("ov:b", 2);
+  await handle.set("dt:a", 3);
+  await handle.clear("ov:");
+  assert.equal(await handle.get("ov:a"), undefined);
+  assert.equal(await handle.get("ov:b"), undefined);
+  assert.equal(await handle.get("dt:a"), 3);
+  await handle.delete("dt:a");
+  assert.equal(await handle.get("dt:a"), undefined);
 });
 
-test("mixed Promise.all([get, db.query]) preserves order and budgets", async () => {
-  const handle = await db.open();
-  await handle.exec("INSERT INTO items (id, name, tag) VALUES (1, 'Local', 'ok')");
+test("mixed Promise.all([get, cache.get]) preserves order and budgets", async () => {
+  const handle = await cache.open();
+  await handle.set("items", [{ id: 1, name: "Local", tag: "ok" }]);
   const account: MockAccount = {
     signed_in: true,
     responses: {
       "https://acme.dev/item": { json: { label: "Remote" } },
     },
   };
-  const page = await render.page({ account, db: handle, at: "mixed" });
+  const page = await render.page({ account, cache: handle, at: "mixed" });
   assert.equal(page.requests.length, 1);
   assert.match(page.text, /Remote:Local/);
 });
 
-test("signed-out db access and NaN parameters are rejected", async () => {
-  const handle = await db.open();
+test("signed-out cache access and invalid values are rejected", async () => {
+  const handle = await cache.open();
   await assert.rejects(
-    render.page({ account: { signed_in: false }, db: handle, at: "try_db" }),
+    render.page({ account: { signed_in: false }, cache: handle, at: "try_cache" }),
     /sign in first/,
   );
   await assert.rejects(
-    render.page({ account: { signed_in: true }, db: handle, at: "nan" }),
+    render.page({ account: { signed_in: true }, cache: handle, at: "bad_value" }),
+    /JSON/,
+  );
+  await assert.rejects(
+    render.page({ account: { signed_in: true }, cache: handle, at: "nan" }),
     /finite/,
   );
+  await handle.set("proto", JSON.parse('{"__proto__":{"a":1},"ok":true}'));
+  const protoBack = await handle.get<Record<string, unknown>>("proto");
+  assert.equal(Object.prototype.hasOwnProperty.call(protoBack, "__proto__"), true);
+  assert.deepEqual(protoBack?.["__proto__"], { a: 1 });
+  await handle.set("date", { when: new Date("2026-01-01T00:00:00.000Z") } as any);
+  assert.deepEqual(await handle.get("date"), { when: "2026-01-01T00:00:00.000Z" });
+  const sparse: unknown[] = [];
+  sparse[2] = 3;
+  await assert.rejects(handle.set("sparse", sparse as any), /JSON/);
 });
 
 test("handles are auto-disposed between tests", async () => {
   for (let i = 0; i < 16; i += 1) {
-    await db.open();
+    await cache.open();
   }
-  await assert.rejects(db.open(), /at most 16/);
+  await assert.rejects(cache.open(), /at most 16/);
 });
 
 test("second test gets a fresh handle quota", async () => {
-  const handle = await db.open();
-  assert.equal(handle.version, 2);
+  const handle = await cache.open();
+  assert.equal(await handle.get("anything"), undefined);
 });
 "#;
 
@@ -891,17 +893,11 @@ test("second test gets a fresh handle quota", async () => {
     for item in &report {
         assert!(item.is_fine, "{item:?}");
     }
-    assert!(
-        report
-            .iter()
-            .any(|item| item.what == "Its migrations" && item.says == "All 2 applied cleanly."),
-        "{report:?}"
-    );
 
-    let unawaited = r#"import { db, test } from "meh/test";
+    let unawaited = r#"import { cache, test } from "meh/test";
 test("forgot await", async () => {
-  const handle = await db.open();
-  handle.exec("INSERT INTO items (id, name) VALUES (1, 'x')");
+  const handle = await cache.open();
+  handle.set("k", 1);
 });"#;
     let failed = TestRunner::of(&package, unawaited)
         .unwrap()

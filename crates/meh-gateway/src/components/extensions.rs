@@ -1,6 +1,6 @@
 mod bundled;
+mod cache;
 mod catalog;
-mod databases;
 mod finding;
 mod icons;
 mod installing;
@@ -15,12 +15,10 @@ mod view_model;
 
 pub use bundled::{App, Apps, comes_with_meh};
 #[cfg(any(test, feature = "test"))]
-pub use databases::DbKey;
-#[cfg(test)]
-pub use databases::PoolError;
-pub use databases::{
-    AccountDbAccess, DbPool, account_db_access, delete_all as delete_extension_databases,
-    live_revisions_from_view, validate_account_db_access, validate_package_migrations,
+pub use cache::namespace_for;
+pub use cache::{
+    AccountCacheAccess, ExtensionCache, account_cache_access, delete_all as delete_extension_cache,
+    live_namespaces_from_view, validate_account_cache_access,
 };
 pub use finding::{ExtensionWanted, Found, listed_for_agents};
 pub use icons::sums as drawings;
@@ -49,7 +47,7 @@ use meh_link::{
     placement, shared,
 };
 use meh_proto::{
-    extension::{API, InstalledExtension, Migration, Package, ours_in},
+    extension::{API, InstalledExtension, Package, ours_in},
     id::DeviceId,
 };
 use repositories::Catalogs;
@@ -61,33 +59,27 @@ pub struct State {
     offered: Vec<Offer>,
     shipped: Vec<Offer>,
     catalogs: Catalogs,
-    databases: DbPool,
+    cache: ExtensionCache,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Loaded {
     package: Package,
     kept: InstalledExtension,
-    migrations: Vec<Migration>,
 }
 
 impl Loaded {
     fn of(package: Package) -> Self {
-        let migrations = package.migrations.clone();
         let package = Package {
             release: None,
             ..package
         };
         let kept = InstalledExtension::without_files(&package);
-        let package = match package.can_be_sent_whole() && package.migrations.is_empty() {
+        let package = match package.can_be_sent_whole() {
             true => package,
             false => package.to_be_fetched(),
         };
-        Self {
-            package,
-            kept,
-            migrations,
-        }
+        Self { package, kept }
     }
 }
 
@@ -100,29 +92,30 @@ impl Readable for State {
 }
 
 impl State {
-    pub fn take_pending_db_prune(&self) -> Option<DbPool> {
-        self.databases.take_pending_prune()
+    pub fn take_pending_cache_prune(&self) -> Option<ExtensionCache> {
+        self.cache.take_pending_prune()
     }
 }
 
 pub fn load(tx: &Tx, apps: &Apps, storage: &GatewayStorage) -> Result<State> {
+    storage.delete_legacy_extension_dbs();
     Ok(State {
         packages: store::packages(tx)?,
         catalogs: store::catalogs(tx)?,
         offered: catalog::all(),
         shipped: bundled::all(apps),
-        databases: DbPool::in_dir(storage.extension_dbs()),
+        cache: ExtensionCache::at(storage.extension_cache()),
     })
 }
 
-pub fn databases(view: &View) -> DbPool {
-    view.mine::<State>().databases.clone()
+pub fn cache(view: &View) -> ExtensionCache {
+    view.mine::<State>().cache.clone()
 }
 
-pub fn sync_databases(view: &View) {
-    let live = live_revisions_from_view(view);
+pub fn sync_cache(view: &View) {
+    let live = live_namespaces_from_view(view);
     let allow_prune = !view.has_unread_extensions();
-    view.mine::<State>().databases.sync_live(live, allow_prune);
+    view.mine::<State>().cache.sync_live(live, allow_prune);
 }
 
 pub fn follow(view: &mut View) {
@@ -336,10 +329,7 @@ pub fn only_the_chosen(state: &mut shared::State, index: &Index, worker: DeviceI
 pub fn package(view: &View, id: &str) -> Option<Package> {
     let kept = view.index().state.extensions.get(id)?;
     let loaded = view.mine::<State>().packages.get(&kept.mark)?;
-    Some(Package {
-        migrations: loaded.migrations.clone(),
-        ..loaded.package.clone()
-    })
+    Some(loaded.package.clone())
 }
 
 pub fn with_files(view: &View, mut state: shared::State) -> shared::State {

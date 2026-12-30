@@ -489,29 +489,10 @@ pub(super) fn count_changed_files(old: &Package, new: &Package) -> Option<usize>
         (None, None) => 0,
         _ => 2,
     };
-    let old_migrations: std::collections::BTreeMap<_, _> = old
-        .migrations
-        .iter()
-        .map(|migration| (&migration.name, &migration.sql))
-        .collect();
-    let new_migrations: std::collections::BTreeMap<_, _> = new
-        .migrations
-        .iter()
-        .map(|migration| (&migration.name, &migration.sql))
-        .collect();
-    let migrations_changed = new_migrations
-        .iter()
-        .filter(|(name, sql)| old_migrations.get(*name) != Some(*sql))
-        .count()
-        + old_migrations
-            .keys()
-            .filter(|name| !new_migrations.contains_key(*name))
-            .count();
     Some(
         changed.count()
             + removed.count()
             + pages
-            + migrations_changed
             + usize::from(old.manifest != new.manifest)
             + usize::from(old.code != new.code),
     )

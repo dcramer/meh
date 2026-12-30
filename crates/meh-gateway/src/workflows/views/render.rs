@@ -17,8 +17,7 @@ use crate::{
         api::{tells, where_it_runs},
     },
 };
-use meh_extension_db::{Cancellation, RenderBudget};
-use meh_extensions::{Drawn, Extension, Glance as Said};
+use meh_extensions::{CacheBudget, Drawn, Extension, Glance as Said};
 use meh_link::{
     api::{
         Scope, gateway_rpc, thread_rpc,
@@ -59,46 +58,20 @@ where
     T: Send + 'static,
     F: Future<Output = Result<T>>,
 {
-    in_turn_cancellable(turn, |_| work()).await
-}
-
-pub async fn in_turn_cancellable<T, F>(
-    turn: Option<Turn>,
-    work: impl FnOnce(Arc<Cancellation>) -> F + Send + 'static,
-) -> Result<T>
-where
-    T: Send + 'static,
-    F: Future<Output = Result<T>>,
-{
-    struct CancelOnDrop(Arc<Cancellation>);
-    impl Drop for CancelOnDrop {
-        fn drop(&mut self) {
-            self.0.cancel();
-        }
-    }
     let turn = turn.ok_or_else(|| refused("meh is stopping"))?;
     let (wanted, no_longer) = oneshot::channel::<()>();
-    let cancel = Arc::new(Cancellation::new());
-    let _drop_guard = CancelOnDrop(Arc::clone(&cancel));
-    let cancel_for_work = Arc::clone(&cancel);
     let here = Handle::current();
     let works = move || {
         let _turn = turn;
         here.block_on(async {
             tokio::select! {
-                done = timeout(LONGEST, work(cancel_for_work)) => {
+                done = timeout(LONGEST, work()) => {
                     match done {
                         Ok(result) => result,
-                        Err(_) => {
-                            cancel.cancel();
-                            Err(refused("it took too long, so meh stopped it"))
-                        }
+                        Err(_) => Err(refused("it took too long, so meh stopped it")),
                     }
                 }
-                _ = no_longer => {
-                    cancel.cancel();
-                    Err(refused("nobody waits for it any more"))
-                }
+                _ = no_longer => Err(refused("nobody waits for it any more")),
             }
         })
     };
@@ -127,12 +100,11 @@ impl Runs {
         asker: Option<Asker>,
         given: Given,
         clicks: Clicks,
-        cancel: Arc<Cancellation>,
     ) -> Result<std::result::Result<Self, String>> {
         let package = gateway.with(|core| {
             let view = core.view();
-            if let Some(expected) = &given.db_access {
-                extensions::validate_account_db_access(&view, expected)?;
+            if let Some(expected) = &given.cache_access {
+                extensions::validate_account_cache_access(&view, expected)?;
             }
             given.package(&view)
         })?;
@@ -146,17 +118,14 @@ impl Runs {
             About::Thread(its) => Some(its.id),
             About::Project(_) | About::Account(_) => None,
         };
-        let migrations: Arc<[_]> = it.migrations.clone().into();
         let host = Host {
             gateway,
             asker,
             thread,
             listed: given.listed.clone(),
             signed_in: given.signed_in.clone(),
-            db_access: given.db_access.clone(),
-            migrations,
-            db_budget: Arc::new(tokio::sync::Mutex::new(RenderBudget::default())),
-            cancel,
+            cache_access: given.cache_access.clone(),
+            cache_budget: Arc::new(Mutex::new(CacheBudget::default())),
             trail: Mutex::default(),
             clicks,
         };
@@ -348,14 +317,14 @@ async fn looks_at(
     let reload = reload_permit.is_some();
     let its = (gateway.clone(), given.clone());
     let is_for_an_app = matches!(viewer, Viewer::App { .. });
-    let work = move |cancel: Arc<Cancellation>| async move {
+    let work = move || async move {
         let given = its.1.mark();
         let (files, tried_as) = match &its.1.tried {
             Some(its) => (its.files.clone(), Some(its.manifest.clone())),
             None => (vec![], None),
         };
         let (Ran { said, mut trail }, page_files) =
-            match Runs::loads(its.0, Some(asker), its.1, Clicks::None, cancel)? {
+            match Runs::loads(its.0, Some(asker), its.1, Clicks::None)? {
                 Ok(runs) => {
                     let ran = runs.draws(of, at, reload).await?;
                     let is_html = matches!(&ran.said, Ok(its) if matches!(its.view, View::Html(_)));
@@ -382,7 +351,7 @@ async fn looks_at(
         let said = said.and_then(|drawn| Ok((drawn, page_files?)));
         Ok((said, rests_on, as_of))
     };
-    let (said, mut rests_on, mut as_of) = in_turn_cancellable(turn, work).await?;
+    let (said, mut rests_on, mut as_of) = in_turn(turn, work).await?;
     let mut page = None;
     let said = match (said, viewer) {
         (
@@ -631,13 +600,8 @@ struct Glanced {
     tried: Option<BeingTried>,
 }
 
-async fn glances_at(
-    gateway: Gateway,
-    asker: Asker,
-    given: Given,
-    cancel: Arc<Cancellation>,
-) -> Result<Glanced> {
-    let runs = Runs::loads(gateway, Some(asker), given, Clicks::None, cancel)?;
+async fn glances_at(gateway: Gateway, asker: Asker, given: Given) -> Result<Glanced> {
+    let runs = Runs::loads(gateway, Some(asker), given, Clicks::None)?;
     let runs = runs.map_err(refused)?;
     let Ran { said, trail } = match timeout(GLANCES_WITHIN, runs.glances()).await {
         Ok(ran) => ran?,
@@ -674,9 +638,9 @@ async fn glances_or_rehearses(
 ) -> Result<Option<Glanced>> {
     let turn = turns(&gateway).for_a_look(&given.id).await;
     let id = given.id.clone();
-    let work = move |cancel: Arc<Cancellation>| async move {
+    let work = move || async move {
         let Some(found) = found else {
-            return glances_at(gateway, asker, given, cancel).await;
+            return glances_at(gateway, asker, given).await;
         };
         let Rehearsed {
             tab, is, watched, ..
@@ -687,7 +651,7 @@ async fn glances_or_rehearses(
             tried: Some(is),
         })
     };
-    match in_turn_cancellable(turn, work).await {
+    match in_turn(turn, work).await {
         Ok(glanced) => Ok(Some(glanced)),
         Err(error) if is_lost(&error) => Err(error),
         Err(error) => {

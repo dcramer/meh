@@ -2,7 +2,7 @@ use super::{host::SignedIn, html_page::threads_revision};
 use crate::{
     Result, View,
     components::{
-        extensions::{self, AccountDbAccess},
+        extensions::{self, AccountCacheAccess},
         views::{self, Now, PageIdentity, RestsOn, Trial},
     },
     shared::{access::Asker, account, api::where_it_runs},
@@ -89,7 +89,7 @@ pub struct Given {
     pub about: About,
     pub listed: Vec<ThreadInList>,
     pub signed_in: Option<SignedIn>,
-    pub db_access: Option<AccountDbAccess>,
+    pub cache_access: Option<AccountCacheAccess>,
     pub page_identity: Option<PageIdentity>,
 }
 
@@ -232,8 +232,8 @@ impl Given {
                 if from.as_ref() != Some(&self.from) {
                     return false;
                 }
-                if let Some(expected) = &self.db_access {
-                    return extensions::validate_account_db_access(view, expected).is_ok();
+                if let Some(expected) = &self.cache_access {
+                    return extensions::validate_account_cache_access(view, expected).is_ok();
                 }
                 true
             }
@@ -281,12 +281,9 @@ impl Given {
             }),
             _ => None,
         };
-        let db_access = if matches!(of, Of::Account(_))
-            && scopes_in(manifest).is_ok_and(|scopes| scopes.database)
-        {
-            Some(extensions::account_db_access(view, named(id)?)?)
-        } else {
-            None
+        let cache_access = match of {
+            Of::Account(_) => Some(extensions::account_cache_access(view, named(id)?)?),
+            _ => None,
         };
         let listed = match scopes_in(manifest).is_ok_and(|scopes| scopes.threads) {
             true => ThreadInList::from_ids(listed, &index.threads),
@@ -301,7 +298,7 @@ impl Given {
             about,
             listed,
             signed_in,
-            db_access,
+            cache_access,
             page_identity,
         })
     }
@@ -314,11 +311,11 @@ impl Given {
             About::Project(its) => json!(its),
             About::Account(its) => json!(its),
         };
-        let db = self
-            .db_access
+        let cache = self
+            .cache_access
             .as_ref()
             .map(|its| (&its.installation, &its.generation));
-        mark_of(&(&self.who, about, &self.listed, db))
+        mark_of(&(&self.who, about, &self.listed, cache))
     }
 }
 

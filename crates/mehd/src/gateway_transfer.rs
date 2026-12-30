@@ -457,7 +457,7 @@ pub(crate) fn save_as_worker(
         }
     })?;
     if let Some(gateway) = gateway {
-        gateway.close_extension_databases();
+        gateway.close_extension_cache();
     }
     rollback::delete_gateway_backups(home);
     delete_secrets(home);
@@ -776,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    fn demotion_and_gateway_cleanup_delete_extension_databases() {
+    fn demotion_and_gateway_cleanup_delete_extension_cache() {
         let home = home();
         let config = save(&home, |_| Role::Gateway {
             listen: vec![],
@@ -786,71 +786,61 @@ mod tests {
         });
         let key = DeviceKey::generate();
         let gateway = Gateway::open(&home.0, config.device, key, "gw").unwrap();
-        let db_dir = home.0.join("extension-dbs");
-        let pool = gateway.extension_databases();
-        let ext: meh_proto::extension::ExtensionId = "own:open-db".parse().unwrap();
-        let db_key = meh_gateway::DbKey::account(ext, "inst".to_owned(), "gen".to_owned());
-        pool.sync_live([(db_key.clone(), "rev1".to_owned())].into(), true);
-        let migration = meh_proto::extension::Migration {
-            name: "001_init.sql".to_owned(),
-            sql: "CREATE TABLE items (id INTEGER PRIMARY KEY);".into(),
-        };
-        let mut budget = meh_extension_db::RenderBudget::default();
-        pool.run_account(
-            &db_key,
-            "rev1",
-            std::slice::from_ref(&migration),
-            &meh_extensions::DbAsk::DbExec {
-                sql: "INSERT INTO items (id) VALUES (1)".to_owned(),
-                params: vec![],
-            },
-            &mut budget,
-            None,
-        )
-        .unwrap();
-        assert!(db_key.path_in(&home.0).exists());
+        let cache_file = home.0.join("extension-cache.db");
+        let legacy_dir = home.0.join("extension-dbs");
+        let cache = gateway.extension_cache();
+        let ext: meh_proto::extension::ExtensionId = "own:open-cache".parse().unwrap();
+        let ns = meh_gateway::namespace_for(ext, "inst", "gen");
+        cache.sync_live([ns.clone()].into(), true);
+        let mut budget = meh_extensions::CacheBudget::default();
+        cache
+            .run(
+                &ns,
+                &meh_extensions::CacheAsk::CacheSet {
+                    key: "item".to_owned(),
+                    value: serde_json::json!(1),
+                    ttl_ms: None,
+                },
+                &mut budget,
+            )
+            .unwrap();
+        assert!(cache_file.exists());
 
         let bad_home = Home(home.0.join("missing-config-dir"));
         std::fs::create_dir_all(bad_home.0.join("meh.json")).unwrap();
         let failed = save_as_worker(&bad_home, paired(config.device, "other"), Some(&gateway));
         assert!(failed.is_err());
-        assert!(db_key.path_in(&home.0).exists());
-        let still_open = pool
-            .run_account(
-                &db_key,
-                "rev1",
-                std::slice::from_ref(&migration),
-                &meh_extensions::DbAsk::DbQuery {
-                    sql: "SELECT id FROM items".to_owned(),
-                    params: vec![],
+        assert!(cache_file.exists());
+        let still_open = cache
+            .run(
+                &ns,
+                &meh_extensions::CacheAsk::CacheGet {
+                    key: "item".to_owned(),
                 },
                 &mut budget,
-                None,
             )
             .unwrap();
-        assert_eq!(still_open, serde_json::json!([{"id": 1}]));
+        assert_eq!(still_open, serde_json::json!({"hit": true, "value": 1}));
 
         save_as_worker(&home, paired(config.device, "other"), Some(&gateway)).unwrap();
-        assert!(!db_dir.exists());
+        assert!(!cache_file.exists());
 
-        let after_close = pool.run_account(
-            &db_key,
-            "rev1",
-            &[migration],
-            &meh_extensions::DbAsk::DbQuery {
-                sql: "SELECT * FROM items".to_owned(),
-                params: vec![],
+        let after_close = cache.run(
+            &ns,
+            &meh_extensions::CacheAsk::CacheGet {
+                key: "item".to_owned(),
             },
             &mut budget,
-            None,
         );
         assert!(after_close.is_err());
-        assert!(!db_dir.exists());
+        assert!(!cache_file.exists());
 
-        std::fs::create_dir_all(&db_dir).unwrap();
-        std::fs::write(db_dir.join("def.db"), b"data").unwrap();
+        std::fs::write(&cache_file, b"data").unwrap();
+        std::fs::create_dir_all(&legacy_dir).unwrap();
+        std::fs::write(legacy_dir.join("def.db"), b"data").unwrap();
         delete_gateway_data(&home, true);
-        assert!(!db_dir.exists());
+        assert!(!cache_file.exists());
+        assert!(!legacy_dir.exists());
     }
 
     #[test]

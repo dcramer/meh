@@ -1,6 +1,5 @@
 use super::{
     State,
-    databases::validate_migrations,
     finding::is_visible,
     repositories::{self, Catalog, ISNT_THERE, SkillsListing, ToList, skills_listing},
     storage::{CHANGED, add, keep, refused, remove_same_name_from_elsewhere, turn_on},
@@ -420,19 +419,10 @@ impl GuardedAction for InstallExtension {
 
     async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<CheckedPackage> {
         let mark = approval.action().package.clone();
-        let kept = look.package_of_a_request(&mark)?;
-        let migrations = kept.map(|its| its.migrations).or_else(|| {
-            look.data::<State, _>(|packages| {
-                let loaded = packages.get(&mark);
-                loaded.map(|loaded| loaded.migrations.clone())
-            })
-        });
-        let migrations = migrations.ok_or_else(|| refused(ISNT_THERE))?;
-        if !migrations.is_empty() {
-            meh_telemetry::blocking(move || validate_migrations(&migrations))
-                .await
-                .map_err(|why| refused(&why.to_string()))?
-                .map_err(|why| refused(&why))?;
+        let has_package = look.package_of_a_request(&mark)?.is_some()
+            || look.data::<State, _>(|packages| packages.contains_key(&mark));
+        if !has_package {
+            return Err(refused(ISNT_THERE));
         }
         Ok(CheckedPackage { mark })
     }

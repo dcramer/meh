@@ -1,3 +1,4 @@
+pub mod cache;
 mod config;
 mod join_all;
 mod test_runner;
@@ -5,15 +6,15 @@ mod thread_snapshot;
 mod ts_strip;
 mod wasm_runtime;
 
+pub use cache::{CacheAsk, CacheBudget, MemoryCache};
 use join_all::join_all;
-pub use meh_extension_db::{SqlBatchResult, SqlRow, SqlStatement, SqlValue, SqlWrite};
 use meh_link::api::views::PageFiles;
 use meh_proto::{
     content::{Block, Data},
     event::{PullRequest, Step, StepStatus},
     extension::{
-        self, API, ExtensionMetadata, Migration, Ours, Package, PageId, PageOf, PageSource,
-        Program, SINCE_PAGES, Service, VIEW, VIEW_CODE, ours_in,
+        self, API, ExtensionMetadata, Ours, Package, PageId, PageOf, PageSource, Program,
+        SINCE_PAGES, Service, VIEW, VIEW_CODE, ours_in,
     },
     folder::Look,
     id::{ProjectId, ThreadId},
@@ -220,25 +221,7 @@ pub enum Ask {
     List(List),
     Say(Say),
     Account(OfAccount),
-    Db(DbAsk),
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(tag = "look", rename_all = "snake_case")]
-pub enum DbAsk {
-    DbQuery {
-        sql: String,
-        #[serde(default)]
-        params: Vec<SqlValue>,
-    },
-    DbExec {
-        sql: String,
-        #[serde(default)]
-        params: Vec<SqlValue>,
-    },
-    DbBatch {
-        statements: Vec<SqlStatement>,
-    },
+    Cache(CacheAsk),
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -336,7 +319,7 @@ impl Ask {
                 (is.exports_threads(), "settings.exports")
             }
             Self::Account(OfAccount::Post { .. }) => (is.settings_write(), "settings.writes"),
-            Self::Db(_) => (is.scopes.database, "scopes.database"),
+            Self::Cache(_) => (is.account.is_some(), "account"),
         };
         (!has_it).then_some(named)
     }
@@ -368,7 +351,7 @@ impl Ask {
             Self::Account(OfAccount::SendThreadsTo { .. } | OfAccount::Post { .. }) => {
                 matches!(call, Call::ClickInSettings { .. })
             }
-            Self::Db(_) => matches!(
+            Self::Cache(_) => matches!(
                 call,
                 Call::PageOfAccount { .. }
                     | Call::PageGlance {
@@ -607,7 +590,6 @@ pub struct Extension {
     pub is: Ours,
     pub program: Option<Program>,
     pub service: Option<Service>,
-    pub migrations: Vec<Migration>,
     pub is_tried: bool,
     code: String,
     html: Option<PageSource>,
@@ -631,7 +613,6 @@ impl Extension {
             is,
             program: package.program()?,
             service: package.service()?,
-            migrations: package.migrations.clone(),
             is_tried: false,
             code: ts_strip::strip_types(&package.code, MAIN)?,
             html: package.view.clone(),

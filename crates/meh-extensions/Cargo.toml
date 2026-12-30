@@ -10,7 +10,6 @@ publish = false
 workspace = true
 
 [dependencies]
-meh-extension-db.workspace = true
 meh-link.workspace = true
 meh-proto.workspace = true
 rand.workspace = true

@@ -3,7 +3,6 @@ use super::{
     mock_host::MockFixture,
 };
 use crate::wasm_runtime::Budget;
-use meh_extension_db::{ExtensionDb, MigrationStep};
 use meh_proto::extension::{Package, PageId, Reported, SampledPage, TEST, shortened};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -12,7 +11,6 @@ const LONGEST: usize = 4000;
 const LONGEST_REASON: usize = 600;
 const MOST_NAMED: usize = 20;
 
-const MIGRATIONS: &str = "Its migrations";
 const SAMPLES: &str = "Samples";
 const ODD: &str = "Odd situations";
 const TESTS: &str = "Its tests";
@@ -92,9 +90,6 @@ pub(super) fn reports(
         report: mut all,
         pages,
     } = drawn_with(&samples, broken.is_some(), &runner);
-    if !package.migrations.is_empty() || runner.it.is.scopes.database {
-        all.push(found(MIGRATIONS, check_migrations(package)));
-    }
     all.extend(broken);
     let odd = runner.edge_cases(&samples);
     if !odd.is_empty() {
@@ -107,23 +102,6 @@ pub(super) fn reports(
     };
     all.push(found(TESTS, tests));
     Checked { report: all, pages }
-}
-
-fn check_migrations(package: &Package) -> Result<String, String> {
-    let steps: Vec<_> = package
-        .migrations
-        .iter()
-        .map(|its| MigrationStep {
-            name: &its.name,
-            sql: &its.sql,
-        })
-        .collect();
-    ExtensionDb::validate_migrations(&steps).map_err(|err| err.to_string())?;
-    Ok(match steps.len() {
-        0 => "There are none.".to_owned(),
-        1 => "It applied cleanly.".to_owned(),
-        many => format!("All {many} applied cleanly."),
-    })
 }
 
 fn drawn_with(samples: &Map<String, Value>, are_broken: bool, runner: &TestRunner) -> Checked {

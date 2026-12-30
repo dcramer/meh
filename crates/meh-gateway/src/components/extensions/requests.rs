@@ -5,7 +5,7 @@ use super::{
     installing::{InstallExtension, ToInstall, to_install},
     mark_of_the_one_kept, repositories,
     storage::{CHANGED, add, choose_server, refused},
-    store, validate_package_migrations,
+    store,
     view_model::{ApprovalOutcome, ExtensionViewModel},
 };
 use crate::{
@@ -154,11 +154,6 @@ pub async fn add_extension(
     let extension = asked.extension();
     if let ExtensionFrom::Tried { package } = &asked.from {
         Extension::tried(package).map_err(|why| refused(&why))?;
-        let to_check = package.clone();
-        meh_telemetry::blocking(move || validate_package_migrations(&to_check))
-            .await
-            .map_err(|why| refused(&why.to_string()))?
-            .map_err(|why| refused(&why))?;
     }
     gateway.with(|core| {
         let outcome = core.act(&caller, Keep::ForSure, |step| add(step, asked))?;

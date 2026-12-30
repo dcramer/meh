@@ -16,7 +16,7 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
   after a change to `engine/`. An extension is only text and has no build step.
 - **It draws with a `View`,** in meh's own parts and colours. A part this meh doesn't know says to update meh.
 - **Or with HTML of its own (experimental),** which each app shows in the same closed frame. Only that page's script runs in an app, never `main.ts`. Whoever adds it trusts
-  its code, so the frame is there for what a thread or a service says: that never runs, or loads anything. What threads did is added by the gateway after `main.ts` is done, so neither that nor an agent gets it. HTML views (`ui.html`, `view.html`, `view.ts`) and the related API 19 capabilities (`pages`, per-extension SQLite `database`, and `meh.open({ prompt })`) are experimental while the Sentry extension tests them, so their shapes can still change before they stabilize.
+  its code, so the frame is there for what a thread or a service says: that never runs, or loads anything. What threads did is added by the gateway after `main.ts` is done, so neither that nor an agent gets it. HTML views (`ui.html`, `view.html`, `view.ts`) and the related API 19 capabilities (`pages`, per-extension `cache`, and `meh.open({ prompt })`) are experimental while the Sentry extension tests them, so their shapes can still change before they stabilize.
 - **A page only gets the values that its `api` has.** A new `state`, `kind` or `status` in `meh-link/src/api/thread_activity.rs` comes with a new `api`, and
   the gateway turns it into the closest older one for pages from before, all in `meh-gateway/src/workflows/views/thread_activity.rs`. A test in
   `meh-client/src/page_types.rs` has the list for 17.

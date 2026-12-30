@@ -1,5 +1,4 @@
 use meh_daemon_common::{home::Home, private, update};
-use meh_extension_db::remove_db_files;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -11,11 +10,12 @@ pub struct GatewayStorage {
 
 impl GatewayStorage {
     pub const DATABASE: &str = "gateway.db";
+    pub const EXTENSION_CACHE: &str = "extension-cache.db";
     pub const ARTIFACTS: &str = "artifacts";
     pub const BUILDS: &str = "builds";
     pub const CLONES: &str = "clones";
     pub const VISITED_REPOSITORIES: &str = "visited-repositories";
-    pub const EXTENSION_DBS: &str = "extension-dbs";
+    pub const LEGACY_EXTENSION_DBS: &str = "extension-dbs";
     pub const SKILLS: &str = "skills";
     pub const SKILLS_COPIES_NAME: &str = "copies";
     pub const SKILLS_NEWEST_NAME: &str = "newest";
@@ -31,7 +31,7 @@ impl GatewayStorage {
         Self::BUILDS,
         Self::CLONES,
         Self::VISITED_REPOSITORIES,
-        Self::EXTENSION_DBS,
+        Self::LEGACY_EXTENSION_DBS,
         Self::SKILLS_COPIES,
         Self::SKILLS_NEWEST,
         Self::SKILLS_PACKS,
@@ -60,8 +60,12 @@ impl GatewayStorage {
         self.root.join(Self::CLONES)
     }
 
-    pub fn extension_dbs(&self) -> PathBuf {
-        self.root.join(Self::EXTENSION_DBS)
+    pub fn extension_cache(&self) -> PathBuf {
+        self.root.join(Self::EXTENSION_CACHE)
+    }
+
+    pub fn legacy_extension_dbs(&self) -> PathBuf {
+        self.root.join(Self::LEGACY_EXTENSION_DBS)
     }
 
     pub fn skills_root(&self) -> PathBuf {
@@ -76,23 +80,23 @@ impl GatewayStorage {
         update::rollback::is_on_trial(&Home(self.root.clone()))
     }
 
-    pub fn delete_extension_dbs(&self) {
-        let dir = self.extension_dbs();
-        if let Ok(entries) = fs::read_dir(&dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() {
-                    let _ = remove_db_files(&path);
-                }
-            }
+    pub fn delete_legacy_extension_dbs(&self) {
+        let _ = private::remove_if_there(&self.legacy_extension_dbs());
+    }
+
+    pub fn delete_extension_cache(&self) {
+        let path = self.extension_cache();
+        private::remove_or_report(&path);
+        for sidecar in private::beside(&path) {
+            private::remove_or_report(&sidecar);
         }
-        let _ = private::remove_if_there(&dir);
+        self.delete_legacy_extension_dbs();
     }
 
     pub fn delete_owned_dirs(&self) {
-        self.delete_extension_dbs();
+        self.delete_extension_cache();
         for dir in Self::OWNED_DIRS {
-            if *dir == Self::EXTENSION_DBS {
+            if *dir == Self::LEGACY_EXTENSION_DBS {
                 continue;
             }
             let _ = private::remove_if_there(&self.root.join(dir));

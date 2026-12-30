@@ -1,7 +1,7 @@
 use super::{
     context::{About, Given, Of},
     host::Clicks,
-    render::{Runs, in_turn_cancellable, turns},
+    render::{Runs, in_turn, turns},
 };
 use crate::{
     Gateway, Keep, Result, View, While,
@@ -10,13 +10,12 @@ use crate::{
     now_ms,
     shared::error::Error,
 };
-use meh_extension_db::Cancellation;
 use meh_link::api::background_jobs::{JobKey, JobKind};
 use meh_proto::{
     extension::{ExtensionId, PageId, PageOf, SINCE_PAGES, ours_in},
     ui::{PageGlance, PageKey},
 };
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, time::Duration};
 use tokio::time::timeout;
 
 pub const POLL_EVERY: Duration = Duration::from_secs(3 * 60);
@@ -228,8 +227,8 @@ async fn run_glance(
     let gw = gateway.clone();
     let given_check = given.clone();
     let page = key.page();
-    let work = move |cancel: Arc<Cancellation>| async move {
-        let runs = Runs::loads(gw, None, given, Clicks::None, cancel)?;
+    let work = move || async move {
+        let runs = Runs::loads(gw, None, given, Clicks::None)?;
         let runs = match runs {
             Ok(runs) => runs,
             Err(why) => return Err(Error::Refused(why).into()),
@@ -258,11 +257,11 @@ async fn run_glance(
     };
     let ran = if require_open {
         tokio::select! {
-            ran = in_turn_cancellable(turn, work) => ran?,
+            ran = in_turn(turn, work) => ran?,
             _ = cancel_rx.changed() => return Ok(GlanceOutcome::Cancelled),
         }
     } else {
-        in_turn_cancellable(turn, work).await?
+        in_turn(turn, work).await?
     };
     let glance = match ran {
         Err(mark) => {

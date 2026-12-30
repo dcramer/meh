@@ -1,7 +1,7 @@
 use super::{
     Loaded, State,
+    cache::live_namespaces_from_step,
     catalog::{self, Offer},
-    databases::live_revisions_from_step,
     repositories, store,
     view_model::{ApprovalOutcome, approval_digest},
 };
@@ -41,10 +41,10 @@ pub(super) fn put_package(step: &mut Step, mark: &str, package: &Package) -> Res
 }
 
 pub fn fit(step: &mut Step) -> Result<()> {
-    let live_dbs = live_revisions_from_step(step);
+    let live_caches = live_namespaces_from_step(step);
     if step.has_unread_extensions() {
         step.change(move |state: &mut State| {
-            state.databases.sync_live(live_dbs, false);
+            state.cache.sync_live(live_caches, false);
         });
         return Ok(());
     }
@@ -56,7 +56,7 @@ pub fn fit(step: &mut Step) -> Result<()> {
     store::keep_only(step.tx(), |mark| used.contains(mark))?;
     step.change(move |state: &mut State| {
         state.packages.retain(|mark, _| used.contains(mark));
-        state.databases.sync_live(live_dbs, true);
+        state.cache.sync_live(live_caches, true);
     });
     let workers = step.index().workers.iter();
     let changed = workers.filter_map(|(worker, info)| {

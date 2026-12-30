@@ -55,7 +55,6 @@ pub struct Scopes {
     pub say: bool,
     pub html: bool,
     pub thread_activity: bool,
-    pub database: bool,
 }
 
 impl Scopes {
@@ -67,7 +66,6 @@ impl Scopes {
             say,
             html,
             thread_activity,
-            database,
         } = self;
         read.is_within(&had.read)
             && (!changes || had.changes)
@@ -75,7 +73,6 @@ impl Scopes {
             && (!say || had.say)
             && (!html || had.html)
             && (!thread_activity || had.thread_activity)
-            && (!database || had.database)
     }
 
     pub(super) fn is_all_known(&self) -> Result<(), String> {
@@ -167,7 +164,7 @@ mod tests {
     fn what_wants_nothing_more_is_within_what_it_had() {
         let scopes = |scopes: Value| serde_json::from_value::<Scopes>(scopes).unwrap();
         let all = scopes(
-            json!({"read": true, "changes": true, "threads": true, "say": true, "html": true, "thread_activity": true, "database": true}),
+            json!({"read": true, "changes": true, "threads": true, "say": true, "html": true, "thread_activity": true}),
         );
         let some = scopes(json!({"read": ["coverage"]}));
         let nothing = Scopes::default();
@@ -186,8 +183,6 @@ mod tests {
             (&scopes(json!({"html": true})), &nothing, false),
             (&scopes(json!({"thread_activity": true})), &nothing, false),
             (&scopes(json!({"thread_activity": true})), &all, true),
-            (&scopes(json!({"database": true})), &nothing, false),
-            (&scopes(json!({"database": true})), &all, true),
         ] {
             assert_eq!(new.is_within(had), is_within, "{new:?} in {had:?}");
         }

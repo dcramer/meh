@@ -524,7 +524,7 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
             offered: vec![],
             shipped: vec![],
             catalogs: Catalogs::new(),
-            databases: DbPool::new(std::path::Path::new("")),
+            cache: ExtensionCache::at(std::path::PathBuf::new()),
         };
         let settings = shared::State {
             extensions: kept,

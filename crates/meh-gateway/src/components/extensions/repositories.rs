@@ -33,7 +33,7 @@ use meh_proto::{
     extension::{GitSource, InstalledExtension, Origin, Package, is_name, ours_in, own_id},
     id::ProjectId,
 };
-use reading::{Reading, RunsSql, Unreadable, read};
+use reading::{Reading, Unreadable, read};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -315,7 +315,7 @@ pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
             let read = match clone.map_err(Unreadable::from) {
                 Ok(clone) => {
                     let its = (&*head.name, &*head.commit);
-                    read(&clone, its, RunsSql::InMemory).await
+                    read(&clone, its).await
                 }
                 Err(error) => Err(error),
             };
@@ -458,7 +458,7 @@ pub struct ToList {
 impl ToList {
     pub async fn read(Visited { known, clone, .. }: &Visited) -> error::Result<Self> {
         let its = (&*known.name, &*known.commit);
-        let (reading, refused) = match read(clone, its, RunsSql::Never).await {
+        let (reading, refused) = match read(clone, its).await {
             Ok(reading) => (reading, None),
             Err(Unreadable::AsLongAsItsThis { why, has_skills }) => {
                 let nothing = Reading {

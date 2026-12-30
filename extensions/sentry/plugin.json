@@ -9,7 +9,6 @@
       "name": "Sentry",
       "icon": "sentry",
       "display": { "experimental": true },
-      "scopes": { "database": true },
       "page": { "name": "Transcripts", "icon": "messages-square", "of": "account" },
       "pages": {
         "traces": { "name": "Traces", "icon": "activity", "of": "account" },
