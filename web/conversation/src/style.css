@@ -267,9 +267,11 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 :is(.subthread, .task, .card-button) .is-opens { align-self: center; margin: 0; }
 :is(.subthread, .task) > .is-opens { pointer-events: none; }
 .made .verb { color: var(--text); }
-.subthread { grid-template-columns: var(--mark) minmax(0, 1fr) fit-content(45%) auto; }
+.subthread { grid-template-columns: var(--mark) minmax(0, 1fr) auto auto; }
+.subthread:has(> .facts:empty) { grid-template-columns: var(--mark) minmax(0, 1fr) auto; }
 :is(.subthread, .task:has(> [aria-expanded="false"])):hover { background: var(--raise-2); }
 :is(.subthread, .task) .title { border-radius: var(--corner-control); color: var(--text); font-weight: 600; }
+.subthread .title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :is(.subthread, .task) .title::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 :is(.subthread, .task) .title:focus-visible { outline: none; }
 :is(.subthread, .task) .title:focus-visible::after { outline: var(--outline); outline-offset: -2px; }
@@ -279,7 +281,21 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .subthread p code { font-size: 12px; }
 .subthread-file { grid-column: 2 / -1; justify-self: start; position: relative; z-index: 1; margin-top: 4px; }
 .subthread-file[hidden] { display: none; }
-.subthread .facts { text-align: right; }
+.subthread .facts { display: flex; align-items: center; gap: 8px; height: 20px; }
+.subthread .facts:empty { display: none; }
+.subthread-icons { display: inline-flex; align-items: center; gap: 6px; }
+.subthread-badge { display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--faint); }
+.subthread-badge .icon { width: 13px; height: 13px; stroke: currentColor; }
+.subthread-badge .icon.is-filled { fill: currentColor; stroke: none; }
+.project-tile { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; overflow: hidden; border-radius: 3.75px; background: var(--tile-bg); color: var(--tile-fg); font-size: 8.5px; font-weight: 600; line-height: 1; letter-spacing: -0.02em; user-select: none; -webkit-user-select: none; }
+.project-tile.is-pair { font-size: 7.5px; }
+.project-tile.is-chat { background: var(--raise-2); color: var(--quiet); }
+.project-tile.is-chat .icon { width: 10px; height: 10px; stroke: currentColor; }
+.subthread-sep { width: 1px; height: 10px; background: var(--line); flex: none; }
+.subthread-tail { display: inline-flex; align-items: center; gap: 7px; }
+.subthread-pr { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.subthread-pr .icon { width: 13px; height: 13px; }
+.subthread-time { white-space: nowrap; }
 .card-button { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; width: calc(100% - var(--hang, 0px)); padding: 8px var(--bleed); border-radius: var(--corner-card); background: var(--raise); font-size: 12px; line-height: 18px; color: var(--quiet); text-align: left; }
 .card-button:hover { background: var(--raise-2); }
 .card-button .name { color: var(--text); }
@@ -315,6 +331,7 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 @media (max-width: 480px) { .thing .spare { display: none; } }
 
 .icon { flex: none; fill: none; stroke: var(--faint); stroke-linecap: round; stroke-linejoin: round; }
+.icon.is-filled { fill: currentColor; stroke: none; }
 .icon:is(.is-failed, .tone-failed) { stroke: var(--failed); }
 .icon.tone-quiet { stroke: var(--quiet); }
 .icon.tone-open { stroke: var(--open); }
@@ -1032,11 +1049,15 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
 @media (max-width: 520px) {
   .permission { grid-template-columns: 20px minmax(0, 1fr); }
   .permission-acts { grid-column: 2; justify-content: flex-end; }
-  .subthread { grid-template-columns: var(--mark) minmax(0, 1fr) fit-content(35%) auto; }
-  .subthread .device, .task .latest-line { display: none; }
+  .subthread .facts { gap: 6px; }
+  .subthread-icons { gap: 5px; }
+  .task .latest-line { display: none; }
   .task { grid-template-columns: var(--mark) minmax(0, 1fr) auto auto; }
   .task.is-workflow { grid-template-columns: var(--mark) minmax(0, 1fr) auto auto auto; }
   .is-workflow .latest-line { display: block; }
   .is-workflow .of-step, .workflow .agent .activity { display: none; }
   .workflow .agent .name { grid-column: 3 / 5; }
+}
+@media (max-width: 340px) {
+  .subthread-icons, .subthread-sep { display: none; }
 }

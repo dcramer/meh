@@ -448,9 +448,34 @@ fn subthreads_now() -> Vec<subthreads::Now> {
         is_working: false,
         is_away: false,
         asks: Some("text".into()),
-        device: Some("desk".into()),
-        project: Some("web".into()),
+        device: Some(subthreads::SubthreadDevice {
+            name: "desk".into(),
+            icon: "system-mac".into(),
+        }),
+        profile: Some(subthreads::SubthreadProfile {
+            name: "Codex".into(),
+            icon: "agent-codex".into(),
+        }),
+        project: Some(subthreads::SubthreadProject::Monogram {
+            name: "web".into(),
+            label: "W".into(),
+            tint: 0,
+        }),
         pr: several_pull_requests(),
+    };
+    let chat = subthreads::Now {
+        title: "text".into(),
+        began_ms: 1,
+        state: State::Working,
+        is_working: true,
+        is_away: false,
+        asks: None,
+        device: None,
+        profile: None,
+        project: Some(subthreads::SubthreadProject::Chat {
+            name: "Chats".into(),
+        }),
+        pr: None,
     };
     let little = subthreads::Now {
         title: "text".into(),
@@ -460,10 +485,11 @@ fn subthreads_now() -> Vec<subthreads::Now> {
         is_away: true,
         asks: None,
         device: None,
+        profile: None,
         project: None,
         pr: None,
     };
-    vec![full, little]
+    vec![full, chat, little]
 }
 
 fn listed<T: TS + Serialize>(name: &str, samples: &[T]) -> String {

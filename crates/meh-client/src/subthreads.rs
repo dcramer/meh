@@ -1,5 +1,11 @@
 use crate::{
-    formatting, permissions, project_name, pull_request::Together, sidebar, target_elsewhere,
+    formatting, harness, permissions,
+    project_icon::{self, ProjectIcon},
+    project_name,
+    pull_request::Together,
+    sidebar,
+    system::{System, device_icon},
+    target_elsewhere,
 };
 use meh_link::{
     api::{Index, Listed, ancestors},
@@ -7,10 +13,11 @@ use meh_link::{
 };
 use meh_proto::{
     id::ThreadId,
-    thread::{Needs, State, Went},
+    thread::{Needs, State, Summary, ThreadTarget, Went},
 };
 use serde::Serialize;
 use std::{
+    cell::OnceCell,
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
 };
@@ -18,6 +25,34 @@ use std::{
 pub const MOST_IN_OVERVIEW: usize = 5;
 pub const MOST_DONE_IN_SPACE_OVERVIEW: usize = 3;
 pub const MOST_DONE_WHEN_IDLE_IN_SPACE_OVERVIEW: usize = 5;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SubthreadDevice"))]
+pub struct SubthreadDevice {
+    pub name: String,
+    pub icon: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SubthreadProfile"))]
+pub struct SubthreadProfile {
+    pub name: String,
+    pub icon: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SubthreadProject"))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SubthreadProject {
+    Monogram {
+        name: String,
+        label: String,
+        tint: u8,
+    },
+    Chat {
+        name: String,
+    },
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SubthreadNow"))]
@@ -28,8 +63,9 @@ pub struct Now {
     pub is_working: bool,
     pub is_away: bool,
     pub asks: Option<String>,
-    pub device: Option<String>,
-    pub project: Option<String>,
+    pub device: Option<SubthreadDevice>,
+    pub profile: Option<SubthreadProfile>,
+    pub project: Option<SubthreadProject>,
     pub pr: Option<Together>,
 }
 
@@ -152,10 +188,53 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
         return BTreeMap::new();
     };
     let promoted = needs_by_child(index, parent);
-    let elsewhere = |listed: &Listed| {
-        let device = index.state.devices.get(&listed.worker);
-        let device = device.filter(|_| listed.worker != its.worker);
-        device.map(|device| device.name.clone())
+    let project_icons = OnceCell::new();
+    let device_elsewhere = |listed: &Listed| {
+        let device = index.state.devices.get(&listed.worker)?;
+        if listed.worker == its.worker {
+            return None;
+        }
+        let icon = device_icon(index, listed.worker, System::of(index, listed.worker)).to_owned();
+        Some(SubthreadDevice {
+            name: device.name.clone(),
+            icon,
+        })
+    };
+    let profile_elsewhere = |summary: &Summary| {
+        if summary.profile == its.summary.profile {
+            return None;
+        }
+        let profile = index.state.profiles.get(&summary.profile)?;
+        let agent = profile.harness.short_name();
+        let name = if profile.name.is_empty() {
+            agent.to_owned()
+        } else if profile.name.eq_ignore_ascii_case(agent)
+            || profile.name.eq_ignore_ascii_case(profile.harness.name())
+        {
+            profile.name.clone()
+        } else {
+            format!("{agent} ({})", profile.name)
+        };
+        Some(SubthreadProfile {
+            name,
+            icon: harness::agent_icon(profile.harness),
+        })
+    };
+    let project_elsewhere = |id: ThreadId| {
+        let target = target_elsewhere(index, id)?;
+        let name = project_name(index, target);
+        match target {
+            ThreadTarget::Project(project_id) => {
+                let icons = project_icons.get_or_init(|| project_icon::all(&index.state.projects));
+                let (label, tint) = match icons.get(&project_id) {
+                    Some(ProjectIcon::Monogram { label, tint, .. }) => (label.clone(), *tint),
+                    _ => ("?".to_owned(), project_icon::tint_of(&name)),
+                };
+                Some(SubthreadProject::Monogram { name, label, tint })
+            }
+            ThreadTarget::Chat(_) => Some(SubthreadProject::Chat { name }),
+            ThreadTarget::Space(_) => None,
+        }
     };
     index
         .threads
@@ -177,8 +256,9 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
                 is_working: listed.status.moves(),
                 is_away: listed.status.is_away,
                 asks,
-                device: elsewhere(listed),
-                project: target_elsewhere(index, *id).map(|its| project_name(index, its)),
+                device: device_elsewhere(listed),
+                profile: profile_elsewhere(summary),
+                project: project_elsewhere(*id),
                 pr: Together::of(summary),
             };
             (*id, now)
@@ -547,6 +627,41 @@ mod tests {
             let device = Device::new(name.into(), DeviceKind::Computer, key);
             bench.index.state.devices.insert(id, device);
         }
+        bench.index.workers.insert(
+            mac,
+            meh_link::api::WorkerInfo {
+                system: "macos".into(),
+                ..meh_link::api::WorkerInfo::default()
+            },
+        );
+        let codex = meh_proto::id::ProfileId::made_at(2);
+        let claude_work = meh_proto::id::ProfileId::made_at(3);
+        bench.index.state.profiles.insert(
+            codex,
+            meh_link::shared::Profile {
+                name: "Codex".into(),
+                harness: meh_proto::profile::Harness::Codex,
+                account: meh_proto::profile::Account::Subscription {
+                    email: None,
+                    plan: None,
+                    organization: None,
+                },
+                group: None,
+            },
+        );
+        bench.index.state.profiles.insert(
+            claude_work,
+            meh_link::shared::Profile {
+                name: "Work".into(),
+                harness: meh_proto::profile::Harness::ClaudeCode,
+                account: meh_proto::profile::Account::Subscription {
+                    email: None,
+                    plan: None,
+                    organization: None,
+                },
+                group: None,
+            },
+        );
         let parent = bench.thread("Release", |_| {});
         let here = bench.thread("Linux", |summary| {
             summary.parent = Some(parent);
@@ -555,11 +670,13 @@ mod tests {
         });
         let there = bench.thread("macOS", |summary| {
             summary.parent = Some(parent);
+            summary.profile = codex;
             summary.question = Some(QuestionId::made_at(1));
             summary.said = Some("Which certificate?".into());
         });
         let signed_out = bench.thread("Windows", |summary| {
             summary.parent = Some(parent);
+            summary.profile = claude_work;
             summary.sign_in = Some("Sign in to Claude again".into());
         });
         let both = bench.thread("iOS", |summary| {
@@ -578,13 +695,28 @@ mod tests {
         let told = |id| serde_json::to_value(&now[&id]).unwrap();
         assert_eq!(
             told(here),
-            json!({"title": "Linux", "began_ms": here.created_ms(), "state": "working", "is_working": true, "is_away": false, "asks": null, "device": null, "project": null, "pr": null})
+            json!({"title": "Linux", "began_ms": here.created_ms(), "state": "working", "is_working": true, "is_away": false, "asks": null, "device": null, "profile": null, "project": null, "pr": null})
         );
         assert_eq!(
             told(there),
-            json!({"title": "macOS", "began_ms": there.created_ms(), "state": "needs_you", "is_working": false, "is_away": false, "asks": "Which certificate?", "device": "mac-mini", "project": "web", "pr": null})
+            json!({
+                "title": "macOS",
+                "began_ms": there.created_ms(),
+                "state": "needs_you",
+                "is_working": false,
+                "is_away": false,
+                "asks": "Which certificate?",
+                "device": {"name": "mac-mini", "icon": "system-mac"},
+                "profile": {"name": "Codex", "icon": "agent-codex"},
+                "project": {"kind": "monogram", "name": "web", "label": "W", "tint": project_icon::tint_of("web")},
+                "pr": null
+            })
         );
         assert_eq!(told(signed_out)["asks"], "Sign in to Claude again");
+        assert_eq!(
+            told(signed_out)["profile"],
+            json!({"name": "Claude (Work)", "icon": "agent-claude"})
+        );
         assert_eq!(told(both)["asks"], "Sign in to Codex again");
         assert!(of(&bench.index, other).is_empty());
     }

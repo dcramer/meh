@@ -370,11 +370,17 @@ test("when more subthreads need you than are shown, the row that opens them says
 test("the subthread that needs you says what it asks, beside others still going, until it's answered", async () => {
   const { tab, scene } = await host.open("needsYou");
   const rows = () => tab.run<string[]>(rowsOf(".going"));
-  const linux = "Goes on later Install on Linux acme-installer, 9m";
+  const badgesOf = (list: string) =>
+    tab.run<string[][]>(`return [...document.querySelectorAll('${list} > li')].map((row) => [...row.querySelectorAll('.subthread-badge')].map((b) => b.getAttribute('aria-label')))`);
+  const linux = "Goes on later Install on Linux AI 9m";
   assert.deepEqual(await tab.run(rowsOf(".subthreads")), []);
   await tab.run(`[...document.querySelectorAll(".fold .act")].at(-1).click(); ${frame}`);
-  assert.deepEqual(await tab.run(rowsOf(".subthreads")), ["Install on Windows surface-07, #491, 4m Installs and updates. SmartScreen warns once."]);
-  assert.deepEqual(await rows(), ["Needs you Install on macOS acme-installer, mac-mini Which certificate should sign the installer?", linux]);
+  assert.deepEqual(await tab.run(rowsOf(".subthreads")), ["Install on Windows #491 4m Installs and updates. SmartScreen warns once."]);
+  assert.deepEqual(await badgesOf(".subthreads"), [["Codex", "surface-07"]]);
+  assert.equal(await tab.run("return document.querySelector('.subthreads .title').title"), "Install on Windows\nCodex · surface-07 · Pull request #491, checks failed");
+  assert.deepEqual(await rows(), ["Needs you Install on macOS AI Which certificate should sign the installer?", linux]);
+  assert.deepEqual(await badgesOf(".going"), [["Project: acme-installer", "Claude (Work)", "mac-mini"], ["Project: acme-installer"]]);
+  assert.equal(await tab.run("return document.querySelector('.going .title').title"), "Install on macOS\nacme-installer · Claude (Work) · mac-mini");
   const change = (change: object) => now(tab, scene, "01JTHREADINSTALLMACOS00000", change);
   const flashing = () => tab.run<number>("return document.getAnimations().filter((a) => a.animationName === 'flash').length");
   assert.equal(await flashing(), 0);
@@ -382,7 +388,7 @@ test("the subthread that needs you says what it asks, beside others still going,
   assert.match((await rows())[0]!, /^Needs you, still running Install on macOS/);
   assert.equal(await flashing(), 1, "it asked, and works on");
   await change({ is_working: false, is_away: true });
-  assert.deepEqual(await rows(), ["Needs you Install on macOS acme-installer, mac-mini, offline Which certificate should sign the installer?", linux]);
+  assert.deepEqual(await rows(), ["Needs you Install on macOS AI offline Which certificate should sign the installer?", linux]);
   assert.equal(await flashing(), 0, "its device is offline");
   await change({ is_working: true, is_away: false });
   await tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, away_since_ms: scene.events[0]!.at_ms })} }); ${frame}`);
@@ -391,7 +397,7 @@ test("the subthread that needs you says what it asks, beside others still going,
   await tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, away_since_ms: scene.events[0]!.at_ms, cut_off: cutOff })} }); ${frame}`);
   assert.equal(await flashing(), 0, "it stands still since the gateway is away");
   await change({ state: "working", is_working: true, asks: null });
-  assert.deepEqual(await rows(), ["Running Install on macOS acme-installer, mac-mini, 7m", "Goes on later Install on Linux acme-installer, 7m"]);
+  assert.deepEqual(await rows(), ["Running Install on macOS AI 7m", "Goes on later Install on Linux AI 7m"]);
 });
 
 test("a message from a thread names it and opens it, and stays out of the tray while queued", async () => {

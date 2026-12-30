@@ -4,7 +4,7 @@ import { type Item, type ItemOf, type Result, shownResults } from "./items.ts";
 import { type Mark, SubthreadRow } from "./subthread-row.ts";
 import type { Id, SubthreadEnd } from "./proto.ts";
 import { Rest, SUBTHREADS_SHOWN } from "./overflow-toggle.ts";
-import { beside, took } from "./formatters.ts";
+import { took } from "./formatters.ts";
 
 const MARKS: Record<SubthreadEnd, Mark> = { finished: "done", stopped: "stopped", failed: "failed" };
 
@@ -29,7 +29,7 @@ export class ResultsView implements ItemView {
     const isOver = all.length > SUBTHREADS_SHOWN;
     const isOpen = this.#context.opened.has(this.#key);
     const results = isOver && !isOpen ? mostTelling(all) : all;
-    for (const result of results) this.#row(result).show({ title: result.title, mark: MARKS[result.end], said: result.said, project: result.now?.project ?? "", device: result.now?.device ?? "", facts: beside(result.now, took(result.tookMs)), pr: result.now?.pr ?? null, shown: result.shown });
+    for (const result of results) this.#row(result).show({ title: result.title, mark: MARKS[result.end], said: result.said, project: result.now?.project ?? null, profile: result.now?.profile ?? null, device: result.now?.device ?? null, time: took(result.tookMs), pr: result.now?.pr ?? null, shown: result.shown });
     const rows = results.map((result) => this.#row(result).el);
     if (isOver) {
       this.#rest.show(`${all.length - results.length} more`, isOpen);

@@ -7,7 +7,7 @@ import { slide } from "./motion.ts";
 import { Rest, SUBTHREADS_SHOWN } from "./overflow-toggle.ts";
 import { type Mark, SubthreadRow, dot } from "./subthread-row.ts";
 import type { BackgroundTask, Printed, WorkflowProgress } from "./proto.ts";
-import { beside, running } from "./formatters.ts";
+import { running } from "./formatters.ts";
 
 const IS_OPEN = "going";
 
@@ -66,7 +66,7 @@ export class GoingBox {
     for (const { now: one, row } of this.#subthreads) {
       const isWaiting = one.state === "needs_you";
       const time = one.is_away ? "offline" : isWaiting ? "" : running(clockElsewhere() - one.began_ms);
-      row.show({ title: one.title, mark: markOf(one), said: (isWaiting && one.asks) || "", project: one.project ?? "", device: one.device ?? "", facts: beside(one, time), pr: one.pr, isAway: one.is_away });
+      row.show({ title: one.title, mark: markOf(one), said: (isWaiting && one.asks) || "", project: one.project, profile: one.profile, device: one.device, time, pr: one.pr, isAway: one.is_away });
     }
     for (const row of this.#tasks) row.tick(now);
   }

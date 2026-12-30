@@ -2078,7 +2078,12 @@ pub(crate) mod tests {
         assert_eq!(nested[0].rows[0].state, State::Working);
         let children = subthreads::of(&bench.index, space_thread);
         assert_eq!(children[&chat_thread].title, "songs-of-syx");
-        assert_eq!(children[&chat_thread].project.as_deref(), Some("Chats"));
+        assert_eq!(
+            children[&chat_thread].project,
+            Some(subthreads::SubthreadProject::Chat {
+                name: "Chats".into(),
+            })
+        );
         assert_eq!(
             subthreads::section(&bench.index, space_thread, &BTreeSet::new(), 0)
                 .unwrap()

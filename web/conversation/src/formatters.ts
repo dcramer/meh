@@ -1,4 +1,4 @@
-import type { Absent, AgentActivity, Goal, Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Sending, Step, StepKind, SubthreadNow, WaitingItem } from "./proto.ts";
+import type { Absent, AgentActivity, Goal, Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Sending, Step, StepKind, WaitingItem } from "./proto.ts";
 import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning, withItsOwn } from "./items.ts";
 import { PR } from "./pr-status.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
@@ -517,10 +517,6 @@ export function restOfPlan(items: PlanItem[], shown: PlanItem[]): string {
 export const running = (ms: number) => (ms >= 60_000 ? brief(ms) : "");
 
 export const took = (ms: number | null) => (ms === null ? "" : running(ms) || spent(ms));
-
-export function beside(now: SubthreadNow | null, time: string): string {
-  return [now?.pr?.words, time].filter(Boolean).join(", ");
-}
 
 export const isSilent = (printed: Printed | null, now: number) => now >= (printed?.silent_from_ms ?? Infinity);
 

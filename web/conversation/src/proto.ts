@@ -482,6 +482,8 @@ export type StepStatus = "running" | "done" | "failed";
 
 export type StuckBy = "blocked" | "no_progress" | "turn_limit" | "failed" | "paused" | "unknown";
 
+export type SubthreadDevice = { name: string, icon: string };
+
 export type SubthreadEnd = "finished" | "stopped" | "failed";
 
 export type SubthreadNow = {
@@ -491,10 +493,15 @@ export type SubthreadNow = {
   is_working: boolean;
   is_away: boolean;
   asks: string | null;
-  device: string | null;
-  project: string | null;
+  device: SubthreadDevice | null;
+  profile: SubthreadProfile | null;
+  project: SubthreadProject | null;
   pr: PullRequestsDrawn | null;
 };
+
+export type SubthreadProfile = { name: string, icon: string };
+
+export type SubthreadProject = { "kind": "monogram", name: string, label: string, tint: number } | { "kind": "chat", name: string };
 
 export type SubthreadState = "needs_you" | "failed" | "unread" | "working" | "later" | "quiet";
 
