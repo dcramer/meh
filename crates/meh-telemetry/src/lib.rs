@@ -42,18 +42,7 @@ use tracing_subscriber::{
     prelude::*,
 };
 
-const OWN: [&str; 10] = [
-    "mehd",
-    "meh_gateway",
-    "meh_daemon_common",
-    "meh_app",
-    "meh_link",
-    "meh_client",
-    "meh_desktop",
-    "meh_phone",
-    "meh_screens",
-    "meh_telemetry",
-];
+const OWN: [&str; 2] = ["mehd", "meh_"];
 
 pub const OTHERS: &str = "others";
 
@@ -212,5 +201,34 @@ mod tests {
         assert_eq!(of(false, Channel::Dev, "0.1.0"), "development");
         assert_eq!(of(true, Channel::Stable, "0.1.0"), "development");
         assert_eq!(of(true, Channel::Nightly, between), "development");
+    }
+
+    #[test]
+    fn own_targets_match_all_meh_crates_and_leave_dependencies_at_warn() {
+        let targets = Targets::new()
+            .with_default(LevelFilter::WARN)
+            .with_targets(OWN.map(|target| (target, LevelFilter::INFO)));
+        for own in [
+            "mehd::worker",
+            "meh_gateway::http",
+            "meh_harness::rpc",
+            "meh_codex::session",
+            "meh_artifacts::server",
+        ] {
+            assert!(
+                targets.would_enable(own, &tracing::Level::INFO),
+                "{own} should be enabled at INFO"
+            );
+        }
+        for dep in ["tokio::runtime", "hyper::client", "reqwest::connect"] {
+            assert!(
+                !targets.would_enable(dep, &tracing::Level::INFO),
+                "{dep} should not be enabled at INFO"
+            );
+            assert!(
+                targets.would_enable(dep, &tracing::Level::WARN),
+                "{dep} should remain enabled at WARN"
+            );
+        }
     }
 }

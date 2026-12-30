@@ -188,4 +188,16 @@ mod tests {
             "TypeError: no\n    at render (http://meh.page/:31:9587)\n    at http://meh.page/:31:9";
         assert_eq!(names(chromium), expected);
     }
+
+    #[test]
+    fn own_frames_include_native_extension_crates() {
+        let frame = |function: &str| Frame {
+            function: Some(function.to_owned()),
+            ..Frame::default()
+        };
+        assert!(is_own(&frame("mehd::worker::run")));
+        assert!(is_own(&frame("meh_codex::session::run")));
+        assert!(is_own(&frame("meh_antigravity::start")));
+        assert!(!is_own(&frame("tokio::runtime::park")));
+    }
 }
