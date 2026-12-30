@@ -170,13 +170,21 @@ pub fn horizontal_bar(colour: Rgba) -> Div {
     )
 }
 
+fn meter_width(width: f32, share: f32) -> f32 {
+    if share > 0. {
+        (width * share).max(2.).min(width)
+    } else {
+        0.
+    }
+}
+
 fn meter_canvas(share: f32, filled: Rgba, track: Rgba) -> Canvas<()> {
     let share = share.clamp(0., 1.);
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
             let mut level = bounds;
-            level.size.width = bounds.size.width * share;
+            level.size.width = px(meter_width(f32::from(bounds.size.width), share));
             let mut rest = bounds;
             rest.origin.x += level.size.width;
             rest.size.width -= level.size.width;
@@ -350,6 +358,14 @@ mod tests {
             });
             assert!(count > 0);
         }
+    }
+
+    #[test]
+    fn only_empty_meters_lose_the_cap() {
+        assert_eq!(meter_width(120., 0.), 0.);
+        assert_eq!(meter_width(120., 0.002), 2.);
+        assert_eq!(meter_width(120., 0.5), 60.);
+        assert_eq!(meter_width(1., 1.), 1.);
     }
 
     fn colour(v: f32) -> Rgba {

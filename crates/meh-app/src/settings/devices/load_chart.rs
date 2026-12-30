@@ -111,7 +111,7 @@ impl Shell {
             column
                 .hover(|column| column.bg(look.raise_3))
                 .tooltip(ui::tip(words, &self.holes))
-                .children(part(others, look.bar))
+                .children(part(others, look.ring))
                 .children(part(threads, look.quiet))
         });
         let times = day.iter().step_by(day.len() / PARTS).enumerate();

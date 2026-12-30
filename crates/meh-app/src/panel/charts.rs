@@ -620,7 +620,7 @@ pub fn bars(
     let shares = placed(values.iter().copied().map(Some));
     let latest = values.len().saturating_sub(1);
     let bars = shares.into_iter().enumerate().map(|(at, share)| {
-        let colour = if at == latest { look.quiet } else { look.ring };
+        let colour = if at == latest { look.thread } else { look.ring };
         div()
             .id(("bar", at))
             .group("bar")

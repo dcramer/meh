@@ -486,16 +486,7 @@ fun PanelChart(node: JSONObject) {
                     for (y in listOf(top, mid, bottom)) {
                         drawLine(look.line, Offset(0f, y), Offset(size.width, y), strokeWidth = gridStroke)
                     }
-                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
-                    for (m in markers) {
-                        if (m.at in 0 until count) {
-                            val x = step * (m.at + 0.5f)
-                            drawLine(look.quiet, Offset(x, top + 3.dp.toPx()), Offset(x, bottom), strokeWidth = gridStroke, pathEffect = dashEffect)
-                            drawCircle(look.quiet, 2.5.dp.toPx(), Offset(x, top))
-                        }
-                    }
                     val guideX = step * (active + 0.5f)
-                    drawLine(look.quiet.copy(alpha = 0.35f), Offset(guideX, top), Offset(guideX, bottom), strokeWidth = gridStroke)
                     series.forEachIndexed { index, s ->
                         val color = chartSeriesColor(index, s.tone, look)
                         val strokeWidth = (if (index == 0) 1.8f else 1.5f).dp.toPx()
@@ -518,6 +509,17 @@ fun PanelChart(node: JSONObject) {
                             } else {
                                 previous = null
                             }
+                        }
+                        if (index == 0) {
+                            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
+                            for (m in markers) {
+                                if (m.at in 0 until count) {
+                                    val x = step * (m.at + 0.5f)
+                                    drawLine(look.quiet, Offset(x, top + 3.dp.toPx()), Offset(x, bottom), strokeWidth = gridStroke, pathEffect = dashEffect)
+                                    drawCircle(look.quiet, 2.5.dp.toPx(), Offset(x, top))
+                                }
+                            }
+                            drawLine(look.quiet.copy(alpha = 0.35f), Offset(guideX, top), Offset(guideX, bottom), strokeWidth = gridStroke)
                         }
                         drawPath(path, color, style = Stroke(strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))
                         s.points.getOrNull(active)?.let { share ->

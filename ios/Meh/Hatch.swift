@@ -51,16 +51,16 @@ struct HatchMeter: View {
     let percent: Double
     let colour: Color
     let track: Color
-    var minimum: CGFloat = 0
+    var minimum: CGFloat = 2
 
     var body: some View {
         GeometryReader { space in
-            Capsule().fill(track)
-                .overlay(alignment: .leading) {
-                    HatchBar(colour: colour)
-                        .frame(width: percent > 0 ? max(minimum, space.size.width * min(percent / 100, 1)) : 0)
-                }
-                .clipShape(Capsule())
+            HStack(spacing: 0) {
+                HatchBar(colour: colour)
+                    .frame(width: percent > 0 ? max(minimum, space.size.width * min(percent / 100, 1)) : 0)
+                track
+            }
+            .clipShape(Capsule())
         }
     }
 }

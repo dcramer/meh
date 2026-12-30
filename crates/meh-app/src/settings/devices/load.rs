@@ -332,7 +332,7 @@ impl Shell {
         let key = split.into_iter().flat_map(|its| {
             let each = [
                 ("Threads", look.quiet, its.threads),
-                ("Everything else", look.bar, its.others),
+                ("Everything else", look.ring, its.others),
             ];
             each.map(|(name, colour, much)| {
                 div()

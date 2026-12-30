@@ -1,6 +1,5 @@
 package tools.meh.phone
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -42,11 +41,12 @@ internal fun Modifier.hatchBar(color: Color, shape: Shape, vertical: Boolean = f
 
 @Composable
 internal fun HatchMeter(share: Float, color: Color, track: Color, modifier: Modifier) {
-    Box(modifier.fillMaxWidth().clip(CircleShape).background(track)) {
-        Spacer(Modifier.fillMaxWidth(share).fillMaxHeight().drawBehind {
-            hatchBar(Rect(Offset.Zero, size), color)
-        })
-    }
+    Spacer(modifier.fillMaxWidth().clip(CircleShape).drawBehind {
+        val width = if (share > 0f) (size.width * share).coerceAtLeast(2.dp.toPx()).coerceAtMost(size.width) else 0f
+        val rest = Rect(width, 0f, size.width, size.height)
+        drawRect(track, rest.topLeft, rest.size)
+        if (width > 0f) hatchBar(Rect(0f, 0f, width, size.height), color)
+    })
 }
 
 internal fun DrawScope.hatchBelow(a: Offset, b: Offset, bottom: Float, color: Color) {

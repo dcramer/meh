@@ -31,6 +31,10 @@ test("chart hatching respects gaps, signed bar ends and the active value", async
       return [Math.round((e - start) / a), d];
     });
   `), [[0, 76], [3, 76]]);
+  assert.equal(await tab.run(`
+    const line = document.querySelector(".plot svg");
+    return line.querySelector("rect[mask]").nextElementSibling === line.querySelector(".hair");
+  `), true);
   await tab.key("ArrowRight");
   assert.equal(await tab.run('return document.querySelector(".tip p").textContent'), "A");
   await tab.pointAt("[data-at]");

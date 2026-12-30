@@ -470,19 +470,7 @@ struct PanelChartView: View {
                         grid.addLine(to: CGPoint(x: size.width, y: y))
                         context.stroke(grid, with: .color(look.line), lineWidth: 1)
                     }
-                    for marker in chart.markers where marker.at >= 0 && marker.at < count {
-                        let x = step * (CGFloat(marker.at) + 0.5)
-                        var line = Path()
-                        line.move(to: CGPoint(x: x, y: top + 3))
-                        line.addLine(to: CGPoint(x: x, y: bottom))
-                        context.stroke(line, with: .color(look.quiet), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                        context.fill(Path(ellipseIn: CGRect(x: x - 2.5, y: top - 2.5, width: 5, height: 5)), with: .color(look.quiet))
-                    }
                     let guideX = step * (CGFloat(active) + 0.5)
-                    var guide = Path()
-                    guide.move(to: CGPoint(x: guideX, y: top))
-                    guide.addLine(to: CGPoint(x: guideX, y: bottom))
-                    context.stroke(guide, with: .color(look.quiet.opacity(0.35)), lineWidth: 1)
                     for (at, s) in chart.series.enumerated() {
                         let colour = chartSeriesColour(at, s.tone, look)
                         let width: CGFloat = at == 0 ? 1.8 : 1.5
@@ -505,6 +493,20 @@ struct PanelChartView: View {
                                 path.addLine(to: CGPoint(x: pt.x + 0.01, y: pt.y))
                             }
                             previous = pt
+                        }
+                        if at == 0 {
+                            for marker in chart.markers where marker.at >= 0 && marker.at < count {
+                                let x = step * (CGFloat(marker.at) + 0.5)
+                                var line = Path()
+                                line.move(to: CGPoint(x: x, y: top + 3))
+                                line.addLine(to: CGPoint(x: x, y: bottom))
+                                context.stroke(line, with: .color(look.quiet), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                                context.fill(Path(ellipseIn: CGRect(x: x - 2.5, y: top - 2.5, width: 5, height: 5)), with: .color(look.quiet))
+                            }
+                            var guide = Path()
+                            guide.move(to: CGPoint(x: guideX, y: top))
+                            guide.addLine(to: CGPoint(x: guideX, y: bottom))
+                            context.stroke(guide, with: .color(look.quiet.opacity(0.35)), lineWidth: 1)
                         }
                         context.stroke(path, with: .color(colour), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
                         if s.points.indices.contains(active), let share = s.points[active] {

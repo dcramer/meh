@@ -199,7 +199,7 @@ private fun DayPaneView(pane: JSONObject) {
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         LegendItem(look.quiet, "Threads", pane.str("threads_label"))
-                        LegendItem(look.bar, "Other", pane.str("others_label"))
+                        LegendItem(look.ring, "Other", pane.str("others_label"))
                     }
                 }
             }
@@ -243,7 +243,7 @@ private fun DayPaneView(pane: JSONObject) {
                         }
                         if (othersH >= 1f && bottom > 0f) {
                             val h = othersH.coerceAtMost(bottom)
-                            hatchBar(Rect(x, bottom - h, x + barW, bottom), look.bar, vertical = true)
+                            hatchBar(Rect(x, bottom - h, x + barW, bottom), look.ring, vertical = true)
                         }
                     }
                 }

@@ -164,7 +164,6 @@ function drawPlot(chart: Chart, width: number): Node[] {
   });
 
   const hair = make("line", { class: "hair", y1: String(TOP), y2: String(HEIGHT - BOTTOM) });
-  if (!bars) svg.append(hair);
   if (bars) {
     const thick = Math.min(THICKEST, (slot * 0.8 - GAP * (series.length - 1)) / series.length);
     const group = thick * series.length + GAP * (series.length - 1);
@@ -186,6 +185,7 @@ function drawPlot(chart: Chart, width: number): Node[] {
     });
   } else {
     shade(svg, series[0]!.values, x, y);
+    svg.append(hair);
     series.forEach((one, s) => {
       const line = make("path", { class: "line-mark", d: linePath(one.values, x, y) });
       line.style.stroke = color(s);

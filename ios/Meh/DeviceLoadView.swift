@@ -295,7 +295,7 @@ private struct DayPaneView: View {
                 if pane.hasSplit {
                     InALine(spacing: 10) {
                         legendItem(colour: look.quiet, name: "Threads", value: pane.threadsLabel)
-                        legendItem(colour: look.bar, name: "Other", value: pane.othersLabel)
+                        legendItem(colour: look.ring, name: "Other", value: pane.othersLabel)
                     }
                 }
             }
@@ -342,7 +342,7 @@ private struct DayPaneView: View {
                                 if othersH >= 1, bottom > 0 {
                                     let height = min(othersH, bottom)
                                     let rect = CGRect(x: x, y: max(0, bottom - height), width: barWidth, height: height)
-                                    context.hatchBar(in: rect, colour: look.bar, vertical: true)
+                                    context.hatchBar(in: rect, colour: look.ring, vertical: true)
                                 }
                             }
                         }

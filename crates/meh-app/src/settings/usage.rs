@@ -122,9 +122,15 @@ impl Shell {
                         .w_full()
                         .max_w(px(24.))
                         .h(px((share * TALLEST).max(2.)))
-                        .rounded_t(px(if share * TALLEST >= 4. { 4. } else { 1. }))
-                        .bg(look.bar)
-                        .group_hover("day", |bar| bar.bg(look.text)),
+                        .relative()
+                        .child(crate::chart_marks::vertical_bar(look.ring))
+                        .child(
+                            crate::chart_marks::vertical_bar(look.text)
+                                .absolute()
+                                .inset_0()
+                                .invisible()
+                                .group_hover("day", |bar| bar.visible()),
+                        ),
                 )
         });
         let ends = [days.first(), days.last()].map(|day| {
