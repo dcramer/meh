@@ -32,12 +32,15 @@ struct PageStack<Thread: View>: View {
     }
 
     private func screen(_ number: Int, back: (() -> Void)? = nil) -> some View {
-        PageScreen(
+        let currentGateway = gateway
+        let currentScreen = onScreen
+        let currentPages = pages
+        return PageScreen(
             looking: $trail.page,
             number: number,
             again: again,
             reload: reload,
-            refresh: { await refresh(number) },
+            refresh: { await refreshPage(gateway: currentGateway, onScreen: currentScreen, pages: currentPages, number: number) },
             back: back
         ) { trail.openFromPage($0) }
             .id(number)
@@ -52,26 +55,26 @@ struct PageStack<Thread: View>: View {
         if let onScreen { gateway.looks.shows(onScreen, in: pages, reload: true) }
     }
 
-    @MainActor
-    private func refresh(_ number: Int) async {
-        let before = gateway.looks.look(number)
-        reload()
-        var started = false
-        for tick in 0..<300 {
-            try? await Task.sleep(for: .milliseconds(50))
-            let current = gateway.looks.look(number)
-            let reloading = current?.isReloading ?? false
-            if reloading {
-                started = true
-            } else if started || current != before || tick >= 5 {
-                break
-            }
-        }
-    }
-
     private func back() {
         Keyboard.dismiss()
         trail.backInPage()
+    }
+}
+
+@MainActor
+private func refreshPage(gateway: Gateway, onScreen: Looks.OnScreen?, pages: UUID, number: Int) async {
+    let before = gateway.looks.look(number)
+    if let onScreen { gateway.looks.shows(onScreen, in: pages, reload: true) }
+    var started = false
+    for tick in 0..<300 {
+        try? await Task.sleep(for: .milliseconds(50))
+        let current = gateway.looks.look(number)
+        let reloading = current?.isReloading ?? false
+        if reloading {
+            started = true
+        } else if started || current != before || tick >= 5 {
+            break
+        }
     }
 }
 

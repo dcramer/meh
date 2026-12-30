@@ -48,7 +48,7 @@ struct OverviewPage: View {
                             icon: item.icon,
                             name: item.name,
                             about: about,
-                            when: item.when,
+                            note: item.when,
                             isNew: item.hasErrors,
                             hasChevron: true
                         ) {

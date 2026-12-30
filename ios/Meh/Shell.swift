@@ -166,6 +166,12 @@ struct Shell: View {
                 .onChange(of: card.showsAll && isAway) { _, isHidden in
                     if isHidden { bringThread(in: layout) }
                 }
+                .onChange(of: gateway.replyPickedFromPanel) { _, picked in
+                    guard picked != nil else { return }
+                    gateway.replyPickedFromPanel = nil
+                    panelWide = false
+                    if layout.arrangement == .drawer { trail.panel = nil }
+                }
             }
             .ignoresSafeArea(keyboard.isShown && !keyboard.isOnASheet ? [] : .keyboard, edges: .bottom)
         }
@@ -188,12 +194,6 @@ struct Shell: View {
                 go(to: .thread(incoming.thread))
             }
             if trail.panel == nil { trail.open(incoming) } else { withoutMoving { trail.open(incoming) } }
-        }
-        .onChange(of: gateway.replyPickedFromPanel) { _, picked in
-            guard picked != nil else { return }
-            gateway.replyPickedFromPanel = nil
-            panelWide = false
-            if layout.arrangement == .drawer { trail.panel = nil }
         }
         .onChange(of: gateway.html.openPrompt) { _, incoming in
             guard incoming != nil else { return }
