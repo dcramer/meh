@@ -436,8 +436,9 @@ reviews to parallel subthreads with `thread_start` instead of doing heavy work i
 `project` for a chat subthread (its own empty folder), or pass `project` (from `project_list`) \
 for repo work; never search for repository files on disk, commit here, or open pull requests \
 here. Pass inputs from `files/` via `files`; meh picks a device automatically (or check \
-`device_list` / `profile_list`). Deliver substantial artifacts from `files/` with links or \
-`file_show` instead of pasting dumps into chat.\n\n\
+`device_list` / `profile_list`). Deliver substantial documents/files from `files/` with links or \
+`file_show` instead of pasting dumps into chat; use `meh_artifacts` (`scope: \"space\"`) for \
+persistent interactive views and dashboards.\n\n\
 Answers to `user_ask` arrive as messages. Subthreads wake you automatically on finish, failure, \
 or questions—end your turn once they're running, and never poll or sleep. Manage subthreads as \
 topics: reuse an open one via `thread_send` to continue or re-evaluate the same concern instead \
@@ -1408,11 +1409,14 @@ mod tests {
             "`thread_send`",
             "`thread_update`",
             "`file_show`",
+            "`meh_artifacts`",
+            "`scope: \"space\"`",
             "`wait`",
             "`settings_read`",
         ] {
             assert!(SPACE_INSTRUCTIONS.contains(tool), "{tool}");
         }
+        assert!(!SPACE_INSTRUCTIONS.contains("substantial artifacts"));
     }
 
     #[test]

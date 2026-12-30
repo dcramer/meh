@@ -314,7 +314,13 @@ fn an_agent_reads_who_it_is_and_what_the_person_set() {
         "meh_spaces",
         "space_context",
         "space_file_read",
+        "space_update",
         "file_show",
+        "html_show",
+        "meh_artifacts",
+        "scope: \"space\"",
+        "artifact_open",
+        "artifact_state",
         "project_list",
         "thread_start",
         "without `project`",
@@ -329,6 +335,7 @@ fn an_agent_reads_who_it_is_and_what_the_person_set() {
     ] {
         assert!(text.contains(part), "{part}");
     }
+    assert!(!text.contains("writing artifacts to `files/`"), "{text}");
     let ends = "\n## Linked projects\n\n- api server\n- web\n\n## Brief\n\nShip it.\n";
     assert!(text.ends_with(ends), "{text}");
     let bare = render_agents_md(&SpaceInputs::default(), &Default::default());

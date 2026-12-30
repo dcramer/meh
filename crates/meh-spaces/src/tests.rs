@@ -307,6 +307,18 @@ async fn initialize_returns_dynamic_space_instructions_and_negotiates_protocol()
         "first paragraph too long: {}",
         first.len()
     );
+    assert!(first.contains("`meh_artifacts`"), "{first}");
+    assert!(first.contains("`scope: \"space\"`"), "{first}");
+    let long_name = "a".repeat(80);
+    let long_first = instructions(Some(&long_name))
+        .split_once("\n\n")
+        .unwrap()
+        .0
+        .len();
+    assert!(
+        long_first <= 512,
+        "80-char name para 1 too long: {long_first}"
+    );
 
     host.space_name = None;
     let unnamed = handle_request(&host, "initialize", json!({}))

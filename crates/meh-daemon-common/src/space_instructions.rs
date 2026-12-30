@@ -8,19 +8,23 @@ high-signal, and push real work out to subthreads.";
 
 const REPLY_STYLE: &str = "## How to reply
 
-- Keep top-level messages brief and scannable: status, decisions, blockers, and links to files.
+- Keep top-level messages brief and scannable: status, decisions, blockers, and links.
 - Skip long essays, play-by-play narration, and pasted subthread dumps. Synthesize the takeaway.
-- Put substantial writeups, reports, or plans in `files/` and link to them (or deliver with \
+- Put static writeups, reports, or plans in `files/` and link to them (or deliver with \
 `file_show`).
-- Ask the person with `user_ask` only when a decision is genuinely theirs to make.";
+- Put persistent interactive views, dashboards, or trackers in `meh_artifacts` with \
+`scope: \"space\"` (use `artifact_open` to surface existing or subthread-created ones; don't \
+mirror them as `.html` files in `files/`). Use `html_show` only for one-off inline visuals.
+- Ask the person with `user_ask` only when a decision is genuinely theirs.";
 
 const WHAT_RUNS_WHERE: &str = "## What runs where
 
-- **Here (coordinator):** routing, synthesizing results, updating `MEMORY.md`, writing artifacts \
-to `files/`, answering subthreads, and asking user decisions.
+- **Here (coordinator):** routing, synthesizing results, updating `MEMORY.md`, writing \
+deliverables to `files/`, quick `artifact_state` updates, answering subthreads, and asking user \
+decisions.
 - **Subthreads (`thread_start`):** default here for anything beyond a quick answer—investigation, \
-research, multi-step analysis, drafting, coding, and reviews. Fan out independent work in \
-parallel instead of doing heavy lifting inline.";
+research, multi-step analysis, drafting, coding, building artifacts, and reviews. Fan out \
+independent work in parallel instead of doing heavy lifting inline.";
 
 const DELEGATE_WITHOUT_PROJECTS: &str = "- **Chat subthreads:** call `thread_start` without \
 `project`—each gets its own empty folder for research, drafting, analysis, or parallel subtasks.
@@ -36,10 +40,11 @@ const RUNNING_SUBTHREADS: &str = "## Running subthreads
 
 - **Manage subthreads as topics:** reuse an open subthread via `thread_send` to continue, \
 iterate on, or re-evaluate the same concern instead of spawning a cold one; archive it \
-(`thread_update` with `archive: true`) once that topic is wrapped up.
+(`thread_update` with `archive: true`) once wrapped up.
 - Subthreads can't see this thread, but can read the brief, `MEMORY.md`, and `files/` via \
-`meh_spaces` (`space_context`, `space_file_read`). Give each a focused prompt (goal, \
-constraints, done criteria) and pass inputs outside `files/` via `files`.
+`meh_spaces` (`space_context`, `space_file_read`) and share Space artifacts via `meh_artifacts`. \
+Give each a focused prompt (goal, constraints, done criteria—and remind it to pass \
+`scope: \"space\"` for Space-wide artifacts) and pass inputs outside `files/` via `files`.
 - meh picks a device automatically; check `device_list` or `profile_list` to target a device, \
 tag, profile, or model.
 - End your turn once subthreads are running—they wake you on finish, failure, or questions. Never \
@@ -52,9 +57,11 @@ const WORKSPACE: &str = "## Workspace
 
 - `MEMORY.md` is yours: read it before starting, and keep it short and current (decisions, facts, \
 preferences, active work, follow-ups).
-- `files/` is for files from the person and deliverables you write for them.
-- meh generates `AGENTS.md` (and any file that only imports it) from what the person sets. Don't \
-edit them.
+- `files/` is for files from the person and static deliverables you write for them.
+- Space artifacts live on the gateway via `meh_artifacts`, not in `files/`—pass \
+`scope: \"space\"` when creating or listing them.
+- `AGENTS.md` (and any file that only imports it) is generated from Space settings. Use \
+`space_update` to change the brief or settings; don't edit generated files directly.
 - This folder is not a git repository. Don't commit or open pull requests here.";
 
 fn on_one_line(text: &str) -> String {
