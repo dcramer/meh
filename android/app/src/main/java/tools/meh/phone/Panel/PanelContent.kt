@@ -84,7 +84,9 @@ fun QuestionDialog(gateway: Gateway, question: Question, close: () -> Unit) {
 }
 
 @Composable
-fun PanelContent(on: OnPanel, node: JSONObject, step: Step? = null, unfolds: (List<String>) -> Unit = {}) {
+fun PanelContent(
+    on: OnPanel, node: JSONObject, step: Step? = null, modifier: Modifier = Modifier.fillMaxSize(), unfolds: (List<String>) -> Unit = {}
+) {
     val look = LocalLook.current
     val children = remember(node) { node.rows("children") }
     if (step != null && children.any { it.str("view") == "unfolds" }) {
@@ -93,7 +95,7 @@ fun PanelContent(on: OnPanel, node: JSONObject, step: Step? = null, unfolds: (Li
     val waits = node.str("view") == "picture" || node.str("view") == "file" || children.any { it.str("view") == "picture" }
     if (!waits) SideEffect { on.gateway.panelReady = true }
     when (node.str("view")) {
-        "picture" -> PanelPicture(on, node)
+        "picture" -> PanelPicture(on, node, modifier)
         "file" -> PanelFile(on, node)
         "code" -> {
             val lines = remember(node) { node.str("text").lines() }
@@ -105,7 +107,7 @@ fun PanelContent(on: OnPanel, node: JSONObject, step: Step? = null, unfolds: (Li
                     list.scrollToItem(target - 1, -list.layoutInfo.viewportSize.height / 2)
                 }
             }
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(vertical = 8.dp)) {
+            LazyColumn(modifier, state = list, contentPadding = PaddingValues(vertical = 8.dp)) {
                 items(lines.size) { index ->
                     CodeLine(index + 1, lines[index], if (target == index + 1) look.raise2 else look.ink, digits = digits)
                 }
@@ -113,7 +115,7 @@ fun PanelContent(on: OnPanel, node: JSONObject, step: Step? = null, unfolds: (Li
         }
         "diff" -> {
             val lines = remember(node) { parseDiff(node.str("text")) }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
+            LazyColumn(modifier, contentPadding = PaddingValues(vertical = 8.dp)) {
                 diffLines(lines, look.ink)
             }
         }
@@ -274,7 +276,7 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
         }
         "buttons" -> PanelButtons(on, node)
         "picture", "diff", "code" -> Box(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
-            PanelContent(on, node)
+            PanelContent(on, node, modifier = Modifier.fillMaxWidth())
         }
         "nothing" -> Column(
             Modifier.padding(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)

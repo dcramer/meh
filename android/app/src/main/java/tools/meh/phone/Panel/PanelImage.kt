@@ -4,9 +4,13 @@ import android.graphics.ImageDecoder
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -21,6 +25,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+private val ImageBitmap.ratio get() = (width.toFloat() / height).coerceIn(0.01f, 100f)
+
 private fun decode(panel: JSONObject): ImageBitmap {
     val source = ImageDecoder.createSource(File(panel.getString("picture")))
     return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
@@ -30,10 +36,11 @@ private fun decode(panel: JSONObject): ImageBitmap {
 }
 
 @Composable
-fun PanelPicture(on: OnPanel, node: JSONObject) {
+fun PanelPicture(on: OnPanel, node: JSONObject, modifier: Modifier) {
     val path = node.str("path")
     var picture by remember(on.thread, path) { mutableStateOf<JSONObject?>(null) }
     var trouble by remember(on.thread, path) { mutableStateOf("") }
+    var ratio by rememberSaveable(on.thread, path) { mutableStateOf<Float?>(null) }
     LaunchedEffect(node.str("mark"), path) {
         trouble = ""
         try {
@@ -48,20 +55,30 @@ fun PanelPicture(on: OnPanel, node: JSONObject) {
     }
     val shown = picture
     when {
-        shown != null -> PanelImage(on.gateway, shown, node.str("name"))
+        shown != null -> PanelImage(on.gateway, shown, node.str("name"), modifier, ratio) { ratio = it }
         trouble.isNotEmpty() -> PanelFailure(trouble, on.again)
-        else -> PanelLoading()
+        else -> PictureLoading(modifier, ratio)
     }
 }
 
 @Composable
-private fun PanelImage(gateway: Gateway, panel: JSONObject, title: String) {
+private fun PictureLoading(modifier: Modifier, ratio: Float?) {
+    Box(modifier, Alignment.Center) {
+        Spacer(ratio?.let { Modifier.aspectRatio(it) } ?: Modifier.height(Size.row))
+        PanelLoading(Modifier)
+    }
+}
+
+@Composable
+private fun PanelImage(
+    gateway: Gateway, panel: JSONObject, title: String, modifier: Modifier, ratio: Float?, measured: (Float) -> Unit
+) {
     var image by remember { mutableStateOf<ImageBitmap?>(null) }
     var failed by remember { mutableStateOf(false) }
     LaunchedEffect(panel) {
         failed = false
         try {
-            image = withContext(Dispatchers.Default) { decode(panel) }
+            image = withContext(Dispatchers.Default) { decode(panel) }.also { measured(it.ratio) }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -72,17 +89,17 @@ private fun PanelImage(gateway: Gateway, panel: JSONObject, title: String) {
     }
     val loaded = image
     when {
-        loaded != null -> ZoomableImage(loaded, title)
+        loaded != null -> ZoomableImage(loaded, title, modifier)
         failed -> Box(Modifier.padding(16.dp)) { FailedLine("Couldn't read that picture.") }
-        else -> PanelLoading()
+        else -> PictureLoading(modifier, ratio)
     }
 }
 
 @Composable
-private fun ZoomableImage(image: ImageBitmap, title: String) {
+private fun ZoomableImage(image: ImageBitmap, title: String, modifier: Modifier) {
     var scale by remember(image) { mutableFloatStateOf(1f) }
     var pan by remember(image) { mutableStateOf(Offset.Zero) }
-    Box(Modifier.fillMaxSize().clipToBounds().pointerInput(image) {
+    Box(modifier.clipToBounds().pointerInput(image) {
         detectTransformGestures { center, drag, zoom, _ ->
             val next = (scale * zoom).coerceIn(1f, 5f)
             val anchor = center - Offset(size.width / 2f, size.height / 2f)
@@ -93,10 +110,10 @@ private fun ZoomableImage(image: ImageBitmap, title: String) {
             pan = Offset(delta.x.coerceIn(-x, x), delta.y.coerceIn(-y, y))
             scale = next
         }
-    }) {
+    }, Alignment.Center) {
         Image(
             image, title,
-            Modifier.fillMaxSize().graphicsLayer {
+            Modifier.aspectRatio(image.ratio).graphicsLayer {
                 scaleX = scale
                 scaleY = scale
                 translationX = pan.x
