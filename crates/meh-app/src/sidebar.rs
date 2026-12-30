@@ -713,45 +713,25 @@ impl Shell {
             Some(space) => icon_tiles::space_tile(&space.icon, ICON_TILE, hub, cx),
             None => icon_tiles::project_tile_sized(&row.project_icon, ICON_TILE, hub, cx),
         };
-        let badge = ui::corner_mark(
-            row.state,
-            is_live,
-            format!("mark-{}", row.thread),
-            &self.news,
+        ui::tile_with_corner_mark(
+            tile,
+            ICON_TILE,
+            ui::CornerBadge {
+                state: row.state,
+                is_live,
+                id: SharedString::from(format!("mark-{}", row.thread)),
+                news: Some(&self.news),
+                ground: base_ground,
+                hover: Some((group, hover_ground)),
+            },
             &look,
             cx,
         )
-        .map(|mark| {
-            let is_ring = matches!(row.state, State::Working | State::Later);
-            let (badge_size, offset) = if is_ring {
-                (px(11.), px(-4.))
-            } else {
-                (px(10.), px(-3.5))
-            };
-            div()
-                .absolute()
-                .right(offset)
-                .bottom(offset)
-                .size(badge_size)
-                .rounded_full()
-                .bg(base_ground)
-                .group_hover(group, move |style| style.bg(hover_ground))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(mark)
-        });
-        div()
-            .id(SharedString::from(format!("project-icon-{}", row.thread)))
-            .relative()
-            .flex_none()
-            .size(ICON_TILE)
-            .when(row.space.is_none(), |it| {
-                it.tooltip(ui::tip(row.project_name.clone(), &self.holes))
-            })
-            .child(tile)
-            .children(badge)
-            .into_any_element()
+        .id(SharedString::from(format!("project-icon-{}", row.thread)))
+        .when(row.space.is_none(), |it| {
+            it.tooltip(ui::tip(row.project_name.clone(), &self.holes))
+        })
+        .into_any_element()
     }
 
     fn render_row(&self, row: Row, window: &Window, cx: &mut Context<Self>) -> AnyElement {

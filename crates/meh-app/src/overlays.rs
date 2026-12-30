@@ -1845,7 +1845,25 @@ impl Shell {
             .or_else(|| {
                 let icon = line.space_icon.as_ref()?;
                 let hub = self.hub.read(cx);
-                Some(icon_tiles::space_tile(icon, px(16.), hub, cx).into_any_element())
+                let tile = icon_tiles::space_tile(icon, px(16.), hub, cx);
+                let ground = if chosen { look.raise_3 } else { look.pop };
+                Some(
+                    ui::tile_with_corner_mark(
+                        tile,
+                        px(16.),
+                        ui::CornerBadge {
+                            state: line.mark.unwrap_or(State::Quiet),
+                            is_live: connected,
+                            id: SharedString::from(format!("list-mark-{at}")),
+                            news: None,
+                            ground,
+                            hover: None,
+                        },
+                        &look,
+                        cx,
+                    )
+                    .into_any_element(),
+                )
             })
             .or_else(|| {
                 line.icon.map(|name| {

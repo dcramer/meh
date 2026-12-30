@@ -43,7 +43,7 @@ const PAGE_TAB_MAX: f32 = 180.;
 const TAB_MORE: f32 = 22.;
 const TAB_CLOSE: f32 = 20.;
 const TAB_GAP: f32 = 4.;
-const SPACE_ICON: Pixels = px(15.);
+const SPACE_ICON: Pixels = px(18.);
 const MORE_BUTTON_WIDTH: f32 = 76.;
 const DRAG_RESERVE: f32 = 48.;
 const CHAR_WIDTH: f32 = 7.4;
@@ -189,11 +189,35 @@ fn estimate_subthread_tab_width(title: &str, has_mark: bool, active: bool) -> f3
         .clamp(72., THREAD_TAB_MAX)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TabLeadingState {
+    OnIcon(Option<State>),
+    Inline(Option<State>),
+}
+
+fn tab_leading_state(has_icon: bool, active: bool, state: State) -> TabLeadingState {
+    let mark = (state != State::Quiet).then_some(state);
+    if has_icon {
+        TabLeadingState::OnIcon(mark)
+    } else {
+        TabLeadingState::Inline((!active).then_some(mark).flatten())
+    }
+}
+
+fn tab_leading_width(state: TabLeadingState) -> f32 {
+    match state {
+        TabLeadingState::OnIcon(_) => f32::from(SPACE_ICON) + 8.,
+        TabLeadingState::Inline(Some(_)) => 17.,
+        TabLeadingState::Inline(None) => 0.,
+    }
+}
+
 struct TabShell {
     active: bool,
     left_foot: bool,
     right_foot: bool,
     max_width: f32,
+    group: Option<SharedString>,
     leading: Option<AnyElement>,
     title: String,
     tooltip: Option<String>,
@@ -339,6 +363,7 @@ fn tab_shell(
         left_foot,
         right_foot,
         max_width,
+        group,
         leading,
         title,
         tooltip,
@@ -350,6 +375,7 @@ fn tab_shell(
     let tip = tooltip.unwrap_or_else(|| title.clone());
     div()
         .id(id.into())
+        .when_some(group, |tab, group| tab.group(group))
         .relative()
         .flex()
         .flex_shrink(1.)
@@ -561,6 +587,7 @@ impl Shell {
                         left_foot: hidden,
                         right_foot: true,
                         max_width,
+                        group: None,
                         leading: Some(leading),
                         title: name.clone(),
                         tooltip: None,
@@ -652,6 +679,54 @@ impl Shell {
             .into_any_element()
     }
 
+    fn render_root_tab_leading(
+        &self,
+        root: ThreadId,
+        thread: ThreadId,
+        active: bool,
+        state: State,
+        group: SharedString,
+        cx: &App,
+    ) -> (Option<AnyElement>, f32) {
+        let look = look(cx);
+        let connected = !self.is_disconnected(cx);
+        let hub = self.hub.read(cx);
+        let space_icon = spaces::of_thread(&hub.index, root)
+            .and_then(|(id, _)| space_icon::of(&hub.index.spaces, id));
+        let leading_state = tab_leading_state(space_icon.is_some(), active, state);
+        let width = tab_leading_width(leading_state);
+        let element = match (space_icon, leading_state) {
+            (Some(icon), TabLeadingState::OnIcon(badge_state)) => {
+                let tile = icon_tiles::space_tile(&icon, SPACE_ICON, hub, cx);
+                let ground = if active { look.ink } else { look.rail };
+                let hover = (!active).then(|| (group, button_ground(&look)));
+                Some(
+                    ui::tile_with_corner_mark(
+                        tile,
+                        SPACE_ICON,
+                        ui::CornerBadge {
+                            state: badge_state.unwrap_or(State::Quiet),
+                            is_live: connected,
+                            id: SharedString::from(format!("tab-mark-{thread}")),
+                            news: Some(&self.news),
+                            ground,
+                            hover,
+                        },
+                        &look,
+                        cx,
+                    )
+                    .mr(px(1.))
+                    .into_any_element(),
+                )
+            }
+            (None, TabLeadingState::Inline(Some(state))) => {
+                Some(ui::mark(state, connected, &look, cx).into_any_element())
+            }
+            _ => None,
+        };
+        (element, width)
+    }
+
     fn render_narrow_top_tabs(
         &self,
         current: ThreadId,
@@ -661,15 +736,17 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let look = look(cx);
         let hover_bg = button_ground(&look);
-        let (root, current_title, narrow, other_threads_info) = {
+        let (root, current_title, current_state, narrow, other_threads_info) = {
             let hub = self.hub.read(cx);
             let index = &hub.index;
             let root = root_of(index, current);
-            let current_title = index
-                .threads
-                .get(&current)
+            let current_listed = index.threads.get(&current);
+            let current_title = current_listed
                 .map(|listed| listed.summary.title.clone())
                 .unwrap_or_default();
+            let current_state = current_listed
+                .map(|listed| self.showing.state(current, listed))
+                .unwrap_or(State::Quiet);
             let empty = meh_client::tabs::Tabs::default();
             let root_tabs = self.tabs_of_thread(root, hub).unwrap_or(&empty);
             let narrow = narrow_row_entries(root, current, root_tabs, &self.side.tabs, |id| {
@@ -685,17 +762,25 @@ impl Shell {
                     Some((id, listed.summary.title.clone(), mark))
                 })
                 .collect();
-            (root, current_title, narrow, other_threads_info)
+            (
+                root,
+                current_title,
+                current_state,
+                narrow,
+                other_threads_info,
+            )
         };
         let chat_active = !self.is_on_main_tab() && !self.side.narrow_pane_open;
         let overview_active = !self.is_on_main_tab() && self.is_narrow_overview();
-        let icon = {
-            let hub = self.hub.read(cx);
-            let space = spaces::of_thread(&hub.index, root);
-            let icon = space.and_then(|(id, _)| space_icon::of(&hub.index.spaces, id));
-            icon.map(|icon| icon_tiles::space_tile(&icon, SPACE_ICON, hub, cx).into_any_element())
-        };
-        let leading_width = if icon.is_some() { 21. } else { 0. };
+        let tab_group = SharedString::from("open-tab");
+        let (leading, leading_width) = self.render_root_tab_leading(
+            root,
+            current,
+            chat_active,
+            current_state,
+            tab_group.clone(),
+            cx,
+        );
         let more = chat_active.then(|| {
             ui::more("open-thread", &self.spots, &self.holes, cx)
                 .size(px(TAB_MORE))
@@ -713,7 +798,8 @@ impl Shell {
                 left_foot: chat_active && sidebar_hidden,
                 right_foot: chat_active,
                 max_width: 170.,
-                leading: icon,
+                group: Some(tab_group),
+                leading,
                 title: current_title.clone(),
                 tooltip: None,
                 italic: false,
@@ -908,6 +994,7 @@ impl Shell {
                         left_foot: active,
                         right_foot: active,
                         max_width: 130.,
+                        group: None,
                         leading: Some(icon),
                         title: title.clone(),
                         tooltip: None,
@@ -1043,19 +1130,17 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let look = look(cx);
         let current = self.current_row_tab();
-        let (root_title, root_mark, has_subthreads, rest) = {
+        let (root_title, root_state, has_subthreads, rest) = {
             let hub = self.hub.read(cx);
             let index = &hub.index;
             let root_listed = index.threads.get(&root);
             let root_title = root_listed
                 .map(|listed| listed.summary.title.clone())
                 .unwrap_or_default();
-            let root_mark = root_listed.and_then(|listed| {
-                let state = self.showing.state(root, listed);
-                (state != State::Quiet).then_some(state)
-            });
+            let root_state = root_listed
+                .map(|listed| self.showing.state(root, listed))
+                .unwrap_or(State::Quiet);
             let empty = meh_client::tabs::Tabs::default();
             let root_tabs = self.tabs_of_thread(root, hub).unwrap_or(&empty);
             let has_subthreads = entries
@@ -1122,36 +1207,21 @@ impl Shell {
                     }
                 })
                 .collect();
-            (root_title, root_mark, has_subthreads, rest)
+            (root_title, root_state, has_subthreads, rest)
         };
 
         let root_active = current
             .as_ref()
             .is_some_and(|cur| is_same_row_tab(cur, &RowTab::Thread(root)));
-        let connected = !self.is_disconnected(cx);
-        let mark = (!root_active)
-            .then_some(root_mark)
-            .flatten()
-            .map(|state| ui::mark(state, connected, &look, cx).into_any_element());
-        let icon = {
-            let hub = self.hub.read(cx);
-            let space = spaces::of_thread(&hub.index, root);
-            let icon = space.and_then(|(id, _)| space_icon::of(&hub.index.spaces, id));
-            icon.map(|icon| icon_tiles::space_tile(&icon, SPACE_ICON, hub, cx).into_any_element())
-        };
-        let leading_width = if icon.is_some() { 21. } else { 0. };
-        let leading = match icon {
-            Some(icon) => Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(icon)
-                    .children(mark)
-                    .into_any_element(),
-            ),
-            None => mark,
-        };
+        let tab_group = SharedString::from("open-tab");
+        let (leading, leading_width) = self.render_root_tab_leading(
+            root,
+            root,
+            root_active,
+            root_state,
+            tab_group.clone(),
+            cx,
+        );
         let more = root_active.then(|| {
             ui::more("open-thread", &self.spots, &self.holes, cx)
                 .size(px(TAB_MORE))
@@ -1169,6 +1239,7 @@ impl Shell {
                 left_foot: root_active && sidebar_hidden,
                 right_foot: root_active,
                 max_width: THREAD_TAB_MAX,
+                group: Some(tab_group),
                 leading,
                 title: root_title.clone(),
                 tooltip: None,
@@ -1462,6 +1533,7 @@ impl Shell {
                 left_foot: active,
                 right_foot: active,
                 max_width: THREAD_TAB_MAX,
+                group: None,
                 leading,
                 title: title.clone(),
                 tooltip: None,
@@ -1573,6 +1645,7 @@ impl Shell {
                 left_foot: active,
                 right_foot: active,
                 max_width: PAGE_TAB_MAX,
+                group: None,
                 leading: Some(icon),
                 title: title.clone(),
                 tooltip,
@@ -1996,5 +2069,162 @@ mod tests {
         assert!(estimate_thread_tab_width("Hi", 0.) >= 80.);
         assert!(estimate_subthread_tab_width("Hi", true, true) >= 72.);
         assert!(estimate_item_tab_width("Hi") >= 72.);
+    }
+
+    #[test]
+    fn icon_tabs_badge_on_icon_and_keep_constant_width() {
+        let idle_width = tab_leading_width(tab_leading_state(true, true, State::Quiet));
+        assert_eq!(
+            tab_leading_state(true, true, State::Quiet),
+            TabLeadingState::OnIcon(None)
+        );
+        assert_eq!(
+            tab_leading_state(true, false, State::Quiet),
+            TabLeadingState::OnIcon(None)
+        );
+        for state in [
+            State::Working,
+            State::Later,
+            State::NeedsYou,
+            State::Failed,
+            State::Unread,
+        ] {
+            for active in [true, false] {
+                let leading = tab_leading_state(true, active, state);
+                assert_eq!(leading, TabLeadingState::OnIcon(Some(state)));
+                assert_eq!(
+                    tab_leading_width(leading),
+                    idle_width,
+                    "icon tab width must not shift for {state:?} (active={active})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn iconless_tabs_only_show_inline_mark_when_inactive_and_non_quiet() {
+        assert_eq!(
+            tab_leading_state(false, true, State::Quiet),
+            TabLeadingState::Inline(None)
+        );
+        assert_eq!(
+            tab_leading_state(false, false, State::Quiet),
+            TabLeadingState::Inline(None)
+        );
+        assert_eq!(tab_leading_width(TabLeadingState::Inline(None)), 0.);
+        for state in [
+            State::Working,
+            State::Later,
+            State::NeedsYou,
+            State::Failed,
+            State::Unread,
+        ] {
+            assert_eq!(
+                tab_leading_state(false, true, state),
+                TabLeadingState::Inline(None)
+            );
+            assert_eq!(
+                tab_leading_state(false, false, state),
+                TabLeadingState::Inline(Some(state))
+            );
+            assert!(tab_leading_width(TabLeadingState::Inline(Some(state))) > 0.);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn space_tab_renders_corner_badge_across_states_and_widths() {
+        use crate::linux::mock_shell::{draws, runs_in_a_window};
+        use meh_client::tabs::{SpacePanel, Tab};
+        use meh_client_mock::Scenario;
+
+        runs_in_a_window(
+            "shell::top_row::tests::space_tab_renders_corner_badge_across_states_and_widths",
+            Scenario::Spaces,
+            async move |shell, window, cx| {
+                draws(2, window, cx).await;
+                let space_thread = window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            let thread = shell
+                                .hub
+                                .read(cx)
+                                .index
+                                .spaces
+                                .values()
+                                .find(|space| !space.unavailable)
+                                .expect("an available space")
+                                .thread_id;
+                            shell.go(At::Thread(thread), window, cx);
+                            thread
+                        })
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.open_tab_in(
+                                space_thread,
+                                Tab::space(SpacePanel::Brief),
+                                true,
+                                window,
+                                cx,
+                            );
+                        });
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+
+                window
+                    .update(cx, |_, _, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.leave_unread(space_thread, cx);
+                        });
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+
+                for state in [
+                    State::Quiet,
+                    State::Working,
+                    State::NeedsYou,
+                    State::Unread,
+                    State::Failed,
+                    State::Later,
+                ] {
+                    for active in [true, false] {
+                        let leading_width = window
+                            .update(cx, |_, _, cx| {
+                                let shell = shell.read(cx);
+                                let (el, width) = shell.render_root_tab_leading(
+                                    space_thread,
+                                    space_thread,
+                                    active,
+                                    state,
+                                    SharedString::from("open-tab"),
+                                    cx,
+                                );
+                                assert!(el.is_some(), "space tab always renders its icon tile");
+                                width
+                            })
+                            .unwrap();
+                        assert_eq!(leading_width, f32::from(SPACE_ICON) + 8.);
+                    }
+                }
+
+                window
+                    .update(cx, |_, window, cx| {
+                        window.resize(size(px(700.), px(640.)));
+                        shell.update(cx, |shell, cx| {
+                            shell.showing.unsent.insert(space_thread);
+                            cx.notify();
+                        });
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+            },
+        );
     }
 }

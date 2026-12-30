@@ -483,11 +483,20 @@ fn corner_spinner(is_live: bool, colour: Rgba, cx: &App) -> AnyElement {
     .into_any_element()
 }
 
-pub fn corner_mark(
+pub struct CornerBadge<'a> {
+    pub state: State,
+    pub is_live: bool,
+    pub id: SharedString,
+    pub news: Option<&'a News>,
+    pub ground: Rgba,
+    pub hover: Option<(SharedString, Rgba)>,
+}
+
+fn corner_mark(
     state: State,
     is_live: bool,
     id: impl Into<SharedString>,
-    news: &News,
+    news: Option<&News>,
     look: &AppTheme,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -517,10 +526,61 @@ pub fn corner_mark(
         ),
         State::Quiet => return None,
     };
-    Some(match news.of(id, state, motion::SLOW, cx) {
-        Some(news) if state == State::NeedsYou => motion::ripple(mark, look.needs_you, news, cx),
-        _ => mark,
-    })
+    Some(
+        match news.and_then(|news| news.of(id, state, motion::SLOW, cx)) {
+            Some(news) if state == State::NeedsYou => {
+                motion::ripple(mark, look.needs_you, news, cx)
+            }
+            _ => mark,
+        },
+    )
+}
+
+fn solid_hover_ground(base: Rgba, hover: Rgba) -> Rgba {
+    if hover.a < 1. {
+        mix(base, Rgba { a: base.a, ..hover }, hover.a)
+    } else {
+        hover
+    }
+}
+
+pub fn tile_with_corner_mark(
+    tile: impl IntoElement,
+    size: Pixels,
+    badge: CornerBadge<'_>,
+    look: &AppTheme,
+    cx: &App,
+) -> Div {
+    let badge_el =
+        corner_mark(badge.state, badge.is_live, badge.id, badge.news, look, cx).map(|mark| {
+            let is_ring = matches!(badge.state, State::Working | State::Later);
+            let (badge_size, offset) = if is_ring {
+                (px(11.), px(-4.))
+            } else {
+                (px(10.), px(-3.5))
+            };
+            div()
+                .absolute()
+                .right(offset)
+                .bottom(offset)
+                .size(badge_size)
+                .rounded_full()
+                .bg(badge.ground)
+                .when_some(badge.hover, |el, (group, hover_ground)| {
+                    let solid = solid_hover_ground(badge.ground, hover_ground);
+                    el.group_hover(group, move |style| style.bg(solid))
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(mark)
+        });
+    div()
+        .relative()
+        .flex_none()
+        .size(size)
+        .child(tile)
+        .children(badge_el)
 }
 
 pub fn dot(colour: Rgba) -> Div {
@@ -1526,4 +1586,39 @@ pub fn vertical_scroll(
                 .child(content),
         )
         .vertical_scrollbar(scroll)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn solid_hover_ground_composites_translucent_hover_opaquely() {
+        let base = Rgba {
+            r: 0.1,
+            g: 0.2,
+            b: 0.3,
+            a: 1.0,
+        };
+        let translucent = Rgba {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 0.14,
+        };
+        let composited = solid_hover_ground(base, translucent);
+        assert!((composited.a - 1.0).abs() < 1e-6);
+        assert!((composited.r - (0.1 + 0.9 * 0.14)).abs() < 1e-6);
+        assert!((composited.g - (0.2 + 0.8 * 0.14)).abs() < 1e-6);
+        assert!((composited.b - (0.3 + 0.7 * 0.14)).abs() < 1e-6);
+
+        let opaque = Rgba {
+            r: 0.4,
+            g: 0.5,
+            b: 0.6,
+            a: 1.0,
+        };
+        assert_eq!(solid_hover_ground(base, opaque), opaque);
+    }
 }
