@@ -13,7 +13,7 @@ export default defineConfig({
       { test: { name: "postgres", env: { GBOARDS_HOST: "postgres" }, include: onEachHost } },
       {
         resolve: { alias: { "cloudflare:workers": new URL("src/hosts/node/cloudflare_workers.ts", import.meta.url).pathname } },
-        test: { name: "any host", server: { deps: { inline: ["@cloudflare/workers-oauth-provider"] } }, include: ["test/setup.test.ts", "test/node_host.test.ts", "test/postgres_host.test.ts", "test/vercel_build.test.ts"] },
+        test: { name: "any host", server: { deps: { inline: ["@cloudflare/workers-oauth-provider"] } }, include: ["test/setup.test.ts", "test/node_host.test.ts", "test/postgres_host.test.ts", "test/vercel_build.test.ts", "test/waiting.test.ts"] },
       },
     ],
   },

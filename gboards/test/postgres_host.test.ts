@@ -80,6 +80,27 @@ it("keeps what a failed call wrote, as every host does", async () => {
   expect(await server().get(7).total()).toBe(-1);
 });
 
+it("never brings back what it couldn't write", async () => {
+  let isAway = false;
+  const flaky: Query = (text, values) => (isAway && text.startsWith("UPDATE") ? Promise.reject(new Error("away")) : query(text, values));
+  const counter = new PostgresObjects<Counter>(flaky, { name: "counter", type: Counter, create: (storage) => new Counter(storage) }).get(7);
+  await counter.add(1);
+  isAway = true;
+  await expect(counter.add(10)).rejects.toThrow("away");
+  isAway = false;
+  expect([await counter.total(), await server().get(7).total(), await counter.add(2)]).toEqual([1, 1, 3]);
+});
+
+it("cleans up the others when one can't be read, and tries that one later", async () => {
+  await server().get(7).add(101);
+  await server().get(8).add(101);
+  await database.query("UPDATE gboards_objects SET data = $1, alarm_at = 1 WHERE id = 7", [new Uint8Array([1, 2, 3])]);
+  await server().runAlarms(Date.now() + 5_000);
+  const left = (await database.query<{ id: number; alarm_at: number }>("SELECT id, alarm_at FROM gboards_objects")).rows;
+  expect(left.map(({ id }) => id)).toEqual([7]);
+  expect(Number(left[0]!.alarm_at)).toBeGreaterThan(Date.now());
+});
+
 it("writes nothing for a call that only reads, and keeps nothing for an ID that isn't there", async () => {
   const one = server();
   expect(await one.get(7).total()).toBe(0);

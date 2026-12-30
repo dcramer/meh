@@ -186,6 +186,17 @@ it("counts an answer sent to the agent's name", async () => {
   expect(await board.sql("SELECT * FROM threads")).toHaveLength(1);
 });
 
+it("gives the answer that somebody waited for with their last allowed call", async () => {
+  board.useOneServer();
+  const { call } = await signedIn(board, board.github.account(51, "erin", true));
+  await Promise.all(Array.from({ length: 119 }, () => call("look")));
+  const waiting = call("say", { branch: "x", text: "Last one?", wait: true });
+  while (!(await board.sql("SELECT * FROM messages")).length);
+  await ada.call("say", { branch: "tanks", text: "Yes, the last", to: "t" + (await board.sql("SELECT id FROM threads"))[0].id });
+  expect((await waiting).text).toContain("  | Yes, the last");
+  expect((await call("look")).text).toContain("called too often");
+});
+
 it("says a message was sent even if access ends while waiting", async () => {
   const dave = board.github.account(50, "dave", true);
   const { call } = await signedIn(board, dave);

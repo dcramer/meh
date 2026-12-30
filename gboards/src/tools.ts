@@ -21,13 +21,16 @@ const branch = z
 const WAIT_MS = 50_000;
 const SOON_MS = 10_000;
 
-async function waitForAnswer(board: Remote<Board>, person: Person, waiting: Waiting): Promise<Reply> {
+export async function waitForAnswer(board: Remote<Board>, person: Person, waiting: Waiting): Promise<Reply> {
   const began = Date.now();
-  let isAnswered = await board.hasAnswer(waiting);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const isLate = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), WAIT_MS)));
+  let isAnswered = await Promise.race([board.hasAnswer(waiting), isLate]);
   while (!isAnswered && Date.now() - began < WAIT_MS) {
     await new Promise((resolve) => setTimeout(resolve, Date.now() - began < SOON_MS ? 500 : 2_000));
-    isAnswered = await board.hasAnswer(waiting);
+    isAnswered = await Promise.race([board.hasAnswer(waiting), isLate]);
   }
+  clearTimeout(timer);
   return board.stopWaiting(person, waiting, isAnswered);
 }
 
@@ -95,7 +98,8 @@ export function serveTools(request: Request, env: Env, person: Person): Promise<
         },
         (args) =>
           ask(args.repository, async (board) => {
-            const reply = await board.say(person, args.branch, args.text, args.to, args.wait);
+            const mayWait = args.wait && (await env.accountOf(person.id).mayWait());
+            const reply = await board.say(person, args.branch, args.text, args.to, mayWait);
             return reply.waiting ? waitForAnswer(board, person, reply.waiting) : reply;
           }),
       );
