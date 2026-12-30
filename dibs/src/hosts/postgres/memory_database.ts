@@ -48,6 +48,6 @@ export class MemoryDatabase implements Sql {
 
 const openEmpty = () => {
   const connection = new DatabaseSync(":memory:");
-  connection.exec("PRAGMA foreign_keys = ON");
+  connection.exec("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON");
   return connection;
 };

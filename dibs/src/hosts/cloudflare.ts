@@ -13,9 +13,10 @@ interface Bindings extends Settings {
   VIEWERS: RateLimit;
   CALLERS: RateLimit;
   REGISTRATIONS: RateLimit;
+  NETWORKS: RateLimit;
 }
 
-const RATE_LIMITS = { strangers: "STRANGERS", viewers: "VIEWERS", callers: "CALLERS", registrations: "REGISTRATIONS" } as const satisfies Record<Limit, keyof Bindings>;
+const RATE_LIMITS = { strangers: "STRANGERS", viewers: "VIEWERS", callers: "CALLERS", registrations: "REGISTRATIONS", networks: "NETWORKS" } as const satisfies Record<Limit, keyof Bindings>;
 
 const storageOf = (state: DurableObjectState): Storage => ({
   id: Number(state.id.name),

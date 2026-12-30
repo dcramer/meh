@@ -6,6 +6,7 @@ const TABLES = [
   "CREATE INDEX IF NOT EXISTS dibs_objects_alarm ON dibs_objects (alarm_at)",
   `CREATE TABLE IF NOT EXISTS dibs_key_values (
      key TEXT COLLATE "C" PRIMARY KEY, value TEXT NOT NULL, metadata TEXT, expires_at BIGINT)`,
+  "CREATE INDEX IF NOT EXISTS dibs_key_values_expiry ON dibs_key_values (expires_at)",
   "CREATE UNLOGGED TABLE IF NOT EXISTS dibs_calls (id TEXT PRIMARY KEY, since BIGINT NOT NULL, count INTEGER NOT NULL)",
 ];
 const MOST_TRIES = 5;

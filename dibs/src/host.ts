@@ -25,7 +25,7 @@ export type Remote<T> = {
     : never;
 };
 
-export const CALLS_A_MINUTE = { strangers: 60, viewers: 600, callers: 120, registrations: 10 };
+export const CALLS_A_MINUTE = { strangers: 60, viewers: 600, callers: 120, registrations: 10, networks: 600 };
 export type Limit = keyof typeof CALLS_A_MINUTE;
 
 export interface Core {

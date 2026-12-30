@@ -28,10 +28,13 @@ export class PostgresObjects<Of extends Core> {
   }
 
   async runAlarms(until: number) {
-    while (Date.now() < until) {
+    for (;;) {
       const due = await this.query<{ id: string }>("SELECT id FROM dibs_objects WHERE kind = $1 AND alarm_at <= $2 ORDER BY alarm_at LIMIT $3", [this.kind.name, Date.now(), MOST_ALARMS_AT_ONCE]);
       if (!due.length) return;
-      for (const { id } of due) await this.runDue(Number(id));
+      for (const { id } of due) {
+        if (Date.now() >= until) return console.warn("cleanup_unfinished", this.kind.name);
+        await this.runDue(Number(id));
+      }
     }
   }
 

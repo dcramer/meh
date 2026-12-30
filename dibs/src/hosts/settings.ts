@@ -2,6 +2,8 @@ import type { Settings } from "../env.ts";
 
 const REQUIRED = ["PUBLIC_URL", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_PRIVATE_KEY", "GITHUB_APP_SLUG"] as const;
 
+const OPTIONAL = ["GITHUB_WEBHOOK_SECRET", "BLOCKED_ACCOUNTS", "BLOCKED_REPOSITORIES", "CLOSED", "CONTACT_URL"] as const;
+
 export interface NodeSettings extends Settings {
   dataFolder: string;
   address: string;
@@ -24,7 +26,7 @@ export function readSettings(given: Record<string, string | undefined>): NodeSet
     GITHUB_CLIENT_SECRET,
     GITHUB_PRIVATE_KEY,
     GITHUB_APP_SLUG,
-    ...(from.GITHUB_WEBHOOK_SECRET ? { GITHUB_WEBHOOK_SECRET: from.GITHUB_WEBHOOK_SECRET } : {}),
+    ...Object.fromEntries(OPTIONAL.flatMap((name) => (from[name] ? [[name, from[name]]] : []))),
     dataFolder: from.DATA_FOLDER ?? "data",
     address: from.ADDRESS ?? "127.0.0.1",
     port,

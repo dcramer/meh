@@ -1,11 +1,12 @@
-import { credentials, type Env, type Person } from "./env.ts";
+import { credentials, type Env, isBlockedAccount, isBlockedRepository, type Person } from "./env.ts";
 import { findRepository, GitHubUnavailable, type Listing, type Repository, type User } from "./github.ts";
 import type { Core, Storage } from "./host.ts";
 import { type Counts, isOverLimit } from "./limits.ts";
 import { sha256 } from "./text.ts";
 
 const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 const FRESH_MS = 10 * MINUTE;
 export const SESSION_MS = 30 * DAY;
 const UNUSED_MS = 40 * DAY;
@@ -14,6 +15,7 @@ const UNCONFIRMED_LOOKUP_MS = MINUTE / 2;
 const MOST_KEPT_LOOKUPS = 200;
 const MOST_CALLS_A_MINUTE = 120;
 const MOST_LOOKUPS_A_MINUTE = 20;
+const MOST_LOOKUPS_AN_HOUR = 150;
 const MOST_WAITS_A_MINUTE = 6;
 const MOST_WAITS_A_DAY = 200;
 const MOST_SESSIONS = 20;
@@ -63,7 +65,7 @@ export class Account implements Core {
 
   async isSignedIn(generation: number): Promise<boolean> {
     const account = this.find();
-    if (!account || account.generation !== generation) return false;
+    if (!account || account.generation !== generation || isBlockedAccount(this.env, this.storage.id)) return false;
     if (Date.now() - account.used_at > DAY) this.sql.exec("UPDATE account SET used_at = ?", Date.now());
     return true;
   }
@@ -113,14 +115,15 @@ export class Account implements Core {
     const key = name.toLowerCase();
     const known = this.lookups.get(key);
     const isKnown = known && Date.now() < known.until;
-    if (!isKnown && !this.isWithin("lookups", MOST_LOOKUPS_A_MINUTE, MINUTE)) return "too_often";
+    if (!isKnown && !(this.isWithin("lookups", MOST_LOOKUPS_A_MINUTE, MINUTE) && this.isWithin("lookups_an_hour", MOST_LOOKUPS_AN_HOUR, HOUR))) return "too_often";
     if (!isKnown && this.lookups.size >= MOST_KEPT_LOOKUPS) this.lookups.clear();
     const lookup: Lookup = isKnown ? known : { startedAt: Date.now(), until: Date.now() + UNCONFIRMED_LOOKUP_MS, found: findRepository(credentials(this.env), name) };
     this.lookups.set(key, lookup);
     try {
       const found = await lookup.found;
       lookup.id = found?.id;
-      return found;
+      if (found && this.uses(found.id)) lookup.until = Math.max(lookup.until, lookup.startedAt + LOOKUP_MS);
+      return found && isBlockedRepository(this.env, found.id) ? null : found;
     } catch (error) {
       if (this.lookups.get(key) === lookup) this.lookups.delete(key);
       if (!(error instanceof GitHubUnavailable)) throw error;
@@ -136,6 +139,10 @@ export class Account implements Core {
   async repositories(): Promise<Repository[]> {
     if (!this.isKept) return [];
     return this.sql.exec<{ id: number; name: string }>("SELECT id, name FROM repositories ORDER BY used_at DESC, name COLLATE NOCASE").toArray();
+  }
+
+  async lists(repository: number): Promise<boolean> {
+    return this.isKept && this.sql.exec("SELECT 1 FROM repositories WHERE id = ? AND is_listed = 1", repository).toArray().length > 0;
   }
 
   async useRepository(id: number, name: string) {
@@ -191,6 +198,10 @@ export class Account implements Core {
       )
       .one();
     return count <= most;
+  }
+
+  private uses(repository: number): boolean {
+    return this.isKept && this.sql.exec("SELECT 1 FROM repositories WHERE id = ? AND used_at > 0", repository).toArray().length > 0;
   }
 
   private keepRepository(id: number, name: string, isListed: boolean) {

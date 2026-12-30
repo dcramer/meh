@@ -6,7 +6,7 @@ import { asRequest, send, visitorOf } from "./http.ts";
 
 export interface Listener {
   listen(incoming: IncomingMessage, outgoing: ServerResponse): Promise<void>;
-  purgeExpired(): Promise<void>;
+  purgeExpired(until?: number): Promise<void>;
 }
 
 export function createListener(settings: Settings, envOf: () => Env, { isBehindProxy, files }: { isBehindProxy: boolean; files?: PublicFiles }): Listener {
@@ -40,6 +40,6 @@ export function createListener(settings: Settings, envOf: () => Env, { isBehindP
         else outgoing.writeHead(500).end("Something went wrong");
       }
     },
-    purgeExpired: () => server.purgeExpired(envOf()),
+    purgeExpired: (until) => server.purgeExpired(envOf(), until),
   };
 }

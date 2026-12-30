@@ -137,13 +137,16 @@ main{padding-block:31px 50px}
 .toggle>span:not(.preview){flex:0 1 auto;max-width:60%}
 .preview>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .conversation p{white-space:pre-wrap}
+.delete{grid-column:2/-1}
+.delete button{min-height:28px;color:var(--muted);font-size:12px}
+.delete button:hover{text-decoration:underline;text-underline-offset:4px}
 .landed .by{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .brand:hover{text-decoration:none}
 .live.away{color:var(--muted)}
 .live.away:before{background:var(--muted)}
 .empty,.quiet{color:var(--muted)}
 .empty{padding:21px 0;font-size:16px}
-.earlier{color:var(--muted);font:12px var(--mono);margin-bottom:18px}
+.earlier,.conversation .earlier{color:var(--muted);font:12px var(--mono);margin-bottom:18px}
 nav form{display:flex}
 nav button{color:var(--muted);padding-block:8px}
 nav button:hover{text-decoration:underline;text-underline-offset:4px}
@@ -155,15 +158,19 @@ nav button:hover{text-decoration:underline;text-underline-offset:4px}
 .plain code{font:14px var(--mono);overflow-wrap:anywhere;color:var(--ink)}
 .plain .quiet{font-size:15px;margin-top:34px;padding-top:18px;border-top:1px solid var(--line)}
 .plain form{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px}
+.plain h2{margin-top:44px}
 .plain button,.action{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;background:var(--black);color:var(--white);border:1px solid var(--black);font:bold 14px var(--mono)}
 .action:hover{text-decoration:none}
 .plain button:hover,.action:hover{opacity:.86}
 .plain button.other{background:none;color:var(--ink);border-color:var(--line)}
-.plain input:not([type=hidden]){flex:1;min-width:0;min-height:44px;padding:0 13px;border:1px solid var(--muted);border-radius:0;background:var(--bg);color:var(--ink);font:16px var(--mono)}
+.plain select,.plain input:not([type=hidden]){flex:1;min-width:0;min-height:44px;padding:0 13px;border:1px solid var(--muted);border-radius:0;background:var(--bg);color:var(--ink);font:16px var(--mono)}
 .plain ul{border-top:1px solid var(--line);margin-top:24px}
 .plain li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
 .plain li form{margin:0 0 0 auto}
 .plain li button{min-height:34px;padding-inline:12px;font-size:12px}
+.plain .messages p{flex-basis:100%;margin:0;font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
+.messages strong{font:bold 13px var(--mono);overflow-wrap:anywhere;min-width:0}
+.messages a,.earlier a,.heading a{text-decoration:underline;text-underline-offset:4px}
 .plain p.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}
 .action.other{background:none;color:var(--ink);border-color:var(--line)}
 .plain .projects{border-top:2px solid var(--ink)}

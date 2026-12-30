@@ -42,7 +42,7 @@ export class Database implements Sql {
     if (this.connection) return this.connection;
     const connection = new DatabaseSync(this.file, { timeout: 5_000 });
     chmodSync(this.file, 0o600);
-    connection.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON");
+    connection.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON");
     this.connection = connection;
     return connection;
   }

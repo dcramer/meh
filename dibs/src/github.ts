@@ -1,6 +1,7 @@
 const SITE = "https://github.com";
 const API = "https://api.github.com";
 const TIMEOUT_MS = 10_000;
+const FEW_CALLS_LEFT = 500;
 const CONNECTED_MS = 50 * 60_000;
 const DESCRIBED_MS = 60_000;
 const PAGE = 100;
@@ -171,7 +172,7 @@ export class RepositoryApp {
     return described;
   }
 
-  async findPusher(id: number): Promise<{ login: string; canPush: boolean } | null> {
+  async findPusher(id: number): Promise<{ login: string; canPush: boolean; isAdmin: boolean } | null> {
     const found = await this.get(`/user/${id}`);
     if (!found) return null;
     const user = asUser(found);
@@ -180,8 +181,9 @@ export class RepositoryApp {
       permission?: unknown;
       user?: { id?: unknown };
     } | null;
-    const canPush = access?.user?.id === id && (access.permission === "admin" || access.permission === "write");
-    return { login: user.login, canPush };
+    const isTheirs = access?.user?.id === id;
+    const isAdmin = isTheirs && access.permission === "admin";
+    return { login: user.login, canPush: isAdmin || (isTheirs && access.permission === "write"), isAdmin };
   }
 
   async findUser(login: string): Promise<User | null> {
@@ -301,11 +303,14 @@ async function read(response: Response): Promise<unknown> {
 
 async function send(url: string, init: RequestInit): Promise<Response> {
   try {
-    return await fetch(url, {
+    const response = await fetch(url, {
       ...init,
       headers: { ...(init.headers as Record<string, string>), "User-Agent": "dibs" },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+    const left = response.headers.get("X-RateLimit-Remaining");
+    if (left !== null && Number(left) < FEW_CALLS_LEFT) console.warn("github_calls_left", left, response.headers.get("X-RateLimit-Resource"));
+    return response;
   } catch {
     throw new GitHubUnavailable("GitHub couldn't be reached");
   }
