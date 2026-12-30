@@ -1,6 +1,6 @@
 use meh_proto::{event::EventKind, id::QuestionId};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 const MULTI_SELECT_HINT: &str = " (pick one, or reply with comma-separated choices)";
 
@@ -85,6 +85,59 @@ pub enum FormRequest {
     Form(Vec<FormField>),
     Decline,
     UnsupportedMode,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum FormStep {
+    Retry(AnswerError),
+    Next,
+    Complete(Map<String, Value>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormState {
+    fields: VecDeque<FormField>,
+    error: Option<AnswerError>,
+    content: Map<String, Value>,
+}
+
+impl FormState {
+    pub fn new(fields: Vec<FormField>) -> Self {
+        Self {
+            fields: fields.into(),
+            error: None,
+            content: Map::new(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.fields.is_empty()
+    }
+
+    pub fn current_asked(&self, id: QuestionId) -> Option<EventKind> {
+        let field = self.fields.front()?;
+        Some(match &self.error {
+            Some(error) => field.to_asked_with_error(id, error),
+            None => field.to_asked(id),
+        })
+    }
+
+    pub fn answer(&mut self, text: &str) -> FormStep {
+        let Some(field) = self.fields.front() else {
+            return FormStep::Complete(std::mem::take(&mut self.content));
+        };
+        if let Err(error) = field.record_answer(text, &mut self.content) {
+            self.error = Some(error.clone());
+            return FormStep::Retry(error);
+        }
+        self.error = None;
+        self.fields.pop_front();
+        if self.fields.is_empty() {
+            FormStep::Complete(std::mem::take(&mut self.content))
+        } else {
+            FormStep::Next
+        }
+    }
 }
 
 impl FormField {
@@ -822,6 +875,54 @@ mod tests {
                 json!({"name": "app", "retries": 1, "ratio": 0.5, "tags": ["a", "b"]})
             )
             .unwrap()
+        );
+    }
+
+    #[test]
+    fn form_state_retries_invalid_answers_preserves_prior_answers_and_completes() {
+        let params = json!({
+            "mode": "form",
+            "requestedSchema": {
+                "type": "object",
+                "required": ["q1", "q2"],
+                "properties": {
+                    "q1": {"type": "boolean", "title": "Continue?"},
+                    "q2": {"type": "integer", "title": "Count"}
+                }
+            }
+        });
+        let FormRequest::Form(fields) = parse_form_request(&params) else {
+            panic!("expected form");
+        };
+        let mut form = FormState::new(fields);
+        assert!(!form.is_empty());
+
+        let first = form.current_asked(QuestionId::made_at(1)).unwrap();
+        assert!(matches!(
+            first,
+            EventKind::Asked { ref question, .. } if question == "Continue?"
+        ));
+
+        assert_eq!(form.answer("yes"), FormStep::Next);
+        assert_eq!(
+            form.answer("not-a-number"),
+            FormStep::Retry(AnswerError::InvalidInteger)
+        );
+        let retry = form.current_asked(QuestionId::made_at(2)).unwrap();
+        assert!(matches!(
+            retry,
+            EventKind::Asked { ref question, .. }
+                if question == "Count (answer must be a whole number)"
+        ));
+
+        let FormStep::Complete(content) = form.answer("42") else {
+            panic!("expected completion");
+        };
+        assert!(form.is_empty());
+        assert_eq!(form.current_asked(QuestionId::made_at(3)), None);
+        assert_eq!(
+            accept_result(content),
+            json!({"action": "accept", "content": {"q1": true, "q2": 42}})
         );
     }
 }

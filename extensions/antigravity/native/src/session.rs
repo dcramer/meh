@@ -8,7 +8,8 @@ use meh_acp::{AgentCapabilities, ClientCapabilities, Translator, config_options,
 use meh_harness::{
     Capabilities, Cloud, LiveAgent, NotSent, NotStarted, Output, Reply, SignInSpec,
     elicitation::{
-        FormField, FormRequest, accept_result, cancel_result, decline_result, parse_form_request,
+        FormRequest, FormState, FormStep, accept_result, cancel_result, decline_result,
+        parse_form_request,
     },
     now_ms,
     process::Process,
@@ -23,7 +24,7 @@ use meh_proto::{
     profile::{Account, Model},
     skills::Skill,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     path::{Path, PathBuf},
@@ -252,9 +253,8 @@ struct Asked {
 struct PendingElicitation {
     request_id: Value,
     tool_call_id: Option<String>,
-    current: Option<(QuestionId, FormField)>,
-    remaining: VecDeque<FormField>,
-    content: Map<String, Value>,
+    current: Option<QuestionId>,
+    form: FormState,
     answered_handovers: Vec<String>,
 }
 
@@ -306,19 +306,18 @@ impl State {
     }
 
     fn emit_next_question(&mut self, outputs: &mpsc::UnboundedSender<Output>) {
-        let Some(field) = self
+        if self
             .elicitations
-            .front_mut()
-            .filter(|pending| pending.current.is_none())
-            .and_then(|pending| pending.remaining.pop_front())
-        else {
+            .front()
+            .is_none_or(|pending| pending.current.is_some() || pending.form.is_empty())
+        {
             return;
-        };
-        let id = self.next_question_id();
-        let _ = outputs.send(Output::FormQuestion(field.to_asked(id)));
-        if let Some(pending) = self.elicitations.front_mut() {
-            pending.current = Some((id, field));
         }
+        let id = self.next_question_id();
+        let pending = self.elicitations.front_mut().unwrap();
+        let asked = pending.form.current_asked(id).unwrap();
+        let _ = outputs.send(Output::FormQuestion(asked));
+        pending.current = Some(id);
     }
 
     fn cancel_elicitations(&mut self, peer: &Peer) -> Vec<Output> {
@@ -585,12 +584,7 @@ impl Session {
     fn answer(&self, question: QuestionId, answer: &str) -> Result<()> {
         let outputs = self.outputs.upgrade().ok_or(SessionError::NotRunning)?;
         let mut state = self.state.lock().unwrap();
-        let matches_question = |pending: &PendingElicitation| {
-            pending
-                .current
-                .as_ref()
-                .is_some_and(|(id, _)| *id == question)
-        };
+        let matches_question = |pending: &PendingElicitation| pending.current == Some(question);
         if !state.elicitations.front().is_some_and(matches_question) {
             return Err(SessionError::NoQuestion);
         }
@@ -598,50 +592,47 @@ impl Session {
             return Err(SessionError::NotRunning);
         }
         let mut pending = state.elicitations.pop_front().unwrap();
-        let (_, field) = pending.current.take().unwrap();
-        if let Err(error) = field.record_answer(answer, &mut pending.content) {
-            let retry_id = state.next_question_id();
-            let _ = outputs.send(heard(question.to_string()));
-            let _ = outputs.send(Output::FormQuestion(
-                field.to_asked_with_error(retry_id, &error),
-            ));
-            pending.current = Some((retry_id, field));
-            state.elicitations.push_front(pending);
-            return Ok(());
-        }
-        if pending.remaining.is_empty() {
-            if self
-                .peer
-                .respond(pending.request_id, accept_result(pending.content))
-                .is_err()
-            {
-                for handover in pending.answered_handovers {
-                    let _ = outputs.send(Output::Dropped(handover));
-                }
-                return Err(SessionError::NotRunning);
+        pending.current = None;
+        match pending.form.answer(answer) {
+            FormStep::Retry(_) => {
+                let retry_id = state.next_question_id();
+                let _ = outputs.send(heard(question.to_string()));
+                let _ = outputs.send(Output::FormQuestion(
+                    pending.form.current_asked(retry_id).unwrap(),
+                ));
+                pending.current = Some(retry_id);
+                state.elicitations.push_front(pending);
             }
-            pending.answered_handovers.push(question.to_string());
-            state
-                .in_flight_answers
-                .push((pending.tool_call_id, pending.answered_handovers));
-            state.emit_next_question(&outputs);
-            return Ok(());
+            FormStep::Next => {
+                pending.answered_handovers.push(question.to_string());
+                state.elicitations.push_front(pending);
+                state.emit_next_question(&outputs);
+            }
+            FormStep::Complete(content) => {
+                if self
+                    .peer
+                    .respond(pending.request_id, accept_result(content))
+                    .is_err()
+                {
+                    for handover in pending.answered_handovers {
+                        let _ = outputs.send(Output::Dropped(handover));
+                    }
+                    return Err(SessionError::NotRunning);
+                }
+                pending.answered_handovers.push(question.to_string());
+                state
+                    .in_flight_answers
+                    .push((pending.tool_call_id, pending.answered_handovers));
+                state.emit_next_question(&outputs);
+            }
         }
-        pending.answered_handovers.push(question.to_string());
-        state.elicitations.push_front(pending);
-        state.emit_next_question(&outputs);
         Ok(())
     }
 
     fn dismiss(&self, question: QuestionId) -> Result<()> {
         let outputs = self.outputs.upgrade().ok_or(SessionError::NotRunning)?;
         let mut state = self.state.lock().unwrap();
-        let matches_question = |pending: &PendingElicitation| {
-            pending
-                .current
-                .as_ref()
-                .is_some_and(|(id, _)| *id == question)
-        };
+        let matches_question = |pending: &PendingElicitation| pending.current == Some(question);
         if !state.elicitations.front().is_some_and(matches_question) {
             return Err(SessionError::NoQuestion);
         }
@@ -873,8 +864,7 @@ impl Pump {
                         request_id: id,
                         tool_call_id,
                         current: None,
-                        remaining: fields.into(),
-                        content: Map::new(),
+                        form: FormState::new(fields),
                         answered_handovers: Vec::new(),
                     });
                     state.emit_next_question(&self.outputs);

@@ -4,7 +4,7 @@ use crate::{
     store::{Change, Local},
     worker::elicitation::Form,
 };
-use meh_harness::elicitation::{accept_result, decline_result};
+use meh_harness::elicitation::{FormStep, accept_result, decline_result};
 use meh_proto::{event::EventKind, id::QuestionId};
 use std::collections::VecDeque;
 
@@ -117,10 +117,8 @@ impl Actor {
             return;
         };
         let id = QuestionId::made_at(now_ms());
-        let field = &form.fields[0];
-        let asked = match &form.error {
-            Some(error) => field.to_asked_with_error(id, error),
-            None => field.to_asked(id),
+        let Some(asked) = form.state.current_asked(id) else {
+            return;
         };
         let mut local = self.next_local();
         local.elicitation = Some(id);
@@ -161,16 +159,11 @@ impl Actor {
             let _ = form.reply.send(decline_result());
             return Ok(());
         };
-        form.error = form.fields[0]
-            .record_answer(answer, &mut form.content)
-            .err();
-        if form.error.is_none() {
-            form.fields.pop_front();
-        }
-        if form.fields.is_empty() {
-            let _ = form.reply.send(accept_result(form.content));
-        } else {
-            self.forms.push_front(form);
+        match form.state.answer(answer) {
+            FormStep::Retry(_) | FormStep::Next => self.forms.push_front(form),
+            FormStep::Complete(content) => {
+                let _ = form.reply.send(accept_result(content));
+            }
         }
         Ok(())
     }

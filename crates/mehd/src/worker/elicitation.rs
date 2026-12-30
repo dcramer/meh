@@ -1,12 +1,12 @@
 use super::{Command, Shared, Worker};
 use crate::now_ms;
 use meh_harness::elicitation::{
-    FormField, FormRequest, cancel_result, decline_result, parse_form_request,
+    FormRequest, FormState, cancel_result, decline_result, parse_form_request,
 };
 use meh_link::api::gateway_rpc::Elicit;
 use meh_proto::id::{QuestionId, ThreadId};
-use serde_json::{Map, Value};
-use std::{collections::VecDeque, sync::Arc};
+use serde_json::Value;
+use std::sync::Arc;
 use tokio::sync::{oneshot, watch};
 
 pub(crate) struct ConnectorCall {
@@ -35,9 +35,7 @@ impl Drop for ConnectorCall {
 pub(super) struct Form {
     pub call: QuestionId,
     pub sequence: Option<u64>,
-    pub fields: VecDeque<FormField>,
-    pub error: Option<meh_harness::elicitation::AnswerError>,
-    pub content: Map<String, Value>,
+    pub state: FormState,
     pub reply: oneshot::Sender<Value>,
 }
 
@@ -101,9 +99,7 @@ impl Worker {
         let form = Form {
             call,
             sequence,
-            error: None,
-            fields: fields.into(),
-            content: Map::new(),
+            state: FormState::new(fields),
             reply,
         };
         let ask = async {

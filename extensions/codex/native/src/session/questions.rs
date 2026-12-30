@@ -2,7 +2,8 @@ use super::{Result, SessionError};
 use meh_harness::{
     Output,
     elicitation::{
-        FormField, FormRequest, accept_result, cancel_result, decline_result, parse_form_request,
+        FormRequest, FormState, FormStep, accept_result, cancel_result, decline_result,
+        parse_form_request,
     },
     now_ms,
     rpc::Peer,
@@ -14,14 +15,14 @@ use tokio::sync::mpsc::UnboundedSender;
 
 pub(super) enum Fields {
     UserInput(VecDeque<Value>),
-    Form(VecDeque<FormField>),
+    Form(FormState),
 }
 
 pub(super) fn form(params: &Value, active: bool) -> std::result::Result<Fields, Value> {
     match parse_form_request(params) {
         FormRequest::Decline | FormRequest::UnsupportedMode => Err(form_reply(decline_result())),
         FormRequest::Form(_) if !active => Err(form_reply(cancel_result())),
-        FormRequest::Form(fields) => Ok(Fields::Form(fields.into())),
+        FormRequest::Form(fields) => Ok(Fields::Form(FormState::new(fields))),
     }
 }
 
@@ -80,7 +81,7 @@ impl Questions {
         let id = self.next_id();
         let event = match &self.pending[0].fields {
             Fields::UserInput(questions) => Output::Event(user_input(id, &questions[0])),
-            Fields::Form(fields) => Output::FormQuestion(fields[0].to_asked(id)),
+            Fields::Form(form) => Output::FormQuestion(form.current_asked(id).unwrap()),
         };
         self.current = Some(id);
         let _ = outputs.send(event);
@@ -115,22 +116,18 @@ impl Questions {
                 settle(outputs, std::mem::take(&mut pending.handovers), false);
                 Some(form_reply(decline_result()))
             }
-            Fields::Form(fields) => {
-                if let Err(error) = fields[0].record_answer(text, &mut pending.answers) {
+            Fields::Form(form) => match form.answer(text) {
+                FormStep::Retry(_) => {
                     let retry = self.next_id();
                     let _ = outputs.send(heard(question.to_string()));
-                    let _ = outputs.send(Output::FormQuestion(
-                        fields[0].to_asked_with_error(retry, &error),
-                    ));
+                    let _ = outputs.send(Output::FormQuestion(form.current_asked(retry).unwrap()));
                     self.current = Some(retry);
                     self.pending.push_front(pending);
                     return Ok(());
                 }
-                fields.pop_front();
-                fields
-                    .is_empty()
-                    .then(|| form_reply(accept_result(std::mem::take(&mut pending.answers))))
-            }
+                FormStep::Next => None,
+                FormStep::Complete(content) => Some(form_reply(accept_result(content))),
+            },
         };
         if let Some(reply) = reply {
             if peer.respond(pending.request.clone(), reply).is_err() {
