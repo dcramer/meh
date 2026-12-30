@@ -108,15 +108,8 @@ struct UpdateInput {
     brief: Option<String>,
     link_projects: Option<Vec<String>>,
     unlink_projects: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "deserialize_icon_field")]
+    #[serde(default, deserialize_with = "meh_proto::compat_serde::double_option")]
     icon: Option<Option<IconInput>>,
-}
-
-fn deserialize_icon_field<'de, D>(deserializer: D) -> Result<Option<Option<IconInput>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Option::<IconInput>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Serialize)]

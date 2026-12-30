@@ -132,15 +132,6 @@ pub struct FollowLivingArtifact {
 
 endpoint!(FollowLivingArtifact: GET "/v2/living-artifacts/{artifact}/events" (artifact), Read => Live<LivingArtifactEvent>);
 
-fn deserialize_optional_nullable_string<'de, D>(
-    deserializer: D,
-) -> Result<Option<Option<String>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Option::<String>::deserialize(deserializer).map(Some)
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum ManageArtifactAction {
@@ -164,7 +155,7 @@ pub enum ManageArtifactAction {
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_optional_nullable_string"
+            deserialize_with = "meh_proto::compat_serde::double_option"
         )]
         icon: Option<Option<String>>,
     },

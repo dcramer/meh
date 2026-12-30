@@ -10,6 +10,14 @@ use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 use std::{cell::Cell, collections::BTreeMap};
 
+pub fn double_option<'de, D, T>(from: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(from).map(Some)
+}
+
 pub fn known<'de, D, K, V>(from: D) -> Result<BTreeMap<K, V>, D::Error>
 where
     D: Deserializer<'de>,
@@ -73,6 +81,14 @@ pub mod lenient_de {
         all.into_iter()
             .filter_map(|its| one(its).transpose())
             .collect()
+    }
+
+    pub fn double_option<'de, D, T>(from: D) -> Result<Option<Option<T>>, D::Error>
+    where
+        D: Deserializer<'de>,
+        T: Deserialize<'de>,
+    {
+        Option::<T>::deserialize(from).map(Some)
     }
 
     pub fn known<'de, D, K, V>(from: D) -> Result<BTreeMap<K, V>, D::Error>
@@ -194,5 +210,20 @@ mod tests {
         let first: PrId = "acme/api#1".parse().unwrap();
         assert!(one_each.keys().eq([&first]));
         assert_eq!(some_each, [(first, vec![1, 2])].into());
+    }
+
+    #[test]
+    fn double_option_distinguishes_omitted_null_and_value() {
+        #[derive(Debug, PartialEq, Eq, Deserialize)]
+        struct Patch {
+            #[serde(default, deserialize_with = "double_option")]
+            icon: Option<Option<String>>,
+        }
+        let omitted: Patch = serde_json::from_str("{}").unwrap();
+        let cleared: Patch = serde_json::from_str(r#"{"icon":null}"#).unwrap();
+        let set: Patch = serde_json::from_str(r#"{"icon":"star"}"#).unwrap();
+        assert_eq!(omitted.icon, None);
+        assert_eq!(cleared.icon, Some(None));
+        assert_eq!(set.icon, Some(Some("star".to_owned())));
     }
 }

@@ -1,0 +1,36 @@
+id: double-option-deserializer
+language: rust
+severity: error
+message: >-
+  Default serde turns JSON null into None instead of Some(None) for Option<Option<T>>. Add
+  #[serde(default, deserialize_with = "meh_proto::compat_serde::double_option")] (or skip_deserializing).
+files: ['crates/**/*.rs', 'extensions/*/native/**/*.rs']
+rule:
+  kind: field_declaration
+  has:
+    field: type
+    regex: '^(?:(?:std|core)::option::)?Option\s*<\s*(?:(?:std|core)::option::)?Option\s*<'
+  inside:
+    any:
+      - kind: struct_item
+      - kind: enum_item
+    stopBy: end
+    follows:
+      kind: attribute_item
+      regex: 'derive\([^)]*\bDeserialize\b'
+      stopBy:
+        not:
+          any:
+            - kind: attribute_item
+            - kind: line_comment
+            - kind: block_comment
+  not:
+    follows:
+      kind: attribute_item
+      regex: '\b(deserialize_with|with|skip|skip_deserializing)\b'
+      stopBy:
+        not:
+          any:
+            - kind: attribute_item
+            - kind: line_comment
+            - kind: block_comment

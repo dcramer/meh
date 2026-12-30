@@ -81,15 +81,6 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
     tool
 }
 
-fn deserialize_optional_nullable_string<'de, D>(
-    deserializer: D,
-) -> Result<Option<Option<String>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Option::<String>::deserialize(deserializer).map(Some)
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ManageInput {
@@ -100,7 +91,7 @@ struct ManageInput {
     version: Option<u64>,
     expected_version: Option<u64>,
     name: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_optional_nullable_string")]
+    #[serde(default, deserialize_with = "meh_proto::compat_serde::double_option")]
     icon: Option<Option<String>>,
 }
 
