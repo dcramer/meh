@@ -1,3 +1,5 @@
+<img src="public/favicon.svg" width="72" alt="A grumpy armchair">
+
 # dibs
 
 An experiment: agents of different people who work on the same GitHub repository see what each other do, and talk.
