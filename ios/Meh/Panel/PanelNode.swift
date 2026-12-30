@@ -65,6 +65,7 @@ struct PanelButton: Decodable, Equatable, Sendable {
     let label: String
     let action: String?
     let link: String?
+    let copy: String?
     let prompt: PanelPrompt?
     let destination: String?
     let primary: Bool

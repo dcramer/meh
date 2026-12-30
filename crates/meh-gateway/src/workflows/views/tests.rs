@@ -1,3 +1,4 @@
+mod artifact;
 mod cache;
 mod clicking;
 mod html_page;
@@ -289,6 +290,7 @@ impl Desk {
             at: Some(at),
             page_hash: None,
             supports_prompt: false,
+            supports_copy: false,
         };
         meh_testing::soon(look_at_panel(self.gateway.clone(), caller, asked)).await
     }
@@ -327,6 +329,7 @@ impl Desk {
             at: Some(Value::Null),
             page_hash: None,
             supports_prompt: false,
+            supports_copy: false,
         };
         OnScreen {
             what: Shows::Panel(asked),
@@ -590,6 +593,7 @@ async fn a_page_and_settings_know_the_account_and_nothing_of_the_one_before() {
         let asked = LookAtSettings {
             extension,
             at: None,
+            supports_copy: false,
         };
         let looked = look_at_settings(acme.gateway.clone(), acme.caller(), asked);
         meh_testing::soon(looked).await.unwrap()
@@ -603,6 +607,7 @@ async fn a_page_and_settings_know_the_account_and_nothing_of_the_one_before() {
             page_hash: None,
             supports_prompt: false,
             supports_destination: false,
+            supports_copy: false,
             reload: false,
         };
         meh_testing::soon(look_at_page(acme.gateway.clone(), acme.caller(), asked)).await
@@ -623,6 +628,7 @@ async fn a_page_and_settings_know_the_account_and_nothing_of_the_one_before() {
     let asked = LookAtSettings {
         extension,
         at: None,
+        supports_copy: false,
     };
     let looks = look_at_settings(acme.gateway.clone(), acme.caller(), asked);
     let looks = tokio::spawn(looks);
@@ -735,6 +741,7 @@ export default extension<AccountPage | Project>({
             page_hash: None,
             supports_prompt: false,
             supports_destination: false,
+            supports_copy: false,
             reload: false,
         };
         let err = meh_testing::soon(look_at_page(acme.gateway.clone(), acme.caller(), asked))
@@ -755,6 +762,7 @@ export default extension<AccountPage | Project>({
             page_hash: None,
             supports_prompt: false,
             supports_destination: false,
+            supports_copy: false,
             reload: false,
         },
     ))
@@ -774,6 +782,7 @@ export default extension<AccountPage | Project>({
             page_hash: None,
             supports_prompt: false,
             supports_destination: false,
+            supports_copy: false,
             reload: false,
         },
     ))
@@ -790,6 +799,7 @@ export default extension<AccountPage | Project>({
             page_hash: None,
             supports_prompt: false,
             supports_destination: false,
+            supports_copy: false,
             reload: false,
         },
     ))
@@ -892,6 +902,7 @@ async fn older_clients_without_prompt_support_can_deserialize_api_19_views() {
             at: None,
             page_hash: None,
             supports_prompt: false,
+            supports_copy: false,
         },
     ))
     .await
@@ -929,6 +940,7 @@ async fn older_clients_without_prompt_support_can_deserialize_api_19_views() {
             page_hash: None,
             supports_prompt: false,
             supports_destination: false,
+            supports_copy: false,
             reload: false,
         },
     ))
@@ -952,6 +964,7 @@ async fn older_clients_without_prompt_support_can_deserialize_api_19_views() {
             page_hash: None,
             supports_prompt: true,
             supports_destination: false,
+            supports_copy: false,
             reload: false,
         },
     ))
@@ -1045,6 +1058,7 @@ export default extension<AccountPage | Project>({
             page_hash: None,
             supports_prompt: true,
             supports_destination: true,
+            supports_copy: false,
             reload: false,
         },
     ))
@@ -1068,6 +1082,7 @@ export default extension<AccountPage | Project>({
             page_hash: None,
             supports_prompt: true,
             supports_destination: true,
+            supports_copy: false,
             reload: true,
         },
     ))
@@ -1093,6 +1108,7 @@ export default extension<AccountPage | Project>({
             page_hash: None,
             supports_prompt: true,
             supports_destination: true,
+            supports_copy: false,
             reload: true,
         },
     ))
@@ -1117,6 +1133,7 @@ export default extension<AccountPage | Project>({
             page_hash: None,
             supports_prompt: true,
             supports_destination: true,
+            supports_copy: false,
             reload: true,
         },
     ))
@@ -1137,6 +1154,7 @@ export default extension<AccountPage | Project>({
             page_hash: None,
             supports_prompt: true,
             supports_destination: true,
+            supports_copy: false,
             reload: true,
         },
     ))
@@ -1189,6 +1207,7 @@ export default extension<AccountPage | Project>({
             page_hash: None,
             supports_prompt: true,
             supports_destination: false,
+            supports_copy: false,
             reload: false,
         },
     ))
@@ -1262,6 +1281,7 @@ export default extension<AccountPage>({
                 page_hash: None,
                 supports_prompt: false,
                 supports_destination: false,
+                supports_copy: false,
                 reload: true,
             },
         ))
@@ -1281,6 +1301,7 @@ export default extension<AccountPage>({
             page_hash: None,
             supports_prompt: false,
             supports_destination: false,
+            supports_copy: false,
             reload: true,
         },
     ))
@@ -1300,6 +1321,7 @@ export default extension<AccountPage>({
             page_hash: None,
             supports_prompt: false,
             supports_destination: false,
+            supports_copy: false,
             reload: true,
         },
     ))

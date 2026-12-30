@@ -366,7 +366,7 @@ impl GraphBox {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Button {
     pub label: String,
@@ -378,6 +378,58 @@ pub struct Button {
     pub confirm: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<Asks>,
+}
+
+impl<'de> Deserialize<'de> for Button {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut map = serde_json::Map::<String, Value>::deserialize(deserializer)?;
+        let label = map
+            .remove("label")
+            .ok_or_else(|| serde::de::Error::missing_field("label"))
+            .and_then(|v| String::deserialize(v).map_err(serde::de::Error::custom))?;
+        let primary = match map.remove("primary") {
+            Some(v) => bool::deserialize(v).map_err(serde::de::Error::custom)?,
+            None => false,
+        };
+        let confirm = match map.remove("confirm") {
+            Some(Value::Null) | None => None,
+            Some(v) => Some(String::deserialize(v).map_err(serde::de::Error::custom)?),
+        };
+        let ask = match map.remove("ask") {
+            Some(Value::Null) | None => None,
+            Some(v) => Some(Asks::deserialize(v).map_err(serde::de::Error::custom)?),
+        };
+        let known_count = ["action", "link", "copy", "prompt", "destination"]
+            .into_iter()
+            .filter(|k| map.contains_key(*k))
+            .count();
+        let does = if known_count > 1 {
+            return Err(serde::de::Error::custom(
+                "button has more than one action kind",
+            ));
+        } else if let Some(v) = map.remove("action") {
+            Does::Action(v)
+        } else if let Some(v) = map.remove("link") {
+            Does::Link(String::deserialize(v).map_err(serde::de::Error::custom)?)
+        } else if let Some(v) = map.remove("copy") {
+            Does::Copy(String::deserialize(v).map_err(serde::de::Error::custom)?)
+        } else if let Some(v) = map.remove("prompt") {
+            Does::Prompt(PromptTarget::deserialize(v).map_err(serde::de::Error::custom)?)
+        } else if let Some(v) = map.remove("destination") {
+            Does::Destination(PageDestination::deserialize(v).map_err(serde::de::Error::custom)?)
+        } else if !map.is_empty() {
+            Does::Unknown
+        } else {
+            return Err(serde::de::Error::custom("button is missing what it does"));
+        };
+        Ok(Self {
+            label,
+            does,
+            primary,
+            confirm,
+            ask,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -406,14 +458,20 @@ impl Asks {
     }
 }
 
+pub const MAX_COPY_BYTES: usize = 16 * 1024;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Does {
     Action(Value),
     Link(String),
+    Copy(String),
     Prompt(PromptTarget),
     Destination(PageDestination),
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -509,10 +567,18 @@ impl View {
         const CHART_VALUES: &str =
             "each series in ui.chart needs a finite non-negative number or null for every label";
         const CHART_MARKERS: &str = "ui.chart takes at most 12 markers within its labels";
+        const COPY_TOO_LONG: &str = "ui.copy text must be non-empty and at most 16 KiB";
         let asks = |button: &Button| button.ask.is_some();
         let button_mistake = |button: &Button| match &button.does {
             Does::Prompt(prompt) => prompt.mistake(),
-            Does::Action(_) | Does::Link(_) | Does::Destination(_) => None,
+            Does::Copy(text) if text.is_empty() || text.len() > MAX_COPY_BYTES => {
+                Some(COPY_TOO_LONG)
+            }
+            Does::Action(_)
+            | Does::Link(_)
+            | Does::Copy(_)
+            | Does::Destination(_)
+            | Does::Unknown => None,
         };
         match self {
             Self::Column { children } if children.iter().any(Self::is_html) => Some(IS_WHOLE),
@@ -731,7 +797,11 @@ impl View {
         fn of_button(button: &Button) -> Option<&PageDestination> {
             match &button.does {
                 Does::Destination(dest) => Some(dest),
-                Does::Action(_) | Does::Link(_) | Does::Prompt(_) => None,
+                Does::Action(_)
+                | Does::Link(_)
+                | Does::Copy(_)
+                | Does::Prompt(_)
+                | Does::Unknown => None,
             }
         }
         match self {
@@ -771,6 +841,23 @@ impl View {
         let keep = |button: &Button| !matches!(button.does, Does::Prompt(_));
         match self {
             Self::Column { children } => children.iter_mut().for_each(Self::strip_prompts),
+            Self::Buttons { buttons } => buttons.retain(keep),
+            Self::Nothing { button, .. } => {
+                button.take_if(|button| !keep(button));
+            }
+            Self::Rows { rows, .. } => {
+                for row in rows {
+                    row.buttons.retain(keep);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn strip_copies(&mut self) {
+        let keep = |button: &Button| !matches!(button.does, Does::Copy(_));
+        match self {
+            Self::Column { children } => children.iter_mut().for_each(Self::strip_copies),
             Self::Buttons { buttons } => buttons.retain(keep),
             Self::Nothing { button, .. } => {
                 button.take_if(|button| !keep(button));
@@ -1620,5 +1707,25 @@ mod tests {
             around
         );
         assert_eq!(serde_json::to_value(Around::default()).unwrap(), json!({}));
+    }
+
+    #[test]
+    fn button_deserializes_future_unknown_action_payloads_safely() {
+        let future = json!({
+            "label": "Future",
+            "future_action": {"nested": [1, 2, 3]},
+            "primary": true
+        });
+        let button: Button = serde_json::from_value(future).unwrap();
+        assert_eq!(button.label, "Future");
+        assert!(button.primary);
+        assert_eq!(button.does, Does::Unknown);
+
+        let copy = json!({"label": "Copy", "copy": "https://mehusercontent.com/s/abc"});
+        let copy_btn: Button = serde_json::from_value(copy).unwrap();
+        assert_eq!(
+            copy_btn.does,
+            Does::Copy("https://mehusercontent.com/s/abc".to_owned())
+        );
     }
 }

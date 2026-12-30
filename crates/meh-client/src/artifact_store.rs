@@ -318,80 +318,19 @@ pub fn export_artifact_html(
     files: &BTreeMap<String, Vec<u8>>,
     include_state: Option<&Value>,
 ) -> String {
-    let raw_html = files
-        .get(meh_proto::artifact::INDEX_HTML)
-        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
-        .unwrap_or_else(|| "<!doctype html><html><body></body></html>".to_owned());
-    let state_json = serde_json::to_string(include_state.unwrap_or(&json!({})))
-        .unwrap_or_else(|_| "{}".to_owned())
-        .replace('<', "\\u003c");
-    let title = serde_json::to_string(&summary.name)
-        .unwrap_or_else(|_| "\"Artifact\"".to_owned())
-        .replace('<', "\\u003c");
-    let shim = format!(
-        "<script>(function(){{\
-         const s={state_json};\
-         const noop=()=>{{}};const ok=()=>Promise.resolve();const arr=()=>Promise.resolve([]);\
-         window.meh={{\
-           state:{{get value(){{return s;}},get:()=>Promise.resolve(s),watch:fn=>{{try{{fn(s,{{rev:0,schema:1,pending:0}});}}catch(_){{}}return noop;}},mutate:ok,change:ok}},\
-           view:{{get:()=>null,set:noop}},\
-           theme:window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark',\
-           platform:'export',on_context:()=>noop,\
-           send:noop,copy:t=>navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(String(t)):ok(),\
-           download:noop,toast:noop,openThread:noop,openArtifact:noop,openFile:noop,\
-           openLink:u=>{{if(/^https?:\\/\\//i.test(String(u)))window.open(String(u),'_blank','noopener');}},\
-           context:()=>Promise.resolve({{artifact:{{name:{title},version:{version}}}}}),\
-           devices:arr,profiles:arr,projects:arr,spaces:arr,threads:arr,prs:arr,artifacts:arr,automations:arr,\
-           subscribe:()=>noop\
-         }};\
-         }})();</script>",
-        version = summary.latest_version,
-    );
-    let mut out = raw_html;
-    for (path, bytes) in files {
-        if path == meh_proto::artifact::INDEX_HTML {
-            continue;
-        }
-        if path.ends_with(".css") {
-            let css = String::from_utf8_lossy(bytes).replace("</style", "<\\/style");
-            let needle_dot = format!("./{path}");
-            for href in [needle_dot.as_str(), path.as_str()] {
-                let single = format!("<link rel=\"stylesheet\" href='{href}'>");
-                let double = format!("<link rel=\"stylesheet\" href=\"{href}\">");
-                let double_slash = format!("<link rel=\"stylesheet\" href=\"{href}\"/>");
-                let double_space_slash = format!("<link rel=\"stylesheet\" href=\"{href}\" />");
-                let replacement = format!("<style>{css}</style>");
-                for tag in [double, double_slash, double_space_slash, single] {
-                    if out.contains(&tag) {
-                        out = out.replace(&tag, &replacement);
-                    }
-                }
-            }
-        } else if path.ends_with(".js") {
-            let js = String::from_utf8_lossy(bytes).replace("</script", "<\\/script");
-            let needle_dot = format!("./{path}");
-            for src in [needle_dot.as_str(), path.as_str()] {
-                let mod_tag = format!("<script type=\"module\" src=\"{src}\"></script>");
-                let plain_tag = format!("<script src=\"{src}\"></script>");
-                if out.contains(&mod_tag) {
-                    out = out.replace(&mod_tag, &format!("<script type=\"module\">{js}</script>"));
-                }
-                if out.contains(&plain_tag) {
-                    out = out.replace(&plain_tag, &format!("<script>{js}</script>"));
-                }
-            }
-        }
-    }
-    if let Some(pos) = out.to_ascii_lowercase().find("<head>") {
-        out.insert_str(pos + 6, &shim);
-    } else if let Some(pos) = out.to_ascii_lowercase().find("<html")
-        && let Some(end) = out[pos..].find('>')
-    {
-        out.insert_str(pos + end + 1, &format!("<head>{shim}</head>"));
-    } else {
-        out = format!("{shim}{out}");
-    }
-    out
+    meh_artifact_bundle::bundle_standalone(&meh_artifact_bundle::BundleOptions {
+        summary,
+        files,
+        include_state,
+        target: meh_artifact_bundle::BundleTarget::Export,
+    })
+    .map(|bundled| bundled.html)
+    .unwrap_or_else(|_| {
+        files
+            .get(meh_proto::artifact::INDEX_HTML)
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .unwrap_or_else(|| "<!doctype html><html><body></body></html>".to_owned())
+    })
 }
 
 pub fn format_diagnostics_prompt(
@@ -1605,13 +1544,13 @@ mod tests {
 
         let without_state = export_artifact_html(&summary, &files, None);
         assert!(without_state.contains("<style>body { color: red; }</style>"));
-        assert!(without_state.contains("<script>console.log(window.meh.state.value);</script>"));
-        assert!(without_state.contains("const s={};"));
+        assert!(without_state.contains("data:text/javascript;charset=utf-8;base64,"));
+        assert!(without_state.contains("\"state\":{}"));
 
         let state = json!({"secret": "</script><b>ok</b>"});
         let with_state = export_artifact_html(&summary, &files, Some(&state));
         assert!(!with_state.contains("</script><b>"));
-        assert!(with_state.contains("\\u003c/script>"));
+        assert!(with_state.contains("\\u003c/script\\u003e"));
     }
 
     #[test]

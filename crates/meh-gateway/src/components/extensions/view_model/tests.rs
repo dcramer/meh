@@ -70,7 +70,10 @@ fn each_one_from_meh_is_listed_with_its_like() {
             ExtensionKind::Provider,
             &["opencode-go", "openrouter", "vercel"],
         ),
-        (ExtensionKind::Service, &["dibs", "github", "sentry"]),
+        (
+            ExtensionKind::Service,
+            &["dibs", "github", "meh-public-artifacts", "sentry"],
+        ),
         (
             ExtensionKind::Tool,
             &["android-emulator", "blender", "browser", "ios-simulator"],

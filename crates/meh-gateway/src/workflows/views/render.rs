@@ -1,5 +1,5 @@
 use super::{
-    context::{About, Given, Of, is_mehs, now_of_mehs, tabs},
+    context::{About, Given, Of, artifact_views, is_mehs, now_of_mehs, tabs},
     host::{Clicks, Host, Trail, is_lost},
     html_page::{self, LoadedFiles, RenderedPage, Viewer, update_required},
     trials::{Found, Rehearsed, rehearse, turned_out},
@@ -22,8 +22,9 @@ use meh_link::{
     api::{
         Scope, gateway_rpc, thread_rpc,
         views::{
-            BeingTried, GetPanels, LookAtPage, LookAtPanel, LookAtSettings, Looked, PageOf, Panels,
-            Saw, mark_of, place_among_panels,
+            ArtifactGlanceItem, ArtifactGlances, BeingTried, GetArtifactGlances, GetPanels,
+            LookAtArtifact, LookAtPage, LookAtPanel, LookAtSettings, Looked, PageOf, Panels, Saw,
+            mark_of, place_among_panels,
         },
     },
     rpc::read,
@@ -116,17 +117,23 @@ impl Runs {
         };
         let thread = match &given.about {
             About::Thread(its) => Some(its.id),
-            About::Project(_) | About::Account(_) => None,
+            About::Artifact(_) | About::Project(_) | About::Account(_) => None,
+        };
+        let artifact = match &given.about {
+            About::Artifact(its) => Some(its.id),
+            About::Thread(_) | About::Project(_) | About::Account(_) => None,
         };
         let host = Host {
             gateway,
             asker,
             thread,
+            artifact,
             listed: given.listed.clone(),
             signed_in: given.signed_in.clone(),
             cache_access: given.cache_access.clone(),
             cache_budget: Arc::new(Mutex::new(CacheBudget::default())),
             trail: Mutex::default(),
+            bundles: Mutex::default(),
             clicks,
         };
         Ok(Ok(Self {
@@ -147,6 +154,9 @@ impl Runs {
         let from_the_start = || at.clone().unwrap_or_default();
         let said = match (&self.given.about, of) {
             (About::Thread(its), _) => self.it.panel(its, from_the_start(), answers).await,
+            (About::Artifact(its), Of::Artifact(_)) => {
+                self.it.artifact(its, from_the_start(), answers).await
+            }
             (About::Project(its), Of::Project(_, page)) => {
                 self.it
                     .page(its, page, from_the_start(), reload, answers)
@@ -180,6 +190,18 @@ impl Runs {
             return Err(refused("only a panel has a line in the overview"));
         };
         let said = self.it.glance(its, |ask| self.host.answer(ask)).await;
+        let trail = self.left()?;
+        Ok(Ran { said, trail })
+    }
+
+    pub async fn artifact_glances(&self) -> Result<Ran<Option<Said>>> {
+        let About::Artifact(its) = &self.given.about else {
+            return Err(refused("only an artifact view has an artifact glance"));
+        };
+        let said = self
+            .it
+            .artifact_glance(its, |ask| self.host.answer(ask))
+            .await;
         let trail = self.left()?;
         Ok(Ran { said, trail })
     }
@@ -287,7 +309,7 @@ fn page_reload_target(
     match of {
         Of::Account(page) => Some((id.to_owned(), page, PageOf::Account)),
         Of::Project(project, page) => Some((id.to_owned(), page, PageOf::Project { project })),
-        Of::Thread(_) | Of::Settings => None,
+        Of::Thread(_) | Of::Artifact(_) | Of::Settings => None,
     }
 }
 
@@ -360,6 +382,7 @@ async fn looks_at(
                 page_hash,
                 supports_prompt,
                 supports_destination,
+                supports_copy,
             },
         ) => match (drawn, files) {
             (
@@ -387,6 +410,9 @@ async fn looks_at(
                 }
                 if !*supports_destination {
                     drawn.view.strip_destinations();
+                }
+                if !*supports_copy {
+                    drawn.view.strip_copies();
                 }
                 Ok(drawn)
             }
@@ -480,6 +506,7 @@ async fn sees_panel(
 ) -> Result<Looked> {
     asked.page_hash = None;
     asked.supports_prompt = false;
+    asked.supports_copy = false;
     let LookAtPanel {
         thread, panel, at, ..
     } = asked.clone();
@@ -495,6 +522,7 @@ async fn sees_panel(
 pub async fn look_at_panel(gateway: Gateway, caller: Caller, asked: LookAtPanel) -> Result<Looked> {
     let page_hash = asked.page_hash.clone();
     let supports_prompt = asked.supports_prompt;
+    let supports_copy = asked.supports_copy;
     sees_panel(
         gateway,
         caller.into(),
@@ -503,6 +531,7 @@ pub async fn look_at_panel(gateway: Gateway, caller: Caller, asked: LookAtPanel)
             page_hash,
             supports_prompt,
             supports_destination: false,
+            supports_copy,
         },
     )
     .await
@@ -525,6 +554,7 @@ pub async fn look_at_page(
         page_hash: asked.page_hash.take(),
         supports_prompt: std::mem::take(&mut asked.supports_prompt),
         supports_destination: std::mem::take(&mut asked.supports_destination),
+        supports_copy: std::mem::take(&mut asked.supports_copy),
     };
     let requested_reload = std::mem::take(&mut asked.reload);
     let LookAtPage {
@@ -564,13 +594,15 @@ pub async fn look_at_page(
 pub async fn look_at_settings(
     gateway: Gateway,
     caller: Caller,
-    asked: LookAtSettings,
+    mut asked: LookAtSettings,
 ) -> Result<Looked> {
+    let supports_copy = std::mem::take(&mut asked.supports_copy);
     let (id, at) = (asked.extension.as_str().to_owned(), asked.at.clone());
     let viewer = Viewer::App {
         page_hash: None,
         supports_prompt: false,
         supports_destination: false,
+        supports_copy,
     };
     Ok(looks(
         (gateway, caller.into()),
@@ -583,6 +615,108 @@ pub async fn look_at_settings(
     )
     .await?
     .0)
+}
+
+pub async fn look_at_artifact(
+    gateway: Gateway,
+    caller: Caller,
+    asked: LookAtArtifact,
+) -> Result<Looked> {
+    let (artifact, id, at) = (asked.artifact, asked.extension.clone(), asked.at.clone());
+    let viewer = Viewer::App {
+        page_hash: None,
+        supports_prompt: false,
+        supports_destination: false,
+        supports_copy: true,
+    };
+    Ok(looks(
+        (gateway, caller.into()),
+        asked,
+        id,
+        Of::Artifact(artifact),
+        at,
+        false,
+        viewer,
+    )
+    .await?
+    .0)
+}
+
+pub async fn get_artifact_glances(
+    gateway: Gateway,
+    caller: Caller,
+    asked: GetArtifactGlances,
+) -> Result<ArtifactGlances> {
+    let asker = Asker::from(caller);
+    let artifact = asked.artifact;
+    let its = gateway.with(|core| artifact_views(&core.view(), &asked))?;
+    let mut all = JoinSet::new();
+    for (at, given) in its.given.into_iter().enumerate() {
+        let (gateway, asker) = (gateway.clone(), asker.clone());
+        let id = given.id.clone();
+        let work = async move {
+            let turn = turns(&gateway).for_a_look(&id).await;
+            let gw = gateway.clone();
+            let g = given.clone();
+            let ran = in_turn(turn, move || async move {
+                let runs = Runs::loads(gw, Some(asker), g, Clicks::None)?;
+                let runs = runs.map_err(refused)?;
+                let Ran { said, .. } = match timeout(GLANCES_WITHIN, runs.artifact_glances()).await
+                {
+                    Ok(ran) => ran?,
+                    Err(_) => Ran {
+                        said: Err("it took too long".to_owned()),
+                        trail: runs.left()?,
+                    },
+                };
+                let glance = said.unwrap_or_else(|why| {
+                    tracing::warn!(
+                        meh.artifact_extension = runs.given.id,
+                        "couldn't glance: {why}"
+                    );
+                    None
+                });
+                let (name, icon) = match &runs.it.is.artifact {
+                    Some(a) => (a.named.name.clone(), a.named.icon.clone()),
+                    None => (runs.given.id.clone(), String::new()),
+                };
+                Ok(ArtifactGlanceItem {
+                    extension: runs.given.id.clone(),
+                    name,
+                    icon,
+                    says: glance.as_ref().map(|g| g.says.clone()).unwrap_or_default(),
+                    tone: glance.as_ref().and_then(|g| g.tone),
+                    failed: glance.as_ref().is_some_and(|g| g.failed),
+                })
+            })
+            .await;
+            let item = match ran {
+                Ok(item) => Some(item),
+                Err(error) if is_lost(&error) => return Err(error),
+                Err(error) => {
+                    tracing::warn!(meh.artifact_extension = id, "couldn't glance: {error}");
+                    None
+                }
+            };
+            let is_still =
+                gateway.with(|core| given.is_still(&core.view(), Of::Artifact(artifact)));
+            Result::Ok(item.filter(|_| is_still).map(|item| (at, item)))
+        };
+        all.spawn(work.in_current_span());
+    }
+    let mut results = Vec::new();
+    while let Some(one) = all.join_next().await {
+        results.extend(one.map_err(|error| refused(error.to_string()))??);
+    }
+    results.sort_by_key(|(at, _)| *at);
+    let items: Vec<_> = results.into_iter().map(|(_, item)| item).collect();
+    let as_of = mark_of(&(&asked, &its.now.given, &items));
+    let rests_on = RestsOn {
+        now: its.now,
+        ..RestsOn::default()
+    };
+    gateway.with(|core| views::knows(&mut core.view(), &as_of, rests_on));
+    Ok(ArtifactGlances { items, as_of })
 }
 
 pub fn line(it: Said) -> Glance {

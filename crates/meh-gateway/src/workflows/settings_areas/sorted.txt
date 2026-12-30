@@ -236,15 +236,18 @@ A thread's own
   WatchFolder
 
 How clients work
+  ClickInArtifact
   ClickInSettings
   FinishPairing
   FollowNews
   GetAccountUser
+  GetArtifactGlances
   GetDrawing
   GetIcon
   GetIndex
   Knock
   Leave
+  LookAtArtifact
   LookAtPage
   LookAtSettings
   LookForIcons

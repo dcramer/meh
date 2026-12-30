@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="referrer" content="no-referrer">
+  <title>Shared Artifact</title>
+  <link rel="stylesheet" href="/viewer.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="bar">
+      <div class="bar-left">
+        <span id="artifact-title" class="bar-title">Shared artifact</span>
+      </div>
+      <div class="bar-right">
+        <button id="theme-toggle" class="bar-btn" type="button" title="Toggle light or dark theme">Theme</button>
+        <a class="bar-brand" href="https://meh.tools" target="_blank" rel="noopener noreferrer">Shared via meh</a>
+      </div>
+    </header>
+    <main class="stage">
+      <div id="status" class="status">Loading artifact…</div>
+      <iframe
+        id="sandbox-frame"
+        class="frame hidden"
+        sandbox="allow-scripts allow-forms"
+        referrerpolicy="no-referrer"
+        title="Shared artifact"
+      ></iframe>
+    </main>
+  </div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal">
+      <h2 id="modal-title" class="modal-title"></h2>
+      <p id="modal-body" class="modal-body"></p>
+      <div class="modal-actions">
+        <button id="modal-cancel" class="btn" type="button">Cancel</button>
+        <button id="modal-confirm" class="btn btn-primary" type="button">Continue</button>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/viewer.js"></script>
+</body>
+</html>

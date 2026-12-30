@@ -883,7 +883,11 @@ mod tests {
         let pr = passed();
         let names_it = |button: &Button| match &button.does {
             Does::Action(action) => action["seen"] == "a1b2",
-            Does::Link(_) | Does::Prompt(_) | Does::Destination(_) => false,
+            Does::Link(_)
+            | Does::Prompt(_)
+            | Does::Destination(_)
+            | Does::Copy(_)
+            | Does::Unknown => false,
         };
         assert!(
             [to_merge(&pr), to_merge_when_ready(&pr)]

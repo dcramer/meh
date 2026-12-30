@@ -1,5 +1,6 @@
 use super::Side;
 use crate::{
+    cards::ArtifactExtensionAction,
     html_page::Frame,
     shell::{At, Shell},
 };
@@ -13,7 +14,7 @@ use meh_client::{
     tabs::Key,
     views::Clicks,
 };
-use meh_link::api::views::{self, Did, LookAtPanel};
+use meh_link::api::views::{self, Did, LookAtArtifact, LookAtPanel};
 use meh_proto::{
     id::ThreadId,
     ui::{Button, Does},
@@ -58,6 +59,7 @@ impl Shell {
             at,
             page_hash: None,
             supports_prompt: false,
+            supports_copy: false,
         };
         let mut clicks = Clicks::in_panel(seen, from, action).saying(said);
         if let Some((frame, request, user_activation)) = html_reply {
@@ -125,6 +127,7 @@ impl Shell {
             at: None,
             page_hash: None,
             supports_prompt: false,
+            supports_copy: false,
         };
         let clicks = Clicks::in_panel(seen, String::new(), action);
         self.does_then(clicks, window, cx, move |shell, ended, window, cx| {
@@ -149,14 +152,51 @@ impl Shell {
         let Some(clicked) = ended.transpose()? else {
             return Ok(());
         };
-        if let Did::Done {
-            says: Some(says), ..
-        } = &clicked.did
-        {
-            self.done_unseen(says.clone(), cx);
+        if let Did::Done { says, copy, .. } = &clicked.did {
+            if let Some(text) = copy {
+                #[expect(clippy::disallowed_methods, reason = "toast shows it was copied")]
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            }
+            if let Some(says) = says {
+                self.done_unseen(says.clone(), cx);
+            } else if copy.is_some() {
+                self.done_unseen("Copied", cx);
+            }
         }
         self.goes_to_what_started(thread, &clicked.did, window, cx);
         Ok(())
+    }
+
+    pub(crate) fn run_artifact_action(
+        &mut self,
+        run: &ArtifactExtensionAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let seen = LookAtArtifact {
+            artifact: run.artifact,
+            extension: run.extension.clone(),
+            at: run.at.clone(),
+        };
+        let clicks = Clicks::in_artifact(seen, run.from.clone(), run.action.clone());
+        self.does_then(clicks, window, cx, move |shell, ended, _, cx| {
+            let Some(clicked) = ended.transpose()? else {
+                return Ok(());
+            };
+            if let Did::Done { says, copy, .. } = &clicked.did {
+                if let Some(text) = copy {
+                    #[expect(clippy::disallowed_methods, reason = "toast shows it was copied")]
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                }
+                if let Some(says) = says {
+                    shell.done_unseen(says.clone(), cx);
+                } else if copy.is_some() {
+                    shell.done_unseen("Copied", cx);
+                }
+            }
+            Ok(())
+        });
+        cx.notify();
     }
 
     pub(super) fn goes_to_what_started(

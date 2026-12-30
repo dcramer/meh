@@ -190,9 +190,12 @@ impl Shell {
         let refused = self.fields.extensions.refused_server.as_ref();
         let refused = refused.filter(|(its, _)| *its == id);
         let refused = refused.map(|(_, why)| sentence(why));
-        let about = match server.host == server.usual {
-            true => "Or the address of your own. You sign in again when it changes.".to_owned(),
-            false => format!("Clear it to use {} again.", server.usual),
+        let about = match (server.host == server.usual, server.signs_in) {
+            (true, true) => {
+                "Or the address of your own. You sign in again when it changes.".to_owned()
+            }
+            (true, false) => "Or the address of your own.".to_owned(),
+            (false, _) => format!("Clear it to use {} again.", server.usual),
         };
         let row = Row::new("Server")
             .refused(refused.is_some())

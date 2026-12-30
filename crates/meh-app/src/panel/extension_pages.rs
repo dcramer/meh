@@ -85,7 +85,11 @@ enum Look {
 }
 
 fn settings(extension: ExtensionId, at: Option<Value>) -> LookAtSettings {
-    LookAtSettings { extension, at }
+    LookAtSettings {
+        extension,
+        at,
+        supports_copy: false,
+    }
 }
 
 fn page(extension: ExtensionId, page: Option<PageId>, at: Option<Value>) -> LookAtPage {
@@ -97,6 +101,7 @@ fn page(extension: ExtensionId, page: Option<PageId>, at: Option<Value>) -> Look
         page_hash: None,
         supports_prompt: false,
         supports_destination: false,
+        supports_copy: false,
         reload: false,
     }
 }

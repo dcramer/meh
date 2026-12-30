@@ -1,0 +1,24 @@
+{
+  "name": "meh-public-artifacts",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --experimental-strip-types src/node_server.ts",
+    "start": "node --experimental-strip-types src/node_server.ts",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "build:vercel": "node scripts/build_vercel.mjs"
+  },
+  "dependencies": {
+    "@vercel/blob": "^1.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

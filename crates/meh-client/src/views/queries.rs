@@ -8,20 +8,25 @@ use meh_link::{
     api::{
         Endpoint, Index,
         views::{
-            GetPanels, Inside, LookAtPage, LookAtPanel, LookAtSettings, Looked, OnScreen, PageOf,
-            Panels, WaitForViews, What,
+            ArtifactGlances, GetArtifactGlances, GetPanels, Inside, LookAtArtifact, LookAtPage,
+            LookAtPanel, LookAtSettings, Looked, OnScreen, PageOf, Panels, WaitForViews, What,
         },
     },
     client::ClientError,
 };
-use meh_proto::{extension::PageId, id::ThreadId};
+use meh_proto::{
+    extension::{PageId, SINCE_ARTIFACTS},
+    id::ThreadId,
+};
 use serde_json::Value;
 
 type Result<T> = std::result::Result<T, ClientError>;
 
 impl Reads for WaitForViews {}
 impl Reads for GetPanels {}
+impl Reads for GetArtifactGlances {}
 impl Reads for LookAtPanel {}
+impl Reads for LookAtArtifact {}
 impl Reads for LookAtPage {}
 impl Reads for LookAtSettings {}
 
@@ -43,11 +48,22 @@ fn answered_by(looked: &Looked) -> Option<String> {
     Some(looked.from.clone()).filter(|from| !from.is_empty())
 }
 
+macro_rules! query_version {
+    () => {
+        Version::newest()
+    };
+    ($version:expr) => {
+        $version
+    };
+}
+
 macro_rules! looks {
     ($($request:ident: |$it:ident, $index:ident| $who:expr
+        $(, version $version:expr)?
         $(, with $thread:expr)? $(, typed as $typed:expr)? $(, waits as $what:expr)?
         $(, caches $page_hash:ident)? $(, prompt $supports_prompt:ident)?
         $(, destination $supports_destination:ident)?
+        $(, copy $supports_copy:ident)?
         $(, one_shot $reload:ident)?;)*) => {
         $(
             impl Query for $request {
@@ -63,8 +79,9 @@ macro_rules! looks {
                     serde_json::to_string(&key).unwrap_or_default()
                 }
 
-                fn version(&self, _: &Index) -> Version {
-                    Version::newest()
+                fn version(&self, $index: &Index) -> Version {
+                    let _ = $index;
+                    query_version!($($version)?)
                 }
 
                 fn answered_by(&self, answer: &Looked) -> Option<String> {
@@ -98,6 +115,7 @@ macro_rules! looks {
                         $($page_hash: cached.hash(),)?
                         $($supports_prompt: true,)?
                         $($supports_destination: true,)?
+                        $($supports_copy: true,)?
                         $($reload: gets.is_reload(),)?
                         ..self.clone()
                     };
@@ -126,7 +144,10 @@ looks! {
         false => who(index, &it.panel, None, Inside::Thread),
     },
         with it.thread, typed as is_typed(it.at.as_ref()), waits as Some(What::Panel(it.clone())),
-        caches page_hash, prompt supports_prompt;
+        caches page_hash, prompt supports_prompt, copy supports_copy;
+    LookAtArtifact: |it, index| who(index, &it.extension, None, Inside::Artifact),
+        version Version::newest_of(needs_a_newer_gateway(index) || index.knows_extensions < SINCE_ARTIFACTS),
+        waits as Some(What::Artifact(it.clone()));
     LookAtPage: |it, index| who(index, &it.extension, it.page, match it.of {
         PageOf::Project { .. } => Inside::Project,
         PageOf::Account => Inside::Account,
@@ -136,8 +157,35 @@ looks! {
             ..it.clone()
         })),
         PageOf::Account => None,
-    }, caches page_hash, prompt supports_prompt, destination supports_destination, one_shot reload;
-    LookAtSettings: |it, index| who(index, it.extension.as_str(), None, Inside::Settings);
+    }, caches page_hash, prompt supports_prompt, destination supports_destination, copy supports_copy, one_shot reload;
+    LookAtSettings: |it, index| who(index, it.extension.as_str(), None, Inside::Settings),
+        copy supports_copy;
+}
+
+impl Query for GetArtifactGlances {
+    type Answer = ArtifactGlances;
+
+    const NAME: &'static str = <Self as Endpoint>::NAME;
+
+    fn key(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    fn version(&self, index: &Index) -> Version {
+        Version::newest_of(needs_a_newer_gateway(index) || index.knows_extensions < SINCE_ARTIFACTS)
+    }
+
+    fn on_screen(&self, answer: &ArtifactGlances) -> Option<OnScreen> {
+        Some(OnScreen {
+            what: What::ArtifactGlances(self.clone()),
+            as_of: answer.as_of.clone(),
+        })
+    }
+
+    fn ask(&self, _: &Index, gets: Gets<ArtifactGlances>) -> BoxFuture<Result<ArtifactGlances>> {
+        let asked = self.clone();
+        Box::pin(async move { gets.ask(asked).await })
+    }
 }
 
 impl Query for GetPanels {

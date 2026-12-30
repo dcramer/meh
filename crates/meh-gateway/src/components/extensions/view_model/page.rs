@@ -38,8 +38,8 @@ impl ExtensionViewModel {
         let service = ServiceStatus::for_extension(index, id);
         let site = account
             .as_ref()
-            .map(|account| account.signs_in_at().to_owned());
-        let site = site.or_else(|| Some(kept.service.as_ref()?.host().to_owned()));
+            .map(|account| account.signs_in_at().to_owned())
+            .or_else(|| kept.only_host());
         let show_description =
             matches!(summary.kind, ExtensionKind::Agent | ExtensionKind::Provider);
         let also: Vec<_> = account
@@ -95,8 +95,13 @@ impl ExtensionViewModel {
     fn chosen_server(&self, id: ExtensionId, kept: &InstalledExtension) -> Option<ChosenServer> {
         let usual = self.usual_hosts.get(id.as_str()).cloned();
         let usual = usual.filter(|_| self.can_manage && kept.origin() == Origin::Meh)?;
-        let host = kept.service.as_ref()?.host().to_owned();
-        Some(ChosenServer { host, usual })
+        let host = kept.only_host()?;
+        let signs_in = kept.account().is_some();
+        Some(ChosenServer {
+            host,
+            usual,
+            signs_in,
+        })
     }
 
     fn extension_options(&self, kept: &InstalledExtension) -> Vec<Choice> {

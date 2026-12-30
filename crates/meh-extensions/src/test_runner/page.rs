@@ -112,7 +112,7 @@ impl MockFixture {
         match self {
             Self::Thread(its) => (&its.activity, its.subthreads.as_deref().unwrap_or_default()),
             Self::Project(its) => (&its.activity, its.threads.as_deref().unwrap_or_default()),
-            Self::Account(_) => (&[], &[]),
+            Self::Account(_) | Self::Artifact(_) => (&[], &[]),
         }
     }
 

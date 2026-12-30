@@ -369,6 +369,7 @@ impl PanelView {
             panel: self.panel.clone(),
             page_hash: None,
             supports_prompt: false,
+            supports_copy: false,
         })
     }
 
@@ -1319,6 +1320,17 @@ impl ViewHost for PanelViewHost<'_> {
         let entity = self.entity.downgrade();
         Box::new(move |url, _, cx| {
             let _ = entity.update(cx, |_, cx| cx.emit(CardEvent::OpenLink(url.to_owned())));
+        })
+    }
+
+    fn on_copy(&self, text: String) -> ClickFn {
+        let entity = self.entity.clone();
+        Box::new(move |_, _, cx| {
+            cx.stop_propagation();
+            entity.update(cx, |_, cx| {
+                cx.emit(CardEvent::Copy(text.clone()));
+                cx.emit(CardEvent::Done("Copied".into()));
+            });
         })
     }
 

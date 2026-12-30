@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "meh-public-artifacts",
+  "description": "Share static snapshots of artifacts at a secret public link",
+  "homepage": "https://mehusercontent.com",
+  "extensions": {
+    "tools.meh": {
+      "api": 21,
+      "name": "Public Artifacts",
+      "icon": "globe",
+      "self_hostable": true,
+      "scopes": {
+        "artifacts": true
+      },
+      "hosts": [
+        "mehusercontent.com"
+      ],
+      "artifact": {
+        "name": "Share publicly",
+        "icon": "globe"
+      }
+    }
+  }
+}

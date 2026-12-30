@@ -79,9 +79,13 @@ impl ExtensionKind {
             Self::Agent
         } else if ours.provider.is_some() {
             Self::Provider
-        } else if ours.account.is_some() {
+        } else if ours.account.is_some() || !ours.hosts.is_empty() {
             Self::Service
-        } else if ours.panel.is_some() || ours.page.is_some() || !ours.pages.is_empty() {
+        } else if ours.panel.is_some()
+            || ours.artifact.is_some()
+            || ours.page.is_some()
+            || !ours.pages.is_empty()
+        {
             Self::Panel
         } else {
             Self::Tool

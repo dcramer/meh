@@ -1,32 +1,39 @@
-use super::settings_host::InSettings;
+use super::{artifact_host::InArtifact, settings_host::InSettings};
 use crate::{
     Gateway, GatewayError, Result,
-    components::extensions::{self, AccountCacheAccess},
+    components::{
+        artifacts,
+        extensions::{self, AccountCacheAccess},
+    },
     shared::{
         access::Asker,
         account,
         api::{tells, where_it_runs},
     },
 };
-use meh_extensions::{Ask, CacheBudget, OfAccount, Say, ThreadInList};
+use meh_artifact_bundle::{BundleOptions, BundleTarget, bundle_standalone};
+use meh_extensions::{Ask, CacheBudget, OfAccount, OfArtifact, Say, ThreadInList};
 use meh_link::{
     api::{extensions::ReadAccount, gateway_rpc, thread_rpc, views::mark_of},
     rpc::read,
 };
 use meh_proto::{
+    artifact::validate_rel_path,
     extension::ExtensionId,
     folder::{Found, Look, Seen, Watched},
-    id::ThreadId,
+    id::{ArtifactId, ThreadId},
     ui::html_page::NO_USER_ACTIVATION,
 };
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 const ONLY_A_CLICK: &str = "only a click can do that";
 const LOOKS_WITHIN: Duration = Duration::from_secs(30);
+const MAX_ARTIFACT_READ_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedIn {
@@ -41,6 +48,7 @@ pub enum Clicks {
         user_activation: bool,
     },
     InSettings(Arc<InSettings>),
+    InArtifact(Arc<InArtifact>),
 }
 
 #[derive(Default)]
@@ -81,11 +89,13 @@ pub struct Host {
     pub gateway: Gateway,
     pub asker: Option<Asker>,
     pub thread: Option<ThreadId>,
+    pub artifact: Option<ArtifactId>,
     pub listed: Vec<ThreadInList>,
     pub signed_in: Option<SignedIn>,
     pub cache_access: Option<AccountCacheAccess>,
     pub cache_budget: Arc<Mutex<CacheBudget>>,
     pub trail: Mutex<Trail>,
+    pub bundles: Mutex<BTreeMap<String, Vec<u8>>>,
     pub clicks: Clicks,
 }
 
@@ -134,15 +144,28 @@ impl Host {
                     said.lock().unwrap().push(say);
                     Ok(Value::Null)
                 }
-                Clicks::None | Clicks::InSettings(_) => Err(ONLY_A_CLICK.to_owned()),
+                Clicks::None | Clicks::InSettings(_) | Clicks::InArtifact(_) => {
+                    Err(ONLY_A_CLICK.to_owned())
+                }
             },
             Ask::Account(OfAccount::Post { url, body }) => match &self.clicks {
                 Clicks::InSettings(its) => its.posts(url, body).await,
-                Clicks::None | Clicks::InPanel { .. } => Err(ONLY_A_CLICK.to_owned()),
+                Clicks::None | Clicks::InPanel { .. } | Clicks::InArtifact(_) => {
+                    Err(ONLY_A_CLICK.to_owned())
+                }
             },
             Ask::Account(OfAccount::SendThreadsTo { to }) => match &self.clicks {
                 Clicks::InSettings(its) => its.sends_threads_to(to).await,
-                Clicks::None | Clicks::InPanel { .. } => Err(ONLY_A_CLICK.to_owned()),
+                Clicks::None | Clicks::InPanel { .. } | Clicks::InArtifact(_) => {
+                    Err(ONLY_A_CLICK.to_owned())
+                }
+            },
+            Ask::Artifact(ask) => self.in_artifact(ask).await,
+            Ask::Http(ask) => match &self.clicks {
+                Clicks::InArtifact(its) => its.http(ask, &self.bundles).await,
+                Clicks::None | Clicks::InPanel { .. } | Clicks::InSettings(_) => {
+                    Err(ONLY_A_CLICK.to_owned())
+                }
             },
             Ask::Cache(ask) => {
                 let Some(expected) = self.cache_access.clone() else {
@@ -196,5 +219,137 @@ impl Host {
 
     pub fn left(&self) -> Trail {
         std::mem::take(&mut self.trail.lock().unwrap())
+    }
+
+    async fn in_artifact(&self, ask: OfArtifact) -> std::result::Result<Value, String> {
+        let artifact = self
+            .artifact
+            .ok_or_else(|| "this view has no artifact".to_owned())?;
+        match ask {
+            OfArtifact::ArtifactSave { keep } => match &self.clicks {
+                Clicks::InArtifact(its) => its.save(keep),
+                _ => Err(ONLY_A_CLICK.to_owned()),
+            },
+            OfArtifact::ArtifactFiles => self
+                .gateway
+                .with(|core| {
+                    core.view().read(|db| {
+                        Ok((|| -> Result<Value> {
+                            let summary = artifacts::load_summary(db, artifact)?;
+                            let version =
+                                artifacts::load_version(db, artifact, summary.latest_version)?;
+                            let listed: Vec<_> = version
+                                .files
+                                .iter()
+                                .map(|(path, meta)| {
+                                    json!({
+                                        "path": path,
+                                        "mime": meta.mime,
+                                        "bytes": meta.bytes,
+                                    })
+                                })
+                                .collect();
+                            Ok(json!(listed))
+                        })())
+                    })?
+                })
+                .map_err(|err| err.to_string()),
+            OfArtifact::ArtifactRead { path } => {
+                let clean = validate_rel_path(&path)?;
+                self.gateway
+                    .with(|core| {
+                        let view = core.view();
+                        let blobs = view.mine::<artifacts::State>().blobs().clone();
+                        view.read(|db| {
+                            Ok((|| -> Result<Value> {
+                                let summary = artifacts::load_summary(db, artifact)?;
+                                let version =
+                                    artifacts::load_version(db, artifact, summary.latest_version)?;
+                                let meta = version.files.get(&clean).ok_or_else(|| {
+                                    account::refused(format!("{clean} isn't there"))
+                                })?;
+                                if meta.bytes as usize > MAX_ARTIFACT_READ_BYTES {
+                                    return Ok(json!({ "too_big": true }));
+                                }
+                                let raw = blobs.get(&meta.hash)?.ok_or_else(|| {
+                                    account::refused(format!("{clean} isn't there"))
+                                })?;
+                                match String::from_utf8(raw) {
+                                    Ok(text) => Ok(json!({ "text": text })),
+                                    Err(_) => Ok(json!({ "not_text": true })),
+                                }
+                            })())
+                        })?
+                    })
+                    .map_err(|err| err.to_string())
+            }
+            OfArtifact::ArtifactState => self
+                .gateway
+                .with(|core| {
+                    core.view()
+                        .read(|db| Ok(artifacts::load_state(db, artifact).map(|(_, _, s)| s)))?
+                })
+                .map_err(|err| err.to_string()),
+            OfArtifact::ArtifactBundle { include_state } => {
+                const MAX_BUNDLES_PER_CALL: usize = 4;
+                if self.bundles.lock().unwrap().len() >= MAX_BUNDLES_PER_CALL {
+                    return Err(format!(
+                        "an action can bundle at most {MAX_BUNDLES_PER_CALL} artifacts per call"
+                    ));
+                }
+                let (blobs, summary, version, state) = self
+                    .gateway
+                    .with(|core| {
+                        let view = core.view();
+                        let blobs = view.mine::<artifacts::State>().blobs().clone();
+                        view.read(|db| {
+                            Ok((|| -> Result<_> {
+                                let summary = artifacts::load_summary(db, artifact)?;
+                                let version =
+                                    artifacts::load_version(db, artifact, summary.latest_version)?;
+                                let state = if include_state {
+                                    Some(artifacts::load_state(db, artifact)?.2)
+                                } else {
+                                    None
+                                };
+                                Ok((blobs, summary, version, state))
+                            })())
+                        })?
+                    })
+                    .map_err(|err| err.to_string())?;
+                let bundled = meh_telemetry::blocking(move || -> std::result::Result<_, String> {
+                    let mut files = BTreeMap::new();
+                    for (path, meta) in &version.files {
+                        let raw = blobs
+                            .get(&meta.hash)
+                            .map_err(|err| err.to_string())?
+                            .ok_or_else(|| format!("blob missing for {path}"))?;
+                        files.insert(path.clone(), raw);
+                    }
+                    bundle_standalone(&BundleOptions {
+                        summary: &summary,
+                        files: &files,
+                        include_state: state.as_ref(),
+                        target: BundleTarget::Public,
+                    })
+                })
+                .await
+                .map_err(|err| err.to_string())??;
+                let mut cache = self.bundles.lock().unwrap();
+                if cache.len() >= MAX_BUNDLES_PER_CALL {
+                    return Err(format!(
+                        "an action can bundle at most {MAX_BUNDLES_PER_CALL} artifacts per call"
+                    ));
+                }
+                let handle = format!("bundle-{}", cache.len() + 1);
+                cache.insert(handle.clone(), bundled.html.into_bytes());
+                Ok(json!({
+                    "handle": handle,
+                    "bytes": bundled.bytes,
+                    "sha256": bundled.sha256,
+                    "warnings": bundled.warnings,
+                }))
+            }
+        }
     }
 }

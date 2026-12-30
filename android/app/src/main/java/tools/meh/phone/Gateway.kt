@@ -757,6 +757,13 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             }
             "looks_are_old" -> if (looking == Where.of(event)) old = event
             "clicking" -> clicking = Where.of(event).takeIf { event.bool("on") }
+            "copy_text" -> {
+                val text = event.str("text")
+                if (text.isNotEmpty()) {
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Copied", text))
+                }
+            }
             "open_html_step", "open_thread_from_html", "open_prompt_from_html", "confirm_html_action" -> html.handle(event)
             "artifact", "artifact_source", "recreate_artifact_web", "snapshot_artifact", "confirm_artifact_action" -> artifact.handle(event)
             "artifact_origin" -> {

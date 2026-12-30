@@ -72,6 +72,20 @@
       ],
       "type": "object"
     },
+    "Artifact": {
+      "additionalProperties": false,
+      "properties": {
+        "icon": {
+          "default": "",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "Command": {
       "additionalProperties": false,
       "oneOf": [
@@ -672,6 +686,23 @@
           "minimum": 16,
           "type": "integer"
         },
+        "artifact": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Artifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hosts": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "icon": {
           "default": null,
           "type": [
@@ -836,6 +867,10 @@
     "Scopes": {
       "additionalProperties": false,
       "properties": {
+        "artifacts": {
+          "default": false,
+          "type": "boolean"
+        },
         "changes": {
           "default": false,
           "type": "boolean"

@@ -17,14 +17,15 @@ use meh_proto::{
         SINCE_PAGES, Service, VIEW, VIEW_CODE, ours_in,
     },
     folder::Look,
-    id::{ProjectId, ThreadId},
+    id::{ArtifactId, ProjectId, ThreadId},
     thread::State,
-    ui::{Around, Html, PageGlance, Search, View},
+    ui::{Around, Html, MAX_COPY_BYTES, PageGlance, Search, Tone, View},
     widget::Widget,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     future::Future,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -40,6 +41,8 @@ use wasm_runtime::{Budget, CallOutcome, CompiledSnapshot, WasmSandbox};
 
 const MOST_ASKED: usize = 1024;
 const MOST_REQUESTS: u32 = 20;
+const MOST_HTTP_PER_CLICK: u32 = 4;
+const MAX_ACTION_TOAST_BYTES: usize = 240;
 const READS_WITHIN: Duration = Duration::from_secs(30);
 const PAGE_GLANCE_REQUESTS: u32 = 5;
 const PAGE_GLANCE_READS_WITHIN: Duration = Duration::from_secs(10);
@@ -222,6 +225,47 @@ pub enum Ask {
     Say(Say),
     Account(OfAccount),
     Cache(CacheAsk),
+    Artifact(OfArtifact),
+    Http(HttpAsk),
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "look", rename_all = "snake_case")]
+pub enum OfArtifact {
+    ArtifactFiles,
+    ArtifactRead {
+        path: String,
+    },
+    ArtifactState,
+    ArtifactBundle {
+        #[serde(default = "default_include_state")]
+        include_state: bool,
+    },
+    ArtifactSave {
+        #[serde(default)]
+        keep: Value,
+    },
+}
+
+fn default_include_state() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "look", rename_all = "snake_case")]
+pub enum HttpAsk {
+    Http {
+        method: String,
+        url: String,
+        #[serde(default)]
+        headers: BTreeMap<String, String>,
+        #[serde(default)]
+        body: Option<Value>,
+        #[serde(default)]
+        body_handle: Option<String>,
+        #[serde(default)]
+        compress: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -320,6 +364,14 @@ impl Ask {
             }
             Self::Account(OfAccount::Post { .. }) => (is.settings_write(), "settings.writes"),
             Self::Cache(_) => (is.account.is_some(), "account"),
+            Self::Artifact(
+                OfArtifact::ArtifactFiles
+                | OfArtifact::ArtifactRead { .. }
+                | OfArtifact::ArtifactState
+                | OfArtifact::ArtifactBundle { .. },
+            ) => (scopes.artifacts, "scopes.artifacts"),
+            Self::Artifact(OfArtifact::ArtifactSave { .. }) => return None,
+            Self::Http(_) => (!is.hosts.is_empty(), "hosts"),
         };
         (!has_it).then_some(named)
     }
@@ -351,6 +403,19 @@ impl Ask {
             Self::Account(OfAccount::SendThreadsTo { .. } | OfAccount::Post { .. }) => {
                 matches!(call, Call::ClickInSettings { .. })
             }
+            Self::Artifact(
+                OfArtifact::ArtifactFiles
+                | OfArtifact::ArtifactRead { .. }
+                | OfArtifact::ArtifactState
+                | OfArtifact::ArtifactBundle { .. },
+            ) => matches!(
+                call,
+                Call::ArtifactGlance | Call::Artifact { .. } | Call::ClickInArtifact { .. }
+            ),
+            Self::Artifact(OfArtifact::ArtifactSave { .. }) => {
+                matches!(call, Call::ClickInArtifact { .. })
+            }
+            Self::Http(_) => matches!(call, Call::ClickInArtifact { .. }),
             Self::Cache(_) => matches!(
                 call,
                 Call::PageOfAccount { .. }
@@ -381,6 +446,61 @@ pub struct Thread {
 pub struct Project {
     pub id: ProjectId,
     pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Artifact {
+    pub id: ArtifactId,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    pub version: u64,
+    pub state_rev: u64,
+    pub updated_at_ms: u64,
+    pub scope: String,
+    pub archived: bool,
+    pub is_sandboxed: bool,
+    pub hosts: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved: Option<Value>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ActionFeedback {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toast: Option<String>,
+}
+
+impl ActionFeedback {
+    fn normalized(self) -> Result<Self, String> {
+        let copy = self
+            .copy
+            .filter(|text| !text.is_empty())
+            .map(|text| {
+                if text.len() > MAX_COPY_BYTES {
+                    Err("action copy text exceeds 16 KiB".to_owned())
+                } else {
+                    Ok(text)
+                }
+            })
+            .transpose()?;
+        let toast = self
+            .toast
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
+            .map(|text| {
+                if text.len() > MAX_ACTION_TOAST_BYTES {
+                    Err("action toast exceeds 240 bytes".to_owned())
+                } else {
+                    Ok(text)
+                }
+            })
+            .transpose()?;
+        Ok(Self { copy, toast })
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -448,6 +568,15 @@ enum Call {
         #[serde(skip_serializing_if = "Option::is_none")]
         about: Option<Value>,
     },
+    ArtifactGlance,
+    Artifact {
+        at: Value,
+    },
+    ClickInArtifact {
+        does: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        about: Option<Value>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -482,6 +611,8 @@ pub struct Glance {
     pub counts: Option<(u32, u32)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub badge: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
     pub failed: bool,
 }
 
@@ -507,6 +638,7 @@ enum Of<'a> {
     Thread(Its<'a>),
     Project(&'a Project),
     Account(&'a InAccount),
+    Artifact(&'a Artifact),
 }
 
 #[derive(Serialize)]
@@ -525,6 +657,7 @@ struct SoFar {
     has_read_for: Duration,
     has_told_an_agent: bool,
     has_posted: bool,
+    http_calls: u32,
 }
 
 impl Default for SoFar {
@@ -537,6 +670,7 @@ impl Default for SoFar {
             has_read_for: Duration::ZERO,
             has_told_an_agent: false,
             has_posted: false,
+            http_calls: 0,
         }
     }
 }
@@ -598,6 +732,7 @@ pub struct Extension {
     sandbox: Behind,
     settings_sandbox: Behind,
     page_of_account_sandbox: Behind,
+    artifact_sandbox: Behind,
 }
 
 impl Extension {
@@ -621,6 +756,7 @@ impl Extension {
             sandbox: Behind::default(),
             settings_sandbox: Behind::default(),
             page_of_account_sandbox: Behind::default(),
+            artifact_sandbox: Behind::default(),
         })
     }
 
@@ -638,6 +774,10 @@ impl Extension {
         let (panel, page) = (it.is.panel.as_ref(), it.is.page.as_ref());
         let all = [
             ("panel", panel.map(|its| &its.named.name)),
+            (
+                "artifact",
+                it.is.artifact.as_ref().map(|its| &its.named.name),
+            ),
             ("page", page.map(|its| &its.named.name)),
             (
                 "screens",
@@ -797,6 +937,7 @@ impl Extension {
             &self.sandbox,
             &self.settings_sandbox,
             &self.page_of_account_sandbox,
+            &self.artifact_sandbox,
         ] {
             behind.lock().unwrap().take();
         }
@@ -929,7 +1070,9 @@ impl Extension {
         let page_of = match of {
             Of::Project(_) => PageOf::Project,
             Of::Account(_) => PageOf::Account,
-            Of::Thread(_) => return Err("a panel doesn't use page.glance".to_owned()),
+            Of::Thread(_) | Of::Artifact(_) => {
+                return Err("a panel doesn't use page.glance".to_owned());
+            }
         };
         let call = Call::PageGlance { page, of: page_of };
         self.has_it(&call)?;
@@ -1004,6 +1147,61 @@ impl Extension {
         self.run(Of::Account(its), &call, host).await.map(drop)
     }
 
+    pub async fn artifact_glance<F>(
+        &self,
+        artifact: &Artifact,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<Option<Glance>, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        if self.is.artifact.is_none() {
+            return Ok(None);
+        }
+        shown(
+            &self
+                .run(Of::Artifact(artifact), &Call::ArtifactGlance, host)
+                .await?,
+        )
+    }
+
+    pub async fn artifact<F>(
+        &self,
+        artifact: &Artifact,
+        at: Value,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<Drawn, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        if self.is.artifact.is_none() {
+            return Err("it has no artifact view".to_owned());
+        }
+        let drew = self
+            .draw(Of::Artifact(artifact), &Call::Artifact { at }, host)
+            .await;
+        Ok(drew?.drawn)
+    }
+
+    pub async fn click_in_artifact<F>(
+        &self,
+        artifact: &Artifact,
+        does: String,
+        about: Option<Value>,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<ActionFeedback, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        if self.is.artifact.is_none() {
+            return Err("it has no artifact view".to_owned());
+        }
+        let call = Call::ClickInArtifact { does, about };
+        let said = self.run(Of::Artifact(artifact), &call, host).await?;
+        let raw: Option<ActionFeedback> = shown(&said)?;
+        raw.unwrap_or_default().normalized()
+    }
+
     fn has_settings(&self) -> Result<(), String> {
         match self.is.settings.is_some() && !self.is_tried {
             true => Ok(()),
@@ -1019,6 +1217,9 @@ impl Extension {
                 of: PageOf::Account,
                 ..
             } => &self.page_of_account_sandbox,
+            Call::ArtifactGlance | Call::Artifact { .. } | Call::ClickInArtifact { .. } => {
+                &self.artifact_sandbox
+            }
             Call::Glance
             | Call::PageGlance {
                 of: PageOf::Project,
@@ -1050,6 +1251,11 @@ impl Extension {
             }
             Call::Settings { .. } => return self.has_settings(),
             Call::Panel { .. } if self.is.panel.is_none() => "it has no panel",
+            Call::Artifact { .. } | Call::ArtifactGlance | Call::ClickInArtifact { .. }
+                if self.is.artifact.is_none() =>
+            {
+                "it has no artifact view"
+            }
             _ => return Ok(()),
         };
         Err(why.to_owned())
@@ -1080,6 +1286,7 @@ impl Extension {
 
     fn may_be_drawn(&self, call: &Call, drawn: &Drawn) -> Result<(), String> {
         let is_panel = matches!(call, Call::Panel { .. });
+        let is_artifact = matches!(call, Call::Artifact { .. });
         let is_page = matches!(call, Call::Page { .. } | Call::PageOfAccount { .. });
         let files = drawn.view.files();
         if drawn.view.is_only_for_meh() {
@@ -1108,8 +1315,8 @@ impl Extension {
             self.is
                 .check_page_primitives_api("row timing and total_ms")?;
         }
-        if !drawn.around.trail.is_empty() && !is_panel && !is_page {
-            return Err("only a panel or a page can have a trail".to_owned());
+        if !drawn.around.trail.is_empty() && !is_panel && !is_page && !is_artifact {
+            return Err("only a panel, artifact or page can have a trail".to_owned());
         }
         if !drawn.around.trail.is_empty() && is_page {
             self.is.check_ui_kit_api("a trail on a page")?;
@@ -1120,6 +1327,9 @@ impl Extension {
         }
         if matches!(call, Call::Settings { .. }) && drawn.view.has_prompts() {
             return Err("settings can't have prompt buttons".to_owned());
+        }
+        if is_artifact && drawn.view.has_prompts() {
+            return Err("an artifact view can't have prompt buttons".to_owned());
         }
         let destinations = drawn.view.destinations();
         if !destinations.is_empty() {
@@ -1163,10 +1373,13 @@ impl Extension {
             return Err("a page can't have buttons with an action, only a panel can".to_owned());
         }
         if let Some(its) = drawn.view.html() {
+            if is_artifact {
+                return Err("ui.html is not available in artifact views".to_owned());
+            }
             self.check_html(call, its, &drawn.around)?;
         }
-        if matches!(call, Call::PageOfAccount { .. }) && drawn.view.has_a_graph() {
-            return Err("a page of an account can't have a graph".to_owned());
+        if (matches!(call, Call::PageOfAccount { .. }) || is_artifact) && drawn.view.has_a_graph() {
+            return Err("this view can't have a graph".to_owned());
         }
         Ok(())
     }
@@ -1221,7 +1434,7 @@ impl Extension {
         let behind = self.sandbox_for(call);
         let account = match of {
             Of::Account(its) => Some(its.clone()),
-            Of::Thread(_) | Of::Project(_) => None,
+            Of::Thread(_) | Of::Project(_) | Of::Artifact(_) => None,
         };
         let ready = behind.lock().unwrap().take();
         let mut sandbox = match ready.filter(|kept| kept.of == account) {
@@ -1356,6 +1569,14 @@ impl Extension {
         let posts = matches!(ask, Ask::Account(OfAccount::Post { .. }));
         if posts && std::mem::replace(&mut so_far.has_posted, true) {
             return Err("a click can post once".to_owned());
+        }
+        if matches!(ask, Ask::Http(_)) {
+            so_far.http_calls += 1;
+            if so_far.http_calls > MOST_HTTP_PER_CLICK {
+                return Err(format!(
+                    "a click can make at most {MOST_HTTP_PER_CLICK} HTTP requests"
+                ));
+            }
         }
         if let Ask::Account(OfAccount::Get {
             max_pages: Some(pages),

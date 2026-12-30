@@ -932,6 +932,7 @@ impl PanelView {
             at: Some(open.clone()),
             page_hash: None,
             supports_prompt: false,
+            supports_copy: false,
         });
         self.unfolded_views.are(&self.hub.read(cx).board, queries);
         self.diff_list.last_follow_queries = active;
@@ -970,6 +971,7 @@ impl PanelView {
             at: Some(open.clone()),
             page_hash: None,
             supports_prompt: false,
+            supports_copy: false,
         };
         let now = self.unfolded_views.now(&query);
         let looked = looked_in(&now)

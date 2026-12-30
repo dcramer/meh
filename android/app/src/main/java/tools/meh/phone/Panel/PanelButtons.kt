@@ -46,6 +46,13 @@ private fun OnPanel.presses(
 ) {
     val link = button.str("link")
     if (link.isNotEmpty()) return gateway.ask("open_link", "url" to link)
+    val copy = button.str("copy")
+    if (copy.isNotEmpty()) {
+        val clipboard = gateway.context.getSystemService(android.content.ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Copied", copy))
+        gateway.toast("done", "Copied")
+        return
+    }
     val prompt = button.obj("prompt")
     if (prompt != null) {
         val source = if (prompt.isNull("source")) null else prompt.str("source").ifEmpty { null }
@@ -101,10 +108,11 @@ fun PanelButton(
 ) {
     val look = LocalLook.current
     val link = button.str("link")
+    val copy = button.str("copy")
     val hasPrompt = button.obj("prompt") != null
     val hasDestination = button.str("destination").isNotEmpty()
-    if (link.isEmpty() && !hasPrompt && !hasDestination && button.str("action").isEmpty()) return
-    val isLocal = link.isNotEmpty() || hasPrompt || hasDestination
+    if (link.isEmpty() && copy.isEmpty() && !hasPrompt && !hasDestination && button.str("action").isEmpty()) return
+    val isLocal = link.isNotEmpty() || copy.isNotEmpty() || hasPrompt || hasDestination
     val primary = button.bool("primary")
     val isOn = isLocal || !on.isBusy
     Box(

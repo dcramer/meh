@@ -347,7 +347,7 @@ pub fn as_written(text: &str) -> Value {
 
 pub fn first_that_says(text: &str, what: &str) -> Option<String> {
     let ours = anything_in(text);
-    let mut all = ["", "/panel", "/page", "/server/screens"].into_iter();
+    let mut all = ["", "/panel", "/artifact", "/page", "/server/screens"].into_iter();
     all.find_map(|part| says(&ours, &format!("{part}/{what}")))
         .or_else(|| {
             let pages = ours.get("pages")?.as_object()?;

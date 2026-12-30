@@ -5962,6 +5962,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "meh-artifact-bundle"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "flate2",
+ "meh-proto",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "meh-artifacts"
 version = "0.0.0"
 dependencies = [
@@ -6034,6 +6047,7 @@ dependencies = [
  "futures-core",
  "jiff 1.1.1",
  "markdown",
+ "meh-artifact-bundle",
  "meh-automations",
  "meh-bundle",
  "meh-link",
@@ -6160,6 +6174,7 @@ name = "meh-extensions"
 version = "0.0.0"
 dependencies = [
  "jsonschema",
+ "meh-artifact-bundle",
  "meh-bundle",
  "meh-link",
  "meh-proto",
@@ -6187,6 +6202,7 @@ dependencies = [
  "hyper-util",
  "image",
  "jiff 1.1.1",
+ "meh-artifact-bundle",
  "meh-automations",
  "meh-bundle",
  "meh-daemon-common",

@@ -17,11 +17,11 @@ use meh_client::{
 };
 use meh_link::api::{
     Index,
-    views::{ClickInPanel, LookAtPanel, Looked, Saw},
+    views::{ClickInArtifact, ClickInPanel, LookAtArtifact, LookAtPanel, Looked, Saw},
 };
 use meh_proto::{
     extension::ExtensionId,
-    id::{ProjectId, ThreadId},
+    id::{ArtifactId, ProjectId, ThreadId},
     ui::{Asks, Search, View},
 };
 use overview::{Around, Overview};
@@ -60,15 +60,33 @@ pub struct OnScreen {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum ClickTarget {
+    Panel {
+        thread: ThreadId,
+        panel: String,
+    },
+    Artifact {
+        artifact: ArtifactId,
+        extension: String,
+    },
+}
+
+#[derive(Debug, Deserialize)]
 pub struct Click {
-    pub thread: ThreadId,
-    pub panel: String,
+    #[serde(flatten)]
+    pub target: ClickTarget,
     #[serde(default)]
     at: String,
     from: String,
     action: String,
     #[serde(default)]
     typed: Option<String>,
+}
+
+pub enum ClickAction {
+    Panel(ThreadId, Clicks<ClickInPanel>),
+    Artifact(Clicks<ClickInArtifact>),
 }
 
 #[derive(Default)]
@@ -222,6 +240,7 @@ impl OnScreen {
             at: read(at),
             page_hash: None,
             supports_prompt: false,
+            supports_copy: false,
         })
     }
 
@@ -261,7 +280,7 @@ impl OnScreen {
                 };
                 (place.name.clone(), Some(of))
             }
-            (Some(place), Where::Panel { .. } | Where::Space { .. }) => {
+            (Some(place), Where::Panel { .. } | Where::Artifact { .. } | Where::Space { .. }) => {
                 serialize::title(place, read(at).as_ref(), view)
             }
             (None, Where::Space { panel, .. }) => panel.title(read(at).as_ref()),
@@ -378,7 +397,7 @@ impl Panel {
                     .and_then(|src| page.parse::<ExtensionId>().ok().map(|ext| (ext, src)));
                 (None, None, source)
             }
-            None => (None, None, None),
+            Some(Where::Artifact { .. }) | None => (None, None, None),
         }
     }
     pub fn looks_at(&mut self, now: OnScreen) {
@@ -496,7 +515,7 @@ impl Panel {
     pub fn project(&self) -> Option<ProjectId> {
         match &self.on.as_ref()?.on {
             Where::Page { project, .. } => *project,
-            Where::Space { .. } | Where::Panel { .. } => None,
+            Where::Space { .. } | Where::Panel { .. } | Where::Artifact { .. } => None,
         }
     }
 
@@ -520,7 +539,7 @@ impl Panel {
         };
         let is_tried = match &on.on {
             Where::Panel { thread, panel } => is_being_tried(index, *thread, panel),
-            Where::Space { .. } | Where::Page { .. } => false,
+            Where::Space { .. } | Where::Artifact { .. } | Where::Page { .. } => false,
         };
         if is_tried {
             return false;
@@ -654,6 +673,10 @@ impl Panel {
         on.since = its.map(|its| its.from.clone()).unwrap_or_default();
         let is_clicking = match &on.on {
             Where::Panel { thread, panel } => is_clicking(board, *thread, panel),
+            Where::Artifact {
+                artifact,
+                extension,
+            } => is_clicking_artifact(board, *artifact, extension),
             Where::Space { .. } | Where::Page { .. } => false,
         };
         if self.told_clicking.replace(is_clicking) != Some(is_clicking) {
@@ -706,8 +729,24 @@ pub fn is_clicking(board: &ClientState, thread: ThreadId, panel: &str) -> bool {
     })
 }
 
+pub fn is_clicking_artifact(board: &ClientState, artifact: ArtifactId, extension: &str) -> bool {
+    board.is_doing(|its: &Clicks<ClickInArtifact>| {
+        its.asked.artifact == artifact && its.asked.extension == extension
+    })
+}
+
 impl Click {
-    pub fn clicks(self) -> Result<Clicks<ClickInPanel>, String> {
+    pub fn is_clicking(&self, board: &ClientState) -> bool {
+        match &self.target {
+            ClickTarget::Panel { thread, panel } => is_clicking(board, *thread, panel),
+            ClickTarget::Artifact {
+                artifact,
+                extension,
+            } => is_clicking_artifact(board, *artifact, extension),
+        }
+    }
+
+    pub fn clicks(self) -> Result<ClickAction, String> {
         let mut action = serde_json::from_str::<Value>(&self.action)
             .map_err(|error| format!("That button says something odd: {error}"))?;
         if let Some(typed) = &self.typed {
@@ -715,14 +754,30 @@ impl Click {
                 .ok_or_else(|| format!("Type 1 to {} characters", Asks::LONGEST))?;
             action = Asks::says(&action, text);
         }
-        let seen = LookAtPanel {
-            thread: self.thread,
-            panel: self.panel,
-            at: read(&self.at),
-            page_hash: None,
-            supports_prompt: false,
-        };
-        Ok(Clicks::in_panel(seen, self.from, action))
+        Ok(match self.target {
+            ClickTarget::Panel { thread, panel } => {
+                let seen = LookAtPanel {
+                    thread,
+                    panel,
+                    at: read(&self.at),
+                    page_hash: None,
+                    supports_prompt: false,
+                    supports_copy: false,
+                };
+                ClickAction::Panel(thread, Clicks::in_panel(seen, self.from, action))
+            }
+            ClickTarget::Artifact {
+                artifact,
+                extension,
+            } => {
+                let seen = LookAtArtifact {
+                    artifact,
+                    extension,
+                    at: read(&self.at),
+                };
+                ClickAction::Artifact(Clicks::in_artifact(seen, self.from, action))
+            }
+        })
     }
 }
 

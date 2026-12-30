@@ -1164,6 +1164,10 @@ final class Gateway {
         case "look": looks.hear(look: data)
         case "looks_are_old": looks.hear(old: said)
         case "clicking": looks.hear(clicking: said)
+        case "copy_text":
+            if let text = said["text"] as? String {
+                UIPasteboard.general.string = text
+            }
         case "open_html_step": html.handle(openStep: said)
         case "open_thread_from_html": html.handle(openThread: said)
         case "open_prompt_from_html": html.handle(openPrompt: said)

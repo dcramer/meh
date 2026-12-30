@@ -2,18 +2,21 @@ use super::{host::SignedIn, html_page::threads_revision};
 use crate::{
     Result, View,
     components::{
+        artifacts,
         extensions::{self, AccountCacheAccess},
         views::{self, Now, PageIdentity, RestsOn, Trial},
     },
     shared::{access::Asker, account, api::where_it_runs},
 };
-use meh_extensions::{Account, Extension, InAccount, Project, SendsTo, Thread, ThreadInList};
+use meh_extensions::{
+    Account, Artifact, Extension, InAccount, Project, SendsTo, Thread, ThreadInList,
+};
 use meh_link::{
     api::{
         Index, Listed, Scope,
         extensions::GetAccountUser,
         threads_below, threads_in,
-        views::{GetPanels, Inside, PageOf, What, mark_of},
+        views::{GetArtifactGlances, GetPanels, Inside, PageOf, What, mark_of},
     },
     legacy_chats::as_project,
     rpc::{RpcError, RpcErrorKind},
@@ -24,7 +27,7 @@ use meh_proto::{
         ExtensionId, Origin, Package, PageId, PageOf as ManifestPageOf, ours_in, scopes_in,
     },
     folder::Watched,
-    id::{ProjectId, ThreadId},
+    id::{ArtifactId, ProjectId, ThreadId},
     ui::{MEHS_PANELS, PageKey},
 };
 use serde_json::json;
@@ -33,6 +36,7 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Of {
     Thread(ThreadId),
+    Artifact(ArtifactId),
     Project(ProjectId, Option<PageId>),
     Account(Option<PageId>),
     Settings,
@@ -49,13 +53,14 @@ impl Of {
     pub fn page(self) -> Option<PageId> {
         match self {
             Self::Project(_, page) | Self::Account(page) => page,
-            Self::Thread(_) | Self::Settings => None,
+            Self::Thread(_) | Self::Artifact(_) | Self::Settings => None,
         }
     }
 
     pub fn inside(self) -> Inside {
         match self {
             Self::Thread(_) => Inside::Thread,
+            Self::Artifact(_) => Inside::Artifact,
             Self::Project(_, _) => Inside::Project,
             Self::Account(_) => Inside::Account,
             Self::Settings => Inside::Settings,
@@ -66,6 +71,7 @@ impl Of {
 #[derive(Clone, Debug, PartialEq)]
 pub enum About {
     Thread(Box<Thread>),
+    Artifact(Box<Artifact>),
     Project(Project),
     Account(InAccount),
 }
@@ -102,7 +108,7 @@ pub fn page_key(id: &str, of: Of) -> Option<PageKey> {
             extension,
             page,
         }),
-        Of::Thread(_) | Of::Settings => None,
+        Of::Thread(_) | Of::Artifact(_) | Of::Settings => None,
     }
 }
 
@@ -266,6 +272,33 @@ impl Given {
                 let its = Thread::from_listed(thread, &index.threads[&thread], state);
                 (About::Thread(Box::new(its)), threads_of(index, of))
             }
+            Of::Artifact(artifact) => {
+                let summary = index
+                    .artifacts
+                    .get(&artifact)
+                    .ok_or_else(|| RpcError::new(RpcErrorKind::Gone, "artifact not found"))?;
+                let saved =
+                    view.read(|db| Ok(artifacts::load_extension_note(db, artifact, id)))??;
+                let hosts = state
+                    .extensions
+                    .get(id)
+                    .map(|kept| kept.hosts())
+                    .unwrap_or_default();
+                let its = Artifact {
+                    id: summary.id,
+                    name: summary.name.clone(),
+                    icon: summary.icon.clone(),
+                    version: summary.latest_version,
+                    state_rev: summary.state_rev,
+                    updated_at_ms: summary.updated_at_ms,
+                    scope: summary.scope.kind_str().to_owned(),
+                    archived: summary.archived_at_ms.is_some(),
+                    is_sandboxed: summary.is_sandboxed,
+                    hosts,
+                    saved,
+                };
+                (About::Artifact(Box::new(its)), vec![])
+            }
             Of::Project(project, _) => {
                 let name = state.target_name(state.resolve_target(project));
                 let name = name.ok_or_else(|| isnt_there(id))?.into_owned();
@@ -308,6 +341,7 @@ impl Given {
             About::Thread(its) => {
                 json!([its, its.notes.get(&self.id), its.choices.get(&self.id)])
             }
+            About::Artifact(its) => json!(its),
             About::Project(its) => json!(its),
             About::Account(its) => json!(its),
         };
@@ -328,8 +362,35 @@ pub fn threads_of(index: &Index, of: Of) -> Vec<ThreadId> {
             below
         }
         Of::Project(project, _) => threads_in(index, index.state.resolve_target(project)),
-        Of::Account(_) | Of::Settings => vec![],
+        Of::Artifact(_) | Of::Account(_) | Of::Settings => vec![],
     }
+}
+
+pub struct ArtifactViews {
+    pub given: Vec<Given>,
+    pub now: Now,
+}
+
+pub fn artifact_views(view: &View, asked: &GetArtifactGlances) -> Result<ArtifactViews> {
+    let artifact = asked.artifact;
+    if !view.index().artifacts.contains_key(&artifact) {
+        return Err(RpcError::new(RpcErrorKind::Gone, "artifact not found").into());
+    }
+    let places = view
+        .index()
+        .state
+        .views(&BTreeMap::new())
+        .into_iter()
+        .filter(|its| its.inside == Inside::Artifact);
+    let given: Vec<Given> = places
+        .map(|its| Given::now(view, &its.extension, Of::Artifact(artifact)))
+        .collect::<Result<_>>()?;
+    let marks: Vec<_> = given.iter().map(Given::mark).collect();
+    let now = Now {
+        given: mark_of(&marks),
+        seq: None,
+    };
+    Ok(ArtifactViews { given, now })
 }
 
 pub fn is_mehs(view: &View, panel: &str) -> bool {
@@ -421,6 +482,8 @@ pub fn now(view: &View, asker: &Asker, what: &What, was: &RestsOn) -> Result<Now
         What::Panel(its) if is_mehs(view, &its.panel) => return now_of_mehs(view, its.thread),
         What::Panel(its) => (&its.panel, Of::Thread(its.thread)),
         What::Page(its) => (&its.extension, Of::of_page(its.of, its.page)),
+        What::Artifact(its) => (&its.extension, Of::Artifact(its.artifact)),
+        What::ArtifactGlances(asked) => return Ok(artifact_views(view, asked)?.now),
     };
     let trial = match of {
         Of::Thread(thread) => trial_for(view, asker, thread).map(|trial| (thread, trial)),

@@ -57,6 +57,7 @@ pub struct Sample {
 #[serde(rename_all = "snake_case")]
 pub enum Part {
     Panel,
+    Artifact,
     Page,
     Settings,
 }
@@ -65,6 +66,7 @@ impl Part {
     pub fn name(self) -> &'static str {
         match self {
             Self::Panel => "panel",
+            Self::Artifact => "artifact",
             Self::Page => "page",
             Self::Settings => "settings",
         }
@@ -467,6 +469,7 @@ impl TestRunner {
         let known = host.given().known_to(&self.it)?;
         let call = match (part, &known) {
             (Part::Panel, _) => Call::Panel { at: from_the_start },
+            (Part::Artifact, _) => Call::Artifact { at: from_the_start },
             (Part::Settings, _) => Call::Settings { at },
             (Part::Page, mock_host::ResolvedFixture::Project(_)) => Call::Page {
                 page,
@@ -504,6 +507,12 @@ impl TestRunner {
                 shown::<Option<crate::Glance>>(&gave)?;
                 shown(&gave)?
             }
+            (Part::Artifact, _) => {
+                let of = self.whose(&known);
+                let gave = self.it.run(of, &Call::ArtifactGlance, asks).await?;
+                shown::<Option<crate::Glance>>(&gave)?;
+                shown(&gave)?
+            }
             (Part::Page, mock_host::ResolvedFixture::Project(its)) => {
                 let gave = self.it.page_glance(its, page, asks).await?;
                 json!(gave)
@@ -512,7 +521,11 @@ impl TestRunner {
                 let gave = self.it.page_glance_of_account(its, page, asks).await?;
                 json!(gave)
             }
-            _ => return Err("render.glance needs a thread, project, or account".to_owned()),
+            _ => {
+                return Err(
+                    "render.glance needs a thread, artifact, project, or account".to_owned(),
+                );
+            }
         };
         Ok(Said::Glance { glance })
     }
@@ -527,13 +540,18 @@ impl TestRunner {
         let known = host.given().known_to(&self.it)?;
         let call = match part {
             Part::Settings => Call::ClickInSettings { does, about },
+            Part::Artifact => Call::ClickInArtifact { does, about },
             Part::Panel | Part::Page => Call::Click {
                 does,
                 about: about.unwrap_or_default(),
             },
         };
         let (of, asks) = (self.whose(&known), |ask: Ask| host.answer(ask));
-        self.it.run(of, &call, asks).await?;
+        let said = self.it.run(of, &call, asks).await?;
+        if let Ok(Some(feedback)) = shown::<Option<crate::ActionFeedback>>(&said) {
+            let feedback = feedback.normalized()?;
+            host.record_feedback(feedback);
+        }
         let effects = host.effects();
         effects.are_done()?;
         let changes = effects.change();
@@ -545,6 +563,7 @@ impl TestRunner {
             mock_host::ResolvedFixture::Thread(its) => Of::Thread(self.it.its(its)),
             mock_host::ResolvedFixture::Project(its) => Of::Project(its),
             mock_host::ResolvedFixture::Account(its) => Of::Account(its),
+            mock_host::ResolvedFixture::Artifact(its) => Of::Artifact(its),
         }
     }
 }

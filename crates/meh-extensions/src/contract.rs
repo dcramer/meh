@@ -237,6 +237,8 @@ fn needs(ask: &Ask) -> Needs {
         Ask::Account(OfAccount::Post { .. }) => (Some("writes"), &["click_in_settings"]),
         Ask::Account(OfAccount::SendThreadsTo { .. }) => (Some("exports"), &["click_in_settings"]),
         Ask::Cache(_) => (None, &["page_of_account"]),
+        Ask::Artifact(_) => (Some("artifacts"), &["click_in_artifact"]),
+        Ask::Http(_) => (Some("hosts"), &["click_in_artifact"]),
     };
     Needs { scope, only_in }
 }

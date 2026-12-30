@@ -49,6 +49,7 @@ async fn look_account_page(acme: &Acme, at: Option<Value>) -> Result<Looked> {
         page_hash: None,
         supports_prompt: false,
         supports_destination: false,
+        supports_copy: false,
         reload: false,
     };
     meh_testing::soon(look_at_page(acme.gateway.clone(), acme.caller(), asked)).await

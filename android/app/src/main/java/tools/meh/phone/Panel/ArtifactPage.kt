@@ -310,6 +310,7 @@ fun ArtifactPage(
     var showErrorDetails by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
+    var openExtension by remember { mutableStateOf<JSONObject?>(null) }
     var selectedSourceFile by remember { mutableStateOf<String?>(null) }
     var showExportDialog by remember { mutableStateOf(false) }
     var exportIncludeState by remember { mutableStateOf(false) }
@@ -350,6 +351,7 @@ fun ArtifactPage(
     val versionsLoading = current?.bool("versions_loading") == true
     val versionsError = current?.str("versions_error")?.ifEmpty { null }
     val preview = current?.obj("preview")
+    val extensions = current?.rows("extensions").orEmpty()
 
     Column(Modifier.fillMaxSize().background(look.ink)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -376,6 +378,39 @@ fun ArtifactPage(
                 }
             }
             if (current != null && !deleted) {
+                extensions.take(2).forEach { ext ->
+                    val extSays = ext.str("says").ifEmpty { ext.str("name") }
+                    val tone = ext.str("tone")
+                    val dotColor = when (tone) {
+                        "good" -> look.added
+                        "warn" -> look.needsYou
+                        "bad" -> look.failed
+                        else -> null
+                    }
+                    Row(
+                        Modifier
+                            .padding(end = 4.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(look.raise)
+                            .press(true) { openExtension = ext }
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (dotColor != null) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                        } else {
+                            Icon(ext.str("icon").ifEmpty { "globe" }, 13.dp, look.quiet)
+                        }
+                        Text(
+                            extSays,
+                            style = Type.note,
+                            color = if (dotColor != null) look.text else look.quiet,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 Box(Modifier.padding(end = 6.dp)) {
                     IconButton("ellipsis", "Artifact actions") { menuOpen = true }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -412,6 +447,16 @@ fun ArtifactPage(
                                 showExportDialog = true
                             }
                         )
+                        extensions.drop(2).forEach { ext ->
+                            val extSays = ext.str("says").ifEmpty { ext.str("name") }
+                            DropdownMenuItem(
+                                text = { Text(extSays, style = Type.control, color = look.text) },
+                                onClick = {
+                                    menuOpen = false
+                                    openExtension = ext
+                                }
+                            )
+                        }
                         if (promote != null) {
                             DropdownMenuItem(
                                 text = { Text(promote.str("label"), style = Type.control, color = look.text) },
@@ -968,6 +1013,16 @@ fun ArtifactPage(
         )
     }
 
+    openExtension?.let { ext ->
+        ArtifactExtensionDialog(
+            gateway = gateway,
+            artifactId = artifactId,
+            extensionId = ext.str("extension"),
+            name = ext.str("name").ifEmpty { "Extension" },
+            onDismiss = { openExtension = null }
+        )
+    }
+
     gateway.artifact.confirmation?.let { asked ->
         AlertDialog(
             onDismissRequest = { gateway.artifact.answer(asked, false) },
@@ -986,6 +1041,66 @@ fun ArtifactPage(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun ArtifactExtensionDialog(
+    gateway: Gateway,
+    artifactId: String,
+    extensionId: String,
+    name: String,
+    onDismiss: () -> Unit
+) {
+    val look = LocalLook.current
+    val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    var looking by remember(artifactId, extensionId) {
+        mutableStateOf(Looking(Where(artifact = artifactId, extension = extensionId)))
+    }
+    val stepBack: (() -> Unit)? = if (looking.steps.size > 1) {
+        { looking = looking.back() ?: looking }
+    } else {
+        null
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { stepBack?.invoke() ?: onDismiss() },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        androidx.activity.compose.BackHandler {
+            stepBack?.invoke() ?: onDismiss()
+        }
+        Column(Modifier.fillMaxSize().background(look.ink)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (stepBack != null) {
+                    IconButton("chevron-left", "Back") { stepBack() }
+                }
+                Text(
+                    name,
+                    Modifier.weight(1f).padding(horizontal = 8.dp),
+                    style = Type.control,
+                    color = look.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                TextButton(onClick = onDismiss) {
+                    Text("Close", color = look.quiet)
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LooksAt(
+                    gateway = gateway,
+                    looking = looking,
+                    pages = pages,
+                    change = { f -> looking = f(looking) },
+                    leave = onDismiss,
+                    back = stepBack,
+                    open = {}
+                ) { _, _, _ -> }
+            }
+        }
     }
 }
 

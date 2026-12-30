@@ -412,6 +412,11 @@
               "primary": false
             },
             {
+              "label": "Copy link",
+              "copy": "https://acme.dev/more",
+              "primary": false
+            },
+            {
               "label": "Investigate",
               "prompt": {
                 "text": "Look into cart.ts latency",
@@ -608,6 +613,11 @@
             {
               "label": "Read more",
               "link": "https://acme.dev/more",
+              "primary": false
+            },
+            {
+              "label": "Copy link",
+              "copy": "https://acme.dev/more",
               "primary": false
             },
             {

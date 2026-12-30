@@ -20,7 +20,7 @@ impl State {
         match inside {
             Inside::Account => self.is_signed_in(id),
             Inside::Project => !self.projects.is_empty(),
-            Inside::Thread | Inside::Settings => false,
+            Inside::Thread | Inside::Artifact | Inside::Settings => false,
         }
     }
 

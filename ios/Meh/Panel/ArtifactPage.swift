@@ -47,6 +47,20 @@ struct ArtifactSourceFile: Decodable, Equatable, Identifiable, Sendable {
     var id: String { name }
 }
 
+struct ArtifactExtensionItem: Decodable, Equatable, Identifiable, Sendable {
+    let ext: String
+    let name: String
+    let icon: String
+    let says: String
+    let tone: PanelTone?
+    var id: String { ext }
+
+    private enum CodingKeys: String, CodingKey {
+        case ext = "extension"
+        case name, icon, says, tone
+    }
+}
+
 private struct ArtifactSourceHeard: Decodable {
     let artifact: String
     let files: [ArtifactSourceFile]
@@ -84,6 +98,7 @@ struct ArtifactState: Decodable, Equatable, Sendable {
     let versionsError: String?
     let preview: ArtifactPreviewState?
     let previewLoading: Int?
+    let extensions: [ArtifactExtensionItem]?
 }
 
 @MainActor
@@ -421,6 +436,7 @@ struct ArtifactPage: View {
     @State private var showErrorDetails = false
     @State private var showHistory = false
     @State private var showSource = false
+    @State private var openExtension: ArtifactExtensionItem?
     @State private var selectedSourceFile: String?
     @State private var showExportDialog = false
     @State private var exportIncludeState = false
@@ -460,6 +476,31 @@ struct ArtifactPage: View {
                     .fixedSize()
                 }
                 if let current = state, current.deleted != true {
+                    let exts = current.extensions ?? []
+                    ForEach(Array(exts.prefix(2))) { item in
+                        Button {
+                            openExtension = item
+                        } label: {
+                            HStack(spacing: 5) {
+                                if let tone = item.tone, tone != .unknown {
+                                    Circle()
+                                        .fill(toneColor(tone))
+                                        .frame(width: 6, height: 6)
+                                } else {
+                                    Icon(name: item.icon.isEmpty ? "globe" : item.icon, size: 13)
+                                        .foregroundStyle(look.quiet)
+                                }
+                                Text(item.says.isEmpty ? item.name : item.says)
+                                    .font(.note)
+                                    .foregroundStyle(item.tone != nil && item.tone != .unknown ? look.text : look.quiet)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(look.raise, in: RoundedRectangle(cornerRadius: 6))
+                        }
+                        .accessibilityLabel(item.says.isEmpty ? item.name : item.says)
+                    }
                     Menu {
                         Button("Ask") {
                             promptTitle = "Ask about artifact"
@@ -477,6 +518,11 @@ struct ArtifactPage: View {
                         Button("Export HTML…") {
                             exportIncludeState = false
                             showExportDialog = true
+                        }
+                        ForEach(Array(exts.dropFirst(2))) { item in
+                            Button(item.says.isEmpty ? item.name : item.says) {
+                                openExtension = item
+                            }
                         }
                         if let promote = current.promote {
                             Button(promote.label) {
@@ -852,6 +898,11 @@ struct ArtifactPage: View {
             }
             .presentationDetents([.medium])
         }
+        .sheet(item: $openExtension) { item in
+            ArtifactExtensionSheet(artifactId: artifactId, item: item) {
+                openExtension = nil
+            }
+        }
         .onAppear { gateway.artifact.open(thread: thread, artifact: artifactId) }
         .onDisappear { gateway.artifact.closePanel() }
     }
@@ -880,6 +931,15 @@ struct ArtifactPage: View {
         }
     }
 
+    private func toneColor(_ tone: PanelTone) -> Color {
+        switch tone {
+        case .good: look.added
+        case .warn: look.needsYou
+        case .bad: look.failed
+        case .unknown: look.quiet
+        }
+    }
+
     private func banner<Actions: View>(_ text: String, @ViewBuilder actions: () -> Actions) -> some View {
         HStack(spacing: 10) {
             Text(text)
@@ -892,5 +952,63 @@ struct ArtifactPage: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(look.raise)
+    }
+}
+
+private struct ArtifactExtensionSheet: View {
+    let artifactId: String
+    let item: ArtifactExtensionItem
+    let close: () -> Void
+    @State private var looking: Looking?
+    @State private var pages = UUID()
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    init(artifactId: String, item: ArtifactExtensionItem, close: @escaping () -> Void) {
+        self.artifactId = artifactId
+        self.item = item
+        self.close = close
+        _looking = State(initialValue: Looking(on: Where(artifact: artifactId, extension: item.ext), name: item.name))
+    }
+
+    private var onScreen: Looks.OnScreen? {
+        looking.map { .look(.init(looking: $0)) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let current = looking {
+                    LooksAt(
+                        looking: $looking,
+                        number: current.now.number,
+                        again: {
+                            if let onScreen {
+                                gateway.looks.shows(onScreen, in: pages, again: true)
+                            }
+                        },
+                        open: { _ in }
+                    ) { _, _, _ in
+                        EmptyView()
+                    }
+                    .background(look.ink)
+                }
+            }
+            .navigationTitle(item.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if (looking?.steps.count ?? 0) > 1 {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button("Back") {
+                            _ = looking?.back()
+                        }
+                    }
+                }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", action: close)
+                }
+            }
+        }
+        .modifier(FollowsLooks(looking: $looking, onScreen: onScreen, pages: pages, leave: close))
     }
 }

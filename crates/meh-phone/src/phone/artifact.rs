@@ -35,6 +35,7 @@ impl Actor {
         }
         self.artifact.set_look(&self.look);
         self.dirty = true;
+        self.artifact.sync_glances(&self.board);
         self.tell_artifact();
         self.fetch_artifact();
         self.follow_artifact();

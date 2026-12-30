@@ -2,7 +2,8 @@ use super::{
     Going, Part, TestRunner,
     id_aliases::IdAliases,
     mock_host::{
-        MockAccount, MockFile, MockFixture, MockHost, MockProject, MockResponse, MockThread,
+        MockAccount, MockArtifact, MockFile, MockFixture, MockHost, MockProject, MockResponse,
+        MockThread,
     },
 };
 use crate::Ask;
@@ -148,12 +149,29 @@ fn of_an_account(its: &MockAccount) -> Vec<Situation> {
     .collect()
 }
 
+fn of_an_artifact(its: &MockArtifact) -> Vec<Situation> {
+    let empty = MockArtifact {
+        files: Some(BTreeMap::new()),
+        state: Some(json!({})),
+        saved: None,
+        ..its.clone()
+    };
+    vec![(
+        "with an empty artifact",
+        MockFixture::Artifact(Box::new(empty)),
+        FallbackHost::with_a_file(None),
+    )]
+}
+
 impl TestRunner {
     pub(super) fn parts(&self) -> Vec<(Part, Option<PageId>, Value)> {
         let is = &self.it.is;
         let mut all = vec![];
         if is.panel.is_some() {
             all.push((Part::Panel, None, json!({"thread": {}})));
+        }
+        if is.artifact.is_some() {
+            all.push((Part::Artifact, None, json!({"artifact": {}})));
         }
         for (page_id, page) in is.all_pages() {
             let of = match page.of {
@@ -189,6 +207,7 @@ impl TestRunner {
                 MockFixture::Thread(its) => of_a_thread(&its, reads),
                 MockFixture::Project(its) => of_a_project(&its),
                 MockFixture::Account(its) => of_an_account(&its),
+                MockFixture::Artifact(its) => of_an_artifact(&its),
             };
             all.extend(situations.into_iter().map(|(when, given, otherwise)| {
                 EdgeCaseResult {
@@ -228,12 +247,9 @@ impl TestRunner {
                 .map(|why| going.names.back(&why))
         };
         self.it.forgets();
-        let glanced = (part == Part::Panel).then(|| {
+        let glanced = matches!(part, Part::Panel | Part::Artifact).then(|| {
             let host = host();
-            ends(
-                host.clone(),
-                Box::pin(self.glances(Part::Panel, None, host)),
-            )
+            ends(host.clone(), Box::pin(self.glances(part, None, host)))
         });
         self.it.forgets();
         let host = host();

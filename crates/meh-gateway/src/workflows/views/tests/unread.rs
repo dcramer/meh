@@ -61,6 +61,7 @@ async fn look_account(acme: &Acme, page: Option<PageId>) -> Looked {
         page_hash: None,
         supports_prompt: false,
         supports_destination: false,
+        supports_copy: false,
         reload: false,
     };
     meh_testing::soon(look_at_page(acme.gateway.clone(), acme.caller(), asked))
@@ -359,6 +360,7 @@ export default extension({
             page_hash: None,
             supports_prompt: false,
             supports_destination: false,
+            supports_copy: false,
             reload: false,
         },
     )

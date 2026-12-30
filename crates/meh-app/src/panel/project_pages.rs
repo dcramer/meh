@@ -262,6 +262,7 @@ impl Shell {
             page_hash: None,
             supports_prompt: false,
             supports_destination: false,
+            supports_copy: false,
             reload: false,
         };
         let is_the_same = |look: &LookAtPage| {

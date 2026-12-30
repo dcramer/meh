@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 mod account;
 mod agent;
+mod artifact;
 mod capabilities;
 mod check;
 mod command;
@@ -33,6 +34,7 @@ mod settings;
 pub use account::{Account, Who, is_within, name_in, saved_with_a_sign_in};
 pub(crate) use agent::may_be_an_agents;
 pub use agent::{Acp, Agent, Discover, Installed, Local, PROTOCOL, SignIn};
+pub use artifact::Artifact;
 pub use capabilities::{ExtensionCapabilities, ToolServer};
 pub use check::{Answer, Checked, Fix, Lack, Works};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
@@ -109,6 +111,7 @@ pub const SINCE_ACP: u32 = 21;
 pub const SINCE_BROTLI: u32 = 21;
 pub const SINCE_DISCOVER: u32 = 21;
 const SINCE_SELF_HOSTABLE: u32 = 21;
+pub const SINCE_ARTIFACTS: u32 = 21;
 pub const MAX_WIDGETS: usize = 32;
 pub const MAX_WIDGET_TOOL_NAME: usize = 128;
 pub const MAX_ARTIFACT_FOLDERS: usize = 16;
@@ -120,10 +123,12 @@ pub struct Ours {
     pub api: u32,
     pub scopes: Scopes,
     pub panel: Option<Panel>,
+    pub artifact: Option<Artifact>,
     pub page: Option<Page>,
     pub pages: BTreeMap<PageId, Page>,
     pub settings: Option<Settings>,
     pub widgets: Vec<String>,
+    pub hosts: Vec<String>,
     pub options: Options,
     pub self_hostable: bool,
     pub opt_in: bool,
@@ -151,6 +156,8 @@ struct Said {
     #[serde(default)]
     panel: Option<Panel>,
     #[serde(default)]
+    artifact: Option<Artifact>,
+    #[serde(default)]
     page: Option<Page>,
     #[serde(default)]
     pages: BTreeMap<PageId, Page>,
@@ -158,6 +165,8 @@ struct Said {
     settings: Option<Settings>,
     #[serde(default)]
     widgets: Vec<String>,
+    #[serde(default)]
+    hosts: Vec<String>,
     #[cfg_attr(feature = "schema", schemars(skip))]
     #[serde(default)]
     options: Options,
@@ -216,10 +225,12 @@ impl TryFrom<NormalizedManifest> for Ours {
             icon,
             scopes,
             mut panel,
+            mut artifact,
             mut page,
             mut pages,
             settings,
             widgets,
+            hosts,
             options,
             self_hostable,
             opt_in,
@@ -240,6 +251,7 @@ impl TryFrom<NormalizedManifest> for Ours {
         };
         let parts = [
             panel.as_mut().map(|its| &mut its.named),
+            artifact.as_mut().map(|its| &mut its.named),
             page.as_mut().map(|its| &mut its.named),
             server.screens.as_mut(),
         ];
@@ -263,10 +275,12 @@ impl TryFrom<NormalizedManifest> for Ours {
             api,
             scopes,
             panel,
+            artifact,
             page,
             pages,
             settings,
             widgets,
+            hosts,
             options,
             self_hostable,
             opt_in,
@@ -365,6 +379,7 @@ impl Ours {
     pub fn drawn_parts(&self) -> Vec<&'static str> {
         let all = [
             ("panel", self.panel.is_some()),
+            ("artifact", self.artifact.is_some()),
             ("page", self.page.is_some()),
             ("settings", self.settings.is_some()),
         ];
@@ -457,6 +472,9 @@ impl Ours {
             (!self.options.is_empty(), "options", SINCE_OPTIONS),
             (self.self_hostable, "self_hostable", SINCE_SELF_HOSTABLE),
             (self.opt_in, "opt_in", SINCE_SELF_HOSTABLE),
+            (self.artifact.is_some(), "artifact", SINCE_ARTIFACTS),
+            (!self.hosts.is_empty(), "hosts", SINCE_ARTIFACTS),
+            (self.scopes.artifacts, "scopes.artifacts", SINCE_ARTIFACTS),
             (self.scopes.html, "scopes.html", SINCE_HTML),
             (
                 self.scopes.thread_activity,
@@ -570,6 +588,23 @@ impl Ours {
         for (id, page) in &self.pages {
             if page.named.name.trim().is_empty() {
                 return Err(format!("{MANIFEST}: pages.{id} needs a name"));
+            }
+        }
+        if self.hosts.len() > account::MOST_HOSTS {
+            return Err(format!(
+                "{MANIFEST}: hosts can have at most {} entries",
+                account::MOST_HOSTS
+            ));
+        }
+        let mut seen_hosts = std::collections::BTreeSet::new();
+        for host in &self.hosts {
+            if !account::is_public_host(host) {
+                return Err(format!(
+                    "{MANIFEST}: hosts: {host} isn't a whole public name"
+                ));
+            }
+            if !seen_hosts.insert(host.as_str()) {
+                return Err(format!("{MANIFEST}: hosts lists {host} more than once"));
             }
         }
         let parts = [

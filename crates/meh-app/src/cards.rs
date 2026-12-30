@@ -97,6 +97,14 @@ pub struct PanelAction {
     pub html_reply: Option<(WeakEntity<Frame>, RequestRef, bool)>,
 }
 
+pub struct ArtifactExtensionAction {
+    pub artifact: meh_proto::id::ArtifactId,
+    pub extension: String,
+    pub at: Option<Value>,
+    pub from: String,
+    pub action: Value,
+}
+
 pub struct ArtifactRestoreRequest {
     pub artifact: meh_proto::id::ArtifactId,
     pub version: meh_proto::artifact::ArtifactVersion,
@@ -219,6 +227,7 @@ pub enum CardEvent {
     CoverPressed,
     PageUsed,
     RunPanelAction(Box<PanelAction>),
+    RunArtifactAction(Box<ArtifactExtensionAction>),
     ReadThreadDetails {
         frame: WeakEntity<Frame>,
         request: RequestRef,

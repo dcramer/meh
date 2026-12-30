@@ -54,7 +54,9 @@ impl Up {
 fn is_about(next: &Button, pr: &PrDisplay, leading: Option<&str>) -> bool {
     let named = match &next.does {
         Does::Action(action) => action.get("pr").map(PrId::deserialize),
-        Does::Link(_) | Does::Prompt(_) | Does::Destination(_) => None,
+        Does::Link(_) | Does::Prompt(_) | Does::Destination(_) | Does::Copy(_) | Does::Unknown => {
+            None
+        }
     };
     match named {
         Some(named) => named.ok() == PrId::of_url(&pr.url),
@@ -545,7 +547,15 @@ impl Shell {
                                 shell.open_prompt_from_page(text, None, None, window, cx);
                             }
                         }
-                        Does::Destination(_) => {}
+                        Does::Destination(_) | Does::Unknown => {}
+                        Does::Copy(text) => {
+                            #[expect(
+                                clippy::disallowed_methods,
+                                reason = "toast shows it was copied"
+                            )]
+                            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                            shell.done_unseen("Copied", cx);
+                        }
                         Does::Action(_) => {
                             shell.tell_tool(PULL_REQUEST_PANEL, button.clone(), window, cx)
                         }

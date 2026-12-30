@@ -31,6 +31,7 @@ pub enum Viewer {
         page_hash: Option<String>,
         supports_prompt: bool,
         supports_destination: bool,
+        supports_copy: bool,
     },
 }
 
@@ -66,7 +67,7 @@ pub fn threads_revision(view: &View, threads: &Threads) -> u64 {
 fn visible_threads(index: &Index, of: Of) -> BTreeSet<ThreadId> {
     let own = match of {
         Of::Thread(thread) => Some(thread),
-        Of::Project(_, _) | Of::Account(_) | Of::Settings => None,
+        Of::Artifact(_) | Of::Project(_, _) | Of::Account(_) | Of::Settings => None,
     };
     let all = own.into_iter().chain(threads_of(index, of));
     all.filter(|thread| index.threads.contains_key(thread))

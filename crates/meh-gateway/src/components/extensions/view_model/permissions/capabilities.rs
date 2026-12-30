@@ -16,6 +16,7 @@ pub enum Capability {
     },
     Screens,
     Panel,
+    Artifact,
     Page,
     AccountPage,
 }
@@ -51,6 +52,7 @@ impl Capability {
             tools,
             screens,
             panel,
+            artifact,
             page,
             page_of_account,
         } = brings;
@@ -67,6 +69,7 @@ impl Capability {
         let mut all: Vec<_> = agent.into_iter().chain(provider).chain(tools).collect();
         all.extend(screens.then_some(Self::Screens));
         all.extend(panel.then_some(Self::Panel));
+        all.extend(artifact.then_some(Self::Artifact));
         all.extend(page.then_some(Self::Page));
         all.extend(page_of_account.then_some(Self::AccountPage));
         all
@@ -100,6 +103,7 @@ impl Capability {
                 "Watch and use what an agent opens",
             ),
             Self::Panel => ("panel-right", "A panel", "Beside each thread"),
+            Self::Artifact => ("globe", "Artifact actions", "In each artifact"),
             Self::Page => ("layout-dashboard", "A page", "For each project"),
             Self::AccountPage => ("layout-dashboard", "A page", "Across all your projects"),
         };
@@ -132,6 +136,7 @@ mod tests {
             tools: tools(None),
             screens: true,
             panel: true,
+            artifact: false,
             page: true,
             page_of_account: true,
         };

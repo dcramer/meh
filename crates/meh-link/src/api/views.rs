@@ -12,9 +12,9 @@ use meh_proto::{
         API, ExtensionId, InstalledExtension, Named, Ours, PageId, PageOf as ManifestPageOf,
         ours_in,
     },
-    id::{ClickId, ProjectId, ThreadId},
+    id::{ArtifactId, ClickId, ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
-    ui::{Around, MEHS_PANELS, TERMINAL_PANEL, Tab, View, that_is_there},
+    ui::{Around, MEHS_PANELS, TERMINAL_PANEL, Tab, Tone, View, that_is_there},
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
@@ -53,6 +53,7 @@ pub(super) fn if_there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<
 #[serde(rename_all = "snake_case")]
 pub enum Inside {
     Thread,
+    Artifact,
     Project,
     Account,
     Settings,
@@ -89,9 +90,11 @@ impl State {
         let to = to.map(|to| (to.since_ms, &to.label, &to.value));
         let it = (id, &kept.installation, kept.on_since_ms, &kept.mark);
         match (inside, page) {
-            (Inside::Thread | Inside::Project, None) => mark_of(&it),
+            (Inside::Thread | Inside::Artifact | Inside::Project, None) => mark_of(&it),
             (Inside::Account | Inside::Settings, None) => mark_of(&(it, sign_in, to)),
-            (Inside::Thread | Inside::Project, Some(page)) => mark_of(&(it, page)),
+            (Inside::Thread | Inside::Artifact | Inside::Project, Some(page)) => {
+                mark_of(&(it, page))
+            }
             (Inside::Account | Inside::Settings, Some(page)) => mark_of(&(it, sign_in, to, page)),
         }
     }
@@ -142,6 +145,10 @@ fn places_of(ours: &Ours, itself: Called) -> Vec<(Inside, Option<PageId>, String
     if let Some(panel) = ours.panel.as_ref() {
         let (name, icon) = named(&panel.named);
         all.push((Inside::Thread, None, name, icon));
+    }
+    if let Some(artifact) = ours.artifact.as_ref() {
+        let (name, icon) = named(&artifact.named);
+        all.push((Inside::Artifact, None, name, icon));
     }
     for (page_id, page) in ours.all_pages() {
         let inside = match page.of {
@@ -254,6 +261,8 @@ pub struct LookAtPanel {
     pub page_hash: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub supports_prompt: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_copy: bool,
 }
 
 endpoint!(
@@ -287,6 +296,8 @@ pub struct LookAtPage {
     pub supports_prompt: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub supports_destination: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_copy: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub reload: bool,
 }
@@ -310,10 +321,83 @@ pub struct LookAtSettings {
         skip_serializing_if = "Option::is_none"
     )]
     pub at: Option<Value>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_copy: bool,
 }
 
 endpoint!(
     LookAtSettings: POST "/v2/extensions/{extension}/settings/look" (extension), Admin => Looked {
+        const MOST: usize = LONG;
+    }
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct GetArtifactGlances {
+    pub artifact: ArtifactId,
+}
+
+endpoint!(
+    GetArtifactGlances: GET "/v2/artifacts/{artifact}/glances" (artifact), Read => ArtifactGlances
+);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtifactGlances {
+    pub items: Vec<ArtifactGlanceItem>,
+    pub as_of: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtifactGlanceItem {
+    pub extension: String,
+    pub name: String,
+    pub icon: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub says: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LookAtArtifact {
+    pub artifact: ArtifactId,
+    pub extension: String,
+    #[serde(
+        default,
+        deserialize_with = "that_is_there",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub at: Option<Value>,
+}
+
+endpoint!(
+    LookAtArtifact: POST "/v2/artifacts/{artifact}/views/{extension}/look" (artifact, extension), Read => Looked {
+        const MOST: usize = LONG;
+    }
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClickInArtifact {
+    pub artifact: ArtifactId,
+    pub extension: String,
+    pub click: ClickId,
+    pub from: String,
+    pub action: Value,
+    #[serde(
+        default,
+        deserialize_with = "that_is_there",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub at: Option<Value>,
+    #[serde(default = "is_a_click", skip_serializing_if = "Clone::clone")]
+    pub user_activation: bool,
+}
+
+endpoint!(
+    ClickInArtifact: POST "/v2/artifacts/{artifact}/views/{extension}/click" (artifact, extension), Operate => Clicked {
         const MOST: usize = LONG;
     }
 );
@@ -415,6 +499,8 @@ pub struct ClickInPanel {
     pub user_activation: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub supports_prompt: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_copy: bool,
 }
 
 fn is_a_click() -> bool {
@@ -450,6 +536,8 @@ pub struct ClickInSettings {
         skip_serializing_if = "Option::is_none"
     )]
     pub at: Option<Value>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_copy: bool,
 }
 
 endpoint!(
@@ -477,6 +565,9 @@ pub enum Did {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "typescript", ts(optional))]
         says: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        copy: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "typescript", ts(optional))]
         but: Option<String>,
@@ -534,6 +625,7 @@ impl Did {
     pub const DONE: Self = Self::Done {
         thread: None,
         says: None,
+        copy: None,
         but: None,
         nothing: false,
     };
@@ -541,6 +633,7 @@ impl Did {
     pub const DID_NOTHING: Self = Self::Done {
         thread: None,
         says: None,
+        copy: None,
         but: None,
         nothing: true,
     };
@@ -572,6 +665,8 @@ pub enum What {
     Panel(LookAtPanel),
     Page(LookAtPage),
     Panels(GetPanels),
+    Artifact(LookAtArtifact),
+    ArtifactGlances(GetArtifactGlances),
 }
 
 #[cfg(test)]
@@ -724,7 +819,11 @@ mod tests {
     fn the_start_of_a_view_isnt_the_same_as_nothing() {
         let extension = "sentry".parse().unwrap();
         for at in [None, Some(Value::Null), Some(json!({"new": true}))] {
-            let asked = LookAtSettings { extension, at };
+            let asked = LookAtSettings {
+                extension,
+                at,
+                supports_copy: false,
+            };
             let read = serde_json::from_value::<LookAtSettings>(json!(asked));
             assert_eq!(read.unwrap(), asked);
         }

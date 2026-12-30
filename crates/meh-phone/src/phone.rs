@@ -154,7 +154,7 @@ enum Done {
     AgentSignInBegan(ProfileId, Option<Ended<u64>>),
     CodeSent(ProfileId, Option<u64>, Option<Ended<()>>),
     Opened(u64, u64, ThreadId, Result<Opened, (String, String)>),
-    Clicked(ThreadId, Option<Ended<Clicked>>),
+    Clicked(Option<ThreadId>, Option<Ended<Clicked>>),
     HtmlActionEnded(RequestRef, ThreadId, SharedDid, Option<Ended<Clicked>>),
     HtmlDetailsRead(RequestRef, Result<Value, String>),
     PictureFailed(ThreadId, String),
@@ -900,6 +900,9 @@ impl Actor {
         let key = self.keys.news(&self.board, is_looked_at, now_ms());
         self.tell_each([usage, load, key].into_iter().flatten());
         self.tell_panel();
+        if self.artifact.sync_glances(&self.board) {
+            self.tell_artifact();
+        }
         self.page.set_up(&self.board, around(self.look));
         self.page
             .set_space_transcript(self.you.last().space_transcript());
@@ -1000,7 +1003,7 @@ impl Actor {
             Done::Clicked(thread, ended) => self.clicked(thread, ended),
             Done::HtmlActionEnded(request, thread, told, ended) => {
                 let is_told = self.html.finish_action(request, &told, ended.as_ref());
-                self.clicked(thread, ended.filter(|its| !is_told || its.is_ok()));
+                self.clicked(Some(thread), ended.filter(|its| !is_told || its.is_ok()));
             }
             Done::HtmlDetailsRead(request, details) => {
                 self.html.settle(request, details);
@@ -1869,6 +1872,9 @@ impl Actor {
                 self.panel.follows(&self.board, self.is_looked_at());
                 self.dirty |= self.panel.project() != before;
                 self.tell_panel();
+                if self.artifact.sync_glances(&self.board) {
+                    self.tell_artifact();
+                }
             }
             Ask::LookAway => {
                 let before = self.panel.project();
@@ -2191,6 +2197,10 @@ impl Actor {
         if let Some(said) = self.toasts.failed(what, why, Instant::now(), active) {
             self.tell(said);
         }
+    }
+
+    fn toast_done(&mut self, words: &str) {
+        self.toast_words(ToastKind::Done, ToastWords::of(words));
     }
 
     fn toast_cant(&mut self, words: &str) {

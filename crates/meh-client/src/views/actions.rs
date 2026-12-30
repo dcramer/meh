@@ -11,8 +11,8 @@ use meh_link::{
     api::{
         Index,
         views::{
-            ClickInPanel, ClickInSettings, Clicked, Did, LookAtPanel, LookAtSettings, Looked,
-            SettingsIn,
+            ClickInArtifact, ClickInPanel, ClickInSettings, Clicked, Did, GetArtifactGlances,
+            LookAtArtifact, LookAtPanel, LookAtSettings, Looked, SettingsIn,
         },
     },
     client::ClientError,
@@ -30,6 +30,7 @@ const CHANGED: &str = "it changed meanwhile. Look at it again";
 const IN_PART: &str = "Not all of that worked";
 
 impl Repeats for ClickInPanel {}
+impl Repeats for ClickInArtifact {}
 impl Repeats for ClickInSettings {}
 
 pub trait ClickIn: Repeats<Answer = Clicked> {
@@ -56,6 +57,7 @@ impl ClickIn for ClickInPanel {
             at: self.at.clone(),
             page_hash: None,
             supports_prompt: false,
+            supports_copy: false,
         }
     }
 
@@ -68,6 +70,26 @@ impl ClickIn for ClickInPanel {
     }
 }
 
+impl ClickIn for ClickInArtifact {
+    type Look = LookAtArtifact;
+
+    fn looks_at(&self) -> LookAtArtifact {
+        LookAtArtifact {
+            artifact: self.artifact,
+            extension: self.extension.clone(),
+            at: self.at.clone(),
+        }
+    }
+
+    fn from(&self) -> &str {
+        &self.from
+    }
+
+    fn makes_old(&self, queries: &Queries) {
+        queries.are_old::<GetArtifactGlances>();
+    }
+}
+
 impl ClickIn for ClickInSettings {
     type Look = LookAtSettings;
 
@@ -75,6 +97,7 @@ impl ClickIn for ClickInSettings {
         LookAtSettings {
             extension: self.extension,
             at: self.at.clone(),
+            supports_copy: false,
         }
     }
 
@@ -128,6 +151,7 @@ impl Clicks<ClickInPanel> {
             at,
             user_activation: true,
             supports_prompt: true,
+            supports_copy: true,
         };
         Self {
             page,
@@ -147,6 +171,25 @@ impl Clicks<ClickInPanel> {
     }
 }
 
+impl Clicks<ClickInArtifact> {
+    pub fn in_artifact(seen: LookAtArtifact, from: String, action: Value) -> Self {
+        let LookAtArtifact {
+            artifact,
+            extension,
+            at,
+        } = seen;
+        Self::new(ClickInArtifact {
+            artifact,
+            extension,
+            click: ClickId::made_at(now_ms()),
+            from,
+            action,
+            at,
+            user_activation: true,
+        })
+    }
+}
+
 impl Clicks<ClickInSettings> {
     pub fn in_settings(
         seen: LookAtSettings,
@@ -154,7 +197,7 @@ impl Clicks<ClickInSettings> {
         from: String,
         action: Value,
     ) -> Self {
-        let LookAtSettings { extension, at } = seen;
+        let LookAtSettings { extension, at, .. } = seen;
         Self::new(ClickInSettings {
             extension,
             inside,
@@ -162,6 +205,7 @@ impl Clicks<ClickInSettings> {
             from,
             action,
             at,
+            supports_copy: true,
         })
     }
 }

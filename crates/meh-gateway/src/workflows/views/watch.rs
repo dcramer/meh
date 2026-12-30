@@ -3,7 +3,7 @@ use crate::{
     Gateway, Result,
     base::subscriptions::ClientUpdate,
     components::{
-        threads,
+        artifacts, threads,
         views::{self, RestsOn, Watch},
     },
     shared::{
@@ -55,7 +55,7 @@ fn thread_of(what: &What) -> Option<ThreadId> {
         What::Panel(LookAtPanel { thread, .. }) | What::Panels(GetPanels { thread, .. }) => {
             Some(*thread)
         }
-        What::Page(_) => None,
+        What::Page(_) | What::Artifact(_) | What::ArtifactGlances(_) => None,
     }
 }
 
@@ -122,6 +122,12 @@ async fn trail_changed(trails: &mut watch::Receiver<()>, has_pages: bool) {
     }
 }
 
+async fn artifact_notes_changed(notes: &mut watch::Receiver<u64>, has_artifacts: bool) {
+    if !has_artifacts || notes.changed().await.is_err() {
+        pending::<()>().await;
+    }
+}
+
 async fn one_ends(all: &[Waits]) {
     let mut ends = JoinSet::new();
     for files in all.iter().filter_map(|its| its.files.clone()) {
@@ -149,6 +155,12 @@ pub async fn wait_for_views(
     let start = Instant::now();
     let mut news = gateway.with(|core| core.view().hear());
     let mut trails = gateway.with(|core| core.view().mine::<threads::State>().trails.subscribe());
+    let mut artifact_notes =
+        gateway.with(|core| core.view().mine::<artifacts::State>().subscribe_notes());
+    let has_artifacts = asked
+        .views
+        .iter()
+        .any(|v| matches!(v.what, What::Artifact(_) | What::ArtifactGlances(_)));
     let all = asked.views.into_iter().map(|on_screen| {
         let was = gateway.with(|core| views::rests_on(&core.view(), &on_screen.as_of));
         let files = was
@@ -190,6 +202,7 @@ pub async fn wait_for_views(
             () = hears(&mut news) => {}
             () = one_ends(&all) => {}
             () = trail_changed(&mut trails, has_pages) => {}
+            () = artifact_notes_changed(&mut artifact_notes, has_artifacts) => {}
         }
     }
 }

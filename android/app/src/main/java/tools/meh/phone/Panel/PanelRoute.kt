@@ -5,6 +5,8 @@ import org.json.JSONObject
 data class Where(
     val thread: String = "",
     val panel: String = "",
+    val artifact: String = "",
+    val extension: String = "",
     val page: String = "",
     val named: String = "",
     val project: String = ""
@@ -13,6 +15,8 @@ data class Where(
         val all = listOf(
             "thread" to thread,
             "panel" to panel,
+            "artifact" to artifact,
+            "extension" to extension,
             "page" to page,
             "named" to named,
             "project" to project
@@ -24,6 +28,8 @@ data class Where(
         fun of(said: JSONObject) = Where(
             said.str("thread"),
             said.str("panel"),
+            said.str("artifact"),
+            said.str("extension"),
             said.str("page"),
             said.str("named"),
             said.str("project")

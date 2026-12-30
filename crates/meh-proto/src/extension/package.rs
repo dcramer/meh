@@ -181,18 +181,24 @@ impl Package {
     }
 
     fn only_host(&self) -> Result<String, String> {
-        let account = ours_in(&self.manifest)?.account;
+        let ours = ours_in(&self.manifest)?;
+        let account = ours.account;
         let service = self.service()?;
+        let has_account_and_service = account.is_some() && service.is_some();
+        let has_direct_hosts = !ours.hosts.is_empty();
         let hosts: BTreeSet<_> = account
             .iter()
             .flat_map(|its| its.hosts().chain([its.signs_in_at()]))
             .chain(service.iter().map(Service::host))
+            .chain(ours.hosts.iter().map(String::as_str))
             .collect();
         let mut all = hosts.into_iter();
         match (all.next(), all.next()) {
-            (Some(host), None) if account.is_some() && service.is_some() => Ok(host.to_owned()),
+            (Some(host), None) if has_account_and_service || has_direct_hosts => {
+                Ok(host.to_owned())
+            }
             _ => Err(format!(
-                "{MANIFEST}: self_hostable needs an account and a server, both at one host"
+                "{MANIFEST}: self_hostable needs its account and server both at one host, or one host in hosts"
             )),
         }
     }
@@ -221,16 +227,34 @@ impl Package {
         };
         let mut manifest: Value =
             serde_json::from_str(&self.manifest).map_err(|error| error.to_string())?;
-        let account = manifest.pointer_mut("/extensions/tools.meh/account");
-        moves_to(account.ok_or("it has no account")?, &had, host);
+        let mut touched_manifest = false;
+        if let Some(account) = manifest.pointer_mut("/extensions/tools.meh/account") {
+            moves_to(account, &had, host);
+            touched_manifest = true;
+        }
+        if let Some(hosts) = manifest
+            .pointer_mut("/extensions/tools.meh/hosts")
+            .and_then(Value::as_array_mut)
+        {
+            for entry in hosts {
+                if entry.as_str() == Some(had.as_str()) {
+                    *entry = Value::String(host.to_owned());
+                }
+            }
+            touched_manifest = true;
+        }
+        if !touched_manifest {
+            return Err("it has no account or hosts".to_owned());
+        }
         let mut moved = self.clone();
         moved.manifest = serde_json::to_string_pretty(&manifest)
             .map_err(|error| error.to_string())?
             .into();
-        let servers = self.files.get(SERVERS).ok_or("it has no server")?;
-        moved
-            .files
-            .insert(SERVERS.to_owned(), moves(servers)?.into());
+        if let Some(servers) = self.files.get(SERVERS) {
+            moved
+                .files
+                .insert(SERVERS.to_owned(), moves(servers)?.into());
+        }
         moved.only_host().map(|_| moved)
     }
 

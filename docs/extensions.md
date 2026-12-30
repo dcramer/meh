@@ -26,7 +26,8 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
   and it's drawn again when that's different. A closed panel asks for nothing.
 - **Its code has no network, no files and no sign-in.** The gateway sends an account's token to the hosts in the manifest,
   and to nothing else. Only a settings view and a page of an account can have it read there, and those see no thread, so no
-  view can carry one to a service. A row there with a thread's ID never tells the extension whether that thread is here.
+  view can carry one to a service. An `artifact` action (after a user click only) may call the extension's declared `hosts`
+  without sign-in tokens, and an artifact view sees no thread. A row there with a thread's ID never tells the extension whether that thread is here.
 - **A view says where the account has the address for threads,** and the gateway reads it there, not the view. That's no wall
   against an extension that lies: it could point at what somebody else wrote there, or read a project's keys itself. Whoever
   adds it trusts it with that.

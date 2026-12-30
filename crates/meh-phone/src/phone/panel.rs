@@ -169,20 +169,23 @@ impl Actor {
     }
 
     pub(super) fn clicks(&mut self, id: Option<u64>, click: Click) {
-        let thread = click.thread;
-        if panel::is_clicking(&self.board, thread, &click.panel) {
+        if click.is_clicking(&self.board) {
             return self.reply(id, Ok(Value::Null));
         }
-        let clicks = match click.clicks() {
-            Ok(clicks) => clicks,
+        match click.clicks() {
+            Ok(panel::ClickAction::Panel(thread, clicks)) => {
+                self.does_then(clicks, move |ended| Done::Clicked(Some(thread), ended));
+            }
+            Ok(panel::ClickAction::Artifact(clicks)) => {
+                self.does_then(clicks, move |ended| Done::Clicked(None, ended));
+            }
             Err(why) => return self.reply(id, Err(why)),
-        };
-        self.does_then(clicks, move |ended| Done::Clicked(thread, ended));
+        }
         self.tell_panel();
         self.reply(id, Ok(Value::Null));
     }
 
-    pub(super) fn clicked(&mut self, thread: ThreadId, ended: Option<Ended<Clicked>>) {
+    pub(super) fn clicked(&mut self, thread: Option<ThreadId>, ended: Option<Ended<Clicked>>) {
         self.dirty = true;
         let clicked = match ended {
             Some(Ok(clicked)) => clicked,
@@ -193,12 +196,25 @@ impl Actor {
             None => return,
         };
         let Did::Done {
-            thread: started, ..
+            thread: started,
+            says,
+            copy,
+            ..
         } = &clicked.did
         else {
             return;
         };
-        if let Some(started) = started.filter(|_| self.page.thread() == Some(thread)) {
+        if let Some(text) = copy {
+            self.tell(json!({"heard": "copy_text", "text": text}));
+        }
+        if let Some(says) = says {
+            self.toast_done(says);
+        } else if copy.is_some() {
+            self.toast_done("Copied");
+        }
+        if let Some(thread) = thread
+            && let Some(started) = started.filter(|_| self.page.thread() == Some(thread))
+        {
             self.go(started);
         }
     }

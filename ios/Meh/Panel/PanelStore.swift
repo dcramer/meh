@@ -142,6 +142,8 @@ struct PanelLook: Decodable, Equatable, Sendable {
 
     let thread: String?
     let panel: String?
+    let artifact: String?
+    let ext: String?
     let page: String?
     let named: String?
     let project: String?
@@ -169,13 +171,17 @@ struct PanelLook: Decodable, Equatable, Sendable {
     let goesOnTo: String?
 
     private enum CodingKeys: String, CodingKey {
-        case thread, panel, page, named, project, step, at, since, from, title, subtitle, updatedMs, updated, saves, trouble, isLoading, isReloading, waits, isOld, html, picks, trail, view, sum, search, first, goesOnTo
+        case thread, panel, artifact
+        case ext = "extension"
+        case page, named, project, step, at, since, from, title, subtitle, updatedMs, updated, saves, trouble, isLoading, isReloading, waits, isOld, html, picks, trail, view, sum, search, first, goesOnTo
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         thread = try c.decodeIfPresent(String.self, forKey: .thread)
         panel = try c.decodeIfPresent(String.self, forKey: .panel)
+        artifact = try c.decodeIfPresent(String.self, forKey: .artifact)
+        ext = try c.decodeIfPresent(String.self, forKey: .ext)
         page = try c.decodeIfPresent(String.self, forKey: .page)
         named = try c.decodeIfPresent(String.self, forKey: .named)
         project = try c.decodeIfPresent(String.self, forKey: .project)

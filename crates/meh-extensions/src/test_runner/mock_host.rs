@@ -1,17 +1,20 @@
 use super::{Part, edge_cases::FallbackHost, id_aliases::IdAliases};
 use crate::{
-    Account, Ask, CacheAsk, CacheBudget, Destination, Extension, GitHub, InAccount, List,
-    MemoryCache, OfAccount, Project, Say, SendsTo, Thread, ThreadInList, cache::now_ms,
+    Account, ActionFeedback, Artifact, Ask, CacheAsk, CacheBudget, Destination, Extension, GitHub,
+    HttpAsk, InAccount, List, MemoryCache, OfAccount, OfArtifact, Project, Say, SendsTo, Thread,
+    ThreadInList, cache::now_ms,
 };
+use meh_artifact_bundle::{BundleOptions, BundleTarget, bundle_standalone};
 use meh_link::{
     address::{self, LARGEST_ANSWER, is_usual},
     api::{exports::Picked, extensions::WriteToAccount},
 };
 use meh_proto::{
+    artifact::{ArtifactKind, ArtifactScope, ArtifactSummary, guess_mime},
     event::{FileChange, PullRequest},
     extension::{ExtensionMetadata, Service, TEST, fits, fits_a_project},
     folder::{Entry, Look, PathQuery},
-    id::{ProjectId, ThreadId},
+    id::{ArtifactId, ProjectId, ThreadId},
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
@@ -22,7 +25,7 @@ use std::{
     task::Poll,
 };
 
-const KINDS: [&str; 3] = ["thread", "project", "account"];
+const KINDS: [&str; 4] = ["thread", "project", "account", "artifact"];
 
 fn that_is_there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
     Value::deserialize(from).map(Some)
@@ -34,12 +37,14 @@ pub enum MockFixture {
     Thread(Box<MockThread>),
     Project(MockProject),
     Account(MockAccount),
+    Artifact(Box<MockArtifact>),
 }
 
 pub enum ResolvedFixture {
     Thread(Box<Thread>),
     Project(Project),
     Account(InAccount),
+    Artifact(Box<Artifact>),
 }
 
 impl MockFixture {
@@ -49,12 +54,18 @@ impl MockFixture {
             return Err(format!("what's given: unknown field `{odd}`"));
         }
         if fields.count() > 1 {
-            return Err("what's given: only one of thread, project and account".to_owned());
+            return Err(
+                "what's given: only one of thread, project, account and artifact".to_owned(),
+            );
         }
         let given = Self::deserialize(given).map_err(|why| format!("what's given: {why}"))?;
         let (is_fine, wants) = match part {
             Part::Panel => (matches!(given, Self::Thread(_)), "a thread"),
-            Part::Page => (!matches!(given, Self::Thread(_)), "a project or an account"),
+            Part::Artifact => (matches!(given, Self::Artifact(_)), "an artifact"),
+            Part::Page => (
+                matches!(given, Self::Project(_) | Self::Account(_)),
+                "a project or an account",
+            ),
             Part::Settings => (matches!(given, Self::Account(_)), "an account"),
         };
         let why = || format!("render.{} needs {wants}", part.name());
@@ -76,7 +87,72 @@ impl MockFixture {
             Self::Thread(its) => ResolvedFixture::Thread(Box::new(its.known_to(&extension.id)?)),
             Self::Project(its) => ResolvedFixture::Project(its.known()),
             Self::Account(its) => ResolvedFixture::Account(its.known(extension)),
+            Self::Artifact(its) => ResolvedFixture::Artifact(Box::new(its.known(extension))),
         })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MockArtifact {
+    pub id: Option<ArtifactId>,
+    pub name: Option<String>,
+    pub icon: Option<String>,
+    pub version: Option<u64>,
+    pub state_rev: Option<u64>,
+    pub updated_at_ms: Option<u64>,
+    pub scope: Option<String>,
+    pub archived: bool,
+    pub is_sandboxed: bool,
+    pub hosts: Option<Vec<String>>,
+    pub saved: Option<Value>,
+    pub files: Option<BTreeMap<String, String>>,
+    pub state: Option<Value>,
+    pub responses: BTreeMap<String, MockResponse>,
+}
+
+impl MockArtifact {
+    pub fn known(&self, extension: &Extension) -> Artifact {
+        Artifact {
+            id: self.id.unwrap_or_else(|| ArtifactId::made_at(1)),
+            name: self
+                .name
+                .clone()
+                .unwrap_or_else(|| "An artifact".to_owned()),
+            icon: self.icon.clone(),
+            version: self.version.unwrap_or(1),
+            state_rev: self.state_rev.unwrap_or(0),
+            updated_at_ms: self.updated_at_ms.unwrap_or(1000),
+            scope: self.scope.clone().unwrap_or_else(|| "global".to_owned()),
+            archived: self.archived,
+            is_sandboxed: self.is_sandboxed,
+            hosts: self
+                .hosts
+                .clone()
+                .unwrap_or_else(|| extension.is.hosts.clone()),
+            saved: self.saved.clone().filter(|v| !v.is_null()),
+        }
+    }
+
+    fn summary(&self) -> ArtifactSummary {
+        ArtifactSummary {
+            id: self.id.unwrap_or_else(|| ArtifactId::made_at(1)),
+            kind: ArtifactKind::Widget,
+            scope: ArtifactScope::Global,
+            name: self
+                .name
+                .clone()
+                .unwrap_or_else(|| "An artifact".to_owned()),
+            icon: self.icon.clone(),
+            latest_version: self.version.unwrap_or(1),
+            state_schema_version: 1,
+            state_rev: self.state_rev.unwrap_or(0),
+            has_errors: false,
+            is_sandboxed: self.is_sandboxed,
+            created_at_ms: 1000,
+            updated_at_ms: self.updated_at_ms.unwrap_or(1000),
+            archived_at_ms: self.archived.then_some(2000),
+        }
     }
 }
 
@@ -189,6 +265,24 @@ pub struct Effects {
     pub saved_for_project: Vec<Value>,
     pub posted: Vec<Posted>,
     pub sends_threads_to: Vec<Option<Destination>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub http: Vec<HttpCall>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub copied: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub toasted: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HttpCall {
+    pub method: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compress: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -324,6 +418,7 @@ pub struct MockHost<'a> {
     otherwise: Option<FallbackHost>,
     cache: Mutex<Option<Arc<Mutex<MemoryCache>>>>,
     cache_budget: Mutex<CacheBudget>,
+    bundles: Mutex<BTreeMap<String, String>>,
     effects: Mutex<Effects>,
     seen: Mutex<Seen>,
 }
@@ -334,11 +429,15 @@ pub type MockResponses = BTreeMap<String, Option<MockResponse>>;
 pub struct PendingRequest {
     id: String,
     url: String,
-    method: &'static str,
+    method: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     body: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pages: Option<u32>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    headers: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compress: Option<String>,
 }
 
 #[derive(Default)]
@@ -402,9 +501,21 @@ impl<'a> MockHost<'a> {
             otherwise: None,
             cache: Mutex::new(cache),
             cache_budget: Mutex::default(),
+            bundles: Mutex::default(),
             effects: Mutex::default(),
             seen: Mutex::default(),
         }
+    }
+
+    pub fn record_feedback(&self, feedback: ActionFeedback) {
+        self.does(|effects| {
+            if let Some(copy) = feedback.copy {
+                effects.copied.push(copy);
+            }
+            if let Some(toast) = feedback.toast {
+                effects.toasted.push(toast);
+            }
+        });
     }
 
     pub fn with_fallback(of: &'a Extension, given: MockFixture, otherwise: FallbackHost) -> Self {
@@ -447,15 +558,19 @@ impl<'a> MockHost<'a> {
             Ask::Say(say) => Some(Ok(self.says(say))),
             Ask::Look(look) => match &self.given {
                 MockFixture::Thread(its) => its.looks(&look),
-                MockFixture::Project(_) | MockFixture::Account(_) => None,
+                MockFixture::Project(_) | MockFixture::Account(_) | MockFixture::Artifact(_) => {
+                    None
+                }
             },
             Ask::List(_) => match &self.given {
                 MockFixture::Thread(its) => its.subthreads.as_ref().map(|its| Ok(json!(its))),
                 MockFixture::Project(its) => its.threads.as_ref().map(|its| Ok(json!(its))),
-                MockFixture::Account(_) => None,
+                MockFixture::Account(_) | MockFixture::Artifact(_) => None,
             },
             Ask::Account(ask) => self.in_account(ask).await,
             Ask::Cache(ask) => self.in_cache(ask),
+            Ask::Artifact(ask) => self.in_artifact(ask),
+            Ask::Http(ask) => self.in_http(ask).await,
         };
         answer.or(otherwise).unwrap_or_else(|| {
             self.seen.lock().unwrap().missing.push(lacks.clone());
@@ -601,6 +716,126 @@ impl<'a> MockHost<'a> {
         }))
     }
 
+    fn in_artifact(&self, ask: OfArtifact) -> Option<Result<Value, String>> {
+        let MockFixture::Artifact(its) = &self.given else {
+            return None;
+        };
+        match ask {
+            OfArtifact::ArtifactFiles => {
+                let files = mock_artifact_files(its);
+                let listed: Vec<_> = files
+                    .iter()
+                    .map(|(path, content)| {
+                        json!({
+                            "path": path,
+                            "mime": guess_mime(path),
+                            "bytes": content.len(),
+                        })
+                    })
+                    .collect();
+                Some(Ok(json!(listed)))
+            }
+            OfArtifact::ArtifactRead { path } => {
+                let files = mock_artifact_files(its);
+                let Some(text) = files.get(&path) else {
+                    return Some(Err(format!("{path} isn't there")));
+                };
+                Some(Ok(json!({ "text": text })))
+            }
+            OfArtifact::ArtifactState => Some(Ok(its.state.clone().unwrap_or_else(|| json!({})))),
+            OfArtifact::ArtifactBundle { include_state } => {
+                let raw_files = mock_artifact_files(its);
+                let files: BTreeMap<String, Vec<u8>> = raw_files
+                    .into_iter()
+                    .map(|(k, v)| (k, v.into_bytes()))
+                    .collect();
+                let state = its.state.clone().unwrap_or_else(|| json!({}));
+                let summary = its.summary();
+                let bundled = match bundle_standalone(&BundleOptions {
+                    summary: &summary,
+                    files: &files,
+                    include_state: include_state.then_some(&state),
+                    target: BundleTarget::Public,
+                }) {
+                    Ok(b) => b,
+                    Err(err) => return Some(Err(err)),
+                };
+                let handle = format!("bundle-{}", self.bundles.lock().unwrap().len() + 1);
+                self.bundles
+                    .lock()
+                    .unwrap()
+                    .insert(handle.clone(), bundled.html);
+                Some(Ok(json!({
+                    "handle": handle,
+                    "bytes": bundled.bytes,
+                    "sha256": bundled.sha256,
+                    "warnings": bundled.warnings,
+                })))
+            }
+            OfArtifact::ArtifactSave { keep } => {
+                self.does(|effects| effects.saved.push(keep));
+                Some(Ok(Value::Null))
+            }
+        }
+    }
+
+    async fn in_http(&self, ask: HttpAsk) -> Option<Result<Value, String>> {
+        let MockFixture::Artifact(its) = &self.given else {
+            return None;
+        };
+        let HttpAsk::Http {
+            method,
+            url,
+            headers,
+            body,
+            body_handle,
+            compress,
+        } = ask;
+        let at = match address::read(&url) {
+            Ok(at) => at,
+            Err(err) => return Some(Err(err)),
+        };
+        let host = at.host_str().unwrap_or_default().to_owned();
+        if !is_usual(&at) || !self.of.is.hosts.iter().any(|h| h == &host) {
+            return Some(Err(format!("{host} isn't in this extension's hosts")));
+        }
+        let resolved_body = if let Some(handle) = body_handle {
+            let Some(html) = self.bundles.lock().unwrap().get(&handle).cloned() else {
+                return Some(Err(format!("unknown bundle handle {handle}")));
+            };
+            Some(Value::String(html))
+        } else {
+            body
+        };
+        self.seen.lock().unwrap().requests.push(url.clone());
+        let answer = self
+            .answers_map(
+                &its.responses,
+                &method,
+                url.clone(),
+                resolved_body.clone(),
+                None,
+                headers.clone(),
+                compress.clone(),
+            )
+            .await?;
+        self.does(|effects| {
+            effects.http.push(HttpCall {
+                method: method.clone(),
+                url: url.clone(),
+                headers,
+                body: resolved_body,
+                compress,
+            });
+        });
+        Some(answer.fits(&host).map(|()| {
+            json!({
+                "status": answer.status,
+                "json": answer.json,
+            })
+        }))
+    }
+
     async fn answers(
         &self,
         its: &MockAccount,
@@ -609,9 +844,35 @@ impl<'a> MockHost<'a> {
         body: Option<Value>,
         pages: Option<u32>,
     ) -> Option<MockResponse> {
+        self.answers_map(
+            &its.responses,
+            method,
+            url,
+            body,
+            pages,
+            BTreeMap::new(),
+            None,
+        )
+        .await
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "test helper mirrors request fields"
+    )]
+    async fn answers_map(
+        &self,
+        responses: &BTreeMap<String, MockResponse>,
+        method: &str,
+        url: String,
+        body: Option<Value>,
+        pages: Option<u32>,
+        headers: BTreeMap<String, String>,
+        compress: Option<String>,
+    ) -> Option<MockResponse> {
         let Some(known) = &self.known else {
-            let said = its.responses.get(&format!("{method} {url}"));
-            let said = said.or_else(|| its.responses.get(&url)).cloned();
+            let said = responses.get(&format!("{method} {url}"));
+            let said = said.or_else(|| responses.get(&url)).cloned();
             return said.or_else(|| self.otherwise.as_ref().map(FallbackHost::service));
         };
         let id = {
@@ -621,9 +882,11 @@ impl<'a> MockHost<'a> {
             seen.needs.push(PendingRequest {
                 id: id.clone(),
                 url,
-                method,
+                method: method.to_owned(),
                 body,
                 pages,
+                headers,
+                compress,
             });
             id
         };
@@ -682,4 +945,13 @@ impl Effects {
         last("sends_to", &to.collect::<Vec<_>>());
         changes.into()
     }
+}
+
+fn mock_artifact_files(its: &MockArtifact) -> BTreeMap<String, String> {
+    its.files.clone().unwrap_or_else(|| {
+        BTreeMap::from([(
+            "index.html".to_owned(),
+            "<!doctype html><html><body>ok</body></html>".to_owned(),
+        )])
+    })
 }

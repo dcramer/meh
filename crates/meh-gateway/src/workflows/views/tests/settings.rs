@@ -55,6 +55,7 @@ impl Office {
             from: state.who_answers(id, Inside::Settings, None).unwrap(),
             action: json!({"does": does, "about": about}),
             at: None,
+            supports_copy: false,
         }
     }
 

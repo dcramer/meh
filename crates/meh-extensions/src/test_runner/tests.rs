@@ -562,7 +562,7 @@ fn a_mistake_in_a_sample_says_which_one() {
         ("{ thread: {}, tread: {} }", "unknown field `tread`"),
         (
             "{ thread: {}, project: {} }",
-            "only one of thread, project and account",
+            "only one of thread, project, account and artifact",
         ),
         ("{ project: {} }", "needs a thread"),
     ] {

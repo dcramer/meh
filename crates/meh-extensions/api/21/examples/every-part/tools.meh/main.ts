@@ -59,6 +59,7 @@ const words = (typed = ""): View => {
     ui.button("Send it", "sends", { about: "cart.ts", primary: true, confirm: "Send it now?" }),
     ui.button("Rename it", "renames", { about: "cart.ts", ask: name }),
     ui.link("Read more", "https://acme.dev/more"),
+    ui.copy("Copy link", "https://acme.dev/more"),
     ui.prompt("Investigate", "Look into cart.ts latency", { source: "acme/shop", primary: false }),
   ];
   const choices: Choice<number>[] = [

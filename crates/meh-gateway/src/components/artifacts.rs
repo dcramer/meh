@@ -5,10 +5,13 @@ mod store;
 mod tests;
 
 pub use blobs::BlobStore;
+#[cfg(test)]
+pub use store::delete;
 pub use store::{
-    LEGACY_SANDBOX_AND_EDITOR, LEGACY_TABLES, RENAME_TO_ARTIFACTS, all, apply_keep_promotions,
-    delete_for_space, delete_for_thread, fit, load_routing_meta, pack_transfer_blobs,
-    plan_keep_for_thread, report_diagnostic,
+    EXTENSION_NOTES_TABLE, LEGACY_SANDBOX_AND_EDITOR, LEGACY_TABLES, RENAME_TO_ARTIFACTS, all,
+    apply_keep_promotions, delete_for_space, delete_for_thread, fit, load_extension_note,
+    load_routing_meta, load_state, load_summary, load_version, pack_transfer_blobs,
+    plan_keep_for_thread, report_diagnostic, save_extension_note,
 };
 
 use crate::{
@@ -48,7 +51,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
 };
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 const EVENT_CHANNEL_CAPACITY: usize = 64;
 const DEFAULT_LIST_LIMIT: usize = 100;
@@ -61,6 +64,7 @@ pub struct State {
     diagnostic_seen: BTreeMap<(ArtifactId, u64, String), u64>,
     diagnostic_window: BTreeMap<ArtifactId, Vec<u64>>,
     inspect: inspect::InspectRegistry,
+    notes_rev: watch::Sender<u64>,
 }
 
 impl State {
@@ -73,7 +77,17 @@ impl State {
             diagnostic_seen: BTreeMap::new(),
             diagnostic_window: BTreeMap::new(),
             inspect: inspect::InspectRegistry::default(),
+            notes_rev: watch::channel(0).0,
         })
+    }
+
+    pub fn subscribe_notes(&self) -> watch::Receiver<u64> {
+        self.notes_rev.subscribe()
+    }
+
+    pub(super) fn bump_notes(&self) {
+        let next = self.notes_rev.borrow().wrapping_add(1);
+        let _ = self.notes_rev.send(next);
     }
 
     pub fn should_forward_diagnostic(

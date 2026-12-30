@@ -109,6 +109,7 @@ impl Desk {
             at: Some(at),
             page_hash,
             supports_prompt: false,
+            supports_copy: false,
         };
         let looks = look_at_panel(self.gateway.clone(), self.on_the_phone(), asked);
         meh_testing::soon(looks).await.unwrap()
@@ -283,6 +284,7 @@ async fn an_agent_only_reads_its_text() {
         at: None,
         page_hash: None,
         supports_prompt: false,
+        supports_copy: false,
     };
     let read = reads_a_panel(desk.gateway.clone(), desk.as_its_worker(), asked);
     let read = meh_testing::soon(read).await.unwrap();
@@ -326,6 +328,7 @@ async fn a_click_in_it_answers_with_the_page_as_it_is_then() {
         page_hash: Some(looked.page.unwrap().hash),
         user_activation: true,
         supports_prompt: false,
+        supports_copy: false,
     };
     let by = desk.gateway.lets_in(desk.phone, &[Scope::Operate]).unwrap();
     let clicks = super::super::actions::click_in_panel(desk.gateway.clone(), by, asked);
@@ -365,6 +368,7 @@ async fn a_page_of_an_account_has_no_threads_and_settings_have_no_page() {
             page_hash,
             supports_prompt: false,
             supports_destination: false,
+            supports_copy: false,
             reload: false,
         };
         let looked = look_at_page(acme.gateway.clone(), acme.caller(), asked);
@@ -374,7 +378,11 @@ async fn a_page_of_an_account_has_no_threads_and_settings_have_no_page() {
             None => assert_eq!(looked.page.unwrap().data, json!({"all": [1]})),
         }
         let (extension, at) = (acme.id, None);
-        let asked = LookAtSettings { extension, at };
+        let asked = LookAtSettings {
+            extension,
+            at,
+            supports_copy: false,
+        };
         let looked = look_at_settings(acme.gateway.clone(), acme.caller(), asked);
         let said = says(meh_testing::soon(looked).await.unwrap());
         assert!(said.contains("not for settings"), "{said}");

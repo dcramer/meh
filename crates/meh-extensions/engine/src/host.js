@@ -165,6 +165,46 @@
 
   const projectOf = (known) => ({ ...known, threads: () => wants("threads") });
 
+  const httpOf = () => {
+    const request = (url, options = {}) => {
+      const method = String(options.method ?? "GET").toUpperCase();
+      return wants("http", {
+        method,
+        url: String(url),
+        ...(options.headers ? { headers: options.headers } : {}),
+        ...(options.body !== undefined ? { body: options.body } : {}),
+        ...(options.body_handle !== undefined ? { body_handle: String(options.body_handle) } : {}),
+        ...(options.compress !== undefined ? { compress: String(options.compress) } : {}),
+      });
+    };
+    return {
+      request,
+      get: (url, options = {}) => request(url, { ...options, method: "GET" }),
+      post: (url, body, options = {}) => request(url, { ...options, method: "POST", ...(body !== undefined ? { body } : {}) }),
+      put: (url, body, options = {}) => request(url, { ...options, method: "PUT", ...(body !== undefined ? { body } : {}) }),
+      delete: (url, options = {}) => request(url, { ...options, method: "DELETE" }),
+    };
+  };
+
+  const artifactOf = ({ saved, icon, ...known }, clicked = false) => ({
+    ...known,
+    icon: icon ?? undefined,
+    saved: saved ?? undefined,
+    files: () => wants("artifact_files"),
+    read: (path) => wants("artifact_read", { path: String(path) }),
+    state: () => wants("artifact_state"),
+    bundle: (options = {}) => wants("artifact_bundle", { include_state: options?.include_state ?? true }),
+    ...(clicked
+      ? {
+          async save(what) {
+            await wants("artifact_save", { keep: what });
+            this.saved = what ?? undefined;
+          },
+          http: httpOf(),
+        }
+      : {}),
+  });
+
   const isFunction = (it) => typeof it === "function";
   const has = (what) => `plugin.json has ${what === "settings" ? what : `a ${what}`}, and main.ts has no`;
   const hasNamedPages = (it) =>
@@ -174,7 +214,7 @@
 
   const shape = {
     threadOf,
-    isOne: (it) => ["panel", "page", "settings"].some((part) => isFunction(it?.[part]?.render)) || hasNamedPages(it) || hasWidgets(it),
+    isOne: (it) => ["panel", "artifact", "page", "settings"].some((part) => isFunction(it?.[part]?.render)) || hasNamedPages(it) || hasWidgets(it),
     example: "extension({ panel: { render } })",
     draws(what, page) {
       if (what === "page" && page) {
@@ -193,6 +233,7 @@
       return it.widgets[tool].bind(it.widgets);
     },
     glance: (thread) => it.panel?.glance?.(thread),
+    artifactGlance: (artifact) => it.artifact?.glance?.(artifact),
     hasPageGlance(page) {
       const target = page ? it.pages?.[page] : it.page;
       return isFunction(target?.glance);
@@ -216,12 +257,13 @@
       throw new Error("widgets need api 20");
     },
     glance: (thread) => it.glance?.(thread),
+    artifactGlance: () => null,
     hasPageGlance: () => false,
     pageGlance: () => null,
     actions: (what) => (what === "panel" ? it.actions : it.settings_actions),
   };
 
-  const { isOne, example, draws, widget, glance, hasPageGlance, pageGlance, actions, threadOf: shown } = isOlder ? olderShape : shape;
+  const { isOne, example, draws, widget, glance, artifactGlance, hasPageGlance, pageGlance, actions, threadOf: shown } = isOlder ? olderShape : shape;
 
   const load = (extension) => {
     if (!isOne(extension)) throw new Error(`main.ts has to export default ${example}, or one with a page or settings`);
@@ -237,15 +279,22 @@
   };
 
   const clicks = async (all, does, its, about) => {
+    let feedback;
     try {
-      await actionOf(all, does)(its, about);
+      feedback = await actionOf(all, does)(its, about);
     } catch (error) {
       throw error?.constructor === Error ? error.message : error;
+    }
+    if (feedback && typeof feedback === "object" && !Array.isArray(feedback)) {
+      const out = {};
+      if (typeof feedback.copy === "string") out.copy = feedback.copy;
+      if (typeof feedback.toast === "string") out.toast = feedback.toast;
+      if (out.copy !== undefined || out.toast !== undefined) return out;
     }
     return null;
   };
 
-  const run = async ({ call, project, account, thread: known, at, reload, does, about, parts, pages, page, widgets, tool, step }) => {
+  const run = async ({ call, project, account, thread: known, artifact, at, reload, does, about, parts, pages, page, widgets, tool, step }) => {
     if (call === "check") {
       parts.forEach((part) => draws(part));
       (pages ?? []).forEach((id) => draws("page", id));
@@ -257,6 +306,9 @@
       const of = account ? { ...readsOf(account), cache: cacheOf() } : projectOf(project);
       return (await pageGlance(page, of)) ?? null;
     }
+    if (call === "artifact_glance") return (await artifactGlance(artifactOf(artifact, false))) ?? null;
+    if (call === "artifact") return draws("artifact")(artifactOf(artifact, false), at ?? undefined);
+    if (call === "click_in_artifact") return clicks(actions("artifact"), does, artifactOf(artifact, true), about);
     if (call === "widget") {
       const rendered = await widget(tool)(step);
       return rendered ?? null;

@@ -516,6 +516,15 @@ fn artifacts(db: &Connection, its: &Those) {
             "at_ms": 1,
         }),
     );
+    add(
+        db,
+        "artifact_extension_notes",
+        json!({
+            "artifact_id": artifact,
+            "extension_id": is_on(its),
+            "value_json": {"url": "https://docs.invalid/s/abc"},
+        }),
+    );
 }
 
 fn automations(db: &Connection, its: &Those) {

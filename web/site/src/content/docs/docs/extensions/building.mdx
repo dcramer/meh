@@ -237,7 +237,7 @@ Leading `ui.pick` controls on a page sit beside the page title without their lab
 <Part is="buttons">
 `ui.buttons(…)`
 
-Holds `ui.button(label, action, { about, primary, confirm, ask })`, `ui.link(label, url)`, `ui.prompt(label, text, { source, primary })`, and `ui.destination(label, { page, at }, { primary })`. `confirm` asks a confirmation question first. `ui.prompt` opens the New thread composer prefilled with `text` and optional `source` mapping (panel or page, requires `"api": 19`). `ui.destination` navigates to another page of the same scope in the same extension (pages only, requires `"api": 20`).
+Holds `ui.button(label, action, { about, primary, confirm, ask })`, `ui.link(label, url)`, `ui.copy(label, text, { primary })`, `ui.prompt(label, text, { source, primary })`, and `ui.destination(label, { page, at }, { primary })`. `confirm` asks a confirmation question first. `ui.copy` copies `text` to the clipboard without calling the extension. `ui.prompt` opens the New thread composer prefilled with `text` and optional `source` mapping (panel or page, requires `"api": 19`). `ui.destination` navigates to another page of the same scope in the same extension (pages only, requires `"api": 20`).
 
 `ask: { label, initial }` puts a single-line text field beside the button, up to 80 characters, such as a name. The action receives `{ text, about }`, and `text` is never empty. Never ask for a key here; use an [account](#account) instead.
 </Part>

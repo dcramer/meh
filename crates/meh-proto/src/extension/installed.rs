@@ -1,8 +1,9 @@
 use super::{
     API, Account, Agent, Api, Commands, Options, Ours, Package, PageSource, Provider, Runs,
-    SINCE_ACCOUNTS, SINCE_ARTIFACT_FOLDERS, SINCE_DISCOVER, SINCE_FILES, SINCE_HTML,
-    SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PAGES, SINCE_PROGRAMS_OF_OURS,
-    SINCE_SELF_HOSTABLE, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, Service, ToFetch,
+    SINCE_ACCOUNTS, SINCE_ARTIFACT_FOLDERS, SINCE_ARTIFACTS, SINCE_DISCOVER, SINCE_FILES,
+    SINCE_HTML, SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PAGES,
+    SINCE_PROGRAMS_OF_OURS, SINCE_SELF_HOSTABLE, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, Service,
+    ToFetch,
     manifest_compat::{
         Manifest, NormalizedManifest, ONE_SHAPE, as_an_older_engine_loads_it, as_written,
         first_that_says, its_provider_says,
@@ -104,6 +105,9 @@ fn leaves_out_what_is_newer(
     if api < SINCE_HTML {
         leaves_out("scopes", "thread_activity");
     }
+    if api < SINCE_ARTIFACTS {
+        leaves_out("scopes", "artifacts");
+    }
     if api < SINCE_NAMED_PROVIDERS {
         leaves_out("provider", "name");
         leaves_out("provider", "icon");
@@ -132,6 +136,10 @@ fn leaves_out_what_is_newer(
     if api < SINCE_SELF_HOSTABLE {
         all.remove("self_hostable");
         all.remove("opt_in");
+    }
+    if api < SINCE_ARTIFACTS {
+        all.remove("artifact");
+        all.remove("hosts");
     }
     if api < SINCE_PAGES {
         all.remove("pages");
@@ -307,6 +315,28 @@ impl InstalledExtension {
             .unwrap_or_default()
     }
 
+    pub fn hosts(&self) -> Vec<String> {
+        ours_in(&self.manifest)
+            .map(|ours| ours.hosts)
+            .unwrap_or_default()
+    }
+
+    pub fn only_host(&self) -> Option<String> {
+        let ours = ours_in(&self.manifest).ok()?;
+        let hosts: BTreeSet<&str> = ours
+            .account
+            .iter()
+            .flat_map(|its| its.hosts().chain([its.signs_in_at()]))
+            .chain(self.service.iter().map(Service::host))
+            .chain(ours.hosts.iter().map(String::as_str))
+            .collect();
+        let mut all = hosts.into_iter();
+        match (all.next(), all.next()) {
+            (Some(host), None) => Some(host.to_owned()),
+            _ => None,
+        }
+    }
+
     fn manifest_for(&self, api: u32) -> Option<String> {
         self.manifest_for_with(api, false)
     }
@@ -375,6 +405,14 @@ impl InstalledExtension {
                 return Err(true);
             }
             package.fits_its_api().map_err(|_| false)?;
+            let had_artifact = ours_in(&self.manifest).is_ok_and(|o| o.artifact.is_some());
+            if had_artifact
+                && ours.artifact.is_none()
+                && package.brings().is_nothing()
+                && ours.account.is_none()
+            {
+                return Err(false);
+            }
             Ok(package)
         };
         match build(false) {

@@ -444,6 +444,7 @@ async fn sample_html_pages_are_about_threads_that_open() {
         at: None,
         page_hash,
         supports_prompt: false,
+        supports_copy: false,
     };
     let graph = link.ask(panel("graph", None)).await.unwrap();
     let page = graph.page.unwrap();
@@ -470,6 +471,7 @@ async fn sample_html_pages_are_about_threads_that_open() {
             page_hash: None,
             supports_prompt: false,
             supports_destination: false,
+            supports_copy: false,
             reload: false,
         };
         assert!(link.ask(its).await.unwrap().page.is_some(), "{extension}");
@@ -502,6 +504,7 @@ async fn every_part_opens_from_one_list_and_only_in_its_scenario() {
             at,
             page_hash: None,
             supports_prompt: false,
+            supports_copy: false,
         };
         let looked = link.ask(its(None)).await.unwrap();
         let Saw::View(view) = looked.is else {

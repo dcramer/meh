@@ -115,6 +115,118 @@ DROP INDEX living_artifact_diagnostics_by_artifact;
 CREATE INDEX artifact_diagnostics_by_artifact
     ON artifact_diagnostics (artifact_id, seq);";
 
+pub const EXTENSION_NOTES_TABLE: &str = "CREATE TABLE artifact_extension_notes (
+    artifact_id TEXT NOT NULL,
+    extension_id TEXT NOT NULL,
+    value_json TEXT NOT NULL,
+    PRIMARY KEY (artifact_id, extension_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX artifact_extension_notes_by_extension
+    ON artifact_extension_notes (extension_id);";
+
+pub fn load_extension_note(
+    db: &Connection,
+    artifact: ArtifactId,
+    extension: &str,
+) -> Result<Option<Value>> {
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT value_json FROM artifact_extension_notes
+             WHERE artifact_id = ?1 AND extension_id = ?2",
+            params![artifact.to_string(), extension],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(StoreError::from)?;
+    raw.map(|text| parse(&text)).transpose().map_err(Into::into)
+}
+
+pub fn save_extension_note(
+    step: &mut Step,
+    artifact: ArtifactId,
+    extension: &str,
+    value: Option<&Value>,
+) -> Result<()> {
+    let key = artifact.to_string();
+    match value.filter(|v| !v.is_null()) {
+        Some(value) => {
+            if !meh_proto::extension::fits(value) {
+                return Err(bad(
+                    "that's more than an extension can keep about an artifact",
+                ));
+            }
+            let exists = step
+                .tx()
+                .query_row(
+                    "SELECT 1 FROM artifacts WHERE id = ?1",
+                    params![&key],
+                    |_| Ok(()),
+                )
+                .optional()
+                .map_err(StoreError::from)?
+                .is_some();
+            if !exists {
+                return Ok(());
+            }
+            step.tx()
+                .execute(
+                    "INSERT INTO artifact_extension_notes (artifact_id, extension_id, value_json)
+                     VALUES (?1, ?2, ?3)
+                     ON CONFLICT (artifact_id, extension_id) DO UPDATE SET value_json = excluded.value_json",
+                    params![key, extension, json(value)],
+                )
+                .map_err(StoreError::from)?;
+        }
+        None => {
+            step.tx()
+                .execute(
+                    "DELETE FROM artifact_extension_notes
+                     WHERE artifact_id = ?1 AND extension_id = ?2",
+                    params![key, extension],
+                )
+                .map_err(StoreError::from)?;
+        }
+    }
+    step.change(|state: &mut State| state.bump_notes());
+    Ok(())
+}
+
+pub fn delete_extension_notes_for_missing(step: &mut Step) -> Result<()> {
+    let mut query = step
+        .tx()
+        .prepare("SELECT DISTINCT extension_id FROM artifact_extension_notes")
+        .map_err(StoreError::from)?;
+    let existing: Vec<String> = query
+        .query_map([], |row| text(row, 0))
+        .map_err(StoreError::from)?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(StoreError::from)?;
+    drop(query);
+    let mut removed = step
+        .tx()
+        .execute(
+            "DELETE FROM artifact_extension_notes WHERE artifact_id NOT IN (SELECT id FROM artifacts)",
+            [],
+        )
+        .map_err(StoreError::from)?
+        > 0;
+    for ext in existing {
+        if !step.settings().extensions.contains_key(&ext) {
+            step.tx()
+                .execute(
+                    "DELETE FROM artifact_extension_notes WHERE extension_id = ?1",
+                    [&ext],
+                )
+                .map_err(StoreError::from)?;
+            removed = true;
+        }
+    }
+    if removed {
+        step.change(|state: &mut State| state.bump_notes());
+    }
+    Ok(())
+}
+
 const NOT_FOUND: &str = "artifact not found";
 
 fn bad(msg: impl Into<String>) -> crate::GatewayError {
@@ -1243,6 +1355,7 @@ pub fn delete(step: &mut Step, artifact: ArtifactId) -> Result<()> {
         "DELETE FROM artifact_state WHERE artifact_id = ?1",
         "DELETE FROM artifact_receipts WHERE artifact_id = ?1",
         "DELETE FROM artifact_diagnostics WHERE artifact_id = ?1",
+        "DELETE FROM artifact_extension_notes WHERE artifact_id = ?1",
     ] {
         step.tx().execute(sql, [&key]).map_err(StoreError::from)?;
     }
@@ -1387,6 +1500,9 @@ pub fn fit(step: &mut Step) -> Result<()> {
         .collect();
     for project in removed {
         delete_for_project(step, project)?;
+    }
+    if !step.has_unread_extensions() {
+        delete_extension_notes_for_missing(step)?;
     }
     Ok(())
 }

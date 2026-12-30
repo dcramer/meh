@@ -64,6 +64,16 @@ pub(crate) trait ViewHost {
     }
     fn on_open_link(&self, url: String) -> ClickFn;
     fn on_open_link_url(&self) -> LinkFn;
+    fn on_copy(&self, text: String) -> ClickFn {
+        Box::new(move |_, _, cx| {
+            cx.stop_propagation();
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "default fallback when ViewHost doesn't override"
+            )]
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        })
+    }
     fn on_open_prompt(&self, prompt: PromptTarget) -> ClickFn;
     fn on_act(
         &self,
@@ -203,6 +213,16 @@ impl ViewHost for ShellViewHost<'_> {
         let entity = self.entity.downgrade();
         Box::new(move |url, window, cx| {
             let _ = entity.update(cx, |shell, cx| shell.open_link(url, window, cx));
+        })
+    }
+
+    fn on_copy(&self, text: String) -> ClickFn {
+        let entity = self.entity.clone();
+        Box::new(move |_, _, cx| {
+            cx.stop_propagation();
+            #[expect(clippy::disallowed_methods, reason = "toast shows it was copied")]
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            entity.update(cx, |shell, cx| shell.done_unseen("Copied", cx));
         })
     }
 

@@ -151,6 +151,7 @@ impl Bench {
             at,
             page_hash: None,
             supports_prompt: false,
+            supports_copy: false,
         }
     }
 
@@ -172,6 +173,7 @@ impl Bench {
             page_hash: None,
             user_activation: true,
             supports_prompt: false,
+            supports_copy: false,
         })
     }
 
@@ -193,6 +195,7 @@ async fn whats_from_the_account_before_is_gone_at_once_and_asked_for_again() {
     let settings = LookAtSettings {
         extension,
         at: None,
+        supports_copy: false,
     };
     let shown = bench.board.shows(settings);
     bench.says("LookAtSettings", looked("Ada's", "a"));
@@ -406,12 +409,14 @@ async fn one_wait_has_whats_on_the_screen_and_marks_whats_different_old() {
         page_hash: None,
         supports_prompt: false,
         supports_destination: false,
+        supports_copy: false,
         reload: false,
     };
     let page = bench.board.shows(page);
     let settings = LookAtSettings {
         extension: "sentry".parse().unwrap(),
         at: None,
+        supports_copy: false,
     };
     let _settings = bench.board.shows(settings);
     bench.asked("");
@@ -466,6 +471,7 @@ async fn whats_in_an_account_is_read_when_its_opened_and_not_waited_for() {
         page_hash: None,
         supports_prompt: false,
         supports_destination: false,
+        supports_copy: false,
         reload: false,
     };
     let page = bench.board.shows(page);
@@ -626,6 +632,7 @@ async fn a_choice_that_makes_another_answer_shows_before_the_news_of_it() {
     let settings = LookAtSettings {
         extension: "sentry".parse().unwrap(),
         at: None,
+        supports_copy: false,
     };
     let shown = bench.board.shows(settings);
     bench.says("LookAtSettings", looked("Off", "a"));
@@ -637,6 +644,7 @@ async fn a_choice_that_makes_another_answer_shows_before_the_news_of_it() {
         from: "a".into(),
         action: json!({"does": "goes"}),
         at: None,
+        supports_copy: false,
     };
     let _doing = bench.board.does(Clicks::new(asked));
     let now_shows = Some(looked("On", "b"));
@@ -662,6 +670,7 @@ async fn each_outcome_of_a_click_says_what_happened() {
     let but = Did::Done {
         thread: None,
         says: None,
+        copy: None,
         but: Some("my-app is there, but your threads don't go there".into()),
         nothing: false,
     };
@@ -827,6 +836,7 @@ async fn look_at_page_enables_supports_destination_and_sends_one_shot_reload() {
         page_hash: None,
         supports_prompt: false,
         supports_destination: false,
+        supports_copy: false,
         reload: false,
     };
     let forced = LookAtPage {
@@ -859,6 +869,7 @@ async fn look_at_page_enables_supports_destination_and_sends_one_shot_reload() {
         page_hash: None,
         supports_prompt: false,
         supports_destination: false,
+        supports_copy: false,
         reload: true,
     });
     bench.settles().await;

@@ -756,7 +756,9 @@ async fn an_older_device_and_app_keep_all_that_ours_bring() {
                 let size = package.manifest.len() + package.code.len() + files_size;
                 (kept.clone().with_files_of(&package), size)
             };
-            if api < 18 && id == SENTRY && package_size > Package::LARGEST_SENT_WHOLE {
+            if (api < 18 && id == SENTRY && package_size > Package::LARGEST_SENT_WHOLE)
+                || (api < meh_proto::extension::SINCE_ARTIFACTS && id == "own:meh-public-artifacts")
+            {
                 assert_eq!(full.as_known_to(api), None, "{id} api {api}");
                 assert!(!device.has_on(id), "{id} should be off on api {api}");
                 assert!(!app.extensions[id].is_known_to(api), "{id}");

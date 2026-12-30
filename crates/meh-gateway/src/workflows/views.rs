@@ -1,4 +1,5 @@
 mod actions;
+mod artifact_host;
 mod context;
 mod host;
 mod html_page;
@@ -21,10 +22,13 @@ pub fn routes() -> Routes {
         .while_wanted(render::look_at_panel)
         .while_wanted(render::look_at_page)
         .while_wanted(render::look_at_settings)
+        .while_wanted(render::get_artifact_glances)
+        .while_wanted(render::look_at_artifact)
         .while_wanted(html_page::read_thread_details)
         .on(note_opened)
         .on(actions::click_in_panel)
         .on(actions::click_in_settings)
+        .on(actions::click_in_artifact)
         .while_wanted(watch::wait_for_views)
         .on(trials::keep_tried)
 }

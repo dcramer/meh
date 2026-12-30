@@ -55,6 +55,7 @@ pub struct Scopes {
     pub say: bool,
     pub html: bool,
     pub thread_activity: bool,
+    pub artifacts: bool,
 }
 
 impl Scopes {
@@ -66,6 +67,7 @@ impl Scopes {
             say,
             html,
             thread_activity,
+            artifacts,
         } = self;
         read.is_within(&had.read)
             && (!changes || had.changes)
@@ -73,6 +75,7 @@ impl Scopes {
             && (!say || had.say)
             && (!html || had.html)
             && (!thread_activity || had.thread_activity)
+            && (!artifacts || had.artifacts)
     }
 
     pub(super) fn is_all_known(&self) -> Result<(), String> {

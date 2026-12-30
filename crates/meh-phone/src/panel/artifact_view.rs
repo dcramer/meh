@@ -5,8 +5,11 @@ use meh_client::{
     },
     client_state::ClientState,
     link::{ArtifactInspectState, new_artifact_frame_id},
+    query::LiveQuery,
     theme::ThemePalette,
+    views::{needs_a_newer_gateway, places},
 };
+use meh_link::api::views::{GetArtifactGlances, Inside};
 use meh_proto::{
     artifact::{ArtifactScope, ArtifactSummary, ArtifactVersion},
     id::{ArtifactId, DeviceId, ThreadId},
@@ -55,6 +58,8 @@ pub struct ArtifactView {
     preview_loading: Option<u64>,
     confirm_seq: u64,
     pending_link: Option<(u64, ArtifactRequestRef, String)>,
+    glances: Option<LiveQuery<GetArtifactGlances>>,
+    last_ext_sig: Option<Value>,
     fetch_abort: Option<AbortHandle>,
     follow_abort: Option<AbortHandle>,
     inspect_abort: Option<AbortHandle>,
@@ -114,6 +119,8 @@ impl ArtifactView {
             preview_loading: None,
             confirm_seq: 0,
             pending_link: None,
+            glances: None,
+            last_ext_sig: None,
             fetch_abort: None,
             follow_abort: None,
             inspect_abort: None,
@@ -378,6 +385,8 @@ impl ArtifactView {
         self.preview = None;
         self.preview_loading = None;
         self.pending_link = None;
+        self.glances = None;
+        self.last_ext_sig = None;
         self.frame_id = new_artifact_frame_id("mob");
         self.sync_inspect_watch();
         self.host.resume();
@@ -401,6 +410,8 @@ impl ArtifactView {
         self.preview = None;
         self.preview_loading = None;
         self.pending_link = None;
+        self.glances = None;
+        self.last_ext_sig = None;
         self.host.end_capture();
         self.sync_inspect_watch();
         self.host.pause();
@@ -706,6 +717,7 @@ impl ArtifactView {
             .map(|e| e.confirmed_rev)
             .or_else(|| summary.map(|s| s.state_rev))
             .unwrap_or(0);
+        let extensions_json = self.extensions_json(board);
         json!({
             "heard": "artifact",
             "open": true,
@@ -743,7 +755,63 @@ impl ArtifactView {
             "versions_error": self.versions_error,
             "preview": preview_json,
             "preview_loading": self.preview_loading,
+            "extensions": extensions_json,
         })
+    }
+
+    pub fn sync_glances(&mut self, board: &ClientState) -> bool {
+        let Some((_, artifact)) = self.active else {
+            self.glances = None;
+            self.last_ext_sig = None;
+            return false;
+        };
+        let has_any = !self.deleted
+            && !needs_a_newer_gateway(&board.index)
+            && places(&board.index, Inside::Artifact).next().is_some();
+        if !has_any {
+            self.glances = None;
+        } else if self
+            .glances
+            .as_ref()
+            .is_none_or(|g| g.of().artifact != artifact)
+        {
+            self.glances = Some(board.shows(GetArtifactGlances { artifact }));
+        }
+        let next_sig = Value::Array(self.extensions_json(board));
+        if self.last_ext_sig.as_ref() != Some(&next_sig) {
+            self.last_ext_sig = Some(next_sig);
+            return true;
+        }
+        false
+    }
+
+    fn extensions_json(&self, board: &ClientState) -> Vec<Value> {
+        if self.deleted || needs_a_newer_gateway(&board.index) {
+            return Vec::new();
+        }
+        let glance_items = self
+            .glances
+            .as_ref()
+            .and_then(|q| q.now().here().cloned())
+            .map(|g| g.items.clone())
+            .unwrap_or_default();
+        places(&board.index, Inside::Artifact)
+            .map(|place| {
+                let glance = glance_items.iter().find(|g| g.extension == place.extension);
+                let says = glance
+                    .map(|g| g.says.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| place.name.clone());
+                let tone = glance.and_then(|g| g.tone);
+                json!({
+                    "extension": place.extension,
+                    "name": place.name,
+                    "icon": place.icon,
+                    "says": says,
+                    "tone": tone,
+                })
+            })
+            .collect()
     }
 
     fn abort_tasks(&mut self) {

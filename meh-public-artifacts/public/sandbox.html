@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <style>
+    html, body, iframe { margin: 0; padding: 0; width: 100%; height: 100%; border: 0; overflow: hidden; }
+  </style>
+</head>
+<body>
+<script>
+(function () {
+  let inner = null;
+  let loaded = false;
+
+  window.addEventListener("message", function (event) {
+    if (event.source === window.parent && !loaded && event.data && event.data.mehSandboxLoad === 1 && typeof event.data.html === "string") {
+      loaded = true;
+      inner = document.createElement("iframe");
+      inner.setAttribute("sandbox", "allow-scripts allow-forms");
+      inner.setAttribute("referrerpolicy", "no-referrer");
+      inner.srcdoc = event.data.html;
+      document.body.appendChild(inner);
+      return;
+    }
+    if (inner && event.source === inner.contentWindow && event.data && typeof event.data === "object") {
+      if (event.data.mehPublicView === 1 && event.ports && event.ports[0]) {
+        window.parent.postMessage({ mehPublicView: 1 }, "*", [event.ports[0]]);
+      } else if (typeof event.data.mehPublicRequest === "string") {
+        window.parent.postMessage({ mehPublicRequest: event.data.mehPublicRequest }, "*");
+      }
+    }
+  });
+
+  window.parent.postMessage({ mehSandboxReady: 1 }, "*");
+})();
+</script>
+</body>
+</html>

@@ -200,7 +200,7 @@ fun PageScreen(gateway: Gateway, trail: Trail, showSidebar: (() -> Unit)?) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LooksAt(
+internal fun LooksAt(
     gateway: Gateway, looking: Looking, pages: SaveableStateHolder, change: ((Looking) -> Looking) -> Unit,
     leave: () -> Unit, back: (() -> Unit)?, open: (String) -> Unit, inside: Modifier = Modifier,
     supportsPullRefresh: Boolean = false,

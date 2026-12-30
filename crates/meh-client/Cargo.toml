@@ -22,6 +22,7 @@ base64.workspace = true
 flate2.workspace = true
 jiff.workspace = true
 markdown = "1"
+meh-artifact-bundle.workspace = true
 meh-automations.workspace = true
 meh-link.workspace = true
 meh-pages.workspace = true

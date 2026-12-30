@@ -211,11 +211,17 @@ pub enum NextStep {
     Waits,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChosenServer {
     pub host: String,
     pub usual: String,
+    #[serde(default = "default_true")]
+    pub signs_in: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

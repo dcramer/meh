@@ -4,17 +4,31 @@ import Synchronization
 struct Where: Codable, Hashable, Sendable {
     var thread: String?
     var panel: String?
+    var artifact: String?
+    var ext: String?
     var page: String?
     var named: String?
     var project: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case thread, panel, artifact
+        case ext = "extension"
+        case page, named, project
+    }
 
     init(thread: String, panel: String) {
         (self.thread, self.panel) = (thread, panel)
     }
 
+    init(artifact: String, extension ext: String) {
+        (self.artifact, self.ext) = (artifact, ext)
+    }
+
     init(_ said: [String: Any]) {
         thread = said["thread"] as? String
         panel = said["panel"] as? String
+        artifact = said["artifact"] as? String
+        ext = said["extension"] as? String
         page = said["page"] as? String
         named = said["named"] as? String
         project = said["project"] as? String
@@ -25,7 +39,7 @@ struct Where: Codable, Hashable, Sendable {
     }
 
     fileprivate init(_ look: PanelLook) {
-        (thread, panel, page, named, project) = (look.thread, look.panel, look.page, look.named, look.project)
+        (thread, panel, artifact, ext, page, named, project) = (look.thread, look.panel, look.artifact, look.ext, look.page, look.named, look.project)
     }
 
     func asks(_ what: String, _ more: [String: Any] = [:]) -> [String: Any] {
@@ -33,6 +47,8 @@ struct Where: Codable, Hashable, Sendable {
         said["ask"] = what
         said["thread"] = thread
         said["panel"] = panel
+        said["artifact"] = artifact
+        said["extension"] = ext
         said["page"] = page
         said["named"] = named
         said["project"] = project

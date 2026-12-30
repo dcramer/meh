@@ -266,6 +266,7 @@ pub(crate) fn render_view_button<H: ViewHost>(
     let waits = host.waits_in_view(cx);
     let click = match &button.does {
         Does::Link(url) => host.on_open_link(url.clone()),
+        Does::Copy(text) => host.on_copy(text.clone()),
         Does::Prompt(prompt) => host.on_open_prompt(prompt.clone()),
         Does::Destination(dest) => host.on_open_destination(dest.clone()),
         Does::Action(action) => host.on_act(
@@ -274,6 +275,7 @@ pub(crate) fn render_view_button<H: ViewHost>(
             button.label.clone(),
             clicked,
         ),
+        Does::Unknown => Box::new(|_: &ClickEvent, _: &mut Window, _: &mut App| {}),
     };
     ui::button(
         SharedString::from(format!("does-{key}")),

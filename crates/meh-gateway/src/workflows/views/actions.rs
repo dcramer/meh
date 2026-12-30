@@ -1,7 +1,11 @@
 use super::{
+    artifact_host::InArtifact,
     context::{About, Given, Of},
     host::Clicks,
-    render::{Runs, in_turn, is_mehs_own, look_at_panel, look_at_settings, turns, versions},
+    render::{
+        Runs, in_turn, is_mehs_own, look_at_artifact, look_at_panel, look_at_settings, turns,
+        versions,
+    },
     settings_host::InSettings,
 };
 use crate::{
@@ -18,7 +22,8 @@ use meh_extensions::{Action, Say};
 use meh_link::api::{
     threads::UsePanel,
     views::{
-        ClickInPanel, ClickInSettings, Clicked, Did, LookAtPanel, LookAtSettings, Looked, mark_of,
+        ClickInArtifact, ClickInPanel, ClickInSettings, Clicked, Did, LookAtArtifact, LookAtPanel,
+        LookAtSettings, Looked, mark_of,
     },
 };
 use meh_link::rpc::RpcErrorKind;
@@ -146,6 +151,7 @@ async fn in_mehs(
         Ok(shown) => Did::Done {
             thread: None,
             says: shown.toast,
+            copy: None,
             but: None,
             nothing: false,
         },
@@ -233,6 +239,7 @@ async fn in_an_extensions(
     let done = |thread| Did::Done {
         thread,
         says: None,
+        copy: None,
         but: None,
         nothing,
     };
@@ -298,6 +305,7 @@ pub async fn click_in_panel(
         at: asked.at.clone(),
         page_hash: asked.page_hash.clone(),
         supports_prompt: asked.supports_prompt,
+        supports_copy: asked.supports_copy,
     };
     let (click, its) = (asked.click, receipt_of(&caller, &asked));
     let does = (gateway.clone(), caller.clone(), asked, its.clone());
@@ -403,11 +411,94 @@ pub async fn click_in_settings(
     let look = LookAtSettings {
         extension: asked.extension,
         at: asked.at.clone(),
+        supports_copy: asked.supports_copy,
     };
     let (click, its) = (asked.click, receipt_of(&caller, &asked));
     let does = (gateway.clone(), caller.clone(), asked, its.clone());
     let does = move || in_its_settings(does.0, does.1, does.2, does.3);
     let did = once(gateway.clone(), caller.clone(), (click, its), does).await?;
     let now = look_at_settings(gateway, caller, look).await;
+    Ok(clicked(did, now))
+}
+
+async fn in_an_artifact(
+    gateway: Gateway,
+    caller: Caller,
+    asked: ClickInArtifact,
+    its: Receipt,
+) -> Result<Ended> {
+    let ClickInArtifact {
+        artifact,
+        extension,
+        click,
+        from,
+        action: about,
+        user_activation,
+        ..
+    } = asked;
+    let seen = gateway.with(|core| {
+        let view = core.view();
+        let given = match Given::now(&view, &extension, Of::Artifact(artifact)) {
+            Err(error) if is_gone(&error) => return Ok(None),
+            given => given?,
+        };
+        if given.from != from {
+            return Ok(None);
+        }
+        Result::Ok(Some(given))
+    });
+    let Some(given) = seen? else {
+        return Ok(Did::Changed.into());
+    };
+    let Action { does, about } = match action(about) {
+        Ok(action) => action,
+        Err(did) => return Ok(did.into()),
+    };
+    let About::Artifact(its_artifact) = given.about.clone() else {
+        return Err(refused("it has no artifact view"));
+    };
+    let hosts = its_artifact.hosts.clone();
+    let clicks = Arc::new(InArtifact::new(
+        (gateway.clone(), caller.clone()),
+        (artifact, extension.clone(), hosts),
+        (click, its, user_activation),
+    ));
+    let runs = (gateway.clone(), caller, given.clone(), clicks.clone());
+    let what = does.clone();
+    let work = move || async move {
+        let runs = Runs::loads(
+            runs.0,
+            Some(runs.1.into()),
+            runs.2,
+            Clicks::InArtifact(runs.3),
+        )?;
+        let runs = runs.map_err(refused)?;
+        let answers = |ask| runs.host.answer(ask);
+        Ok(runs
+            .it
+            .click_in_artifact(&its_artifact, what, about, answers)
+            .await)
+    };
+    let turn = turns(&gateway).for_a_click().await;
+    let ran = in_turn(turn, work).await;
+    let did = clicks.finalize(&given, ran.unwrap_or_else(|error| Err(error.to_string())))?;
+    Ok(Ended::from(did))
+}
+
+pub async fn click_in_artifact(
+    gateway: Gateway,
+    caller: Caller,
+    asked: ClickInArtifact,
+) -> Result<Clicked> {
+    let look = LookAtArtifact {
+        artifact: asked.artifact,
+        extension: asked.extension.clone(),
+        at: asked.at.clone(),
+    };
+    let (click, its) = (asked.click, receipt_of(&caller, &asked));
+    let does = (gateway.clone(), caller.clone(), asked, its.clone());
+    let does = move || in_an_artifact(does.0, does.1, does.2, does.3);
+    let did = once(gateway.clone(), caller.clone(), (click, its), does).await?;
+    let now = look_at_artifact(gateway, caller, look).await;
     Ok(clicked(did, now))
 }

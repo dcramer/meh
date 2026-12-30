@@ -234,8 +234,10 @@ fn whole() -> Value {
         "api": API,
         "name": "Acme",
         "icon": "box",
-        "scopes": {"read": ["src/**"], "changes": true, "threads": true, "say": true, "thread_activity": true, "html": true},
+        "scopes": {"read": ["src/**"], "changes": true, "threads": true, "say": true, "thread_activity": true, "html": true, "artifacts": true},
         "panel": {"name": "Checks", "icon": "box", "opens": "change"},
+        "artifact": {"name": "Share", "icon": "share-2"},
+        "hosts": ["share.acme.dev"],
         "page": {"name": "Errors", "icon": "bug", "of": "account"},
         "pages": {
             "traces": {"name": "Traces", "icon": "activity", "of": "account"},
@@ -497,6 +499,7 @@ fn examples_draw() -> (Extension, Vec<(Call, Value)>) {
                     reload: false,
                 },
                 Part::Panel => Call::Panel { at: Value::Null },
+                Part::Artifact => Call::Artifact { at: Value::Null },
                 Part::Settings => Call::Settings { at: None },
             };
             (call, runner.sample(*part, None, but, steps).unwrap().data)

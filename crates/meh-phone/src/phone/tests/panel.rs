@@ -583,7 +583,7 @@ fn a_thread_that_was_started_opens_only_for_who_still_waits_for_it() {
     let other = its.bench.thread(None);
     let done = json!({"did": "done", "thread": ThreadId::made_at(9)});
     let done = serde_json::from_value::<Clicked>(done).expect("an answer");
-    let elsewhere = Done::Clicked(other, Some(Ok(Arc::new(done))));
+    let elsewhere = Done::Clicked(Some(other), Some(Ok(Arc::new(done))));
     its.bench.actor.finished(elsewhere);
     its.hears_no_more("go");
 }

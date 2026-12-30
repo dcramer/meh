@@ -684,6 +684,12 @@ impl Shell {
                     cx,
                 );
             }
+            CardEvent::RunArtifactAction(action) => {
+                if !self.is_on_main_tab() {
+                    self.pin_active_preview(cx);
+                }
+                self.run_artifact_action(action, window, cx);
+            }
             CardEvent::ReadThreadDetails {
                 frame,
                 request,
@@ -1033,6 +1039,7 @@ impl Shell {
                     at: None,
                     page_hash: None,
                     supports_prompt: false,
+                    supports_copy: false,
                 })
             })
             .flatten();

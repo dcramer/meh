@@ -181,6 +181,7 @@ impl InSettings {
             (None, Err(why)) if so_far.has_done_one => Did::Done {
                 thread: None,
                 says: None,
+                copy: None,
                 but: Some(why),
                 nothing: false,
             },

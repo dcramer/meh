@@ -43,7 +43,8 @@ enum Unread {
 
 const EVERY: [What; 5] = [Device, Project, Profile, Connector, Thread];
 
-const GOES_WHEN_NOTHING_HAS_IT: [(&str, &str); 4] = [
+const GOES_WHEN_NOTHING_HAS_IT: [(&str, &str); 5] = [
+    ("artifact_extension_notes", "extension_id"),
     ("connector_tools", "server"),
     ("learned", "service"),
     ("packages", "mark"),

@@ -143,6 +143,7 @@ async fn another_server_ends_the_sign_in_and_is_used_for_everything() {
     let shown = ChosenServer {
         host: OURS.to_owned(),
         usual: "acme.dev".to_owned(),
+        signs_in: true,
     };
     assert_eq!(its.shown(), Some(shown));
     let started = its.acme.opens_the_sign_in_of(its.acme.id).await;
@@ -347,4 +348,48 @@ async fn a_server_chosen_before_someone_else_chose_one_doesnt_take_its_place() {
     assert!(chooses(late).await.is_err());
     chooses(asked(OURS)).await.unwrap();
     assert_eq!(its.hosts(), [OURS, OURS]);
+}
+
+#[tokio::test]
+async fn hosts_only_extension_can_choose_a_server_without_an_account() {
+    let (acme, bench) = Acme::opens().await;
+    acme.removes();
+    let its = Hosted { acme, bench };
+    let manifest = json!({
+        "name": "acme",
+        "description": "Public artifact publisher",
+        "extensions": {"tools.meh": {
+            "api": meh_proto::extension::API,
+            "name": "Share",
+            "icon": "globe",
+            "self_hostable": true,
+            "artifact": {"name": "Share", "icon": "globe"},
+            "scopes": {"artifacts": true},
+            "hosts": ["acme.dev"],
+        }}
+    });
+    its.offers(Package::new(manifest.to_string(), "export default {};"));
+    its.adds().await;
+    assert_eq!(
+        its.shown(),
+        Some(ChosenServer {
+            host: "acme.dev".to_owned(),
+            usual: "acme.dev".to_owned(),
+            signs_in: false,
+        })
+    );
+
+    its.chooses(Some(OURS)).await.unwrap();
+    assert_eq!(its.kept().hosts(), vec![OURS.to_owned()]);
+    assert_eq!(
+        its.shown(),
+        Some(ChosenServer {
+            host: OURS.to_owned(),
+            usual: "acme.dev".to_owned(),
+            signs_in: false,
+        })
+    );
+
+    its.chooses(None).await.unwrap();
+    assert_eq!(its.kept().hosts(), vec!["acme.dev".to_owned()]);
 }

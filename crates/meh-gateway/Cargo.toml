@@ -13,6 +13,7 @@ workspace = true
 test = ["meh-daemon-common/test", "dep:meh-testing"]
 
 [dependencies]
+meh-artifact-bundle.workspace = true
 meh-automations.workspace = true
 meh-bundle.workspace = true
 meh-daemon-common.workspace = true

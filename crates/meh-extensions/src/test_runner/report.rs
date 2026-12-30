@@ -50,6 +50,7 @@ impl From<Vec<Reported>> for Checked {
 fn title(part: Part, page: Option<PageId>, of_an_account: bool) -> String {
     match (part, page, of_an_account) {
         (Part::Panel, _, _) => "panel".to_owned(),
+        (Part::Artifact, _, _) => "artifact".to_owned(),
         (Part::Page, None, false) => "page".to_owned(),
         (Part::Page, None, true) => "page of its account".to_owned(),
         (Part::Page, Some(id), _) => format!("{id} page"),

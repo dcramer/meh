@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct PanelButtonsView: View {
     private struct Run {
@@ -118,7 +119,7 @@ struct PanelButtonView: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.openURL) private var openURL
 
-    private var isLocal: Bool { button.link != nil || button.prompt != nil || button.destination != nil }
+    private var isLocal: Bool { button.link != nil || button.copy != nil || button.prompt != nil || button.destination != nil }
 
     var body: some View {
         PlainButton(words: button.label, isMain: button.primary, isWide: isWide, action: press)
@@ -129,6 +130,9 @@ struct PanelButtonView: View {
     private func press() {
         if let link = button.link {
             if let url = URL(string: link) { openURL(url) }
+        } else if let copy = button.copy {
+            UIPasteboard.general.string = copy
+            gateway.toast(.done, "Copied")
         } else if let prompt = button.prompt {
             gateway.openPrompt(text: prompt.text, source: prompt.source)
         } else if let destination = button.destination {

@@ -63,6 +63,7 @@ pub struct RequestedPermissions {
     scopes: Scopes,
     program: Option<ProgramSpec>,
     account: Option<Account>,
+    hosts: Vec<String>,
     commands: Commands,
     exports_threads: bool,
     writes_settings: bool,
@@ -95,6 +96,7 @@ impl RequestedPermissions {
                 .map(|provider| ProviderHosts::from_provider(provider, &name)),
             scopes: ours.scopes,
             account: ours.account,
+            hosts: ours.hosts,
             commands: ours.commands,
         })
     }
@@ -160,6 +162,8 @@ enum Permission {
     Threads,
     ThreadActivity,
     Html,
+    Artifacts,
+    SendToHost(String),
     SendMessages,
 }
 
@@ -172,6 +176,7 @@ impl Permission {
             scopes,
             program,
             account,
+            hosts,
             commands,
             exports_threads,
             writes_settings,
@@ -183,6 +188,7 @@ impl Permission {
             say,
             html,
             thread_activity,
+            artifacts,
         } = scopes;
         let read_permission = match read {
             Reads::All(true) => Some(Self::ReadAll),
@@ -228,6 +234,8 @@ impl Permission {
         all.extend(threads.then_some(Self::Threads));
         all.extend(thread_activity.then_some(Self::ThreadActivity));
         all.extend(html.then_some(Self::Html));
+        all.extend(artifacts.then_some(Self::Artifacts));
+        all.extend(hosts.iter().cloned().map(Self::SendToHost));
         all.extend(say.then_some(Self::SendMessages));
         all
     }
@@ -297,6 +305,13 @@ impl Permission {
             Self::Changes => permission_line("diff", "See what a thread changed"),
             Self::Threads => permission_line("network", "See the threads in a project"),
             Self::Html => permission_line("code-xml", "Show its own HTML pages"),
+            Self::Artifacts => {
+                permission_line("file-code", "Read your artifacts (files and state)")
+            }
+            Self::SendToHost(host) => permission_line(
+                "globe",
+                format!("Send data to {host} when you click a button"),
+            ),
             Self::ThreadActivity => permission_line("bot", "See what threads did"),
             Self::SendMessages => {
                 permission_line("message-square", "Send messages and start threads")
@@ -528,6 +543,7 @@ mod tests {
             say: true,
             html: true,
             thread_activity: false,
+            artifacts: false,
         };
         assert_eq!(
             format_scopes(&scopes, program("node server.mjs")),
@@ -547,6 +563,7 @@ mod tests {
             tools: Some(ToolServer { server, host: None }),
             screens: true,
             panel: true,
+            artifact: false,
             page: true,
             page_of_account: true,
         };
@@ -557,6 +574,7 @@ mod tests {
             scopes,
             program: program("node server.mjs"),
             account: Some(acme(&["mcp.acme.dev", "eu.acme.dev"])),
+            hosts: vec![],
             commands: command("1.2.3"),
             exports_threads: true,
             writes_settings: true,

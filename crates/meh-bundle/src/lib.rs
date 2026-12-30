@@ -40,6 +40,7 @@ const ALL: &[Folder] = folders![
     "github" with "icon.svg" [],
     "graph" ["tools.meh/main.ts", "tools.meh/view.html", "tools.meh/view.ts"],
     "ios-simulator" ["idb.mjs", "mcp.json", "server.mjs", "video_stream.mjs"],
+    "meh-public-artifacts" with "icon.svg" ["tools.meh/main.ts"],
     "opencode-go" with "icon.svg" [],
     "openrouter" with "icon.svg" [],
     "pi" with "icon.svg" "radius.svg" ["adapter.mjs", "ndjson.mjs", "pi_plugin.mjs", "probe.mjs", "rpc.mjs", "session.mjs", "settings.mjs", "steps.mjs", "thinking_summary.mjs"],

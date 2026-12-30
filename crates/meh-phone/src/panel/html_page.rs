@@ -72,7 +72,7 @@ impl DerefMut for HtmlView {
 fn page(board: &ClientState, source: &Source) -> Option<Page> {
     let gateway = board.link.as_ref()?.paired().gateway;
     let (extension, named, location) = match &source.place {
-        Where::Space { .. } => return None,
+        Where::Space { .. } | Where::Artifact { .. } => return None,
         Where::Panel { thread, panel } => (panel, None, PageLocation::Thread(*thread)),
         Where::Page {
             page,

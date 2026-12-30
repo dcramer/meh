@@ -235,7 +235,7 @@ async fn run_glance(
         };
         let account = match &runs.given.about {
             About::Account(its) => Some(its),
-            About::Project(_) | About::Thread(_) => None,
+            About::Project(_) | About::Thread(_) | About::Artifact(_) => None,
         };
         let has_glance = runs
             .it

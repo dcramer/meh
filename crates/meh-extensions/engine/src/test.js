@@ -7,8 +7,8 @@
   let missing;
 
   const LONGEST = 300;
-  const KINDS = ["thread", "project", "account"];
-  const NOTHING = { sent: [], started: [], saved: [], saved_for_project: [], posted: [], sends_threads_to: [] };
+  const KINDS = ["thread", "project", "account", "artifact"];
+  const NOTHING = { sent: [], started: [], saved: [], saved_for_project: [], posted: [], sends_threads_to: [], http: [], copied: [], toasted: [] };
   const CACHE_ID = Symbol("cache");
 
   const isFunction = (it) => typeof it === "function";
@@ -150,12 +150,21 @@
   };
 
   const asked = async (what, given, stack) => {
-    const answers = given?.account?.responses;
+    const answers = given?.account?.responses ?? given?.artifact?.responses;
     const has_a_function = isFunction(answers);
     const goesOn = (needs) => ({
       does: "goes_on",
       answers: Object.fromEntries(
-        needs.map(({ id, url, method, body, pages }) => [id, answers(url, { method, body, ...(pages !== undefined ? { pages } : {}) }) ?? null]),
+        needs.map(({ id, url, method, body, pages, headers, compress }) => [
+          id,
+          answers(url, {
+            method,
+            body,
+            ...(pages !== undefined ? { pages } : {}),
+            ...(headers !== undefined ? { headers } : {}),
+            ...(compress !== undefined ? { compress } : {}),
+          }) ?? null,
+        ]),
       ),
     });
     let now = { ...what, given, has_a_function };
@@ -336,6 +345,10 @@
       const { glance, names } = await asks({ does: "glance", part: "panel" }, rawGiven, stack);
       return named(glance, names) ?? undefined;
     }
+    if (rawGiven && Object.hasOwn(rawGiven, "artifact")) {
+      const { glance, names } = await asks({ does: "glance", part: "artifact" }, rawGiven, stack);
+      return named(glance, names) ?? undefined;
+    }
     const { page, ...rest } = rawGiven ?? {};
     const { given, cache_id } = extractCache(rest, stack);
     const { glance, names } = await asks({ does: "glance", part: "page", page, cache: cache_id }, given, stack);
@@ -347,6 +360,7 @@
   };
   const render = {
     panel: renders("panel"),
+    artifact: renders("artifact"),
     page: ({ at, page, reload, ...given }) => waits(draws("page", given, at, place(), NOTHING, undefined, page, Boolean(reload))),
     settings: (given) => waits(draws("settings", given, undefined, place())),
     glance: (given) => waits(glances(given, place())),

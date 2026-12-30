@@ -112,6 +112,7 @@ export const ui = {
   buttons: (...buttons) => view("buttons")({ buttons: buttons.flat().filter(Boolean) }),
   button: (label, does, { about, ...more } = {}) => ({ label, action: { does, about }, ...more }),
   link: (label, link) => ({ label, link }),
+  copy: (label, copy, { primary } = {}) => ({ label, copy, primary }),
   prompt: (label, text, { source, primary } = {}) => ({ label, prompt: { text, source }, primary }),
   destination: (label, destination, { primary } = {}) => ({ label, destination, primary }),
 };

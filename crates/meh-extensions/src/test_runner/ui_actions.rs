@@ -33,7 +33,7 @@ fn back(part: Part, at: &Value, drawn: &Drawn) -> Option<Value> {
             let is_found = search.is_some_and(|its| !its.typed.is_empty()) && around.up.is_none();
             !at.is_null() && around.trail.is_empty() && !is_found
         }
-        Part::Page | Part::Settings => {
+        Part::Page | Part::Settings | Part::Artifact => {
             let is_a_step = !at.is_null() && !drawn.view.is_chosen_on_top(at);
             is_a_step || !up.is_null()
         }
@@ -172,6 +172,8 @@ fn clicks(button: &Button, typed: Option<&str>) -> Result<SelectAction, String> 
     let label = &button.label;
     let action = match &button.does {
         Does::Link(url) => return Err(format!("{label:?} is a link to {url}")),
+        Does::Copy(text) => return Err(format!("{label:?} copies {text:?}")),
+        Does::Unknown => return Err(format!("{label:?} does something unknown")),
         Does::Prompt(prompt) => {
             return match &prompt.source {
                 Some(source) => Err(format!("{label:?} opens a prompt for {source}")),

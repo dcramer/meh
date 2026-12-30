@@ -9,6 +9,7 @@ pub struct ExtensionCapabilities {
     pub tools: Option<ToolServer>,
     pub screens: bool,
     pub panel: bool,
+    pub artifact: bool,
     pub page: bool,
     pub page_of_account: bool,
 }
@@ -41,6 +42,7 @@ impl ExtensionCapabilities {
             tools,
             screens: ours.server.screens.is_some(),
             panel: ours.panel.is_some(),
+            artifact: ours.artifact.is_some(),
             page: ours.has_any_project_page(),
             page_of_account: ours.has_any_account_page(),
         }
@@ -104,6 +106,7 @@ mod tests {
             tools: Some(ToolServer { server, host: None }),
             screens: true,
             panel: false,
+            artifact: false,
             page: false,
             page_of_account: false,
         };
