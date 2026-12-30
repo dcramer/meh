@@ -21,6 +21,7 @@ export class Tab {
   #socket: WebSocket;
   #next = 1;
   #waiting = new Map<number, { answer: (reply: Reply) => void; sessionId?: string }>();
+  #loaded: { resolve: () => void; reject: (error: Error) => void } | null = null;
   #closed: Promise<void>;
   readonly errors: string[] = [];
   readonly requests: string[] = [];
@@ -45,10 +46,15 @@ export class Tab {
       } else if (message.method === "Target.detachedFromTarget") {
         this.#frames.delete(message.params.sessionId);
         this.#giveUpOn((sessionId) => sessionId === message.params.sessionId, FRAME_IS_GONE);
+      } else if (message.method === "Page.loadEventFired" && !message.sessionId) {
+        this.#loaded?.resolve();
+        this.#loaded = null;
       }
     };
     this.#closed = new Promise((resolve) => (socket.onclose = () => {
       this.#giveUpOn(() => true, "The tab closed.");
+      this.#loaded?.reject(new Error("Page.reload: The tab closed."));
+      this.#loaded = null;
       resolve();
     }));
   }
@@ -259,6 +265,18 @@ export class Tab {
   async key(key: string) {
     await this.send("Input.dispatchKeyEvent", { type: "keyDown", key, text: key.length === 1 ? key : undefined });
     await this.send("Input.dispatchKeyEvent", { type: "keyUp", key });
+  }
+
+  async reload() {
+    const loaded = new Promise<void>((resolve, reject) => {
+      this.#loaded = { resolve, reject };
+    });
+    try {
+      await this.send("Page.reload");
+      await soon(loaded, () => "Page.reload never finished loading.");
+    } finally {
+      this.#loaded = null;
+    }
   }
 
   async close() {

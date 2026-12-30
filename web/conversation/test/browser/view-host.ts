@@ -80,7 +80,7 @@ export class Page {
   }
 
   async reload() {
-    await this.tab.run("posted.length = 0; setTimeout(() => location.reload())");
+    await this.tab.reload();
     await this.tab.until("return window.posted?.some((it) => it.type === 'ready' && it.key === 'the-key')");
     await this.command({ type: "start", token: TOKEN });
   }
