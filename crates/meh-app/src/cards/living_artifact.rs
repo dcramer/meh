@@ -8,7 +8,10 @@ use crate::{
     ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use meh_client::artifact_host::{ArtifactAction, ArtifactRequestRef, ArtifactViewInput};
+use meh_client::{
+    artifact_host::{ArtifactAction, ArtifactRequestRef, ArtifactViewInput},
+    artifact_store::ApplyEventResult,
+};
 use meh_link::api::living_artifacts::{
     LivingArtifactEvent, ManageArtifactAction, ManageLivingArtifact, MutateLivingArtifactState,
     ReadLivingArtifact, ReportLivingArtifactDiagnostic,
@@ -57,6 +60,18 @@ impl LivingArtifactView {
             this.handle_action(frame.clone(), action.clone(), window, cx);
         });
         let view_changed = cx.observe(&view, |_, _, cx| cx.notify());
+        cx.on_release(|this, cx| {
+            this.draining = false;
+            this._drain_task = None;
+            if let Some(gateway) = this.gateway_id(cx) {
+                this.hub.update(cx, |hub, _| {
+                    hub.board
+                        .artifacts_mut()
+                        .release_in_flight(gateway, this.artifact);
+                });
+            }
+        })
+        .detach();
         cx.observe_in(&args.hub, window, |this, _, window, cx| {
             if !this.is_shown {
                 return;
@@ -157,6 +172,15 @@ impl LivingArtifactView {
     fn hidden(&mut self, cx: &mut Context<Self>) {
         self.is_shown = false;
         self._follow_task = None;
+        self._drain_task = None;
+        self.draining = false;
+        if let Some(gateway) = self.gateway_id(cx) {
+            self.hub.update(cx, |hub, _| {
+                hub.board
+                    .artifacts_mut()
+                    .release_in_flight(gateway, self.artifact);
+            });
+        }
         self.view.update(cx, |view, cx| view.pause(cx));
     }
 
@@ -176,7 +200,12 @@ impl LivingArtifactView {
             return;
         };
         let gateway = link.paired().gateway;
-        let known_hashes = self.hub.read(cx).board.artifacts().known_hashes();
+        let known_hashes = self
+            .hub
+            .read(cx)
+            .board
+            .artifacts()
+            .known_hashes_for(gateway, self.artifact);
         let artifact = self.artifact;
         self.loading = true;
         self.error = None;
@@ -240,27 +269,30 @@ impl LivingArtifactView {
             while let Some(event) = following.news.recv().await {
                 let keep_going = this.update_in(cx, |this, window, cx| {
                     let is_deleted = matches!(event, LivingArtifactEvent::Deleted);
-                    let delta = this.hub.update(cx, |hub, _| {
+                    let result = this.hub.update(cx, |hub, _| {
                         hub.board
                             .artifacts_mut()
                             .apply_event(gateway, artifact, generation, event)
                     });
-                    let Some(delta) = delta else {
-                        return false;
-                    };
-                    if delta.deleted || is_deleted {
-                        this.deleted = true;
-                        this.view.update(cx, |view, cx| view.unload(cx));
-                        cx.notify();
-                        return false;
+                    match result {
+                        ApplyEventResult::StaleSubscription => false,
+                        ApplyEventResult::Ignored => true,
+                        ApplyEventResult::Applied(delta) => {
+                            if delta.deleted || is_deleted {
+                                this.deleted = true;
+                                this.view.update(cx, |view, cx| view.unload(cx));
+                                cx.notify();
+                                return false;
+                            }
+                            if delta.reload_content {
+                                this.fetch(window, cx);
+                            } else if delta.state_changed {
+                                this.push_state_to_host(cx);
+                            }
+                            cx.notify();
+                            true
+                        }
                     }
-                    if delta.reload_content {
-                        this.fetch(window, cx);
-                    } else if delta.state_changed {
-                        this.push_state_to_host(cx);
-                    }
-                    cx.notify();
-                    true
                 });
                 if !matches!(keep_going, Ok(true)) {
                     break;
@@ -363,12 +395,22 @@ impl LivingArtifactView {
                                 return None;
                             }
                         }
-                        Err(_) => {
+                        Err(err) => {
                             this.hub.update(cx, |hub, _| {
-                                hub.board
-                                    .artifacts_mut()
-                                    .finish_mutation_transport_error(gateway, artifact, &op_id);
+                                if err.is_no_answer() {
+                                    hub.board
+                                        .artifacts_mut()
+                                        .finish_mutation_transport_error(gateway, artifact, &op_id);
+                                } else {
+                                    hub.board.artifacts_mut().finish_mutation_rejected(
+                                        gateway,
+                                        artifact,
+                                        &op_id,
+                                        err.to_string(),
+                                    );
+                                }
                             });
+                            this.push_state_to_host(cx);
                             this.draining = false;
                             cx.notify();
                             return None;
@@ -929,6 +971,8 @@ impl LivingArtifactView {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(colours.text.0))
                         .on_click(cx.listener(|this, _, window, cx| {
+                            this.error = None;
+                            this.view.update(cx, |v, cx| v.reload(cx));
                             this.fetch(window, cx);
                         }))
                         .child("Retry"),

@@ -413,6 +413,7 @@ impl<V: View> ArtifactHost<V> {
             id: request.id,
             reason: reason.into(),
         });
+        self.post_current_state();
     }
 
     pub fn handle_message(&mut self, message: &Value) -> Option<ArtifactAction> {

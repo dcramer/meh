@@ -106,6 +106,7 @@ DELETE /v2/living-artifacts/{artifact}  admin    DeleteLivingArtifact
 POST   /v2/living-artifacts/{artifact}/diagnostics operate  ReportLivingArtifactDiagnostic
 GET    /v2/living-artifacts/{artifact}/events read     FollowLivingArtifact
 POST   /v2/living-artifacts/{artifact}/manage operate  ManageLivingArtifact
+POST   /v2/living-artifacts/{artifact}/messages operate  SendArtifactMessage
 POST   /v2/living-artifacts/{artifact}/read read     ReadLivingArtifact
 POST   /v2/living-artifacts/{artifact}/state operate  MutateLivingArtifactState 2 MB
 GET    /v2/log                          admin    GetLog

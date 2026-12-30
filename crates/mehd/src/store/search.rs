@@ -36,9 +36,17 @@ fn change(kind: &EventKind) -> Option<Change> {
     let says = |by, words| Some(Change::Says(by, None, words));
     match kind {
         EventKind::UserMessage {
-            id, content, from, ..
+            id,
+            content,
+            from,
+            artifact,
+            ..
         } => {
-            let by = if from.is_some() { By::Thread } else { By::You };
+            let by = if from.is_some() || artifact.is_some() {
+                By::Thread
+            } else {
+                By::You
+            };
             Some(Change::Says(by, Some(*id), text(content)))
         }
         EventKind::MessageEdited { id, content } => Some(Change::Edits(*id, text(content))),

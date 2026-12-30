@@ -57,7 +57,7 @@ async function bundleModel() {
 }
 
 const hash = (text) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
-const FRAMES = "frame-src meh-app: http://meh-app.localhost:*";
+const FRAMES = "frame-src meh-app: http://meh-app.localhost:* https://meh-artifact.invalid";
 
 async function filled(parts) {
   const template = await readFile(here("src/index.html"), "utf8");

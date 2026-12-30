@@ -8,6 +8,7 @@ use meh_proto::{
         ArtifactDiagnostic, LivingArtifactScope, LivingArtifactSummary, LivingArtifactVersion,
         StateMutation, StateMutationOutcome, StateOp, apply_state_ops,
     },
+    ui::artifact::MAX_ARTIFACT_OPS_PER_MUTATION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,6 +30,8 @@ pub struct PendingArtifactMutation {
     pub base_content_version: u64,
     pub state_schema_version: u32,
     pub ops: Vec<StateOp>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub submitted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -245,6 +248,36 @@ impl ArtifactStore {
         set
     }
 
+    pub fn known_hashes_for(
+        &self,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+    ) -> BTreeSet<String> {
+        let mut set = BTreeSet::new();
+        if let Some(entry) = self.entries.get(&(gateway, artifact))
+            && let Some(version) = &entry.version
+        {
+            for meta in version.files.values() {
+                if self.has_blob(&meta.hash) {
+                    set.insert(meta.hash.clone());
+                }
+            }
+        }
+        set
+    }
+
+    fn has_blob(&self, hash: &str) -> bool {
+        if !is_valid_hash(hash) {
+            return false;
+        }
+        if self.memory_blobs.contains_key(hash) {
+            return true;
+        }
+        self.blob_dir
+            .as_ref()
+            .is_some_and(|dir| blob_path(dir, hash).is_file())
+    }
+
     pub fn bundle_files(
         &mut self,
         gateway: DeviceId,
@@ -269,16 +302,32 @@ impl ArtifactStore {
             self.put_blob(&hash, bytes.0);
         }
         let entry = self.ensure_entry(gateway, artifact);
-        entry.deleted = false;
-        entry.confirmed_version = reply.summary.latest_version;
-        entry.confirmed_schema_version = reply.summary.state_schema_version;
-        entry.confirmed_rev = reply.summary.state_rev;
-        if let Some(state) = reply.state {
-            entry.confirmed_state = state;
+        if entry.deleted {
+            return;
         }
-        entry.summary = Some(reply.summary);
+        let stale_version = reply.summary.latest_version < entry.confirmed_version;
+        let same_version_stale_rev = reply.summary.latest_version == entry.confirmed_version
+            && reply.summary.state_schema_version == entry.confirmed_schema_version
+            && reply.summary.state_rev < entry.confirmed_rev;
+        if stale_version {
+            return;
+        }
+        entry.confirmed_version = reply.summary.latest_version;
         entry.version = Some(reply.version);
         entry.diagnostics = reply.diagnostics;
+        if !same_version_stale_rev {
+            entry.confirmed_schema_version = reply.summary.state_schema_version;
+            entry.confirmed_rev = reply.summary.state_rev;
+            if let Some(state) = reply.state {
+                entry.confirmed_state = state;
+            }
+            entry.summary = Some(reply.summary);
+        } else {
+            let mut merged = reply.summary;
+            merged.state_rev = entry.confirmed_rev;
+            merged.state_schema_version = entry.confirmed_schema_version;
+            entry.summary = Some(merged);
+        }
     }
 
     pub fn next_subscription_generation(
@@ -297,10 +346,10 @@ impl ArtifactStore {
         artifact: LivingArtifactId,
         generation: u64,
         event: LivingArtifactEvent,
-    ) -> Option<ArtifactEventEffect> {
+    ) -> ApplyEventResult {
         let entry = self.ensure_entry(gateway, artifact);
         if generation != entry.subscription_generation {
-            return None;
+            return ApplyEventResult::StaleSubscription;
         }
         match event {
             LivingArtifactEvent::Snapshot {
@@ -316,7 +365,7 @@ impl ArtifactStore {
                 entry.confirmed_state = state;
                 entry.diagnostics = diagnostics;
                 entry.summary = Some(summary);
-                Some(ArtifactEventEffect {
+                ApplyEventResult::Applied(ArtifactEventEffect {
                     reload_content: prev_version != 0 && prev_version != entry.confirmed_version,
                     state_changed: true,
                     deleted: false,
@@ -330,7 +379,7 @@ impl ArtifactStore {
                 if state_rev <= entry.confirmed_rev
                     && state_schema_version == entry.confirmed_schema_version
                 {
-                    return None;
+                    return ApplyEventResult::Ignored;
                 }
                 entry.confirmed_rev = state_rev;
                 entry.confirmed_schema_version = state_schema_version;
@@ -339,7 +388,7 @@ impl ArtifactStore {
                     summary.state_rev = state_rev;
                     summary.state_schema_version = state_schema_version;
                 }
-                Some(ArtifactEventEffect {
+                ApplyEventResult::Applied(ArtifactEventEffect {
                     reload_content: false,
                     state_changed: true,
                     deleted: false,
@@ -350,7 +399,7 @@ impl ArtifactStore {
                 entry.confirmed_version = summary.latest_version;
                 entry.confirmed_schema_version = summary.state_schema_version;
                 entry.summary = Some(summary);
-                Some(ArtifactEventEffect {
+                ApplyEventResult::Applied(ArtifactEventEffect {
                     reload_content: content_changed,
                     state_changed: false,
                     deleted: false,
@@ -361,7 +410,7 @@ impl ArtifactStore {
                 if let Some(summary) = &mut entry.summary {
                     summary.has_errors = true;
                 }
-                Some(ArtifactEventEffect {
+                ApplyEventResult::Applied(ArtifactEventEffect {
                     reload_content: false,
                     state_changed: false,
                     deleted: false,
@@ -369,8 +418,11 @@ impl ArtifactStore {
             }
             LivingArtifactEvent::Deleted => {
                 entry.deleted = true;
+                entry.pending.clear();
                 entry.in_flight = None;
-                Some(ArtifactEventEffect {
+                entry.conflict_reason = None;
+                let _ = self.persist_pending(gateway, artifact);
+                ApplyEventResult::Applied(ArtifactEventEffect {
                     reload_content: false,
                     state_changed: false,
                     deleted: true,
@@ -402,11 +454,13 @@ impl ArtifactStore {
         let mut preview = entry.optimistic_state();
         apply_state_ops(&mut preview, &ops)?;
 
-        let can_coalesce = entry
-            .pending
-            .last()
-            .is_some_and(|last| entry.in_flight.as_deref() != Some(last.operation_id.as_str()))
-            && entry.conflict_reason.is_none();
+        let prev_pending = entry.pending.clone();
+        let can_coalesce = entry.conflict_reason.is_none()
+            && entry.pending.last().is_some_and(|last| {
+                !last.submitted
+                    && entry.in_flight.as_deref() != Some(last.operation_id.as_str())
+                    && last.ops.len() + ops.len() <= MAX_ARTIFACT_OPS_PER_MUTATION
+            });
 
         if can_coalesce && let Some(last) = entry.pending.last_mut() {
             last.ops.extend(ops);
@@ -417,9 +471,15 @@ impl ArtifactStore {
                 base_content_version: entry.confirmed_version,
                 state_schema_version: entry.confirmed_schema_version,
                 ops,
+                submitted: false,
             });
         }
-        self.persist_pending(gateway, artifact);
+        if let Err(err) = self.persist_pending(gateway, artifact) {
+            if let Some(entry) = self.entries.get_mut(&(gateway, artifact)) {
+                entry.pending = prev_pending;
+            }
+            return Err(err);
+        }
         Ok(())
     }
 
@@ -432,13 +492,14 @@ impl ArtifactStore {
         if entry.deleted || entry.in_flight.is_some() || entry.conflict_reason.is_some() {
             return None;
         }
-        let first = entry.pending.first()?;
+        let first = entry.pending.first_mut()?;
         if first.state_schema_version != entry.confirmed_schema_version {
             entry.conflict_reason =
                 Some("artifact schema updated while local edits were pending".to_owned());
-            self.persist_pending(gateway, artifact);
+            let _ = self.persist_pending(gateway, artifact);
             return None;
         }
+        first.submitted = true;
         let mutation = StateMutation {
             operation_id: first.operation_id.clone(),
             base_state_rev: first.base_state_rev,
@@ -448,7 +509,14 @@ impl ArtifactStore {
             ops: first.ops.clone(),
         };
         entry.in_flight = Some(first.operation_id.clone());
+        let _ = self.persist_pending(gateway, artifact);
         Some(mutation)
+    }
+
+    pub fn release_in_flight(&mut self, gateway: DeviceId, artifact: LivingArtifactId) {
+        if let Some(entry) = self.entries.get_mut(&(gateway, artifact)) {
+            entry.in_flight = None;
+        }
     }
 
     pub fn finish_mutation_transport_error(
@@ -462,6 +530,22 @@ impl ArtifactStore {
         {
             entry.in_flight = None;
         }
+    }
+
+    pub fn finish_mutation_rejected(
+        &mut self,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+        operation_id: &str,
+        reason: String,
+    ) {
+        if let Some(entry) = self.entries.get_mut(&(gateway, artifact)) {
+            if entry.in_flight.as_deref() == Some(operation_id) {
+                entry.in_flight = None;
+            }
+            entry.conflict_reason = Some(reason);
+        }
+        let _ = self.persist_pending(gateway, artifact);
     }
 
     pub fn finish_mutation_outcome(
@@ -502,8 +586,10 @@ impl ArtifactStore {
                     }
                 }
                 for next in &mut entry.pending {
-                    if next.state_schema_version == entry.confirmed_schema_version {
-                        next.base_state_rev = entry.confirmed_rev;
+                    if next.state_schema_version == state_schema_version
+                        && next.base_state_rev < state_rev
+                    {
+                        next.base_state_rev = state_rev;
                     }
                 }
                 entry.conflict_reason = None;
@@ -531,7 +617,7 @@ impl ArtifactStore {
                 entry.conflict_reason = Some(reason);
             }
         }
-        self.persist_pending(gateway, artifact);
+        let _ = self.persist_pending(gateway, artifact);
     }
 
     pub fn resolve_use_latest(&mut self, gateway: DeviceId, artifact: LivingArtifactId) {
@@ -540,7 +626,7 @@ impl ArtifactStore {
             entry.in_flight = None;
             entry.conflict_reason = None;
         }
-        self.persist_pending(gateway, artifact);
+        let _ = self.persist_pending(gateway, artifact);
     }
 
     pub fn resolve_retry_mine(
@@ -564,12 +650,14 @@ impl ArtifactStore {
         let rev = entry.confirmed_rev;
         let version = entry.confirmed_version;
         for pending in &mut entry.pending {
+            pending.operation_id = next_operation_id();
             pending.base_state_rev = rev;
             pending.base_content_version = version;
+            pending.submitted = false;
         }
         entry.in_flight = None;
         entry.conflict_reason = None;
-        self.persist_pending(gateway, artifact);
+        self.persist_pending(gateway, artifact)?;
         Ok(())
     }
 
@@ -591,28 +679,38 @@ impl ArtifactStore {
         serde_json::from_str(&raw).ok()
     }
 
-    fn persist_pending(&self, gateway: DeviceId, artifact: LivingArtifactId) {
+    fn persist_pending(&self, gateway: DeviceId, artifact: LivingArtifactId) -> Result<(), String> {
         let Some(path) = self.pending_path(gateway, artifact) else {
-            return;
+            return Ok(());
         };
         let Some(entry) = self.entries.get(&(gateway, artifact)) else {
-            return;
+            return Ok(());
         };
         if entry.pending.is_empty() && entry.conflict_reason.is_none() {
-            let _ = fs::remove_file(&path);
-            return;
+            match fs::remove_file(&path) {
+                Ok(()) => return Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(err) => return Err(format!("couldn't clear pending edits: {err}")),
+            }
         }
         let saved = PersistedPending {
             pending: entry.pending.clone(),
             conflict_reason: entry.conflict_reason.clone(),
         };
-        if let Ok(raw) = serde_json::to_vec(&saved) {
-            let tmp = path.with_extension("tmp");
-            if fs::write(&tmp, raw).is_ok() {
-                let _ = fs::rename(&tmp, &path);
-            }
-        }
+        let raw = serde_json::to_vec(&saved)
+            .map_err(|err| format!("couldn't encode pending edits: {err}"))?;
+        let tmp = path.with_extension("tmp");
+        fs::write(&tmp, raw).map_err(|err| format!("couldn't save pending edits: {err}"))?;
+        fs::rename(&tmp, &path).map_err(|err| format!("couldn't save pending edits: {err}"))?;
+        Ok(())
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApplyEventResult {
+    StaleSubscription,
+    Ignored,
+    Applied(ArtifactEventEffect),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -762,10 +860,161 @@ mod tests {
         reloaded.resolve_retry_mine(gw, art).unwrap();
         assert!(reloaded.entry(gw, art).unwrap().conflict().is_none());
         let replayed = reloaded.next_mutation_to_send(gw, art).unwrap();
-        assert_eq!(replayed.operation_id, first.operation_id);
+        assert_ne!(replayed.operation_id, first.operation_id);
 
         reloaded.resolve_use_latest(gw, art);
         assert!(reloaded.entry(gw, art).unwrap().pending.is_empty());
+    }
+
+    #[test]
+    fn submitted_mutation_is_frozen_across_transport_error_and_restart() {
+        let dir = TestDir::new();
+        let gw = DeviceId::made_at(1);
+        let art = LivingArtifactId::made_at(9);
+
+        let mut store = ArtifactStore::on_disk(dir.join("cache"), dir.join("data"));
+        let generation = store.next_subscription_generation(gw, art);
+        store.apply_event(
+            gw,
+            art,
+            generation,
+            LivingArtifactEvent::Snapshot {
+                summary: sample_summary(art, 1, 1),
+                state: json!({"a": 0, "b": 0}),
+                diagnostics: vec![],
+            },
+        );
+        store
+            .enqueue_mutation(
+                gw,
+                art,
+                vec![StateOp::Set {
+                    path: vec!["a".into()],
+                    value: json!(1),
+                }],
+            )
+            .unwrap();
+        let first = store.next_mutation_to_send(gw, art).unwrap();
+        store.finish_mutation_transport_error(gw, art, &first.operation_id);
+
+        store
+            .enqueue_mutation(
+                gw,
+                art,
+                vec![StateOp::Set {
+                    path: vec!["b".into()],
+                    value: json!(2),
+                }],
+            )
+            .unwrap();
+        assert_eq!(store.entry(gw, art).unwrap().pending.len(), 2);
+        assert_ne!(
+            store.entry(gw, art).unwrap().pending[0].operation_id,
+            store.entry(gw, art).unwrap().pending[1].operation_id
+        );
+
+        let mut restarted = ArtifactStore::on_disk(dir.join("cache"), dir.join("data"));
+        let entry = restarted.ensure_entry(gw, art);
+        assert!(entry.pending[0].submitted);
+        assert_eq!(entry.pending.len(), 2);
+    }
+
+    #[test]
+    fn ack_preserves_intervening_sse_conflict_and_ignores_stale_reads_after_delete() {
+        let gw = DeviceId::made_at(1);
+        let art = LivingArtifactId::made_at(10);
+        let mut store = ArtifactStore::memory();
+        let generation = store.next_subscription_generation(gw, art);
+        store.apply_event(
+            gw,
+            art,
+            generation,
+            LivingArtifactEvent::Snapshot {
+                summary: sample_summary(art, 10, 1),
+                state: json!({"x": 0}),
+                diagnostics: vec![],
+            },
+        );
+        store
+            .enqueue_mutation(
+                gw,
+                art,
+                vec![StateOp::Set {
+                    path: vec!["x".into()],
+                    value: json!(1),
+                }],
+            )
+            .unwrap();
+        let first = store.next_mutation_to_send(gw, art).unwrap();
+        store
+            .enqueue_mutation(
+                gw,
+                art,
+                vec![StateOp::Set {
+                    path: vec!["x".into()],
+                    value: json!(2),
+                }],
+            )
+            .unwrap();
+        store.apply_event(
+            gw,
+            art,
+            generation,
+            LivingArtifactEvent::StateUpdated {
+                state_rev: 12,
+                state_schema_version: 1,
+                state: json!({"x": 99}),
+            },
+        );
+        store.finish_mutation_outcome(
+            gw,
+            art,
+            &first.operation_id,
+            StateMutationOutcome::Applied {
+                state_rev: 11,
+                state_schema_version: 1,
+                state: json!({"x": 1}),
+            },
+        );
+        assert_eq!(store.entry(gw, art).unwrap().confirmed_rev, 12);
+        assert_eq!(store.entry(gw, art).unwrap().pending[0].base_state_rev, 11);
+
+        let ignored = store.apply_event(
+            gw,
+            art,
+            generation,
+            LivingArtifactEvent::StateUpdated {
+                state_rev: 12,
+                state_schema_version: 1,
+                state: json!({"x": 99}),
+            },
+        );
+        assert_eq!(ignored, ApplyEventResult::Ignored);
+
+        let deleted = store.apply_event(gw, art, generation, LivingArtifactEvent::Deleted);
+        assert!(matches!(
+            deleted,
+            ApplyEventResult::Applied(ArtifactEventEffect { deleted: true, .. })
+        ));
+        store.apply_read_reply(
+            gw,
+            art,
+            ReadLivingArtifactReply {
+                summary: sample_summary(art, 12, 1),
+                version: LivingArtifactVersion {
+                    version: 1,
+                    files: BTreeMap::new(),
+                    state_schema_version: 1,
+                    state_checkpoint_hash: None,
+                    note: None,
+                    created_at_ms: 1,
+                },
+                state: Some(json!({"x": 99})),
+                blobs: BTreeMap::new(),
+                diagnostics: vec![],
+            },
+        );
+        assert!(store.entry(gw, art).unwrap().deleted);
     }
 
     #[test]
@@ -794,32 +1043,31 @@ mod tests {
                 diagnostics: vec![],
             },
         );
-        assert!(
-            fresh
-                .apply_event(
-                    gw,
-                    art,
-                    generation,
-                    LivingArtifactEvent::StateUpdated {
-                        state_rev: 4,
-                        state_schema_version: 1,
-                        state: json!({"v": 4}),
-                    }
-                )
-                .is_none()
-        );
-        let restored = fresh
-            .apply_event(
+        assert_eq!(
+            fresh.apply_event(
                 gw,
                 art,
                 generation,
-                LivingArtifactEvent::Snapshot {
-                    summary: sample_summary(art, 2, 2),
-                    state: json!({"v": 2}),
-                    diagnostics: vec![],
-                },
-            )
-            .unwrap();
+                LivingArtifactEvent::StateUpdated {
+                    state_rev: 4,
+                    state_schema_version: 1,
+                    state: json!({"v": 4}),
+                }
+            ),
+            ApplyEventResult::Ignored
+        );
+        let ApplyEventResult::Applied(restored) = fresh.apply_event(
+            gw,
+            art,
+            generation,
+            LivingArtifactEvent::Snapshot {
+                summary: sample_summary(art, 2, 2),
+                state: json!({"v": 2}),
+                diagnostics: vec![],
+            },
+        ) else {
+            panic!("expected applied snapshot");
+        };
         assert!(restored.state_changed);
         assert_eq!(fresh.entry(gw, art).unwrap().confirmed_rev, 2);
     }

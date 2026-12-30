@@ -108,7 +108,6 @@ private fun ThreadComposer(gateway: Gateway, thread: String, column: ReadingColu
                         gateway.toast("cant", "Artifact messages can't include attachments.")
                     } else {
                         val text = gateway.drafts[thread].orEmpty()
-                        gateway.artifactOrigin.remove(thread)
                         gateway.request(
                             json(
                                 "ask" to "send_artifact_message",

@@ -267,6 +267,9 @@ pub enum Ask {
     ClearReply {
         key: String,
     },
+    ClearArtifactOrigin {
+        key: String,
+    },
     Skills {
         #[serde(default)]
         thread: Option<ThreadId>,
@@ -453,6 +456,7 @@ impl Ask {
                 | Self::Attach { .. }
                 | Self::Detach { .. }
                 | Self::ClearReply { .. }
+                | Self::ClearArtifactOrigin { .. }
         )
     }
 
@@ -482,6 +486,7 @@ impl Ask {
                 | Self::Attach { .. }
                 | Self::Detach { .. }
                 | Self::ClearReply { .. }
+                | Self::ClearArtifactOrigin { .. }
         )
     }
 
@@ -509,6 +514,7 @@ impl Ask {
             | Self::Attach { .. }
             | Self::Detach { .. }
             | Self::ClearReply { .. }
+            | Self::ClearArtifactOrigin { .. }
             | Self::Look(_)
             | Self::LookAway
             | Self::List(_)
@@ -516,6 +522,10 @@ impl Ask {
             | Self::CloseThing
             | Self::StopSaving { .. }
             | Self::Unwatch { .. } => WhileLocked::Works,
+            Self::PageSaid {
+                of: Some(PageOf::Artifact),
+                ..
+            } => WhileLocked::IsRefused,
             Self::PageSaid {
                 said,
                 of: Some(PageOf::Html),

@@ -1,5 +1,6 @@
 use super::{Actor, Done};
-use meh_client::artifact_host::ArtifactAction;
+use crate::drafts;
+use meh_client::{artifact_host::ArtifactAction, artifact_store::ApplyEventResult, drafts::Of};
 use meh_link::{
     api::{
         ErrorCode,
@@ -34,6 +35,13 @@ impl Actor {
     }
 
     pub(super) fn close_artifact(&mut self) {
+        if let Some((_, artifact)) = self.artifact.active()
+            && let Some(gateway) = self.board.link.as_ref().map(|l| l.paired().gateway)
+        {
+            self.board
+                .artifacts_mut()
+                .release_in_flight(gateway, artifact);
+        }
         self.artifact.close();
         self.tell_artifact();
     }
@@ -61,7 +69,7 @@ impl Actor {
             return;
         };
         let gateway = link.paired().gateway;
-        let known_hashes = self.board.artifacts().known_hashes();
+        let known_hashes = self.board.artifacts().known_hashes_for(gateway, artifact);
         let generation = self.artifact.generation();
         self.artifact.set_loading(true);
         self.artifact.set_error(None);
@@ -193,12 +201,13 @@ impl Actor {
             return;
         }
         let is_deleted = matches!(event, LivingArtifactEvent::Deleted);
-        let Some(delta) = self
+        let delta = match self
             .board
             .artifacts_mut()
             .apply_event(gateway, artifact, generation, event)
-        else {
-            return;
+        {
+            ApplyEventResult::Applied(delta) => delta,
+            ApplyEventResult::StaleSubscription | ApplyEventResult::Ignored => return,
         };
         if delta.deleted || is_deleted {
             self.artifact.set_deleted(true);
@@ -229,10 +238,19 @@ impl Actor {
                     .finish_mutation_outcome(gateway, artifact, &op_id, outcome);
                 !is_conflict
             }
-            Err(_) => {
-                self.board
-                    .artifacts_mut()
-                    .finish_mutation_transport_error(gateway, artifact, &op_id);
+            Err(err) => {
+                if err.is_no_answer() {
+                    self.board
+                        .artifacts_mut()
+                        .finish_mutation_transport_error(gateway, artifact, &op_id);
+                } else {
+                    self.board.artifacts_mut().finish_mutation_rejected(
+                        gateway,
+                        artifact,
+                        &op_id,
+                        err.to_string(),
+                    );
+                }
                 false
             }
         };
@@ -405,13 +423,12 @@ impl Actor {
                 name,
                 text,
             } => {
-                self.tell(json!({
-                    "heard": "prefill_artifact_message",
-                    "thread": thread,
-                    "artifact": artifact,
-                    "name": name,
-                    "text": text,
-                }));
+                let of = Of::Thread(thread);
+                let origin = ArtifactMessageOrigin { artifact, name };
+                self.board.prefill_artifact_message(&of, origin, &text);
+                let full_text = self.board.drafts().text(&of).to_owned();
+                self.tell_each(drafts::replaced(&self.board, &of, &full_text));
+                self.tell(drafts::artifact_origin(&self.board, &of, true));
                 self.artifact.resolve_ok(req);
             }
             ArtifactAction::Copy { request: req, text } => {
@@ -482,11 +499,17 @@ impl Actor {
         if trimmed.is_empty() {
             return self.reply(id, Err("Message cannot be empty".into()));
         }
-        let origin = ArtifactMessageOrigin { artifact, name };
+        let of = Of::Thread(thread);
+        let origin = self
+            .board
+            .drafts()
+            .artifact_origin(&of)
+            .cloned()
+            .unwrap_or(ArtifactMessageOrigin { artifact, name });
         let draft_origin = self
             .board
             .drafts()
-            .written(&meh_client::drafts::Of::Thread(thread), trimmed, &[])
+            .written(&of, trimmed, &[])
             .ok()
             .and_then(|written| written.origin);
         let sent = self.page.write_artifact_message(
@@ -500,6 +523,7 @@ impl Actor {
         if sent.is_none() {
             return self.reply(id, Err("Couldn't send message".into()));
         }
+        self.tell_each(drafts::taken(&self.board, &of, trimmed));
         self.dirty = true;
         self.reply(id, Ok(Value::Null));
     }

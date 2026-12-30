@@ -49,6 +49,19 @@ fn default_split_mode(key: &Key) -> SplitOpen {
     }
 }
 
+pub(crate) enum ExistingSiblingTab {
+    Main(RowTab),
+    Split { owner: ThreadId, key: Key },
+}
+
+fn is_cross_thread_shared_key(key: &Key) -> bool {
+    match key {
+        Key::Artifact(_) | Key::Space(_) | Key::Page(_) | Key::PullRequest(_) => true,
+        Key::File(path) | Key::Picture(path) => path.trim().starts_with('/'),
+        _ => false,
+    }
+}
+
 impl Shell {
     pub(crate) fn tabs_of_thread<'a>(
         &'a self,
@@ -273,6 +286,79 @@ impl Shell {
         });
     }
 
+    pub(crate) fn existing_sibling_tab(&self, key: &Key, cx: &App) -> Option<ExistingSiblingTab> {
+        if !is_cross_thread_shared_key(key) {
+            return None;
+        }
+        let current = self.side.thread?;
+        let hub = self.hub.read(cx);
+        let index = &hub.index;
+        let root = root_of(index, current);
+        let empty = Tabs::default();
+        let root_tabs = self.tabs_of_thread(root, hub).unwrap_or(&empty);
+        let mut threads = vec![root];
+        for sub in &root_tabs.subthreads {
+            if sub.thread != root
+                && index.threads.contains_key(&sub.thread)
+                && root_of(index, sub.thread) == root
+                && !threads.contains(&sub.thread)
+            {
+                threads.push(sub.thread);
+            }
+        }
+        for owner in threads {
+            if owner == current {
+                continue;
+            }
+            let Some(tabs) = self.tabs_of_thread(owner, hub) else {
+                continue;
+            };
+            if let Some(tab) = tabs.main.iter().find(|t| is_same_key(&t.key, key)) {
+                return Some(ExistingSiblingTab::Main(RowTab::Item {
+                    owner,
+                    key: tab.key.clone(),
+                }));
+            }
+            if let Some(tab) = tabs.split.iter().find(|t| is_same_key(&t.key, key)) {
+                return Some(ExistingSiblingTab::Split {
+                    owner,
+                    key: tab.key.clone(),
+                });
+            }
+        }
+        None
+    }
+
+    pub(crate) fn activate_sibling_tab(
+        &mut self,
+        existing: ExistingSiblingTab,
+        initial_at: Option<Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target_card = match existing {
+            ExistingSiblingTab::Main(row) => {
+                let id = match &row {
+                    RowTab::Item { owner, key } => Some(CardId::new(*owner, key.clone())),
+                    RowTab::Thread(_) => None,
+                };
+                self.select_row_tab(row, window, cx);
+                id
+            }
+            ExistingSiblingTab::Split { owner, key } => {
+                let id = CardId::new(owner, key.clone());
+                self.go_to_conversation(owner, window, cx);
+                self.select_split_tab(&key, window, cx);
+                Some(id)
+            }
+        };
+        if let (Some(id), Some(at)) = (target_card, initial_at)
+            && let Some(card) = self.cards.get_mut(&id)
+        {
+            card.open_at(at, window, cx);
+        }
+    }
+
     pub(super) fn open_where(
         &mut self,
         tab: Tab,
@@ -282,17 +368,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(existing) = self.existing_sibling_row_tab(&tab.key, cx) {
-            let target_card = match &existing {
-                RowTab::Item { owner, key } => Some(CardId::new(*owner, key.clone())),
-                RowTab::Thread(_) => None,
-            };
-            self.select_row_tab(existing, window, cx);
-            if let (Some(id), Some(at)) = (target_card, initial_at)
-                && let Some(card) = self.cards.get_mut(&id)
-            {
-                card.open_at(at, window, cx);
-            }
+        if let Some(existing) = self.existing_sibling_tab(&tab.key, cx) {
+            self.activate_sibling_tab(existing, initial_at, window, cx);
             return;
         }
         if !in_tab && self.side.tabs.has_main(&tab.key) {
@@ -368,30 +445,6 @@ impl Shell {
         );
     }
 
-    pub(crate) fn existing_sibling_row_tab(&self, key: &Key, cx: &App) -> Option<RowTab> {
-        let is_shared = matches!(
-            key,
-            Key::Artifact(_)
-                | Key::Space(_)
-                | Key::File(_)
-                | Key::Picture(_)
-                | Key::Page(_)
-                | Key::PullRequest(_)
-        );
-        if !is_shared {
-            return None;
-        }
-        let current = self.side.thread?;
-        let (_, entries) = self.row_tabs(cx)?;
-        entries.into_iter().find(|entry| {
-            matches!(
-                entry,
-                RowTab::Item { owner, key: existing }
-                    if *owner != current && is_same_key(existing, key)
-            )
-        })
-    }
-
     fn open_main_tab_at(
         &mut self,
         tab: Tab,
@@ -399,8 +452,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(existing) = self.existing_sibling_row_tab(&tab.key, cx) {
-            self.select_row_tab(existing, window, cx);
+        if let Some(existing) = self.existing_sibling_tab(&tab.key, cx) {
+            self.activate_sibling_tab(existing, initial_at, window, cx);
             return;
         }
         self.side.clicked = None;
@@ -431,8 +484,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(existing) = self.existing_sibling_row_tab(&tab.key, cx) {
-            self.select_row_tab(existing, window, cx);
+        if let Some(existing) = self.existing_sibling_tab(&tab.key, cx) {
+            self.activate_sibling_tab(existing, initial_at, window, cx);
             return;
         }
         self.side.clicked = None;

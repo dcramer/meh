@@ -190,7 +190,7 @@ async fn mutate_state_http(
 ) -> Result<StateMutationOutcome> {
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            store::mutate_state(step, asked.artifact, &asked.mutation)
+            store::mutate_state(step, asked.artifact, &asked.mutation, None)
         })
     })
 }
@@ -374,7 +374,7 @@ pub fn mutate_state_for_worker(
     gateway.with(|core| {
         authorize(core.view().index())?;
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            store::mutate_state(step, req.artifact, &req.mutation)
+            store::mutate_state(step, req.artifact, &req.mutation, Some(req.thread))
         })
     })
 }

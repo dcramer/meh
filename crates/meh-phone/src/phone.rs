@@ -1185,6 +1185,7 @@ impl Actor {
                 let of = Of::keyed(&key).filter(|_| set == self.writing.set());
                 if let Some(of) = of {
                     let is_new = self.board.drafts().text(&of) != text;
+                    let had_origin = self.board.drafts().artifact_origin(&of).is_some();
                     if let Of::Thread(thread) = of
                         && is_new
                     {
@@ -1192,6 +1193,9 @@ impl Actor {
                     }
                     let needed = of == Of::New && self.board.drafts().needs_project();
                     self.board.types(&of, &text);
+                    if had_origin && self.board.drafts().artifact_origin(&of).is_none() {
+                        self.tell(crate::drafts::artifact_origin(&self.board, &of, false));
+                    }
                     if needed && !self.board.drafts().needs_project() {
                         self.dirty = true;
                     }
@@ -1220,6 +1224,12 @@ impl Actor {
                     self.tell(crate::drafts::reply_to(&self.board, &of));
                 }
             }
+            Ask::ClearArtifactOrigin { key } => {
+                if let Some(of) = Of::keyed(&key) {
+                    self.board.set_artifact_origin(&of, None);
+                    self.tell(crate::drafts::artifact_origin(&self.board, &of, false));
+                }
+            }
             Ask::InFront => {
                 if self.you.comes_to_front(now_ms()) {
                     self.news = None;
@@ -1229,6 +1239,10 @@ impl Actor {
                 self.tell_lock();
                 self.looks_again();
                 self.say_its_used();
+                if self.artifact.is_open_and_visible() {
+                    self.artifact.resume();
+                }
+                self.drain_artifact_mutations();
             }
             Ask::InBack => {
                 self.board.flush_drafts();
@@ -1250,6 +1264,7 @@ impl Actor {
             Ask::LookAgain => {
                 self.wakes();
                 self.board.send_what_waits();
+                self.drain_artifact_mutations();
             }
             Ask::Zone { name, is_24_hour } => {
                 formatting::use_24_hour(is_24_hour);
@@ -1261,7 +1276,6 @@ impl Actor {
             }
             Ask::Covered { on } => {
                 self.you.covers(on);
-                self.artifact.set_covered(on);
                 self.dirty = true;
             }
             Ask::ToastsVisible { on, frozen } => {

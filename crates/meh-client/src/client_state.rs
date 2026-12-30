@@ -1138,6 +1138,25 @@ impl ClientState {
         self.set_reply_to_with_snapshot(of, reply_to, None)
     }
 
+    pub fn set_artifact_origin(&mut self, of: &Of, origin: Option<ArtifactMessageOrigin>) -> bool {
+        let changed = self.drafts.set_artifact_origin(of, origin, now_ms());
+        self.has_changed |= changed;
+        changed
+    }
+
+    pub fn prefill_artifact_message(
+        &mut self,
+        of: &Of,
+        origin: ArtifactMessageOrigin,
+        text: &str,
+    ) -> bool {
+        let changed = self
+            .drafts
+            .prefill_artifact_message(of, origin, text, now_ms());
+        self.has_changed |= changed;
+        changed
+    }
+
     pub fn set_reply_to_with_snapshot(
         &mut self,
         of: &Of,

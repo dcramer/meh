@@ -238,7 +238,6 @@ struct ThreadScreen: View {
                         gateway.toast(.cant, "Artifact messages can't include attachments.")
                     } else {
                         let text = gateway.drafts[thread, default: ""]
-                        gateway.artifactOrigin.removeValue(forKey: thread)
                         _ = try await gateway.askObject([
                             "ask": "send_artifact_message",
                             "thread": thread,

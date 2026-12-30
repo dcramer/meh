@@ -226,7 +226,8 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         if url?.scheme == "meh-app" {
             guard onlyNames else { return missing(task) }
             let dest = task.request.value(forHTTPHeaderField: "Sec-Fetch-Dest")?.lowercased() ?? ""
-            let isDocNav = dest == "document" || dest == "iframe"
+            let accept = task.request.value(forHTTPHeaderField: "Accept")?.lowercased() ?? ""
+            let isDocNav = dest == "document" || dest == "iframe" || (dest.isEmpty && accept.contains("text/html"))
             answer(task, asking: ["ask": "frame", "path": path, "of": whose, "is_doc_nav": isDocNav]) { found in
                 guard let policy = found["policy"] as? String else { return nil }
                 let mime = (found["mime"] as? String) ?? "text/html; charset=utf-8"

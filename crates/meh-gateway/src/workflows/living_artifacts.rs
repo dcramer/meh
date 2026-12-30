@@ -40,9 +40,15 @@ async fn report_diagnostic_http(
                 asked.line,
             )
         })?;
-        let Some((summary, diagnostic, Some(thread))) = recorded else {
+        let Some(recorded) = recorded else {
             return Ok(None);
         };
+        let Some(thread) = recorded.target_thread else {
+            return Ok(None);
+        };
+        let summary = recorded.summary;
+        let diagnostic = recorded.diagnostic;
+        let sandbox_tainted = recorded.sandbox_tainted;
         let mut view = core.view();
         let allow = view
             .mine_mut::<living_artifacts::State>()
@@ -59,6 +65,9 @@ async fn report_diagnostic_http(
             return Ok(None);
         };
         if listed.summary.archived.is_some() {
+            return Ok(None);
+        }
+        if sandbox_tainted && !listed.summary.is_sandboxed {
             return Ok(None);
         }
         let worker = listed.worker;

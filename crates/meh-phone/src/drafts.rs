@@ -21,14 +21,26 @@ impl Writing {
         let reply_to: BTreeMap<_, _> = all()
             .filter_map(|(key, of)| Some((key, presented_reply(board, of)?)))
             .collect();
+        let artifact_origin: BTreeMap<_, _> = all()
+            .filter_map(|(key, of)| Some((key, presented_artifact_origin(board, of)?)))
+            .collect();
         json!({
             "heard": "drafts",
             "drafts": typed,
             "attached": attached,
             "reply_to": reply_to,
+            "artifact_origin": artifact_origin,
             "set": self.set,
         })
     }
+}
+
+fn presented_artifact_origin(board: &ClientState, of: &Of) -> Option<Value> {
+    let origin = board.drafts().artifact_origin(of)?;
+    Some(json!({
+        "artifact": origin.artifact,
+        "name": origin.name,
+    }))
 }
 
 fn presented_reply(board: &ClientState, of: &Of) -> Option<Value> {
@@ -65,16 +77,35 @@ pub fn reply_to_from(board: &ClientState, of: &Of, from_panel: bool) -> Value {
     })
 }
 
+pub fn artifact_origin(board: &ClientState, of: &Of, from_panel: bool) -> Value {
+    json!({
+        "heard": "artifact_origin",
+        "key": of.key(),
+        "artifact_origin": presented_artifact_origin(board, of),
+        "from_panel": from_panel,
+    })
+}
+
 pub fn back(of: &Of, words: &str) -> Value {
     json!({"heard": "put_back", "key": of.key(), "words": words})
 }
 
-pub fn taken(board: &ClientState, of: &Of, words: &str) -> [Value; 3] {
+pub fn taken(board: &ClientState, of: &Of, words: &str) -> [Value; 4] {
     let take = json!({"heard": "take", "key": of.key(), "words": words});
-    [take, attached(board, of), reply_to(board, of)]
+    [
+        take,
+        attached(board, of),
+        reply_to(board, of),
+        artifact_origin(board, of, false),
+    ]
 }
 
-pub fn replaced(board: &ClientState, of: &Of, text: &str) -> [Value; 3] {
+pub fn replaced(board: &ClientState, of: &Of, text: &str) -> [Value; 4] {
     let draft = json!({"heard": "replace_draft", "key": of.key(), "text": text});
-    [draft, attached(board, of), reply_to(board, of)]
+    [
+        draft,
+        attached(board, of),
+        reply_to(board, of),
+        artifact_origin(board, of, false),
+    ]
 }

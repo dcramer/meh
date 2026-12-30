@@ -420,11 +420,12 @@ impl Shell {
         let At::Thread(thread) = self.at else {
             return None;
         };
-        let (_, origin) = self
-            .composer
-            .artifact_origin
-            .as_ref()
-            .filter(|(t, _)| *t == thread)?;
+        let origin = self
+            .hub
+            .read(cx)
+            .drafts()
+            .artifact_origin(&Of::Thread(thread))?
+            .clone();
         let look = look(cx);
         let clear = ui::icon_button(
             "clear-artifact-origin",
@@ -434,8 +435,12 @@ impl Shell {
             cx,
         )
         .size(px(22.))
-        .on_click(cx.listener(|shell, _, _, cx| {
-            shell.composer.artifact_origin = None;
+        .on_click(cx.listener(move |shell, _, _, cx| {
+            shell.hub.update(cx, |hub, cx| {
+                if hub.board.set_artifact_origin(&Of::Thread(thread), None) {
+                    cx.notify();
+                }
+            });
             cx.notify();
         }));
         Some(

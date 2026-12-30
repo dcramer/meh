@@ -160,7 +160,7 @@ private struct ArtifactOriginRow: View {
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
                 IconButton(icon: "x", name: "Remove artifact attribution") {
-                    gateway.artifactOrigin.removeValue(forKey: draft)
+                    gateway.clearArtifactOrigin(in: draft)
                 }
             }
             .padding(.leading, 10)

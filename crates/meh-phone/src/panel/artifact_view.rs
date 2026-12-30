@@ -76,6 +76,10 @@ impl ArtifactView {
         self.active
     }
 
+    pub fn is_open_and_visible(&self) -> bool {
+        self.active.is_some() && self.visible
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }

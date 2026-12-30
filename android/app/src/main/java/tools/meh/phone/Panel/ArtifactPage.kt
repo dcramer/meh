@@ -171,7 +171,7 @@ fun ArtifactPage(
     val archived = current?.bool("archived") == true
     val deleted = current?.bool("deleted") == true
     val loading = current == null || current.bool("loading")
-    val error = current?.optString("error")?.ifEmpty { null }
+    val error = current?.str("error")?.ifEmpty { null }
     val conflict = current?.obj("conflict")
     val version = current?.optInt("version", 0) ?: 0
     val promote = current?.obj("promote")
@@ -183,7 +183,7 @@ fun ArtifactPage(
             }
             if (current != null && !deleted) {
                 Box(Modifier.padding(end = 6.dp)) {
-                    IconButton("more-horizontal", "Artifact actions") { menuOpen = true }
+                    IconButton("ellipsis", "Artifact actions") { menuOpen = true }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         if (version > 1) {
                             DropdownMenuItem(

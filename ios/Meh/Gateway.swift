@@ -903,6 +903,11 @@ final class Gateway {
         tell(["ask": "clear_reply", "key": key])
     }
 
+    func clearArtifactOrigin(in key: String) {
+        artifactOrigin.removeValue(forKey: key)
+        tell(["ask": "clear_artifact_origin", "key": key])
+    }
+
     func jumpToReply(thread: String) {
         tell(["ask": "jump_to_reply", "thread": thread])
     }
@@ -1049,15 +1054,18 @@ final class Gateway {
         case "open_prompt_from_html": html.handle(openPrompt: said)
         case "confirm_html_action": html.handle(confirm: said)
         case "artifact": artifact.handle(data: data)
-        case "prefill_artifact_message":
-            if let thread = said["thread"] as? String,
-               let id = said["artifact"] as? String,
-               let name = said["name"] as? String,
-               let text = said["text"] as? String {
-                artifactOrigin[thread] = ArtifactOrigin(artifact: id, name: name)
-                type(text, in: thread)
-                typesIn = thread
-                replyPickedFromPanel = thread
+        case "artifact_origin":
+            guard let key = said["key"] as? String else { return }
+            if let raw = said["artifact_origin"] as? [String: Any],
+               let id = raw["artifact"] as? String,
+               let name = raw["name"] as? String {
+                artifactOrigin[key] = ArtifactOrigin(artifact: id, name: name)
+                if said["from_panel"] as? Bool == true {
+                    typesIn = key
+                    replyPickedFromPanel = key
+                }
+            } else {
+                artifactOrigin.removeValue(forKey: key)
             }
         case "alert":
             guard let threads = said["threads"] as? [String], !threads.isEmpty else { return }
@@ -1079,6 +1087,12 @@ final class Gateway {
             drafts = said["drafts"] as? [String: String] ?? [:]
             attached = (said["attached"] as? [String: Any] ?? [:]).mapValues(Attached.all)
             replyTo = (said["reply_to"] as? [String: Any] ?? [:]).compactMapValues(ReplyTo.from)
+            artifactOrigin = (said["artifact_origin"] as? [String: Any] ?? [:]).compactMapValues { raw in
+                guard let map = raw as? [String: Any],
+                      let id = map["artifact"] as? String,
+                      let name = map["name"] as? String else { return nil }
+                return ArtifactOrigin(artifact: id, name: name)
+            }
         case "replace_draft":
             guard let key = said["key"] as? String else { return }
             drafts[key] = said["text"] as? String ?? ""

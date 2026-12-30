@@ -521,6 +521,11 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         ask("clear_reply", "key" to key)
     }
 
+    fun clearArtifactOrigin(key: String) {
+        artifactOrigin.remove(key)
+        ask("clear_artifact_origin", "key" to key)
+    }
+
     fun jumpToReply(thread: String) {
         ask("jump_to_reply", "thread" to thread)
     }
@@ -657,16 +662,18 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "clicking" -> clicking = Where.of(event).takeIf { event.bool("on") }
             "open_html_step", "open_thread_from_html", "open_prompt_from_html", "confirm_html_action" -> html.handle(event)
             "artifact" -> artifact.handle(event)
-            "prefill_artifact_message" -> {
-                val targetThread = event.str("thread")
-                val id = event.str("artifact")
-                val name = event.str("name")
-                val text = event.str("text")
-                if (targetThread.isNotEmpty() && id.isNotEmpty()) {
-                    artifactOrigin[targetThread] = ArtifactOrigin(id, name)
-                    type(targetThread, text)
-                    typesIn = targetThread
-                    replyPickedFromPanel = targetThread
+            "artifact_origin" -> {
+                val originObj = event.optJSONObject("artifact_origin")
+                val id = originObj?.str("artifact").orEmpty()
+                val name = originObj?.str("name").orEmpty()
+                if (id.isNotEmpty()) {
+                    artifactOrigin[key] = ArtifactOrigin(id, name)
+                    if (event.bool("from_panel")) {
+                        typesIn = key
+                        replyPickedFromPanel = key
+                    }
+                } else {
+                    artifactOrigin.remove(key)
                 }
             }
             "answered" -> answered[thread] = true
@@ -694,6 +701,18 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 if (replies != null) {
                     for (id in replies.keys()) {
                         ReplyTo.from(replies.optJSONObject(id))?.let { replyTo[id] = it }
+                    }
+                }
+                artifactOrigin.clear()
+                val origins = event.obj("artifact_origin")
+                if (origins != null) {
+                    for (id in origins.keys()) {
+                        val originObj = origins.optJSONObject(id)
+                        val artId = originObj?.str("artifact").orEmpty()
+                        val artName = originObj?.str("name").orEmpty()
+                        if (artId.isNotEmpty()) {
+                            artifactOrigin[id] = ArtifactOrigin(artId, artName)
+                        }
                     }
                 }
             }

@@ -97,7 +97,7 @@ CREATE INDEX living_artifact_diagnostics_by_artifact
     ON living_artifact_diagnostics (artifact_id, seq);";
 
 pub const SANDBOX_AND_EDITOR: &str = "ALTER TABLE living_artifacts
-    ADD COLUMN sandbox_tainted INTEGER NOT NULL DEFAULT 0;
+    ADD COLUMN sandbox_tainted INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE living_artifacts
     ADD COLUMN last_editor_thread TEXT;";
 
@@ -729,6 +729,7 @@ pub fn mutate_state(
     step: &mut Step,
     artifact: LivingArtifactId,
     mutation: &StateMutation,
+    caller_thread: Option<ThreadId>,
 ) -> Result<StateMutationOutcome> {
     if mutation.operation_id.trim().is_empty() {
         return Err(bad("operation_id cannot be empty"));
@@ -803,13 +804,22 @@ pub fn mutate_state(
             params![artifact.to_string(), next_rev.cast_signed(), state_json],
         )
         .map_err(StoreError::from)?;
+    let taint_delta = i64::from(caller_thread.is_some_and(|thread| {
+        step.index()
+            .threads
+            .get(&thread)
+            .is_some_and(|t| t.summary.is_sandboxed)
+    }));
     step.tx()
         .execute(
-            "UPDATE living_artifacts SET state_rev = ?2, updated_at_ms = ?3 WHERE id = ?1",
+            "UPDATE living_artifacts
+             SET state_rev = ?2, updated_at_ms = ?3, sandbox_tainted = sandbox_tainted | ?4
+             WHERE id = ?1",
             params![
                 artifact.to_string(),
                 next_rev.cast_signed(),
-                now.cast_signed()
+                now.cast_signed(),
+                taint_delta,
             ],
         )
         .map_err(StoreError::from)?;
@@ -1195,6 +1205,13 @@ pub fn load_routing_meta(
     Ok((summary, tainted != 0, target_thread))
 }
 
+pub struct RecordedDiagnostic {
+    pub summary: LivingArtifactSummary,
+    pub diagnostic: ArtifactDiagnostic,
+    pub sandbox_tainted: bool,
+    pub target_thread: Option<ThreadId>,
+}
+
 pub fn report_diagnostic(
     step: &mut Step,
     artifact: LivingArtifactId,
@@ -1202,8 +1219,8 @@ pub fn report_diagnostic(
     message: &str,
     source: Option<String>,
     line: Option<u32>,
-) -> Result<Option<(LivingArtifactSummary, ArtifactDiagnostic, Option<ThreadId>)>> {
-    let (summary, _, target_thread) = load_routing_meta(step.tx(), artifact)?;
+) -> Result<Option<RecordedDiagnostic>> {
+    let (summary, sandbox_tainted, target_thread) = load_routing_meta(step.tx(), artifact)?;
     if version != summary.latest_version {
         return Ok(None);
     }
@@ -1265,7 +1282,12 @@ pub fn report_diagnostic(
             diagnostic: diagnostic.clone(),
         },
     );
-    Ok(Some((updated, diagnostic, target_thread)))
+    Ok(Some(RecordedDiagnostic {
+        summary: updated,
+        diagnostic,
+        sandbox_tainted,
+        target_thread,
+    }))
 }
 
 pub fn read_for_client(

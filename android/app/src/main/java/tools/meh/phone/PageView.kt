@@ -254,7 +254,12 @@ private class PageClient(val gateway: Gateway, val of: String, val crashed: () -
                 ?.value
                 ?.lowercase()
                 .orEmpty()
-            val isDocNav = dest == "document" || dest == "iframe"
+            val accept = request.requestHeaders?.entries
+                ?.firstOrNull { it.key.equals("accept", ignoreCase = true) }
+                ?.value
+                ?.lowercase()
+                .orEmpty()
+            val isDocNav = dest == "document" || dest == "iframe" || (dest.isEmpty() && "text/html" in accept)
             val ask = json("ask" to "frame", "path" to path, "of" to ARTIFACT, "is_doc_nav" to isDocNav)
             return runCatching {
                 val found = runBlocking { withTimeout(30_000) { gateway.request(ask) as JSONObject } }

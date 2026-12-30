@@ -156,6 +156,8 @@ struct Going {
     reply_to: Option<ReplyTo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reply_snapshot: Option<Attached>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    artifact_origin: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -171,6 +173,8 @@ pub struct Draft {
     pub reply_to: Option<ReplyTo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_snapshot: Option<Attached>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_origin: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     is_goal: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -196,6 +200,7 @@ impl Draft {
             attached: vec![],
             reply_to: None,
             reply_snapshot: None,
+            artifact_origin: None,
             is_goal: false,
             going: vec![],
             prompt_source: None,
@@ -207,12 +212,15 @@ impl Draft {
         !self.text.trim().is_empty()
             || !self.attached.is_empty()
             || self.reply_to.is_some()
+            || self.artifact_origin.is_some()
             || !self.going.is_empty()
     }
 
     fn is_untouched(&self) -> bool {
-        let has_nothing =
-            self.text.is_empty() && self.attached.is_empty() && self.reply_to.is_none();
+        let has_nothing = self.text.is_empty()
+            && self.attached.is_empty()
+            && self.reply_to.is_none()
+            && self.artifact_origin.is_none();
         has_nothing && self.going.is_empty()
     }
 
@@ -234,6 +242,7 @@ impl Draft {
             attached: self.attached.iter().filter(stays).cloned().collect(),
             reply_to: None,
             reply_snapshot: None,
+            artifact_origin: None,
             is_goal: self.is_goal && !sent.stays.trim().is_empty(),
             going: self.going.clone(),
             ..Self::new(self.of.clone(), now_ms)
@@ -250,6 +259,7 @@ impl Draft {
             attached: self.attached.iter().filter(went).cloned().collect(),
             reply_to: self.reply_to.clone(),
             reply_snapshot: self.reply_snapshot.clone(),
+            artifact_origin: self.artifact_origin.clone(),
         }
     }
 
@@ -259,6 +269,9 @@ impl Draft {
         if self.reply_to.is_none() {
             self.reply_to = went.reply_to;
             self.reply_snapshot = went.reply_snapshot;
+        }
+        if self.artifact_origin.is_none() {
+            self.artifact_origin = went.artifact_origin;
         }
     }
 }
@@ -404,6 +417,13 @@ impl Drafts {
         self.of(of).and_then(|draft| draft.reply_to.as_ref())
     }
 
+    pub fn artifact_origin(
+        &self,
+        of: &Of,
+    ) -> Option<&meh_proto::living_artifact::ArtifactMessageOrigin> {
+        self.of(of).and_then(|draft| draft.artifact_origin.as_ref())
+    }
+
     pub fn reply_snapshot(&self, of: &Of) -> Option<&Attached> {
         self.of(of).and_then(|draft| draft.reply_snapshot.as_ref())
     }
@@ -455,6 +475,7 @@ impl Drafts {
             (draft.id, draft.back) = (DraftId::made_at(now_ms), None);
             draft.prompt_source = None;
             draft.needs_project = false;
+            draft.artifact_origin = None;
         }
         let kept = Some(draft.clone()).filter(Draft::is_worth_keeping);
         self.shelf.save(of, kept, gone);
@@ -466,6 +487,33 @@ impl Drafts {
 
     pub fn types(&mut self, of: &Of, text: &str, now_ms: u64) -> bool {
         self.change(of, now_ms, |draft| text.clone_into(&mut draft.text))
+    }
+
+    pub fn set_artifact_origin(
+        &mut self,
+        of: &Of,
+        origin: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
+        now_ms: u64,
+    ) -> bool {
+        self.change(of, now_ms, |draft| draft.artifact_origin = origin)
+    }
+
+    pub fn prefill_artifact_message(
+        &mut self,
+        of: &Of,
+        origin: meh_proto::living_artifact::ArtifactMessageOrigin,
+        text: &str,
+        now_ms: u64,
+    ) -> bool {
+        self.change(of, now_ms, |draft| {
+            let trimmed = text.trim();
+            if draft.text.trim().is_empty() {
+                draft.text = trimmed.to_owned();
+            } else if draft.text.trim() != trimmed {
+                draft.text = format!("{}\n\n{trimmed}", draft.text.trim_end());
+            }
+            draft.artifact_origin = Some(origin);
+        })
     }
 
     pub fn set_reply_to(&mut self, of: &Of, reply_to: Option<ReplyTo>, now_ms: u64) -> bool {
@@ -767,5 +815,36 @@ impl Drafts {
 impl Origin {
     pub fn draft(&self) -> DraftId {
         self.draft
+    }
+}
+
+#[cfg(test)]
+mod artifact_origin_tests {
+    use super::*;
+    use meh_proto::{id::LivingArtifactId, living_artifact::ArtifactMessageOrigin};
+    use meh_testing::TestDir;
+
+    #[test]
+    fn artifact_origin_persists_across_restart_and_preserves_existing_draft() {
+        let dir = TestDir::new();
+        let thread = ThreadId::made_at(1);
+        let of = Of::Thread(thread);
+        let origin = ArtifactMessageOrigin {
+            artifact: LivingArtifactId::made_at(2),
+            name: "City Map".to_owned(),
+        };
+
+        let mut drafts = Drafts::open(&dir, || Ok(vec![]), &[], 100).unwrap();
+        drafts.types(&of, "Draft note", 101);
+        drafts.prefill_artifact_message(&of, origin.clone(), "Build granary at (4, 9)", 102);
+        drafts.flush();
+
+        let reloaded = Drafts::open(&dir, || Ok(vec![]), &[], 200).unwrap();
+        assert_eq!(reloaded.text(&of), "Draft note\n\nBuild granary at (4, 9)");
+        assert_eq!(reloaded.artifact_origin(&of), Some(&origin));
+
+        let mut cleared = reloaded;
+        cleared.types(&of, "", 201);
+        assert_eq!(cleared.artifact_origin(&of), None);
     }
 }

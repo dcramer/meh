@@ -460,10 +460,18 @@ const meh = {
     },
     mutate(ops) {
       if (!Array.isArray(ops) || ops.length === 0) return Promise.resolve();
+      const prevState = cloneObj(curState);
+      const prevPending = curPending;
+      const req = callHost("state.mutate", (id) => ({ type: "state_mutate", id, ops }), false);
       curState = applyLocalOps(curState, ops);
       curPending += 1;
       notifyState();
-      return callHost("state.mutate", (id) => ({ type: "state_mutate", id, ops }), false);
+      return req.catch((err) => {
+        curState = prevState;
+        curPending = prevPending;
+        notifyState();
+        throw err;
+      });
     },
     change(fn) {
       if (typeof fn !== "function") return Promise.reject(new Error("change requires a function"));

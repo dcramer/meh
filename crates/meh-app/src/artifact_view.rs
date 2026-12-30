@@ -84,13 +84,20 @@ fn bundle_http_response(resp: Option<BundleResponse>) -> Response<Cow<'static, [
 
 fn serve_artifact(server: ArtifactBundleServer) -> Serve {
     Box::new(move |_, request, responder| {
-        let is_doc_nav = request
+        let dest_doc = request
             .headers()
             .get("sec-fetch-dest")
             .and_then(|v| v.to_str().ok())
             .is_some_and(|dest| {
                 dest.eq_ignore_ascii_case("document") || dest.eq_ignore_ascii_case("iframe")
             });
+        let accept_html = request.headers().get("sec-fetch-dest").is_none()
+            && request
+                .headers()
+                .get("accept")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|accept| accept.to_ascii_lowercase().contains("text/html"));
+        let is_doc_nav = dest_doc || accept_html;
         let resp = server.serve(request.uri().path(), is_doc_nav);
         responder.respond(bundle_http_response(resp));
     })

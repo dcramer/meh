@@ -232,7 +232,7 @@ struct ArtifactPage: View {
                             Button("Archive") { gateway.artifact.manage(action: "archive") }
                         }
                     } label: {
-                        Icon(name: "more-horizontal", size: 18)
+                        Icon(name: "ellipsis", size: 18)
                             .foregroundStyle(look.quiet)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())

@@ -88,12 +88,7 @@ impl Shell {
         };
         let target = listed.target;
         let asks = listed.summary.question.is_some();
-        let artifact_origin = self
-            .composer
-            .artifact_origin
-            .as_ref()
-            .filter(|(t, _)| *t == thread)
-            .map(|(_, origin)| origin.clone());
+        let artifact_origin = hub.drafts().artifact_origin(&Of::Thread(thread)).cloned();
         if let Some(origin) = artifact_origin {
             if !self.attached(cx).is_empty() {
                 return self.cant("Artifact messages can't include attachments.", cx);
@@ -109,7 +104,6 @@ impl Shell {
                 .written(&Of::Thread(thread), &text, &[])
                 .ok()
                 .and_then(|written| written.origin);
-            self.composer.artifact_origin = None;
             let sent = self.page.update(cx, |page, cx| {
                 page.with_board(cx, |conversation, board| {
                     conversation.write_artifact_message(
@@ -167,11 +161,15 @@ impl Shell {
         if self.at != At::Thread(thread) {
             self.go(At::Thread(thread), window, cx);
         }
-        self.composer.artifact_origin = Some((thread, origin));
-        self.composer.field().update(cx, |field, cx| {
-            field.set_value(&text, window, cx);
+        self.hub.update(cx, |hub, cx| {
+            if hub
+                .board
+                .prefill_artifact_message(&Of::Thread(thread), origin, &text)
+            {
+                cx.notify();
+            }
         });
-        self.composer_changed(cx);
+        self.follow_draft(window, cx);
         self.composer.focus(window, cx);
         cx.notify();
     }

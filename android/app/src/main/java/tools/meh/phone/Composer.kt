@@ -187,7 +187,7 @@ private fun ArtifactOriginRow(gateway: Gateway, draft: String) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        IconButton("x", "Remove artifact attribution") { gateway.artifactOrigin.remove(draft) }
+        IconButton("x", "Remove artifact attribution") { gateway.clearArtifactOrigin(draft) }
     }
 }
 
