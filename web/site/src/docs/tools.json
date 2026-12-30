@@ -134,7 +134,7 @@
           "name": "on",
           "kind": "string",
           "required": false,
-          "about": "Device name, tag (e.g. gpu), or \"anywhere\" (any online device, ignoring low CPU/memory/disk). Defaults to this device; check device_list first"
+          "about": "Device name, tag (e.g. gpu), or \"anywhere\" (picks a healthy online device with room). Defaults to this device; check device_list first"
         },
         {
           "name": "files",

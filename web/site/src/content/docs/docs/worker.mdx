@@ -52,7 +52,7 @@ Each worker reports CPU, memory, and free disk space to the gateway and raises a
 **High load** triggers when CPU hits 90% or higher and the load average passes 1.5 per core.
 
 Agents see these stats when choosing a worker for a [subthread](/docs/subthreads/). Automatic [placement](/docs/placement/)
-ignores CPU, memory, and disk warnings, and uses running-turn count only as a late tie-breaker.
+avoids workers with low disk, low memory, high load, or no free turn slots when a healthier one fits.
 
 ## When something stops
 

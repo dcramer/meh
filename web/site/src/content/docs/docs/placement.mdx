@@ -14,10 +14,10 @@ account, able to run the chosen agent, model, and [sandbox](/docs/sandbox/) if r
 checked out or be able to clone it.
 
 Busy workers still qualify. When several workers fit, the gateway picks in order: one whose last agent install succeeded, one
-that already has the project checked out, one with the agent already installed, the one with the fewest running turns, and
-finally device name. It ignores CPU, memory, and disk warnings because keeping checkouts and agent installs where they already
-live matters more than spreading load. If you pick a busy device directly, the thread still starts there and waits for a [free
-worker slot](/docs/worker/#how-many-run-at-once).
+that's online rather than restarting, one without low disk, low memory, or high load warnings, one with a free worker slot, one
+that already has the project checked out, one with the agent already installed, the lowest share of its turn limit in use, the
+highest turn limit, and finally device name. If you pick a busy device directly, the thread still starts there and waits for a
+[free worker slot](/docs/worker/#how-many-run-at-once).
 
 ## If nobody qualifies right now
 

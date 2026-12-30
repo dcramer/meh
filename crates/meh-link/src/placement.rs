@@ -11,7 +11,7 @@ use crate::{
     pairing::DeviceKind,
     rpc::{RpcError, RpcErrorKind},
     shared::{Connector, Device, Project, State, Where, shares},
-    system_load::{ResourcePressure, SystemLoad},
+    system_load::{ResourcePressure, SystemLoad, usual_turns},
 };
 use meh_proto::{
     compat_serde::those_known,
@@ -578,7 +578,11 @@ pub fn sign_in_at(index: &Index, target: impl Into<ThreadTarget>, on: &Where) ->
     let online = may.into_iter().filter(|id| index.workers[id].online);
     online.min_by_key(|id| {
         let has_checkout = has_checkout(&index.workers[id], target);
-        (!has_checkout, index.state.devices[id].name.clone())
+        (
+            resource_pressure(index, *id),
+            !has_checkout,
+            index.state.devices[id].name.clone(),
+        )
     })
 }
 
@@ -993,27 +997,9 @@ fn choose_among(
             });
         }
     }
-    let running = |worker: DeviceId| {
-        index
-            .threads
-            .values()
-            .filter(|listed| listed.worker == worker && listed.status.is_busy())
-            .count()
-    };
-    let best = left.into_iter().min_by_key(|id| {
-        let info = &index.workers[id];
-        let has_checkout = has_checkout(info, target);
-        let agent = Presence::of(info, shared.harness);
-        let (cant_run, has_to_get_it) = (agent == Presence::Failed, agent != Presence::Here);
-        (
-            cant_run,
-            !info.online,
-            !has_checkout,
-            has_to_get_it,
-            running(*id),
-            name(*id),
-        )
-    });
+    let best = left
+        .into_iter()
+        .min_by_key(|&id| worker_rank(index, id, target, shared.harness));
     best.ok_or_else(|| PlacementError {
         why: PlacementErrorKind::Offline,
         words: format!(
@@ -1022,6 +1008,86 @@ fn choose_among(
             shared.name
         ),
     })
+}
+
+fn resource_pressure(index: &Index, id: DeviceId) -> (bool, bool, bool) {
+    let device = index.device(id);
+    (
+        device.is_short_of(ResourcePressure::Disk),
+        device.is_short_of(ResourcePressure::Memory),
+        device.is_short_of(ResourcePressure::Cpu),
+    )
+}
+
+fn turn_limit(index: &Index, id: DeviceId) -> Option<u32> {
+    let from_state = index
+        .state
+        .devices
+        .get(&id)
+        .and_then(|device| device.most_turns)
+        .filter(|&most| most > 0);
+    let from_load = index.loads.get(&id).and_then(|load| {
+        if load.most_turns > 0 {
+            Some(load.most_turns)
+        } else if load.cores > 0 {
+            Some(usual_turns(load.cores))
+        } else {
+            None
+        }
+    });
+    let from_line = index
+        .workers
+        .get(&id)
+        .and_then(|info| info.threads.line.as_ref())
+        .map(|line| line.most)
+        .filter(|&most| most > 0);
+    from_state.or(from_load).or(from_line)
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct WorkerRank {
+    agent_failed: bool,
+    restarting: bool,
+    pressure: (bool, bool, bool),
+    at_capacity: bool,
+    needs_checkout: bool,
+    needs_agent: bool,
+    slot_usage_bps: u64,
+    capacity: Reverse<u32>,
+    name: String,
+}
+
+fn worker_rank(index: &Index, id: DeviceId, target: ThreadTarget, harness: Harness) -> WorkerRank {
+    let info = &index.workers[&id];
+    let agent = Presence::of(info, harness);
+    let busy = index
+        .threads
+        .values()
+        .filter(|listed| {
+            listed.worker == id
+                && (listed.status.is_in_a_turn() || listed.status.is_about_to_start())
+        })
+        .count();
+    let limit = turn_limit(index, id);
+    let has_line = info
+        .threads
+        .line
+        .as_ref()
+        .is_some_and(|line| !line.threads.is_empty());
+    let at_capacity = has_line || limit.is_some_and(|most| busy >= most as usize);
+    let denominator = u64::from(limit.unwrap_or_else(|| usual_turns(0)));
+    let slot_usage_bps = (busy as u64).saturating_mul(10_000) / denominator;
+    WorkerRank {
+        agent_failed: agent == Presence::Failed,
+        restarting: !info.online,
+        pressure: resource_pressure(index, id),
+        at_capacity,
+        needs_checkout: !has_checkout(info, target),
+        needs_agent: agent != Presence::Here,
+        slot_usage_bps,
+        capacity: Reverse(limit.unwrap_or(0)),
+        name: index.state.devices[&id].name.clone(),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1853,6 +1919,268 @@ mod tests {
         let all = computers(&bench.index, bench.project).into_iter();
         let shown: BTreeMap<_, _> = all.map(running).collect();
         assert_eq!(shown, BTreeMap::from([("a".into(), 0), ("b".into(), 2)]));
+    }
+
+    fn healthy_load(cores: u32, most_turns: u32) -> SystemLoad {
+        use crate::system_load::Capacity;
+        const GB: u64 = 1_000_000_000;
+        SystemLoad {
+            cores,
+            cpu_percent: 20,
+            average: 1.0,
+            memory: Capacity {
+                left_bytes: 32 * GB,
+                all_bytes: 64 * GB,
+            },
+            disk: Capacity {
+                left_bytes: 200 * GB,
+                all_bytes: 500 * GB,
+            },
+            most_turns,
+        }
+    }
+
+    #[test]
+    fn avoids_workers_under_resource_pressure_even_with_a_checkout() {
+        let mut bench = Bench::new();
+        let (a, b) = (bench.computer("a", &[]), bench.computer("b", &[]));
+        let codex = bench.profile("Codex", None, &[a, b]);
+        let project = bench.project;
+        bench.info(a).projects.has.insert(project);
+        bench.index.loads.insert(a, healthy_load(8, 8));
+        bench.index.loads.insert(b, healthy_load(8, 8));
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(a),
+            "healthy checkout wins"
+        );
+
+        let high_cpu = SystemLoad {
+            cpu_percent: 95,
+            average: 16.0,
+            ..healthy_load(8, 8)
+        };
+        let low_memory = SystemLoad {
+            memory: crate::system_load::Capacity {
+                left_bytes: 2_000_000_000,
+                all_bytes: 64_000_000_000,
+            },
+            ..healthy_load(8, 8)
+        };
+        let low_disk = SystemLoad {
+            disk: crate::system_load::Capacity {
+                left_bytes: 5_000_000_000,
+                all_bytes: 500_000_000_000,
+            },
+            ..healthy_load(8, 8)
+        };
+
+        bench.index.loads.insert(a, high_cpu.clone());
+        assert_eq!(bench.pick(codex, "anywhere"), Ok(b), "avoids high CPU");
+
+        bench.index.loads.insert(a, low_memory.clone());
+        bench.index.loads.insert(b, high_cpu);
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(b),
+            "high CPU beats low memory"
+        );
+
+        bench.index.loads.insert(a, low_disk.clone());
+        bench.index.loads.insert(b, low_memory);
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(b),
+            "low memory beats low disk"
+        );
+
+        bench.index.loads.insert(b, low_disk);
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(a),
+            "still picks when every worker is pressured"
+        );
+    }
+
+    #[test]
+    fn avoids_workers_at_turn_capacity_even_with_a_checkout() {
+        let mut bench = Bench::new();
+        let (a, b) = (bench.computer("a", &[]), bench.computer("b", &[]));
+        let codex = bench.profile("Codex", None, &[a, b]);
+        let project = bench.project;
+        bench.info(a).projects.has.insert(project);
+        bench.index.loads.insert(a, healthy_load(4, 2));
+        bench.index.loads.insert(b, healthy_load(8, 8));
+
+        bench.running(a, codex);
+        for _ in 0..3 {
+            bench.running(b, codex);
+        }
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(a),
+            "still has a free slot and checkout"
+        );
+
+        bench.running(a, codex);
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(b),
+            "full checkout loses to a worker with free slots"
+        );
+
+        for _ in 0..5 {
+            bench.running(b, codex);
+        }
+        bench.running(a, codex);
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(a),
+            "when both are full, checkout still wins"
+        );
+
+        bench.info(b).projects.has.insert(project);
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(b),
+            "when both are full with checkouts, lower overload ratio wins (8/8 < 3/2)"
+        );
+    }
+
+    #[test]
+    fn respects_state_most_turns_and_queued_line_without_load_report() {
+        let mut bench = Bench::new();
+        let (a, b) = (bench.computer("a", &[]), bench.computer("b", &[]));
+        let codex = bench.profile("Codex", None, &[a, b]);
+        let project = bench.project;
+        bench.info(a).projects.has.insert(project);
+
+        bench.device(a).most_turns = Some(1);
+        bench.running(a, codex);
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(b),
+            "configured agent limit marks a full before load report"
+        );
+
+        bench.device(a).most_turns = None;
+        bench.info(a).threads.line = Some(crate::api::Line {
+            most: 1,
+            threads: vec![ThreadId::made_at(99)],
+        });
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(b),
+            "a non-empty worker queue marks a full"
+        );
+    }
+
+    #[test]
+    fn balances_by_turn_slot_utilization_and_capacity() {
+        let mut bench = Bench::new();
+        let (alpha, zeta) = (bench.computer("alpha", &[]), bench.computer("zeta", &[]));
+        let codex = bench.profile("Codex", None, &[alpha, zeta]);
+        let project = bench.project;
+        bench.info(alpha).projects.has.insert(project);
+        bench.info(zeta).projects.has.insert(project);
+        bench.index.loads.insert(alpha, healthy_load(4, 4));
+        bench.index.loads.insert(zeta, healthy_load(16, 16));
+
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(zeta),
+            "higher capacity breaks idle tie instead of device name"
+        );
+        bench.running(zeta, codex);
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(alpha),
+            "idle worker (0/4) beats 1/16"
+        );
+        bench.running(alpha, codex);
+        assert_eq!(bench.pick(codex, "anywhere"), Ok(zeta), "1/16 beats 1/4");
+        bench.running(zeta, codex);
+        bench.running(zeta, codex);
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(zeta),
+            "3/16 still beats 1/4"
+        );
+        bench.running(zeta, codex);
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(zeta),
+            "tied at 25% (4/16 vs 1/4), higher capacity wins"
+        );
+    }
+
+    #[test]
+    fn background_tasks_do_not_consume_turn_slots_for_placement() {
+        let mut bench = Bench::new();
+        let (a, b) = (bench.computer("a", &[]), bench.computer("b", &[]));
+        let codex = bench.profile("Codex", None, &[a, b]);
+        let project = bench.project;
+        bench.info(a).projects.has.insert(project);
+        bench.index.loads.insert(a, healthy_load(4, 2));
+        bench.index.loads.insert(b, healthy_load(4, 2));
+
+        for _ in 0..2 {
+            bench.thread(a, codex, |summary| {
+                summary.background.push(meh_proto::event::BackgroundTask {
+                    id: "bg".into(),
+                    subject: "dev server".into(),
+                    since_ms: None,
+                    is_left: false,
+                    helper: None,
+                });
+            });
+        }
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(a),
+            "background tasks do not hold turn slots"
+        );
+    }
+
+    #[test]
+    fn uses_derived_device_pressure_cores_fallback_and_sign_in_ranking() {
+        let mut bench = Bench::new();
+        let (a, b) = (bench.computer("a", &[]), bench.computer("b", &[]));
+        let codex = bench.profile("Codex", None, &[a, b]);
+        let project = bench.project;
+        bench.info(a).projects.has.insert(project);
+
+        bench.index.loads.insert(a, healthy_load(4, 0));
+        bench.index.loads.insert(b, healthy_load(8, 0));
+        for _ in 0..4 {
+            bench.running(a, codex);
+        }
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(b),
+            "4 running fills usual_turns(4) = 4 even when most_turns is 0"
+        );
+
+        bench.index.threads.clear();
+        bench.index.loads.clear();
+        let mut states = crate::api::DerivedStates::of(&bench.index, 1);
+        states
+            .devices
+            .get_mut(&a)
+            .unwrap()
+            .short_of
+            .push(ResourcePressure::Disk);
+        bench.index.states = Some(states);
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            Ok(b),
+            "respects derived DeviceState.short_of"
+        );
+        assert_eq!(
+            sign_in_at(&bench.index, project, &Where::Anywhere),
+            Some(b),
+            "sign_in_at also avoids pressured devices"
+        );
     }
 
     #[test]

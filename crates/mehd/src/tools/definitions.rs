@@ -593,8 +593,8 @@ pub const TOOLS: &[Tool] = &[
             ),
             text(
                 "on",
-                "Device name, tag (e.g. gpu), or \"anywhere\" (any online device, ignoring low \
-                 CPU/memory/disk). Defaults to this device; check device_list first",
+                "Device name, tag (e.g. gpu), or \"anywhere\" (picks a healthy online device \
+                 with room). Defaults to this device; check device_list first",
             ),
             FILES,
             START_IN,
