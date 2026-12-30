@@ -1495,10 +1495,25 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
                 .collect();
             let state = manifest_reply.state.unwrap_or_else(|| json!({}));
             let is_dark = matches!(req.theme, meh_artifacts::CheckTheme::Dark);
+            let is_mobile = req
+                .platform
+                .map(|p| matches!(p, meh_artifacts::CheckPlatform::Mobile));
             let (report_json, pictures_png_base64) =
-                html::check_artifact_bundle(files, state, req.width, is_dark, req.script)
-                    .await
-                    .map_err(|e| e.to_string())?;
+                html::check_artifact_bundle(html::ArtifactBundleCheck {
+                    artifact_id: manifest_reply.summary.id.to_string(),
+                    artifact_name: manifest_reply.summary.name.clone(),
+                    scope_kind: manifest_reply.summary.scope.kind_str().to_owned(),
+                    scope_id: manifest_reply.summary.scope.id_str(),
+                    version: manifest_reply.version.version,
+                    files,
+                    state,
+                    width: req.width,
+                    is_dark,
+                    is_mobile,
+                    script: req.script,
+                })
+                .await
+                .map_err(|e| e.to_string())?;
             Ok(meh_artifacts::CheckArtifactReply {
                 report_json,
                 pictures_png_base64,

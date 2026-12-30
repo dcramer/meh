@@ -107,6 +107,21 @@ pub(crate) fn resolve(
                 has_snapshot,
             }))
         }
+        ReplyTarget::LivingArtifact { id, name } => {
+            let clean_name = clamp_inline(name, MAX_NAME_CHARS).into_boxed_str();
+            let part = reply_to.part.map(|p| Box::new(sanitize_part(*p)));
+            let excerpt = excerpt::reply_selection(&reply_to.excerpt).unwrap_or_default();
+            Ok(Some(ReplyTo {
+                to: ReplyTarget::LivingArtifact {
+                    id: *id,
+                    name: clean_name,
+                },
+                part,
+                excerpt,
+                is_open_only: reply_to.is_open_only,
+                has_snapshot,
+            }))
+        }
         ReplyTarget::Unknown => {
             let excerpt = excerpt::reply_selection(&reply_to.excerpt).unwrap_or_default();
             if excerpt.is_empty() && !has_snapshot {
@@ -130,30 +145,46 @@ pub(crate) fn resolve_initial_space_reply(
     let reply_to = reply_to?;
     let has_snapshot =
         reply_to.has_snapshot && matches!(content.first(), Some(Block::Image { .. }));
-    let ReplyTarget::File { path, name } = reply_to.to else {
-        return None;
-    };
-    let clean_path = sanitize_stored_path(&path);
-    if clean_path.is_empty() {
-        return None;
+    match reply_to.to {
+        ReplyTarget::File { path, name } => {
+            let clean_path = sanitize_stored_path(&path);
+            if clean_path.is_empty() {
+                return None;
+            }
+            let clean_name = clamp_inline(&name, MAX_NAME_CHARS);
+            let clean_name = if clean_name.is_empty() {
+                clamp_inline(basename(&clean_path), MAX_NAME_CHARS)
+            } else {
+                clean_name
+            };
+            let excerpt = excerpt::reply_selection(&reply_to.excerpt).unwrap_or_default();
+            Some(ReplyTo {
+                to: ReplyTarget::File {
+                    path: clean_path,
+                    name: clean_name,
+                },
+                part: reply_to.part.map(|p| Box::new(sanitize_part(*p))),
+                excerpt,
+                is_open_only: reply_to.is_open_only,
+                has_snapshot,
+            })
+        }
+        ReplyTarget::LivingArtifact { id, name } => {
+            let clean_name = clamp_inline(&name, MAX_NAME_CHARS).into_boxed_str();
+            let excerpt = excerpt::reply_selection(&reply_to.excerpt).unwrap_or_default();
+            Some(ReplyTo {
+                to: ReplyTarget::LivingArtifact {
+                    id,
+                    name: clean_name,
+                },
+                part: reply_to.part.map(|p| Box::new(sanitize_part(*p))),
+                excerpt,
+                is_open_only: reply_to.is_open_only,
+                has_snapshot,
+            })
+        }
+        _ => None,
     }
-    let clean_name = clamp_inline(&name, MAX_NAME_CHARS);
-    let clean_name = if clean_name.is_empty() {
-        clamp_inline(basename(&clean_path), MAX_NAME_CHARS)
-    } else {
-        clean_name
-    };
-    let excerpt = excerpt::reply_selection(&reply_to.excerpt).unwrap_or_default();
-    Some(ReplyTo {
-        to: ReplyTarget::File {
-            path: clean_path,
-            name: clean_name,
-        },
-        part: reply_to.part.map(|p| Box::new(sanitize_part(*p))),
-        excerpt,
-        is_open_only: reply_to.is_open_only,
-        has_snapshot,
-    })
 }
 
 pub(crate) fn format_for_agent(
@@ -195,6 +226,22 @@ pub(crate) fn format_for_agent(
             Ok(Some(format_file_reply(
                 &display,
                 Some(path),
+                reply_to,
+                None,
+            )))
+        }
+        ReplyTarget::LivingArtifact { id, name } => {
+            let display = non_empty_inline(name, "an artifact");
+            if reply_to.is_open_only {
+                return Ok(Some(format!(
+                    "The person had artifact \"{display}\" ({id}) open while writing this. \
+                     If they ask about what they see in it, call artifact_eval (with \
+                     screenshot: true for visual inspection) on {id}."
+                )));
+            }
+            Ok(Some(format_file_reply(
+                &format!("artifact \"{display}\" ({id})"),
+                None,
                 reply_to,
                 None,
             )))
@@ -259,8 +306,10 @@ pub(crate) fn format_for_handoff(reply_to: &ReplyTo, limit: usize) -> String {
                 format!(" (in reply to \"{excerpt}\")")
             }
         }
-        ReplyTarget::Block { name, .. } | ReplyTarget::File { name, .. } => {
-            let label = short(reply_to.display_name().unwrap_or(name));
+        ReplyTarget::Block { .. }
+        | ReplyTarget::File { .. }
+        | ReplyTarget::LivingArtifact { .. } => {
+            let label = short(reply_to.display_name().unwrap_or(""));
             let detail = match reply_to.part.as_deref() {
                 Some(ReplyPart::Selection {
                     section: Some(section),
@@ -861,5 +910,21 @@ mod tests {
         let kept = resolve_initial_space_reply(Some(file), &[Block::text("go")]).unwrap();
         assert!(kept.is_open_only);
         assert_eq!(kept.display_name(), Some("notes.md"));
+
+        let art_id = meh_proto::id::LivingArtifactId::made_at(42);
+        let art = ReplyTo::open_living_artifact(art_id, "Megacity\nMap".into());
+        let kept_art =
+            resolve_initial_space_reply(Some(art), &[Block::text("what is this")]).unwrap();
+        assert!(kept_art.is_open_only);
+        assert_eq!(kept_art.display_name(), Some("Megacity Map"));
+        let store = Store::in_memory().unwrap();
+        let thread = ThreadId::made_at(1);
+        let formatted = format_for_agent(&store, thread, &kept_art)
+            .unwrap()
+            .unwrap();
+        assert!(formatted.contains(&art_id.to_string()), "{formatted}");
+        assert!(formatted.contains("Megacity Map"), "{formatted}");
+        assert!(formatted.contains("artifact_eval"), "{formatted}");
+        assert!(formatted.contains("screenshot: true"), "{formatted}");
     }
 }

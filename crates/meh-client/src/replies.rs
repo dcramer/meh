@@ -1,6 +1,7 @@
 use meh_proto::{
     artifact::ArtifactRef,
     event::{ReplyPart, ReplyTarget, ReplyTo},
+    id::LivingArtifactId,
 };
 use serde::Serialize;
 
@@ -37,6 +38,10 @@ pub enum ReplyDestination {
         part: Option<ReplyPart>,
         words: Vec<String>,
     },
+    LivingArtifact {
+        id: LivingArtifactId,
+        name: Option<String>,
+    },
     None,
 }
 
@@ -47,6 +52,7 @@ pub fn present(reply: &ReplyTo) -> ReplyPresentation {
         ReplyTarget::Block { .. } | ReplyTarget::File { .. } => {
             reply.display_name().unwrap_or("File").to_owned()
         }
+        ReplyTarget::LivingArtifact { .. } => reply.display_name().unwrap_or("Artifact").to_owned(),
     };
     let detail = part_detail(reply.part.as_deref());
     let snippet = collapse_whitespace(&reply.excerpt);
@@ -79,6 +85,10 @@ pub fn destination(reply: &ReplyTo) -> ReplyDestination {
             path: path.clone(),
             part: reply.part.as_deref().cloned(),
             words,
+        },
+        ReplyTarget::LivingArtifact { id, .. } => ReplyDestination::LivingArtifact {
+            id: *id,
+            name: reply.display_name().map(str::to_owned),
         },
         _ => ReplyDestination::None,
     }
@@ -124,6 +134,7 @@ fn target_icon(reply: &ReplyTo) -> Option<&'static str> {
             let hint = if !name.is_empty() { name } else { path };
             Some(icon_for_part_or_name(reply.part.as_deref(), hint))
         }
+        ReplyTarget::LivingArtifact { .. } => Some("layout-grid"),
     }
 }
 

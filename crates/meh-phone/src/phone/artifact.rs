@@ -28,8 +28,12 @@ impl Actor {
     }
 
     pub(super) fn open_artifact(&mut self, thread: Option<ThreadId>, artifact: LivingArtifactId) {
+        let had_confirm = self.artifact.has_pending_link();
         let eval_allowed = !self.board.artifacts().is_eval_paused(artifact);
         self.artifact.open(thread, artifact, eval_allowed);
+        if had_confirm {
+            self.tell(json!({"heard": "confirm_artifact_action"}));
+        }
         self.artifact.set_look(&self.look);
         self.tell_artifact();
         self.fetch_artifact();
@@ -64,7 +68,11 @@ impl Actor {
                 }
             }
         }
+        let had_confirm = self.artifact.has_pending_link();
         self.artifact.close();
+        if had_confirm {
+            self.tell(json!({"heard": "confirm_artifact_action"}));
+        }
         self.tell_artifact();
     }
 
@@ -1035,6 +1043,10 @@ impl Actor {
                         .reject_request(req, "No thread context to open file"),
                 }
             }
+            ArtifactAction::OpenLink { request: req, url } => {
+                let ask = self.artifact.confirm_link(req, url);
+                self.tell(ask);
+            }
             ArtifactAction::Toast {
                 request: req,
                 message,
@@ -1097,6 +1109,17 @@ impl Actor {
             | ArtifactAction::KeyUp(_)
             | ArtifactAction::CoverPressed
             | ArtifactAction::PointerDown => {}
+        }
+    }
+
+    pub(super) fn answer_artifact_confirmation(&mut self, number: u64, yes: bool) {
+        if let Some((req, url, confirmed)) = self.artifact.answer_confirmation(number, yes) {
+            if confirmed {
+                self.open_link(&url);
+                self.artifact.resolve_ok(req);
+            } else {
+                self.artifact.reject_request(req, "Cancelled");
+            }
         }
     }
 

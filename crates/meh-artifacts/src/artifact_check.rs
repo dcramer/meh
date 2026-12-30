@@ -1,4 +1,7 @@
-use crate::{ArtifactHost, CheckArtifactRequest, CheckTheme, mcp::ToolOutput, parse_artifact_id};
+use crate::{
+    ArtifactHost, CheckArtifactRequest, CheckPlatform, CheckTheme, mcp::ToolOutput,
+    parse_artifact_id,
+};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -37,6 +40,11 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
                 "default": "dark",
                 "description": "Theme to preview in (default: dark)",
             },
+            "platform": {
+                "type": "string",
+                "enum": ["desktop", "mobile"],
+                "description": "Platform to emulate (defaults to mobile when width <= 500, otherwise desktop)",
+            },
             "script": {
                 "type": "string",
                 "description": "Optional async JavaScript function body to run after initial render (before screenshots) to test interactions, assert DOM/state, and return a JSON value",
@@ -69,6 +77,7 @@ struct CheckInput {
     width: Option<u32>,
     #[serde(default)]
     theme: CheckTheme,
+    platform: Option<CheckPlatform>,
     script: Option<String>,
 }
 
@@ -92,6 +101,7 @@ pub(crate) async fn execute(
             version: input.version,
             width: input.width,
             theme: input.theme,
+            platform: input.platform,
             script: input.script,
         })
         .await?;

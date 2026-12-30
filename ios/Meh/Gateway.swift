@@ -1075,6 +1075,7 @@ final class Gateway {
         case "open_prompt_from_html": html.handle(openPrompt: said)
         case "confirm_html_action": html.handle(confirm: said)
         case "artifact": artifact.handle(data: data)
+        case "confirm_artifact_action": artifact.handle(confirm: said)
         case "recreate_artifact_web": artifact.recreateWeb()
         case "snapshot_artifact":
             if let evalId = said["eval_id"] as? String {

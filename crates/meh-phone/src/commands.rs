@@ -269,6 +269,10 @@ pub enum Ask {
         number: u64,
         yes: bool,
     },
+    AnswerArtifactConfirmation {
+        number: u64,
+        yes: bool,
+    },
     Jump {
         typed: String,
     },
@@ -619,6 +623,7 @@ impl Ask {
             | Self::PinPage { .. }
             | Self::PinArtifact { .. }
             | Self::AnswerHtmlConfirmation { .. }
+            | Self::AnswerArtifactConfirmation { .. }
             | Self::ClearNotifications { .. }
             | Self::DismissAutomationFindings { .. }
             | Self::CopyMessage

@@ -290,8 +290,14 @@ export function replyPartDetail(part: ReplyPart | undefined): string {
 
 export function replySummaryText(reply: ReplyTo): string {
   const snippet = replySnippet(reply.excerpt ?? "");
-  if (reply.to.is === "block" || reply.to.is === "file") {
-    const name = reply.to.name || (reply.to.is === "file" ? reply.to.path.split(/[/\\]/).pop() ?? reply.to.path : "File");
+  if (reply.to.is === "block" || reply.to.is === "file" || reply.to.is === "living_artifact") {
+    const name =
+      reply.to.name ||
+      (reply.to.is === "file"
+        ? reply.to.path.split(/[/\\]/).pop() ?? reply.to.path
+        : reply.to.is === "living_artifact"
+          ? "Artifact"
+          : "File");
     const detail = replyPartDetail(reply.part);
     return [name, detail, snippet].filter(Boolean).join(" · ");
   }

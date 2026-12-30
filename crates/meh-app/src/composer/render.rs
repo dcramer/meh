@@ -497,7 +497,7 @@ impl Shell {
             .flatten();
         let ambient_target = reply.to.clone();
         let clear_label = if is_open_only {
-            "Dismiss file context"
+            "Dismiss context"
         } else {
             "Cancel reply"
         };

@@ -131,19 +131,37 @@ pub async fn check(
         .collect())
 }
 
+pub struct ArtifactBundleCheck {
+    pub artifact_id: String,
+    pub artifact_name: String,
+    pub scope_kind: String,
+    pub scope_id: String,
+    pub version: u64,
+    pub files: std::collections::BTreeMap<String, Vec<u8>>,
+    pub state: Value,
+    pub width: Option<u32>,
+    pub is_dark: bool,
+    pub is_mobile: Option<bool>,
+    pub script: Option<String>,
+}
+
 pub async fn check_artifact_bundle(
-    files: std::collections::BTreeMap<String, Vec<u8>>,
-    state: Value,
-    width: Option<u32>,
-    is_dark: bool,
-    script: Option<String>,
+    check: ArtifactBundleCheck,
 ) -> cli_error::Result<(String, Vec<String>)> {
+    let width = check.width.unwrap_or(CONVERSATION).clamp(NARROWEST, WIDEST);
+    let is_mobile = check.is_mobile.unwrap_or(width <= 500);
     let page = chrome::ArtifactBundlePage {
-        files,
-        state,
-        width: width.unwrap_or(CONVERSATION).clamp(NARROWEST, WIDEST),
-        is_dark,
-        script,
+        artifact_id: check.artifact_id,
+        artifact_name: check.artifact_name,
+        scope_kind: check.scope_kind,
+        scope_id: check.scope_id,
+        version: check.version,
+        files: check.files,
+        state: check.state,
+        width,
+        is_dark: check.is_dark,
+        is_mobile,
+        script: check.script,
     };
     let drawn = page.draw().await?;
     Ok((about(&drawn), drawn.pictures))

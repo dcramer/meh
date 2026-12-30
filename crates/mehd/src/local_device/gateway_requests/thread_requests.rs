@@ -174,7 +174,7 @@ impl LocalDevice {
                         messages: saw,
                     }),
                     settles_new_task: false,
-                    reply_to,
+                    reply_to: reply_to.map(|r| *r),
                 };
                 worker.hear(thread, said).await?;
                 if !is_person {

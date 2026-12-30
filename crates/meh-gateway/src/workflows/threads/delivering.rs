@@ -262,7 +262,7 @@ impl Goes {
             artifact: its.artifact.clone(),
             seen: is_person.then(|| its.by.and(its.seen)).flatten(),
             saw: its.saw.clone(),
-            reply_to: self.send_reply_to.clone(),
+            reply_to: self.send_reply_to.clone().map(Box::new),
         };
         tells(gateway, self.at(), by, send).await
     }

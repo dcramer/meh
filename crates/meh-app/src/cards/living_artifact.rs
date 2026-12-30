@@ -1157,6 +1157,26 @@ impl LivingArtifactView {
                 });
                 Self::reply_ok(&frame, req, cx);
             }
+            ArtifactAction::OpenLink { request: req, url } => {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                cx.emit(CardEvent::Confirm {
+                    question: format!("Open this link?\n\n{url}"),
+                    button: "Open link".to_owned(),
+                    reply: std::cell::RefCell::new(Some(tx)),
+                });
+                cx.spawn(async move |this, cx| {
+                    let confirmed = rx.await.is_ok();
+                    let _ = this.update(cx, |_, cx| {
+                        if confirmed {
+                            cx.emit(CardEvent::OpenLink(url));
+                            Self::reply_ok(&frame, req, cx);
+                        } else {
+                            Self::reply_err(&frame, req, "Cancelled", cx);
+                        }
+                    });
+                })
+                .detach();
+            }
             ArtifactAction::Toast {
                 request: req,
                 message,
@@ -1840,6 +1860,21 @@ impl OpenCard for LivingArtifactCard {
     fn reconnected(&mut self, window: &mut Window, cx: &mut App) {
         self.entity
             .update(cx, |view, cx| view.reconnected(window, cx));
+    }
+
+    fn ambient_reply(&self, cx: &App) -> Option<meh_proto::event::ReplyTo> {
+        let view = self.entity.read(cx);
+        if view.deleted {
+            return None;
+        }
+        let name = view
+            .summary(cx)
+            .map(|s| s.name)
+            .unwrap_or_else(|| "Artifact".to_owned());
+        Some(meh_proto::event::ReplyTo::open_living_artifact(
+            view.artifact,
+            name,
+        ))
     }
 }
 

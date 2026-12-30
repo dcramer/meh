@@ -297,6 +297,8 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .subthread-pr .icon { width: 13px; height: 13px; }
 .subthread-time { white-space: nowrap; }
 .card-button { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; width: calc(100% - var(--hang, 0px)); padding: 8px var(--bleed); border-radius: var(--corner-card); background: var(--raise); font-size: 12px; line-height: 18px; color: var(--quiet); text-align: left; }
+.card-button > .mark { flex: none; display: inline-flex; align-items: center; }
+.card-button > .about { flex: 1; }
 .card-button:hover { background: var(--raise-2); }
 .card-button .name { color: var(--text); }
 .card-button .card-open { position: absolute; inset: 0; border-radius: inherit; cursor: pointer; }

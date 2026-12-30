@@ -310,7 +310,7 @@ impl Sent {
             artifact: self.artifact.clone(),
             seen: self.seen,
             saw: BTreeSet::new(),
-            reply_to: self.reply_to.clone(),
+            reply_to: self.reply_to.clone().map(Box::new),
         }
     }
 }

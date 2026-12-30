@@ -7,7 +7,14 @@ use meh_daemon_common::{formatting::error_string, temp_dir::TempDir};
 use meh_proto::{
     content::frame::{Hosts, policy},
     extension::{RequiredProgram, ours_in},
+    ui::{
+        artifact::{
+            ArtifactDocumentOptions, bundle_csp, prepare_bundle_assets, sample_check_fixtures,
+        },
+        html_page::{Platform, Theme},
+    },
 };
+use rand::RngExt as _;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -28,9 +35,6 @@ const BEFORE: &str = include_str!("../../../../meh-pages/shown.html");
 const LOOKS: &str = include_str!("../../../../meh-pages/looks.json");
 const ADDRESS: &str = "http://page.meh.localhost/";
 const ARTIFACT_ORIGIN: &str = "http://artifact.meh.localhost/";
-const ARTIFACT_CHECK_CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; \
-    style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
-    connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'";
 pub const DRAWS_WITHIN: Duration = Duration::from_secs(20);
 const AT_ONCE: usize = 2;
 const FIRST_HEIGHT: u32 = 240;
@@ -85,10 +89,16 @@ pub struct Page {
 }
 
 pub struct ArtifactBundlePage {
+    pub artifact_id: String,
+    pub artifact_name: String,
+    pub scope_kind: String,
+    pub scope_id: String,
+    pub version: u64,
     pub files: BTreeMap<String, Vec<u8>>,
     pub state: Value,
     pub width: u32,
     pub is_dark: bool,
+    pub is_mobile: bool,
     pub script: Option<String>,
 }
 
@@ -104,122 +114,47 @@ impl ArtifactBundlePage {
     fn look(&self) -> &Value {
         &LOOK["looks"][if self.is_dark { "dark" } else { "light" }]
     }
+
+    fn style_vars(&self) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        let look = self.look();
+        if let Some(colours) = look["colours"].as_object() {
+            for (name, value) in colours {
+                if let Some(hex) = value.as_str() {
+                    out.insert(format!("--meh-{name}"), hex.to_owned());
+                }
+            }
+            if let Some(bg) = colours.get("ink").and_then(Value::as_str) {
+                out.insert("--meh-background".to_owned(), bg.to_owned());
+            }
+        }
+        out
+    }
 }
 
-fn artifact_asset_url(rel: &str) -> Result<String, String> {
-    let mut url = url::Url::parse(ARTIFACT_ORIGIN).map_err(error_string)?;
+fn artifact_asset_url(base_origin: &str, token: &str, rel: &str) -> Result<String, String> {
+    let mut url = url::Url::parse(base_origin).map_err(error_string)?;
     {
         let mut segments = url
             .path_segments_mut()
             .map_err(|()| "invalid artifact base URL".to_owned())?;
         segments.clear();
+        segments.push(token);
         segments.extend(rel.split('/'));
     }
     Ok(url.into())
 }
 
-fn artifact_bridge_script(state: &Value, is_dark: bool) -> String {
-    let safe_json = |value: &Value| {
-        serde_json::to_string(value)
-            .unwrap_or_else(|_| "{}".to_owned())
-            .replace("</", "<\\/")
-    };
-    let state_json = safe_json(state);
-    let theme_name = if is_dark { "dark" } else { "light" };
-    format!(
-        "<script>(function(){{\
-        let _state={state_json};\
-        let _rev=0;\
-        const _theme='{theme_name}';\
-        const _platform='desktop';\
-        const _watchers=new Set();\
-        const _ctxWatchers=new Set();\
-        const _bad=new Set(['__proto__','constructor','prototype']);\
-        function _clone(v){{return JSON.parse(JSON.stringify(v));}}\
-        function _meta(){{return {{rev:_rev,schemaVersion:1,pending:0,hasConflict:false}};}}\
-        function _notify(){{for(const fn of _watchers){{try{{fn(_clone(_state),_meta());}}catch(_e){{}}}}}}\
-        function _apply(ops){{\
-          let next=_clone(_state&&typeof _state==='object'&&!Array.isArray(_state)?_state:{{}});\
-          for(const op of Array.isArray(ops)?ops:[]){left}\
-            if(!op||typeof op!=='object')continue;\
-            if(op.op==='replace_root'&&op.value&&typeof op.value==='object'&&!Array.isArray(op.value)){{next=_clone(op.value);continue;}}\
-            const path=Array.isArray(op.path)?op.path:[];\
-            if(path.some(k=>typeof k!=='string'||_bad.has(k)))continue;\
-            if(op.op==='merge'&&op.value&&typeof op.value==='object'&&!Array.isArray(op.value)){{if(!path.length){{Object.assign(next,_clone(op.value));continue;}}}}\
-            if(!path.length)continue;\
-            let cur=next;\
-            for(let i=0;i<path.length-1;i++){{if(!cur[path[i]]||typeof cur[path[i]]!=='object'||Array.isArray(cur[path[i]]))cur[path[i]]={{}};cur=cur[path[i]];}}\
-            const leaf=path[path.length-1];\
-            if(op.op==='set')cur[leaf]=_clone(op.value);\
-            else if(op.op==='delete')delete cur[leaf];\
-            else if(op.op==='merge'&&op.value&&typeof op.value==='object'&&!Array.isArray(op.value))cur[leaf]=Object.assign({{}},cur[leaf]&&typeof cur[leaf]==='object'&&!Array.isArray(cur[leaf])?cur[leaf]:{{}},_clone(op.value));\
-          {right}\
-          _state=next;\
-          _rev+=1;\
-          _notify();\
-          return _clone(_state);\
-        }}\
-        function _diff(a,b,prefix){{\
-          const ops=[];\
-          const keys=new Set([...Object.keys(a||{{}}),...Object.keys(b||{{}})]);\
-          for(const k of keys){{\
-            if(_bad.has(k))continue;\
-            const p=prefix.concat([k]);\
-            const ha=Object.prototype.hasOwnProperty.call(a,k);\
-            const hb=Object.prototype.hasOwnProperty.call(b,k);\
-            if(!hb)ops.push({{op:'delete',path:p}});\
-            else if(!ha)ops.push({{op:'set',path:p,value:b[k]}});\
-            else if(JSON.stringify(a[k])!==JSON.stringify(b[k])){{\
-              if(a[k]&&b[k]&&typeof a[k]==='object'&&typeof b[k]==='object'&&!Array.isArray(a[k])&&!Array.isArray(b[k]))ops.push(..._diff(a[k],b[k],p));\
-              else ops.push({{op:'set',path:p,value:b[k]}});\
-            }}\
-          }}\
-          return ops;\
-        }}\
-        const _meh={{\
-          state:{{get value(){{return _clone(_state);}},get pending(){{return 0;}},get rev(){{return _rev;}},get hasConflict(){{return false;}},\
-            async get(){{return _clone(_state);}},\
-            watch(fn){{if(typeof fn!=='function')return()=>{{}};_watchers.add(fn);try{{fn(_clone(_state),_meta());}}catch(_e){{}}return()=>_watchers.delete(fn);}},\
-            mutate(ops){{if(!Array.isArray(ops)||!ops.length)return Promise.resolve();return Promise.resolve(_apply(ops));}},\
-            change(fn){{if(typeof fn!=='function')return Promise.reject(new Error('change requires a function'));const before=_clone(_state);const draft=_clone(_state);fn(draft);const ops=_diff(before,draft,[]);return ops.length?_meh.state.mutate(ops):Promise.resolve();}}\
-          }},\
-          send:()=>Promise.resolve({{sent:false,preview:true}}),\
-          copy:()=>Promise.resolve(),\
-          download:()=>Promise.resolve(),\
-          get theme(){{return _theme;}},\
-          get platform(){{return _platform;}},\
-          on_context(fn){{if(typeof fn!=='function')return()=>{{}};_ctxWatchers.add(fn);try{{fn({{theme:_theme,platform:_platform}});}}catch(_e){{}}return()=>_ctxWatchers.delete(fn);}},\
-          query(topic){{return Promise.resolve(topic==='context'?{{artifact:null,thread_id:null,space_id:null,project_id:null}}:[]);}},\
-          context(){{return _meh.query('context');}},\
-          devices(){{return _meh.query('devices');}},\
-          profiles(){{return _meh.query('profiles');}},\
-          projects(){{return _meh.query('projects');}},\
-          spaces(){{return _meh.query('spaces');}},\
-          threads(){{return _meh.query('threads');}},\
-          prs(){{return _meh.query('prs');}},\
-          artifacts(){{return _meh.query('artifacts');}},\
-          automations(){{return _meh.query('automations');}},\
-          subscribe(topic,fn){{if(typeof fn!=='function')return()=>{{}};_meh.query(topic).then(d=>{{try{{fn(d);}}catch(_e){{}}}});return()=>{{}};}},\
-          openThread:()=>Promise.resolve(),\
-          openArtifact:()=>Promise.resolve(),\
-          openFile:()=>Promise.resolve(),\
-          toast:()=>Promise.resolve()\
-        }};\
-        Object.defineProperty(window,'meh',{{value:Object.freeze(_meh),configurable:false,writable:false}});\
-        }})();</script>",
-        left = "{",
-        right = "}"
-    )
-}
-
-fn binary_answer(mime: &str, bytes: &[u8]) -> Value {
+fn binary_answer_with_csp(mime: &str, csp: &str, bytes: &[u8]) -> Value {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let header = |name: &str, value: &str| json!({"name": name, "value": value});
     json!({
         "responseCode": 200,
         "responseHeaders": [
             header("Content-Type", mime),
+            header("Content-Security-Policy", csp),
             header("X-Content-Type-Options", "nosniff"),
+            header("Referrer-Policy", "no-referrer"),
         ],
         "body": STANDARD.encode(bytes),
     })
@@ -431,31 +366,56 @@ impl Chrome {
 
     async fn draw_artifact_bundle(&mut self, bundle: &ArtifactBundlePage) -> Result<Drawn, String> {
         let look = bundle.look();
-        let index_bytes = bundle
-            .files
-            .get(meh_proto::living_artifact::INDEX_HTML)
+        let token = format!("{:032x}", rand::rng().random::<u128>());
+        let csp = bundle_csp(ARTIFACT_ORIGIN, &token);
+        let options = ArtifactDocumentOptions {
+            theme: if bundle.is_dark {
+                Theme::Dark
+            } else {
+                Theme::Light
+            },
+            platform: if bundle.is_mobile {
+                Platform::Mobile
+            } else {
+                Platform::Desktop
+            },
+            style: bundle.style_vars(),
+            initial_state: bundle.state.clone(),
+            state_rev: 0,
+            state_schema_version: 1,
+            pending: 0,
+            has_conflict: false,
+            view_state: None,
+            check_fixtures: Some(sample_check_fixtures(
+                &bundle.artifact_id,
+                &bundle.artifact_name,
+                &bundle.scope_kind,
+                &bundle.scope_id,
+                bundle.version,
+            )),
+        };
+        let (index_bytes, bundle_assets) = prepare_bundle_assets(&bundle.files, &options)
             .ok_or_else(|| "artifact bundle is missing index.html".to_owned())?;
-        let index_html = String::from_utf8_lossy(index_bytes);
-        let bridge = artifact_bridge_script(&bundle.state, bundle.is_dark);
-        let combined = format!("{BEFORE}{bridge}{index_html}");
-        let mut address = url::Url::parse(ARTIFACT_ORIGIN).map_err(error_string)?;
-        address.set_fragment(Some(&encoded(&look.to_string())));
+        let index_url = artifact_asset_url(
+            ARTIFACT_ORIGIN,
+            &token,
+            meh_proto::living_artifact::INDEX_HTML,
+        )?;
         let mut assets = BTreeMap::new();
-        for (rel, bytes) in &bundle.files {
-            if rel == meh_proto::living_artifact::INDEX_HTML {
-                continue;
-            }
-            let asset_url = artifact_asset_url(rel)?;
-            let mime = meh_proto::living_artifact::guess_mime(rel);
-            assets.insert(asset_url, binary_answer(mime, bytes));
+        for (rel, (mime, bytes)) in &bundle_assets {
+            let asset_url = artifact_asset_url(ARTIFACT_ORIGIN, &token, rel)?;
+            assets.insert(asset_url, binary_answer_with_csp(mime, &csp, bytes));
         }
         self.assets = assets;
         let pages = BTreeMap::from([(
-            ARTIFACT_ORIGIN.to_owned(),
-            answers(ARTIFACT_CHECK_CSP, &combined),
+            index_url.clone(),
+            binary_answer_with_csp("text/html; charset=utf-8", &csp, &index_bytes),
         )]);
         let sized = ((bundle.width, FIRST_HEIGHT), bundle.is_dark);
-        self.opens(address.as_str(), pages, sized).await?;
+        self.opens(&index_url, pages, sized).await?;
+        if bundle.is_mobile {
+            self.resize_mode(bundle.width, FIRST_HEIGHT, true).await?;
+        }
         self.waits_for = "its fonts and its first frame";
         let card = &look["colours"]["raise"];
         self.evaluate(&format!("({ON_ITS_CARD})({card})")).await?;
@@ -477,7 +437,8 @@ impl Chrome {
         );
         let pictured = height.min(PICTURE_HEIGHT * MOST_PICTURES);
         self.waits_for = "a frame at its full height";
-        self.resize(bundle.width, pictured).await?;
+        self.resize_mode(bundle.width, pictured, bundle.is_mobile)
+            .await?;
         self.evaluate(IS_DRAWN).await?;
         self.waits_for = "its pictures";
         let mut pictures = vec![];
@@ -552,8 +513,17 @@ impl Chrome {
     }
 
     async fn resize(&mut self, width: u32, height: u32) -> Result<Value, String> {
+        self.resize_mode(width, height, false).await
+    }
+
+    async fn resize_mode(
+        &mut self,
+        width: u32,
+        height: u32,
+        mobile: bool,
+    ) -> Result<Value, String> {
         let size =
-            json!({"width": width, "height": height, "deviceScaleFactor": 1, "mobile": false});
+            json!({"width": width, "height": height, "deviceScaleFactor": 1, "mobile": mobile});
         self.ask("Emulation.setDeviceMetricsOverride", size).await
     }
 
@@ -769,12 +739,12 @@ mod tests {
     #[test]
     fn artifact_asset_url_percent_encodes_spaces_and_unicode_segments() {
         assert_eq!(
-            artifact_asset_url("lib/my chart.js").unwrap(),
-            "http://artifact.meh.localhost/lib/my%20chart.js"
+            artifact_asset_url(ARTIFACT_ORIGIN, "00112233", "lib/my chart.js").unwrap(),
+            "http://artifact.meh.localhost/00112233/lib/my%20chart.js"
         );
         assert_eq!(
-            artifact_asset_url("café.css").unwrap(),
-            "http://artifact.meh.localhost/caf%C3%A9.css"
+            artifact_asset_url(ARTIFACT_ORIGIN, "00112233", "café.css").unwrap(),
+            "http://artifact.meh.localhost/00112233/caf%C3%A9.css"
         );
     }
 
@@ -941,13 +911,35 @@ mod tests {
 
     #[test]
     fn artifact_check_bridge_matches_runtime_api() {
-        let script = artifact_bridge_script(&json!({"count": 1}), true);
-        assert!(script.contains("get value()"));
-        assert!(script.contains("async get()"));
-        assert!(script.contains("watch(fn)"));
-        assert!(script.contains("change(fn)"));
-        assert!(script.contains("on_context(fn)"));
-        assert!(script.contains("const _theme='dark'"));
-        assert!(!script.contains("onChange"));
+        let files = BTreeMap::from([(
+            meh_proto::living_artifact::INDEX_HTML.to_owned(),
+            b"<!doctype html><html><head></head><body><h1>Hi</h1></body></html>".to_vec(),
+        )]);
+        let opts = ArtifactDocumentOptions {
+            theme: Theme::Dark,
+            platform: Platform::Mobile,
+            style: BTreeMap::new(),
+            initial_state: json!({"count": 1}),
+            state_rev: 0,
+            state_schema_version: 1,
+            pending: 0,
+            has_conflict: false,
+            view_state: None,
+            check_fixtures: Some(sample_check_fixtures("01ART", "Demo", "thread", "01THR", 1)),
+        };
+        let (index, _) = prepare_bundle_assets(&files, &opts).unwrap();
+        let html = String::from_utf8(index).unwrap();
+        assert!(html.contains("get value()"));
+        assert!(html.contains("async get()"));
+        assert!(html.contains("watch(fn)"));
+        assert!(html.contains("change(fn)"));
+        assert!(html.contains("openLink(url)"));
+        assert!(html.contains("meh.view.set"));
+        assert!(html.contains("\"platform\":\"mobile\""));
+        assert!(html.contains("sample-project"));
+        let csp = bundle_csp(ARTIFACT_ORIGIN, "0123456789abcdef0123456789abcdef");
+        assert!(csp.contains("sandbox allow-scripts allow-forms"));
+        assert!(csp.contains("'wasm-unsafe-eval'"));
+        assert!(csp.contains("media-src data: blob:"));
     }
 }

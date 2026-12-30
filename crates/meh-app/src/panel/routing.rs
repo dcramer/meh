@@ -276,6 +276,26 @@ impl Shell {
                 };
                 self.open_file(thread, link, true, window, cx);
             }
+            ReplyDestination::LivingArtifact { id, name } => {
+                if self.at != At::Thread(thread) {
+                    self.go(At::Thread(thread), window, cx);
+                }
+                let tab = self
+                    .hub
+                    .read(cx)
+                    .index
+                    .living_artifacts
+                    .get(&id)
+                    .map(meh_client::tabs::Tab::artifact)
+                    .unwrap_or_else(|| {
+                        meh_client::tabs::Tab::new(
+                            meh_client::tabs::Key::Artifact(id),
+                            name.as_deref().unwrap_or("Artifact"),
+                            "layout-grid",
+                        )
+                    });
+                self.open_tab_where(tab, true, window, cx);
+            }
             ReplyDestination::None => {}
         }
     }

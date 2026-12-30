@@ -41,12 +41,16 @@ pub const SERVER_NAME: &str = meh_link::servers::ARTIFACTS;
 const INSTRUCTIONS: &str = "Artifact tools in meh. Artifacts are interactive HTML/JS/CSS apps and \
 dashboards stored on the gateway with persistent shared JSON state.\n\n\
 Runtime bridge (`window.meh`): `meh.state.value` (sync getter) and `await meh.state.get()` (async) \
-return the current state object, `meh.state.watch(fn)` invokes `fn(state, meta)` immediately and \
-on live updates (returning an unsubscribe function), `meh.state.mutate(ops)` and \
-`meh.state.change(draft => ...)` apply optimistic state patches, `meh.send(value, { label })` \
+return the current shared state object, `meh.state.watch(fn)` invokes `fn(state, meta)` immediately \
+and on live updates (returning an unsubscribe function), `meh.state.mutate(ops)` and \
+`meh.state.change(draft => ...)` apply optimistic shared state patches, `meh.view.get()` and \
+`meh.view.set(value)` store ephemeral per-view UI state (camera, zoom, scroll, active tab, up to \
+32 KiB) across live version updates without polluting shared state. Never rely on `localStorage`, \
+`sessionStorage`, `alert()`, or `confirm()`—they are blocked in the sandboxed frame; use \
+`meh.state` for shared data and `meh.view` for local view state. `meh.send(value, { label })` \
 prefills a user-initiated message back to the thread, `meh.copy(text)` copies text, \
-`meh.download(data, name)` saves a file, and `meh.theme` (`'dark' | 'light'`), `meh.platform`, \
-and `meh.on_context(fn)` expose theme and platform.\n\n\
+`meh.download(data, name)` saves a file (up to 4 MiB), and `meh.theme` (`'dark' | 'light'`), \
+`meh.platform`, and `meh.on_context(fn)` expose theme and platform.\n\n\
 Read-only live `meh` queries & workspace actions on `window.meh`: `await meh.context()`, \
 `await meh.devices()` (online status, OS, CPU/memory/disk load), `await meh.profiles()` (harness \
 and live quota readings), `await meh.projects()`, `await meh.spaces()`, \
@@ -54,11 +58,14 @@ and live quota readings), `await meh.projects()`, `await meh.spaces()`, \
 `limit`), `await meh.prs(filter?)`, `await meh.artifacts(filter?)`, `await meh.automations()`, \
 and `meh.subscribe(topic, fn)` (live push on gateway updates; returns unsubscribe fn). User-click \
 workspace actions: `meh.openThread(id)`, `meh.openArtifact(id)`, `meh.openFile(path, { line? })`, \
-and `meh.toast(message)`. Use these to build live dashboards, fleet monitors, quota trackers, and \
-project/space views directly on top of meh.\n\n\
-Multi-file bundles support co-located relative imports (`./app.js`, `./styles.css`) inside the \
-artifact without accessing local files. Workflow: build with `artifact_create` (from `html`, \
-inline `files`, or a workspace `source_path`), verify layout and console output with \
+`meh.openLink(url)` (opens an https/http/mailto URL after user confirmation), and \
+`meh.toast(message)`. Use these to build live dashboards, fleet monitors, quota trackers, and \
+project/space views directly on top of meh. For dashboards that refresh external or computed data \
+automatically on a schedule, pair a meh Automation with `artifact_state`.\n\n\
+Multi-file bundles support co-located relative imports (`./app.js`, `./styles.css`), `<form>` \
+submit handlers, WebAssembly (`wasm-unsafe-eval`), and `data:`/`blob:` media without accessing \
+local files. Workflow: build with `artifact_create` (from `html`, inline `files`, or a workspace \
+`source_path`), verify layout, mobile width (`platform: 'mobile'`), and console output with \
 `artifact_check`, update code with `artifact_edit` (targeted `old`/`new` edits or file updates), \
 and patch live state with `artifact_state`. Use `artifact_eval` whenever the user asks what \
 they are looking at, pointing at, or seeing in an open Artifact (viewport, camera/scroll position, \
@@ -81,12 +88,20 @@ pub enum CheckTheme {
     Light,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckPlatform {
+    Desktop,
+    Mobile,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckArtifactRequest {
     pub artifact: LivingArtifactId,
     pub version: Option<u64>,
     pub width: Option<u32>,
     pub theme: CheckTheme,
+    pub platform: Option<CheckPlatform>,
     pub script: Option<String>,
 }
 

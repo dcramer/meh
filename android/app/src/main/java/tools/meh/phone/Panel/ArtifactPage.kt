@@ -13,10 +13,12 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +43,8 @@ data class ArtifactOrigin(val artifact: String, val name: String)
 class ArtifactPageController(private val gateway: Gateway) {
     var state by mutableStateOf<JSONObject?>(null)
         private set
+    var confirmation by mutableStateOf<JSONObject?>(null)
+        private set
     var recreations by mutableIntStateOf(0)
         private set
     private var page: WebPage? = null
@@ -62,7 +66,13 @@ class ArtifactPageController(private val gateway: Gateway) {
                 val evalId = event.str("eval_id")
                 if (evalId.isNotEmpty()) captureSnapshot(evalId)
             }
+            "confirm_artifact_action" -> confirmation = event.takeUnless { it.isNull("question") }
         }
+    }
+
+    fun answer(asked: JSONObject, yes: Boolean) {
+        confirmation = null
+        gateway.ask("answer_artifact_confirmation", "number" to asked.getLong("number"), "yes" to yes)
     }
 
     private fun captureSnapshot(evalId: String) {
@@ -390,6 +400,26 @@ fun ArtifactPage(
                 }
             }
         }
+    }
+
+    gateway.artifact.confirmation?.let { asked ->
+        AlertDialog(
+            onDismissRequest = { gateway.artifact.answer(asked, false) },
+            containerColor = look.pop,
+            titleContentColor = look.text,
+            textContentColor = look.quiet,
+            text = { Text(asked.str("question"), style = Type.control, color = look.text) },
+            confirmButton = {
+                TextButton(onClick = { gateway.artifact.answer(asked, true) }) {
+                    Text(asked.str("button").ifEmpty { "Open link" }, color = look.text)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { gateway.artifact.answer(asked, false) }) {
+                    Text("Cancel", color = look.quiet)
+                }
+            }
+        )
     }
 }
 

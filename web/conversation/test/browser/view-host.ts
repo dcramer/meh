@@ -72,7 +72,7 @@ export class Page {
     const path = `/view/${crypto.randomUUID()}`;
     this.#server.documents.set(path, documentOf(options));
     this.#read = await this.tab.run("return posted.length");
-    await this.command({ type: "load", document, url: new URL(path, this.#server.frames).href, title: "A page" });
+    await this.command({ type: "load", document, url: new URL(path, this.#server.frames).href, title: "A page", swap: false });
     await this.tab.until(`return posted.some((it) => it.type === "loaded" && it.document === ${document})`);
     await this.send(themes[options.theme === "light" ? 1 : 0]!);
     const { at, data = null, threads } = options;

@@ -1,4 +1,7 @@
-use crate::{artifact::ArtifactRef, id::MessageId};
+use crate::{
+    artifact::ArtifactRef,
+    id::{LivingArtifactId, MessageId},
+};
 use serde::{Deserialize, Serialize};
 
 pub const COORD_SCALE: u16 = 10_000;
@@ -44,6 +47,12 @@ pub enum ReplyTarget {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         #[cfg_attr(feature = "typescript", ts(optional, as = "Option<String>"))]
         name: String,
+    },
+    LivingArtifact {
+        id: LivingArtifactId,
+        #[serde(default, skip_serializing_if = "str::is_empty")]
+        #[cfg_attr(feature = "typescript", ts(optional, as = "Option<String>"))]
+        name: Box<str>,
     },
     #[serde(other)]
     Unknown,
@@ -209,6 +218,19 @@ impl ReplyTo {
         }
     }
 
+    pub fn open_living_artifact(id: LivingArtifactId, name: String) -> Self {
+        Self {
+            to: ReplyTarget::LivingArtifact {
+                id,
+                name: name.into_boxed_str(),
+            },
+            part: None,
+            excerpt: String::new(),
+            is_open_only: true,
+            has_snapshot: false,
+        }
+    }
+
     pub fn message_target(&self) -> Option<(MessageId, u64)> {
         match self.to {
             ReplyTarget::Message { id, seq } => Some((id, seq)),
@@ -223,6 +245,7 @@ impl ReplyTo {
     pub fn display_name(&self) -> Option<&str> {
         match &self.to {
             ReplyTarget::Block { name, .. } if !name.is_empty() => Some(name.as_str()),
+            ReplyTarget::LivingArtifact { name, .. } if !name.is_empty() => Some(name),
             ReplyTarget::File { name, path } => {
                 if !name.is_empty() {
                     Some(name.as_str())
@@ -320,6 +343,10 @@ mod tests {
             ReplyTo::open_block(
                 ArtifactRef { seq: 21, index: 0 },
                 "architecture.html".into(),
+            ),
+            ReplyTo::open_living_artifact(
+                LivingArtifactId::made_at(23),
+                "Songs of Syx — Megacity Map".into(),
             ),
             ReplyTo::block(
                 ArtifactRef { seq: 22, index: 0 },

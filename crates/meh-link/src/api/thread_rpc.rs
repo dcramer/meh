@@ -35,7 +35,7 @@ pub enum ThreadCommand {
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         saw: BTreeSet<MessageId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        reply_to: Option<ReplyTo>,
+        reply_to: Option<Box<ReplyTo>>,
     },
     Edit {
         message: MessageId,

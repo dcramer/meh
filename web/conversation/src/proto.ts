@@ -236,7 +236,7 @@ export type FileChange = { path: string, added: number, removed: number };
 export type FrameCommand =
   | { "type": "start", token: string }
   | { "type": "set_theme", theme: Theme, background: string }
-  | { "type": "load", document: number, url: string, title: string }
+  | { "type": "load", document: number, url: string, title: string, swap: boolean }
   | { "type": "post", document: number, message: string }
   | { "type": "set_covered", is_covered: boolean }
   | { "type": "focus" };
@@ -439,6 +439,7 @@ export type ReplyTarget =
   | { "is": "message", id: Id, seq: number }
   | { "is": "block", at: At, name?: string }
   | { "is": "file", path: string, name?: string }
+  | { "is": "living_artifact", id: Id, name?: string }
   | { "is": "unknown" };
 
 export type ReplyTo = {

@@ -1712,6 +1712,9 @@ impl Actor {
             Ask::AnswerHtmlConfirmation { number, yes } => {
                 self.answer_html_confirmation(number, yes);
             }
+            Ask::AnswerArtifactConfirmation { number, yes } => {
+                self.answer_artifact_confirmation(number, yes);
+            }
             Ask::Picture { thread, path } => return self.picture(id, Linked { thread, path }),
             Ask::SaveFile { thread, path } => {
                 let started = self.saves(Linked { thread, path });

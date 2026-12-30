@@ -86,8 +86,17 @@ const server = (run, name, tool, args) =>
   new Promise((resolve, reject) => {
     const { MEH_SOCKET, MEH_KEY } = doors.get(run);
     const params = { name, method: 'tools/call', params: { name: tool, arguments: args } };
+    let buf = '';
     const door = createConnection(MEH_SOCKET, () => door.write(JSON.stringify({ key: MEH_KEY, method: 'server', params }) + '\n'));
-    door.once('data', (data) => resolve(String(data))).once('error', reject);
+    door.on('data', (chunk) => {
+      buf += String(chunk);
+      const nl = buf.indexOf('\n');
+      if (nl !== -1) {
+        door.end();
+        resolve(buf.slice(0, nl));
+      }
+    });
+    door.once('error', reject);
   });
 
 async function turn(run, words, handover) {
@@ -485,6 +494,96 @@ async function turn(run, words, handover) {
     }
     if (what === 'links') {
       await say(links(folders.get(run)));
+      return end();
+    }
+    if (what === 'artifact') {
+      const promptText = (() => {
+        try {
+          return JSON.parse(words).map((p) => p.text ?? '').join('\n');
+        } catch {
+          return words;
+        }
+      })();
+      const mcpItems = (parsed) =>
+        parsed?.ok?.result?.content ?? parsed?.ok?.content ?? parsed?.result?.content ?? [];
+      if (/\binspect\b/.test(promptText)) {
+        const match = /artifact "([^"]+)" \(([0-9A-Z]{26})\)/.exec(promptText);
+        if (!match) {
+          await say(`No ambient artifact note arrived in the prompt.`);
+          return end();
+        }
+        const [, artName, artId] = match;
+        const raw = await server(run, 'meh_artifacts', 'artifact_eval', {
+          id: artId,
+          screenshot: true,
+          script: 'return { title: document.querySelector("h2")?.textContent, view: meh.view.get() };',
+        });
+        const parsed = JSON.parse(raw);
+        const items = mcpItems(parsed);
+        const text = (items.find((c) => c.type === 'text')?.text ?? raw).slice(0, 200);
+        const hasImage = Boolean(items.some((c) => c.type === 'image'));
+        await say(`Saw ambient "${artName}". screenshot=${hasImage}. ${text}`);
+        return end();
+      }
+      if (/\bupdate\b/.test(promptText)) {
+        const listed = JSON.parse(await server(run, 'meh_artifacts', 'artifact_list', {}));
+        const items = mcpItems(listed);
+        const body = JSON.parse(items[0]?.text ?? '{}');
+        const first = body?.artifacts?.[0];
+        if (!first?.id) {
+          await say(`No artifact found to update.`);
+          return end();
+        }
+        const edited = JSON.parse(await server(run, 'meh_artifacts', 'artifact_edit', {
+          id: first.id,
+          expected_version: first.latest_version,
+          note: 'Highlight sector 35',
+          edits: [{ old: 'Sector 35 · v1', new: 'Sector 35 · v2 (updated)' }],
+        }));
+        if (edited?.error || edited?.ok?.result?.isError) {
+          await say(`Edit error: ${JSON.stringify(edited).slice(0, 180)}`);
+        } else {
+          await say('Updated City Map to v2.');
+        }
+        return end();
+      }
+      const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+        body { margin: 0; padding: 16px; font: 14px/1.4 system-ui, sans-serif; background: #141916; color: #e6efe8; }
+        .card { border: 1px solid #2a3a30; border-radius: 10px; padding: 14px; background: #1b241f; }
+        .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0; }
+        .tile { height: 56px; border-radius: 6px; background: #264830; display: grid; place-items: center; font-weight: 600; }
+        .tile.focus { background: #2f7a44; outline: 2px solid #8be39f; }
+        form { display: flex; gap: 8px; margin-top: 12px; }
+        input { flex: 1; padding: 6px 8px; border-radius: 6px; border: 1px solid #35503e; background: #101613; color: inherit; }
+        button { padding: 6px 10px; border-radius: 6px; border: 1px solid #3c6148; background: #24382c; color: inherit; cursor: pointer; }
+      </style></head><body><div class="card">
+        <h2>Sector 35 · v1</h2>
+        <div class="grid"><div class="tile">32</div><div class="tile">33</div><div class="tile focus">35</div><div class="tile">36</div></div>
+        <form id="note-form"><input id="note-input" placeholder="Tile note" value="Clay pit"><button type="submit">Save note</button><button type="button" id="ext-link">Open wiki</button></form>
+        <p id="status">Ready</p>
+      </div><script>
+        if (!meh.view.get()) meh.view.set({ sector: 35, zoom: 4, from: 'v1' });
+        document.getElementById('note-form').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const v = document.getElementById('note-input').value;
+          document.getElementById('status').textContent = 'Saved: ' + v;
+          meh.view.set({ sector: 35, zoom: 4, note: v });
+        });
+        document.getElementById('ext-link').addEventListener('click', () => {
+          meh.openLink('https://example.com/sector-35').catch(() => {});
+        });
+      </script></body></html>`;
+      const created = JSON.parse(await server(run, 'meh_artifacts', 'artifact_create', {
+        name: 'Songs of Syx — Megacity Map',
+        icon: 'map',
+        html,
+        initial_state: { built: [35] },
+      }));
+      if (created?.error || created?.result?.isError) {
+        await say(`Artifact create error: ${JSON.stringify(created)}`);
+      } else {
+        await say('Published Songs of Syx — Megacity Map.');
+      }
       return end();
     }
     if (what === 'show') {

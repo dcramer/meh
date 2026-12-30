@@ -173,6 +173,8 @@ pub enum FrameCommand<'a> {
         document: u64,
         url: String,
         title: &'a str,
+        #[serde(default)]
+        swap: bool,
     },
     Post {
         #[cfg_attr(test, ts(type = "number"))]
@@ -590,6 +592,7 @@ impl<V: View> PageHost<V> {
             document: id,
             url: format!("{}{path}", self.origin),
             title: &title,
+            swap: false,
         });
     }
 

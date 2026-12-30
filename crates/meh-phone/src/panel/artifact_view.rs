@@ -39,6 +39,8 @@ pub struct ArtifactView {
     inspect_seq: u64,
     inspect_state: watch::Sender<ArtifactInspectState>,
     active_eval: Option<ActiveArtifactEval>,
+    confirm_seq: u64,
+    pending_link: Option<(u64, ArtifactRequestRef, String)>,
     fetch_abort: Option<AbortHandle>,
     follow_abort: Option<AbortHandle>,
     inspect_abort: Option<AbortHandle>,
@@ -89,6 +91,8 @@ impl ArtifactView {
             inspect_seq: 0,
             inspect_state,
             active_eval: None,
+            confirm_seq: 0,
+            pending_link: None,
             fetch_abort: None,
             follow_abort: None,
             inspect_abort: None,
@@ -248,6 +252,7 @@ impl ArtifactView {
         self.eval_allowed = eval_allowed;
         self.inspect_seq = 0;
         self.active_eval = None;
+        self.pending_link = None;
         self.frame_id = new_artifact_frame_id("mob");
         self.sync_inspect_watch();
         self.host.resume();
@@ -265,6 +270,7 @@ impl ArtifactView {
         self.draining = false;
         self.loaded_version = None;
         self.active_eval = None;
+        self.pending_link = None;
         self.host.end_capture();
         self.sync_inspect_watch();
         self.host.pause();
@@ -319,6 +325,39 @@ impl ArtifactView {
 
     pub fn reject_request(&mut self, req: ArtifactRequestRef, reason: &str) {
         self.host.reject(req, reason);
+    }
+
+    pub fn confirm_link(&mut self, req: ArtifactRequestRef, url: String) -> Value {
+        if let Some((_, prev_req, _)) = self.pending_link.take() {
+            self.host.reject(prev_req, "Cancelled");
+        }
+        self.confirm_seq = self.confirm_seq.wrapping_add(1);
+        let number = self.confirm_seq;
+        let question = format!("Open this link?\n\n{url}");
+        self.pending_link = Some((number, req, url));
+        json!({
+            "heard": "confirm_artifact_action",
+            "number": number,
+            "question": question,
+            "button": "Open link",
+        })
+    }
+
+    pub fn answer_confirmation(
+        &mut self,
+        number: u64,
+        yes: bool,
+    ) -> Option<(ArtifactRequestRef, String, bool)> {
+        let (pending_num, req, url) = self.pending_link.take()?;
+        if pending_num != number {
+            self.pending_link = Some((pending_num, req, url));
+            return None;
+        }
+        Some((req, url, yes))
+    }
+
+    pub fn has_pending_link(&self) -> bool {
+        self.pending_link.is_some()
     }
 
     pub fn resolve_state(

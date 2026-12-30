@@ -1,5 +1,7 @@
+mod bundle;
 mod queries;
 
+pub use bundle::*;
 pub use queries::*;
 
 use crate::{
@@ -14,14 +16,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub const MAX_ARTIFACT_BRIDGE_BYTES: usize = 512 * 1024;
-pub const MAX_ARTIFACT_DOWNLOAD_BYTES: usize = 256 * 1024;
+pub const MAX_ARTIFACT_BRIDGE_BYTES: usize = 6 * 1024 * 1024;
+pub const MAX_ARTIFACT_DOWNLOAD_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_ARTIFACT_PENDING_REQUESTS: usize = 16;
 pub const MAX_ARTIFACT_OPS_PER_MUTATION: usize = 64;
 pub const MAX_ARTIFACT_COPY_BYTES: usize = 256 * 1024;
 pub const MAX_ARTIFACT_EVAL_RESULT_BYTES: usize = 64 * 1024;
 pub const MAX_ARTIFACT_TOAST_BYTES: usize = 240;
 pub const MAX_ARTIFACT_PATH_BYTES: usize = 1024;
+pub const MAX_ARTIFACT_URL_BYTES: usize = 2048;
+pub const MAX_ARTIFACT_VIEW_STATE_BYTES: usize = 32 * 1024;
 pub const MAX_ARTIFACT_TOPICS: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -79,6 +83,15 @@ pub enum ArtifactRequest {
         #[serde(default)]
         #[cfg_attr(feature = "typescript", ts(optional))]
         line: Option<u32>,
+    },
+    OpenLink {
+        #[cfg_attr(feature = "typescript", ts(type = "number"))]
+        id: u64,
+        url: String,
+    },
+    ViewState {
+        #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
+        state: Value,
     },
     Toast {
         #[cfg_attr(feature = "typescript", ts(type = "number"))]
@@ -146,8 +159,10 @@ impl ArtifactRequest {
             | Self::OpenThread { id, .. }
             | Self::OpenArtifact { id, .. }
             | Self::OpenFile { id, .. }
+            | Self::OpenLink { id, .. }
             | Self::Toast { id, .. } => Some(*id),
             Self::Subscribe { .. }
+            | Self::ViewState { .. }
             | Self::Diagnostic { .. }
             | Self::EvalResult { .. }
             | Self::KeyDown { .. }
@@ -223,6 +238,33 @@ impl ArtifactRequest {
                     || trimmed.contains('\0')
                 {
                     return Err("invalid file path".to_owned());
+                }
+                Ok(())
+            }
+            Self::OpenLink { url, .. } => {
+                let trimmed = url.trim();
+                let allowed_scheme = trimmed.starts_with("https://")
+                    || trimmed.starts_with("http://")
+                    || trimmed.starts_with("mailto:");
+                if trimmed.is_empty()
+                    || trimmed.len() > MAX_ARTIFACT_URL_BYTES
+                    || trimmed.chars().any(char::is_control)
+                    || !allowed_scheme
+                {
+                    return Err(
+                        "invalid link URL (must be https://, http://, or mailto:)".to_owned()
+                    );
+                }
+                Ok(())
+            }
+            Self::ViewState { state } => {
+                let bytes = serde_json::to_vec(state)
+                    .map(|v| v.len())
+                    .unwrap_or(usize::MAX);
+                if bytes > MAX_ARTIFACT_VIEW_STATE_BYTES {
+                    return Err(format!(
+                        "view state exceeds {MAX_ARTIFACT_VIEW_STATE_BYTES} bytes"
+                    ));
                 }
                 Ok(())
             }
@@ -356,5 +398,32 @@ mod tests {
         assert!(!msg.contains("secret-tok"));
         assert_eq!(src.as_deref(), Some("artifact:/src/map.js"));
         assert_eq!(line, Some(12));
+
+        assert!(
+            ArtifactRequest::parse(
+                &json!({"type": "open_link", "id": 8, "url": "https://github.com/dcramer/meh"})
+                    .to_string()
+            )
+            .is_ok()
+        );
+        assert!(
+            ArtifactRequest::parse(
+                &json!({"type": "open_link", "id": 9, "url": "javascript:alert(1)"}).to_string()
+            )
+            .is_err()
+        );
+        assert!(
+            ArtifactRequest::parse(
+                &json!({"type": "view_state", "state": {"zoom": 2.5, "tab": "map"}}).to_string()
+            )
+            .is_ok()
+        );
+        assert!(
+            ArtifactRequest::parse(
+                &json!({"type": "view_state", "state": "x".repeat(MAX_ARTIFACT_VIEW_STATE_BYTES + 1)})
+                    .to_string()
+            )
+            .is_err()
+        );
     }
 }

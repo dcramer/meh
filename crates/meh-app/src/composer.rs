@@ -568,17 +568,16 @@ impl Shell {
 
     fn raw_ambient_reply(
         &self,
-        _window: &Window,
+        window: &Window,
         cx: &App,
     ) -> Option<(ThreadId, meh_proto::event::ReplyTo)> {
         let At::Thread(thread) = self.at else {
             return None;
         };
-        if !self.is_on_main_tab() {
+        let id = self.active_card_id(window)?;
+        if id.thread != thread {
             return None;
         }
-        let key = &self.side.tabs.main_current()?.key;
-        let id = meh_client::cards::CardId::new(thread, key.clone());
         let reply = self.cards.get(&id)?.ambient_reply(cx)?;
         Some((thread, reply))
     }

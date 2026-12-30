@@ -381,6 +381,9 @@ impl Actor {
                     self.opens_file(&link, Linked { thread, path });
                 }
             }
+            meh_client::replies::ReplyDestination::LivingArtifact { id, .. } => {
+                self.open_artifact(Some(thread), id);
+            }
             meh_client::replies::ReplyDestination::None => {}
         }
     }

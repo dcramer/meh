@@ -46,7 +46,14 @@ final class ArtifactPageController {
     static let name = "artifact"
     private static let keepsHostFor = Duration.seconds(60)
 
+    struct Confirmation {
+        let number: Int
+        let question: String
+        let button: String
+    }
+
     var state: ArtifactState?
+    fileprivate(set) var confirmation: Confirmation?
     @ObservationIgnored private var host: PageHost?
     @ObservationIgnored private weak var container: ArtifactPageContainer?
     @ObservationIgnored private var closing: Task<Void, Never>?
@@ -60,6 +67,19 @@ final class ArtifactPageController {
         if let decoded = Gateway.read(ArtifactState.self, from: data) {
             state = decoded.open ? decoded : nil
         }
+    }
+
+    func handle(confirm said: [String: Any]) {
+        guard let number = said["number"] as? Int, let question = said["question"] as? String else {
+            confirmation = nil
+            return
+        }
+        confirmation = Confirmation(number: number, question: question, button: said["button"] as? String ?? "Open link")
+    }
+
+    func answer(_ asked: Confirmation, _ yes: Bool) {
+        confirmation = nil
+        gateway?.tell(["ask": "answer_artifact_confirmation", "number": asked.number, "yes": yes])
     }
 
     func open(thread: String?, artifact: String) {
@@ -388,6 +408,22 @@ struct ArtifactPage: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(look.ink)
+        .alert(
+            gateway.artifact.confirmation?.question ?? "",
+            isPresented: Binding(
+                get: { gateway.artifact.confirmation != nil },
+                set: { shown in
+                    if !shown, let asked = gateway.artifact.confirmation {
+                        gateway.artifact.answer(asked, false)
+                    }
+                }
+            )
+        ) {
+            if let asked = gateway.artifact.confirmation {
+                Button(asked.button) { gateway.artifact.answer(asked, true) }
+                Button("Cancel", role: .cancel) { gateway.artifact.answer(asked, false) }
+            }
+        }
         .onAppear { gateway.artifact.open(thread: thread, artifact: artifactId) }
         .onDisappear { gateway.artifact.closePanel() }
     }

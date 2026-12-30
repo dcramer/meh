@@ -662,7 +662,7 @@ asks_a_thread!(
     SendMessage: POST "/v2/threads/{thread}/messages" (thread), Operate => (),
     ThreadCommand: |it| {
         let (id, from) = (Some(it.id), None);
-        let (content, seen, reply_to) = (it.content, it.seen, it.reply_to);
+        let (content, seen, reply_to) = (it.content, it.seen, it.reply_to.map(Box::new));
         ThreadCommand::Send { id, content, from, artifact: None, seen, saw: BTreeSet::new(), reply_to }
     },
     at most WITH_FILES

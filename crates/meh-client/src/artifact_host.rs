@@ -101,6 +101,10 @@ pub enum ArtifactAction {
         path: String,
         line: Option<u32>,
     },
+    OpenLink {
+        request: ArtifactRequestRef,
+        url: String,
+    },
     Toast {
         request: ArtifactRequestRef,
         message: String,
@@ -185,6 +189,8 @@ pub struct ArtifactHost<V> {
     reload_pending: bool,
     crashes: Crashes,
     loaded: Option<LoadedArtifact>,
+    pending_swap: Option<LoadedArtifact>,
+    view_state: Option<(DeviceId, LivingArtifactId, Value)>,
     closed: Option<(ArtifactKey, &'static str)>,
     in_eval: Option<(u64, String)>,
     in_capture: bool,
@@ -208,6 +214,8 @@ impl<V: View> ArtifactHost<V> {
             reload_pending: false,
             crashes: Crashes::default(),
             loaded: None,
+            pending_swap: None,
+            view_state: None,
             closed: None,
             in_eval: None,
             in_capture: false,
@@ -280,6 +288,7 @@ impl<V: View> ArtifactHost<V> {
         self.in_eval = None;
         self.in_capture = false;
         self.closed = None;
+        self.pending_swap = None;
         self.crashes.clear();
         if let Some(loaded) = &mut self.loaded {
             loaded.has_loaded = false;
@@ -357,6 +366,17 @@ impl<V: View> ArtifactHost<V> {
         if self.closed.as_ref().is_some_and(|(k, _)| *k == key) {
             return;
         }
+        if let Some(pending) = &mut self.pending_swap
+            && pending.key == key
+        {
+            pending.summary = input.summary;
+            pending.state = input.state;
+            pending.state_rev = input.state_rev;
+            pending.state_schema_version = input.state_schema_version;
+            pending.pending_count = input.pending;
+            pending.has_conflict = input.has_conflict;
+            return;
+        }
         if let Some(loaded) = &mut self.loaded
             && loaded.key == key
         {
@@ -381,8 +401,12 @@ impl<V: View> ArtifactHost<V> {
             return;
         }
 
-        self.unload();
-        self.loaded = Some(LoadedArtifact {
+        let same_artifact_live = self.loaded.as_ref().is_some_and(|loaded| {
+            loaded.key.gateway == key.gateway
+                && loaded.key.artifact == key.artifact
+                && loaded.has_loaded
+        });
+        let next = LoadedArtifact {
             key,
             summary: input.summary,
             files: input.files,
@@ -399,13 +423,40 @@ impl<V: View> ArtifactHost<V> {
             reported_diagnostics: BTreeSet::new(),
             subscribed_topics: BTreeSet::new(),
             topic_snapshots: BTreeMap::new(),
-        });
+        };
+        if same_artifact_live {
+            if let Some(old_pending) = self.pending_swap.take()
+                && old_pending.document != 0
+            {
+                let mut store = self.server.0.lock().unwrap_or_else(PoisonError::into_inner);
+                store.revoke(old_pending.document);
+            }
+            self.pending_swap = Some(next);
+            self.load_pending_swap();
+            return;
+        }
+
+        let keeping_same = self
+            .view_state
+            .as_ref()
+            .is_some_and(|(gw, art, _)| *gw == next.key.gateway && *art == next.key.artifact);
+        if !keeping_same {
+            self.view_state = None;
+        }
+        self.unload();
+        self.loaded = Some(next);
         self.load();
     }
 
     pub fn reload(&mut self) {
         self.closed = None;
         self.crashes.clear();
+        if let Some(old_pending) = self.pending_swap.take()
+            && old_pending.document != 0
+        {
+            let mut store = self.server.0.lock().unwrap_or_else(PoisonError::into_inner);
+            store.revoke(old_pending.document);
+        }
         if let Some(loaded) = &mut self.loaded {
             loaded.loads = 0;
             loaded.reported_diagnostics.clear();
@@ -445,6 +496,7 @@ impl<V: View> ArtifactHost<V> {
         self.is_ready = false;
         self.in_eval = None;
         self.in_capture = false;
+        self.pending_swap = None;
         self.crashes.add();
         if let Some(loaded) = &mut self.loaded {
             loaded.has_loaded = false;
@@ -463,6 +515,7 @@ impl<V: View> ArtifactHost<V> {
         self.crashes.clear();
         self.reload_pending = false;
         self.state_dirty = false;
+        self.pending_swap = None;
         let Some(loaded) = self.loaded.take() else {
             return;
         };
@@ -555,12 +608,41 @@ impl<V: View> ArtifactHost<V> {
         match event {
             FrameEvent::CoverPressed => Some(ArtifactAction::CoverPressed),
             FrameEvent::Loaded { document } => {
+                if self
+                    .pending_swap
+                    .as_ref()
+                    .is_some_and(|pending| pending.document == document)
+                {
+                    let mut incoming = self.pending_swap.take()?;
+                    incoming.has_loaded = true;
+                    let old_doc = self.loaded.replace(incoming).map(|old| old.document);
+                    if let Some(old_doc) = old_doc
+                        && old_doc != 0
+                    {
+                        let mut store =
+                            self.server.0.lock().unwrap_or_else(PoisonError::into_inner);
+                        store.revoke(old_doc);
+                    }
+                    self.in_eval = None;
+                    self.post_current_state();
+                    return Some(ArtifactAction::Loaded);
+                }
                 let loaded = self.loaded.as_mut().filter(|l| l.document == document)?;
                 loaded.has_loaded = true;
                 self.post_current_state();
                 Some(ArtifactAction::Loaded)
             }
             FrameEvent::NavigatedAway { document } => {
+                if self
+                    .pending_swap
+                    .as_ref()
+                    .is_some_and(|pending| pending.document == document)
+                {
+                    self.pending_swap = None;
+                    let mut store = self.server.0.lock().unwrap_or_else(PoisonError::into_inner);
+                    store.revoke(document);
+                    return None;
+                }
                 let loaded = self.loaded.as_mut().filter(|l| l.document == document)?;
                 if loaded.loads > MAX_RELOADS {
                     self.close(KEEPS_LEAVING);
@@ -644,6 +726,7 @@ impl<V: View> ArtifactHost<V> {
                 | ArtifactRequest::OpenThread { id, .. }
                 | ArtifactRequest::OpenArtifact { id, .. }
                 | ArtifactRequest::OpenFile { id, .. }
+                | ArtifactRequest::OpenLink { id, .. }
                 | ArtifactRequest::Toast { id, .. } => {
                     self.post_now(&ArtifactEvent::Rejected {
                         id,
@@ -779,6 +862,41 @@ impl<V: View> ArtifactHost<V> {
                     path: cleaned,
                     line,
                 })
+            }
+            ArtifactRequest::OpenLink { id, url } => {
+                if !has_activation {
+                    self.post_now(&ArtifactEvent::Rejected {
+                        id,
+                        reason: NO_USER_ACTIVATION.to_owned(),
+                    });
+                    return None;
+                }
+                let cleaned = url.trim().to_owned();
+                let loaded = self.loaded.as_mut()?;
+                if loaded.pending_requests.len() >= MAX_ARTIFACT_PENDING_REQUESTS {
+                    self.post_now(&ArtifactEvent::Rejected {
+                        id,
+                        reason: TOO_MANY_PENDING.to_owned(),
+                    });
+                    return None;
+                }
+                loaded.pending_requests.insert(id);
+                Some(ArtifactAction::OpenLink {
+                    request: ArtifactRequestRef {
+                        document: loaded.document,
+                        id,
+                    },
+                    url: cleaned,
+                })
+            }
+            ArtifactRequest::ViewState { state } => {
+                let loaded = self.loaded.as_ref()?;
+                if state.is_null() {
+                    self.view_state = None;
+                } else {
+                    self.view_state = Some((loaded.key.gateway, loaded.key.artifact, state));
+                }
+                None
             }
             ArtifactRequest::Toast { id, message } => {
                 if !has_activation {
@@ -1033,6 +1151,65 @@ impl<V: View> ArtifactHost<V> {
         })
     }
 
+    fn current_view_state(&self, gateway: DeviceId, artifact: LivingArtifactId) -> Option<Value> {
+        self.view_state
+            .as_ref()
+            .filter(|(gw, art, _)| *gw == gateway && *art == artifact)
+            .map(|(_, _, state)| state.clone())
+    }
+
+    fn load_pending_swap(&mut self) {
+        if self.paused {
+            if let Some(pending) = self.pending_swap.take() {
+                self.loaded = Some(pending);
+                self.reload_pending = true;
+            }
+            return;
+        }
+        let Some(look) = self.look else {
+            return;
+        };
+        if !self.is_ready {
+            return;
+        }
+        let Some(mut pending) = self.pending_swap.take() else {
+            return;
+        };
+        let view_state = self.current_view_state(pending.key.gateway, pending.key.artifact);
+        pending.document = NEXT_ARTIFACT_DOCUMENT.fetch_add(1, Ordering::Relaxed);
+        pending.loads += 1;
+        pending.has_loaded = false;
+        pending.pending_requests.clear();
+        let options = ArtifactDocumentOptions {
+            theme: look.page_theme(),
+            platform: self.platform,
+            style: look.page_style(),
+            initial_state: pending.state.clone(),
+            state_rev: pending.state_rev,
+            state_schema_version: pending.state_schema_version,
+            pending: pending.pending_count,
+            has_conflict: pending.has_conflict,
+            view_state,
+            check_fixtures: None,
+        };
+        let Some((index_html, assets)) = prepare_bundle_assets(&pending.files, &options) else {
+            return;
+        };
+        let mut store = self.server.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let rel = store.register(pending.document, &self.origin, index_html, assets);
+        drop(store);
+        let url = format!("{}/{rel}", self.origin.trim_end_matches('/'));
+        let title = pending.summary.name.clone();
+        let document = pending.document;
+        self.pending_swap = Some(pending);
+        self.send(&FrameCommand::Load {
+            document,
+            url,
+            title: &title,
+            swap: true,
+        });
+    }
+
     fn load(&mut self) {
         if self.paused {
             if self.loaded.is_some() {
@@ -1040,7 +1217,21 @@ impl<V: View> ArtifactHost<V> {
             }
             return;
         }
-        let (Some(loaded), Some(look), true) = (&mut self.loaded, &self.look, self.is_ready) else {
+        let Some(look) = self.look else {
+            return;
+        };
+        if !self.is_ready {
+            return;
+        }
+        let Some((gw, art)) = self
+            .loaded
+            .as_ref()
+            .map(|l| (l.key.gateway, l.key.artifact))
+        else {
+            return;
+        };
+        let view_state = self.current_view_state(gw, art);
+        let Some(loaded) = &mut self.loaded else {
             return;
         };
         self.reload_pending = false;
@@ -1058,6 +1249,8 @@ impl<V: View> ArtifactHost<V> {
             state_schema_version: loaded.state_schema_version,
             pending: loaded.pending_count,
             has_conflict: loaded.has_conflict,
+            view_state,
+            check_fixtures: None,
         };
         let Some((index_html, assets)) = prepare_bundle_assets(&loaded.files, &options) else {
             self.close("Missing index.html in artifact bundle");
@@ -1074,6 +1267,7 @@ impl<V: View> ArtifactHost<V> {
             document,
             url,
             title: &title,
+            swap: false,
         });
     }
 
@@ -1320,10 +1514,20 @@ mod tests {
             Platform::Desktop,
         );
         host.set_look(&ThemePalette::of(crate::theme::Theme::MehDark, true));
-        host.show(input(1, json!({"count": 1})));
+        let first = input(1, json!({"count": 1}));
+        let gateway_id = first.gateway;
+        let artifact_id = first.summary.id;
+        host.show(first);
         host.handle_message(&json!({"type": "ready"}));
         let token = host.token.clone();
         let doc = host.loaded.as_ref().unwrap().document;
+        let load_path = |cmd: &str| -> String {
+            let start = cmd.find("meh-app://frame/").unwrap() + "meh-app://frame".len();
+            let rest = &cmd[start..];
+            let end = rest.find('"').unwrap();
+            rest[..end].to_owned()
+        };
+        let v1_path = load_path(host.view().ran.borrow().last().unwrap());
         assert_eq!(
             host.handle_message(&json!({"token": token, "type": "loaded", "document": doc})),
             Some(ArtifactAction::Loaded)
@@ -1438,11 +1642,72 @@ mod tests {
         assert!(blocked_during_capture.is_none());
         host.end_capture();
 
-        let mut sandboxed_input = input(2, json!({}));
+        let unclicked_link = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc,
+            "message": json!({"type": "open_link", "id": 18, "url": "https://example.com"}).to_string(),
+            "user_activation": false
+        }));
+        assert!(unclicked_link.is_none());
+
+        let clicked_link = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc,
+            "message": json!({"type": "open_link", "id": 19, "url": "https://example.com"}).to_string(),
+            "user_activation": true
+        }));
+        assert!(matches!(
+            clicked_link,
+            Some(ArtifactAction::OpenLink { ref url, .. }) if url == "https://example.com"
+        ));
+
+        host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc,
+            "message": json!({"type": "view_state", "state": {"camera": [12, 34]}}).to_string(),
+            "user_activation": false
+        }));
+
+        let mut failing_v2 = input(2, json!({}));
+        failing_v2.gateway = gateway_id;
+        failing_v2.summary.id = artifact_id;
+        host.show(failing_v2);
+        let failed_doc = host.pending_swap.as_ref().unwrap().document;
+        assert!(host.is_visible());
+        assert_eq!(host.loaded.as_ref().unwrap().document, doc);
+        host.handle_message(
+            &json!({"token": token, "type": "navigated_away", "document": failed_doc}),
+        );
+        assert!(host.pending_swap.is_none());
+        assert!(host.is_visible());
+        assert_eq!(host.loaded.as_ref().unwrap().document, doc);
+
+        let mut sandboxed_input = input(3, json!({}));
+        sandboxed_input.gateway = gateway_id;
+        sandboxed_input.summary.id = artifact_id;
         sandboxed_input.summary.is_sandboxed = true;
         host.show(sandboxed_input);
-        let doc2 = host.loaded.as_ref().unwrap().document;
+        assert!(host.is_visible());
+        assert_eq!(host.loaded.as_ref().unwrap().document, doc);
+        let doc2 = host.pending_swap.as_ref().unwrap().document;
+        let last_cmd = host.view().ran.borrow().last().unwrap().clone();
+        assert!(last_cmd.contains("\"swap\":true"));
+        assert_eq!(*host.view().reloads.borrow(), 0);
+        let v2_path = load_path(&last_cmd);
+        let v2_html = host
+            .server()
+            .serve(&v2_path, true)
+            .expect("v2 index served during swap");
+        let v2_text = String::from_utf8(v2_html.body).unwrap();
+        assert!(v2_text.contains("\"camera\":[12,34]"));
+        assert!(host.server().serve(&v1_path, true).is_some());
         host.handle_message(&json!({"token": token, "type": "loaded", "document": doc2}));
+        assert!(host.pending_swap.is_none());
+        assert_eq!(host.loaded.as_ref().unwrap().document, doc2);
+        assert!(host.server().serve(&v1_path, true).is_none());
         let blocked_query = host.handle_message(&json!({
             "token": token,
             "type": "message",
@@ -1465,5 +1730,24 @@ mod tests {
                 ..
             })
         ));
+
+        let other = input(1, json!({}));
+        host.show(other);
+        assert!(host.pending_swap.is_none());
+        assert!(host.view_state.is_none());
+        assert_eq!(*host.view().reloads.borrow(), 1);
+        host.handle_message(&json!({"type": "ready"}));
+        let last_cmd = host.view().ran.borrow().last().unwrap().clone();
+        assert!(last_cmd.contains("\"swap\":false"));
+        let v3_path = load_path(&last_cmd);
+        let other_html = host
+            .server()
+            .serve(&v3_path, true)
+            .expect("other artifact served");
+        assert!(
+            !String::from_utf8(other_html.body)
+                .unwrap()
+                .contains("\"camera\":[12,34]")
+        );
     }
 }
