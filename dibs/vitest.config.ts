@@ -3,7 +3,7 @@ import { defineConfig } from "vitest/config";
 
 if (existsSync("/dev/shm")) process.env.TMPDIR = "/dev/shm";
 
-const onEachHost = ["test/projects.test.ts", "test/sign_in.test.ts", "test/tools.test.ts", "test/view.test.ts"];
+const onEachHost = ["test/api.test.ts", "test/projects.test.ts", "test/sign_in.test.ts", "test/tools.test.ts", "test/view.test.ts"];
 
 export default defineConfig({
   test: {

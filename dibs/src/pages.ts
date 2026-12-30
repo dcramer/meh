@@ -1,4 +1,5 @@
 import type { ConsentDescription } from "@cloudflare/workers-oauth-provider";
+import type { Project } from "./projects.ts";
 import type { BoardView } from "./view.ts";
 
 const POLICY = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'";
@@ -22,8 +23,6 @@ export function html(title: string, body: string, status: number, headers: Heade
     { status, headers },
   );
 }
-
-export type Project = { name: string; people?: string[]; agents?: number };
 
 const account = (login: string, links = "") =>
   `<nav aria-label="Account"><span class="signed" id="you">${escape(login)}</span>${links}<form method="post" action="/leave"><button>Sign out</button></form></nav>`;

@@ -129,6 +129,10 @@ export class Account implements Core {
     }
   }
 
+  async login(): Promise<string | undefined> {
+    return this.find()?.login;
+  }
+
   async repositories(): Promise<Repository[]> {
     if (!this.isKept) return [];
     return this.sql.exec<{ id: number; name: string }>("SELECT id, name FROM repositories ORDER BY used_at DESC, name COLLATE NOCASE").toArray();
