@@ -27,8 +27,9 @@ use meh_link::api::Line;
 use meh_proto::{
     content::{Data, Looks, texts},
     event::{
-        Awaited, BackgroundTask, Blocked, Checks, PlanItem, PlanStatus, PrState, PrStatus,
-        PullRequest, Sender, Step, StepKind, StepStatus, SubthreadEnd, Suggestion, TurnEnd, WakeUp,
+        Awaited, BackgroundTask, Blocked, Checks, ContextUsed, PlanItem, PlanStatus, PrState,
+        PrStatus, PullRequest, Sender, Step, StepKind, StepStatus, SubthreadEnd, Suggestion,
+        TurnEnd, WakeUp,
     },
     extension::ExtensionMetadata,
     profile::Harness,
@@ -1788,6 +1789,46 @@ async fn a_blocked_turn_that_ends_as_its_thread_is_archived_still_counts_as_bloc
     let turns = bench.worker.used_after(0, 9).unwrap().into_iter();
     let was_blocked: Vec<_> = turns.map(|turn| turn.did.unwrap().was_blocked).collect();
     assert_eq!(was_blocked, [Some(true)]);
+}
+
+#[tokio::test]
+async fn a_context_figure_is_logged_once_and_goes_with_the_session_it_was_about() {
+    let is_context = |kind: &EventKind| matches!(kind, EventKind::ContextUsed(_));
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let used = |tokens, window| {
+        EventKind::context_used(ContextUsed {
+            tokens,
+            window,
+            model: Some("big".into()),
+        })
+    };
+    for window in [Some(1_000), Some(1_000), None] {
+        bench.fake.say(used(400, window));
+    }
+    bench.says("Done.").await;
+    bench.finish().await;
+    assert_eq!(bench.times(thread, is_context), 1);
+
+    let cleared = || DurableOutput::Session("session-7".into());
+    bench.fake.durable(cleared());
+    let summary = bench.until(is_context).await;
+    assert_eq!(summary.context, Some(ContextUsed::default()));
+    bench.fake.durable(cleared());
+    bench.is_settled().await;
+    assert_eq!(bench.times(thread, is_context), 2, "it was unknown already");
+
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    bench.fake.say(used(400, None));
+    bench.finish().await;
+    bench.fake.0.lock().unwrap().gone.push("session-7".into());
+    bench.restart();
+    bench.say_as_a_person(thread, "three").await;
+    bench.started_over().await;
+    let summary = bench.until(is_context).await;
+    assert_eq!(summary.context, Some(ContextUsed::default()));
 }
 
 #[tokio::test]

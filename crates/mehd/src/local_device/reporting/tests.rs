@@ -1,6 +1,7 @@
 use super::*;
 use crate::{local_device::tests::with_a_thread, test_worker};
 use meh_link::api::{GatewayEnvelope, ThreadCommand, gateway_rpc};
+use meh_proto::event::{ContextUsed, Event, Response};
 use serde_json::Value;
 
 #[tokio::test]
@@ -216,4 +217,28 @@ async fn watching_a_thread_replays_live_status_under_backpressure() {
             _ => {}
         }
     }
+}
+
+#[tokio::test]
+async fn a_context_figure_reaches_the_gateway_even_with_nothing_after_it() {
+    let folder = meh_testing::TestDir::new();
+    let local_device = test_worker::local_device(&folder);
+    let thread = with_a_thread(&local_device, &folder).await;
+    let (target, summary) = local_device.0.worker.all().unwrap()[&thread].clone();
+    let reports = |kind| {
+        let update = Update::Event {
+            thread,
+            target,
+            event: Event {
+                seq: summary.seq,
+                at_ms: 1,
+                kind,
+            },
+            summary: Box::new(summary.clone()),
+        };
+        local_device.describe(update, &Watched::default())
+    };
+    let context = reports(EventKind::ContextUsed(ContextUsed::default()));
+    assert!(matches!(&context[..], [Report::Thread { .. }]));
+    assert!(reports(EventKind::Responded(Response::default())).is_empty());
 }

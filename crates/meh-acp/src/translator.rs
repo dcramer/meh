@@ -7,8 +7,8 @@ use meh_harness::{
 use meh_proto::{
     content::Block,
     event::{
-        Blocked, EventKind, FileChange, Live, PlanItem, PlanStatus, Step, StepKind, StepMcp,
-        StepStatus, TurnEnd, Usage,
+        Blocked, ContextUsed, EventKind, FileChange, Live, PlanItem, PlanStatus, Step, StepKind,
+        StepMcp, StepStatus, TurnEnd, Usage,
     },
     id::MessageId,
 };
@@ -147,6 +147,13 @@ impl Translator {
                 self.thought.clear();
                 let mut outputs = self.finish_message();
                 outputs.extend(told(self.response_timing.has_responded(now_ms)));
+                outputs.extend(update["used"].as_u64().map(|tokens| {
+                    Output::Event(EventKind::ContextUsed(ContextUsed {
+                        tokens,
+                        window: update["size"].as_u64(),
+                        model: None,
+                    }))
+                }));
                 outputs
             }
             _ => vec![],
@@ -614,9 +621,17 @@ mod tests {
         let next = agent.update(&chunk("\n\n", Some("b")), NOW);
         assert_eq!(texts(next), ["One."]);
         agent.update(&chunk("Two.", Some("b")), NOW);
+        let nothing = json!({"sessionUpdate": "usage_update"});
+        assert_eq!(texts(agent.update(&nothing, NOW)), ["Two."]);
+        assert_eq!(agent.update(&nothing, NOW), []);
         let usage = json!({"sessionUpdate": "usage_update", "used": 1, "size": 2});
-        assert_eq!(texts(agent.update(&usage, NOW)), ["Two."]);
-        assert!(agent.update(&usage, NOW).is_empty());
+        let used = ContextUsed {
+            tokens: 1,
+            window: Some(2),
+            model: None,
+        };
+        let context = Output::Event(EventKind::ContextUsed(used));
+        assert_eq!(agent.update(&usage, NOW), [context]);
     }
 
     #[test]
@@ -644,7 +659,7 @@ mod tests {
             ended_ms: NOW + 600,
             ..Response::default()
         };
-        assert_eq!(said.last(), Some(&EventKind::Responded(responded)));
+        assert!(said.contains(&EventKind::Responded(responded)));
         let all = said
             .iter()
             .filter(|kind| matches!(kind, EventKind::Responded(_)));

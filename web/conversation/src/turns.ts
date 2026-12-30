@@ -66,7 +66,7 @@ type Fresh = Item extends infer I ? (I extends Item ? Omit<I, "at" | "rev" | "wo
 
 const SAYS_NOTHING_OF_THE_TURN: ReadonlySet<Event["kind"]> = new Set([
   "message_edited", "message_removed", "message_held", "message_moved", "background",
-  "renamed", "pinned", "unread", "trying", "noted", "wake_ups", "responded", "checked_out", "blocked", "memory_changed",
+  "renamed", "pinned", "unread", "trying", "noted", "wake_ups", "responded", "context_used", "checked_out", "blocked", "memory_changed",
   "unknown",
 ]);
 
@@ -569,6 +569,7 @@ export class Turns {
       case "noted":
       case "wake_ups":
       case "responded":
+      case "context_used":
       case "checked_out":
       case "blocked":
       case "goal_set":

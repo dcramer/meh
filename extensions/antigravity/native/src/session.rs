@@ -1529,7 +1529,7 @@ mod tests {
     async fn next(outputs: &mut mpsc::UnboundedReceiver<Output>) -> EventKind {
         loop {
             match meh_testing::soon(outputs.recv()).await.unwrap() {
-                Output::Event(EventKind::Responded(_)) => {}
+                Output::Event(EventKind::Responded(_) | EventKind::ContextUsed(_)) => {}
                 Output::Event(kind) => return kind,
                 Output::SignedOut => panic!("signed out"),
                 _ => {}

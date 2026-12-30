@@ -241,6 +241,7 @@ impl State {
             Said::Compacted => event(EventKind::Compacted),
             Said::Retries { why } => vec![Output::Live(Live::Trouble { text: why })],
             Said::Used(used) => self.uses(checks::used(used)?),
+            Said::ContextUsed(used) => event(EventKind::context_used(used)),
             Said::Limits(its) if self.has_limits => {
                 vec![Output::Quota(limits::read(its.limits, now_ms())?)]
             }

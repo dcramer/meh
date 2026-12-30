@@ -23,6 +23,8 @@ const whatPiWouldGuess = (model, api) => {
   return {};
 };
 
+export const contextOf = (model) => (model.context > 0 ? model.context : DEFAULT_CONTEXT);
+
 const asPiWants = (model, api, address) => ({
   id: model.id,
   name: model.name,
@@ -35,7 +37,7 @@ const asPiWants = (model, api, address) => ({
   },
   input: model.sees_images ? ['text', 'image'] : ['text'],
   cost: NO_COST,
-  contextWindow: model.context > 0 ? model.context : DEFAULT_CONTEXT,
+  contextWindow: contextOf(model),
   maxTokens: model.longest_answer > 0 ? model.longest_answer : DEFAULT_MAX_TOKENS,
   ...whatPiWouldGuess(model, api),
 });

@@ -960,6 +960,11 @@ async fn acp_all_session_updates_tool_kinds_permissions_and_client_method_refusa
     );
     assert!(events.iter().any(|(m, _)| m == "thinking" || m == "thinks"));
     assert!(events.iter().any(|(m, _)| m == "used"));
+    let context = (
+        "context_used".to_owned(),
+        json!({"tokens": 100, "window": 1000}),
+    );
+    assert!(events.contains(&context));
     assert!(
         !events
             .iter()

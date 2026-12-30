@@ -152,6 +152,8 @@ export type Comes =
   | { "is": "cleared" }
   | { "is": "failed" };
 
+export type ContextUsed = { tokens: number, window?: number, model?: string };
+
 export type ConversationView = "transcript" | "summary";
 
 export type CutOff = "meh" | "agent" | "unknown";
@@ -184,6 +186,7 @@ export type EventKind =
   | { "kind": "wait_over", id: Id, end: WaitEnd, note: string }
   | { "kind": "step" } & Step
   | { "kind": "responded" } & Response
+  | { "kind": "context_used" } & ContextUsed
   | { "kind": "checked_out" } & CheckedOut
   | { "kind": "blocked" } & Blocked
   | { "kind": "background", tasks: Array<BackgroundTask> }

@@ -319,6 +319,11 @@ pub fn every_kind() -> Vec<EventKind> {
             helper: Some(text()),
             cut_off: true,
         }),
+        EventKind::ContextUsed(ContextUsed {
+            tokens: 1,
+            window: Some(2),
+            model: Some(text()),
+        }),
         EventKind::CheckedOut(CheckedOut {
             at: 1,
             commit: text(),
@@ -648,8 +653,9 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::SubthreadAdopted { .. } => 59,
             EventKind::ParentChanged { .. } => 60,
             EventKind::MemoryChanged { .. } => 61,
+            EventKind::ContextUsed(_) => 62,
         });
     }
-    assert_eq!(seen.len(), 62, "a kind is missing from the list");
+    assert_eq!(seen.len(), 63, "a kind is missing from the list");
     kinds
 }

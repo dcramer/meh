@@ -255,6 +255,7 @@ fn event_said(event: EventKind) -> Said {
             helper: its.helper,
             cut_off: its.cut_off,
         }),
+        EventKind::ContextUsed(used) => Said::ContextUsed(used),
         EventKind::Blocked(blocked) => Said::Blocked(blocked),
         EventKind::Background { tasks } => Said::Background { tasks },
         EventKind::WakeUps { wake_ups } => Said::WakeUps { wake_ups },

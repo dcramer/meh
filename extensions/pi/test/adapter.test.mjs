@@ -181,11 +181,13 @@ test('a turn is said whole, and only what is in the repository is read', { skip:
   const { adapter, can } = await begins();
   assert.equal(can.steer, true);
   assert.deepEqual(await turn(adapter, 'm1', 'run echo hi'), { how: 'finished' });
-  assert.deepEqual(adapter.kinds(), ['turn_began', 'heard', 'used', 'step', 'step', 'wrote', 'used', 'turn_ended']);
+  const responds = ['used', 'context_used'];
+  assert.deepEqual(adapter.kinds(), ['turn_began', 'heard', ...responds, 'step', 'step', 'wrote', ...responds, 'turn_ended']);
   const steps = adapter.said.filter(({ method }) => method === 'step').map(({ params }) => params);
   assert.deepEqual(steps.map(({ kind, subject, status }) => [kind, subject, status]), [['run', 'echo hi', 'running'], ['run', 'echo hi', 'done']]);
   assert.match(steps[1].result[0].text, /hi/);
   assert.deepEqual(adapter.said.findLast(({ method }) => method === 'used').params.usage, { input: 60, output: 10, cache_read: 40, cache_write: 0 });
+  assert.deepEqual(adapter.said.findLast(({ method }) => method === 'context_used').params, { tokens: 110, window: 200_000, model: 'acme/one' });
   const { headers, said } = asked.at(-1);
   assert.equal(headers.authorization, 'Bearer a-word');
   assert.equal(said.max_tokens, 64_000);
