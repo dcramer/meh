@@ -2779,7 +2779,10 @@ mod tests {
                         s.at,
                         s.is_on_main_tab(),
                         s.side.tabs.split_active_key().cloned(),
-                        sidebar::unread(&s.hub.read(cx).index).contains(&launch_thread),
+                        s.hub.read(cx).index.threads[&launch_thread]
+                            .summary
+                            .unread
+                            .is_some(),
                     )
                 });
                 assert_eq!(at, At::Thread(launch_sub));
