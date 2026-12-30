@@ -208,7 +208,7 @@ export class TurnView {
     this.#knowsHasThought = this.#hasThought;
     const isInTheList = isOpen && this.#isCalm && isDoingSomething(last!);
     const isInlineStatus = hasLastFold && !isOpen && this.#isCalm && turn.state === "running" && turn.workingSince !== null;
-    const now = turn.begun && !isOver && !isHeld && !isInTheList && (!isInlineStatus || this.#knowsHasThought) ? this.#now.el : null;
+    const now = turn.begun && (turn.state === "running" || turn.state === "paused") && !isOver && !isHeld && !isInTheList && (!isInlineStatus || this.#knowsHasThought) ? this.#now.el : null;
     if (now) {
       this.#now.show(turn, isOpen, isInlineStatus);
       nodes.push(now);

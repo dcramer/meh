@@ -215,7 +215,8 @@ export function stretches(turn: Turn): Stretch[] {
   }
   const last = body.at(-1);
   const goesOn = fromYou(last) || (isAsk(last) && isTold(last));
-  if (items.length || !found.length || goesOn) split(turn, items, { settled: turn.state === "done", steered }, found);
+  const hasLive = items.some((item) => (item.is === "said" && item.live) || (item.is === "steps" && item.steps.some(isRunning)));
+  if (items.length || !found.length || goesOn) split(turn, items, { settled: turn.state === "done" || (turn.state === "ahead" && !hasLive), steered }, found);
   bringDownPlan(turn, found);
   bringDownRunning(found);
   mergeWidgets(turn, found);

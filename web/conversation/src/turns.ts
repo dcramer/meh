@@ -299,13 +299,14 @@ export class Turns {
         const content = place(event.content, seq);
         const { turn, item } = this.#said(event.id) ?? {};
         if (turn && item) {
+          this.#markBegun(turn);
           Object.assign(item, { content, at, workedMs: workedAt(turn, at), live: false, seq });
           this.#touch(turn, item);
-        } else this.#say({ key: event.id, is: "said", content, live: false, messageId: event.id, seq }, at);
+        } else this.#say({ key: event.id, is: "said", content, live: false, messageId: event.id, seq }, at, this.#workTurn());
         break;
       }
       case "replied": {
-        const { turn, item } = this.#say({ key: event.id, is: "reply", content: place(event.content, seq), messageId: event.id, seq }, at);
+        const { turn, item } = this.#say({ key: event.id, is: "reply", content: place(event.content, seq), messageId: event.id, seq }, at, this.#workTurn());
         this.#startClock(turn, at);
         turn.answer = item;
         this.news++;
@@ -315,13 +316,13 @@ export class Turns {
         this.#step(event, at, seq);
         break;
       case "shown": {
-        const turn = this.#working();
+        const turn = this.#workTurn();
         this.#startClock(turn, at);
         this.#standAlone(turn, place(event.content, seq), String(seq), event.by, at);
         break;
       }
       case "screen_used": {
-        const turn = this.#working();
+        const turn = this.#workTurn();
         const { by, id, title, about = "" } = event;
         const [placed] = place(event.content, seq);
         const screen = `${by}/${id}`;
@@ -338,7 +339,7 @@ export class Turns {
         break;
       }
       case "plan": {
-        const turn = this.#working();
+        const turn = this.#workTurn();
         this.#startClock(turn, at);
         if (turn.plan) {
           turn.plan.items = event.items;
@@ -348,7 +349,7 @@ export class Turns {
         break;
       }
       case "compacted":
-        this.#say({ key, is: "note", isWork: true, text: "Compacted the conversation to make room." }, at);
+        this.#say({ key, is: "note", isWork: true, text: "Compacted the conversation to make room." }, at, this.#workTurn());
         break;
       case "waiting":
         this.#waits.set(event.id, event);
@@ -463,7 +464,7 @@ export class Turns {
       case "subthread_started": {
         const { thread, title } = event;
         this.#began.set(thread, { title, at });
-        this.#say({ key, is: "contact", did: "began", thread, title, message: "", files: (event.files ?? []).filter(isFile) }, at);
+        this.#say({ key, is: "contact", did: "began", thread, title, message: "", files: (event.files ?? []).filter(isFile) }, at, this.#workTurn());
         break;
       }
       case "subthread_adopted":
@@ -478,14 +479,14 @@ export class Turns {
         this.#leaveOutWhatResultsSay();
         break;
       case "thread_told":
-        this.#say({ key, is: "contact", did: "told", thread: event.thread, title: event.title, message: event.message, files: (event.files ?? []).filter(isFile) }, at);
+        this.#say({ key, is: "contact", did: "told", thread: event.thread, title: event.title, message: event.message, files: (event.files ?? []).filter(isFile) }, at, this.#workTurn());
         break;
       case "thread_read":
       case "thread_stopped": {
         const did = event.kind === "thread_read" ? "read" : "stopped";
         const last = this.last && this.#latest(this.last);
         const isAgain = last?.is === "contact" && last.did === did && last.thread === event.thread;
-        if (!isAgain) this.#say({ key, is: "contact", did, thread: event.thread, title: event.title, message: "", files: [] }, at);
+        if (!isAgain) this.#say({ key, is: "contact", did, thread: event.thread, title: event.title, message: "", files: [] }, at, this.#workTurn());
         break;
       }
       case "model_changed": {
@@ -582,11 +583,12 @@ export class Turns {
     this.begin();
     const turn = this.last;
     if (!turn || turn.state === "done") return;
+    this.#markBegun(turn);
     const known = this.#said(live.message)?.item;
     if (!known) {
       const block: Block = { type: "text", text: live.append };
       const content = [{ block, ref: { seq: 0, index: 0 } }];
-      this.#say({ key: live.message, is: "said", content, live: true, messageId: live.message, seq: 0 }, at);
+      this.#say({ key: live.message, is: "said", content, live: true, messageId: live.message, seq: 0 }, at, turn);
     } else if (known.live) {
       const block = known.content[0]!.block as Extract<Block, { type: "text" }>;
       block.text += live.append;
@@ -602,7 +604,7 @@ export class Turns {
   }
 
   #skip({ seq, last, steps, files }: Extract<Event, { kind: "skipped" }>, at: number) {
-    const turn = this.#working();
+    const turn = this.#workTurn();
     this.#startClock(turn, at);
     this.#endStepGroups(turn);
     for (const file of files ?? []) change(turn, file, 1);
@@ -618,6 +620,24 @@ export class Turns {
 
   #working(): Turn {
     return this.last ?? this.#open("0");
+  }
+
+  #workTurn(): Turn {
+    const turn = this.#working();
+    this.#markBegun(turn);
+    return turn;
+  }
+
+  #markBegun(turn: Turn) {
+    if (turn.begun) return;
+    turn.leadCount = turn.items.findLastIndex((item) => item.is === "message" || isNews(item)) + 1;
+    turn.begun = true;
+    for (const item of turn.items.slice(turn.leadCount)) {
+      if (item.is !== "note" || item.isOutcome) continue;
+      item.isWork = true;
+      this.#touch(turn, item);
+    }
+    this.#touch(turn);
   }
 
   #showResult({ thread, title, summary, end, waits_for_you, shown }: Extract<EventKind, { kind: "subthread_finished" }>, turn: Turn, key: string, at: number) {
@@ -712,7 +732,7 @@ export class Turns {
   #taking(seq: number): Turn {
     const { last } = this;
     if (last?.state === "running") return last;
-    const joins = last?.state === "ahead" && (!last.items.length || last.items.some((item) => item.is === "message"));
+    const joins = last?.state === "ahead" && !last.begun && (!last.items.length || last.items.some((item) => item.is === "message"));
     return joins ? last : this.#open(String(seq));
   }
 
@@ -735,15 +755,7 @@ export class Turns {
       return;
     }
     const turn = this.#between(seq);
-    if (!turn.begun) {
-      turn.leadCount = turn.items.findLastIndex((item) => item.is === "message" || isNews(item)) + 1;
-      turn.begun = true;
-      for (const item of turn.items.slice(turn.leadCount)) {
-        if (item.is !== "note" || item.isOutcome) continue;
-        item.isWork = true;
-        this.#touch(turn, item);
-      }
-    }
+    this.#markBegun(turn);
     turn.state = "running";
     turn.workingSince = at;
     this.#worked = turn;
@@ -873,7 +885,7 @@ export class Turns {
   }
 
   #step(event: Extract<Event, { kind: "step" }>, at: number, seq: number) {
-    const now = this.#working();
+    const now = this.#workTurn();
     const { seq: _seq, at_ms: _at, kind: _kind, ...what } = event;
     const known = this.#begun(event, now);
     const began = known ? known.step.began : event.status === "running" ? at : null;

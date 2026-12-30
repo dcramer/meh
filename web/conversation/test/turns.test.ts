@@ -1468,3 +1468,54 @@ test("a changed memory is a quiet line that doesn't start or end a turn", () => 
   assert.deepEqual(turns.all.map(({ state }) => state), ["done", "ahead"]);
   assert.equal(only(turns.all.flatMap(({ items }) => items), "note").text, "Memory updated");
 });
+
+test("agent work arriving without turn_started still folds under Worked for", () => {
+  const subDone = (thread: string, title: string): EventKind => ({ kind: "subthread_finished", thread, title, summary: "Done.", end: "finished" });
+  const readSub = (thread: string, title: string): EventKind => ({ kind: "thread_read", thread, title });
+  const events: EventKind[] = [
+    you("a"), started, said("m0", "Waiting."), finished,
+    note("Background task finished."),
+    step("s1", "run", "mise look see"),
+    said("m1", "Exercising cmdk."),
+    step("s2", "read", "cmdk.png"),
+    said("m2", "Checked screenshots."),
+    subDone("sub1", "Review (Astra)"),
+    readSub("sub1", "Review (Astra)"),
+    step("s3", "other", "Manage task"),
+    said("m3", "Astra finished."),
+  ];
+  const turns = turnsOf(...events);
+  assert.equal(turns.all.length, 2);
+  const autonomous = turns.all[1]!;
+  assert.equal(autonomous.begun, true);
+  assert.deepEqual(is(lead(autonomous)), []);
+  assert.deepEqual(clusters(autonomous), [
+    [["note", "steps"], ["m1"], true],
+    [["steps"], ["m2"], true],
+    [["subthreads", "contact", "steps"], ["m3"], true],
+  ]);
+
+  const laterStarted = turnsOf(...events, started, step("s4", "read", "a.rs"), said("m4", "Fixed."), finished).all[1]!;
+  assert.deepEqual(is(lead(laterStarted)), []);
+  assert.deepEqual(clusters(laterStarted), [
+    [["note", "steps"], ["m1"], true],
+    [["steps"], ["m2"], true],
+    [["subthreads", "contact", "steps"], ["m3"], true],
+    [["steps"], ["m4"], true],
+  ]);
+
+  const withNext = turnsOf(...events, you("b"), started, said("m5", "On it."), finished);
+  assert.equal(withNext.all.length, 3);
+  assert.deepEqual(is(lead(withNext.all[2]!)), ["message"]);
+
+  const trailingStep = turnsOf(you("a"), started, said("m0", "Waiting."), finished, subDone("sub0", "Early"), step("s1", "run", "ls")).all[1]!;
+  assert.deepEqual(is(lead(trailingStep)), ["subthreads"]);
+  assert.deepEqual(clusters(trailingStep), [[["steps"], [], true]]);
+
+  const liveAhead = turnsOf(you("a"), started, said("m0", "Waiting."), finished, note("Woke up."));
+  liveAhead.hear({ live: "text", message: "draft", append: "Streaming" }, 5 * MINUTE);
+  assert.deepEqual(stretches(liveAhead.last!).map(({ settled, answer }) => [settled, answer]), [[false, null]]);
+
+  const runningSlice = turnsOf(step("s1", "run", "cargo test", { status: "running" })).last!;
+  assert.deepEqual(stretches(runningSlice).map(({ settled }) => settled), [false]);
+});

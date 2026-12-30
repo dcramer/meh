@@ -36,7 +36,7 @@ use steer_read_point::SteerReadPoint;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     process::{Child, Command},
-    sync::mpsc,
+    sync::{Notify, mpsc},
     time::Instant,
 };
 
@@ -45,6 +45,7 @@ const SCHEDULE: &str = "schedule";
 const WORKFLOW: &str = "run_workflow";
 const WORKFLOW_ENDS_WITHIN: Duration = Duration::from_hours(24);
 const MAY_GO_ON_WITHIN: Duration = Duration::from_mins(10);
+const AUTONOMOUS_SETTLE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -267,6 +268,13 @@ struct State {
     takes_no_more: bool,
     was_stopped: bool,
     has_had_a_turn: bool,
+    autonomous_turn: bool,
+    adopted_autonomous: bool,
+    autonomous_generating: bool,
+    awaiting_model_after_tool: bool,
+    autonomous_calls: BTreeSet<String>,
+    autonomous_deadline: Option<Instant>,
+    suppress_autonomous_until: Option<Instant>,
     schedules: BTreeSet<String>,
     stays_until: Option<Instant>,
     elicitations: VecDeque<PendingElicitation>,
@@ -275,6 +283,113 @@ struct State {
 }
 
 impl State {
+    fn in_turn(&self) -> bool {
+        !self.asked.is_empty() || self.autonomous_turn
+    }
+
+    fn is_suppressing_autonomous(&self) -> bool {
+        self.suppress_autonomous_until
+            .is_some_and(|until| Instant::now() < until)
+    }
+
+    fn clear_autonomous(&mut self) {
+        self.autonomous_turn = false;
+        self.autonomous_generating = false;
+        self.awaiting_model_after_tool = false;
+        self.autonomous_calls.clear();
+        self.autonomous_deadline = None;
+    }
+
+    fn refresh_autonomous_deadline(&mut self) {
+        if !self.autonomous_turn
+            || !self.asked.is_empty()
+            || !self.autonomous_calls.is_empty()
+            || !self.elicitations.is_empty()
+        {
+            self.autonomous_deadline = None;
+            return;
+        }
+        let wait = if self.autonomous_generating {
+            MAY_GO_ON_WITHIN
+        } else {
+            AUTONOMOUS_SETTLE
+        };
+        self.autonomous_deadline = Some(Instant::now() + wait);
+    }
+
+    fn observe_autonomous(&mut self, update: &Value, was_schedule: bool) {
+        let Some(kind) = update["sessionUpdate"].as_str() else {
+            self.refresh_autonomous_deadline();
+            return;
+        };
+        match kind {
+            "agent_thought_chunk" | "agent_message_chunk" => {
+                if update["content"]["text"]
+                    .as_str()
+                    .is_some_and(|text| !text.trim().is_empty())
+                {
+                    if self.autonomous_calls.is_empty() {
+                        self.awaiting_model_after_tool = false;
+                    }
+                    self.autonomous_generating = true;
+                }
+            }
+            "plan" => {
+                self.autonomous_generating = true;
+            }
+            "tool_call" => {
+                if let Some(id) = update["toolCallId"].as_str()
+                    && !was_schedule
+                    && update["name"].as_str() != Some(SCHEDULE)
+                    && !self.schedules.contains(id)
+                {
+                    if matches!(update["status"].as_str(), Some("completed" | "failed")) {
+                        self.autonomous_calls.remove(id);
+                        self.awaiting_model_after_tool = true;
+                        if self.autonomous_calls.is_empty() {
+                            self.autonomous_generating = true;
+                        }
+                    } else {
+                        self.autonomous_calls.insert(id.to_owned());
+                        self.awaiting_model_after_tool = true;
+                        self.autonomous_generating = false;
+                    }
+                }
+            }
+            "tool_call_update" => {
+                if let Some(id) = update["toolCallId"].as_str()
+                    && !was_schedule
+                    && update["name"].as_str() != Some(SCHEDULE)
+                    && !self.schedules.contains(id)
+                {
+                    if matches!(update["status"].as_str(), Some("completed" | "failed")) {
+                        self.autonomous_calls.remove(id);
+                        self.awaiting_model_after_tool = true;
+                        if self.autonomous_calls.is_empty() {
+                            self.autonomous_generating = true;
+                        }
+                    } else {
+                        self.autonomous_calls.insert(id.to_owned());
+                        self.awaiting_model_after_tool = true;
+                        self.autonomous_generating = false;
+                    }
+                }
+            }
+            "usage_update" => {
+                if self.autonomous_calls.is_empty()
+                    && std::mem::take(&mut self.awaiting_model_after_tool)
+                {
+                    self.autonomous_generating = true;
+                } else {
+                    self.awaiting_model_after_tool = false;
+                    self.autonomous_generating = false;
+                }
+            }
+            _ => {}
+        }
+        self.refresh_autonomous_deadline();
+    }
+
     fn sees(&mut self, update: &Value) {
         let name = update["name"].as_str();
         if let (Some(SCHEDULE), Some(id)) = (name, update["toolCallId"].as_str()) {
@@ -282,6 +397,10 @@ impl State {
                 Some("completed" | "failed") => self.schedules.remove(id),
                 _ => self.schedules.insert(id.to_owned()),
             };
+        } else if let Some(id) = update["toolCallId"].as_str()
+            && matches!(update["status"].as_str(), Some("completed" | "failed"))
+        {
+            self.schedules.remove(id);
         }
         let stays = if name == Some(WORKFLOW) {
             WORKFLOW_ENDS_WITHIN
@@ -296,7 +415,7 @@ impl State {
     fn is_done(&self) -> bool {
         let may_go_on = self.stays_until.is_some_and(|until| Instant::now() < until);
         let goes_on = may_go_on || !self.schedules.is_empty() || !self.elicitations.is_empty();
-        self.has_had_a_turn && self.asked.is_empty() && !goes_on
+        self.has_had_a_turn && !self.in_turn() && !goes_on
     }
 
     fn next_question_id(&mut self) -> QuestionId {
@@ -430,6 +549,27 @@ fn works(update: &Value) -> bool {
     acp::is_activity(update)
 }
 
+fn starts_autonomous(update: &Value, is_schedule: bool) -> bool {
+    match update["sessionUpdate"].as_str() {
+        Some("agent_message_chunk" | "agent_thought_chunk") => update["content"]["text"]
+            .as_str()
+            .is_some_and(|text| !text.trim().is_empty()),
+        Some("tool_call") => !is_schedule && update["name"].as_str() != Some(SCHEDULE),
+        Some("plan") => true,
+        _ => false,
+    }
+}
+
+fn is_turn_output(output: &Output) -> bool {
+    matches!(
+        output,
+        Output::Live(meh_proto::event::Live::Text { .. } | meh_proto::event::Live::Thinking { .. })
+            | Output::Event(
+                EventKind::AgentMessage { .. } | EventKind::Step(_) | EventKind::Plan { .. }
+            )
+    )
+}
+
 fn heard(handover: String) -> Output {
     Output::Heard {
         handover,
@@ -442,6 +582,7 @@ pub struct Session {
     id: String,
     options: tokio::sync::Mutex<Value>,
     state: Arc<Mutex<State>>,
+    wake: Arc<Notify>,
     folder: PathBuf,
     own_names: BTreeMap<String, String>,
     outputs: mpsc::WeakUnboundedSender<Output>,
@@ -484,11 +625,13 @@ impl Session {
         config_options::apply_choice(&peer, &id, &mut config, &options.choice).await?;
         let (outputs, receiver) = mpsc::unbounded_channel();
         let state = Arc::new(Mutex::new(State::default()));
+        let wake = Arc::new(Notify::new());
         let pump = Pump {
             peer: peer.clone(),
             translator: translator(options.folder.clone()),
             session: id.clone(),
             state: state.clone(),
+            wake: wake.clone(),
             outputs,
         };
         let session = Self {
@@ -496,6 +639,7 @@ impl Session {
             id,
             options: config.into(),
             state,
+            wake,
             folder: options.folder,
             own_names,
             outputs: pump.outputs.downgrade(),
@@ -529,21 +673,35 @@ impl Session {
         let prompt = self.input(content);
         let mut state = self.state.lock().unwrap();
         state.was_stopped = false;
+        state.suppress_autonomous_until = None;
+        state.adopted_autonomous = false;
         state.asked_ms = now_ms();
         self.ask(&mut state, handover, prompt, true)?;
-        if let Some(outputs) = self.outputs.upgrade() {
+        let already_in_turn = state.autonomous_turn;
+        state.clear_autonomous();
+        if !already_in_turn && let Some(outputs) = self.outputs.upgrade() {
             let _ = outputs.send(Output::Event(EventKind::TurnStarted));
         }
+        drop(state);
+        self.wake.notify_one();
         Ok(())
     }
 
     fn steer(&self, handover: &str, content: &[Block]) -> Result<()> {
         let prompt = self.input(content);
         let mut state = self.state.lock().unwrap();
-        if state.asked.is_empty() || state.was_stopped {
+        if !state.in_turn() || state.was_stopped {
             return Err(SessionError::NotRunning);
         }
-        self.ask(&mut state, handover, prompt, false)
+        let was_autonomous = state.autonomous_turn && state.asked.is_empty();
+        self.ask(&mut state, handover, prompt, false)?;
+        if was_autonomous {
+            state.adopted_autonomous = true;
+        }
+        state.clear_autonomous();
+        drop(state);
+        self.wake.notify_one();
+        Ok(())
     }
 
     fn ask(&self, state: &mut State, handover: &str, prompt: Value, is_first: bool) -> Result<()> {
@@ -567,7 +725,7 @@ impl Session {
 
     fn interrupt(&self) -> Result<()> {
         let mut state = self.state.lock().unwrap();
-        if state.asked.is_empty() {
+        if !state.in_turn() {
             return Err(SessionError::NotRunning);
         }
         state.was_stopped = true;
@@ -577,8 +735,14 @@ impl Session {
                 let _ = outputs.send(output);
             }
         }
+        let autonomous = state.autonomous_turn && state.asked.is_empty();
+        drop(state);
         let cancel = json!({"sessionId": self.id});
-        Ok(self.peer.notify("session/cancel", cancel)?)
+        let sent = self.peer.notify("session/cancel", cancel);
+        if autonomous {
+            self.wake.notify_one();
+        }
+        Ok(sent?)
     }
 
     fn answer(&self, question: QuestionId, answer: &str) -> Result<()> {
@@ -624,6 +788,15 @@ impl Session {
                     .in_flight_answers
                     .push((pending.tool_call_id, pending.answered_handovers));
                 state.emit_next_question(&outputs);
+                let autonomous = state.autonomous_turn;
+                if autonomous && state.elicitations.is_empty() {
+                    state.autonomous_generating = true;
+                    state.refresh_autonomous_deadline();
+                }
+                drop(state);
+                if autonomous {
+                    self.wake.notify_one();
+                }
             }
         }
         Ok(())
@@ -657,6 +830,15 @@ impl Session {
             .in_flight_answers
             .push((pending.tool_call_id, vec![question.to_string()]));
         state.emit_next_question(&outputs);
+        let autonomous = state.autonomous_turn;
+        if autonomous && state.elicitations.is_empty() {
+            state.autonomous_generating = true;
+            state.refresh_autonomous_deadline();
+        }
+        drop(state);
+        if autonomous {
+            self.wake.notify_one();
+        }
         Ok(())
     }
 }
@@ -666,42 +848,35 @@ struct Pump {
     translator: Translator,
     session: String,
     state: Arc<Mutex<State>>,
+    wake: Arc<Notify>,
     outputs: mpsc::UnboundedSender<Output>,
 }
 
 impl Pump {
     async fn run(mut self, mut incoming: mpsc::UnboundedReceiver<Incoming>) {
-        while let Some(message) = incoming.recv().await {
-            match message {
-                Incoming::Notification { method, params } => {
-                    if method == "session/update" && params["sessionId"] == self.session.as_str() {
-                        let update = &params["update"];
-                        let (heard, asked_ms, may_continue) = {
-                            let mut state = self.state.lock().unwrap();
-                            state.sees(update);
-                            let is_asked = !state.asked.is_empty();
-                            let heard = state.observe(update);
-                            let may_continue = update["sessionUpdate"] == "usage_update"
-                                && state.is_mid_sentence_with_waiting_steer();
-                            (heard, is_asked.then_some(state.asked_ms), may_continue)
-                        };
-                        if may_continue && heard.is_empty() {
-                            continue;
-                        }
-                        if !heard.is_empty() {
-                            let mut outputs = self.translator.finish_message();
-                            outputs.extend(heard);
-                            self.tell(outputs);
-                        }
-                        if let Some(asked_ms) = asked_ms {
-                            self.translator.begins(asked_ms);
-                        }
-                        let outputs = self.translator.update(update, now_ms());
-                        self.tell(outputs);
+        loop {
+            let deadline = self.state.lock().unwrap().autonomous_deadline;
+            let settle = async {
+                match deadline {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                message = incoming.recv() => match message {
+                    Some(message) => self.handle(message),
+                    None => break,
+                },
+                () = self.wake.notified() => {
+                    let stop = {
+                        let state = self.state.lock().unwrap();
+                        state.autonomous_turn && state.asked.is_empty() && state.was_stopped
+                    };
+                    if stop {
+                        self.finish_autonomous_turn();
                     }
                 }
-                Incoming::Request { id, method, params } => self.request(id, &method, &params),
-                Incoming::Reply { id, result } => self.reply(id, result),
+                () = settle => self.finish_autonomous_turn(),
             }
         }
         let (was_stopped, dropped) = {
@@ -713,7 +888,9 @@ impl Pump {
                 .map(Output::Dropped)
                 .collect();
             dropped.extend(state.drain_in_flight_answers(false));
-            if std::mem::take(&mut state.asked).is_empty() {
+            let had_turn = !std::mem::take(&mut state.asked).is_empty() || state.autonomous_turn;
+            state.clear_autonomous();
+            if !had_turn {
                 drop(state);
                 self.tell(dropped);
                 return;
@@ -731,6 +908,142 @@ impl Pump {
         outputs.push(Output::CutOff(
             "Antigravity stopped unexpectedly".to_owned(),
         ));
+        self.tell(outputs);
+    }
+
+    fn handle(&mut self, message: Incoming) {
+        match message {
+            Incoming::Notification { method, params } => {
+                if method == "session/update" && params["sessionId"] == self.session.as_str() {
+                    self.update(&params["update"]);
+                }
+            }
+            Incoming::Request { id, method, params } => self.request(id, &method, &params),
+            Incoming::Reply { id, result } => self.reply(id, result),
+        }
+    }
+
+    fn update(&mut self, update: &Value) {
+        let now = now_ms();
+        let (heard, asked_ms, may_continue, started_autonomous, skip_suppressed, was_schedule) = {
+            let mut state = self.state.lock().unwrap();
+            let is_asked = !state.asked.is_empty();
+            let skip_suppressed = !is_asked
+                && !state.autonomous_turn
+                && (state.was_stopped || state.is_suppressing_autonomous())
+                && update["sessionUpdate"] != "session_info_update";
+            if skip_suppressed {
+                (Vec::new(), None, false, false, true, false)
+            } else {
+                let was_schedule = update["name"].as_str() == Some(SCHEDULE)
+                    || update["toolCallId"]
+                        .as_str()
+                        .is_some_and(|id| state.schedules.contains(id));
+                state.sees(update);
+                let started_autonomous =
+                    !is_asked && !state.autonomous_turn && starts_autonomous(update, was_schedule);
+                if started_autonomous {
+                    state.autonomous_turn = true;
+                    state.asked_ms = now;
+                    state.read_point.prompt_started();
+                }
+                if state.autonomous_turn {
+                    state.observe_autonomous(update, was_schedule);
+                }
+                let heard = state.observe(update);
+                let may_continue = update["sessionUpdate"] == "usage_update"
+                    && state.is_mid_sentence_with_waiting_steer();
+                let is_named_call_update = !state.in_turn()
+                    && update["sessionUpdate"] == "tool_call_update"
+                    && ["title", "name"].iter().any(|key| update[*key].is_string());
+                let asked_ms = if state.in_turn() {
+                    Some(state.asked_ms)
+                } else if is_named_call_update {
+                    Some(now)
+                } else {
+                    None
+                };
+                (
+                    heard,
+                    asked_ms,
+                    may_continue,
+                    started_autonomous,
+                    false,
+                    was_schedule,
+                )
+            }
+        };
+        if skip_suppressed {
+            return;
+        }
+        if may_continue && heard.is_empty() {
+            return;
+        }
+        if started_autonomous {
+            self.tell(vec![Output::Event(EventKind::TurnStarted)]);
+        }
+        if !heard.is_empty() {
+            let mut outputs = self.translator.finish_message();
+            outputs.extend(heard);
+            self.tell(outputs);
+        }
+        if let Some(asked_ms) = asked_ms {
+            self.translator.begins(asked_ms);
+        }
+        let outputs = self.translator.update(update, now);
+        if outputs.is_empty() {
+            return;
+        }
+        let needs_start = !started_autonomous && outputs.iter().any(is_turn_output) && {
+            let mut state = self.state.lock().unwrap();
+            if !state.in_turn() && !state.was_stopped && !state.is_suppressing_autonomous() {
+                state.autonomous_turn = true;
+                state.asked_ms = now;
+                state.read_point.prompt_started();
+                state.observe_autonomous(update, was_schedule);
+                true
+            } else {
+                false
+            }
+        };
+        if needs_start {
+            self.tell(vec![Output::Event(EventKind::TurnStarted)]);
+        }
+        self.tell(outputs);
+    }
+
+    fn finish_autonomous_turn(&mut self) {
+        let (was_stopped, settled, restores_steer) = {
+            let mut state = self.state.lock().unwrap();
+            if !state.autonomous_turn || !state.asked.is_empty() {
+                return;
+            }
+            state.clear_autonomous();
+            state.read_point.cleared();
+            state.has_had_a_turn = true;
+            let was_stopped = std::mem::take(&mut state.was_stopped);
+            if was_stopped {
+                state.suppress_autonomous_until = Some(Instant::now() + AUTONOMOUS_SETTLE);
+            }
+            let restores_steer = std::mem::take(&mut state.takes_no_more);
+            let mut settled = if was_stopped {
+                state.cancel_elicitations(&self.peer)
+            } else {
+                Vec::new()
+            };
+            settled.extend(state.drain_in_flight_answers(!was_stopped));
+            (was_stopped, settled, restores_steer)
+        };
+        let mut outputs = Vec::new();
+        if restores_steer {
+            outputs.push(Output::Capabilities(CAPABILITIES));
+        }
+        let mut end = self.translator.finish(was_stopped, now_ms());
+        if !settled.is_empty() {
+            let at = end.len().saturating_sub(1);
+            end.splice(at..at, settled);
+        }
+        outputs.extend(end);
         self.tell(outputs);
     }
 
@@ -790,7 +1103,9 @@ impl Pump {
         let is_heard = settled
             .iter()
             .any(|output| matches!(output, Output::Heard { .. }));
-        if state.asked.is_empty() || is_heard || !may_continue {
+        let returns_to_autonomous =
+            state.asked.is_empty() && is_busy && state.adopted_autonomous && !state.was_stopped;
+        if (state.asked.is_empty() && !returns_to_autonomous) || is_heard || !may_continue {
             outputs.splice(0..0, self.translator.finish_message());
         }
         if !state.has_waiting_steer() {
@@ -800,11 +1115,25 @@ impl Pump {
             self.translator.reply(result);
         }
         if state.asked.is_empty() {
+            let was_adopted = std::mem::take(&mut state.adopted_autonomous);
+            if returns_to_autonomous {
+                state.autonomous_turn = true;
+                state.autonomous_generating = true;
+                state.refresh_autonomous_deadline();
+                outputs.extend(settled);
+                drop(state);
+                self.tell(outputs);
+                return;
+            }
+            let was_stopped = std::mem::take(&mut state.was_stopped);
+            if was_adopted && was_stopped {
+                state.suppress_autonomous_until = Some(Instant::now() + AUTONOMOUS_SETTLE);
+            }
             let cancelled_elicitations = state.cancel_elicitations(&self.peer);
             let final_answers = state.drain_in_flight_answers(ended_cleanly);
             let deferred = std::mem::take(&mut state.deferred_steers);
             let deferred_outputs = deferred.into_iter().map(|handover| {
-                if state.was_stopped || was_cancelled {
+                if was_stopped || was_cancelled {
                     Output::Dropped(handover)
                 } else {
                     heard(handover)
@@ -819,7 +1148,7 @@ impl Pump {
             if std::mem::take(&mut state.takes_no_more) {
                 outputs.push(Output::Capabilities(CAPABILITIES));
             }
-            let mut end = self.translator.finish(state.was_stopped, now_ms());
+            let mut end = self.translator.finish(was_stopped, now_ms());
             if !end_settled.is_empty() {
                 let at = end.len().saturating_sub(1);
                 end.splice(at..at, end_settled);
@@ -840,7 +1169,7 @@ impl Pump {
                 return;
             }
             let mut state = self.state.lock().unwrap();
-            if state.asked.is_empty() || state.was_stopped {
+            if !state.in_turn() || state.was_stopped {
                 let _ = self.peer.respond(id, cancel_result());
                 return;
             }
@@ -867,6 +1196,7 @@ impl Pump {
                         form: FormState::new(fields),
                         answered_handovers: Vec::new(),
                     });
+                    state.autonomous_deadline = None;
                     state.emit_next_question(&self.outputs);
                 }
             }
@@ -1375,13 +1705,13 @@ mod tests {
     async fn words_still_buffered_when_work_begins_land_before_the_delivery() {
         let (session, mut outputs, mut agy) = started().await;
         agy.writes("From before.").await;
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
         assert_eq!(text_of_live(outputs.recv().await), "From before.");
         session
             .send(HANDOVER, &says("Fix it."), &choice("", None))
             .await
             .unwrap();
         let asked = agy.hears("session/prompt").await;
-        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
         agy.writes("Fixing.").await;
         let Some(Output::Event(message)) = outputs.recv().await else {
             panic!("expected the earlier message before delivery")
@@ -2826,5 +3156,269 @@ mod tests {
         remove_hooks(&settings).unwrap();
         remove_hooks(&settings).unwrap();
         assert!(!settings.join(PLUGIN).exists());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn autonomous_wakeup_after_prompt_emits_turn_started_and_turn_finished() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(HANDOVER, &says("Start checks."), &choice("", None))
+            .await
+            .unwrap();
+        let first = agy.hears("session/prompt").await;
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+        agy.writes("Waiting for background command.").await;
+        agy.answer(&first, json!({"stopReason": "end_turn"})).await;
+        assert_eq!(
+            text(&next(&mut outputs).await),
+            "Waiting for background command."
+        );
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                ..
+            }
+        ));
+
+        agy.writes("\n\n").await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(outputs.try_recv().is_err());
+
+        agy.update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "bg1",
+            "title": "Run checks",
+            "kind": "execute",
+            "status": "in_progress",
+            "rawInput": {"CommandLine": "mise look see"}
+        }))
+        .await;
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::Step(step) if step.id == "bg1" && step.status == meh_proto::event::StepStatus::Running
+        ));
+
+        agy.update(json!({"sessionUpdate": "usage_update", "used": 10, "size": 100}))
+            .await;
+        tokio::time::sleep(AUTONOMOUS_SETTLE + Duration::from_secs(1)).await;
+        while let Ok(output) = outputs.try_recv() {
+            assert!(
+                !matches!(output, Output::Event(EventKind::TurnFinished { .. })),
+                "tool still running: {output:?}"
+            );
+        }
+
+        agy.update(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "bg1",
+            "status": "completed"
+        }))
+        .await;
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::Step(step) if step.id == "bg1" && step.status == meh_proto::event::StepStatus::Done
+        ));
+        agy.update(json!({"sessionUpdate": "usage_update", "used": 15, "size": 100}))
+            .await;
+        tokio::time::sleep(AUTONOMOUS_SETTLE + Duration::from_secs(5)).await;
+        while let Ok(output) = outputs.try_recv() {
+            assert!(
+                !matches!(output, Output::Event(EventKind::TurnFinished { .. })),
+                "model still thinking after tool step usage_update: {output:?}"
+            );
+        }
+
+        agy.update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "sched1",
+            "name": "schedule",
+            "title": "Schedule",
+            "kind": "other",
+            "status": "in_progress"
+        }))
+        .await;
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::Step(step) if step.id == "sched1"
+        ));
+        agy.update(json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "sched1",
+            "status": "in_progress"
+        }))
+        .await;
+
+        agy.writes("Screenshots checked; waiting on reviews.").await;
+        agy.update(json!({"sessionUpdate": "usage_update", "used": 20, "size": 100}))
+            .await;
+        assert_eq!(
+            text(&next(&mut outputs).await),
+            "Screenshots checked; waiting on reviews."
+        );
+        tokio::time::sleep(AUTONOMOUS_SETTLE + Duration::from_millis(1)).await;
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::Step(step) if step.id == "sched1"
+        ));
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                ..
+            }
+        ));
+
+        agy.writes("Second wakeup.").await;
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+        agy.update(json!({"sessionUpdate": "usage_update", "used": 30, "size": 100}))
+            .await;
+        assert_eq!(text(&next(&mut outputs).await), "Second wakeup.");
+        tokio::time::sleep(AUTONOMOUS_SETTLE + Duration::from_millis(1)).await;
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn autonomous_turn_can_be_steered_and_interrupted() {
+        let (session, mut outputs, mut agy) = started().await;
+        session
+            .send(HANDOVER, &says("Run in background."), &choice("", None))
+            .await
+            .unwrap();
+        let first = agy.hears("session/prompt").await;
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+        agy.answer(&first, json!({"stopReason": "end_turn"})).await;
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                ..
+            }
+        ));
+
+        agy.writes("Woke up.").await;
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+        session.steer(LATER, &says("Busy steer.")).unwrap();
+        let busy = agy.hears("session/prompt").await;
+        agy.refuse(&busy, INTERNAL, "busy").await;
+        let mut saw_dropped = false;
+        let mut saw_no_steer = false;
+        for _ in 0..4 {
+            match outputs.recv().await {
+                Some(Output::Dropped(id)) if id == LATER => {
+                    saw_dropped = true;
+                    if saw_no_steer {
+                        break;
+                    }
+                }
+                Some(Output::Capabilities(caps)) if !caps.steer => {
+                    saw_no_steer = true;
+                    if saw_dropped {
+                        break;
+                    }
+                }
+                Some(Output::Event(EventKind::TurnFinished { .. })) => {
+                    panic!("busy steer must not end running autonomous turn");
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_dropped && saw_no_steer);
+        agy.writes(" Still going.").await;
+        agy.update(json!({"sessionUpdate": "usage_update", "used": 10, "size": 100}))
+            .await;
+        assert_eq!(text(&next(&mut outputs).await), "Woke up. Still going.");
+        tokio::time::sleep(AUTONOMOUS_SETTLE + Duration::from_millis(1)).await;
+        let mut restored_steer = false;
+        let mut finished = false;
+        while !(restored_steer && finished) {
+            match meh_testing::soon(outputs.recv()).await {
+                Some(Output::Capabilities(caps)) if caps.steer => restored_steer = true,
+                Some(Output::Event(EventKind::TurnFinished {
+                    end: TurnEnd::Finished,
+                    ..
+                })) => finished = true,
+                Some(_) => {}
+                None => panic!("expected restored steer and TurnFinished"),
+            }
+        }
+
+        agy.writes("Interrupted busy steer.").await;
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+        session.steer(LATER, &says("Stop while busy.")).unwrap();
+        let busy_stopped = agy.hears("session/prompt").await;
+        session.interrupt().unwrap();
+        let _ = agy.hears("session/cancel").await;
+        agy.refuse(&busy_stopped, INTERNAL, "busy").await;
+        assert_eq!(text(&next(&mut outputs).await), "Interrupted busy steer.");
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::TurnFinished {
+                end: TurnEnd::Interrupted,
+                ..
+            }
+        ));
+        tokio::time::sleep(AUTONOMOUS_SETTLE).await;
+
+        agy.writes("Woke up again.").await;
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+        session.steer(LATER, &says("Also check iOS.")).unwrap();
+        let steered = agy.hears("session/prompt").await;
+        agy.update(json!({"sessionUpdate": "usage_update", "used": 10, "size": 100}))
+            .await;
+        assert_eq!(text(&next(&mut outputs).await), "Woke up again.");
+        tokio::time::sleep(AUTONOMOUS_SETTLE + Duration::from_secs(1)).await;
+        agy.writes("Checked iOS.").await;
+        assert_eq!(hears_next(&mut outputs).await, heard(LATER.to_owned()));
+        agy.answer(&steered, json!({"stopReason": "end_turn"}))
+            .await;
+        assert_eq!(text(&next(&mut outputs).await), "Checked iOS.");
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                ..
+            }
+        ));
+
+        agy.writes("Working again.").await;
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+        session.interrupt().unwrap();
+        let cancel = agy.hears("session/cancel").await;
+        assert_eq!(cancel["params"]["sessionId"], SESSION);
+        assert_eq!(text(&next(&mut outputs).await), "Working again.");
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::TurnFinished {
+                end: TurnEnd::Interrupted,
+                ..
+            }
+        ));
+
+        agy.writes("Stale tail.").await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(outputs.try_recv().is_err());
+
+        tokio::time::sleep(AUTONOMOUS_SETTLE).await;
+        agy.writes("Later cron tick.").await;
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+        agy.update(json!({"sessionUpdate": "usage_update", "used": 40, "size": 100}))
+            .await;
+        assert_eq!(text(&next(&mut outputs).await), "Later cron tick.");
+        tokio::time::sleep(AUTONOMOUS_SETTLE + Duration::from_millis(1)).await;
+        assert!(matches!(
+            next(&mut outputs).await,
+            EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                ..
+            }
+        ));
     }
 }
