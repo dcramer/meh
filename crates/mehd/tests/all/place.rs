@@ -404,8 +404,13 @@ impl Place {
         writer.write_all(answer.as_bytes()).unwrap();
         let mut said = vec![];
         let mut chunk = [0; 1024];
-        while let Ok(count @ 1..) = reader.read(&mut chunk) {
-            said.extend_from_slice(&chunk[..count]);
+        loop {
+            match reader.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(count) => said.extend_from_slice(&chunk[..count]),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
         }
         running.wait().unwrap();
         String::from_utf8(said).unwrap()

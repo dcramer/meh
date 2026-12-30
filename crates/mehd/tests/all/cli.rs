@@ -523,6 +523,7 @@ async fn only_a_person_at_a_terminal_is_asked() {
     let place = Place::with_a_gateway().await;
     let (robot, joined) = place.join_as_script("robot");
     assert_eq!(joined.code, 0, "{}", joined.problem);
+    once_its_up(&client_in(&robot)).await;
     let robot = robot.display().to_string();
     let as_robot = [("MEH_APP_HOME", robot.as_str())];
     let is_let_in = || place.run_with("meh device", &as_robot).code == 0;
