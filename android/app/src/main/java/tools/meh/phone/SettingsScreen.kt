@@ -1,5 +1,7 @@
 package tools.meh.phone
 
+import android.content.Intent
+import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -13,11 +15,15 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -28,12 +34,28 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-fun SettingsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, initial: String, openThread: (String) -> Unit) {
+fun SettingsScreen(
+    gateway: Gateway,
+    showSidebar: (() -> Unit)?,
+    initial: String,
+    openThread: (String) -> Unit,
+    openPage: (Where) -> Unit
+) {
     var path by rememberSaveable(initial) {
         val pages = when (initial.substringBefore(':')) {
             "settings" -> listOf(initial)
             "profile" -> listOf("settings", "profiles", initial)
             "device" -> listOf("settings", "devices", initial)
+            "connector" -> listOf("settings", "connectors", initial)
+            "skill_source", "skill-source" -> {
+                val normalized = if (initial.startsWith("skill-source")) {
+                    "skill_source" + initial.removePrefix("skill-source")
+                } else {
+                    initial
+                }
+                listOf("settings", "skills", normalized)
+            }
+            "extension" -> listOf("settings", "extensions", initial)
             "words" -> listOf("settings", "speech", initial)
             "credits" -> listOf("settings", "about", initial)
             "licenses" -> listOf("settings", "about", "credits", initial)
@@ -45,6 +67,9 @@ fun SettingsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, initial: String
     val page = path.last()
     val profiles = gateway.state.rows("profiles")
     val devices = gateway.state.rows("devices")
+    val connectors = gateway.state.rows("connectors")
+    val skillSources = gateway.state.rows("skill_sources")
+    val extensions = gateway.state.rows("extensions")
     val device = deviceKind()
     fun open(name: String) {
         path = path + name
@@ -71,6 +96,34 @@ fun SettingsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, initial: String
                 val shown = workers.firstOrNull { it.rows("needs").isNotEmpty() } ?: workers.firstOrNull()
                 val id = page.substringAfter(':', shown?.str("id").orEmpty())
                 DeviceScreen(gateway, devices.find { it.str("id") == id }, device, ::back, openThread)
+            }
+            "connectors" -> ConnectorsScreen(gateway, ::back) { open("connector:$it") }
+            "connector" -> {
+                val id = page.substringAfter(':', connectors.firstOrNull()?.str("id").orEmpty())
+                ConnectorScreen(gateway, connectors.find { it.str("id") == id }, ::back) { open("skill_source:$it") }
+            }
+            "skills" -> SkillsScreen(gateway, ::back) { open("skill_source:$it") }
+            "skill_source" -> {
+                val id = page.substringAfter(':', skillSources.firstOrNull()?.str("id").orEmpty())
+                SkillSourceScreen(
+                    gateway = gateway,
+                    source = skillSources.find { it.str("id") == id },
+                    back = ::back,
+                    openConnector = { open("connector:$it") },
+                    openExtension = { open("extension:$it") }
+                )
+            }
+            "extensions" -> ExtensionsScreen(gateway, ::back) { open("extension:$it") }
+            "extension" -> {
+                val id = page.substringAfter(':', extensions.firstOrNull()?.str("id").orEmpty())
+                ExtensionScreen(
+                    gateway = gateway,
+                    item = extensions.find { it.str("id") == id },
+                    back = ::back,
+                    openProfile = ::openProfile,
+                    openSkills = { open("skill_source:$it") },
+                    openPage = openPage
+                )
             }
             "speech" -> SpeechScreen(gateway, ::back) { open("words") }
             "words" -> WordsScreen(gateway, ::back)
@@ -191,17 +244,95 @@ internal fun Setting(
 }
 
 @Composable
-internal fun HubRow(icon: String, title: String, value: String = "", open: () -> Unit) {
+internal fun HubRow(
+    icon: String,
+    title: String,
+    value: String = "",
+    needsYou: Boolean = false,
+    open: () -> Unit
+) {
     val look = LocalLook.current
-    Setting(title, leading = { Icon(icon) }, trailing = {
+    val spoken = when {
+        value.isEmpty() && !needsYou -> ""
+        value.isEmpty() -> "$title, needs you"
+        needsYou -> "$title, $value, needs you"
+        else -> ""
+    }
+    Setting(title, aloud = spoken, leading = { Icon(icon) }, trailing = {
         if (value.isNotEmpty()) Text(value, style = Type.control, color = look.quiet)
+        if (needsYou) StateMark("needs_you")
     }, open = open)
+}
+
+@Composable
+private fun NotifyRow(gateway: Gateway) {
+    val look = LocalLook.current
+    val summary = gateway.state.obj("settings")
+    if (gateway.notifications.isDenied) {
+        Panel {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.width(24.dp), Alignment.Center) { Icon("bell") }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        "Notifications are off",
+                        style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text
+                    )
+                    Text(
+                        "Turn them on in system settings to hear from meh.",
+                        style = Type.control, color = look.quiet
+                    )
+                }
+                PlainButton("Settings") {
+                    val intent = Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, gateway.context.packageName)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    gateway.context.startActivity(intent)
+                }
+            }
+        }
+    } else {
+        val isOn = summary?.optBoolean("notify_finished", true) ?: true
+        Box(
+            Modifier.press { gateway.setNotifyFinished(!isOn) }.semantics(mergeDescendants = true) {
+                role = Role.Switch
+                toggleableState = ToggleableState(isOn)
+            }
+        ) {
+            Panel {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.width(24.dp), Alignment.Center) { Icon("bell") }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            "Notify me when a thread finishes",
+                            style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text
+                        )
+                        Text(
+                            "You'll always hear when one needs you.",
+                            style = Type.control, color = look.quiet
+                        )
+                    }
+                    Switch(isOn)
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)?, open: (String) -> Unit) {
     val look = LocalLook.current
     val profiles = gateway.state.rows("profiles")
+    val connectors = gateway.state.rows("connectors")
+    val extensions = gateway.state.rows("extensions")
+    val summary = gateway.state.obj("settings")
     var unpairing by remember { mutableStateOf(false) }
     var trouble by remember { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) {
@@ -210,20 +341,37 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
     }
     SettingsPage("Settings", null, showSidebar = showSidebar, backToThreads = true) {
         RowGroup("Gateway") {
-            HubRow("plug", "Profiles", if (profiles.isEmpty()) "" else profiles.size.toString()) {
-                open("profiles")
-            }
-            HubRow("laptop", "Devices", gateway.state.str("devices_say")) { open("devices") }
+            HubRow(
+                "laptop", "Devices", gateway.state.str("devices_say"),
+                needsYou = summary?.bool("devices_needs_you") == true
+            ) { open("devices") }
+            HubRow(
+                "circle-user", "Profiles", if (profiles.isEmpty()) "" else profiles.size.toString(),
+                needsYou = summary?.bool("profiles_needs_you") == true
+            ) { open("profiles") }
+            HubRow(
+                "plug", "Connectors", if (connectors.isEmpty()) "" else connectors.size.toString(),
+                needsYou = summary?.bool("connectors_needs_you") == true
+            ) { open("connectors") }
+            HubRow(
+                "book-open", "Skills", summary?.str("skills_say").orEmpty(),
+                needsYou = summary?.bool("skills_needs_you") == true
+            ) { open("skills") }
+            HubRow(
+                "puzzle", "Extensions", if (extensions.isEmpty()) "" else extensions.size.toString(),
+                needsYou = summary?.bool("extensions_needs_you") == true
+            ) { open("extensions") }
         }
         RowGroup("This $device") {
             Setting("Theme", leading = { ThemeMark(gateway.theme) }, trailing = {
                 Text(gateway.theme.label, style = Type.control, color = look.quiet)
             }) { open("themes") }
+            NotifyRow(gateway)
             HubRow("mic", "Speech to text", gateway.speech.summary) { open("speech") }
             if (gateway.lock.canChange) LockRow(gateway)
         }
         SettingsGroup {
-            HubRow("meh-face", "About meh", BuildConfig.VERSION_NAME) { open("about") }
+            HubRow("meh-face", "About meh") { open("about") }
         }
         (trouble ?: gateway.lock.trouble)?.let { FailedLine(it) }
         SettingsGroup {
@@ -272,8 +420,21 @@ private fun DevicesScreen(
     back: () -> Unit,
     open: (String) -> Unit
 ) {
+    val look = LocalLook.current
     val areOld = gateway.state.bool("devices_are_old")
-    val (computers, clients) = devices.partition { it.bool("gateway") || it.bool("worker") }
+    val summary = gateway.state.obj("settings")
+    var typed by rememberSaveable { mutableStateOf("") }
+    val query = typed.trim()
+    val shown = remember(devices, query) {
+        if (query.isEmpty()) devices
+        else devices.filter { one ->
+            one.str("name").contains(query, ignoreCase = true) ||
+                one.str("system").contains(query, ignoreCase = true) ||
+                one.str("agent_names").contains(query, ignoreCase = true) ||
+                one.strings("tags").any { it.contains(query, ignoreCase = true) }
+        }
+    }
+    val (computers, clients) = shown.partition { it.bool("gateway") || it.bool("worker") }
     val row = @Composable { one: JSONObject ->
         val isThis = one.bool("you")
         Setting(
@@ -285,8 +446,14 @@ private fun DevicesScreen(
         ) { open(one.str("id")) }
     }
     SettingsPage("Devices", back, if (areOld) gateway.state.str("devices_say") else "") {
+        if (summary?.bool("search_devices") == true || typed.isNotEmpty()) {
+            FilterField("Search devices", typed, hasIcon = true) { typed = it }
+        }
         if (computers.isNotEmpty()) SettingsGroup { for (one in computers) row(one) }
         if (clients.isNotEmpty()) RowGroup("Clients") { for (one in clients) row(one) }
+        if (shown.isEmpty() && devices.isNotEmpty()) {
+            Text("No matches.", style = Type.control, color = look.quiet)
+        }
     }
 }
 

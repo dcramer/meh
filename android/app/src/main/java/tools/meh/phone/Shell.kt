@@ -396,7 +396,9 @@ private fun MainPane(
     when (val place = trail.place) {
         is Place.Thread -> ThreadScreen(gateway, card, place.id, trail, showSidebar)
         Place.New -> NewThreadScreen(gateway, choosing, showSidebar, trail::open)
-        is Place.Settings -> SettingsScreen(gateway, showSidebar, place.route, trail::open)
+        is Place.Settings -> SettingsScreen(gateway, showSidebar, place.route, trail::open) {
+            trail.go(Place.Page(it))
+        }
         Place.Notifications -> NotificationsScreen(gateway, showSidebar, trail::open)
         is Place.Page -> trail.page?.let { page ->
             kept.SaveableStateProvider(page.id) { PageScreen(gateway, trail, showSidebar) }

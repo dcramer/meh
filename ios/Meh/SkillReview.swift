@@ -21,6 +21,7 @@ struct SkillReview: View {
     @State private var read: Reviewed?
     @State private var trouble: String?
     @State private var isTurning = false
+    @State private var confirmingLeave = false
     @Environment(\.dismiss) private var dismiss
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -38,8 +39,14 @@ struct SkillReview: View {
                 .padding(.bottom, 16)
             }
             HStack(spacing: 8) {
-                if skill.hasChanged {
-                    PlainButton(words: "Leave it off") { leave() }
+                if skill.hasChanged && !(skill.isOn ?? false) {
+                    PlainButton(words: "Leave it off") {
+                        if skill.takesAll == true {
+                            confirmingLeave = true
+                        } else {
+                            leave()
+                        }
+                    }
                 } else {
                     PlainButton(words: "Cancel") { dismiss() }
                 }
@@ -51,6 +58,13 @@ struct SkillReview: View {
         .background(look.pop.ignoresSafeArea())
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .confirmationDialog(
+            "Leave \(skill.name) off? New skills from \(skill.source) won't turn on automatically either.",
+            isPresented: $confirmingLeave,
+            titleVisibility: .visible
+        ) {
+            Button("Leave it off", role: .destructive) { leave() }
+        }
         .task { await load() }
     }
 

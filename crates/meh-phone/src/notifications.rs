@@ -14,13 +14,59 @@ use serde_json::{Value, json};
 pub struct Notifications {
     history: Option<History>,
     may_ring: Option<bool>,
+    finishes_quietly: bool,
+    synced_rings: Option<SayWhatRings>,
+    rings_gen: u64,
     push: Option<Option<PushRegistration>>,
 }
 
 impl Notifications {
-    pub fn may_ring(&mut self, board: &ClientState, on: bool) {
+    pub fn with_finishes_quietly(finishes_quietly: bool) -> Self {
+        Self {
+            finishes_quietly,
+            ..Self::default()
+        }
+    }
+
+    pub fn notify_finished(&self) -> bool {
+        !self.finishes_quietly
+    }
+
+    pub fn finishes_quietly(&mut self, quietly: bool) {
+        if self.finishes_quietly != quietly {
+            self.finishes_quietly = quietly;
+            self.rings_gen += 1;
+        }
+    }
+
+    pub fn may_ring(&mut self, on: bool) {
         if self.may_ring.replace(on) != Some(on) {
-            self.say_what_rings(board);
+            self.rings_gen += 1;
+        }
+    }
+
+    pub fn desired_rings(&self) -> Option<SayWhatRings> {
+        self.may_ring.map(|on| SayWhatRings {
+            needs_you: on,
+            finished: on && !self.finishes_quietly,
+        })
+    }
+
+    pub fn next_rings_sync(&mut self) -> Option<(u64, SayWhatRings)> {
+        let desired = self.desired_rings()?;
+        if self.synced_rings.as_ref() == Some(&desired) {
+            return None;
+        }
+        self.rings_gen += 1;
+        Some((self.rings_gen, desired))
+    }
+
+    pub fn rings_synced(&mut self, generation: u64, sent: SayWhatRings, ok: bool) {
+        if generation != self.rings_gen {
+            return;
+        }
+        if ok && self.desired_rings().as_ref() == Some(&sent) {
+            self.synced_rings = Some(sent);
         }
     }
 
@@ -35,18 +81,9 @@ impl Notifications {
         }
     }
 
-    pub fn is_back(&self, board: &ClientState) {
-        self.say_what_rings(board);
+    pub fn is_back(&mut self, board: &ClientState) {
+        self.synced_rings = None;
         self.send_push_registration(board);
-    }
-
-    fn say_what_rings(&self, board: &ClientState) {
-        if let Some(on) = self.may_ring {
-            board.says(SayWhatRings {
-                needs_you: on,
-                finished: on,
-            });
-        }
     }
 
     fn send_push_registration(&self, board: &ClientState) {
@@ -66,6 +103,8 @@ impl Notifications {
     pub fn forgets(&mut self) {
         self.history = None;
         self.push = None;
+        self.synced_rings = None;
+        self.rings_gen += 1;
     }
 
     #[cfg(test)]
@@ -131,5 +170,38 @@ pub fn alert(index: &Index, news: &News) -> Option<Value> {
             Some(json!({"heard": "sign_in_alert", "to": to, "title": row.words()}))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rings_sync_retries_until_acknowledged_and_ignores_stale_generations() {
+        let mut notifications = Notifications::with_finishes_quietly(false);
+        assert!(notifications.next_rings_sync().is_none());
+
+        notifications.may_ring(true);
+        let (first_gen, first_sent) = notifications.next_rings_sync().expect("syncs initial");
+        assert!(first_sent.needs_you && first_sent.finished);
+
+        notifications.rings_synced(first_gen, first_sent, false);
+        let (retry_gen, retry_sent) = notifications.next_rings_sync().expect("retries after fail");
+        assert_eq!(retry_sent, first_sent);
+
+        notifications.finishes_quietly(true);
+        notifications.rings_synced(retry_gen, retry_sent, true);
+        let (quiet_gen, quiet_sent) = notifications.next_rings_sync().expect("sends quiet pref");
+        assert!(quiet_sent.needs_you && !quiet_sent.finished);
+
+        notifications.rings_synced(quiet_gen, quiet_sent, true);
+        assert!(notifications.next_rings_sync().is_none());
+
+        notifications.forgets();
+        let (_, after_forget) = notifications
+            .next_rings_sync()
+            .expect("resyncs after reconnect/unpair");
+        assert_eq!(after_forget, quiet_sent);
     }
 }

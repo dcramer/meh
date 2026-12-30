@@ -16,7 +16,10 @@ use meh_client::{
     html_page, theme::Theme, toasts::Kind as ToastKind, webview_inbound,
     webview_outbound::ConversationView,
 };
-use meh_link::api::{Input, ScreenRef, notifications::PushRegistration};
+use meh_link::{
+    api::{Input, ScreenRef, notifications::PushRegistration},
+    shared::{SkillOrigin, ToolOwner},
+};
 use meh_proto::{
     extension::{ExtensionId, PageId},
     id::{
@@ -64,6 +67,9 @@ pub enum Ask {
     InFront,
     InBack,
     MayNotify {
+        on: bool,
+    },
+    NotifyFinished {
         on: bool,
     },
     RegisterPush {
@@ -344,6 +350,13 @@ pub enum Ask {
     LeaveSkillOff {
         skill: skills::ToReview,
     },
+    SetSkill {
+        source: SkillOrigin,
+        skill_id: String,
+        on: bool,
+        #[serde(default)]
+        sum: Option<String>,
+    },
     Usage {
         by: ShownBy,
         on: bool,
@@ -417,6 +430,9 @@ pub enum Ask {
     FinishChatGptSignIn(BackFromChatGpt),
     SignIn {
         to: String,
+    },
+    SignInService {
+        owner: ToolOwner,
     },
     StopSignIn,
     PutOff {
@@ -504,6 +520,7 @@ impl Ask {
                 | Self::InFront
                 | Self::InBack
                 | Self::MayNotify { .. }
+                | Self::NotifyFinished { .. }
                 | Self::RegisterPush { .. }
                 | Self::FallsAsleep
                 | Self::LookAgain
@@ -539,6 +556,7 @@ impl Ask {
                 | Self::Mock { .. }
                 | Self::InFront
                 | Self::InBack
+                | Self::NotifyFinished { .. }
                 | Self::FallsAsleep
                 | Self::LookAgain
                 | Self::Zone { .. }
@@ -685,6 +703,9 @@ impl Ask {
             | Self::SendNote { .. }
             | Self::TurnSkillOn { .. }
             | Self::LeaveSkillOff { .. }
+            | Self::SetSkill { .. }
+            | Self::SignInService { .. }
+            | Self::NotifyFinished { .. }
             | Self::RenameProfile { .. }
             | Self::SuggestTitle { .. }
             | Self::GroupProfile { .. }

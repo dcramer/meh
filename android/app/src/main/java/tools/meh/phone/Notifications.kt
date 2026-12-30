@@ -64,7 +64,15 @@ class Notifications(private val gateway: Gateway) {
     private val isAllowed get() = center.areNotificationsEnabled() &&
         center.getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE
 
-    fun sayIfAllowed() = gateway.ask("may_notify", "on" to isAllowed)
+    var isDenied by mutableStateOf(false)
+        private set
+
+    fun sayIfAllowed() {
+        val allowed = isAllowed
+        val asked = context.getSharedPreferences("phone", Context.MODE_PRIVATE).getBoolean("askedToNotify", false)
+        isDenied = !allowed && (Build.VERSION.SDK_INT < 33 || asked)
+        gateway.ask("may_notify", "on" to allowed)
+    }
 
     fun alertToSignIn(event: JSONObject) {
         if (!isAllowed || gateway.isShutOut || gateway.lock.active) return

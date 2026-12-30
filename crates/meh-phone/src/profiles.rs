@@ -27,9 +27,17 @@ use serde_json::{Value, json};
 
 const PROVIDER: &str = "provider";
 pub fn list(index: &Index) -> Vec<Value> {
-    let all = provider_keys::listed(&index.state).into_iter();
-    all.map(|(id, profile)| profile_view(index, id, profile))
-        .collect()
+    let mut all: Vec<_> = provider_keys::listed(&index.state)
+        .into_iter()
+        .enumerate()
+        .map(|(order, (id, profile))| {
+            let value = profile_view(index, id, profile);
+            let needs_you = value["needs_you"] == true;
+            (!needs_you, order, value)
+        })
+        .collect();
+    all.sort_by_key(|(not_needs_you, order, _)| (*not_needs_you, *order));
+    all.into_iter().map(|(.., value)| value).collect()
 }
 
 pub fn listed_as(state: &State, id: ProfileId) -> ProfileId {
@@ -184,6 +192,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         "says": says,
         "is_low": left.is_low && needs.is_none(),
         "needs_you": needs_you,
+        "lacks_a_model": lacks_a_model,
         "sign_in_button": can_sign_in.then(|| sign_ins::button(&profile.account)),
         "sign_in_on": sign_in_on.map(|device| device.id),
         "is_shared": profile.account.is_shared(),

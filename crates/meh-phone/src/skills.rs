@@ -26,18 +26,40 @@ pub struct ToReview {
     name: String,
     source: String,
     has_changed: bool,
+    #[serde(default)]
+    is_on: bool,
+    #[serde(default)]
+    takes_all: bool,
 }
 
 impl ToReview {
     fn of(index: &Index, off: &OffSkill) -> Self {
         let source = source(index, &off.from);
         let (before, name) = off.name.rsplit_once(':').unwrap_or(("", &off.name));
+        let takes_all = source.as_ref().is_some_and(|its| its.is.takes_all);
         Self {
             from: off.from.clone(),
             id: off.id.clone(),
             name: name.to_owned(),
             has_changed: off.was_on,
+            is_on: false,
+            takes_all,
             source: source.map_or_else(|| before.to_owned(), |its| its.is.name),
+        }
+    }
+
+    pub fn from_source(
+        source: &meh_client::skills::Source,
+        skill: &meh_link::api::skill_sources::SourceSkill,
+    ) -> Self {
+        Self {
+            from: source.is.from.clone(),
+            id: skill.id.clone(),
+            name: skill.name.clone(),
+            source: source.is.name.clone(),
+            has_changed: skill.was_ever_approved(),
+            is_on: skill.is == meh_link::api::skill_sources::SkillIsNow::On,
+            takes_all: source.is.takes_all,
         }
     }
 

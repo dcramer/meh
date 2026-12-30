@@ -316,6 +316,15 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun createSpace() = ask("create_space")
 
+    fun signInService(owner: String) = ask("sign_in_service", "owner" to owner)
+
+    fun setNotifyFinished(on: Boolean) = ask("notify_finished", "on" to on)
+
+    suspend fun setSkill(source: String, skillId: String, on: Boolean, sum: String?) {
+        val payload = json("ask" to "set_skill", "source" to source, "skill_id" to skillId, "on" to on)
+        if (!sum.isNullOrEmpty()) payload.put("sum", sum)
+        request(payload)
+    }
     fun info(id: String) = state.obj("threads")?.obj(id)
 
     fun link(uri: Uri) {

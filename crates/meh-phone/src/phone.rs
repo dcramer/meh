@@ -33,6 +33,7 @@ use crate::{
         viewport::{Does as OnGlass, Glass, Wants as FromGlass},
     },
     session_state::{self, Last},
+    settings::{self, Prefs},
     sign_ins::{self, Goes, ISNT_OPEN, SignIns},
     skills,
     spaces::SpaceForm,
@@ -222,6 +223,7 @@ enum Done {
         promoting: Option<meh_client::spaces::Promoting>,
         ended: Option<Ended<meh_link::api::SpaceSummary>>,
     },
+    RingsSynced(u64, meh_link::api::notifications::SayWhatRings, bool),
     Waited,
 }
 
@@ -431,6 +433,7 @@ struct Actor {
     outside: Outside,
     dirty: bool,
     notifications: Notifications,
+    prefs: Prefs,
     look: ThemePalette,
     other_threads_open: bool,
     expanded_spaces: BTreeSet<SpaceId>,
@@ -495,6 +498,8 @@ impl Actor {
         page.set_space_transcript(you.last().space_transcript());
         let html = ear.clone();
         let (done, finished) = unbounded_channel();
+        let prefs = Prefs::load(settings::prefs_file(&home));
+        let finishes_quietly = prefs.finishes_quietly();
         let actor = Self {
             words: YourWords::default(),
             fence: Arc::new(Mutex::new(fence)),
@@ -551,7 +556,8 @@ impl Actor {
             done,
             outside: Outside::default(),
             dirty: false,
-            notifications: Notifications::default(),
+            notifications: Notifications::with_finishes_quietly(finishes_quietly),
+            prefs,
             look: ThemePalette::of(Theme::System, true),
             other_threads_open: false,
             expanded_spaces: BTreeSet::new(),
@@ -880,6 +886,7 @@ impl Actor {
                 in_browser: self.sign_ins.in_browser(),
                 synced: self.has_synced,
                 disconnected,
+                notify_finished: self.notifications.notify_finished(),
                 last: self.you.last(),
             },
         );
@@ -1041,6 +1048,9 @@ impl Actor {
                 promoting,
                 ended,
             } => self.space_created(id, form_id, generation, promoting, ended),
+            Done::RingsSynced(generation, rings, ok) => {
+                self.notifications.rings_synced(generation, rings, ok);
+            }
             Done::Waited => self.dirty = true,
             Done::KeptBlock(generation, _) if generation != self.gateway_generation => {}
             Done::KeptBlock(_, Ok(path)) => {
@@ -1069,6 +1079,29 @@ impl Actor {
             }
             Done::Forgot(id) => self.forgot(id),
         }
+    }
+
+    pub(super) fn sync_rings(&mut self) {
+        let Some(link) = self.board.link.clone() else {
+            return;
+        };
+        let Some((generation, rings)) = self.notifications.next_rings_sync() else {
+            return;
+        };
+        let done = self.done.clone();
+        self.runtime.spawn(async move {
+            let mut ok = false;
+            for attempt in 0..3 {
+                if attempt > 0 {
+                    tokio::time::sleep(Duration::from_secs(attempt)).await;
+                }
+                if link.tell(rings).await.is_ok() {
+                    ok = true;
+                    break;
+                }
+            }
+            let _ = done.send(Done::RingsSynced(generation, rings, ok));
+        });
     }
 
     fn sign_in(&mut self, to: SignInTo) {
@@ -1369,7 +1402,20 @@ impl Actor {
                 self.screens.looks_away();
                 self.artifact.pause();
             }
-            Ask::MayNotify { on } => self.notifications.may_ring(&self.board, on),
+            Ask::MayNotify { on } => {
+                self.notifications.may_ring(on);
+                self.sync_rings();
+                self.dirty = true;
+            }
+            Ask::NotifyFinished { on } => {
+                let quietly = !on;
+                if let Err(error) = self.prefs.set_finishes_quietly(quietly) {
+                    return self.reply(id, Err(format!("Couldn't keep that: {error}")));
+                }
+                self.notifications.finishes_quietly(quietly);
+                self.sync_rings();
+                self.dirty = true;
+            }
             Ask::RegisterPush { push } => self.notifications.registers(&self.board, push),
             Ask::FallsAsleep => {
                 if self.you.falls_asleep() {
@@ -1623,6 +1669,27 @@ impl Actor {
             Ask::LeaveSkillOff { skill } => {
                 return self.acts(id, skill.turns_off(), |_| Value::Null);
             }
+            Ask::SetSkill {
+                source,
+                skill_id,
+                on,
+                sum,
+            } => {
+                if !self.manages() {
+                    return self.reply(id, Err(DOESNT_MANAGE.into()));
+                }
+                let set_skills = match settings::set_skill_request(
+                    &self.board.index,
+                    &source,
+                    &skill_id,
+                    on,
+                    sum.as_deref(),
+                ) {
+                    Ok(set_skills) => set_skills,
+                    Err(why) => return self.reply(id, Err(why)),
+                };
+                return self.acts(id, set_skills, |_| Value::Null);
+            }
             Ask::Usage { by, on } => {
                 self.usage.is_shown(&self.board, by, on);
                 self.dirty = true;
@@ -1653,6 +1720,20 @@ impl Actor {
                 if let Some(to) = sign_ins::named(&to) {
                     self.sign_in(to);
                 }
+            }
+            Ask::SignInService { owner } => {
+                if !self.manages() {
+                    return self.toast_cant(DOESNT_MANAGE);
+                }
+                let Some(row) = meh_client::connectors::row_of(&self.board.index, owner) else {
+                    return self.toast_cant(ISNT_THERE);
+                };
+                if settings::mobile_oauth_action(&row).is_none() {
+                    return self.toast_cant(ON_YOUR_COMPUTER);
+                }
+                let page = self.sign_ins.opens_its_page(&mut self.board, owner);
+                self.tell_each(page);
+                self.dirty = true;
             }
             Ask::StopSignIn => {
                 self.sign_ins.stops(&mut self.board);

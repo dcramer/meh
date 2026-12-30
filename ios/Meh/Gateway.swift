@@ -285,6 +285,7 @@ struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let says: String
     let isLow: Bool
     let needsYou: Bool
+    let lacksAModel: Bool?
     let key: String?
     let provider: String?
     let same: [String]
@@ -397,6 +398,10 @@ private struct ViewHeard: Codable {
     let canCreateSpace: Bool?
     let words: [SpeechWord]
     let profiles: [ProfileInfo]
+    let connectors: [ConnectorInfo]?
+    let skillSources: [SkillSourceInfo]?
+    let extensions: [ExtensionInfo]?
+    let settings: SettingsSummary?
     let todos: [Todo]
     let signIns: [String]
     let groups: [String]
@@ -530,6 +535,10 @@ final class Gateway {
     var spaceForm: SpaceFormState?
     var words: [SpeechWord] = []
     var profiles: [ProfileInfo] = []
+    var connectors: [ConnectorInfo] = []
+    var skillSources: [SkillSourceInfo] = []
+    var extensions: [ExtensionInfo] = []
+    var settingsSummary: SettingsSummary = .empty
     var groups: [String] = []
     var agentChoices: [AgentChoice] = []
     var waysToPay: WaysToPay?
@@ -1337,6 +1346,10 @@ final class Gateway {
         (usage, showsUsage) = (nil, nil)
         deviceLoad = nil
         keyPage = nil
+        connectors = []
+        skillSources = []
+        extensions = []
+        settingsSummary = .empty
         (todos, signIns) = ([], [])
         signInSheet = nil
         panelOpen = nil
@@ -1382,6 +1395,10 @@ final class Gateway {
         canCreateSpace = view.canCreateSpace ?? false
         words = view.words
         profiles = view.profiles
+        connectors = view.connectors ?? []
+        skillSources = view.skillSources ?? []
+        extensions = view.extensions ?? []
+        settingsSummary = view.settings ?? .empty
         todos = view.todos
         signIns = view.signIns
         groups = view.groups
@@ -1481,6 +1498,20 @@ final class Gateway {
 
     func createSpace() {
         tell(["ask": "create_space"])
+    }
+
+    func signInService(_ owner: String) {
+        tell(["ask": "sign_in_service", "owner": owner])
+    }
+
+    func setNotifyFinished(_ on: Bool) {
+        tell(["ask": "notify_finished", "on": on])
+    }
+
+    func setSkill(source: String, skillId: String, on: Bool, sum: String?) async throws {
+        var payload: [String: Any] = ["ask": "set_skill", "source": source, "skill_id": skillId, "on": on]
+        if let sum { payload["sum"] = sum }
+        _ = try await ask(payload)
     }
 
     func putOff(_ key: String) {

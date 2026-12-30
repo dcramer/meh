@@ -25,6 +25,9 @@ sealed interface Place {
             place.has("new_thread") || place.has("project") -> New
             place.has("notifications") -> Notifications
             place.has("profile") -> Settings("profile:" + place.str("profile"))
+            place.has("device") -> Settings("device:" + place.str("device"))
+            place.has("connector") -> Settings("connector:" + place.str("connector"))
+            place.has("skill_source") -> Settings("skill_source:" + place.str("skill_source"))
             place.has("settings") -> Settings(place.str("settings").lowercase())
             else -> null
         }
@@ -32,7 +35,9 @@ sealed interface Place {
         fun first(gateway: Gateway): Place {
             when (val shot = gateway.shot) {
                 "new" -> return New
-                "settings", "themes", "profiles", "profile", "devices", "device", "about", "credits", "licenses", "speech", "words" ->
+                "settings", "themes", "profiles", "profile", "devices", "device",
+                "connectors", "connector", "skills", "skill-source", "extensions", "extension",
+                "about", "credits", "licenses", "speech", "words" ->
                     return Settings(shot)
                 "notifications" -> return Notifications
                 "page" -> {

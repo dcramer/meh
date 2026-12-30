@@ -26,7 +26,7 @@ fun SpeechScreen(gateway: Gateway, back: () -> Unit, openWords: () -> Unit) {
             )
         }
         RowGroup("Shared on gateway") {
-            HubRow("book-open", "Names and words", if (words.isEmpty()) "" else words.size.toString(), openWords)
+            HubRow("book-open", "Names and words", if (words.isEmpty()) "" else words.size.toString(), open = openWords)
         }
     }
 }

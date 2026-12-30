@@ -33,9 +33,21 @@ internal val Gateway.onlineWorkers: List<JSONObject>
 @Composable
 internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -> Unit) {
     val profiles = gateway.state.rows("profiles")
+    val summary = gateway.state.obj("settings")
     val look = LocalLook.current
     FollowUsage(gateway, "page")
     var adding by rememberSaveable { mutableStateOf(false) }
+    var typed by rememberSaveable { mutableStateOf("") }
+    val query = typed.trim()
+    val shown = remember(profiles, query) {
+        if (query.isEmpty()) profiles
+        else profiles.filter { profile ->
+            profile.str("name").contains(query, ignoreCase = true) ||
+                profile.str("account").contains(query, ignoreCase = true) ||
+                profile.str("agent").contains(query, ignoreCase = true) ||
+                profile.str("group").contains(query, ignoreCase = true)
+        }
+    }
     SettingsPage("Profiles", back, trailing = {
         when {
             !gateway.manages -> {}
@@ -43,12 +55,19 @@ internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -
             else -> Box(Modifier.size(Size.row), Alignment.Center) { Icon("plus", Size.iconAlone, look.faint) }
         }
     }) {
+        if (summary?.bool("search_profiles") == true || typed.isNotEmpty()) {
+            FilterField("Search profiles", typed, hasIcon = true) { typed = it }
+        }
         if (profiles.isEmpty()) {
             NoProfiles(gateway, "A profile is a plan or a key, and the agents that use it.", open)
             return@SettingsPage
         }
+        if (shown.isEmpty()) {
+            Text("No matches.", style = Type.control, color = look.quiet)
+            return@SettingsPage
+        }
         SettingsGroup {
-            for (profile in profiles) {
+            for (profile in shown) {
                 Setting(
                     profile.str("name"), profile.str("says"),
                     isEmphasized = profile.bool("is_low"), tag = profile.str("group"),
@@ -61,7 +80,9 @@ internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -
                 ) { open(profile.str("id")) }
             }
         }
-        gateway.usage?.let { UsedByDay(it.str("period"), it) }
+        if (query.isEmpty()) {
+            gateway.usage?.let { UsedByDay(it.str("period"), it) }
+        }
     }
     if (adding) AddProfileSheet(gateway, dismiss = { adding = false }, done = open)
 }
@@ -95,6 +116,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
     val needs = profile.str("sign_in_on")
     val key = profile.str("key").ifEmpty { null }
     var signingIn by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    var pickingModels by rememberSaveable(id) { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
 
@@ -164,6 +186,18 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
                     }
                 }
             }
+        } else if (profile.bool("lacks_a_model") && key != null) {
+            SettingsGroup {
+                Panel {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        StateMark("needs_you")
+                        Text("No model is on", Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
+                        if (gateway.manages) {
+                            PlainButton("Choose models") { pickingModels = true }
+                        }
+                    }
+                }
+            }
         }
         val usage = gateway.usage
         val used = usage?.rows("profiles")?.find { it.str("id") == id }
@@ -203,6 +237,11 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
     }
     signingIn?.let { device ->
         AddProfileSheet(gateway, profile, device.ifBlank { null }, { signingIn = null })
+    }
+    if (pickingModels && key != null) {
+        Sheet({ pickingModels = false }, large = true) {
+            ModelsPage(gateway, key, name) { pickingModels = false }
+        }
     }
 }
 

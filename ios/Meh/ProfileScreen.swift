@@ -10,6 +10,7 @@ struct ProfileScreen: View {
     @State private var removing = false
     @State private var signInDevice: String?
     @State private var signingInAgain = false
+    @State private var pickingModels = false
     @State private var isAskingAgent = false
     @State private var trouble: String?
     @Environment(\.column) private var column
@@ -76,6 +77,22 @@ struct ProfileScreen: View {
                                 }
                             }
                             .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                        } else if profile.lacksAModel == true, profile.key != nil {
+                            Panel {
+                                HStack(spacing: 12) {
+                                    StateMark(state: .needsYou)
+                                    BesideOrBelow(spacing: 12) {
+                                        Text("No model is on")
+                                            .font(.sans(Size.control, .medium))
+                                            .foregroundStyle(look.text)
+                                    } second: {
+                                        if gateway.manages {
+                                            PlainButton(words: "Choose models") { pickingModels = true }
+                                        }
+                                    }
+                                }
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                         }
                         let used = gateway.usage?.profiles.first { $0.id == id }
                         let pace = used?.windows.isEmpty == false ? used?.note : nil
@@ -91,6 +108,11 @@ struct ProfileScreen: View {
                         if let trouble { FailedLine(words: trouble) }
                     }
                     .settingsPage(in: column)
+                }
+                .sheet(isPresented: $pickingModels) {
+                    if let key = profile.key {
+                        KeyModelsSheet(key: key, name: profile.name) { pickingModels = false }.coversToasts()
+                    }
                 }
                 .alert("Rename profile", isPresented: $renaming) {
                     TextField("Name", text: $newName)

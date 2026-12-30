@@ -43,7 +43,8 @@ mise ios look start             start a throwaway gateway with pretend agents an
 mise ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
                                 pair, lock, locked, sidebar, jump, thread, live, overview, things, thing, changes, files, requests, page, page-step,
                                 page-pick, page-thread, new, limits, settings, profiles, profile, devices,
-                                device, speech, about, credits, licenses or notifications, the look dark or light. All but pair, locked, requests and the page need mise ios look start first
+                                device, connectors, connector, skills, skill-source, extensions, extension,
+                                speech, about, credits, licenses or notifications, the look dark or light. All but pair, locked, requests and the page need mise ios look start first
   --thread words                the thread whose title has these words, for thread, live, overview, things, thing, changes and files
   --typed words                 what's typed in Jump to anything, in a new thread or in licenses
   --say words                   send these in the thread first, as if typed, then take the shot
