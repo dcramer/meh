@@ -9,7 +9,10 @@ use meh_link::{
     rpc::RpcResult,
     shared::Profile,
 };
-use meh_proto::id::{ProfileId, ThreadId};
+use meh_proto::{
+    event::EventKind,
+    id::{ProfileId, ThreadId},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
@@ -359,7 +362,8 @@ impl LocalDevice {
                 event,
                 summary,
             } => {
-                if event.kind.is_a_measurement() {
+                let is_in_the_summary = matches!(event.kind, EventKind::ContextUsed(_));
+                if event.kind.is_a_measurement() && !is_in_the_summary {
                     let event = watching(thread).then_some(Report::Event { thread, event });
                     return event.into_iter().collect();
                 }

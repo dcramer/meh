@@ -18,8 +18,8 @@ pub use turn_timing::{ActiveTurn, TurnPause, TurnTiming};
 use crate::{
     compat_serde::lenient_de,
     event::{
-        Archived, Awaited, BackgroundTask, CutOff, Event, EventKind, ModelChoice, NotePermission,
-        PullRequest, SecretRequest, StepStatus, TurnEnd, Usage, Wait, WakeUp,
+        Archived, Awaited, BackgroundTask, ContextUsed, CutOff, Event, EventKind, ModelChoice,
+        NotePermission, PullRequest, SecretRequest, StepStatus, TurnEnd, Usage, Wait, WakeUp,
     },
     excerpt,
     extension::ExtensionMetadata,
@@ -128,6 +128,8 @@ pub struct Summary {
     )]
     pub other_prs: Vec<PullRequest>,
     pub usage: Usage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextUsed>,
     pub last_active_ms: u64,
     #[serde(default)]
     pub pinned: bool,
@@ -236,6 +238,7 @@ impl Summary {
             pr: None,
             other_prs: vec![],
             usage: Usage::default(),
+            context: None,
             last_active_ms: event.at_ms,
             pinned: false,
             archived: None,
@@ -413,6 +416,14 @@ impl Summary {
                     self.is_unread_from(event.seq, None);
                 }
                 self.usage.add(&usage.all);
+            }
+            EventKind::ContextUsed(used) => {
+                self.context = Some(used.clone().or_window_of(self.context.as_ref()));
+            }
+            EventKind::Compacted => {
+                if let Some(context) = &mut self.context {
+                    context.tokens = 0;
+                }
             }
             EventKind::PrChanged { pr, .. } => {
                 let was = self.pull_requests().find(|its| its.is_the_same_as(pr));
@@ -798,6 +809,36 @@ mod tests {
                 .unwrap();
             self.0.mark()
         }
+    }
+
+    #[test]
+    fn context_keeps_its_window_while_the_model_stays_and_is_unknown_once_compacted() {
+        let mut log = Log::new();
+        let before = log.0.last_active_ms;
+        let mut now = |kind| {
+            log.push(kind);
+            assert_eq!(log.0.last_active_ms, before);
+            let context = log.0.context.clone();
+            context.map(|its| (its.tokens, its.window))
+        };
+        let used = |tokens, window, model: &str| {
+            EventKind::context_used(ContextUsed {
+                tokens,
+                window,
+                model: Some(model.into()),
+            })
+        };
+        assert_eq!(now(used(40, None, "big")), Some((40, None)));
+        assert_eq!(now(used(40, Some(1_000), "big")), Some((40, Some(1_000))));
+        assert_eq!(now(used(90, None, "big")), Some((90, Some(1_000))));
+        assert_eq!(now(used(95, None, "small")), Some((95, None)));
+        assert_eq!(now(used(95, Some(200), "small")), Some((95, Some(200))));
+        log.push(EventKind::Compacted);
+        let left = log.0.context.as_ref();
+        assert_eq!(
+            left.map(|its| (its.tokens, its.window)),
+            Some((0, Some(200)))
+        );
     }
 
     fn finished(end: TurnEnd) -> EventKind {

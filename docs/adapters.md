@@ -436,6 +436,13 @@ it only when the agent knows the actual price. Set `cut_off: true` if the model 
 }}
 ```
 
+`context_used` says how much of the model's context the conversation takes up now, without its helpers. Leave out `window` if you
+don't know how much fits: meh keeps the last one for the same `model`.
+
+```json
+{"method": "context_used", "params": {"tokens": 212400, "window": 1000000, "model": "acme-1"}}
+```
+
 ### Plan limits and pauses
 
 Both `limits` and `paused` are ignored when the thread pays with a provider API key.

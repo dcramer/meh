@@ -240,6 +240,27 @@ pub struct Response {
     pub cut_off: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct ContextUsed {
+    pub tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+impl ContextUsed {
+    #[must_use]
+    pub fn or_window_of(self, before: Option<&Self>) -> Self {
+        let before = before.filter(|before| before.model == self.model);
+        Self {
+            window: self.window.or(before.and_then(|before| before.window)),
+            ..self
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct CheckedOut {
@@ -417,6 +438,13 @@ impl EventKind {
         })
     }
 
+    pub fn context_used(used: ContextUsed) -> Self {
+        Self::ContextUsed(ContextUsed {
+            model: used.model.filter(|name| is_short(name)),
+            ..used
+        })
+    }
+
     pub fn checked_out(found: CheckedOut) -> Self {
         Self::CheckedOut(CheckedOut {
             branch: found.branch.filter(|name| is_short(name)),
@@ -463,7 +491,7 @@ impl EventKind {
     pub fn is_a_measurement(&self) -> bool {
         matches!(
             self,
-            Self::Responded(_) | Self::CheckedOut(_) | Self::Blocked(_)
+            Self::Responded(_) | Self::ContextUsed(_) | Self::CheckedOut(_) | Self::Blocked(_)
         )
     }
 
@@ -994,6 +1022,7 @@ pub enum EventKind {
     },
     Step(Step),
     Responded(Response),
+    ContextUsed(ContextUsed),
     CheckedOut(CheckedOut),
     Blocked(Blocked),
     Background {
@@ -1360,6 +1389,7 @@ impl EventKind {
             | Self::MessageMoved { .. }
             | Self::Waiting(_)
             | Self::WaitOver { .. }
+            | Self::ContextUsed(_)
             | Self::CheckedOut(_)
             | Self::Blocked(_)
             | Self::Background { .. }

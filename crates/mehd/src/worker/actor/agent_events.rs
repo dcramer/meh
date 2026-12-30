@@ -9,6 +9,7 @@ pub(super) fn is_allowed_agent_event(kind: &EventKind) -> bool {
         | EventKind::Compacted
         | EventKind::Step(_)
         | EventKind::Responded(_)
+        | EventKind::ContextUsed(_)
         | EventKind::Blocked(_)
         | EventKind::Background { .. }
         | EventKind::WakeUps { .. }

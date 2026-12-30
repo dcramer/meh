@@ -6,8 +6,8 @@ use meh_harness::{
 use meh_proto::{
     content::{Block, Data, Looks},
     event::{
-        BackgroundTask, Blocked, EventKind, FileChange, Live, PlanItem, PlanStatus, Response, Step,
-        StepKind, StepStatus, TurnEnd, Usage, WakeUp, workflow::Workflow,
+        BackgroundTask, Blocked, ContextUsed, EventKind, FileChange, Live, PlanItem, PlanStatus,
+        Response, Step, StepKind, StepStatus, TurnEnd, Usage, WakeUp, workflow::Workflow,
     },
     excerpt,
     id::MessageId,
@@ -107,6 +107,8 @@ pub struct Translator {
     thinking_block: Option<u64>,
     thought: ThoughtLine,
     responding: Option<Responding>,
+    model: Option<String>,
+    context: Option<ContextUsed>,
     steps: HashMap<String, Step>,
     commands_started_ms: HashMap<String, u64>,
     tasks: BTreeMap<u64, PlanItem>,
@@ -172,6 +174,8 @@ impl Translator {
             thinking_block: None,
             thought: ThoughtLine::default(),
             responding: None,
+            model: None,
+            context: None,
             steps: HashMap::new(),
             commands_started_ms: HashMap::new(),
             tasks: BTreeMap::new(),
@@ -365,9 +369,11 @@ impl Translator {
                 self.asks()
             }
             Some("system") if message["subtype"] == "init" => {
+                self.model = message["model"].as_str().map(str::to_owned);
                 self.goes_on_in(&message["session_id"])
             }
             Some("system") if message["subtype"] == "compact_boundary" => {
+                self.context = None;
                 vec![Output::Event(EventKind::Compacted)]
             }
             Some("system")
@@ -405,9 +411,11 @@ impl Translator {
         }
     }
 
-    fn responds(&mut self, event: &Value, now_ms: u64) -> Option<Output> {
+    fn responds(&mut self, event: &Value, now_ms: u64) -> Vec<Output> {
         if event["type"] == "message_delta" {
-            let responding = self.responding.take()?;
+            let Some(responding) = self.responding.take() else {
+                return vec![];
+            };
             let delta = &event["delta"];
             if delta["stop_reason"] == "refusal" {
                 let category = delta["stop_details"]["category"].as_str();
@@ -418,10 +426,36 @@ impl Translator {
                 });
             }
             let usage = responding.used(&event["usage"]);
-            return Some(responding.ends(usage, false, now_ms));
+            let model = responding.model.as_deref();
+            let this_turns = self.model.as_deref();
+            let this_turns =
+                this_turns.filter(|its| model.is_some_and(|model| is_same_model(its, model)));
+            let model = this_turns.or(model).map(str::to_owned);
+            self.context = usage.map(|usage| ContextUsed {
+                tokens: usage.total(),
+                window: None,
+                model,
+            });
+            let context = self.context.clone().map(EventKind::context_used);
+            let responded = responding.ends(usage, false, now_ms);
+            return [responded]
+                .into_iter()
+                .chain(context.map(Output::Event))
+                .collect();
         }
-        self.responding.as_mut()?.hears(event, now_ms);
-        None
+        if let Some(responding) = &mut self.responding {
+            responding.hears(event, now_ms);
+        }
+        vec![]
+    }
+
+    fn context_with_window(&mut self, result: &Value) -> Option<Output> {
+        let used = self.context.take()?;
+        let window = context_window(result, used.model.as_deref()?)?;
+        Some(Output::Event(EventKind::context_used(ContextUsed {
+            window: Some(window),
+            ..used
+        })))
     }
 
     fn was_blocked(&mut self, notice: &Value) -> Vec<Output> {
@@ -973,6 +1007,7 @@ impl Translator {
         out.extend(left.map(|left| left.ends(None, true, now_ms)));
         let refused = self.refused.take().map(EventKind::blocked);
         out.extend(refused.map(Output::Event));
+        out.extend(self.context_with_window(result));
         let end = match full {
             _ if !failed => TurnEnd::Finished,
             _ if stopped => TurnEnd::Interrupted,
@@ -1076,6 +1111,30 @@ fn error_text(result: &Value) -> String {
         _ if !errors.is_empty() => errors,
         _ => "Claude stopped without saying why".to_owned(),
     }
+}
+
+fn undated_model(name: &str) -> &str {
+    let name = name.strip_suffix("[1m]").unwrap_or(name);
+    let is_date = |last: &str| last.len() == 8 && last.bytes().all(|it| it.is_ascii_digit());
+    match name.rsplit_once('-') {
+        Some((model, last)) if is_date(last) => model,
+        _ => name,
+    }
+}
+
+fn is_same_model(one: &str, other: &str) -> bool {
+    undated_model(one) == undated_model(other)
+}
+
+fn context_window(result: &Value, model: &str) -> Option<u64> {
+    let models = result["modelUsage"].as_object()?;
+    let mut all = models.iter();
+    let similar = all.find(|(name, its)| {
+        let canonical = its["canonicalModel"].as_str();
+        is_same_model(name, model) || canonical.is_some_and(|name| is_same_model(name, model))
+    });
+    let its = models.get(model).or(similar.map(|(_, its)| its))?;
+    its["contextWindow"].as_u64()
 }
 
 fn read_total(result: &Value) -> UsageTotals {
@@ -1374,6 +1433,81 @@ mod tests {
                 one([1000, 250, 2000], [3, 90, 7, 20])
             ]
         );
+    }
+
+    fn contexts(claude: &mut Translator, messages: &[Value]) -> Vec<ContextUsed> {
+        let said = messages.iter().flat_map(|it| claude.message(it, NOW));
+        let said = events(said.collect()).into_iter();
+        said.filter_map(|kind| match kind {
+            EventKind::ContextUsed(used) => Some(used),
+            _ => None,
+        })
+        .collect()
+    }
+
+    fn fills() -> [Value; 3] {
+        let ends = json!({"type": "message_delta", "usage": {"output_tokens": 20}});
+        [asks(), starts(), streams(ends)]
+    }
+
+    fn filled(window: Option<u64>, model: &str) -> ContextUsed {
+        ContextUsed {
+            tokens: 3 + 90 + 7 + 20,
+            window,
+            model: Some(model.into()),
+        }
+    }
+
+    fn over_with(models: Value) -> Value {
+        json!({"type": "result", "subtype": "success", "modelUsage": models})
+    }
+
+    #[test]
+    fn context_is_what_the_last_response_filled_until_its_compacted() {
+        let mut claude = Translator::new("/work");
+        let mut of_a_helper = fills();
+        for message in &mut of_a_helper {
+            message["parent_tool_use_id"] = "t".into();
+        }
+        assert_eq!(contexts(&mut claude, &of_a_helper), []);
+        let model = "big-20260101";
+        assert_eq!(contexts(&mut claude, &fills()), [filled(None, model)]);
+        let over = over_with(json!({"big-20260101": {"contextWindow": 200_000}}));
+        let once = [over.clone(), over.clone()];
+        let with_window = filled(Some(200_000), model);
+        assert_eq!(contexts(&mut claude, &once), [with_window]);
+        contexts(&mut claude, &fills());
+        let compacted = json!({"type": "system", "subtype": "compact_boundary"});
+        assert_eq!(contexts(&mut claude, &[compacted, over]), []);
+    }
+
+    #[test]
+    fn a_context_window_is_that_of_the_variant_the_turn_runs() {
+        let window = |runs: Option<&str>, models: Value| {
+            let mut claude = Translator::new("/work");
+            let begins = json!({"type": "system", "subtype": "init", "model": runs});
+            contexts(&mut claude, &[begins]);
+            contexts(&mut claude, &fills());
+            contexts(&mut claude, &[over_with(models)]).pop()
+        };
+        let of = |size: u64| json!({"contextWindow": size});
+        let both = || json!({"big": of(200), "big[1m]": of(1_000), "other": of(5)});
+        for (runs, size) in [("big", 200), ("big[1m]", 1_000)] {
+            assert_eq!(window(Some(runs), both()), Some(filled(Some(size), runs)));
+        }
+        let unnamed = |size| Some(filled(Some(size), "big-20260101"));
+        assert_eq!(window(None, json!({"big[1m]": of(1_000)})), unnamed(1_000));
+        assert_eq!(
+            window(Some("other"), json!({"big": of(200), "other": of(5)})),
+            unnamed(200),
+            "another model answered instead"
+        );
+        let alias = json!({"cloud/b1": {"canonicalModel": "big", "contextWindow": 500}});
+        assert_eq!(window(Some("cloud/b1"), alias), unnamed(500));
+        assert_eq!(window(None, json!({"other": of(5)})), None);
+        let plain = window(Some("big[1m]"), json!({"big": of(1_000)}));
+        assert_eq!(plain, Some(filled(Some(1_000), "big[1m]")));
+        assert!(!is_same_model("claude-opus-5[1m]", "claude-opus-5-6"));
     }
 
     #[test]

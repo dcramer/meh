@@ -1829,6 +1829,7 @@ fn output_to_said(output: Output, names_threads: bool) -> Option<wire::Said> {
             helper: response.helper,
             cut_off: response.cut_off,
         })),
+        Output::Event(EventKind::ContextUsed(used)) => Some(wire::Said::ContextUsed(used)),
         Output::Event(EventKind::Blocked(blocked)) => Some(wire::Said::Blocked(blocked)),
         Output::Event(EventKind::Paused {
             window,

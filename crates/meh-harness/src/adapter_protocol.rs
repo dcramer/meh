@@ -2,8 +2,8 @@ pub use crate::sessions::Files;
 use meh_proto::{
     content::Block,
     event::{
-        BackgroundTask, Blocked, FileChange, ModelChoice, PlanItem, StepKind, StepStatus, Usage,
-        WakeUp, workflow::WorkflowAgent,
+        BackgroundTask, Blocked, ContextUsed, FileChange, ModelChoice, PlanItem, StepKind,
+        StepStatus, Usage, WakeUp, workflow::WorkflowAgent,
     },
     extension::{Api, OfferedModel},
     profile::{Model, Organization},
@@ -266,6 +266,7 @@ pub enum Said {
     Compacted,
     Retries { why: String },
     Used(Used),
+    ContextUsed(ContextUsed),
     Limits(Limits),
     Paused(Paused),
     Blocked(Blocked),

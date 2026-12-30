@@ -7,8 +7,8 @@ use meh_harness::{
 use meh_proto::{
     content::Block,
     event::{
-        Blocked, EventKind, FileChange, Live, PlanItem, PlanStatus, Response, Step, StepKind,
-        StepStatus, TurnEnd, Usage,
+        Blocked, ContextUsed, EventKind, FileChange, Live, PlanItem, PlanStatus, Response, Step,
+        StepKind, StepStatus, TurnEnd, Usage,
     },
     id::{MessageId, QuestionId},
     profile::Harness,
@@ -89,6 +89,7 @@ pub struct Translator {
     messages: HashMap<String, MessageId>,
     total: Option<Tokens>,
     turn_start: Option<Tokens>,
+    context: Option<ContextUsed>,
     helpers: HashMap<String, Tokens>,
     helped: Tokens,
     started_by: HashMap<String, Step>,
@@ -142,6 +143,7 @@ impl Translator {
             messages: HashMap::new(),
             total: None,
             turn_start: None,
+            context: None,
             helpers: HashMap::new(),
             helped: Tokens::default(),
             started_by: HashMap::new(),
@@ -172,7 +174,19 @@ impl Translator {
                 self.turn_start.get_or_insert(before);
                 let before = self.total.replace(total).unwrap_or(before);
                 let thread = self.thread.clone();
-                self.responded(&thread, None, total.since(before), now_ms)
+                let mut outputs = self.responded(&thread, None, total.since(before), now_ms);
+                let got_full = total == Tokens::default() && before != total;
+                let filled = &usage[if got_full { "total" } else { "last" }];
+                let tokens = filled["totalTokens"].as_u64().filter(|used| *used > 0);
+                if let Some(tokens) = tokens {
+                    self.context = Some(ContextUsed {
+                        tokens,
+                        window: usage["modelContextWindow"].as_u64(),
+                        model: None,
+                    });
+                }
+                outputs.extend(self.context_used());
+                outputs
             }
             ("thread/tokenUsage/updated", Some(helper)) => {
                 let usage = &params["tokenUsage"];
@@ -232,7 +246,8 @@ impl Translator {
                 vec![]
             }
             ("item/completed", None) if params["item"]["type"] == "contextCompaction" => {
-                vec![Output::Event(EventKind::Compacted)]
+                let compacted = Output::Event(EventKind::Compacted);
+                [compacted].into_iter().chain(self.context_used()).collect()
             }
             ("turn/completed", None) => {
                 self.thought.clear();
@@ -308,6 +323,11 @@ impl Translator {
             helper,
             ..Response::default()
         }))]
+    }
+
+    fn context_used(&self) -> Option<Output> {
+        let used = self.context.clone();
+        used.map(|used| Output::Event(EventKind::ContextUsed(used)))
     }
 
     fn was_cut_off(&mut self, now_ms: u64) -> Option<Output> {
@@ -1076,6 +1096,54 @@ mod tests {
         );
         let second = end_usage(&mut codex);
         assert_eq!((second.input, second.cache_read, second.output), (50, 0, 1));
+    }
+
+    #[test]
+    fn context_is_what_the_last_response_filled_also_after_compacting() {
+        let mut codex = codex();
+        let says = |codex: &mut Translator, who: &str, tokens: u64| {
+            let used = json!({"total": {}, "last": {"totalTokens": tokens},
+                "modelContextWindow": 258_400});
+            let params = json!({"threadId": who, "tokenUsage": used});
+            codex.notification("thread/tokenUsage/updated", &params, NOW)
+        };
+        let used = |tokens| {
+            Output::Event(EventKind::ContextUsed(ContextUsed {
+                tokens,
+                window: Some(258_400),
+                model: None,
+            }))
+        };
+        assert_eq!(says(&mut codex, "main", 212_000), [used(212_000)]);
+        assert_eq!(says(&mut codex, "helper", 9_000), []);
+        assert_eq!(says(&mut codex, "main", 24_000), [used(24_000)]);
+        let compacted =
+            json!({"threadId": "main", "item": {"id": "i", "type": "contextCompaction"}});
+        assert_eq!(
+            codex.notification("item/completed", &compacted, NOW),
+            [Output::Event(EventKind::Compacted), used(24_000)]
+        );
+    }
+
+    #[test]
+    fn a_full_context_says_so_until_its_compacted() {
+        let mut codex = codex();
+        let mut filled = |total: Value, last: u64| {
+            let used = json!({"total": total, "last": {"totalTokens": last},
+                "modelContextWindow": 258_400});
+            let params = json!({"threadId": "main", "tokenUsage": used});
+            let said = codex.notification("thread/tokenUsage/updated", &params, NOW);
+            said.into_iter().find_map(|output| match output {
+                Output::Event(EventKind::ContextUsed(used)) => Some(used.tokens),
+                _ => None,
+            })
+        };
+        let counted = json!({"totalTokens": 200_000, "inputTokens": 200_000});
+        let full = json!({"totalTokens": 258_400});
+        assert_eq!(filled(counted, 200_000), Some(200_000));
+        assert_eq!(filled(full.clone(), 58_400), Some(258_400));
+        assert_eq!(filled(full.clone(), 0), Some(258_400));
+        assert_eq!(filled(full, 24_000), Some(24_000));
     }
 
     #[test]

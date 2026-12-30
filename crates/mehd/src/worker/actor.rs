@@ -45,8 +45,8 @@ use meh_link::api::{Hidden, ThreadCommand};
 use meh_proto::{
     content::{Block, reworded, words},
     event::{
-        Archived, CutOff, Event, EventKind, ReplyTo, SETUP_STEP, SecretRequest, Sender, StepStatus,
-        TurnEnd,
+        Archived, ContextUsed, CutOff, Event, EventKind, ReplyTo, SETUP_STEP, SecretRequest,
+        Sender, StepStatus, TurnEnd,
     },
     excerpt,
     id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
@@ -1421,7 +1421,11 @@ impl Actor {
                         local.session = Some(session.clone());
                         self.process.set_session_id(session);
                         self.process.counts_from(local.counted.clone());
-                        self.keep(local);
+                        self.happened(Change {
+                            events: self.forgets_the_context().into_iter().collect(),
+                            local: Some(local),
+                            ..Change::default()
+                        });
                     }
                     DurableOutput::HasNoPlans(has_none) => {
                         let mut local = self.next_local();
@@ -1651,6 +1655,13 @@ impl Actor {
             EventKind::TurnStarted if local.starts_over => {
                 local.starts_over = false;
                 change.events = vec![kind, self.why_it_started_over()];
+                change.events.extend(self.forgets_the_context());
+            }
+            EventKind::ContextUsed(used) => {
+                let before = self.summary.context.as_ref();
+                if before != Some(&used.clone().or_window_of(before)) {
+                    change.events.push(kind);
+                }
             }
             EventKind::Compacted => {
                 change.and(self.confirm_heard_handovers(&mut local));
@@ -1740,6 +1751,12 @@ impl Actor {
         }
         change.local = Some(local);
         self.happened(change);
+    }
+
+    fn forgets_the_context(&self) -> Option<EventKind> {
+        let used = self.summary.context.as_ref();
+        let is_known = used.is_some_and(|used| used.tokens > 0);
+        is_known.then(|| EventKind::ContextUsed(ContextUsed::default()))
     }
 
     fn goes_on_by_a_plan(&self) -> bool {

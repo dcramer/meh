@@ -4,7 +4,7 @@ import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Refused, SESSION_GONE, later } from './rpc.mjs';
 import { eachLine, writeLine } from './ndjson.mjs';
-import { environmentFor, fileOf, providerIdOf, sessionsIn, settingsFor } from './settings.mjs';
+import { contextOf, environmentFor, fileOf, providerIdOf, sessionsIn, settingsFor } from './settings.mjs';
 import { stepOf } from './steps.mjs';
 import { ThoughtLine } from './thinking_summary.mjs';
 
@@ -40,6 +40,7 @@ export class Session {
   #replies = 0;
   #choice = {};
   #provider = 'meh';
+  #windows = new Map();
   #thought = new ThoughtLine();
 
   constructor(say, asks) {
@@ -52,6 +53,7 @@ export class Session {
     if (session && !fileOf(keepsIn, session)) throw new Refused(SESSION_GONE, 'Pi has no such session');
     const id = session ?? randomUUID();
     this.#provider = providerIdOf(provider);
+    this.#windows = new Map((provider?.models ?? []).map((model) => [model.id, contextOf(model)]));
     this.#settings = settingsFor(id, asked, { registerInExtension: true });
     const own = ['mcp', 'tool-search'].flatMap((name) => ['-e', `builtin:${name}`]);
     const its = join(folder, ITS_PROJECTS);
@@ -299,5 +301,7 @@ export class Session {
       ...(cost_micros !== undefined ? { cost_micros } : {}),
     };
     this.#say('used', { model: message.model, usage, began_ms: this.#began, ended_ms: Date.now() });
+    const tokens = input + output + cacheRead + cacheWrite;
+    this.#say('context_used', { tokens, window: this.#windows.get(this.#choice.model), model: this.#choice.model });
   }
 }
