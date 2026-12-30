@@ -258,10 +258,9 @@ impl Shell {
                 box_.rounded_t(px(0.)).border_t_1().border_color(look.line)
             })
             .bg(look.raise)
-            .when(
-                self.tab_drag_target(cx) == Some(crate::tab_drag::DropTarget::Composer),
-                |box_| box_.bg(look.raise_3),
-            )
+            .when(self.is_composer_drop_lit(window, cx), |box_| {
+                box_.bg(look.raise_3)
+            })
             .p(px(11.))
             .children(self.render_reply_to(window, cx))
             .children(self.render_artifact_origin(cx))

@@ -63,26 +63,24 @@ impl Shell {
         let show_overview_label = tabs.len() == 1 && available_width >= OVERVIEW_LABEL_MIN_PANE;
 
         let active_drag = self.active_tab_drag(cx);
+        let current_thread = self.active_thread_for_drop();
         let split_slot = active_drag.and_then(|active| match active.target {
             Some(DropTarget::SplitBar(slot)) => Some(slot),
-            Some(DropTarget::Side) => match &active.drag.kind {
-                crate::tab_drag::DragKind::Tab { owner, tab }
-                    if Some(*owner) == self.side.thread
-                        && !tabs.iter().any(|t| is_same_key(&t.key, &tab.key)) =>
-                {
-                    Some(tabs.len())
-                }
-                _ => None,
-            },
+            Some(DropTarget::Side) => active.drag.tab().and_then(|tab| {
+                (current_thread.is_some()
+                    && active.drag.target_owner(current_thread) == current_thread
+                    && !tabs.iter().any(|t| is_same_key(&t.key, &tab.key)))
+                .then_some(tabs.len())
+            }),
             _ => None,
         });
-        let dragged_idx = active_drag.and_then(|active| match &active.drag.kind {
-            crate::tab_drag::DragKind::Tab { owner, tab }
-                if active.drag.from == DragFrom::SplitTab && Some(*owner) == self.side.thread =>
-            {
-                tabs.iter().position(|t| is_same_key(&t.key, &tab.key))
-            }
-            _ => None,
+        let dragged_idx = active_drag.and_then(|active| {
+            (active.drag.from == DragFrom::SplitTab
+                && current_thread.is_some()
+                && active.drag.target_owner(current_thread) == current_thread)
+                .then(|| active.drag.tab())
+                .flatten()
+                .and_then(|tab| tabs.iter().position(|t| is_same_key(&t.key, &tab.key)))
         });
 
         let remaining: Vec<usize> = (0..tabs.len())

@@ -180,10 +180,10 @@ impl Shell {
             .overflow_y_scrollbar()
             .px(px(8.))
             .pb(px(12.));
-        let pages = self.render_pages_of_extensions(cx);
+        let pages = self.render_pages_of_extensions(window, cx);
         let has_pages = pages.is_some();
         list = list.children(pages);
-        let dragging_artifact = self.is_dragging_artifact(cx);
+        let dragging_artifact = self.is_dragging_pinnable_artifact(cx);
         if dragging_artifact
             || (!has_pinned
                 && cx.has_active_drag()
@@ -556,8 +556,7 @@ impl Shell {
 
     fn render_drop_to_pin(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx);
-        let pin_lit = self.tab_drag_target(cx) == Some(crate::tab_drag::DropTarget::SidebarPin);
-        let bounds_cell = self.sidebar_pin_bounds.clone();
+        let pin_lit = self.is_sidebar_pin_lit(cx);
         div()
             .relative()
             .mt(px(8.))
@@ -570,45 +569,11 @@ impl Shell {
             .bg(if pin_lit { look.pick } else { look.hover })
             .text_color(look.quiet)
             .child("Drop here to pin")
-            .child(
-                canvas(
-                    move |bounds, _, _| {
-                        let next = match bounds_cell.get() {
-                            Some(prev) => Bounds::from_corners(
-                                point(prev.left().min(bounds.left()), prev.top().min(bounds.top())),
-                                point(
-                                    prev.right().max(bounds.right()),
-                                    prev.bottom().max(bounds.bottom()),
-                                ),
-                            ),
-                            None => bounds,
-                        };
-                        bounds_cell.set(Some(next));
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
+            .child(self.record_sidebar_pin_bounds())
             .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
             .on_drop(cx.listener(|shell, dragged: &Dragged, window, cx| {
                 shell.drop_row(dragged.thread, true, window, cx)
             }))
-    }
-
-    fn is_dragging_artifact(&self, cx: &App) -> bool {
-        self.active_tab_drag(cx).is_some_and(|active| {
-            matches!(
-                &active.drag.kind,
-                crate::tab_drag::DragKind::Tab {
-                    tab: meh_client::tabs::Tab {
-                        key: meh_client::tabs::Key::Artifact(_),
-                        ..
-                    },
-                    ..
-                }
-            )
-        })
     }
 
     fn render_section(
@@ -1089,7 +1054,7 @@ impl Shell {
                         let at = shell.spots.menu(menu_spot.clone());
                         shell.show_sidebar_artifact_menu(thread, art_id, at, window, cx);
                     }));
-                let drag = self.make_sidebar_artifact_drag(thread, art_id, window, cx);
+                let drag = self.make_artifact_drag(art_id, window, cx);
                 div()
                     .id(spot_id.clone())
                     .role(Role::Link)
@@ -1633,6 +1598,10 @@ mod tests {
             Scenario::Spaces,
             async move |shell, window, cx| {
                 draws(2, window, cx).await;
+                window
+                    .update(cx, |_, window, _| window.resize(size(px(1100.), px(600.))))
+                    .unwrap();
+                draws(2, window, cx).await;
                 let artifact_id = ArtifactId::made_at(42);
                 let (space_id, space_thread, other_thread) = window
                     .update(cx, |_, window, cx| {
@@ -1684,118 +1653,21 @@ mod tests {
                     .unwrap();
                 draws(3, window, cx).await;
 
-                let spot = SharedString::from(format!("space-art-row-{artifact_id}"));
-                let drag_to_pin =
-                    async |shell: &Entity<Shell>, window: AnyWindowHandle, cx: &mut AsyncApp| {
-                        let start = window
-                            .update(cx, |_, _, cx| {
-                                let b = shell.read(cx).spots.bounds_of(spot.clone());
-                                assert!(b.size.width > px(0.), "sidebar artifact row is laid out");
-                                b.center()
-                            })
-                            .unwrap();
-                        let dispatch = |input: PlatformInput, cx: &mut AsyncApp| {
-                            window
-                                .update(cx, |_, window, cx| window.dispatch_event(input, cx))
-                                .unwrap();
-                        };
-                        dispatch(
-                            PlatformInput::MouseDown(MouseDownEvent {
-                                button: MouseButton::Left,
-                                position: start,
-                                modifiers: Modifiers::none(),
-                                click_count: 1,
-                                first_mouse: false,
-                            }),
-                            cx,
-                        );
-                        dispatch(
-                            PlatformInput::MouseMove(MouseMoveEvent {
-                                position: point(start.x, start.y - px(12.)),
-                                pressed_button: Some(MouseButton::Left),
-                                modifiers: Modifiers::none(),
-                            }),
-                            cx,
-                        );
-                        draws(3, window, cx).await;
-
-                        let pin_bounds = window
-                            .update(cx, |_, _, cx| {
-                                let s = shell.read(cx);
-                                assert!(
-                                    s.active_tab_drag(cx).is_some(),
-                                    "sidebar artifact drag is active"
-                                );
-                                s.sidebar_pin_bounds
-                                    .get()
-                                    .expect("Drop here to pin bounds are recorded")
-                            })
-                            .unwrap();
-                        dispatch(
-                            PlatformInput::MouseMove(MouseMoveEvent {
-                                position: pin_bounds.center(),
-                                pressed_button: Some(MouseButton::Left),
-                                modifiers: Modifiers::none(),
-                            }),
-                            cx,
-                        );
-                        draws(2, window, cx).await;
-
-                        let target = window
-                            .update(cx, |_, _, cx| shell.read(cx).tab_drag_target(cx))
-                            .unwrap();
-                        assert_eq!(target, Some(DropTarget::SidebarPin));
-
-                        dispatch(
-                            PlatformInput::MouseUp(MouseUpEvent {
-                                button: MouseButton::Left,
-                                position: pin_bounds.center(),
-                                modifiers: Modifiers::none(),
-                                click_count: 1,
-                            }),
-                            cx,
-                        );
-                        draws(3, window, cx).await;
-                    };
-
-                drag_to_pin(&shell, window, cx).await;
-                let pinned = window
-                    .update(cx, |_, _, cx| {
-                        shell
-                            .read(cx)
-                            .hub
-                            .read(cx)
-                            .index
-                            .state
-                            .artifacts_pinned
-                            .get(&artifact_id)
-                            .copied()
-                    })
-                    .unwrap();
-                assert_eq!(pinned, Some(true), "artifact is pinned after drop");
-
-                window
-                    .update(cx, |_, window, cx| {
-                        shell.update(cx, |shell, cx| {
-                            shell.pin_artifact(artifact_id, false, window, cx);
-                            shell.showing.expanded_spaces.insert(space_id);
-                            shell.go(At::Thread(other_thread), window, cx);
-                        });
-                    })
-                    .unwrap();
-                draws(3, window, cx).await;
-                assert_ne!(space_thread, other_thread);
-
-                let start = window
-                    .update(cx, |_, _, cx| {
-                        shell.read(cx).spots.bounds_of(spot.clone()).center()
-                    })
-                    .unwrap();
                 let dispatch = |input: PlatformInput, cx: &mut AsyncApp| {
                     window
                         .update(cx, |_, window, cx| window.dispatch_event(input, cx))
                         .unwrap();
                 };
+                let space_spot = SharedString::from(format!("space-art-row-{artifact_id}"));
+                let pinned_spot = SharedString::from(format!("artifact-{artifact_id}"));
+
+                let start = window
+                    .update(cx, |_, _, cx| {
+                        let b = shell.read(cx).spots.bounds_of(space_spot.clone());
+                        assert!(b.size.width > px(0.), "sidebar artifact row is laid out");
+                        b.center()
+                    })
+                    .unwrap();
                 dispatch(
                     PlatformInput::MouseDown(MouseDownEvent {
                         button: MouseButton::Left,
@@ -1816,15 +1688,199 @@ mod tests {
                 );
                 draws(3, window, cx).await;
 
-                let (pin_bounds, top_row, viewport) = window
+                let pin_bounds = window
+                    .update(cx, |_, _, cx| {
+                        let s = shell.read(cx);
+                        assert!(
+                            s.active_tab_drag(cx).is_some(),
+                            "sidebar artifact drag is active"
+                        );
+                        s.sidebar_pin_bounds
+                            .get()
+                            .expect("Drop here to pin bounds are recorded")
+                    })
+                    .unwrap();
+                dispatch(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: pin_bounds.center(),
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Modifiers::none(),
+                    }),
+                    cx,
+                );
+                draws(2, window, cx).await;
+                assert_eq!(
+                    window
+                        .update(cx, |_, _, cx| shell.read(cx).tab_drag_target(cx))
+                        .unwrap(),
+                    Some(DropTarget::SidebarPin)
+                );
+                dispatch(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: pin_bounds.center(),
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+                draws(3, window, cx).await;
+
+                let pinned = window
+                    .update(cx, |_, _, cx| {
+                        shell
+                            .read(cx)
+                            .hub
+                            .read(cx)
+                            .index
+                            .state
+                            .artifacts_pinned
+                            .get(&artifact_id)
+                            .copied()
+                    })
+                    .unwrap();
+                assert_eq!(pinned, Some(true), "artifact is pinned after drop");
+
+                window
                     .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.showing.expanded_spaces.insert(space_id);
+                            shell.go(At::Thread(other_thread), window, cx);
+                        });
+                    })
+                    .unwrap();
+                draws(3, window, cx).await;
+                assert_ne!(space_thread, other_thread);
+
+                let pinned_start = window
+                    .update(cx, |_, _, cx| {
+                        let b = shell.read(cx).spots.bounds_of(pinned_spot.clone());
+                        assert!(b.size.width > px(0.), "pinned artifact row is laid out");
+                        b.center()
+                    })
+                    .unwrap();
+                dispatch(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: pinned_start,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                dispatch(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: point(pinned_start.x + px(14.), pinned_start.y),
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Modifiers::none(),
+                    }),
+                    cx,
+                );
+                draws(3, window, cx).await;
+
+                let (dragging_pin_slot, viewport) = window
+                    .update(cx, |_, window, cx| {
+                        (
+                            shell.read(cx).is_dragging_pinnable_artifact(cx),
+                            window.viewport_size(),
+                        )
+                    })
+                    .unwrap();
+                assert!(
+                    !dragging_pin_slot,
+                    "already-pinned artifact does not show Drop here to pin"
+                );
+                let side_point = point(viewport.width - px(40.), viewport.height / 2.);
+                dispatch(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: side_point,
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Modifiers::none(),
+                    }),
+                    cx,
+                );
+                draws(2, window, cx).await;
+                assert_eq!(
+                    window
+                        .update(cx, |_, _, cx| shell.read(cx).tab_drag_target(cx))
+                        .unwrap(),
+                    Some(DropTarget::Side)
+                );
+                dispatch(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: side_point,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+                draws(3, window, cx).await;
+                let opened_in_split = window
+                    .update(cx, |_, _, cx| {
+                        shell
+                            .read(cx)
+                            .side
+                            .tabs
+                            .split_active_key()
+                            .is_some_and(|key| {
+                                matches!(key, meh_client::tabs::Key::Artifact(id) if *id == artifact_id)
+                            })
+                    })
+                    .unwrap();
+                assert!(
+                    opened_in_split,
+                    "dragging pinned sidebar artifact into side slot opens it in split"
+                );
+
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.pin_artifact(artifact_id, false, window, cx);
+                            shell.close_split_tab(
+                                &meh_client::tabs::Key::Artifact(artifact_id),
+                                window,
+                                cx,
+                            );
+                        });
+                    })
+                    .unwrap();
+                draws(3, window, cx).await;
+
+                let space_start = window
+                    .update(cx, |_, _, cx| {
+                        shell.read(cx).spots.bounds_of(space_spot.clone()).center()
+                    })
+                    .unwrap();
+                dispatch(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: space_start,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                dispatch(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: point(space_start.x, space_start.y - px(12.)),
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Modifiers::none(),
+                    }),
+                    cx,
+                );
+                draws(3, window, cx).await;
+
+                let (pin_bounds, top_row) = window
+                    .update(cx, |_, _, cx| {
                         let s = shell.read(cx);
                         (
                             s.sidebar_pin_bounds
                                 .get()
                                 .expect("Drop here to pin bounds are recorded"),
                             s.tab_drag_row.get().expect("top row bounds are recorded"),
-                            window.viewport_size(),
                         )
                     })
                     .unwrap();
@@ -1837,16 +1893,18 @@ mod tests {
                     cx,
                 );
                 draws(2, window, cx).await;
-                assert_eq!(
-                    window
-                        .update(cx, |_, _, cx| shell.read(cx).tab_drag_target(cx))
-                        .unwrap(),
-                    None,
-                    "another thread's top row is not a drop target"
+                assert!(
+                    matches!(
+                        window
+                            .update(cx, |_, _, cx| shell.read(cx).tab_drag_target(cx))
+                            .unwrap(),
+                        Some(DropTarget::Row(_))
+                    ),
+                    "sidebar artifact can also target the active thread's top tab row"
                 );
                 dispatch(
                     PlatformInput::MouseMove(MouseMoveEvent {
-                        position: point(viewport.width - px(40.), viewport.height / 2.),
+                        position: side_point,
                         pressed_button: Some(MouseButton::Left),
                         modifiers: Modifiers::none(),
                     }),
@@ -1857,8 +1915,8 @@ mod tests {
                     window
                         .update(cx, |_, _, cx| shell.read(cx).tab_drag_target(cx))
                         .unwrap(),
-                    None,
-                    "another thread's side pane is not a drop target"
+                    Some(DropTarget::Side),
+                    "sidebar artifact can also target the active thread's side slot"
                 );
                 dispatch(
                     PlatformInput::MouseMove(MouseMoveEvent {

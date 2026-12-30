@@ -228,7 +228,11 @@ impl Shell {
         Some(button.into_any_element())
     }
 
-    pub(super) fn render_pages_of_extensions(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn render_pages_of_extensions(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let all = self.in_sidebar(cx);
         let mut pinned: Vec<Stateful<Div>> = all
             .pinned()
@@ -253,14 +257,13 @@ impl Shell {
             }
         };
         for summary in artifacts {
-            pinned.push(self.render_pinned_artifact(&summary, cx));
+            pinned.push(self.render_pinned_artifact(&summary, window, cx));
         }
         if pinned.is_empty() {
             return None;
         }
         let look = look(cx);
-        let pin_lit = self.tab_drag_target(cx) == Some(crate::tab_drag::DropTarget::SidebarPin);
-        let bounds_cell = self.sidebar_pin_bounds.clone();
+        let pin_lit = self.is_sidebar_pin_lit(cx);
         Some(
             div()
                 .relative()
@@ -270,29 +273,7 @@ impl Shell {
                 .pt(BETWEEN)
                 .rounded(px(8.))
                 .when(pin_lit, |d| d.bg(look.pick))
-                .child(
-                    canvas(
-                        move |bounds, _, _| {
-                            let next = match bounds_cell.get() {
-                                Some(prev) => Bounds::from_corners(
-                                    point(
-                                        prev.left().min(bounds.left()),
-                                        prev.top().min(bounds.top()),
-                                    ),
-                                    point(
-                                        prev.right().max(bounds.right()),
-                                        prev.bottom().max(bounds.bottom()),
-                                    ),
-                                ),
-                                None => bounds,
-                            };
-                            bounds_cell.set(Some(next));
-                        },
-                        |_, (), _, _| {},
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
+                .child(self.record_sidebar_pin_bounds())
                 .children(pinned),
         )
     }
@@ -300,6 +281,7 @@ impl Shell {
     fn render_pinned_artifact(
         &self,
         summary: &meh_proto::artifact::ArtifactSummary,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let artifact = summary.id;
@@ -310,22 +292,29 @@ impl Shell {
             .size(UNPIN)
             .hide_until_focused(look(cx).focus)
             .group_hover(group.clone(), |style| style.opacity(1.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
                 shell.pin_artifact(artifact, false, window, cx);
             }));
         let on = self.at == At::Artifact(artifact) && !self.shows_trouble;
         let icon = ui::known_icon(summary.icon.as_deref().unwrap_or("layout-grid"));
+        let drag = self.make_artifact_drag(artifact, window, cx);
         line_with_unread(
             group.clone(),
             (icon, None),
             summary.name.clone(),
             "",
             on,
-            Some(group),
+            Some(group.clone()),
             cx,
         )
+        .relative()
+        .child(self.spots.record(group.into()))
         .child(div().ml_auto().mr(px(-3.)).flex_none().child(unpin))
+        .when_some(drag, |el, drag| {
+            el.on_drag(drag, self.tab_drag_constructor(cx))
+        })
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.open_artifact_from_place(artifact, window, cx);
         }))

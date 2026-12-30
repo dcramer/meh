@@ -275,12 +275,12 @@ struct RestEntry {
 
 fn entry_matches_drag(entry: &RestEntry, drag: &DraggedTab) -> bool {
     match (&drag.kind, &entry.kind) {
-        (DragKind::Subthread { thread: sub, .. }, RestKind::Subthread { thread, .. }) => {
-            thread == sub
+        (DragKind::Subthread { subthread, .. }, RestKind::Subthread { thread, .. }) => {
+            thread == subthread
         }
-        (DragKind::Subthread { thread: sub, .. }, RestKind::Item { owner, .. }) => owner == sub,
+        (DragKind::Subthread { subthread, .. }, RestKind::Item { owner, .. }) => owner == subthread,
         (
-            DragKind::Tab { owner, tab },
+            DragKind::Tab { owner, tab, .. },
             RestKind::Item {
                 owner: o, tab: t, ..
             },
@@ -547,6 +547,12 @@ impl Shell {
             } else {
                 PAGE_TAB_MAX
             };
+            let drag = match self.at {
+                At::Artifact(id) if self.can_pin_artifact(id, cx) => {
+                    self.make_artifact_drag(id, window, cx)
+                }
+                _ => None,
+            };
             vec![
                 tab_shell(
                     "open-tab",
@@ -564,6 +570,9 @@ impl Shell {
                     &self.holes,
                     cx,
                 )
+                .when_some(drag, |el, drag| {
+                    el.occlude().on_drag(drag, self.tab_drag_constructor(cx))
+                })
                 .into_any_element(),
             ]
         } else {
@@ -1191,7 +1200,8 @@ impl Shell {
             }
             return elements;
         }
-        let drag_scope = active_drag.map(|active| active.drag.row_scope());
+        let drag_scope =
+            active_drag.and_then(|active| active.drag.row_scope(self.active_thread_for_drop()));
         let drag_from_top = active_drag.is_some_and(|active| active.drag.from == DragFrom::TopTab);
         let remaining: Vec<usize> = (0..rest.len())
             .filter(|&idx| {
