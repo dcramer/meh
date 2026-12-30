@@ -212,6 +212,13 @@ impl Shell {
         Some(self.line(line, columns, cx).role(Role::Link).on_click(open))
     }
 
+    pub(crate) fn device_warning(&self, id: DeviceId, cx: &App) -> Option<(Tone, Vec<String>)> {
+        let mut warnings = self.warnings(id, cx);
+        let its = self.hub.read(cx).index.device(id);
+        warnings.add_shortages(&its.short_of);
+        warnings.significant()
+    }
+
     fn warnings(&self, id: DeviceId, cx: &App) -> Warnings {
         let index = &self.hub.read(cx).index;
         let update = self.update_of(id, cx);

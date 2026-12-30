@@ -25,7 +25,7 @@ mod speech;
 pub mod themes;
 mod usage;
 mod vocabulary;
-mod warnings;
+pub(crate) mod warnings;
 
 use crate::{
     app_state::AppState,

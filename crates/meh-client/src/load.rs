@@ -51,9 +51,16 @@ pub fn day(report: &LoadReport, now_ms: u64) -> Vec<Step> {
     steps.map(step).collect()
 }
 
+pub fn running_agents(index: &Index, id: DeviceId) -> usize {
+    index
+        .threads
+        .values()
+        .filter(|it| it.worker == id && it.status.is_in_a_turn())
+        .count()
+}
+
 pub fn agents_running(index: &Index, id: DeviceId, load: &SystemLoad) -> String {
-    let its = index.threads.values().filter(|it| it.worker == id);
-    let running = its.filter(|it| it.status.is_in_a_turn()).count();
+    let running = running_agents(index, id);
     format!("{running} of {} agents running", load.most_turns)
 }
 

@@ -1,4 +1,5 @@
 pub mod confirmation;
+pub mod devices;
 mod permission;
 
 use crate::{
@@ -196,6 +197,7 @@ pub struct Line {
     pub mark: Option<State>,
     pub pr: Option<(&'static str, Tone)>,
     pub theme: Option<Theme>,
+    pub device: Option<devices::DeviceRow>,
     pub title: String,
     pub quiet_start: usize,
     pub detail: String,
@@ -1538,7 +1540,8 @@ impl Shell {
             Kind::Jump => (px(560.), quick_open::ALL_BEFORE_YOU_TYPE),
             Kind::Keys => (px(400.), px(560.)),
             Kind::Profiles if !lines.is_empty() => (px(400.), px(420.)),
-            Kind::Profiles | Kind::Device | Kind::Devices => (px(320.), px(420.)),
+            Kind::Profiles | Kind::Device => (px(320.), px(420.)),
+            Kind::Devices => (devices::WIDTH, px(420.)),
             Kind::Projects | Kind::Computers => (px(340.), px(420.)),
             Kind::Choices | Kind::Pages(_) | Kind::Panels(_) => (px(300.), px(420.)),
             Kind::Listeners => (px(380.), px(420.)),
@@ -1614,18 +1617,34 @@ impl Shell {
             spots: self.spots.clone(),
             container: "list-lines",
         });
-        let mut rows: Vec<_> = lines
+        let above_count = lines
+            .iter()
+            .take_while(|line| matches!(line.sits, Sits::First | Sits::InTheList))
+            .count();
+        let rows: Vec<_> = lines
             .iter()
             .enumerate()
+            .take(above_count)
             .map(|(at, line)| {
                 let chosen = at == list.chosen;
                 self.render_line((Level::List, at), line, chosen, shape, rings.as_ref(), cx)
             })
             .collect();
-        let above = lines
-            .iter()
-            .take_while(|line| matches!(line.sits, Sits::First | Sits::InTheList));
-        let below = rows.split_off(above.count());
+        let below = if matches!(list.kind, Kind::Devices) {
+            self.render_device_footer(lines, above_count, !rows.is_empty(), list.chosen, cx)
+        } else {
+            lines
+                .iter()
+                .enumerate()
+                .skip(above_count)
+                .map(|(at, line)| {
+                    let chosen = at == list.chosen;
+                    self.render_line((Level::List, at), line, chosen, shape, rings.as_ref(), cx)
+                })
+                .collect()
+        };
+        let device_heading = (matches!(list.kind, Kind::Devices) && !rows.is_empty())
+            .then(|| self.render_device_heading(cx));
         let says_why_not = list.search.as_ref().is_some_and(Search::says_why_not);
         let nothing_found = rows.is_empty() && list.field.is_some() && !says_why_not;
         let is_skills = matches!(list.kind, Kind::Skills);
@@ -1671,6 +1690,7 @@ impl Shell {
                 }))
             })
             .children(usage)
+            .children(device_heading)
             .child(rows)
             .when(nothing_found, |popup| {
                 let is_searching = list.search.as_ref().is_some_and(|its| !its.is_done());
@@ -1778,6 +1798,9 @@ impl Shell {
         let said = line.said.as_ref();
         let said = said.filter(|_| shape != Shape::BesidePreview);
         let look = look(cx);
+        if let Some(device) = &line.device {
+            return self.render_device_row(at, line, device, chosen, cx);
+        }
         if !line.can_be_chosen() {
             if line.note {
                 return div()

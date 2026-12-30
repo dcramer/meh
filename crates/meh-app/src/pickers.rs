@@ -1,7 +1,11 @@
 use crate::{
     chips::NO_AGENTS,
     logos,
-    overlays::{Line, Sits, below, then},
+    overlays::{
+        Line, Sits, below,
+        devices::{DeviceLoad, DeviceRow, DeviceStatus, join_about},
+        then,
+    },
     shell::{At, Shell},
     theme::look,
     ui::{self, Hangs as _},
@@ -18,9 +22,10 @@ use meh_client::{
     sign_ins::{self, key_refused},
 };
 use meh_link::{
-    api::{agents, profiles::Room, threads::ChooseModel},
+    api::{agents, devices::DeviceIs, profiles::Room, threads::ChooseModel},
     placement::needs_a_model,
     shared::Where,
+    system_load::ResourcePressure,
 };
 use meh_proto::{
     event::ModelChoice,
@@ -157,48 +162,76 @@ impl Shell {
         let hub = self.hub.read(cx);
         let index = &hub.index;
         let gateway = self.gateway(cx);
-        let mut lines = vec![Line::heading("Devices")];
+        let is_old = hub.as_of().is_some();
+        let now = meh_client::now_ms();
+        let mut lines = Vec::new();
         for id in self.listed_devices(cx) {
             let its = index.device(id);
             let name = compose::name(index, id);
-            let load = index.loads.get(&id);
-            let detail = if !its.is_online() {
-                devices::in_a_word(its.is).to_owned()
-            } else if let Some(load) = load {
-                load::agents_running(index, id, load)
-            } else if Some(id) == gateway {
-                "Gateway".to_owned()
-            } else {
-                "Online".to_owned()
+            let load = its.is_online().then(|| index.loads.get(&id)).flatten();
+            let status = match its.is {
+                DeviceIs::Online => DeviceStatus::Online,
+                DeviceIs::Restarting => DeviceStatus::Updating,
+                DeviceIs::Offline | DeviceIs::Suspended | DeviceIs::Unknown => {
+                    DeviceStatus::Offline
+                }
             };
-            let right = if its.is_online() {
-                load.map(|load| format!("{}% CPU", load.cpu_percent))
-                    .unwrap_or_default()
-            } else {
-                String::new()
+            let warning = self.device_warning(id, cx);
+            let mut about = vec![name.clone()];
+            if Some(id) == gateway {
+                about.push("Gateway".to_owned());
+            }
+            if let Some((_, reasons)) = &warning {
+                about.extend(reasons.iter().cloned());
+            }
+            let device_load = match (status, load) {
+                (DeviceStatus::Offline, _) => {
+                    about.push(devices::since_when(&its, now));
+                    None
+                }
+                (DeviceStatus::Updating, _) => {
+                    about.push("Updating".to_owned());
+                    None
+                }
+                (DeviceStatus::Online, Some(load)) => {
+                    about.push(load::agents_running(index, id, load));
+                    about.push(format!("{}% CPU", load.cpu_percent));
+                    Some(DeviceLoad {
+                        running: load::running_agents(index, id),
+                        most_turns: load.most_turns,
+                        cpu_percent: load.cpu_percent,
+                        cpu_short: its.is_short_of(ResourcePressure::Cpu),
+                    })
+                }
+                (DeviceStatus::Online, None) => None,
             };
             lines.push(Line {
                 icon: Some(logos::device(hub, id)),
-                detail,
-                right,
+                about: join_about(about),
+                device: Some(DeviceRow {
+                    load: device_load,
+                    status,
+                    warning: warning.map(|(tone, _)| tone),
+                    is_old,
+                }),
                 ..Line::new(name, move |shell, window, cx| {
                     shell.go(At::Device(id), window, cx);
                 })
             });
         }
-        let add = Line {
-            icon: Some("plus"),
-            ..Line::new("Add a device…", |shell, window, cx| {
-                shell.add_computer(window, cx)
-            })
-        };
         let manage = Line {
-            icon: Some("settings"),
-            ..Line::new("All devices…", |shell, window, cx| {
+            icon: Some("list"),
+            ..Line::new("All devices", |shell, window, cx| {
                 shell.go(At::Settings(Page::Devices), window, cx)
             })
         };
-        below(lines, [add, manage])
+        let add = Line {
+            icon: Some("plus"),
+            ..Line::new("Add a device", |shell, window, cx| {
+                shell.add_computer(window, cx)
+            })
+        };
+        below(lines, [manage, add])
     }
 
     pub fn profile_lines(&self, cx: &App) -> Vec<Line> {

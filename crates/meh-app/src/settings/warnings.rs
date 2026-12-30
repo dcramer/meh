@@ -1,5 +1,6 @@
 use crate::{shell::Shell, theme::look, ui, ui_inspector::Named as _};
 use gpui_kit::*;
+use meh_client::theme::Colours;
 use meh_link::system_load::ResourcePressure;
 use std::cmp::Reverse;
 
@@ -9,6 +10,17 @@ pub enum Tone {
     Short,
     NeedsYou,
     Failed,
+}
+
+impl Tone {
+    pub(crate) fn colour(self, look: &Colours<Rgba>) -> Rgba {
+        match self {
+            Self::Note => look.faint,
+            Self::Short => look.text,
+            Self::NeedsYou => look.needs_you,
+            Self::Failed => look.failed,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -35,6 +47,11 @@ impl Warnings {
         }
     }
 
+    pub(crate) fn significant(mut self) -> Option<(Tone, Vec<String>)> {
+        self.0.retain(|(tone, _)| *tone >= Tone::Short);
+        self.worst_first()
+    }
+
     fn worst_first(mut self) -> Option<(Tone, Vec<String>)> {
         self.0.sort_by_key(|(tone, _)| Reverse(*tone));
         let worst = self.0.first()?.0;
@@ -47,12 +64,7 @@ impl Shell {
         let look = look(cx);
         let (tone, lines) = warnings.worst_first()?;
         let sentences: Vec<_> = lines.iter().map(|it| it.trim_end_matches('.')).collect();
-        let colour = match tone {
-            Tone::Note => look.faint,
-            Tone::Short => look.text,
-            Tone::NeedsYou => look.needs_you,
-            Tone::Failed => look.failed,
-        };
+        let colour = tone.colour(&look);
         let warning = div()
             .id(SharedString::from(format!("warning-{of}")))
             .role(Role::Image)
@@ -79,6 +91,17 @@ mod tests {
         let (tone, lines) = warnings.worst_first().unwrap();
         assert_eq!(tone, Tone::NeedsYou);
         assert_eq!(lines, ["Low disk", "Low memory", "No autostart"]);
+
+        let mut significant = Warnings::default();
+        significant.add(Tone::Note, "No autostart");
+        assert!(significant.significant().is_none());
+
+        let mut mixed = Warnings::default();
+        mixed.add(Tone::Note, "No autostart");
+        mixed.add_shortages(&short_of);
+        let (tone, lines) = mixed.significant().unwrap();
+        assert_eq!(tone, Tone::NeedsYou);
+        assert_eq!(lines, ["Low disk", "Low memory"]);
 
         let mut pc = Warnings::default();
         let mut its = Warnings::default();
