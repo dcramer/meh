@@ -21,6 +21,7 @@ const program = (at, does) => writes(at, `#!/bin/sh\n${does}\n`, 0o755);
 
 beforeEach(async () => {
   folder = await realpath(await mkdtemp(join(tmpdir(), "meh-give-")));
+  await program("programs/wslpath", "exit 1");
   await program(`set/mehd-${process.platform}-${CHIP}`, 'echo "$(basename "$0") $* through ${MEH_APP_HOME:-its own}"');
 });
 

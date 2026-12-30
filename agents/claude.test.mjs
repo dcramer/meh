@@ -93,9 +93,10 @@ put('node_modules/@modelcontextprotocol/sdk/none.js',
 copyFileSync(new URL('claude.mjs', import.meta.url), join(folder, 'claude.mjs'));
 
 const claude_code = '/usr/bin/claude';
+const nobody = join(folder, 'nobody');
 
 const startSidecar = (env, { stderr = 'inherit', cwd } = {}) =>
-  spawn(process.execPath, [join(folder, 'claude.mjs')], { cwd, env: { PATH: process.env.PATH, ...env }, stdio: ['pipe', 'pipe', stderr] });
+  spawn(process.execPath, [join(folder, 'claude.mjs')], { cwd, env: { HOME: nobody, PATH: process.env.PATH, ...env }, stdio: ['pipe', 'pipe', stderr] });
 
 async function given(env, params, cwd = undefined) {
   return (await asked(env, 'inspect', params, cwd)).account;
@@ -145,7 +146,7 @@ test('Claude Code runs just as the device has it set up', async () => {
   assert.equal(pathToClaudeCodeExecutable, '/usr/bin/claude');
   const { MCP_TIMEOUT, DISABLE_AUTOUPDATER, ...rest } = withoutWhatMacOSAdds(env);
   assert.equal(DISABLE_AUTOUPDATER, '1', 'meh updates it');
-  assert.deepEqual(rest, { PATH: process.env.PATH, ...own });
+  assert.deepEqual(rest, { HOME: nobody, PATH: process.env.PATH, ...own });
 });
 
 test('a session that started mehd is left out, but no way of signing in', async () => {
@@ -748,6 +749,6 @@ test('an option nobody checked against the terms is refused', () => {
 
 test('a subscription gets no switches but how long to wait for servers and who updates it', async () => {
   const { env } = await given(session, { config_dir: '/work' });
-  const own = { PATH: process.env.PATH, CLAUDE_CONFIG_DIR: '/work' };
+  const own = { HOME: nobody, PATH: process.env.PATH, CLAUDE_CONFIG_DIR: '/work' };
   assert.deepEqual(withoutWhatMacOSAdds(env), { ...own, MCP_TIMEOUT: '120000', DISABLE_AUTOUPDATER: '1' });
 });
