@@ -385,12 +385,17 @@ pub struct Destination {
     pub since_ms: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "on", rename_all = "snake_case")]
 pub enum Where {
+    #[default]
     Anywhere,
-    Tag { tag: String },
-    Computer { id: DeviceId },
+    Tag {
+        tag: String,
+    },
+    Computer {
+        id: DeviceId,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

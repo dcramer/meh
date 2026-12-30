@@ -591,6 +591,7 @@ impl Simulation {
             notes: Default::default(),
             not_fetched: None,
             device: Some(DeviceId::made_at(1)),
+            automation: None,
         };
         self.devices[on].worker().create(new).await.unwrap()
     }

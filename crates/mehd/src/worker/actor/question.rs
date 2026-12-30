@@ -83,6 +83,9 @@ impl Actor {
     }
 
     pub(super) fn may_ask(&self) -> Result<()> {
+        if self.next_local().is_unattended_now() {
+            return Err(WorkerError::Unattended);
+        }
         match self.summary.archived {
             Some(_) => Err(ThreadValidationError::TooLate(StaleReason::Archived).into()),
             None if self.is_asking() => Err(WorkerError::AlreadyAsking),

@@ -1,0 +1,21 @@
+[package]
+name = "meh-automations"
+description = "Automations scheduling, envelope validation, and built-in MCP server for meh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+jiff.workspace = true
+meh-link.workspace = true
+meh-mcp-server.workspace = true
+meh-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

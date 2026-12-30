@@ -18,6 +18,7 @@ test = false
 meh-bundle.workspace = true
 meh-acp.workspace = true
 meh-artifacts.workspace = true
+meh-automations.workspace = true
 meh-cards.workspace = true
 meh-daemon-common.workspace = true
 meh-gateway.workspace = true

@@ -24,7 +24,7 @@ use meh_proto::{
     cached::Cached,
     compat_serde::PreserveUnknown,
     extension::Tried,
-    id::{DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
+    id::{AutomationId, AutomationRunId, DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
     pr::{NewPr, PrChange, PrDetail, PrId},
     thread::ThreadTarget,
 };
@@ -208,6 +208,27 @@ requests! {
         ManageLivingArtifact {
             request: WorkerManageLivingArtifactRequest,
         } => meh_proto::living_artifact::LivingArtifactSummary;
+        ListAutomations {
+            thread: ThreadId,
+            owner: ThreadTarget,
+        } => Vec<super::automations::AutomationDetail>;
+        ProposeCreateAutomation {
+            thread: ThreadId,
+            call: String,
+            request: Box<super::automations::CreateAutomationInput>,
+        } => PermissionAnswer;
+        ProposeUpdateAutomation {
+            thread: ThreadId,
+            call: String,
+            automation: AutomationId,
+            patch: Box<super::automations::UpdateAutomationPatch>,
+        } => super::automations::AutomationUpdateOutcome;
+        ReportAutomationRun {
+            thread: ThreadId,
+            automation: AutomationId,
+            run: AutomationRunId,
+            report: Box<super::automations::AutomationReportInput>,
+        } => super::automations::AutomationReportReply;
         Describe;
         Commits;
         Finished;

@@ -3,11 +3,13 @@ pub const CONNECTORS: &str = "meh_connectors";
 pub const CONNECTORS_BEFORE: &str = "connectors";
 pub const SPACES: &str = "meh_spaces";
 pub const ARTIFACTS: &str = "meh_artifacts";
+pub const AUTOMATIONS: &str = "meh_automations";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InProcessServer {
     Spaces,
     Artifacts,
+    Automations,
 }
 
 impl InProcessServer {
@@ -15,6 +17,7 @@ impl InProcessServer {
         match self {
             Self::Spaces => SPACES,
             Self::Artifacts => ARTIFACTS,
+            Self::Automations => AUTOMATIONS,
         }
     }
 }
@@ -36,6 +39,13 @@ pub struct BuiltInServer {
 }
 
 pub const BUILT_IN_SERVERS: &[BuiltInServer] = &[
+    BuiltInServer {
+        name: AUTOMATIONS,
+        kind: BuiltInServerKind::InProcess(InProcessServer::Automations),
+        eager_in_harnesses: true,
+        telemetry_tool_names: true,
+        reserve_plain_name: true,
+    },
     BuiltInServer {
         name: CONNECTORS,
         kind: BuiltInServerKind::Connectors,
@@ -195,6 +205,10 @@ mod tests {
                 "mcp_meh_artifacts_artifact_create",
                 Some((ARTIFACTS, "artifact_create")),
             ),
+            (
+                "mcp_meh_automations_automation_report",
+                Some((AUTOMATIONS, "automation_report")),
+            ),
             ("mcp_meh_", None),
             ("mcp_meh_spaces_", None),
             ("mcp_linear_find", None),
@@ -208,6 +222,7 @@ mod tests {
     fn server_capabilities_match_expected_defaults() {
         assert!(is_eager_mcp_server(MEH));
         assert!(is_eager_mcp_server(SPACES));
+        assert!(is_eager_mcp_server(AUTOMATIONS));
         assert!(!is_eager_mcp_server(CONNECTORS));
         assert!(!is_eager_mcp_server(ARTIFACTS));
         assert!(!is_eager_mcp_server("docs"));
@@ -216,6 +231,9 @@ mod tests {
         assert!(is_telemetry_built_in_tool("mcp__meh_spaces__space_update"));
         assert!(is_telemetry_built_in_tool(
             "mcp__meh_artifacts__artifact_create"
+        ));
+        assert!(is_telemetry_built_in_tool(
+            "mcp__meh_automations__automation_report"
         ));
         assert!(!is_telemetry_built_in_tool(
             "mcp__meh_connectors__linear_find"
@@ -228,6 +246,10 @@ mod tests {
             in_process_server(ARTIFACTS),
             Some(InProcessServer::Artifacts)
         );
+        assert_eq!(
+            in_process_server(AUTOMATIONS),
+            Some(InProcessServer::Automations)
+        );
         assert_eq!(in_process_server(MEH), None);
         assert_eq!(in_process_server(CONNECTORS), None);
         assert_eq!(in_process_server("docs"), None);
@@ -235,7 +257,14 @@ mod tests {
         let reserved: BTreeSet<_> = reserved_names().collect();
         assert_eq!(
             reserved,
-            BTreeSet::from([MEH, CONNECTORS, CONNECTORS_BEFORE, SPACES, ARTIFACTS])
+            BTreeSet::from([
+                MEH,
+                CONNECTORS,
+                CONNECTORS_BEFORE,
+                SPACES,
+                ARTIFACTS,
+                AUTOMATIONS,
+            ])
         );
     }
 }

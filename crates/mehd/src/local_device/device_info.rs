@@ -70,6 +70,7 @@ impl DeviceInfo {
                 knows_replies: true,
                 knows_artifact_messages: true,
                 knows_artifact_diagnostics: true,
+                runs_unattended: true,
                 ..ThreadsThere::default()
             },
             spaces: SpacesThere {

@@ -77,6 +77,9 @@ impl Worker {
             params,
         }: Elicit,
     ) -> Value {
+        if self.is_unattended(thread) {
+            return decline_result();
+        }
         let Some(mut cancelled) = self
             .shared
             .connector_calls

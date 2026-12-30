@@ -51,6 +51,7 @@ pub fn connected(view: &mut View, worker: DeviceId) {
     let Components {
         account: _,
         agents: _,
+        automations: _,
         connectors: _,
         exports: _,
         extensions: _,
@@ -128,6 +129,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
     let Components {
         account: _,
         agents: _,
+        automations: _,
         connectors: _,
         exports: _,
         extensions: _,

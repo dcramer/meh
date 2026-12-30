@@ -125,6 +125,11 @@ impl LocalDevice {
         if let Some(space) = target.space() {
             return Self::space_is_reachable(&state, target, space).then_some(space);
         }
+        if let Ok(local) = self.0.worker.local(thread)
+            && let Some(ThreadTarget::Space(space)) = local.automation.map(|its| its.owner)
+        {
+            return Self::space_is_reachable(&state, target, space).then_some(space);
+        }
         let space_by_thread = |id: ThreadId| -> Option<SpaceId> {
             if let Ok(found) = self.0.worker.target(id)
                 && let Some(space) = found.space()
@@ -161,6 +166,12 @@ impl LocalDevice {
     pub async fn resolve_space_for(&self, thread: ThreadId) -> Option<SpaceId> {
         let target = self.0.worker.target(thread).ok()?;
         if let Some(space) = target.space() {
+            let state = self.state();
+            return Self::space_is_reachable(&state, target, space).then_some(space);
+        }
+        if let Ok(local) = self.0.worker.local(thread)
+            && let Some(ThreadTarget::Space(space)) = local.automation.map(|its| its.owner)
+        {
             let state = self.state();
             return Self::space_is_reachable(&state, target, space).then_some(space);
         }
@@ -618,6 +629,7 @@ impl LocalDevice {
             setup: Default::default(),
             notes: Default::default(),
             not_fetched: None,
+            automation: None,
         };
         let started = worker.create_alone_with_reply(new, &only, reply_to).await;
         if started.is_err() {

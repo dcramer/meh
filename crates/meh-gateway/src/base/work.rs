@@ -36,7 +36,8 @@ fn most(of: JobKind) -> Option<usize> {
         | JobKind::ProviderCredit
         | JobKind::ProviderLimits
         | JobKind::Push
-        | JobKind::Trails => Some(4),
+        | JobKind::Trails
+        | JobKind::Automations => Some(4),
         JobKind::Icons => Some(6),
         JobKind::ProjectIcons
         | JobKind::SkillPacks

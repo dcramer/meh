@@ -697,6 +697,7 @@ fn new_thread(
         setup,
         notes: Default::default(),
         not_fetched: None,
+        automation: None,
     }
 }
 

@@ -1,0 +1,574 @@
+use crate::{
+    AUTOMATION_CREATE_TOOL, AUTOMATION_LIST_TOOL, AUTOMATION_REPORT_TOOL, AUTOMATION_UPDATE_TOOL,
+    AutomationHost, AutomationRole, Work,
+    envelope::{
+        UpdateCheck, build_definition_from_create, classify_agent_update, is_active_hours_subset,
+    },
+    handle_request,
+    schedule::{
+        DAILY_CATCHUP_WINDOW_MS, LATE_THRESHOLD_MS, MissDecision, WEEKLY_CATCHUP_WINDOW_MS,
+        compute_next_run_ms, compute_override_next_run_ms, default_min_interval_ms,
+        evaluate_miss_policy, parse_cron, parse_timezone, snap_to_active_hours,
+    },
+    tools_list,
+    validation::validate_prompt,
+};
+use jiff::civil::DateTime;
+use meh_link::{
+    api::{
+        automations::{
+            ActiveHours, ApprovedEnvelope, AutomationDetail, AutomationReportInput,
+            AutomationReportOutcome, AutomationReportReply, AutomationSchedule,
+            AutomationUpdateOutcome, CreateAutomationInput, CreatedBy, MAX_NEXT_RUN_IN_MS,
+            MAX_PROMPT_BYTES, MIN_INTERVAL_MS, PausedReason, ReportMode, RunStatus,
+            UpdateAutomationPatch,
+        },
+        permissions::PermissionAnswer,
+    },
+    shared::Where,
+};
+use meh_proto::{
+    id::{AutomationId, ProfileId, SpaceId},
+    thread::ThreadTarget,
+};
+use serde_json::json;
+use std::collections::BTreeSet;
+
+fn ms(tz: &str, y: i16, mo: i8, d: i8, h: i8, mi: i8) -> u64 {
+    let zone = parse_timezone(tz).unwrap();
+    let dt = DateTime::new(y, mo, d, h, mi, 0, 0).unwrap();
+    u64::try_from(
+        zone.to_ambiguous_timestamp(dt)
+            .compatible()
+            .unwrap()
+            .as_millisecond(),
+    )
+    .unwrap()
+}
+
+fn utc_envelope(min_interval_ms: u64, active_hours: Option<ActiveHours>) -> ApprovedEnvelope {
+    ApprovedEnvelope {
+        min_interval_ms,
+        active_hours,
+        timezone: "UTC".to_owned(),
+        profile: None,
+        model: None,
+        effort: None,
+        on: Where::Anywhere,
+        target_project: None,
+        allow_pay_per_use: false,
+        report_mode: ReportMode::QuietUnlessFindings,
+    }
+}
+
+#[test]
+fn cron_parses_standard_expressions_and_handles_dst() {
+    let tz = parse_timezone("America/Los_Angeles").unwrap();
+    let cron = parse_cron("30 2 * * *").unwrap();
+    let before = ms("America/Los_Angeles", 2026, 3, 8, 1, 0);
+    let next = cron.next_after_ms(&tz, before).unwrap().unwrap();
+    let zoned = jiff::Timestamp::from_millisecond(next as i64)
+        .unwrap()
+        .to_zoned_datetime(tz.clone());
+    assert_eq!(
+        (zoned.month(), zoned.day(), zoned.hour(), zoned.minute()),
+        (3, 8, 3, 30)
+    );
+
+    let cron_fall = parse_cron("30 1 * * *").unwrap();
+    let before_fall = ms("America/Los_Angeles", 2026, 11, 1, 0, 0);
+    let first = cron_fall.next_after_ms(&tz, before_fall).unwrap().unwrap();
+    let second = cron_fall.next_after_ms(&tz, first).unwrap().unwrap();
+    let z1 = jiff::Timestamp::from_millisecond(first as i64)
+        .unwrap()
+        .to_zoned_datetime(tz.clone());
+    let z2 = jiff::Timestamp::from_millisecond(second as i64)
+        .unwrap()
+        .to_zoned_datetime(tz);
+    assert_eq!(
+        (z1.month(), z1.day(), z1.hour(), z1.minute()),
+        (11, 1, 1, 30)
+    );
+    assert_eq!(
+        (z2.month(), z2.day(), z2.hour(), z2.minute()),
+        (11, 2, 1, 30)
+    );
+}
+
+#[test]
+fn active_hours_snaps_daytime_and_overnight_windows() {
+    let tz = parse_timezone("UTC").unwrap();
+    let hours = ActiveHours {
+        start_minute: 9 * 60,
+        end_minute: 17 * 60,
+        days: BTreeSet::from([1, 2, 3, 4, 5]),
+    };
+    let sat = ms("UTC", 2026, 6, 6, 10, 0);
+    let mon = ms("UTC", 2026, 6, 8, 9, 0);
+    assert_eq!(snap_to_active_hours(&hours, &tz, sat).unwrap(), mon);
+
+    let overnight = ActiveHours {
+        start_minute: 22 * 60,
+        end_minute: 6 * 60,
+        days: BTreeSet::from([1, 2, 3, 4, 5]),
+    };
+    let sat_2am = ms("UTC", 2026, 6, 6, 2, 0);
+    assert_eq!(
+        snap_to_active_hours(&overnight, &tz, sat_2am).unwrap(),
+        sat_2am
+    );
+    let sat_7am = ms("UTC", 2026, 6, 6, 7, 0);
+    let mon_22 = ms("UTC", 2026, 6, 8, 22, 0);
+    assert_eq!(
+        snap_to_active_hours(&overnight, &tz, sat_7am).unwrap(),
+        mon_22
+    );
+}
+
+#[test]
+fn miss_policy_skips_short_intervals_and_coalesces_daily_and_weekly() {
+    let env = utc_envelope(MIN_INTERVAL_MS, None);
+    let scheduled = ms("UTC", 2026, 6, 8, 9, 0);
+
+    assert_eq!(
+        evaluate_miss_policy(
+            &AutomationSchedule::Interval {
+                every_ms: 15 * 60 * 1000
+            },
+            None,
+            &env,
+            scheduled,
+            scheduled + LATE_THRESHOLD_MS,
+        )
+        .unwrap(),
+        MissDecision::RunNow
+    );
+
+    assert_eq!(
+        evaluate_miss_policy(
+            &AutomationSchedule::Interval {
+                every_ms: 6 * 3_600_000
+            },
+            None,
+            &env,
+            scheduled,
+            scheduled + LATE_THRESHOLD_MS + 1,
+        )
+        .unwrap(),
+        MissDecision::Skip
+    );
+
+    let daily = AutomationSchedule::Cron {
+        expr: "0 9 * * *".to_owned(),
+    };
+    assert_eq!(
+        evaluate_miss_policy(&daily, None, &env, scheduled, scheduled + 5 * 3_600_000).unwrap(),
+        MissDecision::RunNow
+    );
+    assert_eq!(
+        evaluate_miss_policy(
+            &daily,
+            None,
+            &env,
+            scheduled,
+            scheduled + DAILY_CATCHUP_WINDOW_MS + 1,
+        )
+        .unwrap(),
+        MissDecision::Skip
+    );
+
+    let weekly = AutomationSchedule::Cron {
+        expr: "0 9 * * 1".to_owned(),
+    };
+    assert_eq!(
+        evaluate_miss_policy(
+            &weekly,
+            None,
+            &env,
+            scheduled,
+            scheduled + 3 * DAILY_CATCHUP_WINDOW_MS
+        )
+        .unwrap(),
+        MissDecision::RunNow
+    );
+    assert_eq!(
+        evaluate_miss_policy(
+            &weekly,
+            None,
+            &env,
+            scheduled,
+            scheduled + WEEKLY_CATCHUP_WINDOW_MS + 1,
+        )
+        .unwrap(),
+        MissDecision::Skip
+    );
+}
+
+#[test]
+fn min_interval_and_override_clamping_are_enforced() {
+    let env = utc_envelope(3_600_000, None);
+    let now = ms("UTC", 2026, 6, 8, 12, 0);
+    let next = compute_next_run_ms(
+        &AutomationSchedule::Interval { every_ms: 600_000 },
+        None,
+        &env,
+        Some(now),
+        now,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(next, now + 3_600_000);
+
+    let too_fast = compute_override_next_run_ms(1_000, None, &env, Some(now), now).unwrap();
+    assert_eq!(too_fast, now + 3_600_000);
+    let too_slow =
+        compute_override_next_run_ms(30 * DAILY_CATCHUP_WINDOW_MS, None, &env, Some(now), now)
+            .unwrap();
+    assert_eq!(too_slow, now + MAX_NEXT_RUN_IN_MS);
+}
+
+#[test]
+fn envelope_classifies_autonomous_vs_approval_updates_and_prompt_newlines() {
+    let prompt = "Line 1\nLine 2\n\nCheck CI.";
+    assert_eq!(validate_prompt(prompt).unwrap(), prompt);
+    assert!(validate_prompt(&"a".repeat(MAX_PROMPT_BYTES + 1)).is_err());
+
+    let space = SpaceId::made_at(1);
+    let input = CreateAutomationInput {
+        owner: ThreadTarget::Space(space),
+        name: "CI Check".to_owned(),
+        prompt: prompt.to_owned(),
+        schedule: AutomationSchedule::Interval {
+            every_ms: 3_600_000,
+        },
+        active_hours: Some(ActiveHours {
+            start_minute: 8 * 60,
+            end_minute: 20 * 60,
+            days: BTreeSet::from([1, 2, 3, 4, 5]),
+        }),
+        min_interval_ms: Some(1_800_000),
+        timezone: Some("UTC".to_owned()),
+        profile: None,
+        model: None,
+        effort: None,
+        on: Where::Anywhere,
+        target_project: None,
+        allow_pay_per_use: false,
+        report_mode: ReportMode::QuietUnlessFindings,
+        enabled: true,
+    };
+    let now = ms("UTC", 2026, 6, 8, 12, 0);
+    let def = build_definition_from_create(&input, CreatedBy::Agent, now).unwrap();
+
+    let narrower = ActiveHours {
+        start_minute: 9 * 60,
+        end_minute: 17 * 60,
+        days: BTreeSet::from([1, 2, 3, 4, 5]),
+    };
+    assert!(is_active_hours_subset(
+        Some(&narrower),
+        def.envelope.active_hours.as_ref()
+    ));
+    let auto = classify_agent_update(
+        &def,
+        &UpdateAutomationPatch {
+            schedule: Some(AutomationSchedule::Interval {
+                every_ms: 1_800_000,
+            }),
+            active_hours: Some(Some(narrower)),
+            ..UpdateAutomationPatch::default()
+        },
+        now,
+    )
+    .unwrap();
+    assert!(matches!(auto, UpdateCheck::Autonomous(_)));
+
+    let faster = classify_agent_update(
+        &def,
+        &UpdateAutomationPatch {
+            schedule: Some(AutomationSchedule::Interval { every_ms: 600_000 }),
+            ..UpdateAutomationPatch::default()
+        },
+        now,
+    )
+    .unwrap();
+    assert!(matches!(faster, UpdateCheck::NeedsApproval { .. }));
+
+    let prompt_change = classify_agent_update(
+        &def,
+        &UpdateAutomationPatch {
+            prompt: Some("New prompt".to_owned()),
+            profile: Some(Some(ProfileId::made_at(9))),
+            ..UpdateAutomationPatch::default()
+        },
+        now,
+    )
+    .unwrap();
+    assert!(matches!(prompt_change, UpdateCheck::NeedsApproval { .. }));
+
+    let UpdateCheck::Autonomous(paused) = classify_agent_update(
+        &def,
+        &UpdateAutomationPatch {
+            enabled: Some(false),
+            ..UpdateAutomationPatch::default()
+        },
+        now,
+    )
+    .unwrap() else {
+        panic!("pause should be autonomous");
+    };
+    assert_eq!(paused.paused_reason, Some(PausedReason::Agent));
+    assert!(matches!(
+        classify_agent_update(
+            &paused,
+            &UpdateAutomationPatch {
+                enabled: Some(true),
+                ..UpdateAutomationPatch::default()
+            },
+            now,
+        )
+        .unwrap(),
+        UpdateCheck::Autonomous(_)
+    ));
+    let mut user_paused = paused;
+    user_paused.paused_reason = Some(PausedReason::User);
+    assert!(matches!(
+        classify_agent_update(
+            &user_paused,
+            &UpdateAutomationPatch {
+                enabled: Some(true),
+                ..UpdateAutomationPatch::default()
+            },
+            now,
+        )
+        .unwrap(),
+        UpdateCheck::NeedsApproval { .. }
+    ));
+
+    let to_once = classify_agent_update(
+        &def,
+        &UpdateAutomationPatch {
+            schedule: Some(AutomationSchedule::Once { at_ms: now + 1_000 }),
+            ..UpdateAutomationPatch::default()
+        },
+        now,
+    )
+    .unwrap();
+    assert!(matches!(to_once, UpdateCheck::NeedsApproval { .. }));
+
+    let slowed = crate::envelope::apply_approval_edit(
+        &def,
+        &meh_link::api::automations::AutomationApprovalEdit {
+            schedule: Some(AutomationSchedule::Interval {
+                every_ms: 86_400_000,
+            }),
+            ..Default::default()
+        },
+        now,
+    )
+    .unwrap();
+    assert_eq!(slowed.envelope.min_interval_ms, 86_400_000);
+
+    assert!(crate::validation::validate_prompt("Step 1\n\t⚠️ check ✅ builds 🛠️").is_ok());
+    assert!(crate::validation::validate_prompt("bad \u{202E} override").is_err());
+}
+
+#[test]
+fn cron_jitter_dst_active_hours_miss_policy_and_expired_once() {
+    let hourly = AutomationSchedule::Cron {
+        expr: "0 * * * *".to_owned(),
+    };
+    let min_hourly = default_min_interval_ms(&hourly, "UTC", ms("UTC", 2026, 6, 8, 9, 0)).unwrap();
+    assert_eq!(min_hourly, 3_600_000);
+    let env_hourly = ApprovedEnvelope {
+        min_interval_ms: min_hourly,
+        active_hours: None,
+        timezone: "UTC".to_owned(),
+        profile: None,
+        model: None,
+        effort: None,
+        on: Where::Anywhere,
+        target_project: None,
+        allow_pay_per_use: false,
+        report_mode: ReportMode::QuietUnlessFindings,
+    };
+    let fired_with_jitter = ms("UTC", 2026, 6, 8, 10, 0) + 25;
+    let next_hourly = compute_next_run_ms(
+        &hourly,
+        None,
+        &env_hourly,
+        Some(fired_with_jitter),
+        fired_with_jitter,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(next_hourly, ms("UTC", 2026, 6, 8, 11, 0));
+
+    let daily = AutomationSchedule::Cron {
+        expr: "0 9 * * *".to_owned(),
+    };
+    let before_fall_back = ms("America/Los_Angeles", 2026, 10, 31, 8, 0);
+    let min_daily =
+        default_min_interval_ms(&daily, "America/Los_Angeles", before_fall_back).unwrap();
+    assert_eq!(min_daily, 23 * 3_600_000);
+    let env_la = ApprovedEnvelope {
+        min_interval_ms: min_daily,
+        timezone: "America/Los_Angeles".to_owned(),
+        ..env_hourly.clone()
+    };
+    let spring_prev = ms("America/Los_Angeles", 2026, 3, 7, 9, 0) + 40;
+    let spring_next = compute_next_run_ms(&daily, None, &env_la, Some(spring_prev), spring_prev)
+        .unwrap()
+        .unwrap();
+    assert_eq!(spring_next, ms("America/Los_Angeles", 2026, 3, 8, 9, 0));
+
+    let hours = ActiveHours {
+        start_minute: 9 * 60,
+        end_minute: 17 * 60,
+        days: BTreeSet::from([1, 2, 3, 4, 5]),
+    };
+    let env_hours = ApprovedEnvelope {
+        active_hours: Some(hours.clone()),
+        ..env_hourly.clone()
+    };
+    let scheduled = ms("UTC", 2026, 6, 8, 16, 59);
+    let outside = ms("UTC", 2026, 6, 8, 17, 0) + 30_000;
+    assert_eq!(
+        evaluate_miss_policy(&hourly, Some(&hours), &env_hours, scheduled, outside).unwrap(),
+        MissDecision::Skip
+    );
+
+    let expired_once = AutomationSchedule::Once {
+        at_ms: ms("UTC", 2026, 6, 1, 9, 0),
+    };
+    assert_eq!(
+        compute_next_run_ms(
+            &expired_once,
+            None,
+            &env_hourly,
+            None,
+            ms("UTC", 2026, 6, 3, 10, 0),
+        )
+        .unwrap(),
+        None
+    );
+}
+
+struct StubHost {
+    role: AutomationRole,
+}
+
+impl AutomationHost for StubHost {
+    fn role(&self) -> AutomationRole {
+        self.role
+    }
+
+    fn owner(&self) -> ThreadTarget {
+        ThreadTarget::Space(SpaceId::made_at(1))
+    }
+
+    fn list_automations<'a>(&'a self) -> Work<'a, Result<Vec<AutomationDetail>, String>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+
+    fn propose_create<'a>(
+        &'a self,
+        _: CreateAutomationInput,
+    ) -> Work<'a, Result<PermissionAnswer, String>> {
+        Box::pin(async {
+            Ok(PermissionAnswer {
+                for_the_agent: "Asked".to_owned(),
+                ..PermissionAnswer::default()
+            })
+        })
+    }
+
+    fn propose_update<'a>(
+        &'a self,
+        _: AutomationId,
+        _: UpdateAutomationPatch,
+    ) -> Work<'a, Result<AutomationUpdateOutcome, String>> {
+        Box::pin(async {
+            Ok(AutomationUpdateOutcome::NeedsPermission {
+                answer: Box::new(PermissionAnswer {
+                    for_the_agent: "Asked".to_owned(),
+                    ..PermissionAnswer::default()
+                }),
+            })
+        })
+    }
+
+    fn report_run<'a>(
+        &'a self,
+        report: AutomationReportInput,
+    ) -> Work<'a, Result<AutomationReportReply, String>> {
+        let status = match report.outcome {
+            AutomationReportOutcome::Quiet => RunStatus::Quiet,
+            AutomationReportOutcome::Report => RunStatus::Reported,
+        };
+        Box::pin(async move {
+            Ok(AutomationReportReply {
+                recorded: true,
+                status,
+                next_run_ms: None,
+                paused_reason: None,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn mcp_tools_are_strictly_role_scoped() {
+    let coordinator = StubHost {
+        role: AutomationRole::Coordinator,
+    };
+    let coord_tools: Vec<String> = tools_list(&coordinator)["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        coord_tools,
+        vec![
+            AUTOMATION_LIST_TOOL,
+            AUTOMATION_CREATE_TOOL,
+            AUTOMATION_UPDATE_TOOL
+        ]
+    );
+    let denied = handle_request(
+        &coordinator,
+        "tools/call",
+        json!({"name": AUTOMATION_REPORT_TOOL, "arguments": {"outcome": "quiet"}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(denied["isError"], json!(true));
+
+    let run = StubHost {
+        role: AutomationRole::Run,
+    };
+    let run_tools: Vec<String> = tools_list(&run)["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(run_tools, vec![AUTOMATION_REPORT_TOOL]);
+    let denied_create = handle_request(
+        &run,
+        "tools/call",
+        json!({"name": AUTOMATION_CREATE_TOOL, "arguments": {}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(denied_create["isError"], json!(true));
+    let ok_report = handle_request(
+        &run,
+        "tools/call",
+        json!({"name": AUTOMATION_REPORT_TOOL, "arguments": {"outcome": "quiet"}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ok_report["isError"], json!(false));
+}

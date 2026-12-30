@@ -41,6 +41,7 @@ pub enum JobKind {
     Push,
     Trails,
     SpaceDeletions,
+    Automations,
     #[strum(serialize = "")]
     Unknown,
 }

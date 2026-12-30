@@ -176,6 +176,13 @@ fn is_subthread(index: &Index, thread: ThreadId) -> bool {
         .is_some_and(|listed| listed.summary.parent.is_some())
 }
 
+fn is_hidden_automation(index: &Index, thread: ThreadId) -> bool {
+    index
+        .threads
+        .get(&thread)
+        .is_some_and(meh_link::api::Listed::is_hidden_automation)
+}
+
 pub(super) fn is_in_space(index: &Index, thread: ThreadId) -> bool {
     index
         .threads
@@ -198,7 +205,9 @@ pub fn due_alerts(view: &View, now_ms: u64) -> DueAlerts {
     let usual = targets(false);
     let for_spaces = index.state.advanced.spaces.then(|| targets(true));
     let rows = state.unread.values();
-    let arrived = rows.filter(|row| !row.rang && row.is.came_ms <= now_ms);
+    let arrived = rows.filter(|row| {
+        !row.rang && row.is.came_ms <= now_ms && !is_hidden_automation(index, row.is.thread)
+    });
     let (apart, together): (Vec<_>, Vec<_>) =
         arrived.partition(|row| Some(usual) != for_spaces && is_in_space(index, row.is.thread));
     let mut due = DueAlerts::default();

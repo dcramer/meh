@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { DIRECT_MCP_SERVERS, settingsFor } from '../settings.mjs';
 
-test('meh and meh_spaces use direct exposure while other MCP servers are deferred', () => {
+test('meh, meh_spaces, and meh_automations use direct exposure while other MCP servers are deferred', () => {
   const keepsIn = mkdtempSync(join(tmpdir(), 'meh-pi-settings-'));
   try {
     const dir = settingsFor('test-session', {
@@ -14,6 +14,7 @@ test('meh and meh_spaces use direct exposure while other MCP servers are deferre
       servers: [
         { name: 'meh', command: '/opt/meh/mehd', args: ['mcp'], environment: {} },
         { name: 'meh_spaces', command: '/opt/meh/mehd', args: ['mcp', 'meh_spaces'], environment: {} },
+        { name: 'meh_automations', command: '/opt/meh/mehd', args: ['mcp', 'meh_automations'], environment: {} },
         { name: 'meh_artifacts', command: '/opt/meh/mehd', args: ['mcp', 'meh_artifacts'], environment: {} },
         { name: 'meh_connectors', command: '/opt/meh/mehd', args: ['mcp', 'meh_connectors'], environment: {} },
         { name: 'docs', command: '/opt/meh/mehd', args: ['mcp', 'docs'], environment: {} },
@@ -22,6 +23,7 @@ test('meh and meh_spaces use direct exposure while other MCP servers are deferre
     const { mcpServers } = JSON.parse(readFileSync(join(dir, 'mcp.json'), 'utf8'));
     assert.equal(mcpServers.meh.exposure, 'direct');
     assert.equal(mcpServers.meh_spaces.exposure, 'direct');
+    assert.equal(mcpServers.meh_automations.exposure, 'direct');
     assert.equal(mcpServers.meh_artifacts.exposure, 'deferred');
     assert.equal(mcpServers.meh_connectors.exposure, 'deferred');
     assert.equal(mcpServers.docs.exposure, 'deferred');

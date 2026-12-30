@@ -1,3 +1,4 @@
+pub mod automations;
 mod connectors_skills;
 mod credential_leases;
 pub mod devices;

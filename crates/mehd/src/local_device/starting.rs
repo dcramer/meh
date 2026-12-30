@@ -51,7 +51,7 @@ impl LocalDevice {
             let parent = asked.start.parent?;
             self.0.worker.planned_person(parent, asked.start.id)
         });
-        self.start_from(*asked.start, base, asked.parcel, device)
+        self.start_from(*asked.start, base, asked.parcel, device, asked.automation)
             .await
     }
 
@@ -62,7 +62,7 @@ impl LocalDevice {
         parcel: Option<FileBundle>,
         device: Option<DeviceId>,
     ) -> Result<ThreadId, RpcError> {
-        self.start_from(start, Base::Parent(from), parcel, device)
+        self.start_from(start, Base::Parent(from), parcel, device, None)
             .await
     }
 
@@ -72,6 +72,7 @@ impl LocalDevice {
         base: Base,
         parcel: Option<FileBundle>,
         device: Option<DeviceId>,
+        automation: Option<meh_link::api::automations::AutomationRunContext>,
     ) -> Result<ThreadId, RpcError> {
         let only = self.0.worker.only_start(start.id).await;
         if self.0.worker.has_begun(start.id)? {
@@ -205,6 +206,7 @@ impl LocalDevice {
             setup,
             notes: start.notes,
             not_fetched,
+            automation,
         };
         let has_parent = new.parent.is_some();
         let thread = self.0.worker.create_alone(new, &only).await?;

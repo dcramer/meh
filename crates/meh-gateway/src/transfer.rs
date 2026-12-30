@@ -340,6 +340,7 @@ impl Gateway {
             JobKind::Permissions,
             JobKind::PermissionOutcomes,
             JobKind::Tidying,
+            JobKind::Automations,
         ];
         self.core().view().work(|work| work.hold(&kinds))
     }

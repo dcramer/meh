@@ -109,6 +109,8 @@ pub enum WorkerError {
     ArchivedAgain,
     #[error("ask one question at a time: the last one hasn't been answered yet")]
     AlreadyAsking,
+    #[error("an unattended automation run cannot ask the user for input or secrets")]
+    Unattended,
     #[error("the agent has already taken that message")]
     Taken,
     #[error("the person named that thread, so its title stays")]
@@ -218,6 +220,7 @@ pub struct NewThread {
     pub setup: Setup,
     pub notes: ExtensionMetadata,
     pub not_fetched: Option<String>,
+    pub automation: Option<meh_link::api::automations::AutomationRunContext>,
 }
 
 pub struct OnlyStart(#[expect(dead_code, reason = "held")] tokio::sync::OwnedMutexGuard<()>);
@@ -1167,6 +1170,11 @@ impl Worker {
         Ok(self.shared.store.with(|store| store.local(thread))?)
     }
 
+    pub fn is_unattended(&self, thread: ThreadId) -> bool {
+        self.local(thread)
+            .is_ok_and(|local| local.is_unattended_now())
+    }
+
     pub fn habitat(&self, thread: ThreadId) -> Result<Arc<dyn Habitat>> {
         Ok(self.habitat_of(thread, &self.local(thread)?))
     }
@@ -1347,6 +1355,7 @@ impl Worker {
             is_sandboxed: matches!(lives_in, LivesIn::Sandbox(_)),
         };
         let setup = Some(new.setup).filter(|setup| gets_files || *setup != Setup::default());
+        let unattended = new.automation.is_some_and(|its| its.unattended);
         let local = Local {
             repo: new.repo,
             is_chat: new.is_chat,
@@ -1355,6 +1364,9 @@ impl Worker {
             setup,
             titled,
             agents_may_rename: !titled || new.sender.is_some(),
+            automation: new.automation,
+            unattended,
+            turn_unattended: false,
             ..Local::default()
         };
         let mut content = new.content;

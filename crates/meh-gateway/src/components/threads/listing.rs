@@ -12,7 +12,7 @@ use crate::{
     },
     shared::access::is_in,
 };
-use meh_link::api::{Index, Listed, News, PanelItem, There, WorkerInfo};
+use meh_link::api::{Index, Listed, ListedAutomation, News, PanelItem, There, WorkerInfo};
 use meh_proto::{
     event::PullRequest,
     id::{DeviceId, ThreadId},
@@ -26,6 +26,7 @@ pub struct Listing {
     pub wanted: BTreeMap<ThreadId, Wanted>,
     pub changed: BTreeMap<ThreadId, Vec<Changed>>,
     pub as_said: BTreeMap<ThreadId, Listed>,
+    pub automations: BTreeMap<ThreadId, ListedAutomation>,
 }
 
 pub struct Said {
@@ -43,20 +44,29 @@ fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> S
         known.and_then(|its| its.whats_new.clone()),
         known.and_then(|its| its.read_at_ms),
     );
+    let automation = listed
+        .automation
+        .or_else(|| known.and_then(|its| its.automation))
+        .or_else(|| listing.automations.get(&thread).copied());
     let listed = match known {
         Some(known) if known.worker == listed.worker => Listed {
             there: known.there.clone(),
             whats_new,
             read_at_ms,
+            automation,
             ..listed
         },
         Some(_) => Listed {
             whats_new,
             read_at_ms,
+            automation,
             ..listed
         }
         .is_taken_over(seq),
-        None => listed,
+        None => Listed {
+            automation,
+            ..listed
+        },
     };
     let mut listed = listed.on(thread, info);
     if let Some(known) = known.filter(|_| !listed.summary.has_expired()) {
@@ -278,8 +288,55 @@ pub fn forget(step: &mut Step, thread: ThreadId) -> Result<()> {
         let messages = vec![];
         step.show(News::HeldMessages { thread, messages });
     }
+    step.change(move |state: &mut State| {
+        state.listing.automations.remove(&thread);
+    });
     step.show(News::ThreadGone { thread });
     Ok(())
+}
+
+pub fn set_automation(
+    step: &mut Step,
+    thread: ThreadId,
+    automation: ListedAutomation,
+) -> Result<()> {
+    step.change(move |state: &mut State| {
+        state.listing.automations.insert(thread, automation);
+    });
+    if let Some(mut listed) = step.index().threads.get(&thread).cloned() {
+        listed.automation = Some(automation);
+        put(step, thread, listed)?;
+    }
+    Ok(())
+}
+
+pub fn forget_automation(step: &mut Step, thread: ThreadId) {
+    step.change(move |state: &mut State| {
+        state.listing.automations.remove(&thread);
+    });
+}
+
+pub fn promote_automation(step: &mut Step, thread: ThreadId) -> Result<Option<ListedAutomation>> {
+    let current = step
+        .index()
+        .threads
+        .get(&thread)
+        .and_then(|its| its.automation)
+        .or_else(|| {
+            step.mine::<State>()
+                .listing
+                .automations
+                .get(&thread)
+                .copied()
+        });
+    let Some(mut automation) = current else {
+        return Ok(None);
+    };
+    if !automation.promoted {
+        automation.promoted = true;
+        set_automation(step, thread, automation)?;
+    }
+    Ok(Some(automation))
 }
 
 pub struct Left {
@@ -378,10 +435,42 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
 }
 
 pub fn load(tx: &Tx) -> Result<Listing> {
+    let mut automations = BTreeMap::new();
+    if let Ok(mut stmt) = tx.prepare(
+        "SELECT r.thread_id, r.automation_id, r.id, a.owner_kind, a.owner_id, r.promoted_at_ms
+         FROM automation_runs r
+         JOIN automations a ON a.id = r.automation_id
+         WHERE r.thread_id IS NOT NULL",
+    ) && let Ok(mut rows) = stmt.query([])
+    {
+        while let Ok(Some(row)) = rows.next() {
+            let tid = row.get::<_, String>(0).ok().and_then(|s| s.parse().ok());
+            let aid = row.get::<_, String>(1).ok().and_then(|s| s.parse().ok());
+            let rid = row.get::<_, String>(2).ok().and_then(|s| s.parse().ok());
+            let okind = row.get::<_, String>(3).ok();
+            let oid = row.get::<_, String>(4).ok();
+            let promoted = row.get::<_, Option<i64>>(5).ok().flatten().is_some();
+            if let (Some(tid), Some(aid), Some(rid), Some(okind), Some(oid)) =
+                (tid, aid, rid, okind, oid)
+                && let Some(owner) = ListedAutomation::parse_owner(&okind, &oid)
+            {
+                automations.insert(
+                    tid,
+                    ListedAutomation {
+                        id: aid,
+                        run: rid,
+                        owner,
+                        promoted,
+                    },
+                );
+            }
+        }
+    }
     Ok(Listing {
         read: load_all(tx, ValueKind::ReadUpto)?,
         wanted: load_all(tx, ValueKind::Wanted)?,
         changed: load_all(tx, ValueKind::Changed)?,
+        automations,
         ..Listing::default()
     })
 }

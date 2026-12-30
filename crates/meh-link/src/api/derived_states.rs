@@ -91,6 +91,8 @@ fn could_change_any(news: &News) -> bool {
         | News::SlowMove { .. }
         | News::PanelsOpened { .. }
         | News::PagesUnread { .. }
+        | News::Automation { .. }
+        | News::AutomationFinding { .. }
         | News::Moved { .. } => false,
     }
 }

@@ -172,6 +172,16 @@ fn asks() -> Vec<Value> {
         json!({"ask": "change_pr", "pr": "a/b#1", "change": {"do": "merge"}}),
         json!({"ask": "permission", "thread": T, "call": "c", "change": "install_extension",
             "with": {"repository": "acme/tools"}}),
+        json!({"ask": "list_automations", "thread": T, "owner": {"space": T}}),
+        json!({"ask": "propose_create_automation", "thread": T, "call": "c", "request": {
+            "owner": {"space": T}, "name": "Daily", "prompt": "Check CI",
+            "schedule": {"kind": "interval", "every_ms": 3_600_000},
+            "on": {"on": "anywhere"}, "report_mode": "quiet_unless_findings", "enabled": true
+        }}),
+        json!({"ask": "propose_update_automation", "thread": T, "call": "c", "automation": T,
+            "patch": {"enabled": false}}),
+        json!({"ask": "report_automation_run", "thread": T, "automation": T, "run": OTHER,
+            "report": {"outcome": "quiet"}}),
         json!({"ask": "github_token"}),
         json!({"ask": "turns_used", "ledger": "a", "turns": [turn_used()]}),
         json!({"ask": "mismatches", "found": [

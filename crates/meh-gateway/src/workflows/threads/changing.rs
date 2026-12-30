@@ -42,7 +42,16 @@ pub async fn pin_thread(gateway: Gateway, caller: Caller, asked: PinThread) -> R
     if asked.pinned && is_a_space {
         return Err(RpcError::from("a space is always at the top, so it can't be pinned").into());
     }
-    changes(gateway, caller, asked.thread, asked.command()).await
+    let thread = asked.thread;
+    let pinned = asked.pinned;
+    let device = caller.device();
+    changes(gateway.clone(), caller, thread, asked.command()).await?;
+    if pinned {
+        gateway.with(|core| {
+            super::reparent::promote_automation_if_needed(core, device, thread, true)
+        })?;
+    }
+    Ok(())
 }
 
 pub async fn rename_thread(gateway: Gateway, caller: Caller, asked: RenameThread) -> Result<()> {

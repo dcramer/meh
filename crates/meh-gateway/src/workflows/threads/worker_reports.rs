@@ -191,8 +191,9 @@ pub fn have_changed(core: &mut Core, all: &[Turned]) {
     let summaries = all.iter().map(|its| (its.was(), Some(&its.now.summary)));
     github::threads_changed(&mut core.view(), summaries);
     dispatch_due_alerts(core, now_ms());
+    agents::threads_changed(&mut core.view(), all);
+    crate::workflows::automations::threads_changed(core, all);
     let mut view = core.view();
-    agents::threads_changed(&mut view, all);
     for its in all {
         let Some(its) = has_stopped(view.index(), its.before.as_ref(), &its.now) else {
             continue;

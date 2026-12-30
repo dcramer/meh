@@ -9,6 +9,8 @@ mod reading;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) use deleting::delete_space;
 pub use deleting::deletes_there;
 pub use editing::update_space_for_agent;
 pub use memory::takes_snapshot;

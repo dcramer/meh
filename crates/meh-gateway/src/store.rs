@@ -15,8 +15,8 @@ use super::{
         secrets::{self, Secrets},
     },
     components::{
-        agents, connectors, devices, exports, extensions, living_artifacts, members, skills,
-        spaces, threads, usage, views,
+        agents, automations, connectors, devices, exports, extensions, living_artifacts, members,
+        skills, spaces, threads, usage, views,
     },
     shared::{
         permissions, repositories,
@@ -45,7 +45,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 65] = [
+pub const STEPS: [Step; 66] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -173,6 +173,7 @@ pub const STEPS: [Step; 65] = [
     code!(chats_out_of_projects::step),
     Step::Sql(living_artifacts::TABLES),
     Step::Sql(living_artifacts::SANDBOX_AND_EDITOR),
+    Step::Sql(automations::TABLES),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -1389,5 +1390,54 @@ mod tests {
         assert_eq!(spaces::latest_snapshot(&db, space).unwrap(), None);
         let deletions = spaces::deletions_on(&db, DeviceId::made_at(2));
         assert!(deletions.unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_gateway_from_before_automations_keeps_all_it_has_and_creates_automation_tables() {
+        use meh_proto::id::{DeviceId, ProfileId, ProjectId, ThreadId};
+
+        const BEFORE: usize = 65;
+        let folder = meh_testing::TestDir::new();
+        let path = folder.join("gateway.db");
+        let (project, thread) = (ProjectId::made_at(1), ThreadId::made_at(1));
+        let listed = Listed::new(
+            DeviceId::made_at(2),
+            project,
+            crate::test_harness::summary(ProfileId::made_at(1)),
+        );
+        let mut old = Connection::open(&path).unwrap();
+        migrate(&mut old, None, &STEPS[..BEFORE]).unwrap();
+        let its = meh_link::shared::Project {
+            name: "api".into(),
+            ..meh_link::shared::Project::default()
+        };
+        old.execute(
+            "INSERT INTO settings (kind, id, json) VALUES ('project', ?1, ?2)",
+            [project.to_string(), json(&its)],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO threads (id, listed) VALUES (?1, ?2)",
+            [thread.to_string(), json(&listed)],
+        )
+        .unwrap();
+        drop(old);
+
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.settings().unwrap().state().projects[&project], its);
+        assert_eq!(store.threads().unwrap()[&thread], listed);
+        drop(store);
+        let db = Connection::open(&path).unwrap();
+        let version: u32 = db
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 66);
+        let auto_count: i64 = db
+            .query_row("SELECT COUNT(*) FROM automations", [], |row| row.get(0))
+            .unwrap();
+        let run_count: i64 = db
+            .query_row("SELECT COUNT(*) FROM automation_runs", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!((auto_count, run_count), (0, 0));
     }
 }

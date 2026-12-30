@@ -46,7 +46,8 @@ pub async fn list_threads(
         let all = view.index().threads.range((after, Unbounded));
         let wanted = all.filter(|(_, listed)| {
             let is_in_it = only.is_none_or(|only| listed.target == only);
-            let is_shown = listed.target.is_shown_if(asked.knows_spaces);
+            let is_shown =
+                listed.target.is_shown_if(asked.knows_spaces) && !listed.is_hidden_automation();
             is_shown && is_in_it && listed.summary.archived.is_some() == asked.archived
         });
         let item = |(thread, listed): (&ThreadId, &_)| ListedThread {
@@ -90,7 +91,9 @@ pub async fn search_titles(
         legacy_chats::resolve_targets(&view, &mut asked);
         let found = titles(view.index(), &asked);
         let mut threads = with_those_above(&view.index().threads, found);
-        threads.retain(|_, its| its.target.is_shown_if(asked.knows_spaces));
+        threads.retain(|_, its| {
+            its.target.is_shown_if(asked.knows_spaces) && !its.is_hidden_automation()
+        });
         legacy_chats::reply_as_known(asked.knows_chats, &mut threads);
         ThreadsFound { threads }
     }))

@@ -8,7 +8,7 @@ pub mod expiring;
 mod panel_actions;
 mod read_state;
 mod reading;
-mod reparent;
+pub(crate) mod reparent;
 mod searching;
 pub mod sending;
 mod starting;
@@ -101,7 +101,8 @@ pub fn threads_changed(step: &mut Step, turned: &[Turned]) -> Result<()> {
 fn is_forgotten(step: &mut Step, thread: ThreadId) -> Result<()> {
     thread_is_gone(step, thread)?;
     notifications::forget(step, thread)?;
-    living_artifacts::delete_for_thread(step, thread)
+    living_artifacts::delete_for_thread(step, thread)?;
+    crate::components::automations::thread_is_gone(step, thread)
 }
 
 fn catches_up(view: &mut View, device: DeviceId) {
@@ -114,6 +115,7 @@ fn catches_up(view: &mut View, device: DeviceId) {
     delivering::delivers_there(view, device);
     spaces::deletes_there(view, device);
     permissions::delivers_there(view, device);
+    super::automations::worker_online(view);
 }
 
 pub fn follow(view: &mut View) {

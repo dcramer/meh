@@ -65,6 +65,9 @@ impl Actor {
         if ends || replaces {
             self.withdraw_form(&mut local, &mut change);
         }
+        if ends {
+            local.turn_unattended = false;
+        }
         if ends && let Some(id) = local.native_form.take() {
             self.withdraw_field(id, &mut change);
         }

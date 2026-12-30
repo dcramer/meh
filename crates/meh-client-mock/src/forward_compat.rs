@@ -261,6 +261,29 @@ fn index_with_everything() -> Index {
         "state_rev": 1, "has_errors": true, "created_at_ms": 1, "updated_at_ms": 1,
         "archived_at_ms": 2,
     }});
+    let automation = meh_proto::id::AutomationId::made_at(1).to_string();
+    let run = meh_proto::id::AutomationRunId::made_at(2).to_string();
+    all["automations"] = json!({&automation: {
+        "id": &automation, "owner": {"space": &space}, "name": "X", "enabled": true,
+        "paused_reason": "user", "paused_error": "X",
+        "schedule": {"kind": "interval", "every_ms": 3_600_000},
+        "timezone": "UTC", "active_hours": {"start_minute": 540, "end_minute": 1080, "days": [1]},
+        "min_interval_ms": 3_600_000, "target_project": &project,
+        "on": {"on": "computer", "id": &worker}, "profile": &profile,
+        "model": "Opus", "effort": "high", "allow_pay_per_use": true,
+        "report_mode": "quiet_unless_findings", "next_run_ms": 10, "definition_rev": 1,
+        "consecutive_failures": 1, "last_started_at_ms": 1, "last_status": "reported",
+        "active_run": &run,
+    }});
+    all["automation_findings"] = json!({&run: {
+        "id": &run, "automation_id": &automation, "automation_name": "X",
+        "owner": {"space": &space}, "thread_id": &thread, "status": "reported",
+        "summary": "X", "error": "X", "scheduled_for_ms": 1, "started_at_ms": 2,
+        "finished_at_ms": 3, "promoted_at_ms": 4,
+    }});
+    all["threads"][&thread]["automation"] = json!({
+        "id": &automation, "run": &run, "owner": {"space": &space}, "promoted": true,
+    });
     all["knows_chats"] = json!(true);
     all["knows_extensions"] = json!(meh_proto::extension::API);
     all["state"]["extension_facts"] = facts_of_all();
@@ -273,6 +296,8 @@ fn index_with_everything() -> Index {
             threads,
             spaces,
             living_artifacts,
+            automations,
+            automation_findings,
             workers,
             quotas,
             sign_ins,

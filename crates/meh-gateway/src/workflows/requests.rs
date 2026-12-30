@@ -1,7 +1,8 @@
 use super::{
-    devices as its_devices, icons, index_stream, living_artifacts as its_living_artifacts,
-    notifications as its_notifications, permissions, project_discovery, setting_up, signing_in,
-    spaces, threads as its_threads, update_checks, views,
+    automations, devices as its_devices, icons, index_stream,
+    living_artifacts as its_living_artifacts, notifications as its_notifications, permissions,
+    project_discovery, setting_up, signing_in, spaces, threads as its_threads, update_checks,
+    views,
 };
 use crate::{
     components::{
@@ -14,6 +15,7 @@ use crate::{
 pub fn routes() -> Routes {
     Routes::default()
         .and(agents::routes())
+        .and(automations::routes())
         .and(update_checks::routes())
         .and(connectors::routes())
         .and(devices::routes())

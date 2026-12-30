@@ -115,6 +115,8 @@ struct Row {
     notes: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     refuses_the_rest: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    strict_retry: bool,
     progress: Progress,
 }
 
@@ -122,6 +124,8 @@ struct Row {
 struct AcceptedAnswer {
     hash: String,
     leaves_out: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    automation: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -188,6 +192,7 @@ impl StoredRequest {
             accepted: BTreeSet::new(),
             notes,
             refuses_the_rest: false,
+            strict_retry: false,
             progress: Progress::Waiting,
         });
         its.is_now(prompt);
@@ -224,6 +229,7 @@ impl StoredRequest {
             accepted: BTreeSet::new(),
             notes: BTreeMap::new(),
             refuses_the_rest: false,
+            strict_retry: false,
             progress: Progress::Ended {
                 outcome,
                 delivery: Delivery::Pending,
@@ -322,8 +328,19 @@ impl StoredRequest {
         self.0.refuses_the_rest = true;
     }
 
+    pub fn require_strict_retry(&mut self) {
+        self.0.strict_retry = true;
+    }
+
     pub fn has_accepted(&self, asked: &ApprovePermission) -> bool {
-        let is_for_all = asked.leaves_out.is_empty() && !self.0.leaves_some_out;
+        let has_automation_edit = asked
+            .automation
+            .as_deref()
+            .is_some_and(|edit| !edit.is_empty());
+        let is_for_all = !self.0.strict_retry
+            && !has_automation_edit
+            && asked.leaves_out.is_empty()
+            && !self.0.leaves_some_out;
         is_for_all || self.0.accepted.contains(&AcceptedAnswer::of(asked))
     }
 
@@ -580,9 +597,15 @@ impl StoredRequest {
 
 impl AcceptedAnswer {
     fn of(asked: &ApprovePermission) -> Self {
+        let automation = asked
+            .automation
+            .as_deref()
+            .filter(|edit| !edit.is_empty())
+            .and_then(|edit| serde_json::to_string(edit).ok());
         Self {
             hash: asked.hash.clone(),
             leaves_out: asked.leaves_out.clone(),
+            automation,
         }
     }
 }
@@ -675,6 +698,7 @@ fn read(kept: Kept) -> StoredRequest {
                 accepted: BTreeSet::new(),
                 notes: BTreeMap::new(),
                 refuses_the_rest: false,
+                strict_retry: false,
                 progress,
             })
         }

@@ -443,6 +443,15 @@ pub async fn send_or_queue(
             Err(error) if can_queue && error.is_off() => {}
             answer => {
                 if is_person && answer.is_ok() {
+                    if let Some(caller) = caller_for_worker {
+                        let device = caller.device();
+                        let promotes = |core: &mut Core| {
+                            super::reparent::promote_automation_if_needed(
+                                core, device, thread, false,
+                            )
+                        };
+                        log_error("couldn't promote automation run", gateway.with(promotes));
+                    }
                     let lifts =
                         |core: &mut Core| permissions::message_is_delivered(core, thread, message);
                     log_error("couldn't note that the person wrote", gateway.with(lifts));
@@ -477,14 +486,19 @@ pub async fn send_or_queue(
         };
         let enqueue = |step: &mut Step| threads::enqueue_message(step, thread, sent.id, written);
         match caller_for_worker {
-            Some(by) => core.act(by, Keep::ForSure, |step| {
-                enqueue(step)?;
-                permissions::message_is_accepted(step, thread, message)?;
-                words.into_iter().for_each(|it| step.log_anyway(it.did));
-                Ok(())
-            }),
-            None => core.save(While::ItsTheGateway, Keep::ForSure, enqueue),
-        }?;
+            Some(by) => {
+                core.act(by, Keep::ForSure, |step| {
+                    enqueue(step)?;
+                    permissions::message_is_accepted(step, thread, message)?;
+                    words.into_iter().for_each(|it| step.log_anyway(it.did));
+                    Ok(())
+                })?;
+                let promoted =
+                    super::reparent::promote_automation_if_needed(core, by.device(), thread, false);
+                log_error("couldn't promote automation run", promoted);
+            }
+            None => core.save(While::ItsTheGateway, Keep::ForSure, enqueue)?,
+        }
         delivering::delivers(&mut core.view(), thread);
         Ok(queued_result())
     })

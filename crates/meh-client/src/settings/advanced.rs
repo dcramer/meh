@@ -121,8 +121,8 @@ fn said(limit: LimitChange) -> String {
         LimitChange::AppCacheBytes(bytes) => format!("{} per computer", size(bytes)),
         LimitChange::ParcelBytes(bytes) => format!("Up to {}", size(bytes)),
         LimitChange::Subthreads(most) => format!("{most} per thread"),
-        LimitChange::Spaces(true) => "On".to_owned(),
-        LimitChange::Spaces(false) => "Off".to_owned(),
+        LimitChange::Spaces(true) | LimitChange::Automations(true) => "On".to_owned(),
+        LimitChange::Spaces(false) | LimitChange::Automations(false) => "Off".to_owned(),
         LimitChange::FromAnOlderApp(most) => most.to_string(),
     }
 }

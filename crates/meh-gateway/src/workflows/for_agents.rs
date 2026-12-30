@@ -1,5 +1,5 @@
 mod agent_gateway;
-mod authorization;
+pub(crate) mod authorization;
 #[cfg(test)]
 mod tests;
 
@@ -223,6 +223,18 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
             };
             agent.manage_living_artifact(&its.request, check)
         }),
+        WorkerRequest::ListAutomations(asked) => {
+            answer_now(asked, |its| agent.list_automations(its.owner))
+        }
+        WorkerRequest::ProposeCreateAutomation(asked) => answer_now(asked, |its| {
+            agent.propose_create_automation(its.thread, its.call, *its.request)
+        }),
+        WorkerRequest::ProposeUpdateAutomation(asked) => answer_now(asked, |its| {
+            agent.propose_update_automation(its.thread, its.call, its.automation, *its.patch)
+        }),
+        WorkerRequest::ReportAutomationRun(asked) => answer_now(asked, |its| {
+            agent.report_automation_run(its.thread, its.automation, its.run, *its.report)
+        }),
         WorkerRequest::Measured(measured) => {
             answer_now(measured, |its| agent.record_measurements(&its))
         }
@@ -342,7 +354,9 @@ fn known_threads(
             || asked.in_its_group && placement::shares_a_group(&index.state, asked.target, its)
             || is_related(id) && is_for(&index.state, asker, its)
     };
-    let its = its.filter(|(id, listed)| is_in_reach(id, listed.target) && is_asked(id));
+    let its = its.filter(|(id, listed)| {
+        !listed.is_hidden_automation() && is_in_reach(id, listed.target) && is_asked(id)
+    });
     let known = |(id, listed): (&ThreadId, &Listed)| {
         let known = KnownThread {
             listed: listed.clone(),

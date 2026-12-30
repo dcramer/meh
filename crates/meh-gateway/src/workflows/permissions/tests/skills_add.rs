@@ -108,6 +108,7 @@ impl Library {
             hash: looked.hash.clone(),
             format: 2,
             leaves_out: leaves_out.iter().map(|its| (*its).to_owned()).collect(),
+            automation: None,
         };
         let who = self.office.who(self.office.laptop);
         let answer = at_once(approve_permission(self.office.gateway.clone(), who, asked))?;

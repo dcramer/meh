@@ -380,6 +380,7 @@ impl Office {
             hash: hash.to_owned(),
             format,
             leaves_out: BTreeSet::new(),
+            automation: None,
         };
         let who = self.who(device);
         let answer = at_once(approve_permission(self.gateway.clone(), who, asked))?;

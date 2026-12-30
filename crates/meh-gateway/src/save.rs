@@ -8,8 +8,8 @@ use super::{
         subscriptions::ClientUpdate,
     },
     components::{
-        agents, connectors, exports, extensions, github, living_artifacts, members, notifications,
-        programs, projects, skills, spaces, threads, todos, updates, usage, views,
+        agents, automations, connectors, exports, extensions, github, living_artifacts, members,
+        notifications, programs, projects, skills, spaces, threads, todos, updates, usage, views,
     },
     links::Links,
     shared::{
@@ -72,6 +72,7 @@ macro_rules! components {
 components! {
     account: account::State,
     agents: agents::State,
+    automations: automations::State,
     connectors: connectors::State,
     exports: exports::State,
     extensions: extensions::State,
@@ -675,6 +676,29 @@ impl Core {
             .iter()
             .any(|news| matches!(news, News::SkillSources { .. }));
         let are_spaces = news.iter().any(|news| matches!(news, News::Space { .. }));
+        let are_automations_deleted = news
+            .iter()
+            .any(|news| matches!(news, News::Automation { summary: None, .. }));
+        let automations_toggled =
+            self.index.state.advanced.automations != self.settings.state().advanced.automations;
+        let wake_automations: Vec<_> = news
+            .iter()
+            .filter_map(|news| match news {
+                News::Automation {
+                    automation,
+                    summary: Some(summary),
+                } if self
+                    .index
+                    .automations
+                    .get(automation)
+                    .map(|before| before.definition_rev)
+                    != Some(summary.definition_rev) =>
+                {
+                    Some(*automation)
+                }
+                _ => None,
+            })
+            .collect();
         self.index.publish_all(news);
         if are_requests {
             skills::requests_changed(&mut self.view());
@@ -682,6 +706,19 @@ impl Core {
         let are_new_spaces = are_spaces && self.settings.set_spaces(&self.index.state.spaces);
         if are_new_settings {
             self.show_settings();
+        }
+        if automations_toggled {
+            crate::workflows::automations::follow(&mut self.view());
+        } else {
+            if are_automations_deleted {
+                crate::workflows::automations::prune_jobs(&mut self.view());
+            }
+            if !wake_automations.is_empty() {
+                let mut view = self.view();
+                for id in wake_automations {
+                    crate::workflows::automations::wake(&mut view, id);
+                }
+            }
         }
         if are_new_settings || are_new_spaces {
             sync::settings(&mut self.view());

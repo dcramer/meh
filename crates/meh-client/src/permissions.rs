@@ -153,5 +153,6 @@ pub fn approval(
         hash: asked.hash.clone(),
         format: FORMAT,
         leaves_out: leaves_out.clone(),
+        automation: None,
     })
 }

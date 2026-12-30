@@ -114,7 +114,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 const WAITS: Duration = Duration::from_secs(5);
 const QUERIES_KEPT_READY: usize = 128;
 
-pub const STEPS: [Step; 58] = [
+pub const STEPS: [Step; 59] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -242,6 +242,11 @@ pub const STEPS: [Step; 58] = [
         "ReplyTarget: file",
         "ReplyTarget: message",
         "ReplyTarget: unknown",
+    ]),
+    Step::Saves(&[
+        "ThreadTarget: chat",
+        "ThreadTarget: project",
+        "ThreadTarget: space",
     ]),
 ];
 
@@ -383,6 +388,12 @@ pub struct Local {
     pub needs_secret: Option<SecretRequest>,
     #[serde(default)]
     pub unshown_secret: Option<SecretRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation: Option<meh_link::api::automations::AutomationRunContext>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unattended: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turn_unattended: bool,
     #[serde(default)]
     pub run: Option<SavedRun>,
     #[serde(default, skip_serializing_if = "ToldOfSpace::is_nothing")]
@@ -404,6 +415,10 @@ impl ToldOfSpace {
 }
 
 impl Local {
+    pub fn is_unattended_now(&self) -> bool {
+        self.unattended || self.turn_unattended
+    }
+
     pub fn holds_a_question(&self) -> bool {
         self.asks.is_some()
             || self.unshown.is_some()

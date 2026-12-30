@@ -1,6 +1,7 @@
 mod accounts;
 mod archiving;
 mod artifacts;
+mod automations;
 mod checkouts;
 pub(crate) mod clones;
 mod commands;
@@ -439,6 +440,7 @@ mod tests {
             setup: Default::default(),
             notes: Default::default(),
             not_fetched: None,
+            automation: None,
         };
         local_device.worker().hold_turns();
         local_device.worker().create(new).await.unwrap();

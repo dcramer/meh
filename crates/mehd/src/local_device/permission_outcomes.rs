@@ -8,7 +8,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        permissions::{OutcomeReceipt, PermissionOutcome},
+        permissions::{OutcomeReceipt, PermissionAnswer, PermissionOutcome},
         worker_rpc,
     },
     rpc::{RpcError, RpcErrorKind},
@@ -53,6 +53,15 @@ impl LocalDevice {
             with,
         };
         let answer = self.ask_with_retry(asked).await.map_err(in_plain_words)?;
+        self.record_permission_answer(thread, call, answer).await
+    }
+
+    pub(crate) async fn record_permission_answer(
+        &self,
+        thread: ThreadId,
+        call: &str,
+        answer: PermissionAnswer,
+    ) -> Result<String, RpcError> {
         let says = match (&answer.permission, &answer.outcome) {
             (Some(_), Some(_)) => IS_OVER_ALREADY.to_owned(),
             (None, Some(outcome)) => outcome.for_the_agent.clone(),

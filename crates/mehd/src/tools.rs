@@ -445,6 +445,16 @@ impl Tools {
             &mut arguments,
         )
         .await?;
+        if worker.is_unattended(thread)
+            && matches!(
+                name,
+                "thread_start" | "thread_send" | "thread_adopt" | "wait" | "settings_change"
+            )
+        {
+            return Err(CliError::refused(format!(
+                "`{name}` is not allowed during an unattended automation run"
+            )));
+        }
         match name {
             "thread_start" => start(local_device, thread, target, read(arguments)?, call_id).await,
             "project_list" => {
@@ -1437,6 +1447,154 @@ async fn ask_artifacts_server(
     Ok(answer)
 }
 
+struct AutomationToolHost {
+    local_device: LocalDevice,
+    thread: ThreadId,
+    role: meh_automations::AutomationRole,
+    owner: ThreadTarget,
+    run_context: Option<meh_link::api::automations::AutomationRunContext>,
+    call_id: Option<String>,
+}
+
+impl meh_automations::AutomationHost for AutomationToolHost {
+    fn role(&self) -> meh_automations::AutomationRole {
+        self.role
+    }
+
+    fn owner(&self) -> ThreadTarget {
+        self.owner
+    }
+
+    fn list_automations<'a>(
+        &'a self,
+    ) -> meh_automations::Work<'a, Result<Vec<meh_link::api::automations::AutomationDetail>, String>>
+    {
+        Box::pin(async move {
+            self.local_device
+                .list_automations_from_agent(self.thread, self.owner)
+                .await
+        })
+    }
+
+    fn propose_create<'a>(
+        &'a self,
+        input: meh_link::api::automations::CreateAutomationInput,
+    ) -> meh_automations::Work<'a, Result<meh_link::api::permissions::PermissionAnswer, String>>
+    {
+        let call = self
+            .call_id
+            .clone()
+            .unwrap_or_else(|| MessageId::made_at(now_ms()).to_string());
+        Box::pin(async move {
+            self.local_device
+                .propose_create_automation_from_agent(self.thread, call, input)
+                .await
+        })
+    }
+
+    fn propose_update<'a>(
+        &'a self,
+        automation: meh_proto::id::AutomationId,
+        patch: meh_link::api::automations::UpdateAutomationPatch,
+    ) -> meh_automations::Work<
+        'a,
+        Result<meh_link::api::automations::AutomationUpdateOutcome, String>,
+    > {
+        let call = self
+            .call_id
+            .clone()
+            .unwrap_or_else(|| MessageId::made_at(now_ms()).to_string());
+        Box::pin(async move {
+            self.local_device
+                .propose_update_automation_from_agent(self.thread, call, automation, patch)
+                .await
+        })
+    }
+
+    fn report_run<'a>(
+        &'a self,
+        report: meh_link::api::automations::AutomationReportInput,
+    ) -> meh_automations::Work<'a, Result<meh_link::api::automations::AutomationReportReply, String>>
+    {
+        let Some(ctx) = self.run_context else {
+            return Box::pin(async {
+                Err("this thread is not an active automation run".to_owned())
+            });
+        };
+        Box::pin(async move {
+            self.local_device
+                .report_automation_run_from_agent(self.thread, ctx.automation, ctx.run, report)
+                .await
+        })
+    }
+}
+
+async fn ask_automations_server(
+    local_device: &LocalDevice,
+    thread: ThreadId,
+    call_id: Option<&str>,
+    method: &str,
+    params: Value,
+) -> Result<Value, Refusal> {
+    let state = local_device.state();
+    if !state.advanced.automations {
+        return Err(Refusal::from("automations are turned off"));
+    }
+    let local = local_device
+        .worker()
+        .local(thread)
+        .map_err(|err| Refusal::from(err.to_string()))?;
+    let (role, owner, run_context) = if let Some(ctx) = local.automation {
+        if !local.is_unattended_now() {
+            return Err(Refusal::from(
+                "this automation run was promoted and is no longer unattended",
+            ));
+        }
+        (meh_automations::AutomationRole::Run, ctx.owner, Some(ctx))
+    } else {
+        let summary = local_device
+            .worker()
+            .summary(thread)
+            .map_err(|err| Refusal::from(err.to_string()))?;
+        if summary.parent.is_some() {
+            return Err(Refusal::from(
+                "subthreads cannot manage automations directly",
+            ));
+        }
+        let target = local_device
+            .worker()
+            .target(thread)
+            .map_err(|err| Refusal::from(err.to_string()))?;
+        let owner = if let Some(space) = local_device.resolve_space_for(thread).await {
+            if !state.advanced.spaces {
+                return Err(Refusal::from("Spaces are turned off"));
+            }
+            ThreadTarget::Space(space)
+        } else {
+            target
+        };
+        (meh_automations::AutomationRole::Coordinator, owner, None)
+    };
+    let host = AutomationToolHost {
+        local_device: local_device.clone(),
+        thread,
+        role,
+        owner,
+        run_context,
+        call_id: call_id.map(str::to_owned),
+    };
+    let answer = meh_automations::handle_request(&host, method, params)
+        .await
+        .map_err(|error| Refusal {
+            code: error.code,
+            ..Refusal::from(error.message)
+        })?;
+    if method == "tools/call" && answer["isError"] != true {
+        save_tool_result(local_device, thread, call_id, &answer).await;
+    }
+    Ok(answer)
+}
+
 async fn ask_spaces_server(
     local_device: &LocalDevice,
     thread: ThreadId,
@@ -1534,6 +1692,17 @@ impl HostCall for Arc<Tools> {
                 }
                 Some(meh_link::servers::InProcessServer::Artifacts) => {
                     ask_artifacts_server(
+                        &local_device,
+                        thread,
+                        context.call_id.as_deref(),
+                        &method,
+                        params,
+                    )
+                    .instrument(span.clone())
+                    .await
+                }
+                Some(meh_link::servers::InProcessServer::Automations) => {
+                    ask_automations_server(
                         &local_device,
                         thread,
                         context.call_id.as_deref(),
@@ -3280,6 +3449,7 @@ mod tests {
             setup: meh_link::shared::Setup::default(),
             notes: ExtensionMetadata::new(),
             not_fetched: None,
+            automation: None,
         }
     }
 

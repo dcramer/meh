@@ -1,5 +1,6 @@
 use super::{
     Scope,
+    automations::{AutomationApprovalEdit, AutomationQuestion},
     connector_skills::{SkillFile, SkillToReview},
     endpoint::endpoint,
 };
@@ -149,6 +150,8 @@ pub struct ApprovePermission {
     pub format: u32,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub leaves_out: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation: Option<Box<AutomationApprovalEdit>>,
 }
 
 endpoint!(
@@ -215,6 +218,8 @@ pub struct Question {
     pub asker: Option<Asker>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<RequestedSkill>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automation: Option<Box<AutomationQuestion>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -294,12 +299,18 @@ impl Question {
             source,
             asker,
             skills,
+            automation,
         } = self;
         let extensions = extensions.iter().map(Asked::format);
         let source = source.iter().map(Source::format);
         let asker = asker.iter().map(Asker::format);
         let skills = skills.iter().map(RequestedSkill::format);
-        let parts = extensions.chain(source).chain(asker).chain(skills);
+        let automation = automation.iter().map(|_| 3);
+        let parts = extensions
+            .chain(source)
+            .chain(asker)
+            .chain(skills)
+            .chain(automation);
         parts.fold(1, u32::max)
     }
 }
@@ -474,6 +485,7 @@ mod tests {
             hash: "0f".to_owned(),
             format: 1,
             leaves_out: BTreeSet::new(),
+            automation: None,
         };
         let mut wire = json!({"permission": permission, "hash": "0f", "format": 1});
         assert_eq!(serde_json::to_value(&yes).unwrap(), wire);
@@ -540,5 +552,46 @@ mod tests {
         };
         assert_eq!(question.format(), FORMAT);
         assert_eq!(Question::default().format(), 1);
+    }
+
+    #[test]
+    fn an_automation_question_needs_format_3_while_format_stays_2_in_slice_1() {
+        use crate::api::automations::{
+            ApprovedEnvelope, AutomationQuestionKind, AutomationSchedule, ReportMode,
+        };
+        use crate::shared::Where;
+        use meh_proto::{id::SpaceId, thread::ThreadTarget};
+        assert_eq!(FORMAT, 2);
+        let question = Question {
+            automation: Some(Box::new(AutomationQuestion {
+                kind: AutomationQuestionKind::Create,
+                owner: ThreadTarget::Space(SpaceId::made_at(1)),
+                name: "Daily check".to_owned(),
+                prompt: "Check CI".to_owned(),
+                schedule: AutomationSchedule::Interval {
+                    every_ms: 3_600_000,
+                },
+                active_hours: None,
+                envelope: ApprovedEnvelope {
+                    min_interval_ms: 3_600_000,
+                    active_hours: None,
+                    timezone: "UTC".to_owned(),
+                    profile: None,
+                    model: None,
+                    effort: None,
+                    on: Where::Anywhere,
+                    target_project: None,
+                    allow_pay_per_use: false,
+                    report_mode: ReportMode::QuietUnlessFindings,
+                },
+                enabled: true,
+            })),
+            ..Question::default()
+        };
+        assert_eq!(question.format(), 3);
+        let mut its = request();
+        its["format"] = json!(question.format());
+        let its: PermissionRequest = serde_json::from_value(its).unwrap();
+        assert_eq!(its.may_approve(|_| true), MayApprove::NeedsANewerApp);
     }
 }

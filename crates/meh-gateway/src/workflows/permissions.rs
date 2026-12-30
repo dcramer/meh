@@ -13,7 +13,7 @@ pub(crate) mod tests;
 pub use changes::CHANGES;
 pub use changes::change_called;
 pub use delivery::delivers_there;
-pub use request::ask;
+pub use request::{ask, ask_internal};
 
 use crate::{
     Core, Gateway, GatewayError, Keep, Result, Step, View, While,
@@ -137,7 +137,7 @@ fn waits_again(core: &mut Core, mut request: StoredRequest, why: &str) -> Result
     Ok(())
 }
 
-async fn get_permission(
+pub(crate) async fn get_permission(
     gateway: Gateway,
     _: Caller,
     asked: GetPermission,
@@ -167,7 +167,7 @@ fn shown_skills(kind: &ActionKind, view: &View, request: &StoredRequest) -> BTre
     skills.into_iter().map(|its| its.id).collect()
 }
 
-async fn approve_permission(
+pub(crate) async fn approve_permission(
     gateway: Gateway,
     caller: Caller,
     asked: ApprovePermission,

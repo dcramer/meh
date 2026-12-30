@@ -15,7 +15,9 @@ fn is_an_empty_space(listed: &Listed) -> bool {
 
 fn yours(index: &Index) -> impl Iterator<Item = &Listed> {
     let newest_first = index.threads.iter().rev().map(|(_, listed)| listed);
-    newest_first.filter(|its| its.summary.parent.is_none() && !is_an_empty_space(its))
+    newest_first.filter(|its| {
+        its.summary.parent.is_none() && !is_an_empty_space(its) && !its.is_hidden_automation()
+    })
 }
 
 fn in_target(index: &Index, target: ThreadTarget) -> impl Iterator<Item = &Listed> {

@@ -90,13 +90,15 @@ impl Worker {
 
     pub fn may_offer(&self, thread: ThreadId) -> Result<MayOffer> {
         let (summary, local) = (self.summary(thread)?, self.local(thread)?);
-        Ok(if summary.parent.is_some() || local.wakes > 0 {
-            MayOffer::NobodyAsked
-        } else if local.new_task_is_settled {
-            MayOffer::Settled
-        } else {
-            MayOffer::Yes
-        })
+        Ok(
+            if summary.parent.is_some() || local.wakes > 0 || local.is_unattended_now() {
+                MayOffer::NobodyAsked
+            } else if local.new_task_is_settled {
+                MayOffer::Settled
+            } else {
+                MayOffer::Yes
+            },
+        )
     }
 
     pub fn open_offer(&self, thread: ThreadId, question: QuestionId) -> Result<Option<Offer>> {

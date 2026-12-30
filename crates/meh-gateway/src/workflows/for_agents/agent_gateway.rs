@@ -417,4 +417,51 @@ impl AgentGateway {
         let Self { gateway, device } = self;
         gateway.with(|core| reports::has_measured(core, *device, its))
     }
+
+    pub fn list_automations(
+        &self,
+        owner: ThreadTarget,
+    ) -> Result<Vec<meh_link::api::automations::AutomationDetail>> {
+        self.gateway
+            .with(|core| crate::workflows::automations::list_for_agent(core, owner))
+    }
+
+    pub fn propose_create_automation(
+        &self,
+        thread: ThreadId,
+        call: String,
+        input: meh_link::api::automations::CreateAutomationInput,
+    ) -> Result<meh_link::api::permissions::PermissionAnswer> {
+        self.gateway.with(|core| {
+            crate::workflows::automations::propose_create_for_agent(core, thread, call, input)
+        })
+    }
+
+    pub fn propose_update_automation(
+        &self,
+        thread: ThreadId,
+        call: String,
+        automation: meh_proto::id::AutomationId,
+        patch: meh_link::api::automations::UpdateAutomationPatch,
+    ) -> Result<meh_link::api::automations::AutomationUpdateOutcome> {
+        self.gateway.with(|core| {
+            crate::workflows::automations::propose_update_for_agent(
+                core, thread, call, automation, patch,
+            )
+        })
+    }
+
+    pub fn report_automation_run(
+        &self,
+        thread: ThreadId,
+        automation: meh_proto::id::AutomationId,
+        run: meh_proto::id::AutomationRunId,
+        report: meh_link::api::automations::AutomationReportInput,
+    ) -> Result<meh_link::api::automations::AutomationReportReply> {
+        self.gateway.with(|core| {
+            crate::workflows::automations::report_run_for_agent(
+                core, thread, automation, run, report,
+            )
+        })
+    }
 }

@@ -44,6 +44,9 @@ fn about(status: &Status) -> About {
 }
 
 fn newest(thread: ThreadId, listed: &Listed) -> Option<Newest> {
+    if listed.is_hidden_automation() {
+        return None;
+    }
     let summary = &listed.summary;
     let is = |id: String, at_ms, what| {
         Some(Newest {

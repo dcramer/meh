@@ -49,6 +49,8 @@ pub struct SystemLimits {
     pub parcel_bytes: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spaces: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automations: bool,
 }
 
 impl Default for SystemLimits {
@@ -75,6 +77,7 @@ pub enum LimitChange {
     #[serde(rename = "turns_alone")]
     FromAnOlderApp(u32),
     Spaces(bool),
+    Automations(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +113,7 @@ impl SystemLimits {
         subthreads: 6,
         parcel_bytes: 10 * GB,
         spaces: false,
+        automations: false,
     };
 
     pub fn finished_stays_ms(&self) -> Option<u64> {
@@ -212,6 +216,7 @@ impl SystemLimits {
                 self.parcel_bytes = bytes;
             }
             LimitChange::Spaces(on) => self.spaces = on,
+            LimitChange::Automations(on) => self.automations = on,
             LimitChange::FromAnOlderApp(_) => {
                 return Err("Threads have no limit on turns anymore. Update the app.".to_owned());
             }
@@ -286,6 +291,8 @@ impl LimitChange {
             }
             Self::Spaces(true) => "turned Spaces on".to_owned(),
             Self::Spaces(false) => "turned Spaces off".to_owned(),
+            Self::Automations(true) => "turned Automations on".to_owned(),
+            Self::Automations(false) => "turned Automations off".to_owned(),
             Self::FromAnOlderApp(_) => "asked for a limit that this meh doesn't have".to_owned(),
         }
     }

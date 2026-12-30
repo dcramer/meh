@@ -129,6 +129,8 @@ requests! {
             parcel: Option<FileBundle>,
             #[serde(default, skip_serializing_if = "std::ops::Not::not")]
             in_another_project: bool,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            automation: Option<super::automations::AutomationRunContext>,
         } => ThreadId;
         StartInSandbox { start: Start } => ThreadId;
         Thread {

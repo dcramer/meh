@@ -690,6 +690,7 @@ async fn an_older_format_is_refused_before_changed_even_when_hash_is_stale() {
             hash: "stale".to_owned(),
             format: asked.format - 1,
             leaves_out: BTreeSet::new(),
+            automation: None,
         })
         .await
         .unwrap_err();

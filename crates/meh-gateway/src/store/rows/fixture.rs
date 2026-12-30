@@ -35,7 +35,7 @@ pub struct Those {
     pub key: KeyId,
     pub connector: ConnectorId,
     pub thread: ThreadId,
-    space: SpaceId,
+    pub space: SpaceId,
 }
 
 impl Those {
@@ -102,6 +102,7 @@ pub fn fill(path: &Path, those: &[Those]) {
         devices(&db, its);
         spaces(&db, its);
         living_artifacts(&db, its);
+        automations(&db, its);
         seed_stored_values(&db, its);
     }
     let own = Version::own().to_string();
@@ -513,6 +514,75 @@ fn living_artifacts(db: &Connection, its: &Those) {
             "source": "index.html",
             "line": 3,
             "at_ms": 1,
+        }),
+    );
+}
+
+fn automations(db: &Connection, its: &Those) {
+    let automation = meh_proto::id::AutomationId::made_at(its.number + 30);
+    let run = meh_proto::id::AutomationRunId::made_at(its.number + 31);
+    let definition = json!({
+        "name": its.named("Check"),
+        "prompt": "Check CI status",
+        "schedule": {"kind": "interval", "every_ms": 3_600_000},
+        "active_hours": null,
+        "envelope": {
+            "min_interval_ms": 3_600_000,
+            "active_hours": null,
+            "timezone": "UTC",
+            "profile": its.profile,
+            "model": null,
+            "effort": null,
+            "on": {"on": "computer", "id": its.device},
+            "target_project": its.project,
+            "allow_pay_per_use": false,
+            "report_mode": "quiet_unless_findings",
+        },
+        "created_by": "user",
+        "enabled": false,
+        "paused_reason": "user",
+        "paused_error": null,
+    });
+    let progress = json!({
+        "consecutive_failures": 0,
+        "last_started_at_ms": 1,
+        "last_finished_at_ms": 2,
+        "last_status": "quiet",
+        "last_summary": null,
+        "state_json": {"cursor": 1},
+        "created_at_ms": 1,
+        "updated_at_ms": 2,
+    });
+    add(
+        db,
+        "automations",
+        json!({
+            "id": automation,
+            "owner_kind": "space",
+            "owner_id": its.space,
+            "next_run_ms": null,
+            "definition_rev": 1,
+            "definition_json": definition,
+            "progress_json": progress,
+        }),
+    );
+    add(
+        db,
+        "automation_runs",
+        json!({
+            "id": run,
+            "automation_id": automation,
+            "thread_id": its.thread,
+            "worker_device_id": its.device,
+            "scheduled_for_ms": 1,
+            "started_at_ms": 1,
+            "finished_at_ms": 2,
+            "lifecycle": "finished",
+            "status": "quiet",
+            "summary": "All clear",
+            "error": null,
+            "reviewed_at_ms": null,
+            "promoted_at_ms": null,
         }),
     );
 }

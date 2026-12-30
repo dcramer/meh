@@ -90,6 +90,7 @@ mod access;
 mod adding;
 mod ages;
 mod artifacts;
+mod automations;
 mod builds;
 mod chats;
 mod commanding;
@@ -148,6 +149,14 @@ fn ran(command: &str) -> EventKind {
     })
 }
 
+static AUTOMATION_TURN_RELEASE: OnceLock<Arc<tokio::sync::Notify>> = OnceLock::new();
+
+fn automation_turn_release() -> Arc<tokio::sync::Notify> {
+    AUTOMATION_TURN_RELEASE
+        .get_or_init(|| Arc::new(tokio::sync::Notify::new()))
+        .clone()
+}
+
 fn answers(says: &Says, handover: &str, content: &[Block]) {
     let runs = content.iter().find_map(|block| match block {
         Block::Text { text } => text.strip_prefix("run "),
@@ -178,6 +187,19 @@ fn answers(says: &Says, handover: &str, content: &[Block]) {
     says.event(EventKind::TurnStarted);
     says.heard(handover);
     if content == [Block::text("wait for connector form")] {
+        return;
+    }
+    if content
+        .iter()
+        .any(|b| matches!(b, Block::Text { text } if text.contains("wait for automation report")))
+    {
+        let says = says.clone();
+        let gate = automation_turn_release();
+        tokio::spawn(async move {
+            gate.notified().await;
+            says.event(said);
+            says.event(end);
+        });
         return;
     }
     let all = [ran, Some(said), Some(end)];

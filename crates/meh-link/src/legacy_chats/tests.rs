@@ -212,6 +212,7 @@ fn every_chat_order_round_trips_through_an_old_peer() {
         extension: None,
         parcel: None,
         in_another_project: false,
+        automation: None,
     };
     let thread = start.start.id;
     let worker = gateway_rpc::Worker {

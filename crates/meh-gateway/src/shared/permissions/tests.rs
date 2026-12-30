@@ -103,6 +103,7 @@ fn looked(view: &View, request: &StoredRequest) -> ApprovePermission {
         hash: question.hash,
         format: question.format,
         leaves_out: BTreeSet::new(),
+        automation: None,
     }
 }
 

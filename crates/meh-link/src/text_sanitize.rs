@@ -34,6 +34,10 @@ pub fn has_unseen(text: &str) -> bool {
     UNSEEN.is_match(text)
 }
 
+pub fn has_unseen_multiline(text: &str) -> bool {
+    marked(text).hidden_characters > 0
+}
+
 fn with_plain_spaces(line: &str) -> String {
     let line = line.replace('\t', A_TAB);
     ODD_SPACES.replace_all(&line, " ").into_owned()

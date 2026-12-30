@@ -12,7 +12,7 @@ use crate::{
         legacy_chats, space_clients,
     },
 };
-use hidden_spaces::HiddenSpaces;
+pub(crate) use hidden_spaces::HiddenSpaces;
 use meh_link::{
     api::{
         DerivedStates, Index, News, Scope,
@@ -84,12 +84,17 @@ pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Res
             knows_spaces: asked.knows_spaces,
             knows_chats: asked.knows_chats,
             knows_living_artifacts: asked.knows_living_artifacts,
+            knows_automations: asked.knows_automations,
         };
         if !asked.knows_spaces {
             HiddenSpaces::default().remove_from(&mut index);
         }
         if !asked.knows_living_artifacts {
             index.living_artifacts.clear();
+        }
+        if !asked.knows_automations {
+            index.automations.clear();
+            index.automation_findings.clear();
         }
         as_known(&view, &mut index.state, asked);
         filter_views(&mut index.views, asked.knows_extensions);
@@ -199,6 +204,10 @@ fn with_extensions_as_known(gateway: &Gateway, mut news: News, asked: FollowNews
             if !asked.knows_living_artifacts {
                 index.living_artifacts.clear();
             }
+            if !asked.knows_automations {
+                index.automations.clear();
+                index.automation_findings.clear();
+            }
             (&mut index.state, &mut index.views)
         }
         News::State { state, views, .. } => (&mut **state, views),
@@ -231,6 +240,17 @@ async fn tells(
             Ok((to, _)) if to.is_some_and(|to| to != client) => {}
             Ok((_, News::PagesUnread { .. })) if asked.knows_extensions < SINCE_PAGES => {}
             Ok((_, News::LivingArtifact { .. })) if !asked.knows_living_artifacts => {}
+            Ok((_, News::Automation { .. } | News::AutomationFinding { .. }))
+                if !asked.knows_automations => {}
+            Ok((_, News::Alert { thread, .. }))
+                if !asked.knows_automations
+                    && gateway.with(|core| {
+                        core.view()
+                            .index()
+                            .threads
+                            .get(&thread)
+                            .is_some_and(|listed| listed.automation.is_some())
+                    }) => {}
             Ok((_, news)) => {
                 let shown = match &mut hidden {
                     Some(hidden) => hidden.shown(news),

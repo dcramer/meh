@@ -1,7 +1,7 @@
 use crate::{
     Core, Gateway, GatewayError, Keep, Result, Step, View, While,
     base::work::{Did, Next},
-    components::{living_artifacts, spaces, threads},
+    components::{automations, living_artifacts, spaces, threads},
     shared::{access::Caller, api::Reached},
     workflows::threads::{delete_with, detaches},
 };
@@ -34,7 +34,7 @@ fn all_of(view: &View, its: &SpaceSummary, with_children: bool) -> Vec<(ThreadId
     all
 }
 
-pub(super) async fn delete_space(
+pub(crate) async fn delete_space(
     gateway: Gateway,
     caller: Caller,
     asked: DeleteSpace,
@@ -68,9 +68,33 @@ pub(super) async fn delete_space(
         let view = core.view();
         let owner = its.owner_device_id;
         let has_owner = view.index().state.devices.contains_key(&owner);
-        let all = all_of(&view, &its, delete_children);
+        let mut all = all_of(&view, &its, delete_children);
+        let unpromoted_runs = view.read(|db| {
+            automations::unpromoted_threads_for_owner(
+                db,
+                meh_proto::thread::ThreadTarget::Space(space),
+            )
+        })?;
+        for (tid, worker_opt) in &unpromoted_runs {
+            let worker = view
+                .index()
+                .threads
+                .get(tid)
+                .map(|l| l.worker)
+                .or(*worker_opt);
+            if let Some(worker) = worker
+                && !all.iter().any(|(existing, _)| existing == tid)
+            {
+                all.push((*tid, worker));
+            }
+        }
         let notes = |step: &mut Step| {
             step.log_anyway(format!("deleted the space {}", its.name));
+            let deleted_runs =
+                automations::delete_for_owner(step, meh_proto::thread::ThreadTarget::Space(space))?;
+            for (tid, _) in deleted_runs {
+                threads::forget_automation(step, tid);
+            }
             spaces::start_deletion(step, space, &its)?;
             match has_owner {
                 true => Ok(()),

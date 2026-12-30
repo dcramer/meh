@@ -25,6 +25,13 @@ const NOT_FOR_AGENTS: &str = "an agent can't do that to another thread";
 const ARTIFACT_OUT_OF_SCOPE: &str = "this thread doesn't have access to that artifact's scope";
 const ARTIFACT_NOT_FOUND: &str = "living artifact not found";
 const PROMOTE_NOT_ALLOWED: &str = "an artifact can only be promoted to an owning space or project";
+const UNATTENDED_NO_FANOUT: &str =
+    "an unattended automation run cannot start, send to, or adopt other threads";
+const AUTOMATIONS_DISABLED: &str = "automations are turned off";
+const NOT_AN_AUTOMATION_COORDINATOR: &str =
+    "only a top-level coordinator thread may manage automations for this scope";
+const NOT_AN_AUTOMATION_RUN: &str = "this thread is not an active unpromoted automation run";
+const NO_SUCH_AUTOMATION: &str = "automation not found";
 
 fn only_if(is_allowed: bool, why: &str) -> Result<()> {
     match is_allowed {
@@ -88,6 +95,9 @@ impl Rights<'_> {
         self.may_have(start.target)?;
         let parent = start.parent.filter(|parent| self.runs(*parent));
         let parent = parent.and_then(|parent| self.index.threads.get(&parent));
+        if parent.is_some_and(meh_link::api::Listed::is_hidden_automation) {
+            return Err(GatewayError::Worker(UNATTENDED_NO_FANOUT.into()));
+        }
         let state = &self.index.state;
         let is_beside = parent.is_none_or(|parent| {
             let is_beside = || placement::may_start_below(state, parent.target, start.target);
@@ -118,6 +128,14 @@ impl Rights<'_> {
                 NOT_BELOW,
             ),
             ThreadCommand::SetParent { parent: Some(from) } => {
+                if self
+                    .index
+                    .threads
+                    .get(&from.thread)
+                    .is_some_and(meh_link::api::Listed::is_hidden_automation)
+                {
+                    return Err(GatewayError::Worker(UNATTENDED_NO_FANOUT.into()));
+                }
                 only_if(self.runs(from.thread), NOT_ITS_OWN)
             }
             ThreadCommand::Send { from, .. } => {
@@ -125,6 +143,12 @@ impl Rights<'_> {
                 let is_its_own = from.is_some_and(|from| self.runs(from.thread));
                 only_if(is_its_own, NOT_ITS_OWN)?;
                 let threads = &self.index.threads;
+                if from
+                    .and_then(|from| threads.get(&from.thread))
+                    .is_some_and(meh_link::api::Listed::is_hidden_automation)
+                {
+                    return Err(GatewayError::Worker(UNATTENDED_NO_FANOUT.into()));
+                }
                 let from_sandboxed = from
                     .and_then(|from| threads.get(&from.thread))
                     .is_some_and(|listed| listed.summary.is_sandboxed);
@@ -174,7 +198,13 @@ impl Rights<'_> {
             listed.target,
         );
         let has_space_ancestor = self.above(caller_thread).any(|id| id == space.thread_id);
-        only_if(in_same_group && has_space_ancestor, NOT_A_SPACE_THREAD)?;
+        let owned_by_space = listed
+            .automation
+            .is_some_and(|its| its.owner == ThreadTarget::Space(space_id));
+        only_if(
+            in_same_group && (has_space_ancestor || owned_by_space),
+            NOT_A_SPACE_THREAD,
+        )?;
         Ok(space)
     }
 
@@ -246,6 +276,11 @@ impl Rights<'_> {
                 scopes.insert(LivingArtifactScope::Space(space));
             }
         }
+        if let Some(ThreadTarget::Space(space)) = listed.automation.map(|its| its.owner)
+            && self.may_access_space(thread, space).is_ok()
+        {
+            scopes.insert(LivingArtifactScope::Space(space));
+        }
         scopes
     }
 
@@ -257,6 +292,44 @@ impl Rights<'_> {
         self.may_speak_for_artifact_thread(thread)?;
         let allowed = self.accessible_artifact_scopes(thread);
         only_if(allowed.contains(&scope), ARTIFACT_OUT_OF_SCOPE)
+    }
+
+    fn may_manage_automations(&self, thread: ThreadId, owner: ThreadTarget) -> Result<()> {
+        only_if(self.index.state.advanced.automations, AUTOMATIONS_DISABLED)?;
+        only_if(self.runs(thread), NOT_ITS_OWN)?;
+        let Some(listed) = self.index.threads.get(&thread) else {
+            return Err(GatewayError::NoThread);
+        };
+        if listed.automation.is_some() || listed.summary.parent.is_some() {
+            return Err(GatewayError::Worker(NOT_AN_AUTOMATION_COORDINATOR.into()));
+        }
+        match owner {
+            ThreadTarget::Space(space) => {
+                only_if(self.index.state.advanced.spaces, AUTOMATIONS_DISABLED)?;
+                self.may_access_space(thread, space).map(|_| ())
+            }
+            ThreadTarget::Project(_) | ThreadTarget::Chat(_) => {
+                only_if(listed.target == owner, NOT_AN_AUTOMATION_COORDINATOR)?;
+                self.may_have(owner)
+            }
+        }
+    }
+
+    fn may_report_automation_run(
+        &self,
+        thread: ThreadId,
+        automation: meh_proto::id::AutomationId,
+        run: meh_proto::id::AutomationRunId,
+    ) -> Result<()> {
+        only_if(self.index.state.advanced.automations, AUTOMATIONS_DISABLED)?;
+        only_if(self.runs(thread), NOT_ITS_OWN)?;
+        let Some(listed) = self.index.threads.get(&thread) else {
+            return Err(GatewayError::NoThread);
+        };
+        let matches = listed
+            .automation
+            .is_some_and(|its| its.id == automation && its.run == run && !its.promoted);
+        only_if(matches, NOT_AN_AUTOMATION_RUN)
     }
 
     fn may_access_existing_artifact(
@@ -390,6 +463,21 @@ impl Rights<'_> {
                     self.may_promote_artifact(its.request.thread, current_scope, target)?;
                 }
                 Ok(())
+            }
+            WorkerRequest::ListAutomations(its) => {
+                self.may_manage_automations(its.thread, its.owner)
+            }
+            WorkerRequest::ProposeCreateAutomation(its) => {
+                self.may_manage_automations(its.thread, its.request.owner)
+            }
+            WorkerRequest::ProposeUpdateAutomation(its) => {
+                let Some(summary) = self.index.automations.get(&its.automation) else {
+                    return Err(GatewayError::Worker(NO_SUCH_AUTOMATION.into()));
+                };
+                self.may_manage_automations(its.thread, summary.owner)
+            }
+            WorkerRequest::ReportAutomationRun(its) => {
+                self.may_report_automation_run(its.thread, its.automation, its.run)
             }
             WorkerRequest::Pr(_)
             | WorkerRequest::OpenPr(_)

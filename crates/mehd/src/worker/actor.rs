@@ -75,6 +75,8 @@ use tokio::{
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
 const MINUTE_MS: u64 = 60 * 1000;
 pub(crate) const WRITE_AGAIN: Duration = Duration::from_secs(5);
+const UNATTENDED_DISMISS_REASON: &str =
+    "This is an unattended automation run; no user is present to answer.";
 
 fn as_its_file_has_it(value: Hidden) -> Hidden {
     let value = value.0.trim();
@@ -141,6 +143,7 @@ impl Shared {
             waiting_saved: vec![],
             reconcile: None,
             prepared_space: None,
+            auto_dismiss: vec![],
         };
         actor.withdraw_orphan()?;
         Ok(actor)
@@ -258,6 +261,7 @@ pub(super) struct Actor {
     pending_script_acks: Vec<ScriptId>,
     waiting_saved: Vec<WaitingSaved>,
     reconcile: Option<Reconcile>,
+    auto_dismiss: Vec<QuestionId>,
 }
 
 const MAY_BE_EARLY_MS: u64 = 2 * 60 * 1000;
@@ -275,7 +279,9 @@ impl Actor {
         }
         let mut deliver_answer = None;
         if let Some(question) = session.pending_question {
-            if self.summary.question == Some(question) {
+            if self.local.is_unattended_now() {
+                deliver_answer = Some((question, UNATTENDED_DISMISS_REASON.to_owned(), true));
+            } else if self.summary.question == Some(question) {
                 self.native = Some(question);
                 self.outlived = false;
             } else if !session.in_flight.contains(&question.to_string()) {
@@ -510,6 +516,11 @@ impl Actor {
             if self.looks.is_none() {
                 break;
             }
+        }
+        let dismiss = std::mem::take(&mut self.auto_dismiss);
+        for id in dismiss {
+            self.passes_on_the_answer(id, UNATTENDED_DISMISS_REASON, true)
+                .await;
         }
         self.show_form();
         if std::mem::take(&mut self.holds_a_step)
@@ -813,10 +824,24 @@ impl Actor {
                 tool_calls: vec![tool_call],
                 ..Change::default()
             })?,
-            Command::Pin(pinned) if pinned != self.summary.pinned => {
-                self.log(EventKind::Pinned { pinned })?;
+            Command::Pin(pinned) => {
+                let mut local = self.next_local();
+                let cleared_unattended = pinned && local.unattended;
+                if cleared_unattended {
+                    local.unattended = false;
+                }
+                let mut events = vec![];
+                if pinned != self.summary.pinned {
+                    events.push(EventKind::Pinned { pinned });
+                }
+                if !events.is_empty() || cleared_unattended {
+                    self.commit(Change {
+                        events,
+                        local: cleared_unattended.then_some(local),
+                        ..Change::default()
+                    })?;
+                }
             }
-            Command::Pin(_) => {}
             Command::Read(upto) if self.summary.unread.is_some_and(|seq| seq <= upto) => {
                 self.log(EventKind::Unread {
                     unread: false,
@@ -957,6 +982,7 @@ impl Actor {
     }
 
     fn hears_a_person(&self, local: &mut Local, settles_new_task: bool) -> bool {
+        local.unattended = false;
         local.is_free_again();
         local.new_task_is_settled = settles_new_task;
         local.hold.hears(true);
@@ -1676,9 +1702,13 @@ impl Actor {
             EventKind::Asked {
                 id, blocks: true, ..
             } => {
-                self.native = Some(*id);
-                local.native_form = form.then_some(*id);
-                change.events.push(kind);
+                if local.is_unattended_now() {
+                    self.auto_dismiss.push(*id);
+                } else {
+                    self.native = Some(*id);
+                    local.native_form = form.then_some(*id);
+                    change.events.push(kind);
+                }
             }
             EventKind::Asked {
                 id,
@@ -1688,15 +1718,17 @@ impl Actor {
                 blocks: false,
                 offer,
             } => {
-                let question = Question {
-                    id: *id,
-                    text: question.clone(),
-                    choices: choices.clone(),
-                    pick: *pick,
-                    offer: offer.clone(),
-                };
-                let asked = self.asks(&mut local, question);
-                change.events.extend(asked);
+                if !local.is_unattended_now() {
+                    let question = Question {
+                        id: *id,
+                        text: question.clone(),
+                        choices: choices.clone(),
+                        pick: *pick,
+                        offer: offer.clone(),
+                    };
+                    let asked = self.asks(&mut local, question);
+                    change.events.extend(asked);
+                }
             }
             _ => change.events.push(kind),
         }

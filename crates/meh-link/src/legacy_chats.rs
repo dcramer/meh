@@ -352,7 +352,11 @@ impl Retarget for WorkerRequest {
             | Self::ReadLivingArtifact(_)
             | Self::MutateLivingArtifactState(_)
             | Self::ListLivingArtifacts(_)
-            | Self::ManageLivingArtifact(_) => {}
+            | Self::ManageLivingArtifact(_)
+            | Self::ListAutomations(_)
+            | Self::ProposeCreateAutomation(_)
+            | Self::ProposeUpdateAutomation(_)
+            | Self::ReportAutomationRun(_) => {}
         }
     }
 }
@@ -505,6 +509,8 @@ impl News {
             Self::ThreadGone { .. }
             | Self::Space { .. }
             | Self::LivingArtifact { .. }
+            | Self::Automation { .. }
+            | Self::AutomationFinding { .. }
             | Self::HeldMessages { .. }
             | Self::HeldAnswers { .. }
             | Self::Permission { .. }
@@ -561,6 +567,8 @@ impl News {
             Self::ThreadGone { .. }
             | Self::Space { .. }
             | Self::LivingArtifact { .. }
+            | Self::Automation { .. }
+            | Self::AutomationFinding { .. }
             | Self::HeldMessages { .. }
             | Self::HeldAnswers { .. }
             | Self::Permission { .. }

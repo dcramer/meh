@@ -450,6 +450,7 @@ impl Actor {
             });
         }
         local.session = local.session.take().or(session);
+        local.turn_unattended = local.unattended;
         local.hold.next_turn_is_free = false;
         change.items.extend(self.drops_its_interrupt(local));
         local.began_with = Some(handover.to_owned());

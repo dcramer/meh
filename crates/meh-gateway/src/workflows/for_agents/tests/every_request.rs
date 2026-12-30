@@ -272,6 +272,9 @@ fn next(
     project: ProjectId,
     by: DeviceId,
     artifact: LivingArtifactId,
+    automation: meh_proto::id::AutomationId,
+    automation_run: meh_proto::id::AutomationRunId,
+    automation_thread: ThreadId,
 ) -> Vec<WorkerRequest> {
     let one = match last {
         None => worker_rpc::Computers {
@@ -555,7 +558,60 @@ fn next(
             },
         }
         .into(),
-        Some(WorkerRequest::ManageLivingArtifact(_)) => return vec![],
+        Some(WorkerRequest::ManageLivingArtifact(_)) => worker_rpc::ListAutomations {
+            thread: parent(),
+            owner: meh_proto::thread::ThreadTarget::Project(project),
+        }
+        .into(),
+        Some(WorkerRequest::ListAutomations(_)) => worker_rpc::ProposeCreateAutomation {
+            thread: parent(),
+            call: "auto-create".into(),
+            request: Box::new(meh_link::api::automations::CreateAutomationInput {
+                owner: meh_proto::thread::ThreadTarget::Project(project),
+                name: "Check".into(),
+                prompt: "Check CI".into(),
+                schedule: meh_link::api::automations::AutomationSchedule::Interval {
+                    every_ms: 3_600_000,
+                },
+                active_hours: None,
+                min_interval_ms: None,
+                timezone: Some("UTC".into()),
+                profile: None,
+                model: None,
+                effort: None,
+                on: Where::Anywhere,
+                target_project: None,
+                allow_pay_per_use: false,
+                report_mode: meh_link::api::automations::ReportMode::QuietUnlessFindings,
+                enabled: true,
+            }),
+        }
+        .into(),
+        Some(WorkerRequest::ProposeCreateAutomation(_)) => worker_rpc::ProposeUpdateAutomation {
+            thread: parent(),
+            call: "auto-update".into(),
+            automation,
+            patch: Box::new(meh_link::api::automations::UpdateAutomationPatch {
+                enabled: Some(false),
+                ..Default::default()
+            }),
+        }
+        .into(),
+        Some(WorkerRequest::ProposeUpdateAutomation(_)) => worker_rpc::ReportAutomationRun {
+            thread: automation_thread,
+            automation,
+            run: automation_run,
+            report: Box::new(meh_link::api::automations::AutomationReportInput {
+                outcome: meh_link::api::automations::AutomationReportOutcome::Quiet,
+                summary: None,
+                state_json: None,
+                next_run_in_ms: None,
+                pause: false,
+                complete: false,
+            }),
+        }
+        .into(),
+        Some(WorkerRequest::ReportAutomationRun(_)) => return vec![],
     };
     vec![one]
 }
@@ -564,10 +620,21 @@ fn every_request(
     project: ProjectId,
     by: DeviceId,
     artifact: LivingArtifactId,
+    automation: meh_proto::id::AutomationId,
+    automation_run: meh_proto::id::AutomationRunId,
+    automation_thread: ThreadId,
 ) -> Vec<WorkerRequest> {
     let mut all: Vec<WorkerRequest> = vec![];
     loop {
-        let more = next(all.last(), project, by, artifact);
+        let more = next(
+            all.last(),
+            project,
+            by,
+            artifact,
+            automation,
+            automation_run,
+            automation_thread,
+        );
         if more.is_empty() {
             return all;
         }
@@ -711,12 +778,95 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
         its.parent = parent;
         (project, its)
     };
+    let automation_thread = ThreadId::made_at(99);
+    let mut running_auto = has(None, 10);
+    let _ = running_auto.1.apply(&meh_proto::event::Event {
+        seq: running_auto.1.seq + 1,
+        at_ms: 100,
+        kind: meh_proto::event::EventKind::TurnStarted,
+    });
     let threads = [
         (parent(), has(None, 7)),
         (child(), has(Some(parent()), 8)),
         (alone(), has(None, 9)),
+        (automation_thread, running_auto),
     ];
     desk.worker.reports(&gateway, hello(info, threads));
+    gateway
+        .set(meh_link::api::settings::Change::Advanced {
+            limit: meh_link::shared::limits::LimitChange::Automations(true),
+            from: None,
+        })
+        .unwrap();
+    let seeded_automation = meh_proto::id::AutomationId::made_at(10);
+    let seeded_run = meh_proto::id::AutomationRunId::made_at(11);
+    gateway
+        .with(|core| {
+            core.save(crate::While::ItsTheGateway, crate::Keep::ForSure, |step| {
+                let def = meh_link::api::automations::AutomationDefinition {
+                    name: "Seeded".into(),
+                    prompt: "Check".into(),
+                    schedule: meh_link::api::automations::AutomationSchedule::Interval {
+                        every_ms: 3_600_000,
+                    },
+                    active_hours: None,
+                    envelope: meh_link::api::automations::ApprovedEnvelope {
+                        min_interval_ms: 3_600_000,
+                        active_hours: None,
+                        timezone: "UTC".into(),
+                        profile: None,
+                        model: None,
+                        effort: None,
+                        on: Where::Anywhere,
+                        target_project: None,
+                        allow_pay_per_use: false,
+                        report_mode: meh_link::api::automations::ReportMode::QuietUnlessFindings,
+                    },
+                    created_by: meh_link::api::automations::CreatedBy::User,
+                    enabled: true,
+                    paused_reason: None,
+                    paused_error: None,
+                };
+                let detail = meh_link::api::automations::AutomationDetail {
+                    id: seeded_automation,
+                    owner: meh_proto::thread::ThreadTarget::Project(project),
+                    definition_rev: 1,
+                    next_run_ms: None,
+                    active_run: Some(seeded_run),
+                    definition: def,
+                    progress: meh_link::api::automations::AutomationProgress::default(),
+                };
+                crate::components::automations::insert_automation(step, &detail)?;
+                let run = meh_link::api::automations::AutomationRun {
+                    id: seeded_run,
+                    automation_id: seeded_automation,
+                    thread_id: Some(automation_thread),
+                    worker_device_id: Some(by),
+                    scheduled_for_ms: 1,
+                    started_at_ms: Some(1),
+                    finished_at_ms: None,
+                    lifecycle: meh_link::api::automations::RunLifecycle::Running,
+                    status: meh_link::api::automations::RunStatus::Running,
+                    summary: None,
+                    error: None,
+                    reviewed_at_ms: None,
+                    promoted_at_ms: None,
+                };
+                crate::components::automations::reserve_run(step, &run, &detail)?;
+                crate::components::threads::set_automation(
+                    step,
+                    automation_thread,
+                    meh_link::api::ListedAutomation {
+                        id: seeded_automation,
+                        run: seeded_run,
+                        owner: meh_proto::thread::ThreadTarget::Project(project),
+                        promoted: false,
+                    },
+                )?;
+                Ok(())
+            })
+        })
+        .unwrap();
     let (its, mut orders) = (gateway.clone(), desk.worker.orders);
     tokio::spawn(async move {
         while let Some(GatewayEnvelope {
@@ -755,7 +905,14 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
     let asks = AgentGateway::new(gateway.clone(), by);
     assert_eq!(gateway.index().skill_source(&shop), None);
     let mut before = desk.bench.settings_and_secrets();
-    for what in every_request(project, by, seeded_artifact) {
+    for what in every_request(
+        project,
+        by,
+        seeded_artifact,
+        seeded_automation,
+        seeded_run,
+        automation_thread,
+    ) {
         let is_a_wanted_skill = matches!(what, WorkerRequest::WantSkill(_));
         let is_refused = matches!(&what, WorkerRequest::Thread(worker_rpc::Thread { command, .. }) if !is_for_agents(command));
         let said = format!("{what:?}");

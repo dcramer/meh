@@ -4,8 +4,8 @@ use crate::{
     base::Tx,
     components::{
         agents::{self, OpenAi},
-        connectors, exports, extensions, github, living_artifacts, members, notifications,
-        programs, projects, skills, spaces, threads, todos, updates, usage, views,
+        automations, connectors, exports, extensions, github, living_artifacts, members,
+        notifications, programs, projects, skills, spaces, threads, todos, updates, usage, views,
     },
     now_ms,
     shared::{
@@ -35,6 +35,7 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
     Ok(Components {
         account: account::State::default(),
         agents: agents::load(tx, openai)?,
+        automations: automations::State::load(),
         connectors: connectors::load(tx, internet.clone())?,
         exports: exports::load()?,
         extensions: extensions::load(tx, &apps, home)?,
@@ -87,6 +88,7 @@ pub fn show(view: &mut View) {
     let Components {
         account: _,
         agents: _,
+        automations: _,
         connectors: _,
         exports: _,
         extensions: _,
@@ -128,4 +130,8 @@ pub fn show(view: &mut View) {
     todos::follow(view, now_ms());
     views::show(view);
     super::views::plan_glances(view);
+    if let Err(error) = automations::show(view) {
+        meh_telemetry::report!(error, "couldn't load automations");
+    }
+    super::automations::follow(view);
 }

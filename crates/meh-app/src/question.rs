@@ -202,8 +202,10 @@ pub fn only_skill(question: &Question) -> Option<&RequestedSkill> {
         source: _,
         asker: _,
         skills,
+        automation,
     } = question;
-    let has_more = *is_experimental || *adds_an_agent || !extensions.is_empty();
+    let has_more =
+        *is_experimental || *adds_an_agent || !extensions.is_empty() || automation.is_some();
     match &skills[..] {
         [skill] if !has_more => Some(skill),
         _ => None,
@@ -221,6 +223,7 @@ pub fn above_a_skill(question: &Question, cx: &App) -> Div {
         source,
         asker,
         skills: _,
+        automation: _,
     } = question;
     let text = (!text.is_empty()).then(|| {
         ui::quiet(text.clone(), cx)
@@ -264,6 +267,7 @@ impl DrawnQuestion {
             source,
             asker,
             skills: _,
+            automation: _,
         } = question;
         let agent = adds_an_agent.then(|| ui::tag("Agent", false, cx));
         let experimental = is_experimental.then(|| ui::experimental(cx));

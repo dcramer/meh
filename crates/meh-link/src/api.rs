@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod agents;
+pub mod automations;
 pub mod background_jobs;
 pub mod command_proxy;
 pub mod connector_skills;
@@ -49,6 +50,9 @@ pub mod worker_commands;
 pub mod worker_rpc;
 
 pub use agents::{AgentFailure, AgentVersion, AgentsThere, NextAgent, OwnSignIn};
+pub use automations::{
+    AutomationFinding, AutomationFindings, AutomationSummary, Automations, ListedAutomation,
+};
 pub use connectors::{ConnectorUse, ConnectorsThere, Heard};
 pub use derived_states::DerivedStates;
 pub use devices::{AppInfo, InWsl, WorkerInfo};
@@ -97,8 +101,8 @@ use meh_proto::{
     },
     extension::ExtensionMetadata,
     id::{
-        ChatId, ConnectorId, DeviceId, LivingArtifactId, MessageId, PermissionId, ProfileId,
-        ProjectId, QuestionId, SpaceId, ThreadId,
+        AutomationId, AutomationRunId, ChatId, ConnectorId, DeviceId, LivingArtifactId, MessageId,
+        PermissionId, ProfileId, ProjectId, QuestionId, SpaceId, ThreadId,
     },
     living_artifact::LivingArtifactSummary,
     pr::{PrCard, PrId},
@@ -147,6 +151,18 @@ pub struct Index {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub living_artifacts: LivingArtifacts,
+    #[serde(
+        default,
+        deserialize_with = "known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub automations: Automations,
+    #[serde(
+        default,
+        deserialize_with = "known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub automation_findings: AutomationFindings,
     pub workers: BTreeMap<DeviceId, WorkerInfo>,
     pub quotas: BTreeMap<ProfileId, Vec<Reading>>,
     #[serde(default)]
@@ -487,6 +503,12 @@ pub struct Listed {
     pub whats_new: Option<UnseenItems>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_at_ms: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "lenient_de::or_usual",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub automation: Option<ListedAutomation>,
     #[serde(skip)]
     pub permission: Option<permissions::OpenPermission>,
 }
@@ -501,9 +523,14 @@ impl Listed {
             status: Status::default(),
             whats_new: Some(UnseenItems::default()),
             read_at_ms: None,
+            automation: None,
             permission: None,
         }
         .with(There::default(), false)
+    }
+
+    pub fn is_hidden_automation(&self) -> bool {
+        self.automation.is_some_and(|its| !its.promoted)
     }
 
     pub fn on(mut self, thread: ThreadId, info: Option<&WorkerInfo>) -> Self {
@@ -653,6 +680,17 @@ impl Index {
             News::LivingArtifact { artifact, summary } => match summary {
                 Some(summary) => drop(self.living_artifacts.insert(artifact, *summary)),
                 None => drop(self.living_artifacts.remove(&artifact)),
+            },
+            News::Automation {
+                automation,
+                summary,
+            } => match summary {
+                Some(summary) => drop(self.automations.insert(automation, *summary)),
+                None => drop(self.automations.remove(&automation)),
+            },
+            News::AutomationFinding { run, finding } => match finding {
+                Some(finding) => drop(self.automation_findings.insert(run, *finding)),
+                None => drop(self.automation_findings.remove(&run)),
             },
             News::ThreadGone { thread } => {
                 self.threads.remove(&thread);
@@ -815,6 +853,14 @@ pub enum News {
     LivingArtifact {
         artifact: LivingArtifactId,
         summary: Option<Box<LivingArtifactSummary>>,
+    },
+    Automation {
+        automation: AutomationId,
+        summary: Option<Box<AutomationSummary>>,
+    },
+    AutomationFinding {
+        run: AutomationRunId,
+        finding: Option<Box<AutomationFinding>>,
     },
     HeldMessages {
         thread: ThreadId,

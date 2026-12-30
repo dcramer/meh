@@ -84,6 +84,7 @@ impl Both {
             setup: Default::default(),
             notes: Default::default(),
             not_fetched: None,
+            automation: None,
         };
         device.worker().create(thread).await.unwrap();
         let mut running = JoinSet::new();

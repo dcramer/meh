@@ -75,6 +75,7 @@ fn new_thread(folder: &Path, text: &str) -> NewThread {
         device: None,
         notes: Default::default(),
         not_fetched: None,
+        automation: None,
     }
 }
 

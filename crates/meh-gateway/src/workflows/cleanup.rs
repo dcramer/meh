@@ -94,6 +94,7 @@ pub async fn tidies(gateway: Gateway) -> Did {
         Ok(Err(error)) => meh_telemetry::report!(error, "couldn't tidy living artifact blobs"),
         Err(error) => meh_telemetry::report!(error, "living artifact blob tidying task failed"),
     }
+    super::automations::prune_old_runs(&gateway).await;
     Ok(match has_more {
         true => Next::At(now_ms() + REST_MS),
         false => Next::Usual,

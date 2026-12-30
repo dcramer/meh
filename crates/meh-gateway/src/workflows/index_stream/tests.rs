@@ -278,6 +278,7 @@ async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
                 knows_extensions: 18,
                 knows_spaces: false,
                 knows_living_artifacts: false,
+                knows_automations: false,
             },
         )
         .await
@@ -309,6 +310,7 @@ async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
                 knows_extensions: 18,
                 knows_spaces: false,
                 knows_living_artifacts: false,
+                knows_automations: false,
             },
         );
         let News::State {

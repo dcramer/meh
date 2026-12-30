@@ -7,10 +7,10 @@ pub const AUTHORIZATION: &str = "Authorization";
 const LONGEST_NAME: usize = 40;
 
 pub use meh_mcp_server::built_in::{
-    ARTIFACTS, BUILT_IN_SERVERS, BuiltInServer, BuiltInServerKind, CONNECTORS, CONNECTORS_BEFORE,
-    InProcessServer, MEH, SPACES, built_in_server, in_process_server, in_process_servers,
-    is_built_in_server, is_eager_mcp_server, is_reserved_plain_name, is_reserved_server_name,
-    is_telemetry_built_in_tool, parse_prefixed_tool, reserved_names,
+    ARTIFACTS, AUTOMATIONS, BUILT_IN_SERVERS, BuiltInServer, BuiltInServerKind, CONNECTORS,
+    CONNECTORS_BEFORE, InProcessServer, MEH, SPACES, built_in_server, in_process_server,
+    in_process_servers, is_built_in_server, is_eager_mcp_server, is_reserved_plain_name,
+    is_reserved_server_name, is_telemetry_built_in_tool, parse_prefixed_tool, reserved_names,
 };
 
 pub fn plain_name(name: &str) -> String {

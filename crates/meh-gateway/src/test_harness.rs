@@ -401,6 +401,7 @@ impl Bench {
         let Components {
             account: _,
             agents,
+            automations: _,
             connectors,
             exports: _,
             extensions,

@@ -44,6 +44,7 @@ use std::{
 mod answering;
 mod archiving;
 mod attaching;
+mod automations;
 mod cleaning;
 mod concurrency_slots;
 mod editing;
@@ -911,6 +912,7 @@ impl Bench {
             device: None,
             notes: ExtensionMetadata::new(),
             not_fetched: None,
+            automation: None,
         }
     }
 

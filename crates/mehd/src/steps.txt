@@ -56,6 +56,7 @@ threads 55 c118139c saves ThingKind: chart,ThingKind: drawing,ThingKind: file,Th
 threads 56 92666d41 sql a3f43088
 threads 57 92666d41 saves LivesIn: space
 threads 58 92666d41 saves ReplyPart: area,ReplyPart: element,ReplyPart: lines,ReplyPart: mesh,ReplyPart: prose,ReplyPart: selection,ReplyPart: spot,ReplyPart: unknown,ReplyTarget: block,ReplyTarget: file,ReplyTarget: message,ReplyTarget: unknown
+threads 59 92666d41 saves ThreadTarget: chat,ThreadTarget: project,ThreadTarget: space
 output 1 6910a30f sql 1317ca09
 gateway 1 819f5eb3 sql 620a2a24
 gateway 2 99a6b15f sql 57da7b42
@@ -122,3 +123,4 @@ gateway 62 7bdd373e sql 3b9a4aea
 gateway 63 7bdd373e code chats_out_of_projects::step
 gateway 64 286490f3 sql 1054c897
 gateway 65 c34064dc sql 1d885fa2
+gateway 66 dd11ede0 sql c4bf540e

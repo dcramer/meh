@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod automations;
 pub mod connectors;
 pub mod devices;
 pub mod exports;

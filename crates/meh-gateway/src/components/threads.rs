@@ -35,9 +35,9 @@ pub use deleting::{
 pub use files::get_blob;
 pub use files::{described, enclosed};
 pub use listing::{
-    Left, Listing, Said, device_is, folders_are, folders_on, forget, is_listed, is_read, is_seen,
-    join, left, owed_reads, owes_no_read, threads_of, whats_new, when_device_is, who_took_over,
-    with_news_of_their_pull_request,
+    Left, Listing, Said, device_is, folders_are, folders_on, forget, forget_automation, is_listed,
+    is_read, is_seen, join, left, owed_reads, owes_no_read, promote_automation, set_automation,
+    threads_of, whats_new, when_device_is, who_took_over, with_news_of_their_pull_request,
 };
 pub use pending_work::{
     dispatch_each, is_thread_missing, schedule_device_job_after_hello, schedule_job,

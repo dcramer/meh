@@ -60,6 +60,7 @@ pub fn settings(view: &mut View) {
     cleanup::follow_repositories(view);
     super::views::plan_glances(view);
     permissions::follow(view);
+    super::automations::follow(view);
 }
 
 pub fn who_they_were(view: &mut View) {
@@ -81,6 +82,7 @@ pub fn follow(view: &mut View) {
     let Components {
         account: _,
         agents: _,
+        automations: _,
         connectors: _,
         exports: _,
         extensions: _,
@@ -115,6 +117,7 @@ pub fn follow(view: &mut View) {
     install_telemetry::follow(view);
     super::views::plan_glances(view);
     permissions::follow(view);
+    super::automations::follow(view);
 }
 
 pub fn sign_ins(view: &mut View) {

@@ -49,6 +49,24 @@ impl LocalDevice {
             .filter(|server| match server {
                 InProcessServer::Spaces => self.space_for(thread).is_some(),
                 InProcessServer::Artifacts => self.0.worker.target(thread).is_ok(),
+                InProcessServer::Automations => {
+                    let state = self.state();
+                    if !state.advanced.automations {
+                        false
+                    } else if let Ok(local) = self.0.worker.local(thread)
+                        && local.automation.is_some()
+                    {
+                        local.is_unattended_now()
+                    } else {
+                        state.advanced.spaces
+                            && self.space_for(thread).is_some()
+                            && self
+                                .0
+                                .worker
+                                .summary(thread)
+                                .is_ok_and(|summary| summary.parent.is_none())
+                    }
+                }
             })
             .map(|server| server.name().to_owned());
         let all = self

@@ -51,6 +51,7 @@ const NOTHING_TO_LEAVE_OUT: &str = "nothing of this can be left out";
 const LEAVES_ALL_OUT: &str = "that leaves everything out. Say no instead";
 const ISNT_IN_IT: &str = "what you left out isn't in this question";
 const TOO_OLD_TO_SHOW: &str = "this app can't show all of it. Update meh to answer";
+const CANT_REVISE: &str = "this request cannot be edited during approval";
 
 pub trait GuardedAction: Serialize + DeserializeOwned + Send + Sync + 'static {
     const NAME: &'static str;
@@ -65,6 +66,10 @@ pub trait GuardedAction: Serialize + DeserializeOwned + Send + Sync + 'static {
 
     fn narrow(&self, _leaves_out: &BTreeSet<String>) -> Option<Self> {
         None
+    }
+
+    fn revise(&self, _view: &View, _asked: &ApprovePermission) -> Result<Option<Self>> {
+        Ok(None)
     }
 
     fn is_answered(&self, _: &mut Step, _shown: &BTreeSet<String>) -> Result<()> {
@@ -326,6 +331,34 @@ pub fn approve<A: GuardedAction>(
         .iter()
         .map(|its| its.id.clone())
         .collect();
+    let has_automation_question = now.question.automation.is_some();
+    let has_automation_edit = asked
+        .automation
+        .as_deref()
+        .is_some_and(|edit| !edit.is_empty());
+    if has_automation_question {
+        approved.require_strict_retry();
+    }
+    if has_automation_edit {
+        if !asked.leaves_out.is_empty() {
+            return Err(RpcError::from(NOTHING_TO_LEAVE_OUT).into());
+        }
+        let Some(action) = approval.action().revise(view, asked)? else {
+            return Err(RpcError::from(CANT_REVISE).into());
+        };
+        let approval = Approval { action, ..approval };
+        let prompt = match approval.action().prompt(view)? {
+            Ok(prompt) => prompt,
+            Err(moot) => return Ok(Approved::Moot(moot)),
+        };
+        let hash = prompted::hash(approval.action(), request.revision(), &prompt);
+        approved.is_now(&prompt);
+        approved.require_strict_retry();
+        return Ok(Approved::Is {
+            request: approved.with_approval(&approval, (hash, asked)),
+            shown,
+        });
+    }
     if asked.leaves_out.is_empty() {
         return Ok(Approved::Is {
             request: approved.with_approval(&approval, (hash, asked)),

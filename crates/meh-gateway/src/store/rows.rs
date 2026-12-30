@@ -471,3 +471,37 @@ impl Setting for Removes {
         format!("removed {:?}", self.0)
     }
 }
+
+#[test]
+fn deleting_a_space_cleans_up_its_automations_and_runs() {
+    let office = Office::with(&[1, 2]);
+    let [gone, stays] = [office.those[0], office.those[1]];
+    let copy = office.copied();
+    let gateway = copy.starts();
+    let caller = gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap();
+    at_once(crate::workflows::spaces::delete_space(
+        gateway.clone(),
+        caller,
+        meh_link::api::spaces::DeleteSpace {
+            space: gone.space,
+            delete_children: true,
+            expected_children: None,
+        },
+    ))
+    .unwrap();
+    drop(gateway);
+    let after = copy.database().rows();
+    for ((table, _), row) in &after {
+        if matches!(table.as_str(), "automations" | "automation_runs") {
+            let text: String = row.values().cloned().collect();
+            assert!(
+                !text.contains(&gone.space.to_string()),
+                "deleted space still referenced in {table}: {row:?}"
+            );
+        }
+    }
+    let has_other = after.iter().any(|((table, _), row)| {
+        table == "automations" && row.values().any(|v| v.contains(&stays.space.to_string()))
+    });
+    assert!(has_other, "other space's automation must remain untouched");
+}

@@ -12,6 +12,9 @@ const WARN_LISTED_THREADS: usize = 5000;
 type ArchivedEntry = (u64, ThreadId);
 
 fn archived_entry(thread: ThreadId, listed: &Listed) -> Option<ArchivedEntry> {
+    if listed.is_hidden_automation() {
+        return None;
+    }
     let summary = &listed.summary;
     let at_ms = summary.archived_at_ms.unwrap_or(summary.last_active_ms);
     summary.archived.is_some().then_some((at_ms, thread))
@@ -29,7 +32,7 @@ impl ThreadGroup {
         let key = (listed.target, listed.summary.profile);
         Self {
             parent,
-            root_key: parent.is_none().then_some(key),
+            root_key: (parent.is_none() && !listed.is_hidden_automation()).then_some(key),
         }
     }
 }
@@ -200,6 +203,9 @@ impl ListedThreads {
         let Some(listed) = index.threads.get(&thread) else {
             return false;
         };
+        if listed.is_hidden_automation() {
+            return false;
+        }
         let Some(entry) = archived_entry(thread, listed) else {
             return true;
         };

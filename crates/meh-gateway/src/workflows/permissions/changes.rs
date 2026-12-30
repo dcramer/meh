@@ -17,6 +17,7 @@ use crate::{
             is_answered, question,
         },
     },
+    workflows::automations::{CreateAutomationAction, UpdateAutomationAction},
 };
 use meh_link::{
     api::{
@@ -180,12 +181,22 @@ fn all() -> Vec<Change> {
 
 pub static CHANGES: LazyLock<Vec<Change>> = LazyLock::new(all);
 
+static INTERNAL_ACTIONS: LazyLock<Vec<ActionKind>> = LazyLock::new(|| {
+    vec![
+        ActionKind::of::<CreateAutomationAction>(),
+        ActionKind::of::<UpdateAutomationAction>(),
+    ]
+});
+
 pub fn change_called(name: &str) -> Option<&'static Change> {
     CHANGES.iter().find(|its| its.name == name)
 }
 
 pub fn action_called(name: &str) -> Option<&'static ActionKind> {
-    let mut kinds = CHANGES.iter().flat_map(|its| &its.kinds);
+    let mut kinds = CHANGES
+        .iter()
+        .flat_map(|its| &its.kinds)
+        .chain(INTERNAL_ACTIONS.iter());
     kinds.find(|kind| kind.name == name)
 }
 

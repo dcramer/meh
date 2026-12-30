@@ -8,7 +8,7 @@ const DEFAULT_CONTEXT = 128_000;
 const DEFAULT_MAX_TOKENS = 16_384;
 const APIS = { messages: 'anthropic-messages', responses: 'openai-responses', chat_completions: 'openai-completions', pi_messages: 'pi-messages' };
 export const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
-export const DIRECT_MCP_SERVERS = ['meh', 'meh_spaces'];
+export const DIRECT_MCP_SERVERS = ['meh', 'meh_spaces', 'meh_automations'];
 
 export const providerIdOf = (provider) => provider?.id || 'meh';
 

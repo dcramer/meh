@@ -2,8 +2,8 @@ use super::{removal, wanted_agents};
 use crate::{
     Result, Step,
     components::{
-        connectors, exports, extensions, living_artifacts, members, projects, skills, spaces,
-        threads, views,
+        automations, connectors, exports, extensions, living_artifacts, members, projects, skills,
+        spaces, threads, views,
     },
     shared::{permissions::forget_awaited_of_removed, repositories, settings::went, sign_ins},
 };
@@ -21,6 +21,22 @@ pub fn fit(step: &mut Step) -> Result<()> {
     projects::fit(step)?;
     living_artifacts::fit(step)?;
     spaces::fit(step)?;
+    let orphaned_runs = automations::fit(step)?;
+    for (tid, worker_opt) in orphaned_runs {
+        threads::forget_automation(step, tid);
+        let worker = step
+            .index()
+            .threads
+            .get(&tid)
+            .map(|l| l.worker)
+            .or(worker_opt);
+        threads::forget(step, tid)?;
+        if let Some(worker) = worker
+            && step.settings().devices.contains_key(&worker)
+        {
+            threads::has_to_delete(step, tid, worker)?;
+        }
+    }
     connectors::forget(step)?;
     sign_ins::forget(step)?;
     forget_awaited_of_removed(step)?;

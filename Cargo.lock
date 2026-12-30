@@ -5974,6 +5974,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "meh-automations"
+version = "0.0.0"
+dependencies = [
+ "jiff 1.1.1",
+ "meh-link",
+ "meh-mcp-server",
+ "meh-proto",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "meh-bundle"
 version = "0.0.0"
 dependencies = [
@@ -6184,6 +6197,7 @@ dependencies = [
  "hyper-util",
  "image",
  "jiff 1.1.1",
+ "meh-automations",
  "meh-bundle",
  "meh-daemon-common",
  "meh-extension-db",
@@ -6462,6 +6476,7 @@ dependencies = [
  "mdns-sd",
  "meh-acp",
  "meh-artifacts",
+ "meh-automations",
  "meh-bundle",
  "meh-cards",
  "meh-client",

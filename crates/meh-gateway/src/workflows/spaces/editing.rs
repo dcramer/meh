@@ -1,5 +1,7 @@
 use crate::{
-    Gateway, Keep, Result, Step, While, components::spaces, shared::access::Caller,
+    Gateway, Keep, Result, Step, While,
+    components::{automations, spaces},
+    shared::access::Caller,
     workflows::for_agents::may_access_space,
 };
 use meh_daemon_common::icon_drawing::draw_upload;
@@ -83,6 +85,9 @@ pub(super) async fn update_space(
                 step.log(words);
             }
             let next = spaces::edit(step, space, &before, next)?;
+            if next.linked_projects != before.linked_projects {
+                automations::fit_space_links(step, space, &next.linked_projects)?;
+            }
             if has_image(&before) && !has_image(&next) {
                 spaces::set_icon(step, space, None)?;
             }
@@ -172,6 +177,9 @@ pub fn update_space_for_agent(
                 None => false,
             };
             let mut next = spaces::edit(step, space, &before, next)?;
+            if next.linked_projects != before.linked_projects {
+                automations::fit_space_links(step, space, &next.linked_projects)?;
+            }
             if brief_changed && next.inputs_rev == before.inputs_rev {
                 next.inputs_rev += 1;
                 spaces::put(step, space, &next)?;

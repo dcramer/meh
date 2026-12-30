@@ -108,6 +108,8 @@ ids! {
     ClickId,
     PermissionId,
     LivingArtifactId,
+    AutomationId,
+    AutomationRunId,
 }
 
 impl ChatId {

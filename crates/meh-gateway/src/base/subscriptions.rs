@@ -2,7 +2,7 @@ mod listed_threads;
 mod watched_threads;
 
 use crate::now_ms;
-use listed_threads::ListedThreads;
+pub(crate) use listed_threads::ListedThreads;
 use meh_link::api::{DerivedStates, Index, Listed, News, Threads};
 use meh_proto::{
     extension::API,

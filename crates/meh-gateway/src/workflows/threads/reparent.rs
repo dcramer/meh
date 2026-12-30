@@ -1,7 +1,13 @@
-use super::changing::{isnt_decided_since, waits};
+use super::{
+    archiving,
+    changing::{isnt_decided_since, waits},
+};
 use crate::{
-    Core, Gateway, Result, View,
-    components::threads::{Changed, levels_above, levels_below},
+    Core, Gateway, Keep, Result, View, While,
+    components::{
+        automations,
+        threads::{self, Changed, levels_above, levels_below},
+    },
     log_error, now_ms,
     shared::{
         access::Caller,
@@ -37,6 +43,8 @@ enum CantAdopt {
     OutsideTheSandbox,
     #[error("that would nest threads too deep: at most {MOST_LEVELS_BELOW} below each other")]
     TooDeep,
+    #[error("an unpromoted automation run can't be adopted until someone replies to or pins it")]
+    UnpromotedAutomation,
 }
 
 impl From<CantAdopt> for RpcError {
@@ -83,6 +91,58 @@ pub fn detaches(core: &mut Core, by: DeviceId, thread: ThreadId) -> Result<()> {
     }
 }
 
+pub fn promote_automation_if_needed(
+    core: &mut Core,
+    by: DeviceId,
+    thread: ThreadId,
+    restore_if_archived: bool,
+) -> Result<()> {
+    let Some(listed) = core.view().index().threads.get(&thread).cloned() else {
+        return Ok(());
+    };
+    let Some(auto) = listed.automation else {
+        return Ok(());
+    };
+    if auto.promoted {
+        return Ok(());
+    }
+    let at_ms = now_ms();
+    core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        automations::mark_run_promoted(step, thread, at_ms)?;
+        threads::promote_automation(step, thread)?;
+        Ok(())
+    })?;
+    if restore_if_archived
+        && listed.summary.archived.is_some()
+        && archiving::stays_open_at_the_gateway(&core.view(), thread).is_none()
+    {
+        archiving::comes_back_for(core, thread, None, true)?;
+    }
+    if let meh_proto::thread::ThreadTarget::Space(space_id) = auto.owner {
+        let view = core.view();
+        let can_adopt = view
+            .index()
+            .spaces
+            .get(&space_id)
+            .filter(|sp| sp.has_begun && !sp.deleting)
+            .filter(|sp| view.index().threads.contains_key(&sp.thread_id))
+            .filter(|_| listed.summary.parent.is_none())
+            .filter(|_| {
+                where_it_runs(&view, thread).is_ok_and(|device| sets_parents(&view, device))
+            })
+            .map(|sp| Sender {
+                thread: sp.thread_id,
+                title: sp.name.clone(),
+            });
+        if let Some(coordinator) = can_adopt
+            && let Err(error) = sets_parent(core, by, thread, Some(coordinator))
+        {
+            tracing::warn!(%thread, %space_id, "couldn't adopt promoted automation run under space: {error}");
+        }
+    }
+    Ok(())
+}
+
 fn may_adopt(
     view: &View,
     coordinator: ThreadId,
@@ -100,6 +160,7 @@ fn may_adopt(
     let has_a_parent = its.summary.parent;
     let refused = [
         (its.summary.archived.is_some(), CantAdopt::Archived),
+        (its.is_hidden_automation(), CantAdopt::UnpromotedAutomation),
         (
             coordinator == thread || above.contains(&thread),
             CantAdopt::IsAbove,

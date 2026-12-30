@@ -44,6 +44,9 @@ pub fn searches_in_group(
             std::collections::BTreeMap::new();
         let mut other_on_worker: BTreeSet<DeviceId> = BTreeSet::new();
         for its in view.index().threads.values() {
+            if its.is_hidden_automation() {
+                continue;
+            }
             let matches = its.target.is_shown_if(shows_spaces)
                 && search.matches_target(its.target)
                 && in_group_of
@@ -84,7 +87,9 @@ pub fn searches_in_group(
                         let shows_spaces =
                             knows_spaces && (in_group_of.is_none() || state.advanced.spaces);
                         let is_its = |its: &Listed| its.worker == worker;
-                        let is_shown = |its: &Listed| its.target.is_shown_if(shows_spaces);
+                        let is_shown = |its: &Listed| {
+                            its.target.is_shown_if(shows_spaces) && !its.is_hidden_automation()
+                        };
                         let is_wanted = |its: &Listed| {
                             search.matches_target(its.target)
                                 && in_group_of.is_none_or(|group_of| {

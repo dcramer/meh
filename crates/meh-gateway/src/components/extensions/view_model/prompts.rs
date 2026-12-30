@@ -173,6 +173,7 @@ impl ExtensionViewModel {
             source: entry.offer.source.as_ref().map(git_source_info),
             asker: None,
             skills: vec![],
+            automation: None,
         };
         let does = entry.install_action(settings);
         Some(Button {

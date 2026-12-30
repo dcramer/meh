@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "extensions/*/native"]
 exclude = ["crates/meh-extensions/engine"]
-default-members = ["crates/meh-acp", "crates/meh-artifacts", "crates/meh-bundle", "crates/meh-cards", "crates/meh-client", "crates/meh-client-mock", "crates/meh-daemon-common", "crates/meh-desktop", "crates/meh-extension-db", "crates/meh-extensions", "crates/meh-gateway", "crates/meh-harness", "crates/meh-link", "crates/meh-mcp-server", "crates/meh-proto", "crates/meh-screens", "crates/meh-spaces", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd", "extensions/antigravity/native", "extensions/claude/native", "extensions/codex/native"]
+default-members = ["crates/meh-acp", "crates/meh-artifacts", "crates/meh-automations", "crates/meh-bundle", "crates/meh-cards", "crates/meh-client", "crates/meh-client-mock", "crates/meh-daemon-common", "crates/meh-desktop", "crates/meh-extension-db", "crates/meh-extensions", "crates/meh-gateway", "crates/meh-harness", "crates/meh-link", "crates/meh-mcp-server", "crates/meh-proto", "crates/meh-screens", "crates/meh-spaces", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd", "extensions/antigravity/native", "extensions/claude/native", "extensions/codex/native"]
 
 [workspace.package]
 version = "0.0.0"
@@ -77,6 +77,7 @@ opt-level = 1
 meh-acp = { path = "crates/meh-acp" }
 meh-app-web = { path = "crates/meh-app-web" }
 meh-artifacts = { path = "crates/meh-artifacts" }
+meh-automations = { path = "crates/meh-automations" }
 meh-bundle = { path = "crates/meh-bundle" }
 meh-cards = { path = "crates/meh-cards" }
 meh-antigravity = { path = "extensions/antigravity/native" }
@@ -152,7 +153,7 @@ prost = { version = "0.14", default-features = false, features = ["derive", "std
 portable-pty = "0.9"
 alacritty_terminal = "0.26"
 shlex = "2"
-jiff = "1"
+jiff = { version = "1", features = ["tzdb-bundle-always"] }
 percent-encoding = "2"
 serde_path_to_error = "0.1"
 serde_urlencoded = "0.7"

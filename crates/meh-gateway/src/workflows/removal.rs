@@ -2,8 +2,8 @@ use super::threads as its_threads;
 use crate::{
     Components, Result, Step,
     components::{
-        agents, connectors, devices::metrics, github, living_artifacts, notifications, projects,
-        skills, spaces, threads, todos, updates, usage, views,
+        agents, automations, connectors, devices::metrics, github, living_artifacts, notifications,
+        projects, skills, spaces, threads, todos, updates, usage, views,
     },
     shared::{
         devices::{self, others_on_its_computer},
@@ -16,6 +16,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     let Components {
         account: _,
         agents: _,
+        automations: _,
         connectors: _,
         exports: _,
         extensions: _,
@@ -51,7 +52,27 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     spaces::forget_devices(step, devices)?;
     for space in finishing_spaces {
         living_artifacts::delete_for_space(step, space)?;
+        let orphaned_runs =
+            automations::delete_for_owner(step, meh_proto::thread::ThreadTarget::Space(space))?;
+        for (tid, worker_opt) in orphaned_runs {
+            threads::forget_automation(step, tid);
+            let worker = step
+                .index()
+                .threads
+                .get(&tid)
+                .map(|l| l.worker)
+                .or(worker_opt);
+            threads::forget(step, tid)?;
+            if let Some(worker) = worker
+                && !devices.contains(&worker)
+                && step.settings().devices.contains_key(&worker)
+            {
+                threads::has_to_delete(step, tid, worker)?;
+            }
+        }
     }
+    automations::forget_devices(step, devices)?;
+    automations::forget_profiles(step, profiles)?;
     usage::forget(step, profiles)?;
     todos::forget(step, devices, profiles)?;
     threads::forget_writers(step, devices)?;
@@ -73,6 +94,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     let Components {
         account: _,
         agents: _,
+        automations: _,
         connectors: _,
         exports: _,
         extensions: _,
@@ -95,6 +117,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
         views: _,
     } = step.parts();
     agents::replace_device(step, old, new)?;
+    automations::replace_device(step, old, new)?;
     github::forget_devices(step, &[old]);
     notifications::forget_device(step, old)?;
     skills::forget_devices(step, &[old])?;
