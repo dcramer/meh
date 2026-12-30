@@ -51,10 +51,10 @@ pub(crate) fn complete(kind: &str, body: &mut Value) {
     match kind {
         "transaction" => transaction(body),
         "event" => event(body),
-        "log" => {
-            for log in body["items"].as_array_mut().into_iter().flatten() {
+        "log" | "trace_metric" => {
+            for item in body["items"].as_array_mut().into_iter().flatten() {
                 for (name, value) in place() {
-                    log["attributes"][name] = json!({"value": value, "type": "string"});
+                    item["attributes"][name] = json!({"value": value, "type": "string"});
                 }
             }
         }
@@ -173,9 +173,9 @@ pub(crate) fn only_what_happened(log: &mut Value) -> bool {
     !items.is_empty()
 }
 
-pub(crate) fn whose(log: &mut Value, install: Uuid) {
+pub(crate) fn whose(items: &mut Value, install: Uuid) {
     let user = json!({"value": install, "type": "string"});
-    for item in log["items"].as_array_mut().into_iter().flatten() {
+    for item in items["items"].as_array_mut().into_iter().flatten() {
         item["attributes"]["user.id"] = user.clone();
     }
 }

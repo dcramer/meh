@@ -5,6 +5,8 @@ mod events;
 mod exception;
 mod install_metric;
 mod outbox;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+mod process_metrics;
 mod receiver;
 mod scrub;
 mod stacktrace_gate;
@@ -121,6 +123,10 @@ fn begin(
         .with(traced_log)
         .with(log)
         .try_init();
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    if traces {
+        process_metrics::start_sampling(service);
+    }
     Telemetry(guard)
 }
 

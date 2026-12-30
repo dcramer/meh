@@ -174,7 +174,7 @@ pub(crate) fn repacked(
             match kind.as_str() {
                 "event" | "transaction" => body["user"] = json!({ "id": install }),
                 "session" => body["did"] = json!(install),
-                "log" => envelope_enrich::whose(&mut body, install),
+                "log" | "trace_metric" => envelope_enrich::whose(&mut body, install),
                 _ => {}
             }
         }

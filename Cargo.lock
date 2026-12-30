@@ -6403,6 +6403,7 @@ dependencies = [
  "rustls",
  "sentry",
  "serde_json",
+ "sysinfo 0.40.5",
  "tokio",
  "tracing",
  "tracing-subscriber",
