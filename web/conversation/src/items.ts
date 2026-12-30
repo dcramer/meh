@@ -130,6 +130,7 @@ export function isMade(item: Item): boolean {
 function isTalk(item: Item, compact = false): boolean {
   switch (item.is) {
     case "message":
+      return !(compact && item.from === "thread" && !item.isTask && !item.answers);
     case "reply":
     case "question":
     case "secret":
@@ -139,7 +140,7 @@ function isTalk(item: Item, compact = false): boolean {
     case "note":
       return !item.isWork && !(compact && item.isMemory);
     case "contact":
-      return item.did === "started" || item.did === "adopted";
+      return !compact && (item.did === "started" || item.did === "adopted");
     case "pause":
       return item.resumed === null;
     case "pr":
@@ -200,12 +201,17 @@ export const isTimer = (item: Item | undefined) => item?.is === "waited" && item
 
 function partitionLead(turn: Turn, compact: boolean): { kept: Item[]; folded: Item[] } {
   const raw = (turn.begun ? turn.items.slice(0, turn.leadCount) : turn.items).filter((item) => !isEmpty(item));
-  if (!compact || !turn.begun) return { kept: raw, folded: [] };
+  if (!compact) return { kept: raw, folded: [] };
   const kept: Item[] = [];
   const folded: Item[] = [];
   for (const item of raw) {
-    if (item.is === "note" && item.isMemory) {
-      folded.push(item);
+    if (
+      (item.is === "note" && item.isMemory) ||
+      (item.is === "message" && item.from === "thread" && !item.isTask && !item.answers) ||
+      item.is === "waited" ||
+      item.is === "contact"
+    ) {
+      if (turn.begun) folded.push(item);
       continue;
     }
     if (item.is === "subthreads") {
@@ -213,10 +219,10 @@ function partitionLead(turn: Turn, compact: boolean): { kept: Item[]; folded: It
       const unpinned = item.results.filter((result) => !isPinnedResult(result));
       if (pinned.length && unpinned.length) {
         kept.push({ ...item, results: pinned });
-        folded.push({ ...item, key: `${item.key} folded`, results: unpinned });
+        if (turn.begun) folded.push({ ...item, key: `${item.key} folded`, results: unpinned });
       } else if (pinned.length) {
         kept.push(item);
-      } else {
+      } else if (turn.begun) {
         folded.push(item);
       }
       continue;

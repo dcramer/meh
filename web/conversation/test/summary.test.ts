@@ -139,7 +139,7 @@ test("quiet turns promote nothing in summary mode", () => {
   assert.ok(work(turn, "summary").some(({ key }) => key === "m1"));
 });
 
-test("memory_changed folds in summary mode without hiding user_notify notes or affecting transcript mode", () => {
+test("memory_changed folds in summary mode both mid-turn and in post-turn orphan turns without hiding user_notify notes", () => {
   const turn = turnsOf(
     you("u1"),
     started,
@@ -153,6 +153,85 @@ test("memory_changed folds in summary mode without hiding user_notify notes or a
   assert.deepEqual(kinds(shown(turn, "summary")), ["message", "note", "said"]);
   assert.ok(shown(turn, "summary").some((item) => item.is === "note" && item.text === "Build finished on atlas."));
   assert.ok(work(turn, "summary").some((item) => item.is === "note" && item.isMemory));
+
+  const orphanTurns = turnsOf(
+    you("u1", "Update memory"),
+    started,
+    step("s1", "edit", "MEMORY.md"),
+    said("m1", "Saved."),
+    finished,
+    memoryChanged,
+    you("u2", "Thanks"),
+    started,
+    said("m2", "Welcome."),
+    finished,
+    memoryChanged,
+  );
+  assert.equal(orphanTurns.all.length, 4);
+  const middleOrphan = orphanTurns.all[1]!;
+  const trailingOrphan = orphanTurns.all[3]!;
+  assert.equal(middleOrphan.begun, false);
+  assert.equal(trailingOrphan.begun, false);
+  assert.deepEqual(kinds(shown(middleOrphan, "transcript")), ["note"]);
+  assert.deepEqual(kinds(shown(middleOrphan, "summary")), []);
+  assert.deepEqual(kinds(shown(trailingOrphan, "transcript")), ["note"]);
+  assert.deepEqual(kinds(shown(trailingOrphan, "summary")), []);
+});
+
+test("incoming subthread messages, contacts, and waits fold in summary mode while human and artifact messages stay visible", () => {
+  const fromThread: EventKind = {
+    kind: "user_message",
+    id: "sub-msg",
+    content: [{ type: "text", text: 'From the thread "Fix auth", not the person:\n\nTests pass.' }],
+    device: null,
+    from: { thread: "t-sub", title: "Fix auth" },
+    queued: false,
+  };
+  const fromArtifact: EventKind = {
+    kind: "user_message",
+    id: "art-msg",
+    content: [{ type: "text", text: "Exported CSV" }],
+    device: null,
+    artifact: { artifact: "art-1", name: "Budget" },
+    queued: false,
+  };
+  const adopted: EventKind = { kind: "subthread_adopted", thread: "t-old", title: "Old thread" };
+  const splitOff: EventKind = { kind: "thread_split_off", thread: "t-new", title: "New thread", subthread: true };
+  const waited: EventKind = { kind: "wait_over", id: "w1", end: "happened", note: "Subthread finished." };
+
+  const wakeTurn = turnsOf(
+    fromThread,
+    started,
+    adopted,
+    splitOff,
+    step("s1", "read", "MEMORY.md"),
+    said("m1", "Both checks passed."),
+    finished,
+  ).last!;
+  assert.deepEqual(kinds(shown(wakeTurn, "transcript")), ["message", "contact", "contact", "said"]);
+  assert.deepEqual(kinds(shown(wakeTurn, "summary")), ["said"]);
+  const foldedKinds = new Set(kinds(work(wakeTurn, "summary")));
+  for (const expected of ["message", "contact", "steps"] as const) {
+    assert.ok(foldedKinds.has(expected), `expected ${expected} to fold into stretch.work`);
+  }
+
+  const waitedTurn = turnsOf(waited, started, step("s2", "run", "check"), said("m3", "Timer done."), finished).last!;
+  assert.deepEqual(kinds(shown(waitedTurn, "transcript")), ["waited", "said"]);
+  assert.deepEqual(kinds(shown(waitedTurn, "summary")), ["said"]);
+  assert.ok(work(waitedTurn, "summary").some((item) => item.is === "waited"));
+
+  const artifactTurn = turnsOf(fromArtifact, started, said("m2", "Got it."), finished).last!;
+  assert.deepEqual(kinds(shown(artifactTurn, "summary")), ["message", "said"]);
+
+  const threadAnsweredTurn = turnsOf(
+    you("u-ask", "Start"),
+    started,
+    asked,
+    { kind: "answered", id: "q", answer: "A", device: "d1", from: { thread: "t-helper", title: "Helper" }, queued: false },
+    said("m-ans", "Proceeding with A."),
+    finished,
+  ).last!;
+  assert.ok(shown(threadAnsweredTurn, "summary").some((item) => item.is === "message" && item.answers?.question === "Which?"));
 });
 
 test("always-visible items stay outside the fold in summary mode", () => {

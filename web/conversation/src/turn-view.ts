@@ -25,11 +25,14 @@ import type { Spot } from "./turns.ts";
 import { WidgetShelfView } from "./widget.ts";
 import * as words from "./formatters.ts";
 
-const saysItWorked = (turn: Turn, { work, settled }: Stretch) => work.size > 0 || (!settled && turn.state === "running");
+const saysItWorked = (turn: Turn, { work, settled }: Stretch, view: ConversationView, open = false) => {
+  if (view === "summary" && settled && !open) return false;
+  return work.size > 0 || (!settled && turn.state === "running");
+};
 
-function wakes(turn: Turn, leadItems: Item[], [first]: Stretch[]): ItemOf<"waited"> | null {
+function wakes(turn: Turn, leadItems: Item[], [first]: Stretch[], view: ConversationView, opened: Set<string>): ItemOf<"waited"> | null {
   const last = leadItems.at(-1);
-  return first && last?.is === "waited" && saysItWorked(turn, first) ? last : null;
+  return first && last?.is === "waited" && saysItWorked(turn, first, view, opened.has(`work ${first.key}`)) ? last : null;
 }
 
 type Drawn = { view: ItemView; rev: number };
@@ -125,8 +128,10 @@ export class TurnView {
   }
 
   #toggle(fold: Fold, key: string) {
-    const { opened, keep } = this.#context;
-    keep(fold.el, () => {
+    const { opened, keep, view } = this.#context;
+    const willDetach = view === "summary" && opened.has(key) && !!fold.settled;
+    const anchor = willDetach ? (fold.el.nextElementSibling ?? fold.el) : fold.el;
+    keep(anchor, () => {
       if (opened.delete(key)) close([...fold.work].flatMap((item) => (item.is === "steps" ? shownSteps(item) : [])), opened);
       else opened.add(key);
       this.#draw(false);
@@ -144,7 +149,7 @@ export class TurnView {
     const { turn } = this;
     const { opened } = this.#context;
     const { lead: leadItems, stretches: all } = presentation(turn, this.#context.view);
-    const woken = wakes(turn, leadItems, all);
+    const woken = wakes(turn, leadItems, all, this.#context.view, opened);
     const nodes = leadItems.flatMap((item) => (item === woken ? [] : [this.#item(item, false)]));
     const isOver = !!all.length && all.every((stretch) => stretch.settled);
     const folds = new Set<string>();
@@ -175,7 +180,7 @@ export class TurnView {
         planNode.classList.remove("past", "inside");
         trail(planNode);
       }
-      if (saysItWorked(turn, stretch)) {
+      if (saysItWorked(turn, stretch, this.#context.view, open)) {
         const fold = this.#fold(key, stretch, open, i === 0 ? woken : null);
         trail(fold);
         folds.add(key);
@@ -188,7 +193,7 @@ export class TurnView {
           continue;
         }
         const isWork = stretch.work.has(item);
-        const stays = isWork && this.#stays(item);
+        const stays = isWork && (this.#context.view !== "summary" || !stretch.settled) && this.#stays(item);
         if (isWork && !open && !stays) continue;
         if (item.is === "away" && isAway) continue;
         isAway ||= item.is === "away";
@@ -273,8 +278,9 @@ export class TurnView {
 
   #drawMade(news: boolean): HTMLElement[] {
     const { turn } = this;
-    const { send } = this.#context;
-    const all = words.made(turn);
+    const { send, view } = this.#context;
+    const rawMade = words.made(turn);
+    const all = view === "summary" ? rawMade.filter((one) => one.opens === "pr") : rawMade;
     const card = turn.card;
     if (!all.length && !card) return [];
     if (!this.#made?.isConnected) this.#made = el("div", { class: `entry made${news ? " arrives" : ""}` });
@@ -423,6 +429,10 @@ class Fold {
     return this.#of?.stretch.work ?? [];
   }
 
+  get settled(): boolean {
+    return this.#of?.stretch.settled ?? false;
+  }
+
   tick(now: number) {
     if (!this.#of) return;
     const { turn, stretch, open, woken } = this.#of;
@@ -510,6 +520,8 @@ export function guess(turn: Turn, width: number, view: ConversationView = "trans
     }, 6 + quoted(item)) : item.is === "gallery" ? 144 : item.is === "card" ? 300 : item.is === "widgets" ? (item.entries.length > 1 ? 260 : 220) : item.is === "screen" ? 72 : item.is === "permission" ? 66 : item.is === "suggestions" ? 32 + 64 * item.all.length : isAnswered(item) ? 0 : 26;
   const { lead: leadItems, stretches: all } = presentation(turn, view);
   const shown = [...leadItems, ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item) && !isPending(item))), ...all.flatMap(({ plan }) => plan ?? [])];
-  const folds = all.filter((stretch) => saysItWorked(turn, stretch)).length;
-  return shown.reduce((sum, item) => sum + text(item), 26 * folds + 18 * all.length + (turn.files.size || (turn.pr && !turn.card) ? 44 : 0) + (turn.card ? 60 : 0));
+  const folds = all.filter((stretch) => saysItWorked(turn, stretch, view)).length;
+  const madeHeight = (view === "summary" ? (turn.pr && !turn.card ? 44 : 0) : (turn.files.size || (turn.pr && !turn.card) ? 44 : 0)) + (turn.card ? 60 : 0);
+  if (!shown.length && !folds && !madeHeight) return 0;
+  return shown.reduce((sum, item) => sum + text(item), 26 * folds + 18 * all.length + madeHeight);
 }
