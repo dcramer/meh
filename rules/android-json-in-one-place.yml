@@ -1,0 +1,15 @@
+id: android-json-str-in-one-place
+language: kotlin
+severity: error
+message: >-
+  org.json's optString returns the literal "null" for JSON null. Use JSONObject.str(key) or JSONObject.strings(key)
+  from Gateway.kt instead.
+files: ['android/app/src/**']
+rule:
+  kind: simple_identifier
+  regex: '^optString$'
+  not:
+    inside:
+      kind: function_declaration
+      regex: '^(internal\s+)?fun JSONObject\.str\('
+      stopBy: end

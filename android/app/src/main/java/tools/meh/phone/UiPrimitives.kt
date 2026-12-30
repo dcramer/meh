@@ -173,12 +173,7 @@ object ProjectIcons {
         } else {
             brought.toMutableMap()
         }
-        val removed = said.optJSONArray("removed")
-        if (removed != null) {
-            for (i in 0 until removed.length()) {
-                next.remove(removed.optString(i))
-            }
-        }
+        said.strings("removed").forEach(next::remove)
         val added = said.optJSONObject("added")
         if (added != null) {
             added.keys().forEach { sum ->

@@ -265,7 +265,7 @@ private class PageClient(val gateway: Gateway, val of: String, val crashed: () -
                 val found = runBlocking { withTimeout(30_000) { gateway.request(ask) as JSONObject } }
                 if (!found.has("bytes")) return missing(found.optInt("status", 404))
                 val bytes = Base64.decode(found.getString("bytes"), Base64.DEFAULT)
-                val mime = found.optString("mime").ifEmpty { "application/octet-stream" }
+                val mime = found.str("mime").ifEmpty { "application/octet-stream" }
                 val status = found.optInt("status", 200)
                 response(
                     mime,
@@ -303,7 +303,7 @@ private class PageClient(val gateway: Gateway, val of: String, val crashed: () -
             if (!found.has("picture")) return missing(found.optInt("status", 404))
             val file = File(found.getString("picture"))
             val status = found.optInt("status", 200)
-            val contentRange = found.optString("content_range").ifEmpty { null }
+            val contentRange = found.str("content_range").ifEmpty { null }
             val acceptRanges = found.optBoolean("accept_ranges", false)
             response(
                 found.getString("mime"),
