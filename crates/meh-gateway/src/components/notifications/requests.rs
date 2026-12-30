@@ -1,4 +1,4 @@
-use super::{State, last_active, see, set_push};
+use super::{State, last_active, see, set_push, set_rings};
 use crate::{
     Gateway, Keep, Result, While, now_ms,
     shared::{access::Caller, api::Routes},
@@ -41,12 +41,12 @@ pub async fn say_here(gateway: Gateway, caller: Caller, asked: SayHere) -> Resul
 }
 
 pub async fn say_what_rings(gateway: Gateway, caller: Caller, rings: SayWhatRings) -> Result<()> {
+    let device = caller.device();
     gateway.with(|core| {
-        let mut view = core.view();
-        let state = view.mine_mut::<State>();
-        state.says_what_rings(caller.device(), rings);
-    });
-    Ok(())
+        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            set_rings(step, device, Some(rings))
+        })
+    })
 }
 
 pub async fn register_push(gateway: Gateway, caller: Caller, asked: RegisterPush) -> Result<()> {

@@ -727,3 +727,33 @@ async fn archived_chats_in_load_and_notifications_match_the_apps_version() {
         assert_eq!(archived.threads[0].target, target);
     }
 }
+
+#[tokio::test]
+async fn say_what_rings_survives_a_restart_and_clears_when_device_leaves() {
+    use crate::test_harness::joins;
+    use meh_link::{api::Scope, pairing::DeviceKind};
+
+    let bench = Bench::new();
+    let phone = joins(&bench.gateway, 44, "iPhone", DeviceKind::Phone);
+    let caller = bench.gateway.lets_in(phone, &[Scope::Read]).unwrap();
+    let rings = SayWhatRings {
+        needs_you: true,
+        finished: false,
+    };
+    super::requests::say_what_rings(bench.gateway.clone(), caller, rings)
+        .await
+        .unwrap();
+
+    does(&bench, |step| {
+        let reloaded = super::load(step.tx(), DeviceKey::generate())?;
+        assert_eq!(reloaded.rings.get(&phone), Some(&rings));
+        Ok(())
+    });
+
+    does(&bench, |step| super::forget_device(step, phone));
+    does(&bench, |step| {
+        let after = super::load(step.tx(), DeviceKey::generate())?;
+        assert!(!after.rings.contains_key(&phone));
+        Ok(())
+    });
+}

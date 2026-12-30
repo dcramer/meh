@@ -85,10 +85,6 @@ impl State {
     pub fn is_used(&mut self, client: DeviceId, now_ms: u64) {
         self.used.insert(client, now_ms);
     }
-
-    pub fn says_what_rings(&mut self, client: DeviceId, rings: SayWhatRings) {
-        self.rings.insert(client, rings);
-    }
 }
 
 #[cfg(test)]
@@ -110,8 +106,10 @@ pub fn load(tx: &Tx, key: DeviceKey) -> Result<State> {
     let rows = store::unread(tx)?.into_iter();
     let push =
         stored_values::load_all::<DeviceId, PushRegistration>(tx, ValueKind::PushRegistration)?;
+    let rings = stored_values::load_all::<DeviceId, SayWhatRings>(tx, ValueKind::Rings)?;
     Ok(State {
         unread: rows.map(|row| (row.is.thread, row)).collect(),
+        rings,
         push,
         flagged_through: stored_values::load_all(tx, ValueKind::FlaggedThrough)?,
         key: push::Signer::from(key),
@@ -500,13 +498,26 @@ pub fn set_push(
     Ok(())
 }
 
+pub fn set_rings(step: &mut Step, device: DeviceId, rings: Option<SayWhatRings>) -> Result<()> {
+    stored_values::set(step.tx(), ValueKind::Rings, &device, rings.as_ref())?;
+    step.change(move |state: &mut State| match rings {
+        Some(rings) => {
+            state.rings.insert(device, rings);
+        }
+        None => {
+            state.rings.remove(&device);
+        }
+    });
+    Ok(())
+}
+
 pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
     flags::forget_device(step, device)?;
     last_active::forget(step, |last| last.device == device)?;
     set_push(step, device, None)?;
+    set_rings(step, device, None)?;
     step.change(move |state: &mut State| {
         state.used.remove(&device);
-        state.rings.remove(&device);
         state.pending_pushes.retain(|_, item| item.device != device);
     });
     Ok(())
