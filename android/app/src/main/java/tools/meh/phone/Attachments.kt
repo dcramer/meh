@@ -7,6 +7,7 @@ import android.content.ContentResolver
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -39,13 +40,28 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 
 private const val mostBytes = 20 * 1024 * 1024
 private const val mostFailuresTold = 3
 private const val cameraDenied = "meh can't use the camera. Allow it in Settings."
 private val activeCameraFiles = ConcurrentHashMap.newKeySet<String>()
+
+private val mediaExtensions = setOf(
+    "png", "jpg", "jpeg", "webp", "gif", "heic", "heif",
+    "mp4", "m4v", "mov", "webm", "3gp", "mkv"
+)
+
+private fun isMediaFile(name: String): Boolean {
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return ext in mediaExtensions
+}
 
 private fun small(source: ImageDecoder.Source, side: Int): Bitmap {
     return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
@@ -60,9 +76,26 @@ private fun small(source: ImageDecoder.Source, side: Int): Bitmap {
     }
 }
 
+private fun decodeThumbnail(path: String): Bitmap? {
+    val file = File(path)
+    runCatching { return small(ImageDecoder.createSource(file), 120) }
+    return runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(path)
+            retriever.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 120, 120)
+                ?: retriever.frameAtTime
+        } finally {
+            retriever.release()
+        }
+    }.getOrNull()
+}
+
 private data class Brought(val name: String, val file: File)
 
-private fun ContentResolver.attachment(uri: Uri, media: Boolean, cache: File): Brought {
+private data class PickedMeta(val title: String, val isMedia: Boolean, val jpeg: Boolean)
+
+private fun ContentResolver.inspectAttachment(uri: Uri, media: Boolean): PickedMeta {
     require(uri.scheme == ContentResolver.SCHEME_CONTENT)
     val mime = getType(uri).orEmpty()
     val isVideo = mime.startsWith("video/")
@@ -81,7 +114,20 @@ private fun ContentResolver.attachment(uri: Uri, media: Boolean, cache: File): B
         jpeg -> name.substringBeforeLast('.') + ".jpg"
         else -> name
     }
-    if (jpeg) return Brought(title, small(ImageDecoder.createSource(this, uri), 2048).asJpeg(cache))
+    val isMedia = media || mime.startsWith("image/") || isVideo || isMediaFile(title)
+    return PickedMeta(title, isMedia, jpeg)
+}
+
+private suspend fun ContentResolver.attachment(uri: Uri, meta: PickedMeta, cache: File): Brought {
+    coroutineContext.ensureActive()
+    if (meta.jpeg) {
+        val file = small(ImageDecoder.createSource(this, uri), 2048).asJpeg(cache)
+        if (!coroutineContext.isActive) {
+            file.delete()
+            coroutineContext.ensureActive()
+        }
+        return Brought(meta.title, file)
+    }
     val file = File.createTempFile("attached-", null, cache)
     try {
         file.outputStream().use { output ->
@@ -89,38 +135,76 @@ private fun ContentResolver.attachment(uri: Uri, media: Boolean, cache: File): B
                 var size = 0
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                 while (true) {
+                    coroutineContext.ensureActive()
                     val read = input.read(buffer)
                     if (read < 0) break
                     size += read
-                    if (size > mostBytes) error("Couldn't attach $title. The limit is 20 MB.")
+                    if (size > mostBytes) error("Couldn't attach ${meta.title}. The limit is 20 MB.")
                     output.write(buffer, 0, read)
                 }
             }
+        }
+        if (!coroutineContext.isActive) {
+            file.delete()
+            coroutineContext.ensureActive()
         }
     } catch (error: Exception) {
         file.delete()
         throw error
     }
-    return Brought(title, file)
+    return Brought(meta.title, file)
 }
 
 private fun Gateway.attach(draft: String, uris: List<Uri>, pictures: Boolean) {
+    if (uris.isEmpty()) return
     val epoch = gatewayEpoch
+    val (version, queued) = beginPending(
+        draft,
+        uris.map { (if (pictures) "photo.jpg" else "attachment") to pictures }
+    )
     scope.launch {
+        val metas = withContext(Dispatchers.IO) {
+            uris.map { uri ->
+                runCatching { context.contentResolver.inspectAttachment(uri, pictures) }.getOrNull()
+            }
+        }
+        for ((pending, meta) in queued.zip(metas)) {
+            if (meta != null && isPending(draft, pending.id)) {
+                updatePending(draft, pending.id, name = meta.title, isMedia = meta.isMedia)
+            }
+        }
         val failures = linkedSetOf<String>()
-        arrives(draft) { set ->
-            for (uri in uris) try {
-                val brought = withContext(Dispatchers.IO) {
-                    context.contentResolver.attachment(uri, pictures, context.cacheDir)
+        for ((index, pair) in queued.zip(uris).withIndex()) {
+            val (pending, uri) = pair
+            if (!isPending(draft, pending.id)) continue
+            try {
+                val brought = supervisorScope {
+                    val worker = async(Dispatchers.IO) {
+                        val meta = metas[index] ?: context.contentResolver.inspectAttachment(uri, pictures)
+                        context.contentResolver.attachment(uri, meta, context.cacheDir)
+                    }
+                    setPendingCancel(draft, pending.id) { worker.cancel() }
+                    worker.await()
                 }
-                attach(draft, brought.name, brought.file, set)
-            } catch (error: CancellationException) {
-                throw error
+                if (!isPending(draft, pending.id)) {
+                    brought.file.delete()
+                    continue
+                }
+                val attachedId = attach(draft, brought.name, brought.file, version)
+                if (attachedId != null && !isPending(draft, pending.id)) {
+                    detach(draft, attachedId)
+                }
+            } catch (_: CancellationException) {
+                Unit
             } catch (error: Exception) {
-                val message = error.message?.takeIf { it.startsWith("Couldn't") } ?: "Couldn't read that file."
-                if (failures.add(message) && failures.size <= mostFailuresTold && gatewayEpoch == epoch) {
-                    toast("failed", message)
+                if (isPending(draft, pending.id)) {
+                    val message = error.message?.takeIf { it.startsWith("Couldn't") } ?: "Couldn't read that file."
+                    if (failures.add(message) && failures.size <= mostFailuresTold && gatewayEpoch == epoch) {
+                        toast("failed", message)
+                    }
                 }
+            } finally {
+                finishPending(draft, pending.id)
             }
         }
     }
@@ -129,40 +213,55 @@ private fun Gateway.attach(draft: String, uris: List<Uri>, pictures: Boolean) {
 private fun Gateway.attachPhoto(draft: String, captured: File) {
     val epoch = gatewayEpoch
     activeCameraFiles.add(captured.path)
+    val (version, queued) = beginPending(draft, listOf("photo.jpg" to true))
+    val pending = queued.first()
     scope.launch {
         try {
-            arrives(draft) { set ->
-                val jpeg = try {
-                    withContext(Dispatchers.IO) {
+            val jpeg = try {
+                supervisorScope {
+                    val worker = async(Dispatchers.IO) {
                         try {
-                            small(ImageDecoder.createSource(captured), 2048).asJpeg(context.cacheDir)
+                            val out = small(ImageDecoder.createSource(captured), 2048).asJpeg(context.cacheDir)
+                            if (!isActive) {
+                                out.delete()
+                                ensureActive()
+                            }
+                            out
                         } finally {
                             captured.delete()
                             activeCameraFiles.remove(captured.path)
                         }
                     }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    if (gatewayEpoch == epoch) toast("failed", "Couldn't read that photo.")
-                    return@arrives
+                    setPendingCancel(draft, pending.id) { worker.cancel() }
+                    worker.await()
                 }
-                try {
-                    attach(draft, "photo.jpg", jpeg, set)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
+            } catch (_: CancellationException) {
+                return@launch
+            } catch (_: Exception) {
+                if (isPending(draft, pending.id) && gatewayEpoch == epoch) {
+                    toast("failed", "Couldn't read that photo.")
+                }
+                return@launch
+            }
+            if (!isPending(draft, pending.id)) {
+                jpeg.delete()
+                return@launch
+            }
+            try {
+                val attachedId = attach(draft, "photo.jpg", jpeg, version)
+                if (attachedId != null && !isPending(draft, pending.id)) {
+                    detach(draft, attachedId)
+                }
+            } catch (_: CancellationException) {
+                Unit
+            } catch (error: Exception) {
+                if (isPending(draft, pending.id) && gatewayEpoch == epoch) {
                     val message = error.message?.takeIf { it.isNotBlank() } ?: "Couldn't attach that photo."
-                    if (gatewayEpoch == epoch) toast("failed", message)
+                    toast("failed", message)
                 }
             }
-        } catch (error: CancellationException) {
-            withContext(NonCancellable + Dispatchers.IO) {
-                captured.delete()
-                activeCameraFiles.remove(captured.path)
-            }
-            throw error
         } finally {
+            finishPending(draft, pending.id)
             if (activeCameraFiles.contains(captured.path)) {
                 withContext(NonCancellable + Dispatchers.IO) {
                     captured.delete()
@@ -281,8 +380,11 @@ fun AttachButton(gateway: Gateway, draft: String) {
 @Composable
 fun AttachedRow(gateway: Gateway, draft: String) {
     val files = gateway.attached[draft].orEmpty()
-    if (files.isEmpty()) return
+    val pending = gateway.pendingAttachments[draft].orEmpty()
+    if (files.isEmpty() && pending.isEmpty()) return
     val look = LocalLook.current
+    val cardShape = RoundedCornerShape(Rounded.card)
+    val thumbShape = RoundedCornerShape(Rounded.card - 5.dp)
     Row(
         Modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -291,32 +393,89 @@ fun AttachedRow(gateway: Gateway, draft: String) {
             key(file.str("id")) {
                 val name = file.str("name")
                 val path = file.str("path")
-                val picture by produceState<Bitmap?>(null, path) {
-                    value = withContext(Dispatchers.IO) {
-                        runCatching { small(ImageDecoder.createSource(File(path)), 120) }.getOrNull()
+                val media = isMediaFile(name)
+                val decoded by produceState<Pair<Boolean, Bitmap?>>(false to null, path, media) {
+                    value = if (media && path.isNotEmpty()) {
+                        true to withContext(Dispatchers.IO) { decodeThumbnail(path) }
+                    } else {
+                        true to null
                     }
                 }
-                Row(
-                    Modifier.background(look.raise2, RoundedCornerShape(Rounded.card)).padding(start = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val preview = picture
-                    if (preview != null) {
-                        Image(
-                            preview.asImageBitmap(), null,
-                            Modifier.size(34.dp).clip(RoundedCornerShape(Rounded.card - 5.dp)),
-                            contentScale = ContentScale.Crop
-                        )
-                    } else {
-                        Icon("file")
+                val (hasLooked, preview) = decoded
+                if (media && (preview != null || !hasLooked)) {
+                    Row(
+                        Modifier.background(look.raise2, cardShape).padding(start = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (preview != null) {
+                            Image(
+                                preview.asImageBitmap(), null,
+                                Modifier.size(34.dp).clip(thumbShape),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Box(Modifier.size(34.dp).clip(thumbShape).background(look.raise))
+                        }
+                        IconButton("x", "Remove $name") {
+                            gateway.detach(draft, file)
+                        }
                     }
-                    Text(
-                        name, Modifier.widthIn(max = 180.dp), style = Type.control, color = look.text,
-                        maxLines = 1, overflow = TextOverflow.MiddleEllipsis
-                    )
-                    IconButton("x", "Remove $name") {
-                        gateway.detach(draft, file)
+                } else {
+                    Row(
+                        Modifier.background(look.raise2, cardShape).padding(start = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon("file")
+                        Text(
+                            name, Modifier.widthIn(max = 180.dp), style = Type.control, color = look.text,
+                            maxLines = 1, overflow = TextOverflow.MiddleEllipsis
+                        )
+                        IconButton("x", "Remove $name") {
+                            gateway.detach(draft, file)
+                        }
+                    }
+                }
+            }
+        }
+        pending.forEach { item ->
+            key("pending-${item.id}") {
+                if (item.isMedia) {
+                    Row(
+                        Modifier.background(look.raise2, cardShape).padding(start = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier.size(34.dp).clip(thumbShape).background(look.raise),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val progress = item.progress
+                            if (progress != null) {
+                                Ring(progress, look.quiet, Modifier.size(16.dp), track = look.line)
+                            } else {
+                                Spinner(15.dp)
+                            }
+                        }
+                        IconButton("x", "Cancel ${item.name}") {
+                            gateway.cancelPending(draft, item.id)
+                        }
+                    }
+                } else {
+                    Row(
+                        Modifier.background(look.raise2, cardShape).padding(start = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Spinner(15.dp)
+                        Text(
+                            item.name, Modifier.widthIn(max = 180.dp), style = Type.control, color = look.quiet,
+                            maxLines = 1, overflow = TextOverflow.MiddleEllipsis
+                        )
+                        IconButton("x", "Cancel ${item.name}") {
+                            gateway.cancelPending(draft, item.id)
+                        }
                     }
                 }
             }

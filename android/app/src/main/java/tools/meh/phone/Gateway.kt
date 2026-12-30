@@ -178,10 +178,12 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val drafts = mutableStateMapOf<String, String>()
     val draftCursorAtStart = mutableStateMapOf<String, Int>()
     val attached = mutableStateMapOf<String, List<JSONObject>>()
+    val pendingAttachments = mutableStateMapOf<String, List<PendingAttachment>>()
     val replyTo = mutableStateMapOf<String, ReplyTo>()
     val artifactOrigin = mutableStateMapOf<String, ArtifactOrigin>()
     var replyPickedFromPanel by mutableStateOf<String?>(null)
-    private val arriving = mutableStateMapOf<String, Int>()
+    private val pendingCancels = mutableMapOf<Long, () -> Unit>()
+    private var nextPendingId = 0L
     var loaded by mutableStateOf(false)
     val runPages = mutableMapOf<String, (String) -> Unit>()
     val pageReloads = mutableStateMapOf<String, Int>()
@@ -466,34 +468,86 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     data class DraftVersion(val set: Long, val generation: Int)
 
-    suspend fun attach(key: String, name: String, file: File, version: DraftVersion): Any? {
+    suspend fun attach(key: String, name: String, file: File, version: DraftVersion): String? {
         if (version.set != draftsSet || version.generation != (draftGenerations[key] ?: 0)) {
             file.delete()
             return null
         }
         return try {
-            request(json("ask" to "attach", "key" to key, "name" to name, "path" to file.path, "set" to version.set))
+            (request(json("ask" to "attach", "key" to key, "name" to name, "path" to file.path, "set" to version.set)) as? JSONObject)
+                ?.str("id")
+                ?.ifEmpty { null }
         } catch (error: Exception) {
             file.delete()
             throw error
         }
     }
 
-    fun detach(key: String, file: JSONObject) {
-        attached[key] = attached[key].orEmpty() - file
-        ask("detach", "key" to key, "file" to file.str("id"))
+    fun detach(key: String, file: JSONObject) = detach(key, file.str("id"))
+
+    fun detach(key: String, fileId: String) {
+        attached[key] = attached[key].orEmpty().filterNot { it.str("id") == fileId }
+        ask("detach", "key" to key, "file" to fileId)
     }
 
-    suspend fun arrives(key: String, brings: suspend (set: DraftVersion) -> Unit) {
-        arriving[key] = (arriving[key] ?: 0) + 1
-        try {
-            brings(DraftVersion(draftsSet, draftGenerations[key] ?: 0))
-        } finally {
-            arriving[key] = (arriving[key] ?: 1) - 1
+    data class PendingAttachment(val id: Long, val name: String, val isMedia: Boolean, val progress: Int? = null)
+
+    fun beginPending(key: String, items: List<Pair<String, Boolean>>): Pair<DraftVersion, List<PendingAttachment>> {
+        val created = items.map { (name, isMedia) -> PendingAttachment(++nextPendingId, name, isMedia) }
+        pendingAttachments[key] = pendingAttachments[key].orEmpty() + created
+        return DraftVersion(draftsSet, draftGenerations[key] ?: 0) to created
+    }
+
+    fun isPending(key: String, id: Long) = pendingAttachments[key]?.any { it.id == id } == true
+
+    fun setPendingCancel(key: String, id: Long, cancel: () -> Unit) {
+        if (!isPending(key, id)) {
+            cancel()
+            return
+        }
+        pendingCancels[id] = cancel
+    }
+
+    fun updatePending(key: String, id: Long, name: String? = null, isMedia: Boolean? = null, progress: Int? = null) {
+        val current = pendingAttachments[key] ?: return
+        val index = current.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val existing = current[index]
+        val updated = existing.copy(
+            name = name ?: existing.name,
+            isMedia = isMedia ?: existing.isMedia,
+            progress = progress ?: existing.progress
+        )
+        if (updated != existing) {
+            pendingAttachments[key] = current.toMutableList().apply { set(index, updated) }
         }
     }
 
-    internal fun isArriving(key: String) = (arriving[key] ?: 0) > 0
+    fun finishPending(key: String, id: Long) {
+        pendingCancels.remove(id)
+        val remaining = pendingAttachments[key].orEmpty().filterNot { it.id == id }
+        if (remaining.isEmpty()) pendingAttachments.remove(key) else pendingAttachments[key] = remaining
+    }
+
+    fun cancelPending(key: String, id: Long) {
+        val remaining = pendingAttachments[key].orEmpty().filterNot { it.id == id }
+        if (remaining.isEmpty()) pendingAttachments.remove(key) else pendingAttachments[key] = remaining
+        pendingCancels.remove(id)?.invoke()
+    }
+
+    private fun cancelAllPending(key: String? = null) {
+        if (key != null) {
+            val removed = pendingAttachments.remove(key).orEmpty()
+            for (item in removed) pendingCancels.remove(item.id)?.invoke()
+            return
+        }
+        val cancels = pendingCancels.values.toList()
+        pendingCancels.clear()
+        pendingAttachments.clear()
+        for (cancel in cancels) cancel()
+    }
+
+    internal fun isArriving(key: String) = !pendingAttachments[key].isNullOrEmpty()
 
     fun type(key: String, text: String) {
         drafts[key] = text
@@ -690,6 +744,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "toasts" -> toasts = event.rows("toasts").map(ToastItem::from)
             "drafts" -> {
                 val saved = event.obj("drafts") ?: return
+                cancelAllPending()
                 draftsSet = event.getLong("set")
                 draftGenerations.clear()
                 old = null
@@ -727,6 +782,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 }
             }
             "replace_draft" -> {
+                cancelAllPending(key)
                 drafts[key] = event.str("text")
                 unsaved.remove(key)
                 draftGenerations[key] = (draftGenerations[key] ?: 0) + 1
@@ -811,6 +867,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         draftCursorAtStart.clear()
         drafts.clear()
         attached.clear()
+        cancelAllPending()
         replyTo.clear()
     }
 }

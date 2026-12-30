@@ -27,8 +27,12 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -161,16 +165,38 @@ internal fun Bitmap.asJpeg(cache: File): File {
 }
 
 private fun Gateway.attachScreen(thread: String, image: Bitmap) {
+    val (version, queued) = beginPending(thread, listOf("screen.jpg" to true))
+    val pending = queued.first()
     scope.launch {
         try {
-            arrives(thread) { set ->
-                val file = withContext(Dispatchers.IO) { image.asJpeg(context.cacheDir) }
-                attach(thread, "screen.jpg", file, set)
+            val file = supervisorScope {
+                val worker = async(Dispatchers.IO) {
+                    val out = image.asJpeg(context.cacheDir)
+                    if (!isActive) {
+                        out.delete()
+                        ensureActive()
+                    }
+                    out
+                }
+                setPendingCancel(thread, pending.id) { worker.cancel() }
+                worker.await()
             }
-        } catch (error: CancellationException) {
-            throw error
+            if (!isPending(thread, pending.id)) {
+                file.delete()
+                return@launch
+            }
+            val attachedId = attach(thread, "screen.jpg", file, version)
+            if (attachedId != null && !isPending(thread, pending.id)) {
+                detach(thread, attachedId)
+            }
+        } catch (_: CancellationException) {
+            Unit
         } catch (_: Exception) {
-            toast("failed", "Couldn't attach that picture.")
+            if (isPending(thread, pending.id)) {
+                toast("failed", "Couldn't attach that picture.")
+            }
+        } finally {
+            finishPending(thread, pending.id)
         }
     }
 }

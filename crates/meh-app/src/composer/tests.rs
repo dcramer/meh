@@ -249,3 +249,100 @@ fn composer_sync_and_send_guards() {
             .unwrap();
     });
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn pending_attachments_show_while_loading_and_can_be_cancelled() {
+    use crate::linux::mock_shell::{draws, runs_in_a_window};
+    use meh_client_mock::Scenario;
+    use std::sync::mpsc;
+
+    const NAME: &str =
+        "composer::tests::pending_attachments_show_while_loading_and_can_be_cancelled";
+    runs_in_a_window(NAME, Scenario::default(), async |shell, window, cx| {
+        draws(2, window, cx).await;
+        let thread = window
+            .update(cx, |_, _, cx| match shell.read(cx).at {
+                At::Thread(thread) => thread,
+                _ => panic!("expected an open thread"),
+            })
+            .unwrap();
+        let of = Of::Thread(thread);
+        let (release_first_tx, release_first_rx) = mpsc::channel::<()>();
+        let (release_second_tx, release_second_rx) = mpsc::channel::<()>();
+
+        let (first_id, second_id) = window
+            .update(cx, |_, _, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.hub.update(cx, |hub, cx| {
+                        type Read = Box<dyn FnOnce() -> Result<(String, Vec<u8>), String> + Send>;
+                        let reads: Vec<(String, Read)> = vec![
+                            (
+                                "photo.jpg".into(),
+                                Box::new(move || {
+                                    let _ = release_first_rx.recv();
+                                    Ok(("photo.jpg".into(), b"\xff\xd8\xff".to_vec()))
+                                }),
+                            ),
+                            (
+                                "notes.md".into(),
+                                Box::new(move || {
+                                    let _ = release_second_rx.recv();
+                                    Ok(("notes.md".into(), b"# Notes".to_vec()))
+                                }),
+                            ),
+                        ];
+                        hub.attach(of.clone(), reads, cx);
+                        let pending = hub.pending_attachments(&of);
+                        assert_eq!(pending.len(), 2);
+                        assert_eq!(pending[0].name, "photo.jpg");
+                        assert!(pending[0].is_picture);
+                        assert_eq!(pending[1].name, "notes.md");
+                        assert!(!pending[1].is_picture);
+                        assert!(hub.is_arriving(&of));
+                        (pending[0].id, pending[1].id)
+                    })
+                })
+            })
+            .unwrap();
+
+        draws(2, window, cx).await;
+
+        window
+            .update(cx, |_, _, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.hub.update(cx, |hub, cx| {
+                        hub.cancel_pending_attachment(&of, first_id, cx);
+                        let pending = hub.pending_attachments(&of);
+                        assert_eq!(pending.len(), 1);
+                        assert_eq!(pending[0].id, second_id);
+                    });
+                });
+            })
+            .unwrap();
+
+        let _ = release_first_tx.send(());
+        let _ = release_second_tx.send(());
+
+        for _ in 0..40 {
+            draws(1, window, cx).await;
+            let done = window
+                .update(cx, |_, _, cx| !shell.read(cx).hub.read(cx).is_arriving(&of))
+                .unwrap();
+            if done {
+                break;
+            }
+        }
+
+        window
+            .update(cx, |_, _, cx| {
+                let hub = shell.read(cx).hub.read(cx);
+                assert!(!hub.is_arriving(&of));
+                assert!(hub.pending_attachments(&of).is_empty());
+                let attached = hub.drafts().attached(&of);
+                assert_eq!(attached.len(), 1);
+                assert_eq!(attached[0].name, "notes.md");
+            })
+            .unwrap();
+    });
+}

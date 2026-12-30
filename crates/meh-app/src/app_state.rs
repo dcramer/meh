@@ -7,6 +7,7 @@ use meh_client::actions::{Act, Doing};
 use meh_client::{
     access_revoked::{AccessRevoked, AccessRevokedStore},
     answers::Answer,
+    attachments,
     client_state::{ClientState, FilledIn, Happened, Notice, Problem, Stores},
     conversation_status::OutOfReach,
     device_alerts::{self, About, Ask},
@@ -96,6 +97,13 @@ pub struct MockLaunch {
     pub size: Option<[f32; 2]>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingAttachment {
+    pub id: u64,
+    pub name: String,
+    pub is_picture: bool,
+}
+
 pub struct AppState {
     pub folder: Folder,
     mock: Option<Mock>,
@@ -104,7 +112,8 @@ pub struct AppState {
     pub device: DeviceId,
     network: Network,
     pub board: ClientState,
-    arriving: BTreeMap<Of, usize>,
+    pending_attachments: BTreeMap<Of, Vec<PendingAttachment>>,
+    next_pending_attachment: u64,
     draft_generations: BTreeMap<Of, u64>,
     hearing: Option<Task<()>>,
     pub copies: ThreadCache,
@@ -202,7 +211,8 @@ impl AppState {
             device,
             network,
             board,
-            arriving: BTreeMap::new(),
+            pending_attachments: BTreeMap::new(),
+            next_pending_attachment: 0,
             draft_generations: BTreeMap::new(),
             hearing: None,
             copies,
@@ -491,7 +501,7 @@ impl AppState {
         self.clear_delivered_notifications(cx);
         self.board.forgets();
         self.forget_copies(cx);
-        self.arriving.clear();
+        self.pending_attachments.clear();
         self.untold.clear();
         self.awake_for.clear();
         self.answered_in.clear();
@@ -1200,6 +1210,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         *self.draft_generations.entry(Of::New).or_default() += 1;
+        self.pending_attachments.remove(&Of::New);
         self.board.replace_prompt(text, source, false);
         cx.notify();
     }
@@ -1210,43 +1221,80 @@ impl AppState {
         }
     }
 
-    pub fn attach<R>(&mut self, of: Of, reads: Vec<R>, cx: &mut Context<Self>)
+    pub fn attach<R>(&mut self, of: Of, reads: Vec<(String, R)>, cx: &mut Context<Self>)
     where
         R: FnOnce() -> Result<(String, Vec<u8>), String> + Send + 'static,
     {
         if reads.is_empty() {
             return;
         }
-        *self.arriving.entry(of.clone()).or_default() += reads.len();
+        let mut jobs = Vec::with_capacity(reads.len());
+        let pending = self.pending_attachments.entry(of.clone()).or_default();
+        for (name, read) in reads {
+            self.next_pending_attachment += 1;
+            let id = self.next_pending_attachment;
+            let is_picture = attachments::picture(&name).is_some();
+            pending.push(PendingAttachment {
+                id,
+                name,
+                is_picture,
+            });
+            jobs.push((id, read));
+        }
+        cx.notify();
         let generation = self.draft_generations.get(&of).copied().unwrap_or(0);
         let keeper = self.board.drafts().keeper();
         cx.spawn(async move |hub, cx| {
-            for read in reads {
+            for (id, read) in jobs {
+                let is_still_pending = hub
+                    .read_with(cx, |hub, _| hub.has_pending_attachment(&of, id))
+                    .unwrap_or(false);
+                if !is_still_pending {
+                    continue;
+                }
                 let keeper = keeper.clone();
                 let kept = cx.background_spawn(async move {
                     let (name, bytes) = read()?;
                     keeper.keep(&name, Brings::Bytes(bytes), meh_client::now_ms())
                 });
                 let kept = kept.await;
-                let _ = hub.update(cx, |hub, cx| hub.arrived(&of, generation, kept, cx));
+                let _ = hub.update(cx, |hub, cx| hub.arrived(&of, id, generation, kept, cx));
             }
         })
         .detach();
     }
 
+    fn has_pending_attachment(&self, of: &Of, id: u64) -> bool {
+        self.pending_attachments
+            .get(of)
+            .is_some_and(|list| list.iter().any(|item| item.id == id))
+    }
+
+    fn take_pending_attachment(&mut self, of: &Of, id: u64) -> bool {
+        let Some(list) = self.pending_attachments.get_mut(of) else {
+            return false;
+        };
+        let Some(index) = list.iter().position(|item| item.id == id) else {
+            return false;
+        };
+        list.remove(index);
+        if list.is_empty() {
+            self.pending_attachments.remove(of);
+        }
+        true
+    }
+
     fn arrived(
         &mut self,
         of: &Of,
+        pending_id: u64,
         generation: u64,
         kept: Result<Arrived, String>,
         cx: &mut Context<Self>,
     ) {
-        self.arriving.retain(|its, left| {
-            *left -= usize::from(its == of);
-            *left > 0
-        });
+        let was_pending = self.take_pending_attachment(of, pending_id);
         let current = self.draft_generations.get(of).copied().unwrap_or(0);
-        if generation != current {
+        if !was_pending || generation != current {
             if let Ok(file) = kept {
                 file.discard();
             }
@@ -1263,8 +1311,20 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn pending_attachments(&self, of: &Of) -> &[PendingAttachment] {
+        self.pending_attachments.get(of).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn cancel_pending_attachment(&mut self, of: &Of, id: u64, cx: &mut Context<Self>) {
+        if self.take_pending_attachment(of, id) {
+            cx.notify();
+        }
+    }
+
     pub fn is_arriving(&self, of: &Of) -> bool {
-        self.arriving.contains_key(of)
+        self.pending_attachments
+            .get(of)
+            .is_some_and(|list| !list.is_empty())
     }
 
     pub fn detaches(&mut self, of: &Of, file: FileId, cx: &mut Context<Self>) {

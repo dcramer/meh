@@ -546,9 +546,10 @@ final class Gateway {
     var drafts: [String: String] = [:]
     var draftCursorAtStart: [String: Int] = [:]
     private(set) var attached: [String: [Attached]] = [:]
+    private(set) var pendingAttachments: [String: [PendingAttachment]] = [:]
     private(set) var replyTo: [String: ReplyTo] = [:]
     var artifactOrigin: [String: ArtifactOrigin] = [:]
-    private var arriving: [String: Int] = [:]
+    @ObservationIgnored private var pendingCancels: [UUID: () -> Void] = [:]
     var dragged = 0
     var touched = 0
     var invited: String?
@@ -892,13 +893,15 @@ final class Gateway {
         let generation: Int
     }
 
-    func attach(_ file: Brought, to key: String, of version: DraftVersion) async throws {
+    @discardableResult
+    func attach(_ file: Brought, to key: String, of version: DraftVersion) async throws -> String? {
         guard version.set == draftsSet, version.generation == draftGenerations[key, default: 0] else {
             try? FileManager.default.removeItem(at: file.at)
-            return
+            return nil
         }
         do {
-            _ = try await ask(["ask": "attach", "key": key, "name": file.name, "path": file.at.path, "set": version.set])
+            let reply = try await askObject(["ask": "attach", "key": key, "name": file.name, "path": file.at.path, "set": version.set])
+            return reply["id"] as? String
         } catch {
             try? FileManager.default.removeItem(at: file.at)
             throw error
@@ -906,17 +909,69 @@ final class Gateway {
     }
 
     func detach(_ file: Attached, from key: String) {
-        attached[key]?.removeAll { $0.id == file.id }
-        tell(["ask": "detach", "key": key, "file": file.id])
+        detach(fileId: file.id, from: key)
     }
 
-    func arrives(in key: String, _ brings: (_ set: DraftVersion) async throws -> Void) async rethrows {
-        arriving[key, default: 0] += 1
-        defer { arriving[key, default: 1] -= 1 }
-        try await brings(DraftVersion(set: draftsSet, generation: draftGenerations[key, default: 0]))
+    func detach(fileId: String, from key: String) {
+        attached[key]?.removeAll { $0.id == fileId }
+        tell(["ask": "detach", "key": key, "file": fileId])
     }
 
-    private func isArriving(_ key: String) -> Bool { arriving[key, default: 0] > 0 }
+    func beginPending(_ items: [PendingAttachment], in key: String) -> DraftVersion {
+        pendingAttachments[key, default: []].append(contentsOf: items)
+        return DraftVersion(set: draftsSet, generation: draftGenerations[key, default: 0])
+    }
+
+    func isPending(_ id: UUID, in key: String) -> Bool {
+        pendingAttachments[key]?.contains { $0.id == id } == true
+    }
+
+    func setPendingCancel(_ id: UUID, in key: String, _ cancel: @escaping () -> Void) {
+        guard isPending(id, in: key) else {
+            cancel()
+            return
+        }
+        pendingCancels[id] = cancel
+    }
+
+    func updatePendingProgress(_ id: UUID, in key: String, progress: Int?) {
+        guard let index = pendingAttachments[key]?.firstIndex(where: { $0.id == id }) else { return }
+        if pendingAttachments[key]?[index].progress != progress {
+            pendingAttachments[key]?[index].progress = progress
+        }
+    }
+
+    func finishPending(_ id: UUID, in key: String) {
+        pendingCancels.removeValue(forKey: id)
+        pendingAttachments[key]?.removeAll { $0.id == id }
+        if pendingAttachments[key]?.isEmpty == true {
+            pendingAttachments.removeValue(forKey: key)
+        }
+    }
+
+    func cancelPending(_ id: UUID, in key: String) {
+        pendingAttachments[key]?.removeAll { $0.id == id }
+        if pendingAttachments[key]?.isEmpty == true {
+            pendingAttachments.removeValue(forKey: key)
+        }
+        pendingCancels.removeValue(forKey: id)?()
+    }
+
+    private func cancelAllPending(in key: String? = nil) {
+        if let key {
+            let removed = pendingAttachments.removeValue(forKey: key) ?? []
+            for item in removed {
+                pendingCancels.removeValue(forKey: item.id)?()
+            }
+            return
+        }
+        let cancels = Array(pendingCancels.values)
+        pendingCancels = [:]
+        pendingAttachments = [:]
+        for cancel in cancels { cancel() }
+    }
+
+    private func isArriving(_ key: String) -> Bool { !(pendingAttachments[key] ?? []).isEmpty }
 
     func isEmpty(_ key: String) -> Bool {
         attached[key, default: []].isEmpty
@@ -1121,6 +1176,7 @@ final class Gateway {
         case "drafts":
             saving?.cancel()
             (saving, unsaved) = (nil, [:])
+            cancelAllPending()
             draftsSet = (said["set"] as? NSNumber)?.intValue ?? 0
             draftGenerations = [:]
             draftCursorAtStart = [:]
@@ -1135,6 +1191,7 @@ final class Gateway {
             }
         case "replace_draft":
             guard let key = said["key"] as? String else { return }
+            cancelAllPending(in: key)
             drafts[key] = said["text"] as? String ?? ""
             unsaved.removeValue(forKey: key)
             draftGenerations[key, default: 0] += 1
@@ -1243,6 +1300,7 @@ final class Gateway {
         unpinnedPagesUnread = nil
         newNeedsProject = false
         draftCursorAtStart = [:]
+        cancelAllPending()
         replyTo = [:]
         sections = []
         threads = [:]

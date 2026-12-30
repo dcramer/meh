@@ -101,7 +101,8 @@ impl Shell {
             }
             _ => false,
         };
-        let looks_off = empty || is_missing_a_choice;
+        let is_arriving = draft_of(self.at).is_some_and(|of| hub.is_arriving(&of));
+        let looks_off = empty || is_missing_a_choice || is_arriving;
         let shell = cx.weak_entity();
         let field = Textarea::new(self.composer.field())
             .text_size(px(15.))
@@ -630,55 +631,142 @@ impl Shell {
     fn render_attached(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let of = draft_of(self.at)?;
         let files = self.attached(cx).to_vec();
-        if files.is_empty() {
+        let pending = self.hub.read(cx).pending_attachments(&of).to_vec();
+        if files.is_empty() && pending.is_empty() {
             return None;
         }
         let look = look(cx);
-        let cards =
-            files.into_iter().enumerate().map(|(at, file)| {
-                let card = self.composer.cards.get(&file.id).cloned().flatten();
-                let (id, of) = (file.id, of.clone());
-                let picture = card.as_ref().and_then(|card| card.picture.clone());
-                let picture = match picture {
-                    Some(picture) => Some(
-                        img(picture)
-                            .size(px(34.))
-                            .rounded(px(5.))
-                            .object_fit(ObjectFit::Cover)
-                            .into_any_element(),
-                    ),
-                    None => attachments::picture(&file.name)
-                        .map(|_| div().size(px(34.)).into_any_element()),
+        let attached_cards = files.into_iter().enumerate().map(|(at, file)| {
+            let card = self.composer.cards.get(&file.id).cloned().flatten();
+            let (id, of) = (file.id, of.clone());
+            let is_picture = attachments::picture(&file.name).is_some();
+            let label = card
+                .as_ref()
+                .map_or_else(|| file.name.clone(), |card| card.label.clone());
+            let remove = ui::icon_button(
+                ("detach", at),
+                "x",
+                format!("Remove {label}"),
+                &self.holes,
+                cx,
+            )
+            .size(px(22.))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.hub.update(cx, |hub, cx| hub.detaches(&of, id, cx));
+            }));
+            if is_picture {
+                let thumb = match card.and_then(|card| card.picture) {
+                    Some(picture) => img(picture)
+                        .size(px(34.))
+                        .rounded(px(5.))
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element(),
+                    None => div()
+                        .size(px(34.))
+                        .rounded(px(5.))
+                        .bg(look.raise)
+                        .into_any_element(),
                 };
-                let label = card.map_or(file.name, |card| card.label);
+                div()
+                    .id(("attached-picture", at))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .h(px(42.))
+                    .pl(px(4.))
+                    .pr(px(5.))
+                    .rounded(px(8.))
+                    .bg(look.raise_2)
+                    .tooltip(ui::tip(label, &self.holes))
+                    .child(thumb)
+                    .child(remove)
+                    .into_any_element()
+            } else {
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
                     .h(px(42.))
-                    .px(px(6.))
+                    .pl(px(10.))
+                    .pr(px(6.))
                     .rounded(px(8.))
                     .bg(look.raise_2)
                     .text_size(px(12.))
-                    .child(picture.unwrap_or_else(|| {
-                        ui::icon("file").text_color(look.quiet).into_any_element()
-                    }))
+                    .child(ui::icon("file").text_color(look.quiet))
                     .child(div().max_w(px(180.)).truncate().child(label))
+                    .child(remove)
+                    .into_any_element()
+            }
+        });
+        let pending_cards = pending.into_iter().map(|item| {
+            let (id, of) = (item.id, of.clone());
+            let cancel = ui::icon_button(
+                ("cancel-attach", id),
+                "x",
+                format!("Cancel {}", item.name),
+                &self.holes,
+                cx,
+            )
+            .size(px(22.))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell
+                    .hub
+                    .update(cx, |hub, cx| hub.cancel_pending_attachment(&of, id, cx));
+            }));
+            if item.is_picture {
+                let frame = div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(34.))
+                    .rounded(px(5.))
+                    .bg(look.raise)
+                    .child(ui::spinner(&look));
+                div()
+                    .id(("pending-picture", id))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .h(px(42.))
+                    .pl(px(4.))
+                    .pr(px(5.))
+                    .rounded(px(8.))
+                    .bg(look.raise_2)
+                    .tooltip(ui::tip(item.name, &self.holes))
+                    .child(frame)
+                    .child(cancel)
+                    .into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(42.))
+                    .pl(px(10.))
+                    .pr(px(6.))
+                    .rounded(px(8.))
+                    .bg(look.raise_2)
+                    .text_size(px(12.))
+                    .child(ui::spinner(&look))
                     .child(
-                        ui::icon_button(("detach", at), "x", "Remove", &self.holes, cx)
-                            .size(px(22.))
-                            .on_click(cx.listener(move |shell, _, _, cx| {
-                                shell.hub.update(cx, |hub, cx| hub.detaches(&of, id, cx));
-                            })),
+                        div()
+                            .max_w(px(180.))
+                            .truncate()
+                            .text_color(look.quiet)
+                            .child(item.name),
                     )
-            });
+                    .child(cancel)
+                    .into_any_element()
+            }
+        });
         Some(
             div()
                 .flex()
                 .flex_wrap()
                 .gap(px(6.))
                 .pb(px(4.))
-                .children(cards)
+                .children(attached_cards)
+                .children(pending_cards)
                 .into_any_element(),
         )
     }

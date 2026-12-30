@@ -194,11 +194,12 @@ private struct Meter: View {
 }
 
 struct Spinner: View {
+    var size: CGFloat = Size.iconAlone
     @Environment(\.look) private var look
 
     var body: some View {
         Turning {
-            Icon(name: "loader-circle", size: Size.iconAlone).foregroundStyle(look.quiet)
+            Icon(name: "loader-circle", size: size).foregroundStyle(look.quiet)
         }
     }
 }

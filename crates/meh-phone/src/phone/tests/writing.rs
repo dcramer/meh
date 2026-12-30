@@ -154,3 +154,23 @@ fn a_goal_never_answers_a_question() {
     let goal = meh_proto::content::Block::text("/goal All tests pass");
     assert_eq!(*sent.content, [goal]);
 }
+
+#[test]
+fn attaching_a_file_replies_with_its_id() {
+    let mut bench = bench();
+    let kept = bench.actor.board.drafts().keeper().keep(
+        "photo.jpg",
+        Brings::Bytes(vec![0xff, 0xd8, 0xff]),
+        now_ms(),
+    );
+    let expected_id = kept.as_ref().expect("kept").file.id;
+    bench
+        .actor
+        .finished(Done::Attached(Some(42), Of::New, 0, kept));
+    let heard = bench.heard();
+    let reply = heard
+        .iter()
+        .find(|said| said["heard"] == "reply" && said["id"] == 42)
+        .expect("attach replies with id");
+    assert_eq!(reply["ok"], json!({"id": expected_id}));
+}

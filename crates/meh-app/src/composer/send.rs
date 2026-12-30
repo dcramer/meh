@@ -483,7 +483,7 @@ impl Shell {
         self.start_with(|its| *its = start, window, cx);
     }
 
-    fn attach<R>(&self, reads: Vec<R>, cx: &mut Context<Self>)
+    fn attach<R>(&self, reads: Vec<(String, R)>, cx: &mut Context<Self>)
     where
         R: FnOnce() -> Result<(String, Vec<u8>), String> + Send + 'static,
     {
@@ -493,7 +493,9 @@ impl Shell {
     }
 
     pub(super) fn attach_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let reads = paths.into_iter().map(|path| move || read_file(&path));
+        let reads = paths
+            .into_iter()
+            .map(|path| (file_name(&path), move || read_file(&path)));
         self.attach(reads.collect(), cx);
     }
 
@@ -504,7 +506,8 @@ impl Shell {
                 ClipboardEntry::Image(image) => {
                     let name = format!("image.{}", image.format.extension());
                     let bytes = image.bytes.clone();
-                    self.attach(vec![move || Ok((name, bytes))], cx);
+                    let label = name.clone();
+                    self.attach(vec![(label, move || Ok((name, bytes)))], cx);
                     taken = true;
                 }
                 ClipboardEntry::ExternalPaths(paths) => {
@@ -519,7 +522,9 @@ impl Shell {
             .filter(|text| !taken && text.chars().nth(LONG_PASTE).is_some());
         if let Some(text) = text {
             self.attach(
-                vec![move || Ok((attachments::PASTED.into(), text.into_bytes()))],
+                vec![(attachments::PASTED.into(), move || {
+                    Ok((attachments::PASTED.into(), text.into_bytes()))
+                })],
                 cx,
             );
             taken = true;
@@ -536,7 +541,8 @@ impl Shell {
     ) {
         let name = format!("screen.{}", picture.format.extension());
         let bytes = picture.bytes.clone();
-        self.attach(vec![|| Ok((name, bytes))], cx);
+        let label = name.clone();
+        self.attach(vec![(label, move || Ok((name, bytes)))], cx);
         self.composer.focus(window, cx);
         cx.notify();
     }
@@ -558,7 +564,7 @@ impl Shell {
                 let _ = shell.update(cx, |shell, cx| {
                     let reads = paths
                         .into_iter()
-                        .map(|path| move || read_file(&path))
+                        .map(|path| (file_name(&path), move || read_file(&path)))
                         .collect();
                     let is_same = draft_of(shell.at).as_ref() == Some(&of)
                         && shell.hub.read(cx).draft_generation(&of) == generation;
@@ -574,12 +580,15 @@ impl Shell {
     }
 }
 
-fn read_file(path: &std::path::Path) -> Result<(String, Vec<u8>), String> {
-    let name = path
-        .file_name()
+fn file_name(path: &std::path::Path) -> String {
+    path.file_name()
         .unwrap_or_default()
         .to_string_lossy()
-        .into_owned();
+        .into_owned()
+}
+
+fn read_file(path: &std::path::Path) -> Result<(String, Vec<u8>), String> {
+    let name = file_name(path);
     let failed = |why: &dyn std::fmt::Display| attachments::failed(&name, &why.to_string());
     let about = std::fs::metadata(path).map_err(|error| failed(&error))?;
     if about.is_dir() {

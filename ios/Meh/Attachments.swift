@@ -17,16 +17,23 @@ struct Attached: Identifiable, Equatable {
     }
 }
 
+struct PendingAttachment: Identifiable, Equatable {
+    let id: UUID
+    let name: String
+    let isMedia: Bool
+    var progress: Int?
+}
+
 struct StillAttaching: LocalizedError {
     var errorDescription: String? { "Still attaching a file. Give it a second." }
 }
 
-struct Brought {
+struct Brought: Sendable {
     let name: String
     let at: URL
 }
 
-private struct PickedVideo: Transferable {
+private struct PickedVideo: Transferable, Sendable {
     let url: URL
 
     static var transferRepresentation: some TransferRepresentation {
@@ -34,6 +41,67 @@ private struct PickedVideo: Transferable {
             let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
             return Self(url: try Brought.copy(received.file, ext))
         }
+    }
+}
+
+private final class TransferBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var progress: Progress?
+    private var observation: NSKeyValueObservation?
+    private var cancelled = false
+
+    func attach(_ progress: Progress, onProgress: @escaping @Sendable (Int?) -> Void) {
+        let observation = progress.observe(\.fractionCompleted, options: [.new]) { item, _ in
+            guard item.totalUnitCount > 0, item.fractionCompleted > 0 else { return }
+            let percent = min(max(Int((item.fractionCompleted * 100).rounded()), 1), 99)
+            onProgress(percent)
+        }
+        let shouldCancel: Bool = lock.withLock {
+            self.progress = progress
+            self.observation = observation
+            return self.cancelled
+        }
+        if shouldCancel { progress.cancel() }
+    }
+
+    func finish() {
+        lock.withLock {
+            observation?.invalidate()
+            observation = nil
+            progress = nil
+        }
+    }
+
+    func cancel() {
+        let active: Progress? = lock.withLock {
+            cancelled = true
+            observation?.invalidate()
+            observation = nil
+            let current = progress
+            progress = nil
+            return current
+        }
+        active?.cancel()
+    }
+}
+
+private func loadWithProgress<T: Transferable & Sendable>(
+    _ item: PhotosPickerItem,
+    as type: T.Type,
+    onProgress: @escaping @Sendable (Int?) -> Void
+) async throws -> T? {
+    try Task.checkCancellation()
+    let box = TransferBox()
+    return try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+            let progress = item.loadTransferable(type: type) { result in
+                box.finish()
+                continuation.resume(with: result)
+            }
+            box.attach(progress, onProgress: onProgress)
+        }
+    } onCancel: {
+        box.cancel()
     }
 }
 
@@ -134,7 +202,9 @@ enum Thumbnail {
 
     static func isThere(for name: String) -> Bool {
         let type = UTType(filenameExtension: URL(fileURLWithPath: name).pathExtension)
-        return type?.conforms(to: .image) == true || type?.conforms(to: .audiovisualContent) == true
+        return type?.conforms(to: .image) == true
+            || type?.conforms(to: .movie) == true
+            || type?.conforms(to: .video) == true
     }
 
     static func of(_ path: String) async -> UIImage? {
@@ -227,20 +297,40 @@ struct AttachButton: View {
     }
 
     private func take(_ picked: [PhotosPickerItem]) {
-        gateway.attach(picked, to: draft) { item in
-            let types = item.supportedContentTypes
-            let isVideo = !types.contains { $0.conforms(to: .image) }
-                && types.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
-            if isVideo, let video = try await item.loadTransferable(type: PickedVideo.self) {
-                defer { try? FileManager.default.removeItem(at: video.url) }
-                return try await Brought.file(at: video.url, name: "video.\(video.url.pathExtension)")
+        gateway.attach(
+            picked,
+            to: draft,
+            describe: { item in
+                let types = item.supportedContentTypes
+                let isVideo = !types.contains { $0.conforms(to: .image) }
+                    && types.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
+                return (isVideo ? "video.mp4" : "photo.jpg", true)
+            },
+            read: { item, onProgress in
+                let types = item.supportedContentTypes
+                let isVideo = !types.contains { $0.conforms(to: .image) }
+                    && types.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
+                if isVideo, let video = try await loadWithProgress(item, as: PickedVideo.self, onProgress: onProgress) {
+                    defer { try? FileManager.default.removeItem(at: video.url) }
+                    onProgress(nil)
+                    return try await Brought.file(at: video.url, name: "video.\(video.url.pathExtension)")
+                }
+                return try await loadWithProgress(item, as: Data.self, onProgress: onProgress)
+                    .flatMap { Brought.picture($0) }
             }
-            return try await item.loadTransferable(type: Data.self).flatMap { Brought.picture($0) }
-        }
+        )
     }
 
     private func take(_ urls: [URL]) {
-        gateway.attach(urls, to: draft) { try await Brought.file(at: $0) }
+        gateway.attach(
+            urls,
+            to: draft,
+            describe: { url in
+                let name = url.lastPathComponent
+                return (name.isEmpty ? "attachment" : name, Thumbnail.isThere(for: name))
+            },
+            read: { url, _ in try await Brought.file(at: url) }
+        )
     }
 }
 
@@ -248,28 +338,69 @@ extension Gateway {
     private static let mostFailuresTold = 3
 
     func attach<One: Sendable>(
-        _ picked: [One], to draft: String, _ read: @escaping @Sendable (One) async throws -> Brought?
+        _ picked: [One],
+        to draft: String,
+        name: String = "photo.jpg",
+        isMedia: Bool = true,
+        _ read: @escaping @Sendable (One) async throws -> Brought?
     ) {
+        attach(picked, to: draft, describe: { _ in (name, isMedia) }, read: { one, _ in try await read(one) })
+    }
+
+    func attach<One: Sendable>(
+        _ picked: [One],
+        to draft: String,
+        describe: (One) -> (name: String, isMedia: Bool),
+        read: @escaping @Sendable (One, @escaping @Sendable (Int?) -> Void) async throws -> Brought?
+    ) {
+        guard !picked.isEmpty else { return }
         let epoch = gatewayEpoch
+        let queued = picked.map { one -> (PendingAttachment, One) in
+            let info = describe(one)
+            return (PendingAttachment(id: UUID(), name: info.name, isMedia: info.isMedia, progress: nil), one)
+        }
+        let version = beginPending(queued.map(\.0), in: draft)
         Task {
-            await arrives(in: draft) { set in
-                var failures: [String] = []
-                for one in picked {
-                    let failure: String
-                    do {
-                        if let file = try await Task.detached(operation: { try await read(one) }).value {
-                            try await attach(file, to: draft, of: set)
-                            continue
-                        }
-                        failure = "Couldn't read that attachment."
-                    } catch {
-                        failure = error.localizedDescription
+            var failures: [String] = []
+            for (pending, one) in queued {
+                guard isPending(pending.id, in: draft) else { continue }
+                let id = pending.id
+                let onProgress: @Sendable (Int?) -> Void = { [weak self] percent in
+                    Task { @MainActor [weak self] in
+                        self?.updatePendingProgress(id, in: draft, progress: percent)
                     }
-                    if !failures.contains(failure) {
-                        failures.append(failure)
-                        if failures.count <= Self.mostFailuresTold, gatewayEpoch == epoch {
-                            toast(.failed, failure)
+                }
+                let worker = Task.detached(operation: { try await read(one, onProgress) })
+                setPendingCancel(id, in: draft) { worker.cancel() }
+                let failure: String?
+                do {
+                    let brought = try await worker.value
+                    guard isPending(id, in: draft) else {
+                        if let brought { try? FileManager.default.removeItem(at: brought.at) }
+                        continue
+                    }
+                    if let file = brought {
+                        let attachedId = try await attach(file, to: draft, of: version)
+                        if let attachedId, !isPending(id, in: draft) {
+                            detach(fileId: attachedId, from: draft)
                         }
+                        failure = nil
+                    } else {
+                        failure = "Couldn't read that attachment."
+                    }
+                } catch is CancellationError {
+                    failure = nil
+                } catch {
+                    let nsError = error as NSError
+                    let isUserCancel = nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError
+                    failure = isUserCancel || !isPending(id, in: draft) ? nil : error.localizedDescription
+                }
+                let wasPending = isPending(id, in: draft)
+                finishPending(id, in: draft)
+                if wasPending, let failure, !failures.contains(failure) {
+                    failures.append(failure)
+                    if failures.count <= Self.mostFailuresTold, gatewayEpoch == epoch {
+                        toast(.failed, failure)
                     }
                 }
             }
@@ -280,13 +411,15 @@ extension Gateway {
 struct AttachedRow: View {
     let draft: String
     @Environment(Gateway.self) private var gateway
-    @Environment(\.look) private var look
 
     var body: some View {
-        if let all = gateway.attached[draft], !all.isEmpty {
+        let all = gateway.attached[draft] ?? []
+        let pending = gateway.pendingAttachments[draft] ?? []
+        if !all.isEmpty || !pending.isEmpty {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(all) { AttachedCard(file: $0, draft: draft) }
+                    ForEach(pending) { PendingAttachedCard(item: $0, draft: draft) }
                 }
             }
             .scrollIndicators(.hidden)
@@ -305,34 +438,97 @@ private struct AttachedCard: View {
     @Environment(\.textScale) private var scale
     @Environment(\.look) private var look
 
+    private var isMedia: Bool { Thumbnail.isThere(for: file.name) }
+
     var body: some View {
-        HStack(spacing: 8) {
-            if let picture {
-                Image(uiImage: picture)
-                    .resizable()
-                    .scaledToFill()
+        Group {
+            if isMedia && (picture != nil || !hasLooked) {
+                HStack(spacing: 2) {
+                    Group {
+                        if let picture {
+                            Image(uiImage: picture)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            look.raise
+                        }
+                    }
                     .frame(width: Self.side, height: Self.side)
                     .clipShape(RoundedRectangle(cornerRadius: Rounded.card - 5))
                     .accessibilityHidden(true)
-            } else if !hasLooked, Thumbnail.isThere(for: file.name) {
-                Color.clear.frame(width: Self.side, height: Self.side)
+                    IconButton(icon: "x", name: "Remove \(file.name)") { gateway.detach(file, from: draft) }
+                }
+                .padding(.leading, 5)
             } else {
-                Icon(name: "file").foregroundStyle(look.quiet)
+                HStack(spacing: 8) {
+                    Icon(name: "file").foregroundStyle(look.quiet)
+                    Text(file.name)
+                        .font(.control)
+                        .foregroundStyle(look.text)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: scale.holds(180))
+                        .fixedSize()
+                    IconButton(icon: "x", name: "Remove \(file.name)") { gateway.detach(file, from: draft) }
+                }
+                .padding(.leading, 12)
             }
-            Text(file.name)
-                .font(.control)
-                .foregroundStyle(look.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: scale.holds(180))
-                .fixedSize()
-            IconButton(icon: "x", name: "Remove \(file.name)") { gateway.detach(file, from: draft) }
         }
-        .padding(.leading, 5)
         .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
         .task(id: file) {
-            if let path = file.path { picture = await Thumbnail.of(path) }
+            if isMedia, let path = file.path { picture = await Thumbnail.of(path) }
             hasLooked = true
         }
+    }
+}
+
+private struct PendingAttachedCard: View {
+    private static let side: CGFloat = 34
+
+    let item: PendingAttachment
+    let draft: String
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.textScale) private var scale
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Group {
+            if item.isMedia {
+                HStack(spacing: 2) {
+                    ZStack {
+                        look.raise
+                        if let progress = item.progress {
+                            Ring(percent: progress, size: 16, colour: look.quiet, track: look.line)
+                        } else {
+                            Spinner(size: 15)
+                        }
+                    }
+                    .frame(width: Self.side, height: Self.side)
+                    .clipShape(RoundedRectangle(cornerRadius: Rounded.card - 5))
+                    .accessibilityHidden(true)
+                    IconButton(icon: "x", name: "Cancel \(item.name)") {
+                        gateway.cancelPending(item.id, in: draft)
+                    }
+                }
+                .padding(.leading, 5)
+            } else {
+                HStack(spacing: 8) {
+                    Spinner(size: 15)
+                        .accessibilityHidden(true)
+                    Text(item.name)
+                        .font(.control)
+                        .foregroundStyle(look.quiet)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: scale.holds(180))
+                        .fixedSize()
+                    IconButton(icon: "x", name: "Cancel \(item.name)") {
+                        gateway.cancelPending(item.id, in: draft)
+                    }
+                }
+                .padding(.leading, 12)
+            }
+        }
+        .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
     }
 }

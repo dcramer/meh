@@ -85,11 +85,12 @@ impl Actor {
             return;
         }
         let kept = kept.map(|file| {
+            let file_id = file.file.id;
             self.board.attaches(&of, file);
             if !self.shut_out.is_shut_out() {
                 self.tell(crate::drafts::attached(&self.board, &of));
             }
-            Value::Null
+            json!({"id": file_id})
         });
         self.reply(id, kept);
     }

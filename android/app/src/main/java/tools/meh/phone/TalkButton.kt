@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 private val slack = 12.dp
@@ -134,14 +135,14 @@ private fun Meter(levels: List<Float>) {
 }
 
 @Composable
-private fun Spinner() {
+internal fun Spinner(size: Dp = Size.iconAlone) {
     if (LocalStill.current || !ValueAnimator.areAnimatorsEnabled()) {
-        Icon("loader-circle", Size.iconAlone)
+        Icon("loader-circle", size)
     } else {
         val angle by rememberInfiniteTransition().animateFloat(
             0f, 360f, infiniteRepeatable(tween(1600, easing = LinearEasing))
         )
-        Icon("loader-circle", Size.iconAlone, modifier = Modifier.rotate(angle))
+        Icon("loader-circle", size, modifier = Modifier.rotate(angle))
     }
 }
 
