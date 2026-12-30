@@ -5,7 +5,7 @@ import type { BoardView } from "./view.ts";
 const POLICY = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 const BOARD_POLICY = `${POLICY}; script-src 'self'; connect-src 'self'; form-action 'self'`;
 const MARK =
-  '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M0 4h7v7H0zM9 4h7v7H9zM0 13h7v7H0zM9 13h7v7H9zM18 4h6v13l-6 5z"/></svg>';
+  '<svg width="24" height="24" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M2 6 V4 a4 4 0 0 1 4 -4 h4 a4 4 0 0 1 4 4 v2 a3 3 0 0 0 -3 3 H5 a3 3 0 0 0 -3 -3 Z M4.55 4 a0.65 0.65 0 0 0 0 1.3 h0.15 a1.05 1.05 0 0 0 2 0 h0.15 a0.65 0.65 0 0 0 0 -1.3 Z M9.15 4 a0.65 0.65 0 0 0 0 1.3 h0.15 a1.05 1.05 0 0 0 2 0 h0.15 a0.65 0.65 0 0 0 0 -1.3 Z"/><path d="M0 9.25 a1.75 1.75 0 0 1 3.5 0 V10 a1 1 0 0 0 1 1 h7 a1 1 0 0 0 1 -1 v-0.75 a1.75 1.75 0 0 1 3.5 0 V11 a3 3 0 0 1 -2 2.83 v1.67 q0 0.5 -0.5 0.5 h-2 q-0.5 0 -0.5 -0.5 V14 H5 v1.5 q0 0.5 -0.5 0.5 h-2 q-0.5 0 -0.5 -0.5 v-1.67 A3 3 0 0 1 0 11 Z"/></svg>';
 
 export const escape = (value: string) => value.replace(/[&<>"']/g, (letter) => `&#${letter.charCodeAt(0)};`);
 
