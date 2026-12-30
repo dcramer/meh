@@ -343,7 +343,7 @@ pub trait Accounts: Send + Sync {
 
     fn sign_out(&self, folder: Option<&Path>) -> Vec<String>;
 
-    fn seems_signed_in(&self) -> bool;
+    fn seems_signed_in(&self, home: &Path) -> bool;
 
     fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn;
 
@@ -471,7 +471,11 @@ pub struct KeyCheck {
 }
 
 pub fn folder_from(variable: &str, usual: &str) -> PathBuf {
-    given_in(variable).unwrap_or_else(|| home_folder().join(usual))
+    folder_within(&home_folder(), variable, usual)
+}
+
+pub fn folder_within(home: &Path, variable: &str, usual: &str) -> PathBuf {
+    given_in(variable).unwrap_or_else(|| home.join(usual))
 }
 
 pub fn given_in(variable: &str) -> Option<PathBuf> {

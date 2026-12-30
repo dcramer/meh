@@ -7,7 +7,7 @@ use axum::http::Method;
 use meh_harness::{
     AdditionalAccountKind, Asks, Inspected, KeyCheck, LiveEnv, LiveHarness, LiveStart, Native,
     Probes as ProbesTrait, ProgramSpec, Reply, Setup, Shop, SignInSpec, SignOfASignIn,
-    StartSession, folder_from, given_in,
+    StartSession, folder_from, folder_within, given_in,
     model_service::{GetsToItsModels, KeyIn, ModelService, ToTell, Told},
     process::{Process, pipes},
     processes::Environment,
@@ -192,8 +192,8 @@ impl meh_harness::Accounts for Accounts {
         vec!["logout".to_owned()]
     }
 
-    fn seems_signed_in(&self) -> bool {
-        let folder = self.settings_folder();
+    fn seems_signed_in(&self, home: &Path) -> bool {
+        let folder = folder_within(home, HOME, ".codex");
         let config = std::fs::read_to_string(folder.join("config.toml")).unwrap_or_default();
         has_another_way_in(&config)
     }
