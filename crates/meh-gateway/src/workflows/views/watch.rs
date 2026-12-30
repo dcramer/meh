@@ -64,6 +64,9 @@ impl Waits {
         let Some(was) = &self.was else {
             return Is::Different;
         };
+        if was.until.is_some_and(|until| until <= Instant::now()) {
+            return Is::Different;
+        }
         if self.files.as_ref().is_some_and(|files| files.has_changed()) {
             return Is::Different;
         }
@@ -197,8 +200,10 @@ pub async fn wait_for_views(
             true => WHILE_IT_WORKS,
             false => ANSWERS_WITHIN,
         };
+        let untils = all.iter().filter_map(|its| its.was.as_ref()?.until);
+        let next = untils.fold(start + next, Instant::min);
         select! {
-            () = sleep_until(start + next) => {}
+            () = sleep_until(next) => {}
             () = hears(&mut news) => {}
             () = one_ends(&all) => {}
             () = trail_changed(&mut trails, has_pages) => {}

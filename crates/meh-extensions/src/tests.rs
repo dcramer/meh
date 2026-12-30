@@ -17,6 +17,7 @@ pub(super) fn thread() -> Thread {
         github: None,
         notes: ExtensionMetadata::new(),
         choices: ExtensionMetadata::new(),
+        resources: std::collections::BTreeMap::new(),
     }
 }
 
@@ -53,6 +54,50 @@ async fn it_remembers_between_draws_and_knows_its_thread() {
     let it = toy("draws += 1; return ui.text(`${thread.title}, ${draws}`);");
     assert_eq!(draw(&it).await, Ok(text("Fix the parser, 1")));
     assert_eq!(draw(&it).await, Ok(text("Fix the parser, 2")));
+}
+
+#[tokio::test]
+async fn only_a_drawing_gets_what_its_server_said() {
+    let code = r#"import { extension, ui } from "meh";
+        const shows = (thread) => JSON.stringify(thread.resources) ?? "none";
+        export default extension({ panel: {
+            glance: (thread) => ({ says: shows(thread) }),
+            render: (thread) => ui.text(shows(thread)),
+            actions: { asks: (thread) => { throw new Error(shows(thread)); } },
+        } });"#;
+    let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
+        "client": "c", "hosts": {"acme.dev": "Bearer"}});
+    let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
+        "api": 21, "panel": {"name": "Toy", "icon": "box"}, "account": account,
+        "resources": {"board": "acme://a/{repository}", "other": "acme://b/{repository}"},
+    }}});
+    let mut package = Package::new(manifest.to_string(), code);
+    assert!(Extension::own(&package).is_err(), "it has no server");
+    let server = json!({"mcpServers": {"toy": {"type": "http", "url": "https://acme.dev/mcp"}}});
+    let server = server.to_string().into();
+    package.files.insert("mcp.json".to_owned(), server);
+    let it = Extension::own(&package).unwrap();
+    let read = |its: Value| ResourceRead::Data(its);
+    let thread = Thread {
+        resources: [
+            ("board".to_owned(), read(json!([1]))),
+            ("odd".to_owned(), read(json!(2))),
+        ]
+        .into(),
+        ..thread()
+    };
+    let drawn = it.panel(&thread, Value::Null, nothing).await.unwrap().view;
+    let expected = json!({"board": {"data": [1]}, "other": {"failed": NOT_READ}});
+    let View::Text { text } = drawn else {
+        panic!("{drawn:?}")
+    };
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), expected);
+    let glance = it.glance(&thread, nothing).await.unwrap().unwrap();
+    assert_eq!(glance.says, "none");
+    let clicked = it
+        .click(&thread, ("asks".to_owned(), Value::Null), nothing)
+        .await;
+    assert!(clicked.unwrap_err().contains("none"));
 }
 
 #[tokio::test]

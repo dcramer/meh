@@ -24,8 +24,14 @@ declare module "meh" {
     search(words: string): Promise<string[]>;
   }
 
+  export type Resource = { readonly data: Json; readonly failed?: undefined } | { readonly failed: string; readonly data?: undefined };
+
   export interface PanelThread extends Thread {
     subthreads(): Promise<Listed[]>;
+  }
+
+  export interface DrawnThread extends PanelThread {
+    readonly resources?: { readonly [name: string]: Resource | undefined };
   }
 
   export interface ClickedThread extends PanelThread {
@@ -48,7 +54,7 @@ declare module "meh" {
   type Around = View & ({ readonly up: Plain } | { readonly search: Search });
   export type Button = { readonly label: string };
   type AskingButton = Button & { readonly ask: Asks | undefined };
-  export type Icon = "folder" | "file" | "passed" | "failed" | "running" | "skipped" | "person";
+  export type Icon = "folder" | "file" | "passed" | "failed" | "running" | "skipped" | "person" | "project";
   export type Tone = "good" | "warn" | "bad";
   export type Stat = { label: string; value: string; detail?: string; tone?: Tone };
   export type ChartUnit = "ms" | "percent" | "count" | "usd";
@@ -142,7 +148,7 @@ declare module "meh" {
 
   export interface Panel<At = Json> {
     glance?(thread: Thread): Promise<Glance | undefined> | Glance | undefined;
-    render(thread: PanelThread, at?: At): Promise<ViewOfThreads> | ViewOfThreads;
+    render(thread: DrawnThread, at?: At): Promise<ViewOfThreads> | ViewOfThreads;
     actions?: Record<string, Action<ClickedThread>>;
   }
 
@@ -332,6 +338,7 @@ declare module "meh/test" {
     is_chat?: boolean;
     pull_request?: PullRequest;
     github?: { repository: string };
+    resources?: Record<string, { data: unknown } | { failed: string }>;
     saved?: Json;
     saved_for_project?: Json;
     branch?: string | null;

@@ -4,7 +4,7 @@ use meh_link::{
     shared::State,
 };
 use meh_proto::id::ThreadId;
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::BTreeMap};
 
 impl Thread {
     pub fn from_listed(id: ThreadId, listed: &Listed, state: &State) -> Self {
@@ -21,6 +21,7 @@ impl Thread {
             github: repository.map(|repository| GitHub { repository }),
             notes: listed.summary.notes.clone(),
             choices: state.choices_of(listed.target).cloned().unwrap_or_default(),
+            resources: BTreeMap::new(),
         }
     }
 }

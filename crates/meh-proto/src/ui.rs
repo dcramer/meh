@@ -294,6 +294,7 @@ pub enum Icon {
     Running,
     Skipped,
     Person,
+    Project,
     #[cfg_attr(feature = "schema", schemars(skip))]
     #[serde(other)]
     Unknown,

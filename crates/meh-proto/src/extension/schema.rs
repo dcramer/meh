@@ -1,5 +1,7 @@
 use super::{
-    API, MAX_PAGES, MAX_WIDGET_TOOL_NAME, MAX_WIDGETS, SINCE_PAGES, SINCE_WIDGETS, Said, command,
+    API, MAX_PAGES, MAX_WIDGET_TOOL_NAME, MAX_WIDGETS, SINCE_PAGES, SINCE_RESOURCES, SINCE_WIDGETS,
+    Said, command,
+    resources::{LONGEST_URI, MAX_RESOURCES},
 };
 use crate::schema::{also, written};
 use serde_json::{Value, json};
@@ -8,6 +10,8 @@ const SINCE_A_SCHEMA: u32 = 16;
 const NOT_BLANK: &str = r"\S";
 const NAME: &str = "^[a-z0-9-]{1,40}$";
 const WIDGET_TOOL: &str = "^[A-Za-z0-9_][A-Za-z0-9._:/-]{0,127}$";
+const RESOURCE: &str = "^[a-z][a-z0-9_]{0,31}$";
+const RESOURCE_URI: &str = r"^[a-z][a-z0-9+-]*://[!-z|~]*\{repository\}[!-z|~]*$";
 const PLAIN: &str = r"^[!#-\[\]-~]+$";
 const POINTER: &str = r"^/[!#-\[\]-~]*$";
 const WORD: &str = "^(Basic )?(?![Bb][Aa][Ss][Ii][Cc]$)[A-Za-z0-9-]{1,40}$";
@@ -82,6 +86,9 @@ pub fn schema() -> Value {
     let has_widgets = has("widgets", json!({"type": "array", "minItems": 1}));
     let needs_widgets_api = has("api", json!({"minimum": SINCE_WIDGETS}));
     let has_an_account = has("account", there.clone());
+    let has_resources = has("resources", json!({"type": "object", "minProperties": 1}));
+    let needs_panel_and_account = json!({"allOf": [has("panel", there.clone()), has_an_account.clone(),
+        has("api", json!({"minimum": SINCE_RESOURCES}))]});
     also(
         &mut all,
         "/definitions/Ours",
@@ -92,6 +99,7 @@ pub fn schema() -> Value {
             needs(pages_account, has_an_account),
             needs(has_pages, needs_pages_api),
             needs(has_widgets, needs_widgets_api),
+            needs(has_resources, needs_panel_and_account),
         ]}),
     );
     let word = json!({"type": "string", "pattern": WORD});
@@ -128,6 +136,14 @@ pub fn schema() -> Value {
                     "pattern": WIDGET_TOOL,
                     "maxLength": MAX_WIDGET_TOOL_NAME
                 }
+            }),
+        ),
+        (
+            "Ours/properties/resources",
+            json!({
+                "propertyNames": {"pattern": RESOURCE},
+                "maxProperties": MAX_RESOURCES,
+                "additionalProperties": {"type": "string", "pattern": RESOURCE_URI, "maxLength": LONGEST_URI}
             }),
         ),
         (

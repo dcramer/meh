@@ -8,6 +8,7 @@ enum PanelIcon: String, Decodable, Sendable {
     case running
     case skipped
     case person
+    case project
     case unknown
 
     init(from decoder: Decoder) throws {
@@ -21,13 +22,13 @@ enum PanelIcon: String, Decodable, Sendable {
         case .failed: "Failed"
         case .running: "Running"
         case .skipped: "Skipped"
-        case .folder, .file, .person, .unknown: nil
+        case .folder, .file, .person, .project, .unknown: nil
         }
     }
 
     var asset: String {
         switch self {
-        case .folder: "folder"
+        case .folder, .project: "folder"
         case .file: "file"
         case .passed: "circle-check"
         case .failed: "circle-alert"
@@ -204,6 +205,7 @@ struct PanelRowTiming: Decodable, Equatable, Sendable {
 
 struct PanelRow: Decodable, Equatable, Sendable {
     let icon: PanelIcon?
+    let projectIcon: ProjectIconInfo?
     let tone: PanelTone?
     let title: String
     let mono: Bool
@@ -224,12 +226,13 @@ struct PanelRow: Decodable, Equatable, Sendable {
     let buttons: [PanelButton]
 
     private enum CodingKeys: String, CodingKey {
-        case icon, tone, title, mono, detail, counts, body, indent, open, destination, isAPick, thread, state, working, says, timing, trend, last, buttons
+        case icon, projectIcon, tone, title, mono, detail, counts, body, indent, open, destination, isAPick, thread, state, working, says, timing, trend, last, buttons
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         icon = try container.decodeIfPresent(PanelIcon.self, forKey: .icon)
+        projectIcon = try container.decodeIfPresent(ProjectIconInfo.self, forKey: .projectIcon)
         tone = try container.decodeIfPresent(PanelTone.self, forKey: .tone)
         title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
         mono = try container.decodeIfPresent(Bool.self, forKey: .mono) ?? false

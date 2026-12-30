@@ -45,6 +45,11 @@ pub fn place<'a>(
     places(index, inside).find(|its| its.extension == extension && its.page == page)
 }
 
+pub fn is_in_thread(index: &Index, thread: ThreadId, panel: &str) -> bool {
+    let its = index.threads.get(&thread);
+    its.is_none_or(|its| index.state.panel_resources(panel, its.target).is_some())
+}
+
 pub fn what_opens<'a>(index: &'a Index, what: &str) -> Option<&'a str> {
     let mut all = places(index, Inside::Thread);
     let its = all.find(|its| its.opens.iter().any(|it| it == what));

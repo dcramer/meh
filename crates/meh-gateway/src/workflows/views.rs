@@ -4,6 +4,7 @@ mod context;
 mod host;
 mod html_page;
 mod render;
+mod resources;
 mod settings_host;
 #[cfg(test)]
 mod tests;

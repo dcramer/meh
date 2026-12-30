@@ -39,6 +39,7 @@ fn thread() -> Thread {
         github: None,
         notes: [("toy".to_owned(), json!("before"))].into(),
         choices: [("toy".to_owned(), json!("chosen"))].into(),
+        resources: std::collections::BTreeMap::new(),
     }
 }
 
@@ -318,6 +319,10 @@ async fn ours_draw_the_same_in_an_older_engine() {
         let package = meh_bundle::package(name);
         if package.code.is_empty()
             || package.view.is_some()
+            || !extension::ours_in(&package.manifest)
+                .unwrap()
+                .resources
+                .is_empty()
             || extension::InstalledExtension::without_files(&package)
                 .with_files_of(&package)
                 .as_known_to(KNOWN_TO_0_2_0)

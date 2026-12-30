@@ -67,6 +67,7 @@ pub struct RequestedPermissions {
     commands: Commands,
     exports_threads: bool,
     writes_settings: bool,
+    shares_repository_with: Option<String>,
 }
 
 impl RequestedPermissions {
@@ -91,6 +92,9 @@ impl RequestedPermissions {
             program,
             exports_threads: ours.exports_threads(),
             writes_settings: ours.settings_write(),
+            shares_repository_with: (!ours.resources.is_empty())
+                .then(|| kept.service.as_ref().map(|its| its.host().to_owned()))
+                .flatten(),
             provider: ours
                 .provider
                 .map(|provider| ProviderHosts::from_provider(provider, &name)),
@@ -155,6 +159,7 @@ enum Permission {
     Command(String, Command),
     ExportsThreads(String),
     WritesSettings(String),
+    SharesRepository(String),
     Program(ProgramSpec),
     ReadAll,
     ReadPaths(Vec<String>),
@@ -180,6 +185,7 @@ impl Permission {
             commands,
             exports_threads,
             writes_settings,
+            shares_repository_with,
         } = requested;
         let Scopes {
             read,
@@ -228,6 +234,7 @@ impl Permission {
         );
         all.extend(account_site(*exports_threads).map(Self::ExportsThreads));
         all.extend(account_site(*writes_settings).map(Self::WritesSettings));
+        all.extend(shares_repository_with.clone().map(Self::SharesRepository));
         all.extend(program.clone().map(Self::Program));
         all.extend(read_permission);
         all.extend(changes.then_some(Self::Changes));
@@ -248,7 +255,8 @@ impl Permission {
             (Self::Program(next), Self::Program(current)) => {
                 next.command == current.command && (!next.runs_on_host || current.runs_on_host)
             }
-            (Self::ReadPaths(_), Self::ReadPaths(_) | Self::ReadAll) => true,
+            (Self::ReadPaths(_), Self::ReadPaths(_) | Self::ReadAll)
+            | (Self::SharesRepository(_), Self::SharesRepository(_)) => true,
             _ => self == current,
         }
     }
@@ -289,6 +297,10 @@ impl Permission {
             Self::WritesSettings(host) => permission_line(
                 "pencil",
                 format!("Make changes at {host} from its settings"),
+            ),
+            Self::SharesRepository(host) => permission_line(
+                "link",
+                format!("Tell {host} which GitHub repository a thread is in"),
             ),
             Self::Program(ProgramSpec { runs_on_host, .. }) => {
                 let line = program_line();
@@ -534,6 +546,29 @@ mod tests {
     }
 
     #[test]
+    fn telling_a_server_the_repository_is_asked_for_and_new_in_an_update() {
+        let from = |resources: Value| {
+            let ours = json!({
+                "api": API, "name": "Toy", "panel": {"name": "Toy", "icon": "box"},
+                "account": acme(&["acme.dev"]), "resources": resources,
+            });
+            let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
+            let server =
+                json!({"mcpServers": {"toy": {"type": "http", "url": "https://acme.dev/mcp"}}});
+            let mut package = Package::new(manifest.to_string(), "");
+            let server = server.to_string().into();
+            package.files.insert("mcp.json".to_owned(), server);
+            let kept = InstalledExtension::without_files(&package);
+            RequestedPermissions::from_kept("own:toy", &kept).unwrap()
+        };
+        let [none, board] = [json!({}), json!({"board": "acme://board/{repository}"})].map(from);
+        assert!(none.is_within(&board) && !board.is_within(&none));
+        let row = "Tell acme.dev which GitHub repository a thread is in";
+        assert!(format_all(&board).iter().any(|it| it == row));
+        assert!(!format_all(&none).iter().any(|it| it == row));
+    }
+
+    #[test]
     fn permissions_and_capabilities_use_valid_icons() {
         assert!(format_scopes(&Scopes::default(), None).is_empty());
         let scopes = Scopes {
@@ -578,6 +613,7 @@ mod tests {
             commands: command("1.2.3"),
             exports_threads: true,
             writes_settings: true,
+            shares_repository_with: Some("mcp.acme.dev".to_owned()),
         });
         for item in asked.brings.iter().chain(&asked.may) {
             assert!(ICONS.contains(&item.icon.as_str()), "{}", item.icon);

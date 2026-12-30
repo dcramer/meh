@@ -156,7 +156,7 @@ fn icon(icon: Icon) -> &'static str {
         Icon::Failed => "failed",
         Icon::Running => "running",
         Icon::Skipped => "skipped",
-        Icon::File | Icon::Person | Icon::Unknown => "",
+        Icon::File | Icon::Person | Icon::Project | Icon::Unknown => "",
     }
 }
 

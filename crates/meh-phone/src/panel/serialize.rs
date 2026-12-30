@@ -1,4 +1,4 @@
-use crate::panel::expanded_item::ShownId;
+use crate::{panel::expanded_item::ShownId, view::project_icon_json};
 use meh_client::{
     attachments,
     files::{
@@ -6,6 +6,7 @@ use meh_client::{
         view_files::{ToBring, to_bring},
     },
     filter_threshold::is_many,
+    project_icon,
     views::{
         CHANGE, FILE, Leads, SelectAction, SelectControl, To,
         charts::{chart_layout, last_said, placed, waterfall_bar, waterfall_ticks},
@@ -16,7 +17,7 @@ use meh_link::api::{Index, views::Place};
 use meh_proto::{
     formatting::count,
     id::ThreadId,
-    ui::{Row, View},
+    ui::{Icon, Row, View},
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -80,6 +81,13 @@ impl<'a> Around<'a> {
             on_top: view.on_top().iter().filter_map(SelectControl::of).collect(),
             picked,
         }
+    }
+
+    fn project_icon(&self) -> Option<Value> {
+        let thread = self.pictures.as_ref()?.thread;
+        let target = self.index.threads.get(&thread)?.target;
+        let icon = project_icon::of_target(&self.index.state.projects, target)?;
+        Some(project_icon_json(&icon))
     }
 
     fn is_a_pick(&self, open: &Value) -> bool {
@@ -236,6 +244,9 @@ fn row(row: &Row, total_ms: Option<f64>, around: &Around) -> Value {
         Some(To::Destination(_)) | None => (None, None),
     };
     said["is_a_pick"] = json!(open.as_ref().is_some_and(|open| around.is_a_pick(open)));
+    if row.icon == Some(Icon::Project) {
+        said["project_icon"] = json!(around.project_icon());
+    }
     (said["thread"], said["open"]) = (json!(thread), json!(open));
     if !row.trend.is_empty() {
         let shares = placed(row.trend.iter().map(|point| point.value));
@@ -425,7 +436,14 @@ mod tests {
     use super::*;
     use meh_client::files::view_files::{CANT_SHOW, MOST, TOO_MANY};
     use meh_client_mock::{Page, pages};
-    use meh_link::api::views::{Clicked, Looked, Saw};
+    use meh_link::{
+        api::{
+            Listed,
+            views::{Clicked, Looked, Saw},
+        },
+        shared::Project,
+    };
+    use meh_proto::id::{DeviceId, ProfileId, ProjectId};
 
     fn change(path: &str, open: Value) -> Row {
         Row {
@@ -462,6 +480,35 @@ mod tests {
             tried,
         };
         Around::of(view, index, Some(pictures), None)
+    }
+
+    #[test]
+    fn a_row_with_the_projects_icon_brings_the_one_of_its_thread() {
+        let (mut index, thread) = (Index::default(), thread());
+        let row = |icon| {
+            View::rows(vec![Row {
+                title: "acme/api".to_owned(),
+                icon: Some(icon),
+                ..Row::default()
+            }])
+        };
+        let sent = |index: &Index, icon| {
+            let view = row(icon);
+            super::whole(&view, &around(&view, index, &BTreeMap::new()))["rows"][0]["project_icon"]
+                .clone()
+        };
+        assert_eq!(sent(&index, Icon::Project), Value::Null);
+        let project = ProjectId::made_at(1);
+        let summary = meh_testing::thread_summary("Test", ProfileId::made_at(1), 0);
+        let listed = Listed::new(DeviceId::made_at(1), project, summary);
+        let named = Project {
+            name: "api".to_owned(),
+            ..Project::default()
+        };
+        index.state.projects.insert(project, named);
+        index.threads.insert(thread, listed);
+        assert!(sent(&index, Icon::Project).is_object());
+        assert_eq!(sent(&index, Icon::Folder), Value::Null);
     }
 
     #[test]

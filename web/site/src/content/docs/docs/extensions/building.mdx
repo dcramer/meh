@@ -291,7 +291,7 @@ Experimental. [HTML and code of your own](#html-of-your-own), for what the built
 | A row has | |
 | --- | --- |
 | `title` | The only one it needs. With `mono`, it's in the font for code |
-| `icon` | `folder`, `file`, `passed`, `failed`, `running`, `skipped` or `person` |
+| `icon` | `folder`, `file`, `passed`, `failed`, `running`, `skipped`, `person`, or `project` for the icon of the thread's project |
 | `tone` | Optional status dot: `"good"`, `"warn"`, or `"bad"` (requires `"api": 19`) |
 | `detail`, `counts` | At the end of the line: a few words, and lines added and removed |
 | `body`, `buttons` | Below the line |
@@ -317,6 +317,7 @@ What `render`, `glance` and an action of a panel can do with the `thread` they g
 | `thread.branch()` | The branch that's checked out, or `null` |
 | `thread.pull_request` | `number`, `url` and `state`, if it has one |
 | `thread.github` | `repository`, such as `acme/api`, if the project is on GitHub |
+| `thread.resources` | What [your server](#a-panel-of-your-server) said about the project. Only in `render` |
 | `thread.saved` | What this extension saved about the thread |
 | `thread.saved_for_project` | What it saved for the whole project |
 
@@ -349,6 +350,25 @@ What `render`, `glance` and an action of a panel can do with the `thread` they g
 Paths are relative to the thread's worktree; anything outside it, including through a symlink, and `.git` are refused. An action's
 side effects happen only after it finishes, so if it throws, nothing is sent, started, or saved. Removing an extension deletes its
 saved data everywhere, while replacing it keeps that data.
+
+### A panel of your server
+
+`main.ts` has no network, but a panel can show what your own [server at an address](#a-server-at-an-address) knows about the
+project. Name the MCP resources it needs, four at most, each with `{repository}` in its URI once:
+
+```json
+"resources": { "board": "acme://board/{repository}" }
+```
+
+meh puts in the project's GitHub repository, such as `acme/api`, and reads each with `resources/read` as whoever signed in. `render`
+then has `thread.resources.board`: `{ data }`, with JSON already parsed and other text as it is, or `{ failed }` with the reason. An
+answer can have 256 KB and take 10 seconds. While you try an extension out, nothing is read, so give it to
+`render.panel({ thread: { resources } })` in a test.
+
+Such a panel needs an `account`. It's only there once you're signed in, in projects on GitHub that the extension is used in. meh
+asks when the panel opens, about once a minute while it's open, and when an agent reads the panel. That agent is told that
+other people may have written what's there. Whoever adds the extension is told that your server learns which repository a thread is
+in.
 
 ### Sending text safely<a id="what-an-agent-is-sent" />
 
@@ -1183,6 +1203,7 @@ It needs at least a `panel`, a `page`, `settings`, `server.screens` or a server 
 | `scopes` | Its [scopes](#scopes). Leave it out if it needs none |
 | `panel` | The `name` and `icon` of its [panel](#panels) |
 | `panel.opens` | `"file"` or `"change"`, if its panel should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. A link to a line also gives its `line`: `{ file: "src/a.ts", line: 41 }`. Files and Changes come first while they're on |
+| `resources` | What its panel [reads from its server](#a-panel-of-your-server). Needs a `panel` and an `account` |
 | `page` | The `name` and `icon` of its [page](#pages) |
 | `page.of` | `"account"`, for [a page of an account](#a-page-of-an-account). Otherwise it's of a project |
 | `settings` | `{}`, for [a view in Settings](#settings). Needs an `account` |
@@ -1247,6 +1268,7 @@ Some parts get a row by themselves:
 | [A command](#commands) | Give your agents the acme command |
 | `settings.exports` | Choose where at acme.dev your threads are sent |
 | `settings.writes` | Make changes at acme.dev from its settings |
+| `resources` | Tell mcp.acme.dev which GitHub repository a thread is in |
 
 There's no scope for sending without a click, using the network, reading a whole conversation, starting a program or seeing a sign-in. A meh that
 doesn't know a scope doesn't load the extension, and says which one it is.

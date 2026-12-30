@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 use meh_client::{
     drafts::{Of, Posted},
+    project_icon::{self, ProjectIcon},
     views::{SelectControl, To},
 };
 use meh_proto::ui::{PageDestination, PromptTarget, html_page::sanitize_prompt};
@@ -43,6 +44,9 @@ pub(crate) trait ViewHost {
     fn spots(&self) -> ui::Spots;
     fn meter_scope(&self) -> String;
     fn view_now(&self) -> Clicked;
+    fn project_icon(&self, _cx: &App) -> Option<ProjectIcon> {
+        None
+    }
     fn waits_in_view(&self, cx: &App) -> bool;
     fn picked_in_view(&self, _key: &str) -> Option<Option<&Value>> {
         None
@@ -159,6 +163,13 @@ impl ViewHost for ShellViewHost<'_> {
 
     fn view_now(&self) -> Clicked {
         self.shell.view_now()
+    }
+
+    fn project_icon(&self, cx: &App) -> Option<ProjectIcon> {
+        let At::Extension(project, ..) = self.shell.at else {
+            return None;
+        };
+        project_icon::of(&self.shell.hub.read(cx).index.state.projects, project)
     }
 
     fn waits_in_view(&self, cx: &App) -> bool {

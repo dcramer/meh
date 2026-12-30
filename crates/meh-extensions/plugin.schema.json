@@ -667,6 +667,53 @@
               "api"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "resources": {
+                "minProperties": 1,
+                "type": "object"
+              }
+            },
+            "required": [
+              "resources"
+            ]
+          },
+          "then": {
+            "allOf": [
+              {
+                "properties": {
+                  "panel": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "panel"
+                ]
+              },
+              {
+                "properties": {
+                  "account": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "account"
+                ]
+              },
+              {
+                "properties": {
+                  "api": {
+                    "minimum": 21
+                  }
+                },
+                "required": [
+                  "api"
+                ]
+              }
+            ]
+          }
         }
       ],
       "properties": {
@@ -760,6 +807,18 @@
               "type": "null"
             }
           ]
+        },
+        "resources": {
+          "additionalProperties": {
+            "maxLength": 200,
+            "pattern": "^[a-z][a-z0-9+-]*://[!-z|~]*\\{repository\\}[!-z|~]*$",
+            "type": "string"
+          },
+          "maxProperties": 4,
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          },
+          "type": "object"
         },
         "scopes": {
           "$ref": "#/definitions/Scopes"

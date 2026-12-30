@@ -16,7 +16,7 @@ use meh_client::{
         step_row,
     },
     thread_artifacts::ThreadArtifacts,
-    views::{needs_a_newer_gateway, place},
+    views::{is_in_thread, needs_a_newer_gateway, place},
     webview_inbound::BlockRef,
 };
 use meh_link::api::{
@@ -1398,7 +1398,8 @@ impl Shell {
                 .filter(|(id, _)| id.thread == thread)
                 .filter_map(|(id, _)| {
                     let tool = id.key.tool()?;
-                    is_gone(&hub.index, &tried, tabs.map(|it| &**it), tool).then(|| id.key.clone())
+                    is_gone(&hub.index, &tried, tabs.map(|it| &**it), (thread, tool))
+                        .then(|| id.key.clone())
                 })
                 .collect();
             for key in self
@@ -1409,10 +1410,9 @@ impl Shell {
                 .chain(self.side.tabs.split.iter().map(|tab| &tab.key))
                 .chain(self.side.tabs.main.iter().map(|tab| &tab.key))
             {
-                if key
-                    .tool()
-                    .is_some_and(|id| is_gone(&hub.index, &tried, tabs.map(|it| &**it), id))
-                    && !gone.contains(key)
+                if key.tool().is_some_and(|id| {
+                    is_gone(&hub.index, &tried, tabs.map(|it| &**it), (thread, id))
+                }) && !gone.contains(key)
                 {
                     gone.push(key.clone());
                 }
@@ -1430,7 +1430,12 @@ enum Tried<'a> {
     Is(Option<&'a str>),
 }
 
-fn is_gone(index: &Index, tried: &Tried, there: Option<&Panels>, id: &str) -> bool {
+fn is_gone(
+    index: &Index,
+    tried: &Tried,
+    there: Option<&Panels>,
+    (thread, id): (ThreadId, &str),
+) -> bool {
     let is_an_extension = is_own(id) || index.state.has_extension(id);
     match tried {
         _ if !is_an_extension => {
@@ -1438,7 +1443,7 @@ fn is_gone(index: &Index, tried: &Tried, there: Option<&Panels>, id: &str) -> bo
         }
         Tried::NotKnownYet if is_own(id) => false,
         Tried::Is(Some(tried)) if *tried == id => false,
-        _ => place(index, id, None, Inside::Thread).is_none(),
+        _ => place(index, id, None, Inside::Thread).is_none() || !is_in_thread(index, thread, id),
     }
 }
 
@@ -1472,19 +1477,32 @@ mod tests {
     #[test]
     fn a_tab_goes_with_its_extension_unless_its_being_tried() {
         let index = index(&["notes"], &["notes", "own:toy"]);
+        let thread = ThreadId::made_at(1);
         let nobody = Tried::Is(None);
-        assert!(!is_gone(&index, &nobody, None, "notes"));
-        assert!(is_gone(&index, &nobody, None, "own:toy"), "it's off");
-        assert!(is_gone(&index, &nobody, None, "own:other"), "it's removed");
+        assert!(!is_gone(&index, &nobody, None, (thread, "notes")));
+        assert!(
+            is_gone(&index, &nobody, None, (thread, "own:toy")),
+            "it's off"
+        );
+        assert!(
+            is_gone(&index, &nobody, None, (thread, "own:other")),
+            "it's removed"
+        );
         let tried = Tried::Is(Some("own:toy"));
-        assert!(!is_gone(&index, &tried, None, "own:toy"));
-        assert!(is_gone(&index, &tried, None, "own:other"));
-        assert!(!is_gone(&index, &Tried::NotKnownYet, None, "own:toy"));
+        assert!(!is_gone(&index, &tried, None, (thread, "own:toy")));
+        assert!(is_gone(&index, &tried, None, (thread, "own:other")));
+        assert!(!is_gone(
+            &index,
+            &Tried::NotKnownYet,
+            None,
+            (thread, "own:toy")
+        ));
     }
 
     #[test]
     fn one_of_mehs_own_goes_only_when_the_device_says_it_isnt_there() {
         let index = index(&[], &[]);
+        let thread = ThreadId::made_at(1);
         let there = Panels {
             tabs: vec![Plugin {
                 id: TERMINAL.to_owned(),
@@ -1493,9 +1511,9 @@ mod tests {
             ..Panels::default()
         };
         let nobody = Tried::Is(None);
-        assert!(!is_gone(&index, &nobody, None, "preview"));
-        assert!(is_gone(&index, &nobody, Some(&there), "preview"));
-        assert!(!is_gone(&index, &nobody, Some(&there), TERMINAL));
+        assert!(!is_gone(&index, &nobody, None, (thread, "preview")));
+        assert!(is_gone(&index, &nobody, Some(&there), (thread, "preview")));
+        assert!(!is_gone(&index, &nobody, Some(&there), (thread, TERMINAL)));
     }
 
     #[cfg(target_os = "linux")]

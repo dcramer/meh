@@ -148,12 +148,14 @@ fn manifest(ours: &Value) -> Value {
 
 fn gateway_takes(manifest: &Value) -> Result<(), String> {
     let mut package = Package::new(manifest.to_string(), "export default 1;");
-    if !manifest["extensions"]["tools.meh"]["server"]["screens"].is_null() {
-        package.files = kept("screens").files;
-    } else if manifest["extensions"]["tools.meh"]["widgets"]
+    let ours = &manifest["extensions"]["tools.meh"];
+    let has_widgets = ours["widgets"]
         .as_array()
-        .is_some_and(|items| !items.is_empty())
-    {
+        .is_some_and(|its| !its.is_empty());
+    let has_screens = !ours["server"]["screens"].is_null();
+    if has_screens {
+        package.files = kept("screens").files;
+    } else if has_widgets || ours["resources"].is_object() {
         package.files.insert(
             extension::SERVERS.to_owned(),
             json!({"mcpServers": {"acme": {"type": "http", "url": "https://mcp.acme.dev/mcp"}}})
@@ -245,6 +247,7 @@ fn whole() -> Value {
         },
         "settings": {"writes": true},
         "widgets": ["get_issue_details"],
+        "resources": {"board": "acme://board/{repository}"},
         "server": {
             "platform": "mac",
             "check": true,
@@ -291,7 +294,11 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
         same("/account/commands", Value::Null),
         same("/server/requires/0/program", json!("acme")),
         same("/settings", json!({})),
-        same("/server/screens", json!({"name": "Acme", "icon": "box"})),
+        changed(
+            &changed(&whole, "/resources", Value::Null),
+            "/server/screens",
+            json!({"name": "Acme", "icon": "box"}),
+        ),
     ]);
     let fine: Vec<_> = fine.iter().map(manifest).collect();
     let mut odd = Vec::new();
@@ -405,6 +412,11 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
         manifest(&json!({"api": API, "name": "Toy", "page": {"of": "account"}})),
         manifest(&json!({"api": API, "name": "Toy", "pages": {"traces": {"name": "Traces", "of": "account"}}})),
         manifest(&json!({"api": API, "name": "Toy", "pages": {"traces": {}}})),
+        manifest(&changed(&whole, "/resources/board", json!("acme://board"))),
+        manifest(&changed(&whole, "/resources/board", json!(7))),
+        manifest(&changed(&whole, "/resources/board", json!("acme://{repository}/{repository}"))),
+        manifest(&changed(&whole, "/resources/Board", json!("acme://{repository}"))),
+        manifest(&json!({"api": API, "name": "Toy", "panel": {}, "resources": {"board": "acme://{repository}"}})),
         manifest(&json!({"api": 18, "name": "Toy", "pages": {"traces": {"name": "Traces"}}})),
         manifest(&json!({"api": 19, "name": "Toy", "widgets": ["get_issue_details"]})),
         changed(&fine[1], "/description", Value::Null),

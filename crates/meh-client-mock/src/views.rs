@@ -104,7 +104,8 @@ pub fn panels(index: &Index, log: &ThreadLog) -> Panels {
         ..Glance::default()
     };
     let there = index.views.iter().flatten();
-    let there = there.filter(|its| its.inside == Inside::Thread);
+    let is_shown = |id: &str| index.state.panel_resources(id, log.target).is_some();
+    let there = there.filter(|its| its.inside == Inside::Thread && is_shown(&its.extension));
     let tabs = there.map(|its| Tab {
         id: its.extension.clone(),
         name: its.name.clone(),

@@ -46,6 +46,7 @@ const MAX_ACTION_TOAST_BYTES: usize = 240;
 const READS_WITHIN: Duration = Duration::from_secs(30);
 const PAGE_GLANCE_REQUESTS: u32 = 5;
 const PAGE_GLANCE_READS_WITHIN: Duration = Duration::from_secs(10);
+const NOT_READ: &str = "It's only read once you keep this extension";
 const WIDGET_WORK: u64 = 200_000_000;
 const MAX_WIDGET_INPUT_BYTES: usize = 256 * 1024;
 
@@ -440,6 +441,15 @@ pub struct Thread {
     pub notes: ExtensionMetadata,
     #[serde(skip)]
     pub choices: ExtensionMetadata,
+    #[serde(skip)]
+    pub resources: BTreeMap<String, ResourceRead>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceRead {
+    Data(Value),
+    Failed(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -647,6 +657,8 @@ struct Its<'a> {
     thread: &'a Thread,
     kept: Option<&'a Value>,
     chosen: Option<&'a Value>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    resources: BTreeMap<&'a str, ResourceRead>,
 }
 
 struct SoFar {
@@ -803,6 +815,9 @@ impl Extension {
         }
         if it.is.server.screens.is_some() && it.program.is_none() {
             return Err("plugin.json: screens needs a server in mcp.json".to_owned());
+        }
+        if !it.is.resources.is_empty() && it.service.is_none() {
+            return Err("plugin.json: resources needs a server with a url in mcp.json".to_owned());
         }
         if !it.is.widgets.is_empty() && it.program.is_none() && it.service.is_none() {
             return Err("plugin.json: widgets needs a server in mcp.json".to_owned());
@@ -977,7 +992,7 @@ impl Extension {
                 around: Around::default(),
             });
         }
-        let of = Of::Thread(self.its(thread));
+        let of = Of::Thread(self.its_with_resources(thread));
         let drew = self.draw(of, &Call::Panel { at }, host).await;
         Ok(drew?.drawn)
     }
@@ -1419,6 +1434,19 @@ impl Extension {
             thread,
             kept: thread.notes.get(&self.id),
             chosen: thread.choices.get(&self.id),
+            resources: BTreeMap::new(),
+        }
+    }
+
+    fn its_with_resources<'a>(&'a self, thread: &'a Thread) -> Its<'a> {
+        let all = self.is.resources.ids().map(|id| {
+            let read = thread.resources.get(id).cloned();
+            let unread = || ResourceRead::Failed(NOT_READ.to_owned());
+            (id, read.unwrap_or_else(unread))
+        });
+        Its {
+            resources: all.collect(),
+            ..self.its(thread)
         }
     }
 
