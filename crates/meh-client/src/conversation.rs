@@ -2716,7 +2716,7 @@ impl<V: View> Conversation<V> {
                 }
                 return None;
             }
-            WebviewCall::OpenAutomationRun { thread: run_thread } => Wants::Thread(run_thread),
+            WebviewCall::OpenAutomationRun { run_thread } => Wants::Thread(run_thread),
             WebviewCall::DiscussAutomationFinding { run } => Wants::DiscussAutomationFinding(run),
             WebviewCall::DismissAutomationFinding { run } => Wants::DismissAutomationFinding(run),
             WebviewCall::PauseAutomation { automation } => Wants::PauseAutomation(automation),

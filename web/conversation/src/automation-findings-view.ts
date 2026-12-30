@@ -26,7 +26,7 @@ class AutomationFindingCard {
         class: "button",
         onclick: () => {
           const thread = this.#row?.threadId;
-          if (thread) send({ call: "openAutomationRun", thread });
+          if (thread) send({ call: "openAutomationRun", runThread: thread });
         },
       },
       "Open run ›",

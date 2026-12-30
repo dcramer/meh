@@ -61,7 +61,7 @@ export type Call =
   | { "call": "dismissQuestion", question: Id }
   | { "call": "reviewPermission", permission: Id }
   | { "call": "declinePermission", permission: Id }
-  | { "call": "openAutomationRun", thread: Id }
+  | { "call": "openAutomationRun", runThread: Id }
   | { "call": "discussAutomationFinding", run: Id }
   | { "call": "dismissAutomationFinding", run: Id }
   | { "call": "pauseAutomation", automation: Id }

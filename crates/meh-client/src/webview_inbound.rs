@@ -118,7 +118,7 @@ pub enum WebviewCall {
         permission: PermissionId,
     },
     OpenAutomationRun {
-        thread: ThreadId,
+        run_thread: ThreadId,
     },
     DiscussAutomationFinding {
         run: AutomationRunId,
@@ -687,6 +687,20 @@ mod tests {
         assert_eq!(ready, Some(Heard::Ready));
         let forged = json!({"call": "ready", "token": "guess"});
         assert_eq!(hear(forged, "secret", None), None);
+
+        let open_run = json!({
+            "token": "secret",
+            "thread": open,
+            "call": "openAutomationRun",
+            "runThread": other,
+        });
+        assert_eq!(
+            hear(open_run, "secret", Some(open)),
+            Some(Heard::Said(
+                open,
+                WebviewCall::OpenAutomationRun { run_thread: other },
+            ))
+        );
     }
 
     #[test]
