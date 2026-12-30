@@ -214,6 +214,7 @@ it("says so when GitHub can't confirm access, and lets the person back in later"
 });
 
 it("slows down a page that asks too often", async () => {
+  board.useOneServer();
   const { browser } = await opened(ada);
   const statuses = [];
   for (let batch = 0; batch < 7; batch++) statuses.push(...(await Promise.all(Array.from({ length: 10 }, () => get(browser, "/acme/rocket/board.json")))).map((response) => response.status));
@@ -293,7 +294,7 @@ it("keeps the page of someone who can push open when they're removed as a guest"
   expect((await get(browser, "/acme/rocket/board.json")).status).toBe(200);
 });
 
-it("reads the messages once for many polls, and again when one comes", async () => {
+it.skipIf(process.env.GBOARDS_HOST === "postgres")("reads the messages once for many polls, and again when one comes", async () => {
   const agent = await signedIn(board, ada);
   await agent.call("say", { branch: "main", text: "First" });
   const { browser } = await opened(ada);

@@ -1,15 +1,14 @@
 import { mkdirSync } from "node:fs";
-import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer as createHttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { Account } from "../../account.ts";
 import { Board } from "../../board.ts";
 import type { Env } from "../../env.ts";
 import type { Limit } from "../../host.ts";
-import { createServer } from "../../server.ts";
 import { Database } from "./database.ts";
 import { readPublicFiles } from "./files.ts";
-import { asRequest, send, visitorOf } from "./http.ts";
+import { createListener } from "./listener.ts";
 import { KeyValues } from "./key_values.ts";
 import { Objects } from "./objects.ts";
 import { RateLimits } from "./rate_limits.ts";
@@ -35,31 +34,8 @@ export async function serve({ dataFolder, address, port, isBehindProxy, ...setti
     boardOf: (repository) => boards.get(repository),
     isWithinLimit: async (limit, caller) => rateLimits.isWithin(limit, caller),
   });
-  const server = createServer(settings.PUBLIC_URL, { readsClientDocuments: false });
-  const { protocol } = new URL(settings.PUBLIC_URL);
-
-  async function answer(incoming: IncomingMessage, outgoing: ServerResponse) {
-    const gone = new AbortController();
-    outgoing.once("close", () => gone.abort());
-    const file = files.get(incoming.url?.split("?")[0] ?? "");
-    if (file && (incoming.method === "GET" || incoming.method === "HEAD")) {
-      outgoing.writeHead(200, { ...file.headers, "Content-Length": file.body.length }).end(incoming.method === "GET" ? file.body : undefined);
-      return;
-    }
-    const request = await asRequest(incoming, protocol, gone.signal);
-    const context = { props: {}, passThroughOnException() {}, waitUntil: (work: Promise<unknown>) => void work.catch((error) => console.error("background_failed", error)) };
-    const response = request instanceof Response ? request : await server.fetch(request, envOf(), context as unknown as ExecutionContext, visitorOf(incoming, isBehindProxy));
-    await send(response, outgoing);
-  }
-
-  const http = createHttpServer((incoming, outgoing) => {
-    answer(incoming, outgoing).catch((error) => {
-      if (outgoing.destroyed) return;
-      console.error("request_failed", error);
-      if (outgoing.headersSent) outgoing.destroy();
-      else outgoing.writeHead(500).end("Something went wrong");
-    });
-  });
+  const { listen, purgeExpired } = createListener(settings, envOf, { isBehindProxy, files });
+  const http = createHttpServer((incoming, outgoing) => void listen(incoming, outgoing));
   await new Promise<void>((resolve, reject) => {
     http.once("error", reject);
     http.listen(port, address, resolve);
@@ -80,7 +56,7 @@ export async function serve({ dataFolder, address, port, isBehindProxy, ...setti
   };
   const purge = async () => {
     keyValues.forgetExpired();
-    await server.purgeExpired(envOf());
+    await purgeExpired();
   };
   const failed = (error: unknown) => console.error("upkeep_failed", error);
   const timers = [setInterval(() => tick().catch(failed), MINUTE), setInterval(() => purge().catch(failed), DAY)];

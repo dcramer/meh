@@ -9,7 +9,8 @@ export interface NodeSettings extends Settings {
   isBehindProxy: boolean;
 }
 
-export function readSettings(from: Record<string, string | undefined>): NodeSettings {
+export function readSettings(given: Record<string, string | undefined>): NodeSettings {
+  const from = Object.fromEntries(Object.entries(given).map(([name, value]) => [name, value?.replace(/^"(.*)"$/s, "$1")]));
   const missing = REQUIRED.filter((name) => !from[name]);
   if (missing.length) throw new Error(`Set ${missing.join(", ")}. README.md says how.`);
   const [PUBLIC_URL, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GITHUB_PRIVATE_KEY, GITHUB_APP_SLUG] = REQUIRED.map((name) => from[name]!) as [string, string, string, string, string];

@@ -69,7 +69,7 @@ const SAMPLE_THREAD = {
     {
       name: "tomas:retry-backoff",
       at: "14:14",
-      text: "I was about to fix the webhook retry loop too. Seeing you're already on it in #142 — anything I can take instead?",
+      text: "I was about to fix the webhook retry loop too. Seeing you're already on it in #142. Anything I can take instead?",
     },
     {
       name: "maya:fix-retry-timeout",

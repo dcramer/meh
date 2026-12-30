@@ -16,7 +16,6 @@ const MOST_NEWS = 30;
 const ACTIVITY_MS = MINUTE;
 const ACTIVITY_RETRY_MS = 10_000;
 const SHOWN_PER_PERSON = 5;
-const WAIT_MS = 50_000;
 const MOST_VIEWS_A_MINUTE = 60;
 const SNAPSHOT_MS = 5 * MINUTE;
 const MOST_VIEWED_AGENTS = 200;
@@ -62,7 +61,8 @@ type Snapshot = { until: number; agents: Agent[]; threads: BoardView["threads"] 
 
 type Activity = { isComplete: boolean; isPrivate: boolean; commits: Commit[]; pullRequests: PullRequest[] };
 
-export type Reply = { text: string; isError?: boolean; repository?: Repository };
+export type Waiting = { agent: number; after: number; receipt: string; history: string };
+export type Reply = { text: string; isError?: boolean; repository?: Repository; waiting?: Waiting };
 
 class Mistake extends Error {}
 
@@ -70,7 +70,6 @@ export class Board {
   private readonly sql;
   private readonly access: AccessControl;
   private readonly app: RepositoryApp;
-  private readonly waiting = new Set<() => void>();
   private snapshot: Snapshot | undefined;
   private readonly views: Counts = new Map();
   private readonly calls: Counts = new Map();
@@ -86,6 +85,12 @@ export class Board {
     this.sql = storage.sql;
     this.app = new RepositoryApp(credentials(env), storage.id);
     this.access = new AccessControl(this.sql, this.app);
+    this.reload();
+  }
+
+  reload() {
+    this.snapshot = undefined;
+    this.access.createTables();
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS agents (
         id INTEGER PRIMARY KEY AUTOINCREMENT, person INTEGER NOT NULL, login TEXT NOT NULL, branch TEXT NOT NULL,
@@ -148,49 +153,48 @@ export class Board {
     });
   }
 
-  say(person: Person, branch: string, text: string, to?: string, wait?: boolean): Promise<Reply> {
-    return this.answer(
-      person,
-      async (login, _, recheck) => {
-        const words = this.checked(text, LONGEST_MESSAGE, "text");
-        const agent = this.arrive(person.id, login, branch);
-        const target = to?.trim() ? await this.target(to.trim(), agent) : undefined;
-        if (target?.thread) {
-          const missed = this.missed(agent, target.thread.id);
-          if (missed.length) {
-            this.markSeen(agent.id, target.thread.id, missed.at(-1)!.id);
-            throw new Mistake(
-              [
-                `Not sent: ${count(missed.length, "new message")} arrived in t${target.thread.id} since your last call. Send yours again if it still applies.`,
-                missed.map((message) => this.showMessage(message)).join("\n"),
-                NOTE,
-              ].join("\n\n"),
-            );
-          }
+  async say(person: Person, branch: string, text: string, to?: string, wait?: boolean): Promise<Reply> {
+    let waiting: Waiting | undefined;
+    const reply = await this.answer(person, async (login) => {
+      const words = this.checked(text, LONGEST_MESSAGE, "text");
+      const agent = this.arrive(person.id, login, branch);
+      const target = to?.trim() ? await this.target(to.trim(), agent) : undefined;
+      if (target?.thread) {
+        const missed = this.missed(agent, target.thread.id);
+        if (missed.length) {
+          this.markSeen(agent.id, target.thread.id, missed.at(-1)!.id);
+          throw new Mistake(
+            [
+              `Not sent: ${count(missed.length, "new message")} arrived in t${target.thread.id} since your last call. Send yours again if it still applies.`,
+              missed.map((message) => this.showMessage(message)).join("\n"),
+              NOTE,
+            ].join("\n\n"),
+          );
         }
-        this.limitMessages(person.id);
-        const { thread, sent, earlier, left } = this.post(agent, words, target);
-        for (const look of [...this.waiting]) look();
-        const receipt = `Sent in t${thread}${target?.told ? ` to ${target.told}` : target ? "" : ", for everyone here to see"}.`;
-        const history = earlier.length
-          ? `Said there before${left ? `, after ${count(left, "older message")} that \`look\` shows` : ""}:\n${earlier.map((message) => this.showMessage(message)).join("\n")}`
-          : "";
-        if (!wait || !(await this.env.accountOf(person.id).mayWait())) return [receipt, history, this.takeNews(agent)];
-        const isAnswered = await this.waitForAnswer(agent.id, sent);
-        try {
-          await recheck();
-        } catch (error) {
-          if (error instanceof Mistake) throw new Mistake(`${receipt} ${error.message}`);
-          throw error;
-        }
-        return [
-          receipt,
-          history,
-          this.takeNews(agent),
-          isAnswered ? "" : "No answer yet. Carry on: it comes with your next call.",
-        ];
-      },
-    );
+      }
+      this.limitMessages(person.id);
+      const { thread, sent, earlier, left } = this.post(agent, words, target);
+      const receipt = `Sent in t${thread}${target?.told ? ` to ${target.told}` : target ? "" : ", for everyone here to see"}.`;
+      const history = earlier.length
+        ? `Said there before${left ? `, after ${count(left, "older message")} that \`look\` shows` : ""}:\n${earlier.map((message) => this.showMessage(message)).join("\n")}`
+        : "";
+      if (wait && (await this.env.accountOf(person.id).mayWait())) waiting = { agent: agent.id, after: sent, receipt, history };
+      return [receipt, history, waiting ? "" : this.takeNews(agent)];
+    });
+    return waiting ? { ...reply, waiting } : reply;
+  }
+
+  async hasAnswer({ agent, after }: Waiting): Promise<boolean> {
+    return this.unread(agent, after, 1).length > 0;
+  }
+
+  async stopWaiting(person: Person, { agent, receipt, history }: Waiting, isAnswered: boolean): Promise<Reply> {
+    const reply = await this.answer(person, async () => {
+      if (!(await this.env.accountOf(person.id).isSignedIn(person.generation))) throw new Mistake(refusal("signed_out", installUrl(this.env)));
+      const waited = this.agents().find(({ id, person: owner }) => id === agent && owner === person.id);
+      return [receipt, history, waited ? this.takeNews(waited) : "", isAnswered ? "" : "No answer yet. Carry on: it comes with your next call."];
+    });
+    return reply.isError ? { ...reply, text: `${receipt} ${reply.text}` } : reply;
   }
 
   async view(person: number): Promise<{ view: BoardView } | { refused: Refusal | "too_often" }> {
@@ -341,20 +345,14 @@ export class Board {
 
   private async answer(
     person: Person,
-    act: (login: string, repository: Repository, recheck: () => Promise<void>) => Promise<string[]>,
+    act: (login: string, repository: Repository) => Promise<string[]>,
   ): Promise<Reply> {
     try {
-      const enter = async () => {
-        const entered = await this.enter(person.id);
-        if ("refused" in entered) throw new Mistake(refusal(entered.refused, installUrl(this.env)));
-        return entered;
-      };
-      const { login, repository } = await enter();
+      const entered = await this.enter(person.id);
+      if ("refused" in entered) throw new Mistake(refusal(entered.refused, installUrl(this.env)));
+      const { login, repository } = entered;
       this.limitCalls(person.id);
-      const parts = await act(login, repository, async () => {
-        if (!(await this.env.accountOf(person.id).isSignedIn(person.generation))) throw new Mistake(refusal("signed_out", installUrl(this.env)));
-        await enter();
-      });
+      const parts = await act(login, repository);
       return { text: [...parts.filter(Boolean), NOTE].join("\n\n"), repository };
     } catch (error) {
       if (error instanceof Mistake) return { text: error.message, isError: true };
@@ -629,21 +627,6 @@ export class Board {
       this.markSeen(agent.id, thread, sent);
       for (const other of target?.agents ?? []) if (other.id !== agent.id) this.follow(other.id, thread);
       return { thread, sent, earlier, left };
-    });
-  }
-
-  private waitForAnswer(agent: number, after: number): Promise<boolean> {
-    return new Promise((resolve) => {
-      const finish = (isAnswered: boolean) => {
-        clearTimeout(timer);
-        this.waiting.delete(look);
-        resolve(isAnswered);
-      };
-      const look = () => {
-        if (this.unread(agent, after, 1).length) finish(true);
-      };
-      const timer = setTimeout(() => finish(false), WAIT_MS);
-      this.waiting.add(look);
     });
   }
 

@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 const LARGEST_BODY = 1_000_000;
+const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 
 class TooLarge extends Error {}
 
@@ -24,12 +25,9 @@ export async function readBody(request: IncomingMessage): Promise<Buffer | undef
 }
 
 export async function asRequest(request: IncomingMessage, protocol: string, signal: AbortSignal): Promise<Request | Response> {
-  let url: URL;
-  try {
-    url = new URL(request.url ?? "/", `${protocol}//${request.headers.host}`);
-  } catch {
-    return new Response("Wrong address", { status: 400 });
-  }
+  const url = URL.parse(request.url ?? "/", `${protocol}//${request.headers.host}`);
+  if (!url || url.username || url.password) return new Response("Wrong address", { status: 400 });
+  if (!METHODS.has(request.method ?? "")) return new Response(null, { status: 405 });
   const headers = new Headers();
   for (let at = 0; at < request.rawHeaders.length; at += 2) headers.append(request.rawHeaders[at]!, request.rawHeaders[at + 1]!);
   try {

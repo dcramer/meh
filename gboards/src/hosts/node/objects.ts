@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Remote, Storage } from "../../host.ts";
 import { Database } from "./database.ts";
@@ -48,9 +48,7 @@ export class Objects<Of extends Core> {
     for (const [id, { database, calls, usedAt }] of this.open) {
       if (calls || usedAt > before) continue;
       this.open.delete(id);
-      const isEmpty = database.isEmpty();
       database.close();
-      if (isEmpty) for (const end of ["", "-wal", "-shm"]) rmSync(database.file + end, { force: true });
     }
   }
 
@@ -67,6 +65,7 @@ export class Objects<Of extends Core> {
     } finally {
       object.calls -= 1;
       object.usedAt = Date.now();
+      if (!object.calls && !object.database.isOnDisk) this.open.delete(id);
     }
   }
 

@@ -2,6 +2,7 @@ import { Client, StreamableHTTPClientTransport, UnauthorizedError } from "@model
 import { convertV4MiniflareOptions, Log, LogLevel, Miniflare, Response as WorkerResponse } from "miniflare";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { onTestFinished } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { type AddressInfo, createServer } from "node:net";
@@ -13,18 +14,20 @@ import { Board } from "../src/board.ts";
 import type { Env } from "../src/env.ts";
 import type { Storage } from "../src/host.ts";
 import { Database } from "../src/hosts/node/database.ts";
+import { MemoryDatabase } from "../src/hosts/postgres/memory_database.ts";
 import { CLIENT_ID, CLIENT_SECRET, FakeGitHub, PRIVATE_KEY, REPOSITORY } from "./fake_github.ts";
 
 export type Account = ReturnType<FakeGitHub["account"]>;
 export const WEBHOOK_SECRET = "webhook-secret";
 export const APP_CALLBACK = "http://127.0.0.1:3456/callback";
 
-const HOST = process.env.GBOARDS_HOST ?? "cloudflare";
+const HOST = (process.env.GBOARDS_HOST ?? "cloudflare") as "cloudflare" | "node" | "postgres";
 const MANY = 10_000;
 
 interface Running {
   storageOf(kind: "Board" | "Account", id: number): Promise<(query: string, ...values: unknown[]) => Promise<any[]>>;
   keyValues(): Promise<string>;
+  useOneServer?(isOne: boolean): void;
   stop(): Promise<void>;
 }
 
@@ -34,7 +37,7 @@ export async function startBoard(strangersLimit = MANY) {
   const url = `http://localhost:${port}`;
   const settings = { PUBLIC_URL: url, GITHUB_CLIENT_ID: CLIENT_ID, GITHUB_CLIENT_SECRET: CLIENT_SECRET, GITHUB_PRIVATE_KEY: PRIVATE_KEY, GITHUB_APP_SLUG: "gboards-test", GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET };
   const limits = { strangers: strangersLimit, viewers: 600, callers: MANY, registrations: MANY };
-  const running = await (HOST === "node" ? startNode : startCloudflare)(github, port, settings, limits);
+  const running = await STARTS[HOST](github, port, settings, limits);
   const sqlOf = async (kind: "Board" | "Account", id: number, query: string, ...values: unknown[]) => (await running.storageOf(kind, id))(query, ...values);
   return {
     url,
@@ -43,6 +46,10 @@ export async function startBoard(strangersLimit = MANY) {
     sql: (query: string, ...values: unknown[]) => sqlOf("Board", 42, query, ...values),
     recheckNow: () => sqlOf("Board", 42, "UPDATE people SET checked_at = 0"),
     keyValues: running.keyValues,
+    useOneServer() {
+      running.useOneServer?.(true);
+      onTestFinished(() => running.useOneServer?.(false));
+    },
     stop: running.stop,
   };
 }
@@ -90,7 +97,7 @@ function createBoard(file: string, id: number) {
   database.close();
 }
 
-async function startNode(github: FakeGitHub, port: number, settings: Record<string, string>, limits: Record<string, number>): Promise<Running> {
+async function startChild(script: string, github: FakeGitHub, port: number, settings: Record<string, string>, limits: Record<string, number>, more: Record<string, string>) {
   const fake = createHttpServer(async (request, response) => {
     const parts: Buffer[] = [];
     for await (const part of request) parts.push(part);
@@ -99,13 +106,28 @@ async function startNode(github: FakeGitHub, port: number, settings: Record<stri
     response.writeHead(status, { "Content-Type": "application/json", ...(location ? { Location: location } : {}) }).end(body);
   }).listen(0, "127.0.0.1");
   await once(fake, "listening");
-  const folder = mkdtempSync(join(tmpdir(), "gboards-"));
-  const child = spawn(process.execPath, ["--no-warnings", "--experimental-transform-types", "--import", "./test/node_preload.mjs", "test/node_host.ts"], {
-    env: { PATH: process.env.PATH, ...settings, PORT: String(port), DATA_FOLDER: folder, LIMITS: JSON.stringify(limits), FAKE_GITHUB: `http://127.0.0.1:${(fake.address() as AddressInfo).port}` },
-    stdio: ["ignore", "pipe", "inherit"],
+  const child = spawn(process.execPath, ["--no-warnings", "--experimental-transform-types", "--import", "./test/node_preload.mjs", script], {
+    env: { PATH: process.env.PATH, ...settings, ...more, PORT: String(port), LIMITS: JSON.stringify(limits), FAKE_GITHUB: `http://127.0.0.1:${(fake.address() as AddressInfo).port}` },
+    stdio: ["ignore", "inherit", "inherit", "ipc"],
+    serialization: "advanced",
   });
   const ended = once(child, "exit");
-  await Promise.race([once(child.stdout, "data"), ended.then(([code]) => Promise.reject(new Error(`The Node host ended with ${code}`)))]);
+  await Promise.race([once(child, "message"), ended.then(([code]) => Promise.reject(new Error(`${script} ended with ${code}`)))]);
+  return {
+    child,
+    async stop() {
+      child.kill("SIGTERM");
+      await ended;
+      fake.closeAllConnections();
+      fake.close();
+    },
+  };
+}
+
+async function startNode(github: FakeGitHub, port: number, settings: Record<string, string>, limits: Record<string, number>): Promise<Running> {
+  const folder = mkdtempSync(join(tmpdir(), "gboards-"));
+  mkdirSync(join(folder, "boards"));
+  const { stop } = await startChild("test/node_host.ts", github, port, settings, limits, { DATA_FOLDER: folder });
   const open = async <T>(file: string, use: (database: DatabaseSync) => T): Promise<T> => {
     await nextTurn();
     const database = new DatabaseSync(join(folder, file), { timeout: 5_000 });
@@ -115,7 +137,6 @@ async function startNode(github: FakeGitHub, port: number, settings: Record<stri
       database.close();
     }
   };
-  mkdirSync(join(folder, "boards"), { recursive: true });
   return {
     storageOf: async (kind, id) => async (query, ...values) => {
       if (kind === "Board" && !existsSync(join(folder, `boards/${id}.sqlite`))) createBoard(join(folder, `boards/${id}.sqlite`), id);
@@ -123,14 +144,48 @@ async function startNode(github: FakeGitHub, port: number, settings: Record<stri
     },
     keyValues: async () => open("gboards.sqlite", (database) => JSON.stringify(database.prepare("SELECT key, value, metadata FROM key_values").all())),
     async stop() {
-      child.kill("SIGTERM");
-      await ended;
-      fake.closeAllConnections();
-      fake.close();
+      await stop();
       rmSync(folder, { recursive: true, force: true });
     },
   };
 }
+
+async function startPostgres(github: FakeGitHub, port: number, settings: Record<string, string>, limits: Record<string, number>): Promise<Running> {
+  const { child, stop } = await startChild("test/postgres_host.ts", github, port, settings, limits, {});
+  const answers = new Map<number, (rows: any[]) => void>();
+  child.on("message", ({ id, rows }: { id: number; rows: any[] }) => answers.get(id)?.(rows));
+  let asked = 0;
+  const query = (text: string, values: unknown[] = []) =>
+    new Promise<any[]>((resolve) => {
+      answers.set(++asked, resolve);
+      child.send({ id: asked, text, values });
+    });
+  return {
+    storageOf: async (kind, id) => async (statement, ...values) => {
+      for (;;) {
+        const [saved] = await query("SELECT version, data FROM gboards_objects WHERE kind = $1 AND id = $2", [kind.toLowerCase(), id]);
+        const database = new MemoryDatabase();
+        database.load(saved?.data);
+        if (kind === "Board") new Board({ id, sql: database } as unknown as Storage, {} as Env);
+        database.markSaved();
+        const rows = database.exec(statement, ...(values as any[])).toArray();
+        if (!database.hasChanged) return rows;
+        const written = await query(
+          saved
+            ? "UPDATE gboards_objects SET version = gen_random_uuid(), data = $3 WHERE kind = $1 AND id = $2 AND version = $4 RETURNING id"
+            : "INSERT INTO gboards_objects (kind, id, version, data) VALUES ($1, $2, gen_random_uuid(), $3) ON CONFLICT DO NOTHING RETURNING id",
+          [kind.toLowerCase(), id, database.save(), ...(saved ? [saved.version] : [])],
+        );
+        if (written.length) return rows;
+      }
+    },
+    keyValues: async () => JSON.stringify(await query("SELECT key, value, metadata FROM gboards_key_values")),
+    useOneServer: (isOnOneServer) => void child.send({ isOnOneServer }),
+    stop,
+  };
+}
+
+const STARTS = { cloudflare: startCloudflare, node: startNode, postgres: startPostgres };
 
 export type TestBoard = Awaited<ReturnType<typeof startBoard>>;
 

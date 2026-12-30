@@ -351,6 +351,7 @@ it("shuts out the guests of someone who can't push anymore, though they never ca
 });
 
 it("asks GitHub no more about someone it just refused", async () => {
+  board.useOneServer();
   const { call } = await signedIn(board, ada);
   ada.canPush = false;
   await board.recheckNow();

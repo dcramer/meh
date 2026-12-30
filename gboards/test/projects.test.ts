@@ -129,6 +129,7 @@ it("joins nobody who wasn't invited, or from another site", async () => {
 });
 
 it("looks up only so many new names for one person", async () => {
+  board.useOneServer();
   const { call } = await signedIn(board, ada);
   await call("look", { repository: "acme/rocket" });
   const before = board.github.requests.length;
@@ -138,6 +139,7 @@ it("looks up only so many new names for one person", async () => {
 });
 
 it("answers a stranger alike however often they ask, and checks them once", async () => {
+  board.useOneServer();
   const { browser } = await opened(ada);
   const statuses = async (path: string) => new Set((await Promise.all(Array.from({ length: 58 }, () => browser.request(`${board.url}${path}/board.json`)))).map((response) => response.status));
   const before = board.github.requests.filter((request) => request.includes("/collaborators/")).length;
