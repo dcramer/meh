@@ -138,8 +138,15 @@ fn paint_bar(bounds: Bounds<Pixels>, colour: Rgba, vertical: bool, window: &mut 
         return;
     }
     let mut lines = Vec::new();
-    hatch_strip([0., 0.], [w, 0.], h, |a, b| lines.push((a, b)));
-    stroke(bounds.origin, &lines, colour, window);
+    let origin = if vertical {
+        let x = f32::from(bounds.origin.x);
+        hatch_strip([x, -h], [x + w, -h], 0., |a, b| lines.push((a, b)));
+        point(px(0.), bounds.origin.y + bounds.size.height)
+    } else {
+        hatch_strip([0., 0.], [w, 0.], h, |a, b| lines.push((a, b)));
+        bounds.origin
+    };
+    stroke(origin, &lines, colour, window);
     let mut cap = bounds;
     if vertical {
         cap.size.height = px(h.min(2.));
@@ -366,6 +373,16 @@ mod tests {
         assert_eq!(meter_width(120., 0.002), 2.);
         assert_eq!(meter_width(120., 0.5), 60.);
         assert_eq!(meter_width(1., 1.), 1.);
+    }
+
+    #[test]
+    fn neighbouring_columns_share_the_same_diagonals() {
+        let mut ends = Vec::new();
+        let mut starts = Vec::new();
+        hatch_strip([0., -32.], [3., -32.], 0., |_, b| ends.push(b));
+        hatch_strip([3., -32.], [6., -32.], 0., |a, _| starts.push(a));
+        assert_eq!(starts, ends);
+        assert_eq!(ends.len(), 4);
     }
 
     fn colour(v: f32) -> Rgba {

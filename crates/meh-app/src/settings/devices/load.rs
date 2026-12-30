@@ -278,6 +278,8 @@ impl Shell {
             Some(report) => self.pane_of_a_day(what, report, load, numbers, cx),
         };
         div()
+            .w_full()
+            .min_w_0()
             .px(px(11.))
             .pt(px(14.))
             .pb(px(9.))
@@ -286,14 +288,14 @@ impl Shell {
             .gap(px(12.))
             .child(
                 div()
-                    .h(px(20.))
+                    .min_h(px(20.))
                     .line_height(px(20.))
                     .flex()
+                    .flex_wrap()
                     .justify_between()
-                    .gap(px(16.))
-                    .overflow_hidden()
-                    .child(ui::quiet(title, cx).min_w_0().truncate())
-                    .child(beside.flex_none()),
+                    .gap_x(px(16.))
+                    .child(ui::quiet(title, cx))
+                    .child(beside.min_w_0().max_w_full()),
             )
             .child(div().h(px(PANE)).overflow_hidden().child(drawn))
     }
@@ -345,7 +347,7 @@ impl Shell {
                     .children(is_known.then(|| ui::quiet(much, cx)))
             })
         });
-        let beside = div().flex().gap(px(16.)).children(key);
+        let beside = div().flex().flex_wrap().gap_x(px(16.)).children(key);
         (TITLE, beside, self.draw_day(what, load, &day, cx))
     }
 
