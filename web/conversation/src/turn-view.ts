@@ -156,8 +156,9 @@ export class TurnView {
     const isLine = (node?: HTMLElement) => !!node?.classList.contains("line");
     const isMessage = (node?: HTMLElement) => !!node?.matches(".you, .theirs");
     const begins = new Set(nodes.filter((node, i) => !isLine(node) || isMessage(nodes[i - 1])));
+    const hasHiddenMessageLead = this.#context.view === "summary" && turn.begun && all.some(({ work }) => [...work].some((item) => item.is === "message"));
     const trail = (node: HTMLElement) => {
-      if (isMessage(nodes.at(-1))) begins.add(node);
+      if (isMessage(nodes.at(-1)) || (!nodes.length && hasHiddenMessageLead)) begins.add(node);
       nodes.push(node);
     };
     let isAway = false;
@@ -197,7 +198,7 @@ export class TurnView {
         if (isWork && !open && !stays) continue;
         if (item.is === "away" && isAway) continue;
         isAway ||= item.is === "away";
-        if (isOver && item === lastWord(turn, all)) nodes.push(...this.#drawMade(news));
+        if (isOver && item === lastWord(turn, all)) for (const made of this.#drawMade(news)) trail(made);
         const node = this.#item(item, news);
         node.classList.toggle("past", isWork && open && !stays);
         node.classList.toggle("inside", isWork && (this.#context.view === "summary" || !isAnswerGiven));
@@ -208,7 +209,7 @@ export class TurnView {
         else add(node);
       }
     }
-    if (isOver && !lastWord(turn, all)) nodes.push(...this.#drawMade(news));
+    if (isOver && !lastWord(turn, all)) for (const made of this.#drawMade(news)) trail(made);
     const isHeld = turn.state === "paused" && turn.items.some((item) => item.is === "pause" && !item.over);
     const isOpen = !!last && opened.has(`work ${last.key}`);
     this.#knowsIsCalm = this.#isCalm;
@@ -225,6 +226,7 @@ export class TurnView {
       nodes.push(asks);
     }
     for (const node of nodes) node.classList.toggle("begins", begins.has(node));
+    this.el.toggleAttribute("data-empty", !nodes.some((node) => !node.hidden));
     this.nodes = nodes.filter((node) => !node.hidden && node !== now && node !== planNode);
     const made = new Set(turn.items.filter(isMade).map(({ key }) => this.#items.get(key)?.view.el));
     this.steady = this.nodes.filter((node) => node !== this.#made && !made.has(node));
@@ -508,7 +510,7 @@ class NowLine {
   }
 }
 
-export function guess(turn: Turn, width: number, view: ConversationView = "transcript"): number {
+export function guess(turn: Turn, width: number, view: ConversationView = "transcript", opened?: ReadonlySet<string>): number {
   const across = Math.max(20, width / 7.4);
   const quoted = (item: Item) =>
     20 * Math.ceil(words.asks(answersOf(item)?.question ?? "").length / across) +
@@ -519,9 +521,14 @@ export function guess(turn: Turn, width: number, view: ConversationView = "trans
       return sum + 24 * Math.ceil(block.text.length / across) + 14 * (block.text.split("\n").length - 1);
     }, 6 + quoted(item)) : item.is === "gallery" ? 144 : item.is === "card" ? 300 : item.is === "widgets" ? (item.entries.length > 1 ? 260 : 220) : item.is === "screen" ? 72 : item.is === "permission" ? 66 : item.is === "suggestions" ? 32 + 64 * item.all.length : isAnswered(item) ? 0 : 26;
   const { lead: leadItems, stretches: all } = presentation(turn, view);
-  const shown = [...leadItems, ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item) && !isPending(item))), ...all.flatMap(({ plan }) => plan ?? [])];
-  const folds = all.filter((stretch) => saysItWorked(turn, stretch, view)).length;
-  const madeHeight = (view === "summary" ? (turn.pr && !turn.card ? 44 : 0) : (turn.files.size || (turn.pr && !turn.card) ? 44 : 0)) + (turn.card ? 60 : 0);
+  const isOver = !!all.length && all.every((stretch) => stretch.settled);
+  const shown = [
+    ...leadItems.filter((item) => !isAnswered(item)),
+    ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item) && !isPending(item) && !isAnswered(item))),
+    ...all.flatMap(({ plan }) => plan ?? []),
+  ];
+  const folds = all.filter((stretch) => saysItWorked(turn, stretch, view, opened?.has(`work ${stretch.key}`))).length;
+  const madeHeight = isOver ? (view === "summary" ? (turn.pr && !turn.card ? 44 : 0) : (turn.files.size || (turn.pr && !turn.card) ? 44 : 0)) + (turn.card ? 60 : 0) : 0;
   if (!shown.length && !folds && !madeHeight) return 0;
   return shown.reduce((sum, item) => sum + text(item), 26 * folds + 18 * all.length + madeHeight);
 }

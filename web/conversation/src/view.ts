@@ -33,7 +33,7 @@ export class Conversation {
     this.#turns = turns;
     this.#shown = [];
     this.#width = this.el.clientWidth;
-    this.#heights = turns.all.map((turn) => guess(turn, this.#width, this.#context.view));
+    this.#heights = turns.all.map((turn) => guess(turn, this.#width, this.#context.view, this.#context.opened));
     turns.changes();
     this.el.replaceChildren();
     if (turns.last) this.#build(turns.all.length - 1);
@@ -53,7 +53,7 @@ export class Conversation {
     const places = new Map(turns.all.map((turn, at) => [turn.key, at]));
     this.#turns = turns;
     turns.changes();
-    this.#heights = turns.all.map((turn) => heights.get(turn.key) ?? guess(turn, this.#width, this.#context.view));
+    this.#heights = turns.all.map((turn) => heights.get(turn.key) ?? guess(turn, this.#width, this.#context.view, this.#context.opened));
     this.#release(this.#shown.filter(({ view }) => !places.has(view.turn.key)));
     for (const shown of this.#shown) {
       shown.at = places.get(shown.view.turn.key)!;
@@ -69,7 +69,7 @@ export class Conversation {
       const isNew = at >= this.#heights.length;
       const view = isNew ? null : this.#at(at);
       if (view) view.sync(true);
-      else this.#heights[at] = guess(turn, this.#width, this.#context.view);
+      else this.#heights[at] = guess(turn, this.#width, this.#context.view, this.#context.opened);
       if (!isNew) continue;
       const { el } = this.#build(at, true);
       if (!isKnown) arrive(el);
@@ -110,7 +110,8 @@ export class Conversation {
     if (!view) return null;
     const steady = seen.map(({ steady }) => firstOf(steady)).find((node) => node);
     const isSeen = steady && steady.getBoundingClientRect().top < bottom;
-    const node = isSeen ? steady : (firstOf(view.nodes) ?? view.el);
+    const any = seen.map(({ nodes }) => firstOf(nodes)).find((node) => node);
+    const node = isSeen ? steady : (any && any.getBoundingClientRect().top < bottom ? any : view.el);
     return { node, top: node.getBoundingClientRect().top };
   }
 
@@ -182,7 +183,7 @@ export class Conversation {
     const width = this.el.clientWidth;
     if (width === this.#width) return false;
     this.#width = width;
-    this.#heights = this.#heights.map((_, at) => guess(this.#turns!.all[at]!, width, this.#context.view));
+    this.#heights = this.#heights.map((_, at) => guess(this.#turns!.all[at]!, width, this.#context.view, this.#context.opened));
     this.fit();
     this.#place();
     return true;

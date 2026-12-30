@@ -92,11 +92,11 @@ main { max-width: min(var(--reading), 100vw - 2 * var(--margin)); margin-left: c
 :is(.you .what, .theirs .what, .card > *, .question) { --hang: 0px; }
 .you .what { --row: calc(0.8 * min(var(--reading), 100vw - 2 * var(--margin)) - 2 * var(--bubble-side)); --ground: var(--raise-3); --chip: var(--key); }
 .turn { contain: layout style; }
-main:has(> .sending[hidden]) > .log > .turn:last-child > .entry:last-child { padding-bottom: 14px; }
-main:has(> .sending[hidden]) > .log > .turn:last-child > .task:last-child { padding-bottom: 24px; }
-main:has(> .sending[hidden]) > .log:not(:has(~ :not([hidden]))) > .turn:last-child > .entry:last-child { padding-bottom: 0; }
+main:has(> .sending[hidden]) > .log > :nth-last-child(1 of .turn:not([data-empty])) > :nth-last-child(1 of .entry:not([hidden], .stamped)) { padding-bottom: 14px; }
+main:has(> .sending[hidden]) > .log > :nth-last-child(1 of .turn:not([data-empty])) > .task:nth-last-child(1 of .entry:not([hidden], .stamped)) { padding-bottom: 24px; }
+main:has(> .sending[hidden]) > .log:not(:has(~ :not([hidden]))) > :nth-last-child(1 of .turn:not([data-empty])) > :nth-last-child(1 of .entry:not([hidden], .stamped)) { padding-bottom: 0; }
 .entry { position: relative; padding-bottom: 6px; }
-.entry:is(.made, .boxed), :is(.made, .boxed) + :is(.fold, .line), .turn > :is(.fold, .line):first-child { margin-top: 4px; }
+.entry:is(.made, .boxed), :is(.made, .boxed) + :is(.fold, .line), .turn > :is(.fold, .line):first-child:not(.begins) { margin-top: 4px; }
 .entry:is(.begins, .you, .theirs) { margin-top: 18px; }
 .theirs:not(.task) .what { color: var(--yours); }
 .fold { display: flex; gap: 10px; }

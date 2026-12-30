@@ -258,3 +258,290 @@ test("revealed summary fold indents work after the promoted answer and collapses
   assert.doesNotMatch(await tab.run<string>(`return document.querySelector(".log").innerText`), /Memory updated/);
   assert.deepEqual(tab.errors, []);
 });
+
+test("summary mode preserves transcript spacing across empty turns, cards, PR chips, and bottom boxes", async () => {
+  const activeSub = {
+    "sub-active": {
+      title: "Restrict ambient_reply to full-screen tabs",
+      state: "working" as const,
+      began_ms: NOW - 69 * 60_000,
+      is_working: true,
+      is_away: false,
+      asks: null,
+      project: null,
+      profile: null,
+      device: null,
+      pr: null,
+    },
+  };
+  const oneWait = [{ ids: ["w1"], kind: "timer" as const, label: "5m timer", text: "Waiting 5 minutes.", at_ms: NOW + 300_000, show_time: true, is_timer: true }];
+  const onePerm = [{ id: "p1", stage: "waiting" as const, title: "Allow bash?", says: "Run tests", trouble: null, whereToAnswer: null, canReview: true, canDecline: true }];
+  const oneFinding = [{ id: "f1", automationId: "a1", automationName: "Nightly check", summary: "Found 1 flaky test", statusLabel: "Done", atMs: NOW, threadId: "t-run", isError: false, isPaused: false, canDismiss: true, canManage: true }];
+
+  const gapBetween = (tab: Tab, fromSelector: string, toSelector: string) =>
+    tab.run<number>(`
+      const from = document.querySelector(${JSON.stringify(fromSelector)});
+      const to = document.querySelector(${JSON.stringify(toSelector)});
+      const fromBox = (from.matches(".you, .agent, .theirs") ? from.querySelector(".what") : from).getBoundingClientRect();
+      const toBox = (to.matches(".you, .agent, .theirs") ? to.querySelector(".what") : to).getBoundingClientRect();
+      return Math.round((toBox.top - fromBox.bottom) * 10) / 10;
+    `);
+
+  const timeline = makeEvents(1, [
+    { kind: "user_message", id: "u1", content: [{ type: "text", text: "Kick off checks." }], device: "d1", queued: false },
+    { kind: "turn_started" },
+    { kind: "step", id: "s1", action: "edit", subject: "MEMORY.md", status: "done", files: [{ path: "MEMORY.md", added: 2, removed: 0 }] },
+    { kind: "agent_message", id: "m1", content: [{ type: "text", text: "First reply." }] },
+    { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+    { kind: "memory_changed", content_hash: "mem1" },
+    { kind: "user_message", id: "sub-quiet", content: [{ type: "text", text: "Quiet check-in" }], device: null, from: { thread: "t1", title: "Sub 1" }, queued: false },
+    { kind: "turn_started" },
+    { kind: "step", id: "s2", action: "read", subject: "MEMORY.md", status: "done" },
+    { kind: "agent_message", id: "m-quiet", content: [{ type: "text", text: "Nothing to report." }] },
+    { kind: "turn_finished", outcome: "finished", nothing_for_you: true, usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+    { kind: "user_message", id: "sub-work", content: [{ type: "text", text: "Silent update" }], device: null, from: { thread: "t2", title: "Sub 2" }, queued: false },
+    { kind: "turn_started" },
+    { kind: "step", id: "s3", action: "read", subject: "a.rs", status: "done" },
+    { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+    { kind: "user_message", id: "u2", content: [{ type: "text", text: "Set up a new space." }], device: "d1", queued: false },
+    { kind: "turn_started" },
+    { kind: "step", id: "s4", action: "edit", subject: "MEMORY.md", status: "done", files: [{ path: "MEMORY.md", added: 3, removed: 0 }] },
+    { kind: "agent_message", id: "m2", content: [{ type: "text", text: "Sounds good—dedicated Space makes total sense." }] },
+    { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+    { kind: "memory_changed", content_hash: "mem2" },
+    { kind: "user_message", id: "sub-proactive", content: [{ type: "text", text: "Checks finished" }], device: null, from: { thread: "t3", title: "Sub 3" }, queued: false },
+    { kind: "turn_started" },
+    { kind: "step", id: "s5", action: "read", subject: "report.csv", status: "done" },
+    { kind: "agent_message", id: "m3", content: [{ type: "text", text: "All checks passed." }] },
+    { kind: "shown", content: [{ type: "resource", uri: "file:///report.csv", mime: "text/csv", data: { base64: "YSxiCjEsMg==" } }], by: "show" },
+    { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+    { kind: "memory_changed", content_hash: "mem3" },
+  ]);
+
+  const { tab: summaryTab } = await host.open("long", {
+    height: 1200,
+    ticks: true,
+    edit: (s) => {
+      s.events = timeline;
+      s.summary = { ...s.summary, seq: timeline.at(-1)!.seq };
+      s.subthreads = activeSub;
+    },
+  });
+  await summaryTab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
+
+  assert.equal(await gapBetween(summaryTab, '[data-key="u1"]', '[data-key="m1"]'), 24, ".you -> .agent matches transcript 24px");
+  assert.equal(await gapBetween(summaryTab, '[data-key="m1"]', '[data-key="u2"]'), 24, ".agent -> .you across 3 empty turns stays 24px");
+  assert.equal(await gapBetween(summaryTab, '[data-key="u2"]', '[data-key="m2"]'), 24, ".you -> .agent with hidden work fold stays 24px");
+  assert.equal(await gapBetween(summaryTab, '[data-key="m2"]', '[data-key="m3"]'), 24, ".agent -> consecutive .agent across empty turn stays 24px");
+  assert.equal(await gapBetween(summaryTab, '[data-key="m3"]', ".log .entry.boxed"), 10, ".agent -> CardView stays 10px");
+  assert.equal(await gapBetween(summaryTab, ".log .entry.boxed .card", ".going"), 14, "last visible entry -> GoingBox keeps 14px despite trailing empty turn");
+
+  const emptyHeights = await summaryTab.run<number[]>(`
+    return [...document.querySelectorAll(".log > .turn[data-empty]")].map((t) => t.getBoundingClientRect().height);
+  `);
+  assert.deepEqual(emptyHeights, [0, 0, 0, 0, 0]);
+  assert.deepEqual(summaryTab.errors, []);
+
+  const replyWithTrailingMem = makeEvents(1, [
+    { kind: "user_message", id: "u1", content: [{ type: "text", text: "I'll set up a new space." }], device: "d1", queued: false },
+    { kind: "turn_started" },
+    { kind: "step", id: "s1", action: "edit", subject: "MEMORY.md", status: "done", files: [{ path: "MEMORY.md", added: 2, removed: 0 }] },
+    { kind: "agent_message", id: "m1", content: [{ type: "text", text: "Sounds good—a dedicated Space makes total sense." }] },
+    { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+    { kind: "memory_changed", content_hash: "mem1" },
+  ]);
+
+  const { tab: goingTab } = await host.open("long", {
+    height: 800,
+    ticks: true,
+    edit: (s) => {
+      s.events = replyWithTrailingMem;
+      s.summary = { ...s.summary, seq: replyWithTrailingMem.at(-1)!.seq };
+      s.subthreads = activeSub;
+    },
+  });
+  await goingTab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
+  assert.equal(await gapBetween(goingTab, '[data-key="u1"]', '[data-key="m1"]'), 24);
+  assert.equal(await gapBetween(goingTab, '[data-key="m1"]', ".going"), 14, ".agent -> GoingBox keeps 14px with trailing orphan memory_changed");
+  assert.deepEqual(goingTab.errors, []);
+
+  const { tab: waitsTab } = await host.open("long", {
+    height: 800,
+    ticks: true,
+    edit: (s) => {
+      s.events = replyWithTrailingMem;
+      s.summary = { ...s.summary, seq: replyWithTrailingMem.at(-1)!.seq, waiting: oneWait };
+    },
+  });
+  await waitsTab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
+  assert.equal(await gapBetween(waitsTab, '[data-key="m1"]', ".waits"), 14, ".agent -> Waits keeps 14px with trailing empty turn");
+  assert.deepEqual(waitsTab.errors, []);
+
+  const { tab: permsTab } = await host.open("long", {
+    height: 800,
+    ticks: true,
+    edit: (s) => {
+      s.events = replyWithTrailingMem;
+      s.summary = { ...s.summary, seq: replyWithTrailingMem.at(-1)!.seq };
+      s.permissions = onePerm;
+    },
+  });
+  await permsTab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
+  assert.equal(await gapBetween(permsTab, '[data-key="m1"]', ".permissions"), 18, ".agent -> Permissions keeps 18px with trailing empty turn");
+  assert.deepEqual(permsTab.errors, []);
+
+  const { tab: findingsTab } = await host.open("long", {
+    height: 800,
+    ticks: true,
+    edit: (s) => {
+      s.events = replyWithTrailingMem;
+      s.summary = { ...s.summary, seq: replyWithTrailingMem.at(-1)!.seq };
+      s.automationFindings = oneFinding;
+    },
+  });
+  await findingsTab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
+  assert.equal(await gapBetween(findingsTab, '[data-key="m1"]', ".automation-findings"), 14, ".agent -> AutomationFindings keeps 14px with trailing empty turn");
+  assert.deepEqual(findingsTab.errors, []);
+
+  const { tab: bareTab } = await openInSummary(replyWithTrailingMem);
+  assert.equal(await bareTab.run<string>(`return getComputedStyle(document.querySelector('[data-key="m1"]')).paddingBottom`), "0px");
+  assert.deepEqual(bareTab.errors, []);
+
+  const prOnlyTurn = makeEvents(1, [
+    { kind: "user_message", id: "u1", content: [{ type: "text", text: "Open the PR" }], device: "d1", queued: false },
+    { kind: "turn_started" },
+    { kind: "step", id: "s1", action: "edit", subject: "a.rs", status: "done", files: [{ path: "a.rs", added: 3, removed: 1 }] },
+    { kind: "pr_changed", pr: { number: 42, url: "https://github.com/dcramer/meh/pull/42", state: "open", checks: "passing", changes_requested: false, status: "ready" }, note: "" },
+    { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+  ]);
+  const { tab: prTab } = await openInSummary(prOnlyTurn);
+  assert.equal(await gapBetween(prTab, '[data-key="u1"]', ".log .entry.made"), 24, ".you -> .made without prose keeps 24px gap");
+  assert.deepEqual(prTab.errors, []);
+
+  const runningTurn = makeEvents(1, [
+    { kind: "user_message", id: "u1", content: [{ type: "text", text: "Run tests" }], device: "d1", queued: false },
+    { kind: "turn_started" },
+    { kind: "step", id: "s1", action: "run", subject: "cargo test", status: "running" },
+  ]);
+  const { tab: runningTab } = await openInSummary(runningTurn);
+  assert.equal(await gapBetween(runningTab, '[data-key="u1"]', ".log .entry.fold"), 24, ".you -> live running fold stays 24px");
+  assert.deepEqual(runningTab.errors, []);
+
+  const proactiveRunning = makeEvents(1, [
+    { kind: "user_message", id: "u1", content: [{ type: "text", text: "Start" }], device: "d1", queued: false },
+    { kind: "turn_started" },
+    { kind: "agent_message", id: "m1", content: [{ type: "text", text: "Started." }] },
+    { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+    { kind: "memory_changed", content_hash: "mem1" },
+    { kind: "user_message", id: "sub1", content: [{ type: "text", text: "Update from sub" }], device: null, from: { thread: "t1", title: "Sub 1" }, queued: false },
+    { kind: "turn_started" },
+    { kind: "step", id: "s2", action: "run", subject: "cargo test", status: "running" },
+  ]);
+  const { tab: proactiveRunTab } = await openInSummary(proactiveRunning);
+  assert.equal(await gapBetween(proactiveRunTab, '[data-key="m1"]', ".log .entry.fold"), 24, ".agent -> proactive running fold keeps 24px");
+  assert.deepEqual(proactiveRunTab.errors, []);
+
+  const proactiveFailed = makeEvents(1, [
+    { kind: "user_message", id: "u1", content: [{ type: "text", text: "Start" }], device: "d1", queued: false },
+    { kind: "turn_started" },
+    { kind: "agent_message", id: "m1", content: [{ type: "text", text: "Started." }] },
+    { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+    { kind: "user_message", id: "sub1", content: [{ type: "text", text: "Update from sub" }], device: null, from: { thread: "t1", title: "Sub 1" }, queued: false },
+    { kind: "turn_started" },
+    { kind: "step", id: "s2", action: "run", subject: "deploy", status: "failed" },
+    { kind: "turn_finished", outcome: "failed", error: "Connection refused", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+  ]);
+  const { tab: proactiveFailTab } = await openInSummary(proactiveFailed);
+  assert.equal(await gapBetween(proactiveFailTab, '[data-key="m1"]', ".log .entry.line"), 24, ".agent -> proactive failed line keeps 24px");
+  assert.deepEqual(proactiveFailTab.errors, []);
+});
+
+test("revealed fold on a quiet turn survives viewMode round-trip and resize without disappearing", async () => {
+  const kinds: EventKind[] = [
+    { kind: "user_message", id: "u0", content: [{ type: "text", text: "Kick off" }], device: "d1", queued: false },
+    { kind: "turn_started" },
+    { kind: "agent_message", id: "m0", content: [{ type: "text", text: "Started." }] },
+    { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+    { kind: "user_message", id: "sub-quiet", content: [{ type: "text", text: "Quiet check-in" }], device: null, from: { thread: "t1", title: "Sub 1" }, queued: false },
+    { kind: "turn_started" },
+    { kind: "step", id: "sq", action: "read", subject: "MEMORY.md", status: "done" },
+    { kind: "agent_message", id: "mq", content: [{ type: "text", text: "Unique quiet marker." }] },
+    { kind: "turn_finished", outcome: "finished", nothing_for_you: true, usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+  ];
+  for (let i = 1; i <= 14; i++) {
+    kinds.push(
+      { kind: "user_message", id: `u-${i}`, content: [{ type: "text", text: `Follow-up ${i}` }], device: "d1", queued: false },
+      { kind: "turn_started" },
+      { kind: "agent_message", id: `m-${i}`, content: [{ type: "text", text: `Reply ${i} with enough content to push earlier turns out of the viewport.` }] },
+      { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+    );
+  }
+  const events = makeEvents(1, kinds);
+  const { tab } = await openInSummary(events, { height: 320 });
+  const quietSeq = events.find((e) => e.kind === "agent_message" && e.id === "mq")!.seq;
+  await tab.run(`meh.hear({ tell: "find", seq: ${quietSeq}, words: ["Unique"] }); ${frame}`);
+  assert.match(await tab.run<string>(`return document.querySelector(".log").innerText`), /Unique quiet marker/);
+
+  await tab.run(`
+    const box = document.querySelector(".scroll");
+    box.scrollTop = box.scrollHeight;
+    ${atRest}
+    meh.hear({ tell: "viewMode", view: "transcript" });
+    ${frame}
+    meh.hear({ tell: "viewMode", view: "summary" });
+    ${frame}
+    box.scrollTop = 0;
+    ${atRest}
+    ${frame}
+  `);
+  assert.match(await tab.run<string>(`return document.querySelector(".log").innerText`), /Unique quiet marker/, "opened fold on quiet turn remains mountable after mode round-trip");
+  assert.deepEqual(tab.errors, []);
+});
+
+test("virtualized empty turns in summary mode do not create phantom marginTop gaps", async () => {
+  const kinds: EventKind[] = [];
+  for (let i = 0; i < 18; i++) {
+    kinds.push(
+      { kind: "user_message", id: `u-${i}`, content: [{ type: "text", text: `Turn ${i} request` }], device: "d1", queued: false },
+      { kind: "turn_started" },
+      { kind: "step", id: `s-${i}`, action: "edit", subject: "MEMORY.md", status: "done", files: [{ path: "MEMORY.md", added: 1, removed: 0 }] },
+      { kind: "agent_message", id: `m-${i}`, content: [{ type: "text", text: `Turn ${i} answer with enough prose to give real scroll height across the viewport.` }] },
+      { kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+      { kind: "memory_changed", content_hash: `mem-${i}` },
+      { kind: "user_message", id: `sub-${i}`, content: [{ type: "text", text: "Quiet wake-up" }], device: null, from: { thread: `t-${i}`, title: `Sub ${i}` }, queued: false },
+      { kind: "turn_started" },
+      { kind: "step", id: `sq-${i}`, action: "read", subject: "MEMORY.md", status: "done" },
+      { kind: "agent_message", id: `mq-${i}`, content: [{ type: "text", text: "Nothing to report." }] },
+      { kind: "turn_finished", outcome: "finished", nothing_for_you: true, usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } },
+    );
+  }
+  const events = makeEvents(1, kinds);
+  const { tab } = await openInSummary(events, { height: 320 });
+  const gaps = await tab.run<number[]>(`
+    const turns = [...document.querySelectorAll(".log > .turn:not([data-empty])")];
+    const result = [];
+    for (let i = 1; i < turns.length; i++) {
+      const prev = turns[i - 1].querySelector(".agent .what").getBoundingClientRect();
+      const next = turns[i].querySelector(".you .what").getBoundingClientRect();
+      result.push(Math.round((next.top - prev.bottom) * 10) / 10);
+    }
+    return result;
+  `);
+  assert.ok(gaps.length >= 2, "multiple visible turns rendered in viewport");
+  for (const gap of gaps) assert.equal(gap, 24, `expected 24px gap between visible turns, got ${gap}`);
+
+  await tab.run(`const box = document.querySelector(".scroll"); box.scrollTop = 0; ${atRest} ${frame}`);
+  const topGaps = await tab.run<number[]>(`
+    const turns = [...document.querySelectorAll(".log > .turn:not([data-empty])")];
+    const result = [];
+    for (let i = 1; i < turns.length; i++) {
+      const prev = turns[i - 1].querySelector(".agent .what").getBoundingClientRect();
+      const next = turns[i].querySelector(".you .what").getBoundingClientRect();
+      result.push(Math.round((next.top - prev.bottom) * 10) / 10);
+    }
+    return result;
+  `);
+  assert.ok(topGaps.length >= 2);
+  for (const gap of topGaps) assert.equal(gap, 24, `expected 24px gap at top, got ${gap}`);
+  assert.deepEqual(tab.errors, []);
+});
