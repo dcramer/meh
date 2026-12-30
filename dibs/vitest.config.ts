@@ -7,6 +7,7 @@ const onEachHost = ["test/projects.test.ts", "test/sign_in.test.ts", "test/tools
 
 export default defineConfig({
   test: {
+    maxWorkers: 3,
     projects: [
       { test: { name: "cloudflare", env: { DIBS_HOST: "cloudflare" }, include: onEachHost } },
       { test: { name: "node", env: { DIBS_HOST: "node" }, include: onEachHost } },

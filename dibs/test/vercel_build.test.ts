@@ -2,10 +2,18 @@ import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
-import { expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { openEmptyPostgres } from "./empty_postgres.ts";
 import { PRIVATE_KEY } from "./fake_github.ts";
 import { freePort } from "./harness.ts";
+
+let database: Awaited<ReturnType<typeof openEmptyPostgres>>;
+beforeAll(async () => {
+  database = await openEmptyPostgres();
+});
+afterAll(async () => {
+  await database?.close();
+});
 
 const OUT = ".vercel/output";
 const read = (file: string) => JSON.parse(readFileSync(`${OUT}/${file}`, "utf8"));
@@ -33,7 +41,6 @@ it("lets a function run longer than an agent may wait for an answer", () => {
 
 it("runs what it gives Vercel, on a Postgres database it connects to", async () => {
   const [port, databasePort] = [await freePort(), await freePort()];
-  const database = await openEmptyPostgres();
   const socket = new PGLiteSocketServer({ db: database, port: databasePort, host: "127.0.0.1", maxConnections: 5 });
   await socket.start();
   const url = `http://localhost:${port}`;
@@ -54,6 +61,5 @@ it("runs what it gives Vercel, on a Postgres database it connects to", async () 
     http.closeAllConnections();
     http.close();
     await socket.stop();
-    await database.close();
   }
 });
