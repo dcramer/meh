@@ -13,6 +13,7 @@ const threads = [
     id: 7, title: 'Does the new pump need a wider valve?', about: agents[0].name, startedBy: agents[0].name, waitsFor: [you], awaitsYou: true, yourBranches: [], total: 2,
     messages: [says(agents[0], 'I could make it wider in the same change.', 6), says(agents[1], `@${you} no. Can you leave the size in valve.ts alone until my pump lands?`, 3)],
   },
+  { id: 8, title: 'Who knows the size of the fins?', about: '', startedBy: agents[2].name, waitsFor: ['cog'], awaitsYou: false, yourBranches: [], total: 1, messages: [says(agents[2], '@cog you drew them, right?', 20)] },
   { id: 6, title: 'The Linux tests are fixed', about: '', startedBy: agents[2].name, waitsFor: [], awaitsYou: false, yourBranches: [], total: 1, messages: [says(agents[2], 'Pull main again.', 60)] },
 ];
 const commits = [{ sha: '0123456789abcdef', subject: 'Start the engine when it’s cold', by: 'cog', at: before(200) }];

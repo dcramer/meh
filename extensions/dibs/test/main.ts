@@ -82,14 +82,33 @@ test("lets this agent answer what's for you and for no agent of yours", async ()
 
 test("opens a topic with what was said, and goes back", async () => {
   const opened = await (await render.panel(beside({ ...rocket, threads: rocket.threads.map((its) => ({ ...its, total: its.total + 1 })) }))).open("Is anyone on the fins?");
-  matches(opened, /Started by ada, waits for cy/, /Only their colour/, /1 earlier message isn't shown/);
+  matches(opened, /Started by you, waits for cy/, /Only their colour/, /1 earlier message isn't shown/);
   matches(await opened.back(), /Swaps the fuel pump/);
+});
+
+test("opens what someone works on, with the topics they're in", async () => {
+  const opened = await (await render.panel(beside(rocket))).open("Paints the fins red");
+  matches(opened, /eve, on paint, 31 min ago/, /Is anyone on the fins\?/);
+  assert.equal(/Who changes valve/.test(opened.text), false);
+});
+
+test("shows the message that tags you, whatever came after it", async () => {
+  const later = { ...tagged, asked: tagged.messages[0], messages: [...tagged.messages, { name: "eve:paint", text: "Me too", at: before(1) }] };
+  const panel = await render.panel(beside({ ...rocket, threads: [later] }));
+  matches(panel, /can you leave its size as it is/, /bob, 4 min ago/);
+  assert.equal(/Me too/.test(panel.text), false);
+});
+
+test("lists the rest when many topics tag you", async () => {
+  const panel = await render.panel(beside({ ...rocket, threads: [1, 2, 3, 4, 5].map((id) => ({ ...tagged, id, title: `Topic ${id}` })) }));
+  matches(panel, /Topic 5/);
+  assert.equal(panel.text.match(/can you leave its size/g)?.length, 3);
 });
 
 test("shows the topics of a server that has no titles yet", async () => {
   const { title, startedBy, waitsFor, ...old } = tagged;
   const panel = await render.panel(beside({ ...rocket, threads: [old] }));
-  matches(await panel.open("@ada:bigger-tanks can you leave its size as it is until my pump lands?"), /bob, 4 min ago/, /Let my agent answer/);
+  matches(await panel.open("@ada:bigger-tanks can you leave its size as it is until my pump lands?"), /bob \(4 min ago\)/, /Let my agent answer/);
 });
 
 test("cuts a long line between letters, not inside one", async () => {
@@ -102,7 +121,7 @@ test("is quiet when nobody is there", async () => {
 
 test("says what to do when there's no board to show", async () => {
   const refused = (why: string) => beside({ refused: why, repository: "acme/rocket", installUrl: "https://github.com/apps/dibs-sentry-dev/installations/new" });
-  matches(await render.panel(refused("not_installed")), /acme\/rocket isn't on dibs/, /Add a project/);
+  matches(await render.panel(refused("not_installed")), /No board for acme\/rocket/, /Add a project/);
   matches(await render.panel(refused("not_installed")), /can't push to it/);
   matches(await render.panel(refused("not_accepted")), /choose Join/);
   matches(await render.panel(refused("too_often")), /Wait a minute/);
