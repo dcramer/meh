@@ -1015,6 +1015,7 @@ export default extension({ settings });
 | In `settings.render(its, at)` | |
 | --- | --- |
 | `its.account.signed_in` | Whether somebody is signed in, and `false` once that expired. Who it is, and the buttons for it, are drawn by meh |
+| `its.account.site` | The host that signs you in, such as `acme.dev` |
 | `its.account.user_id` | The service's own ID of who signed in, if it ever said one. Each span that meh sends has it as `user.id` |
 | `its.get(url)` | A promise of the JSON at an address on one of the account's `hosts`. The gateway asks, and adds the sign-in |
 | `its.sends_to` | The `label` and `value` of where threads go, if this extension chose it |
