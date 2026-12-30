@@ -37,8 +37,8 @@ it("creates the app from GitHub's answer, and keeps its keys in a private file",
     const done = await fetch(`${here}/created?code=good&state=${state}`);
     expect(await done.text()).toContain("https://github.com/apps/board-x/installations/new");
     const kept = readFileSync(out, "utf8");
-    expect(kept).toContain('GITHUB_CLIENT_ID="Iv1.x"');
-    const key = /GITHUB_PRIVATE_KEY="([^"]+)"/.exec(kept)![1]!;
+    expect(kept).toContain("GITHUB_CLIENT_ID=Iv1.x\n");
+    const key = /^GITHUB_PRIVATE_KEY=(\S+)$/m.exec(kept)![1]!;
     expect(createPrivateKey({ key: Buffer.from(key, "base64"), format: "der", type: "pkcs8" }).asymmetricKeyType).toBe("rsa");
     expect(statSync(out).mode & 0o777).toBe(0o600);
   } finally {

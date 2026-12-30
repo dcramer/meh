@@ -1,5 +1,6 @@
 import { GitHubUnavailable, NotInstalled, type RepositoryApp, type User } from "./github.ts";
 import { type Counts, isOverLimit } from "./limits.ts";
+import type { Sql } from "./host.ts";
 
 const RECHECK_MS = 5 * 60_000;
 export const GUEST_MS = 30 * 24 * 60 * 60_000;
@@ -23,7 +24,7 @@ export class AccessControl {
   private readonly strangers: Counts = new Map();
 
   constructor(
-    private readonly sql: SqlStorage,
+    private readonly sql: Sql,
     private readonly app: RepositoryApp,
   ) {
     sql.exec(`

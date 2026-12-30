@@ -1,7 +1,8 @@
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type Board, refusal, type Reply } from "./board.ts";
-import { accountOf, boardOf, type Env, installUrl, type Person } from "./env.ts";
+import { type Env, installUrl, type Person } from "./env.ts";
+import type { Remote } from "./host.ts";
 import { repositoryName } from "./text.ts";
 
 const INSTRUCTIONS =
@@ -19,21 +20,21 @@ const branch = z
 
 const answer = ({ text, isError }: Reply) => ({ content: [{ type: "text" as const, text }], isError: isError ?? false });
 
-async function askBoard(env: Env, person: Person, asked: string, ask: (board: DurableObjectStub<Board>) => Promise<Reply>): Promise<Reply> {
+async function askBoard(env: Env, person: Person, asked: string, ask: (board: Remote<Board>) => Promise<Reply>): Promise<Reply> {
   const name = repositoryName(asked);
   if (!name) return { text: "`repository` has to be the owner and name of a GitHub repository, such as acme/rocket. If this project isn't on GitHub, carry on without gboards.", isError: true };
-  const account = accountOf(env, person.id);
+  const account = env.accountOf(person.id);
   const found = await account.findRepository(name);
   if (found === "too_often") return { text: "Your agents called too often. Try again in a minute.", isError: true };
   if (found === "unavailable") return { text: refusal("github_unavailable", installUrl(env)), isError: true };
   if (!found) return { text: refusal("not_installed", installUrl(env)), isError: true };
-  const reply = await ask(boardOf(env, found.id));
+  const reply = await ask(env.boardOf(found.id));
   if (reply.repository) await account.useRepository(reply.repository.id, reply.repository.name);
   return reply;
 }
 
 export function serveTools(request: Request, env: Env, person: Person): Promise<Response> {
-  const ask = async (asked: string, call: (board: DurableObjectStub<Board>) => Promise<Reply>) => answer(await askBoard(env, person, asked, call));
+  const ask = async (asked: string, call: (board: Remote<Board>) => Promise<Reply>) => answer(await askBoard(env, person, asked, call));
   const handler = createMcpHandler(
     () => {
       const server = new McpServer({ name: "gboards", version: "0.0.1" }, { instructions: INSTRUCTIONS });
