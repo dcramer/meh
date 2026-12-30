@@ -88,6 +88,15 @@ pub trait Catalog: Send + Sync {
     fn title<'a>(&'a self, _: (ThreadId, ProfileId), _: &'a str, _: &'a str) -> Reply<'a, String> {
         Box::pin(async { Err("this agent can't write titles".to_owned()) })
     }
+    fn suggest_title<'a>(
+        &'a self,
+        of: (ThreadId, ProfileId),
+        model: &'a str,
+        asked: &'a str,
+        _avoid: Option<&'a str>,
+    ) -> Reply<'a, String> {
+        self.title(of, model, asked)
+    }
     fn plan(&self, _name: &str) -> PlanSpec {
         PlanSpec::default()
     }

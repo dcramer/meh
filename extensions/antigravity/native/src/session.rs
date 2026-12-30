@@ -55,6 +55,8 @@ pub enum SessionError {
     Unexpected(&'static str),
     #[error("Antigravity doesn't have that session anymore")]
     Gone,
+    #[error("Antigravity didn't answer")]
+    Silent,
     #[error("nothing is running")]
     NotRunning,
     #[error("that question was already answered or withdrawn")]
@@ -215,6 +217,86 @@ pub async fn inspect(
 
 fn session_id(opened: &Value) -> Result<String> {
     acp::session_id(opened).ok_or(SessionError::Unexpected("session/new"))
+}
+
+struct EmptyDir(PathBuf);
+
+impl EmptyDir {
+    fn new() -> std::io::Result<Self> {
+        Self::create_in(&std::env::temp_dir())
+    }
+
+    fn create_in(parent: &Path) -> std::io::Result<Self> {
+        let path = parent.join(format!("meh-agy-ask-{}", meh_harness::new_uuid()));
+        std::fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for EmptyDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub async fn ask_once(
+    peer: &Peer,
+    mut incoming: mpsc::UnboundedReceiver<Incoming>,
+    prompt: &str,
+    model: &str,
+    session: &Made,
+) -> Result<String> {
+    let folder = EmptyDir::new().map_err(|_| SessionError::NotRunning)?;
+    let asked = json!({"cwd": &folder.0, "mcpServers": []});
+    let mut opened = peer.request("session/new", asked).await?;
+    let session = made(&opened, session)?;
+    if let Some(model) = meh_harness::models::chosen(model) {
+        let mut config = opened["configOptions"].take();
+        let choice = ModelChoice {
+            model: model.to_owned(),
+            effort: None,
+        };
+        let _ = config_options::apply_choice(peer, &session, &mut config, &choice).await;
+    }
+    let prompt = json!({"sessionId": session, "prompt": input(&[Block::text(prompt)])});
+    let asked = peer.request_in_order("session/prompt", prompt)?;
+    let mut said = String::new();
+    while let Some(message) = incoming.recv().await {
+        match message {
+            Incoming::Notification { method, params }
+                if method == "session/update" && params["sessionId"] == session.as_str() =>
+            {
+                let update = &params["update"];
+                if update["sessionUpdate"] == "agent_message_chunk" {
+                    said.push_str(update["content"]["text"].as_str().unwrap_or_default());
+                }
+            }
+            Incoming::Notification { .. } => {}
+            Incoming::Request { id, method, .. } => refuse_in_ask(peer, id, &method),
+            Incoming::Reply { id, result } if id == asked => {
+                result?;
+                let _ = peer
+                    .request("session/close", json!({"sessionId": session}))
+                    .await;
+                let said = said.trim().to_owned();
+                return if said.is_empty() {
+                    Err(SessionError::Silent)
+                } else {
+                    Ok(said)
+                };
+            }
+            Incoming::Reply { .. } => {}
+        }
+    }
+    Err(SessionError::Silent)
+}
+
+fn refuse_in_ask(peer: &Peer, id: Value, method: &str) {
+    let _ = if method == "session/request_permission" {
+        peer.respond(id, json!({"outcome": {"outcome": "cancelled"}}))
+    } else {
+        peer.refuse(id, method)
+    };
 }
 
 async fn resume(peer: &Peer, session: Value) -> Result<Value> {
@@ -3420,5 +3502,41 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[tokio::test]
+    async fn ask_once_collects_text_and_cancels_permission_requests() {
+        let (mut agy, reader, writer) = wires();
+        let (peer, incoming) = rpc::connect(reader, writer, Some(param_allowlist::RULES));
+        let session = Made::new();
+        let asking = ask_once(&peer, incoming, "Name this thread", "default", &session);
+        let server = async {
+            let new = agy.hears("session/new").await;
+            assert_eq!(new["params"]["mcpServers"], json!([]));
+            agy.answer(&new, json!({"sessionId": SESSION, "configOptions": []}))
+                .await;
+            let prompt = agy.hears("session/prompt").await;
+            assert_eq!(prompt["params"]["sessionId"], SESSION);
+            agy.say(json!({
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "session/request_permission",
+                "params": {"sessionId": SESSION, "options": []}
+            }))
+            .await;
+            let reply_line = agy.heard.next_line().await.unwrap().unwrap();
+            let reply: Value = serde_json::from_str(&reply_line).unwrap();
+            assert_eq!(reply["id"], 9);
+            assert_eq!(reply["result"]["outcome"]["outcome"], "cancelled");
+            agy.writes("Fix ").await;
+            agy.writes("token refresh").await;
+            agy.answer(&prompt, json!({"stopReason": "end_turn"})).await;
+            let close = agy.hears("session/close").await;
+            assert_eq!(close["params"]["sessionId"], SESSION);
+            agy.answer(&close, json!({})).await;
+        };
+        let (said, ()) = tokio::join!(asking, server);
+        assert_eq!(said.unwrap(), "Fix token refresh");
+        assert_eq!(session.get().map(String::as_str), Some(SESSION));
     }
 }

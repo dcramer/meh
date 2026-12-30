@@ -1030,6 +1030,7 @@ impl Shell {
                     window,
                     cx,
                 );
+                shell.can_suggest_title(thread);
             })
             .by_key('r'),
             Line::new("Copy link", move |shell, _, cx| {

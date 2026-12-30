@@ -321,6 +321,10 @@ requests! {
             call: String,
             outcome: PermissionOutcome,
         } => OutcomeReceipt;
+        SuggestTitle {
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            current: Option<String>,
+        } => super::threads::SuggestedTitle;
         #[serde(untagged)]
         ThreadCommand;
     }
@@ -355,7 +359,8 @@ impl ThreadRequest {
             | Self::UseScreen(_)
             | Self::DrewScreen(_)
             | Self::SayTried(_)
-            | Self::PermissionOver(_) => None,
+            | Self::PermissionOver(_)
+            | Self::SuggestTitle(_) => None,
         }
     }
 

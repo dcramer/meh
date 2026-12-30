@@ -1,5 +1,8 @@
-use crate::{local_device::LocalDevice, log_error, store::ends_a_turn, worker::Update};
+use crate::{
+    adapter::title, local_device::LocalDevice, log_error, store::ends_a_turn, worker::Update,
+};
 use meh_daemon_common::formatting::error_string;
+use meh_link::{api::threads::SuggestedTitle, rpc::RpcError};
 use meh_proto::{
     artifact::Artifact,
     content::texts,
@@ -113,6 +116,29 @@ impl LocalDevice {
             .suggest_title(thread, title)
             .await
             .map_err(error_string)
+    }
+
+    pub(super) async fn suggest_title(
+        &self,
+        thread: ThreadId,
+        current: Option<&str>,
+    ) -> Result<SuggestedTitle, RpcError> {
+        let worker = self.worker();
+        let summary = worker.summary(thread).map_err(error_string)?;
+        let (profile, model) = (summary.profile, summary.choice.model);
+        if worker.agent_is_off(profile) {
+            return Err("this thread's agent is turned off on this device".into());
+        }
+        let events = worker.user_message_events(thread).map_err(error_string)?;
+        let Some(excerpt) = title::conversation_excerpt(&events) else {
+            return Err("this thread has no messages yet".into());
+        };
+        let title = self
+            .catalog()
+            .suggest_title((thread, profile), &model, &excerpt, current)
+            .await
+            .map_err(RpcError::from)?;
+        Ok(SuggestedTitle { title })
     }
 }
 

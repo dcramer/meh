@@ -142,10 +142,11 @@ impl Agents {
         (thread, profile): (ThreadId, ProfileId),
         model: &str,
         asked: &str,
+        avoid: Option<&str>,
     ) -> Result<String, String> {
         let (harness, sign_in) = self.profile(profile)?;
         let sign_in = sign_in.for_thread(thread);
-        let asked = title::ask(asked);
+        let asked = title::ask_avoiding(asked, avoid);
         let probe = self.probes.of(harness);
         let asking = probe.answer_once(&self.shop, &sign_in, model, &asked);
         let answer = tokio::time::timeout(title::WAIT, asking).await;
@@ -448,7 +449,17 @@ impl Catalog for Agents {
         model: &'a str,
         asked: &'a str,
     ) -> Reply<'a, String> {
-        Box::pin(self.write_title(of, model, asked))
+        Box::pin(self.write_title(of, model, asked, None))
+    }
+
+    fn suggest_title<'a>(
+        &'a self,
+        of: (ThreadId, ProfileId),
+        model: &'a str,
+        asked: &'a str,
+        avoid: Option<&'a str>,
+    ) -> Reply<'a, String> {
+        Box::pin(self.write_title(of, model, asked, avoid))
     }
 
     fn sign_in_words(&self, thread: ThreadId, profile: ProfileId, device: &str) -> String {

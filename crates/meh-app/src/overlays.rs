@@ -34,7 +34,13 @@ use meh_client::space_icon::SpaceIcon;
 use meh_client::theme::Theme;
 use meh_client::usage::EachDayKept;
 use meh_client::{search::Quoted, sidebar::Place};
-use meh_link::{api::permissions::Question, thread_search::score};
+use meh_link::{
+    api::{
+        permissions::Question,
+        threads::{SuggestTitle, SuggestedTitle},
+    },
+    thread_search::score,
+};
 use meh_proto::{
     extension::ExtensionId, id::ThreadId, pr::display::Tone, profile::Harness, thread::State,
 };
@@ -368,6 +374,12 @@ const MOST_TROUBLE: Pixels = px(66.);
 const OPENS_AFTER: Duration = Duration::from_millis(80);
 const WAITS_ON_THE_WAY_IN: Duration = Duration::from_millis(250);
 
+pub struct Suggest {
+    pub thread: ThreadId,
+    pub waits: bool,
+    pub generation: u64,
+}
+
 pub struct Dialog {
     pub confirmation: Confirmation,
     pub title: String,
@@ -378,6 +390,7 @@ pub struct Dialog {
     pub commands: Vec<(String, String)>,
     scroll: ScrollHandle,
     pub field: Option<Entity<InputState>>,
+    pub suggest: Option<Suggest>,
     other: Other,
     removes: bool,
     pub option: Option<DialogOption>,
@@ -397,6 +410,7 @@ impl Dialog {
             commands: vec![],
             scroll: ScrollHandle::new(),
             field: None,
+            suggest: None,
             other: Other::Cancel,
             removes: false,
             option: None,
@@ -965,6 +979,79 @@ impl Shell {
         if let Some(Overlay::Dialog(dialog)) = &mut self.over {
             (dialog.text, dialog.button) = (text.into(), button.into());
         }
+    }
+
+    pub fn can_suggest_title(&mut self, thread: ThreadId) {
+        if let Some(Overlay::Dialog(dialog)) = &mut self.over {
+            dialog.suggest = Some(Suggest {
+                thread,
+                waits: false,
+                generation: 0,
+            });
+        }
+    }
+
+    pub(crate) fn suggest_thread_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Overlay::Dialog(dialog)) = &mut self.over else {
+            return;
+        };
+        let Some(suggest) = dialog.suggest.as_mut() else {
+            return;
+        };
+        if suggest.waits || dialog.confirmation.waits {
+            return;
+        }
+        let before = dialog
+            .field
+            .as_ref()
+            .map(|field| field.read(cx).value().to_string())
+            .unwrap_or_default();
+        let current = (!before.trim().is_empty()).then(|| before.trim().to_owned());
+        let opened = dialog.confirmation.opened;
+        let thread = suggest.thread;
+        let Some(link) = self.hub.read(cx).link.clone() else {
+            dialog.confirmation.trouble = Some("Not connected to the gateway.".to_owned());
+            cx.notify();
+            return;
+        };
+        dialog.confirmation.trouble = None;
+        suggest.waits = true;
+        suggest.generation += 1;
+        let generation = suggest.generation;
+        cx.notify();
+        let asked = link.tell(SuggestTitle { thread, current });
+        self.ask_either(asked, window, cx, move |shell, answer, window, cx| {
+            let Some(Overlay::Dialog(dialog)) = &mut shell.over else {
+                return;
+            };
+            let is_same = dialog.confirmation.opened == opened
+                && dialog
+                    .suggest
+                    .as_ref()
+                    .is_some_and(|its| its.generation == generation);
+            if !is_same {
+                return;
+            }
+            if let Some(suggest) = dialog.suggest.as_mut() {
+                suggest.waits = false;
+            }
+            match answer {
+                Ok(SuggestedTitle { title }) => {
+                    if let Some(field) = dialog.field.clone()
+                        && field.read(cx).value().as_str() == before.as_str()
+                    {
+                        field.update(cx, |field, cx| {
+                            field.set_value(title, window, cx);
+                            field.focus(window, cx);
+                            field.select_all(window, cx);
+                        });
+                    }
+                }
+                Err(why) => {
+                    dialog.confirmation.trouble = Some(sentence(&why));
+                }
+            }
+        });
     }
 
     pub fn ask_for<A: Into<Answer>>(
@@ -2002,15 +2089,24 @@ impl Shell {
             })
             .children(dialog.option.as_ref().map(|option| option.render(cx)))
             .children(confirmation_says(its, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .when(is_automation_review, |row| row.justify_between())
-                    .when(!is_automation_review, |row| row.justify_end())
-                    .gap(px(8.))
-                    .pt(px(8.))
-                    .children(match dialog.other.clone() {
+            .child({
+                let suggest = dialog.suggest.as_ref().map(|suggest| {
+                    let label = if suggest.waits {
+                        "Suggesting"
+                    } else {
+                        "Suggest"
+                    };
+                    let off = suggest.waits || its.waits;
+                    ui::button("suggest", label, Weight::Plain, cx)
+                        .when(off, |button| button.opacity(0.5))
+                        .children(ui_inspector::off(off))
+                        .children(ui::working(suggest.waits, Weight::Plain, cx))
+                        .on_click(cx.listener(|shell, _, window, cx| {
+                            shell.suggest_thread_title(window, cx);
+                        }))
+                });
+                let cancel =
+                    match dialog.other.clone() {
                         Other::Cancel if is_automation_review => {
                             let leave = if its.waits || its.is_over() {
                                 "Close"
@@ -2045,15 +2141,39 @@ impl Shell {
                                 },
                             )),
                         ),
+                    };
+                let confirm = agree.map(|button| {
+                    ui::button("agree", button, Weight::Main, cx)
+                        .when(!its.is_ready(), |button| button.opacity(0.5))
+                        .children(ui_inspector::off(!its.is_ready()))
+                        .children(ui::working(its.waits, Weight::Main, cx))
+                        .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx)))
+                });
+                let has_suggest = suggest.is_some();
+                let row = div()
+                    .flex()
+                    .flex_none()
+                    .when(is_automation_review || has_suggest, |row| {
+                        row.justify_between()
                     })
-                    .children(agree.map(|button| {
-                        ui::button("agree", button, Weight::Main, cx)
-                            .when(!its.is_ready(), |button| button.opacity(0.5))
-                            .children(ui_inspector::off(!its.is_ready()))
-                            .children(ui::working(its.waits, Weight::Main, cx))
-                            .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx)))
-                    })),
-            )
+                    .when(!is_automation_review && !has_suggest, |row| {
+                        row.justify_end()
+                    })
+                    .gap(px(8.))
+                    .pt(px(8.));
+                if has_suggest {
+                    row.children(suggest).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .children(cancel)
+                            .children(confirm),
+                    )
+                } else {
+                    row.children(cancel).children(confirm)
+                }
+            })
             .on_mouse_down_out(cx.listener(|shell, _, window, cx| {
                 shell.dismiss_once_read(window, cx);
             }));

@@ -20,7 +20,7 @@ pub use answering::answer_question;
 pub use archiving::{archive_thread, restore_thread, stays_open_at_the_gateway};
 pub use changing::{
     cancel_wait, choose_model, clear_goal, dismiss_question, dont_resume, edit_goal, keep_note,
-    mark_unread, pin_thread, rename_thread, resume_goal,
+    mark_unread, pin_thread, rename_thread, resume_goal, suggest_title,
 };
 pub use deleting::{delete_thread, delete_threads, delete_with};
 pub use delivering::starts_what_waits;
@@ -81,6 +81,7 @@ pub fn routes() -> Routes {
         .on(dont_resume)
         .on(keep_note)
         .on(rename_thread)
+        .on(suggest_title)
         .on(detach_thread)
         .on(choose_model)
         .on(mark_unread)

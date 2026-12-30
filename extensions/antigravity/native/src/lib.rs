@@ -9,7 +9,7 @@ use meh_harness::{
     Reply, Shop, SignInSpec, SignOfASignIn, Source, StartSession,
     process::{Process, pipes},
     processes::Environment,
-    rpc::{self, Peer, RpcError},
+    rpc::{self, Incoming, Peer, RpcError},
     sessions::{self, Files, Search, starts_with},
 };
 use meh_link::release::Version;
@@ -21,6 +21,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use tokio::sync::mpsc;
 use translator::SIGN_IN_NEEDED;
 
 pub const AGENT: Native = Native {
@@ -139,20 +140,24 @@ struct Spare {
 }
 
 impl Spare {
-    fn start(shop: &dyn Shop, sign_in: &SignInSpec) -> Result<Self, String> {
+    fn start(
+        shop: &dyn Shop,
+        sign_in: &SignInSpec,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>), String> {
         let here = std::env::temp_dir();
         let program = shop.ready(HARNESS)?;
         let path = shop.path();
         let mut process = session::spawn(&program.path, sign_in, &here, None, path.as_deref())
             .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
         let (stdout, stdin) = pipes(&mut process)?;
-        let (peer, _incoming) = rpc::connect(stdout, stdin, Some(param_allowlist::RULES));
-        Ok(Self {
+        let (peer, incoming) = rpc::connect(stdout, stdin, Some(param_allowlist::RULES));
+        let spare = Self {
             process: Some(Process::of(&program, process)),
             peer,
             settings: sign_in.folder(&Accounts),
             session: Made::new(),
-        })
+        };
+        Ok((spare, incoming))
     }
 
     fn leaves_nothing(&mut self) -> impl Future<Output = ()> + Send + use<> {
@@ -186,7 +191,7 @@ pub struct Probes;
 impl ProbesTrait for Probes {
     fn inspect<'a>(&'a self, shop: &'a dyn Shop, sign_in: &'a SignInSpec) -> Reply<'a, Inspected> {
         Box::pin(async move {
-            let mut spare = Spare::start(shop, sign_in)?;
+            let (mut spare, _incoming) = Spare::start(shop, sign_in)?;
             let read = async {
                 session::initialize(&spare.peer, sign_in).await?;
                 session::inspect(&spare.peer, sign_in, &spare.session).await
@@ -199,12 +204,21 @@ impl ProbesTrait for Probes {
 
     fn answer_once<'a>(
         &'a self,
-        _: &'a dyn Shop,
-        _: &'a SignInSpec,
-        _: &'a str,
-        _: &'a str,
+        shop: &'a dyn Shop,
+        sign_in: &'a SignInSpec,
+        model: &'a str,
+        asked: &'a str,
     ) -> Reply<'a, String> {
-        Box::pin(async { Err("Antigravity names its own threads".to_owned()) })
+        Box::pin(async move {
+            let (mut spare, incoming) = Spare::start(shop, sign_in)?;
+            let asking = async {
+                session::initialize(&spare.peer, sign_in).await?;
+                session::ask_once(&spare.peer, incoming, asked, model, &spare.session).await
+            };
+            let said = asking.await.map_err(|error| error.to_string());
+            spare.leaves_nothing().await;
+            said
+        })
     }
 
     fn what_it_heard<'a>(
@@ -329,7 +343,7 @@ mod tests {
             home: Some(folder.join("account")),
             ..SignInSpec::default()
         };
-        let mut spare = Spare::start(&shop, &sign_in).unwrap();
+        let (mut spare, _incoming) = Spare::start(&shop, &sign_in).unwrap();
         assert!(shop.is_in_use());
         spare.leaves_nothing().await;
         assert!(!shop.is_in_use());

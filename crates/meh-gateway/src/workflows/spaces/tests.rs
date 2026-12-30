@@ -15,7 +15,7 @@ use crate::{
     workflows::{
         for_agents::{self, AgentGateway},
         index_stream::get_index,
-        threads::{archive_thread, pin_thread, rename_thread, searches},
+        threads::{archive_thread, pin_thread, rename_thread, searches, suggest_title},
     },
 };
 use meh_link::{
@@ -33,7 +33,7 @@ use meh_link::{
             SetSpaceIcon, SpaceChange, SpaceIconOverride, SpaceInputs, SpaceMemory,
             SpaceMemorySnapshot, UpdateSpace,
         },
-        threads::{ArchiveThread, PinThread, RenameThread, SearchThreads},
+        threads::{ArchiveThread, PinThread, RenameThread, SearchThreads, SuggestTitle},
         worker_commands::{DeleteSpaceFolder, WorkerCommand},
         worker_rpc,
     },
@@ -835,6 +835,16 @@ async fn a_space_cant_be_pinned() {
     )
     .await;
     assert_eq!(why(renamed).1, "rename the space instead");
+    let suggested = suggest_title(
+        office.gateway.clone(),
+        office.someone(),
+        SuggestTitle {
+            thread: office.is().thread_id,
+            current: None,
+        },
+    )
+    .await;
+    assert_eq!(why(suggested).1, "rename the space instead");
     let agent = AgentGateway::new(office.gateway.clone(), office.near.id);
     let from = meh_proto::event::Sender {
         thread: office.is().thread_id,

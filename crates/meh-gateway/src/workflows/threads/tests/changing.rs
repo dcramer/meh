@@ -4,7 +4,7 @@ use crate::{
     workflows::threads::{
         cancel_wait, choose_model, clear_goal, dismiss_question, dont_resume, edit_goal, keep_note,
         mark_unread, pin_thread, rename_thread, resume_goal, sending::can_run_goal_command,
-        start_thread,
+        start_thread, suggest_title,
     },
 };
 use meh_link::api::{
@@ -12,7 +12,7 @@ use meh_link::api::{
     extensions::SetupNote,
     threads::{
         CancelWait, ChooseModel, ClearGoal, DismissQuestion, DontResume, EditGoal, KeepNote,
-        PinThread, RenameThread, ResumeGoal,
+        PinThread, RenameThread, ResumeGoal, SuggestTitle, SuggestedTitle,
     },
 };
 use meh_proto::{
@@ -868,4 +868,57 @@ async fn marking_a_subthread_unread_is_a_no_op() {
             .contains_key(&home.start.id)
     );
     assert!(ThreadCommand::Unread.is_too_late(&home.listed().summary));
+}
+
+#[tokio::test]
+async fn suggest_title_relays_to_worker_and_rejects_expired_threads() {
+    let mut home = Home::new();
+    home.says_hello(&home.near, true);
+    home.has(&home.near, &[(home.start.id, home.its())]);
+    home.works();
+
+    let asked = SuggestTitle {
+        thread: home.start.id,
+        current: Some("Old name".into()),
+    };
+    let suggested = tokio::spawn(suggest_title(home.gateway.clone(), home.someone(), asked));
+    let is_suggest = |what: &GatewayRequest| {
+        matches!(
+            what,
+            GatewayRequest::Thread(its)
+                if matches!(
+                    &its.command,
+                    ThreadRequest::SuggestTitle(req) if req.current.as_deref() == Some("Old name")
+                )
+        )
+    };
+    let order = home.near.is_asked(is_suggest).await;
+    home.near.answers(
+        &home.gateway,
+        order,
+        &serde_json::to_value(SuggestedTitle {
+            title: "Fix token refresh".into(),
+        })
+        .unwrap(),
+    );
+    assert_eq!(
+        suggested.await.unwrap().unwrap(),
+        SuggestedTitle {
+            title: "Fix token refresh".into()
+        }
+    );
+
+    let mut expired = home.its();
+    expired.expired_at_ms = Some(1);
+    home.has(&home.near, &[(home.start.id, expired)]);
+    let refused = suggest_title(
+        home.gateway.clone(),
+        home.someone(),
+        SuggestTitle {
+            thread: home.start.id,
+            current: None,
+        },
+    )
+    .await;
+    assert!(refused.is_err());
 }
