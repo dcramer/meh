@@ -24,6 +24,7 @@ test("nothing gets out of a page, and no other script runs in it", async () => {
 test("a page can't lead anywhere by itself", async () => {
   const page = await pages.open({ code: hostile, data: { leak: "about:blank", step: "a phone number" } });
   const leak = await leakOf(page);
+  await page.tab.until("return notes.some((note) => note.startsWith('navigations: '))");
   const steps: string[] = JSON.parse((await page.notes()).find((note) => note.startsWith("navigations: "))!.slice(13));
   assert.ok(steps.length > 15);
   const { targetInfos: before } = await page.tab.send("Target.getTargets");
