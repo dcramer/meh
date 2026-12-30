@@ -1,0 +1,173 @@
+---
+title: Artifacts
+description: Interactive views agents build, version, and share across apps.
+---
+
+import Sky from "../../../drawings/Sky.astro";
+
+An artifact is a small interactive web app (HTML, CSS, and JavaScript) that an agent builds inside a thread and stores on your
+[gateway](/docs/gateway/). Unlike a one-off [`html_show`](/docs/agent-tools/#html_show) preview inside a single message, an
+artifact stays open beside your conversation and keeps its state in sync across every device. You and your agents can edit it
+over time, restore earlier versions, pin it to the sidebar, or share it across a project.
+
+Artifacts sit between quick previews and [extensions](/docs/extensions/). Use a quick preview for a chart you glance at once.
+Ask for an artifact when you want a live map, triage board, checklist, or dashboard built for your current work. Build an
+extension when you need reusable panels across workspaces, background programs, CLI commands, or sign-ins to external services.
+
+## Where artifacts live
+
+Every artifact's files, version history, and shared JSON state live on the [gateway](/docs/gateway/), not on the
+[worker](/docs/worker/) that built it. Your desktop and mobile apps cache those files locally and render them inside an offline
+sandboxed webview. Because the gateway is the source of truth, an artifact stays open and usable even when the worker that
+created it is offline.
+
+<Sky
+  zones={[
+    { name: "The thread's device", has: ["agent"] },
+    { name: "Your app", has: ["app", "frame"] },
+  ]}
+  bodies={{
+    agent: { is: "moon", at: [0, 0], name: "Agent", text: "Creates, edits, and inspects artifacts" },
+    gateway: { is: "sun", at: [1, 0], name: "Gateway", text: "Stores files, versions, and shared state" },
+    app: { is: "star", at: [2, 0], name: "Desktop or mobile", text: "Caches bundles and answers live queries" },
+    frame: { is: "window", at: [2, 1], name: "Artifact view", text: "Offline sandboxed webview" },
+  }}
+  beams={[
+    { from: "agent", to: "gateway", say: "Files and state" },
+    { from: "gateway", to: "app", say: "Syncs and relays" },
+    { from: "app", to: "frame", say: "Shows", back: "Clicks" },
+  ]}
+  caption="The gateway owns every artifact's files and state; each app renders the bundle locally inside an offline sandbox."
+/>
+
+Artifact files sit on the gateway's disk alongside its database, so if you [move your gateway](/docs/moving/), they move with
+it. Creating or syncing a new version waits while the gateway is offline. You can still open cached artifacts and change their
+state offline; your app saves those edits to disk and syncs them once the gateway returns, while live workspace queries reflect
+the app's last cached snapshot.
+
+## Scopes, pinning, and cleanup
+
+Every artifact belongs to one scope, which decides where it shows up and when it gets deleted.
+
+**Thread** is the default for one-off work. The artifact stays attached to that thread and opens beside the conversation when
+first created. Deleting the thread deletes its thread-scoped artifacts.
+
+**Space** keeps an artifact shared across every thread inside a [Space](/docs/spaces/), which groups related threads around one ongoing topic,
+such as a running map or tracker. Deleting the Space deletes its Space-scoped artifacts.
+
+**Project** makes an artifact available across every thread in that project. Removing the project deletes its project-scoped
+artifacts.
+
+You can promote a thread artifact to its Space or project so it outlives the thread that built it, and pin any artifact to the
+sidebar on desktop or mobile to open it directly without entering a thread.
+
+Artifacts aren't deleted one by one. Archiving an artifact hides it from normal lists and freezes its state until you restore
+it, and archiving a thread leaves its artifacts intact. Only deleting the owning thread, Space, or project removes the artifacts
+inside it.
+
+## Shared state, versions, and errors
+
+Each artifact keeps a shared JSON state object that both you and agents can read and patch. When you toggle a checkbox or change
+a filter in the artifact, your app applies the change locally right away, writes the pending edit to disk, and syncs it through
+the gateway to every open app and to agents. Creating or updating an artifact also posts a clickable card in the conversation
+without triggering an unread alert on its own.
+
+Because two devices or an agent can change state at the same time, every write carries a revision number and schema version. If
+someone else changed the state first, the gateway refuses the stale write instead of silently overwriting it. On desktop and
+mobile, a banner offers **Use latest** or **Retry mine**; agents receive a conflict reply with the current state so they can
+retry cleanly. If an agent upgrades the state schema, only **Use latest** is offered because older pending edits no longer match
+the new shape.
+
+Each edit publishes a new version, and the gateway keeps the last **20** versions alongside **10** state checkpoints taken when
+edits change state or bump the schema. You can restore an earlier version from the artifact's menu if an edit breaks the view.
+Restoring publishes a new version rather than rewriting history.
+
+Uncaught runtime errors inside an artifact are recorded passively on the gateway and flagged on the artifact card so an agent
+can read and fix them, without waking an idle thread automatically.
+
+## What an artifact can read and do
+
+Inside the webview, meh injects a typed `window.meh` bridge so artifacts can persist state, follow your theme, read live
+workspace data, and trigger user-initiated actions.
+
+### State and theme
+
+Artifacts read and update their shared JSON state through `window.meh.state`, subscribe to live state changes across devices,
+and automatically receive the app's light or dark theme, CSS custom properties, and desktop or mobile platform context.
+
+### Live workspace queries
+
+Artifacts that haven't been touched by a [sandboxed thread](#security-sandboxing-and-limits) can query read-only snapshots of
+what your gateway already tracks and subscribe to live updates:
+
+- `meh.context()` for the current artifact, scope, thread, Space, and project
+- `meh.devices()` for paired workers, online status, OS, and live CPU, memory, and disk load
+- `meh.profiles()` for configured harnesses and live quota readings
+- `meh.projects()`, `meh.spaces()`, `meh.threads(filter?)`, `meh.prs(filter?)`, `meh.artifacts(filter?)`, and `meh.automations()`
+- `meh.subscribe(topic, fn)` for live updates whenever the gateway's index changes
+
+Project remotes returned by `meh.projects()` have embedded credentials stripped. These queries are read-only and never contact
+workers or external services directly. That keeps them fast and safe, at the cost of only seeing what the gateway already
+tracks.
+
+### Click-gated actions
+
+An artifact can never send a chat message, run a command, or change settings on its own. Every action that touches your
+workspace requires a recent click or tap inside the artifact:
+
+- `meh.send(value, { label })` prefills a message into the thread's composer for you to review and send
+- `meh.openThread(id)`, `meh.openArtifact(id)`, and `meh.openFile(path, { line })` navigate inside the app
+- `meh.copy(text)`, `meh.download(data, name)`, and `meh.toast(message)` copy text, prompt to save a file, or show a brief confirmation
+
+On a standalone pinned artifact, `meh.send` opens its Space thread or starts a new thread draft in its project. Calling
+`meh.openFile` on an artifact that isn't tied to a thread or Space returns an error without navigating away.
+
+## Live inspection and screenshots
+
+When you ask an agent about what you're looking at in an open artifact, such as a zoomed-in map tile or a filtered table, the
+agent can call `artifact_eval` on your visible frame. It can take a live PNG screenshot of your viewport, run a short read-only
+script against the live DOM, or both. Screenshots are scaled to at most 1280 pixels on the longest edge and capped at 512 KB.
+
+While an agent is inspecting an artifact, a banner appears across the top naming the agent with a **Stop** button, and every
+click-gated action and state write from the page is blocked until inspection finishes. Clicking **Stop** pauses inspection for
+that artifact until you resume it, and tells the agent that inspection was stopped so it doesn't keep retrying.
+
+Stopping a running script recreates the webview to guarantee no background code keeps running, which clears unsaved local UI
+state like scroll position or open popovers. Stopping a screenshot-only capture cancels the capture without reloading your page.
+
+Live inspection reads what you actually have open, so it requires the artifact to be visible on at least one connected client.
+If no client has it open, `artifact_eval` tells the agent instead of guessing at your viewport in a hidden browser. For
+pre-flight checks before you open an artifact, agents use `artifact_check`, which renders the bundle in a headless browser on
+the worker.
+
+## Security, sandboxing, and limits
+
+Artifacts are treated as untrusted code from the start. Each render runs at its own isolated origin inside a sandboxed webview
+with a strict Content Security Policy, so artifacts can't share storage or reach each other.
+
+**Completely offline.** The frame blocks all external network requests, WebSockets, iframes, web workers, plugins, and form
+submissions. Co-located bundle files such as `./app.js` or `./styles.css` load from the local bundle cache, and nothing else can
+be fetched. The trade-off is that artifacts must be self-contained and can't pull scripts or fonts from external CDNs.
+
+**Sandboxed threads stay walled off.** If a [sandboxed](/docs/sandbox/) thread creates, edits, renames, restores, or mutates an
+artifact, the gateway permanently marks that artifact as sandbox-tainted. Even restoring an earlier version won't clear the
+taint. Isolation works in both directions: an unsandboxed agent can't inspect a tainted artifact, and a sandboxed agent can't
+inspect an untainted one. Tainted artifacts are also cut off from workspace-wide `window.meh` queries and can only read
+`meh.context()`.
+
+**Size caps.** Each artifact version can hold up to **64** files and **5 MB** total. Shared JSON state is capped at **1 MB** and
+**32** levels deep, and `meh.send` prefills are capped at **32 KB**.
+
+## Tools for agents
+
+Agents get artifact tools from a dedicated MCP server named `meh_artifacts`, separate from the core `meh` server on
+[Agent tools](/docs/agent-tools/).
+
+- `artifact_create` creates an artifact from inline HTML, a multi-file map, or a folder in the thread's workspace
+- `artifact_edit` applies targeted edits or replaces files to publish a new version
+- `artifact_read` fetches files, manifest, state, version history, and recorded runtime diagnostics
+- `artifact_state` applies atomic state patches (`set`, `delete`, `merge`, `replace_root`) with revision checks
+- `artifact_list` lists artifacts visible to the thread's scope
+- `artifact_manage` promotes, renames, archives, restores archived artifacts, or restores an earlier version or state checkpoint
+- `artifact_check` renders the bundle in a headless browser on the worker before showing it to you, reporting console errors and screenshots
+- `artifact_eval` inspects an open, visible artifact frame with a viewport screenshot, a script, or both
