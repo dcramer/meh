@@ -127,6 +127,17 @@ pub fn is_plain_enter(keystroke: &Keystroke) -> bool {
         && !keystroke.modifiers.alt
 }
 
+pub fn is_submit_enter(keystroke: &Keystroke) -> bool {
+    keystroke.key == "enter"
+        && !keystroke.modifiers.shift
+        && !keystroke.modifiers.alt
+        && if cfg!(target_os = "macos") {
+            keystroke.modifiers.platform && !keystroke.modifiers.control
+        } else {
+            keystroke.modifiers.control && !keystroke.modifiers.platform
+        }
+}
+
 #[derive(Clone)]
 struct Card {
     label: String,

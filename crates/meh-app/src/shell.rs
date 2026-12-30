@@ -13,7 +13,7 @@ use crate::{
     app_state::{AppState, AppStateEvent, Status, hub},
     automations::{AutomationsEvent, AutomationsView},
     cards::OpenCard,
-    composer::{Composer, PromptEnterGuard, is_plain_enter},
+    composer::{Composer, PromptEnterGuard, is_plain_enter, is_submit_enter},
     escape_key::EscapeKey,
     file_download::FileDownload,
     html_page::{HtmlView, HtmlViewEvent},
@@ -3124,17 +3124,18 @@ impl Render for Shell {
                     cx.stop_propagation();
                     return;
                 }
-                let blocks_enter = if is_plain_enter(&event.keystroke) {
-                    if event.is_held {
-                        shell.prompt_enter_guard.mark_held(Instant::now());
-                        true
+                let blocks_enter =
+                    if is_plain_enter(&event.keystroke) || is_submit_enter(&event.keystroke) {
+                        if event.is_held {
+                            shell.prompt_enter_guard.mark_held(Instant::now());
+                            true
+                        } else {
+                            false
+                        }
                     } else {
+                        shell.prompt_enter_guard.on_non_enter();
                         false
-                    }
-                } else {
-                    shell.prompt_enter_guard.on_non_enter();
-                    false
-                };
+                    };
                 if shell.takes_while_talking(&event.keystroke, window, cx) || blocks_enter {
                     cx.stop_propagation();
                     return;

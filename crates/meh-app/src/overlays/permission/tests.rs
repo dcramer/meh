@@ -288,6 +288,7 @@ fn ctrl_enter_respects_reading_time_and_held_repeat(name: &str, shows: Shows) {
         its.is_sent(ctrl_enter(true), cx).await;
         assert_eq!(stage(cx), Some(PermissionStage::Waiting), "it's held");
         assert!(its.is_asking(cx));
+        assert!(its.can_approve(cx), "it's held");
 
         its.presses("ctrl-enter", cx).await;
         its.waits("it closes", cx, |shell, _| shell.over.is_none())
