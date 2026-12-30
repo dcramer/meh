@@ -123,8 +123,21 @@ test("a key goes to the app once, and nothing on the card moves meanwhile", asyn
 
 test("a key with several lines keeps them", async () => {
   const { tab } = await host.open("needsKey");
-  const lines = "-----BEGIN KEY-----\nabc\ndef\n-----END KEY-----";
-  await tab.run(`const pasted = new DataTransfer(); pasted.setData("text/plain", ${JSON.stringify(`${lines}\n`)}); document.querySelector(".secret input").dispatchEvent(new ClipboardEvent("paste", { clipboardData: pasted, bubbles: true, cancelable: true })); document.querySelector(".secret .main").click()`);
+  const lines = "-----BEGIN KEY-----\n  abc\n\ndef\n-----END KEY-----";
+  await tab.run(`const pasted = new DataTransfer(); pasted.setData("text/plain", ${JSON.stringify(`${lines}\n`)}); document.querySelector(".secret input").dispatchEvent(new ClipboardEvent("paste", { clipboardData: pasted, bubbles: true, cancelable: true }));`);
+  const toggle = 'document.querySelector(".secret .icon-button").click();';
+  const preview = () => tab.run('return document.querySelector(".secret textarea").value');
+  assert.equal(await tab.run('return document.querySelector(".secret .line-count").innerText'), "5 lines");
+  assert.equal(await preview(), "");
+  await tab.run(toggle);
+  assert.equal(await preview(), lines);
+  assert.equal(await tab.run('return document.querySelector(".secret textarea").hidden'), false);
+  await tab.run(toggle);
+  assert.equal(await preview(), "");
+  await tab.run(toggle + computer(true));
+  assert.equal(await preview(), "");
+  await tab.run(computer(false) + toggle + 'document.querySelector(".secret .main").click()');
+  assert.equal(await preview(), "");
   assert.equal((await givenBy(tab))[0]!.value, lines);
 });
 

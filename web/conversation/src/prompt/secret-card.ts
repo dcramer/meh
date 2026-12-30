@@ -14,6 +14,8 @@ export class SecretCard {
   #agent = "";
   #headline = el("p", { class: "headline" });
   #typed = document.createElement("input");
+  #count = el("span", { class: "line-count" });
+  #preview = document.createElement("textarea");
   #lines: string | null = null;
   #eye: HTMLButtonElement;
   #note = el("span", { class: "note" });
@@ -29,6 +31,8 @@ export class SecretCard {
     this.#send = send;
     this.#eye = iconButton("shown", "Show", () => this.#show(this.#typed.type === "password"));
     Object.assign(this.#typed, { type: "password", autocomplete: "off", spellcheck: false, autocapitalize: "off", placeholder: "Paste it here" });
+    Object.assign(this.#preview, { hidden: true, readOnly: true, wrap: "off", autocomplete: "off", spellcheck: false });
+    this.#preview.setAttribute("aria-label", asked.name);
     this.#typed.setAttribute("aria-label", asked.name);
     this.#typed.setAttribute("autocorrect", "off");
     this.#typed.addEventListener("input", () => this.#changed(null));
@@ -41,10 +45,11 @@ export class SecretCard {
       "div",
       { class: "question secret" },
       el("div", { class: "asks" }, el("span", { class: "needs-you" }), el("div", {}, this.#headline, el("p", { class: "why" }, ...drawSaid(asked.why, send)))),
-      el("div", { class: "field" }, this.#typed, this.#eye),
+      el("div", { class: "field" }, this.#typed, this.#count, this.#preview, this.#eye),
       el("div", { class: "foot" }, this.#note, this.#notNow, this.#give),
     );
     this.el.setAttribute("role", "group");
+    this.#count.setAttribute("role", "status");
     this.#note.setAttribute("role", "status");
     this.rename(agent);
     this.draw();
@@ -85,7 +90,7 @@ export class SecretCard {
     const text = event.clipboardData?.getData("text/plain") ?? "";
     if (!/[\r\n]/.test(text.trim())) return;
     event.preventDefault();
-    this.#typed.value = text.trim().replace(/\s+/g, " ");
+    this.#typed.value = "••••••••";
     this.#changed(text);
   }
 
@@ -96,13 +101,23 @@ export class SecretCard {
   }
 
   #changed(lines: string | null) {
-    this.#lines = lines;
+    if (lines !== null || this.#lines !== null) {
+      this.#lines = lines;
+      const count = lines?.trim().split(/\r\n?|\n/).length ?? 0;
+      this.#count.textContent = count ? `${count} lines` : "";
+      this.#preview.rows = Math.min(6, count || 1);
+      this.#show(this.#typed.type === "text");
+    }
     this.#trouble = "";
     this.draw();
   }
 
   #show(on: boolean) {
     this.#typed.type = on ? "text" : "password";
+    const preview = on && this.#lines !== null;
+    this.#typed.hidden = this.#count.hidden = preview;
+    this.#preview.hidden = !preview;
+    this.#preview.value = preview ? this.#value : "";
     setIcon(this.#eye, on ? "hidden" : "shown");
     name(this.#eye, on ? "Hide" : "Show");
   }

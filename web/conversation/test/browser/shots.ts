@@ -18,6 +18,7 @@ const COMING_IN_3D = `const ways = [{ is: "coming", part: 0.3, words: "4 of 13 M
 const OFF = `meh.hear({ tell: "computer", name: "atlas", isOffline: true });`;
 const ON_ATLAS = `meh.hear({ tell: "computer", name: "atlas", isOffline: false });`;
 const TYPED = `${ON_ATLAS} const typed = document.querySelector(".secret input"); typed.value = "not-a-real-key-0000"; typed.dispatchEvent(new Event("input"));`;
+const PASTED = `${ON_ATLAS} const pasted = new DataTransfer(); pasted.setData("text/plain", "-----BEGIN KEY-----\\nabc\\ndef\\n-----END KEY-----"); document.querySelector(".secret input").dispatchEvent(new ClipboardEvent("paste", { clipboardData: pasted, cancelable: true }));`;
 const OPENED = `${ON_ATLAS} document.querySelector(".line .act[aria-expanded]").click()`;
 const half = "The limiter works, with **one catch**: behind the proxy every request has the same IP, so I read `X-Forwarded-For` instead.\n\n```ts\nconst ip = request.hea";
 
@@ -111,6 +112,8 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "key-phone", scene: "needsKey", height: 560, platform: "mobile" },
   { name: "key-typed", scene: "needsKey", height: 460, do: TYPED },
   { name: "key-typed-phone", scene: "needsKey", height: 560, platform: "mobile", do: TYPED },
+  { name: "key-pasted", scene: "needsKey", height: 460, do: PASTED },
+  { name: "key-shown", scene: "needsKey", height: 560, platform: "mobile", do: `${PASTED} document.querySelector(".secret .icon-button").click()` },
   { name: "key-going", scene: "needsKey", height: 460, do: `${TYPED} document.querySelector(".secret .main").click()` },
   { name: "key-offline", scene: "needsKey", height: 460, do: `meh.hear({ tell: "computer", name: "atlas", isOffline: true })` },
   { name: "key-failed-phone", scene: "needsKey", height: 560, platform: "mobile", do: `${TYPED} document.querySelector(".secret .main").click(); meh.hear({ tell: "secretTold", request: "k1", error: "can't reach atlas" })` },

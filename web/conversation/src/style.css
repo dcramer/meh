@@ -861,11 +861,15 @@ kbd { font: 600 12px/20px var(--mono); color: var(--thread); background: var(--k
 .secret .why { margin-top: 2px; font-size: var(--control); line-height: 20px; text-wrap: pretty; }
 .secret .field { display: flex; align-items: center; height: 32px; margin: 2px 8px 0 38px; border-radius: var(--corner-control); background: var(--raise-2); }
 .secret .field:focus-within { outline: var(--outline); outline-offset: -2px; }
-.secret input { flex: 1; min-width: 0; height: 100%; padding: 0 0 0 10px; border: 0; outline: none; background: none; color: var(--text); font: 14px/20px var(--mono); }
+.secret .line-count { font-size: 12px; color: var(--quiet); white-space: nowrap; }
+.secret .field:has(textarea:not([hidden])) { height: auto; align-items: flex-start; }
+.secret textarea { resize: none; padding-block: 6px; max-height: 30vh; }
+.secret input { height: 100%; padding-block: 0; }
+.secret input, .secret textarea { flex: 1; min-width: 0; padding-inline: 10px 0; border: 0; outline: none; background: none; color: var(--text); font: 14px/20px var(--mono); }
 .secret input::placeholder { color: var(--quiet); opacity: 1; font-family: var(--sans); }
 .secret input:disabled { color: var(--quiet); opacity: 1; -webkit-text-fill-color: currentColor; }
 .secret input::-ms-reveal { display: none; }
-.secret .field .icon-button { height: 100%; }
+.secret .field .icon-button { height: 32px; }
 .secret .field .icon-button:hover:enabled { background: none; }
 .secret .unused { visibility: hidden; }
 .secret .foot { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px 0 38px; }
@@ -1018,8 +1022,8 @@ body:has(.tray-sheet:not([hidden])) :is(.scroll, .latest, .asking-line, .tray-re
   :is(.asks-about, .option) { padding-block: 12px; }
   .asks > .icon-button { width: 44px; height: 44px; margin: -12px -14px -12px 0; }
   .secret .field { height: 44px; margin-left: 8px; }
-  .secret .field .icon-button { width: 44px; }
-  .secret input { padding-left: 14px; font-size: 16px; }
+  .secret .field .icon-button { height: 44px; width: 44px; }
+  .secret input, .secret textarea { padding-left: 14px; font-size: 16px; }
   .secret .foot { min-height: 44px; padding-left: 14px; }
   .secret .foot .button { height: 44px; padding-inline: 14px; }
   .secret .main { min-width: 82px; }
