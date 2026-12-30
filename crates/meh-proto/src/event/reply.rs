@@ -374,15 +374,15 @@ mod tests {
             let back: EventKind = serde_json::from_str(&json).unwrap();
             assert_eq!(back, event);
         }
+        let id = ArtifactId::made_at(23);
         let legacy: ReplyTarget = serde_json::from_str(&format!(
-            r#"{{"is":"living_artifact","id":"{}","name":"Map"}}"#,
-            ArtifactId::made_at(23)
+            r#"{{"is":"living_artifact","id":"{id}","name":"Map"}}"#
         ))
         .unwrap();
         assert_eq!(
             legacy,
             ReplyTarget::Artifact {
-                id: ArtifactId::made_at(23),
+                id,
                 name: "Map".into(),
             }
         );
