@@ -2,6 +2,7 @@
 
 mod activity;
 mod app_state;
+mod artifact_view;
 mod block_viewer;
 mod cards;
 mod chips;

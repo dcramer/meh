@@ -233,7 +233,23 @@ struct ThreadScreen: View {
         }
         Task {
             do {
-                _ = try await gateway.send(["ask": "say", "thread": thread], from: thread)
+                if let origin = gateway.artifactOrigin[thread] {
+                    if !(gateway.attached[thread] ?? []).isEmpty {
+                        gateway.toast(.cant, "Artifact messages can't include attachments.")
+                    } else {
+                        let text = gateway.drafts[thread, default: ""]
+                        gateway.artifactOrigin.removeValue(forKey: thread)
+                        _ = try await gateway.askObject([
+                            "ask": "send_artifact_message",
+                            "thread": thread,
+                            "artifact": origin.artifact,
+                            "name": origin.name,
+                            "text": text,
+                        ])
+                    }
+                } else {
+                    _ = try await gateway.send(["ask": "say", "thread": thread], from: thread)
+                }
             } catch {
                 gateway.toast(.failed, error.localizedDescription)
             }

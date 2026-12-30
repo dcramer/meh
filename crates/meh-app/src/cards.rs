@@ -1,4 +1,5 @@
 pub(crate) mod artifacts;
+pub(crate) mod living_artifact;
 pub(crate) mod media;
 pub(crate) mod page;
 pub(crate) mod panel;
@@ -121,6 +122,11 @@ pub enum CardEvent {
         things: Vec<String>,
         text: String,
         screen: Entity<Screen>,
+    },
+    PrefillArtifactMessage {
+        thread: ThreadId,
+        origin: meh_proto::living_artifact::ArtifactMessageOrigin,
+        text: String,
     },
     SayBelow(String),
     DraftNote {
@@ -301,7 +307,9 @@ pub fn open(
         }
         Key::Space(panel) => space::SpaceCard::open(id.thread, *panel, args, window, cx)
             .map(|card| Box::new(card) as Box<dyn OpenCard>),
-        Key::Artifact(_) => None,
+        Key::Artifact(artifact) => Some(Box::new(living_artifact::LivingArtifactCard::open(
+            id.thread, *artifact, args, window, cx,
+        ))),
         Key::Things => Some(Box::new(artifacts::ThingsCard::open(
             id.thread, args, window, cx,
         ))),

@@ -302,6 +302,7 @@ mod tests {
             not_sent: None,
             held: false,
             from: None,
+            artifact: None,
             reply_to: None,
             version: 0,
         };

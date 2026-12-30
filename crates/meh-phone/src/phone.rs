@@ -1,3 +1,4 @@
+mod artifact;
 mod connection;
 mod conversation;
 mod html;
@@ -22,6 +23,7 @@ use crate::{
     paired,
     panel::{
         Panel,
+        artifact_view::ArtifactView,
         expanded_item::{Large, ShownId},
         html_page::HtmlView,
     },
@@ -158,6 +160,30 @@ enum Done {
     Went(u64, Went),
     Attached(Option<u64>, Of, u64, Result<drafts::Arrived, String>),
     ProjectIcon(u64, String, Option<Vec<u8>>),
+    ArtifactRead(
+        u64,
+        DeviceId,
+        meh_proto::id::LivingArtifactId,
+        Result<meh_link::api::living_artifacts::ReadLivingArtifactReply, ClientError>,
+    ),
+    ArtifactEvent(
+        u64,
+        DeviceId,
+        meh_proto::id::LivingArtifactId,
+        meh_link::api::living_artifacts::LivingArtifactEvent,
+    ),
+    ArtifactMutation(
+        DeviceId,
+        meh_proto::id::LivingArtifactId,
+        String,
+        Result<meh_proto::living_artifact::StateMutationOutcome, ClientError>,
+    ),
+    ArtifactManaged(
+        u64,
+        meh_proto::id::LivingArtifactId,
+        bool,
+        Result<meh_proto::living_artifact::LivingArtifactSummary, ClientError>,
+    ),
     Waited,
 }
 
@@ -346,6 +372,7 @@ struct Actor {
     keys: Keys,
     panel: Panel,
     html: HtmlView,
+    artifact: ArtifactView,
     arriving: BTreeMap<Of, usize>,
     draft_generations: BTreeMap<Of, u64>,
     offers: Offers,
@@ -455,8 +482,12 @@ impl Actor {
             keys: Keys::default(),
             panel: Panel::default(),
             html: HtmlView::new(ToApp {
-                ear: html,
+                ear: html.clone(),
                 of: Some(PageOf::Html),
+            }),
+            artifact: ArtifactView::new(ToApp {
+                ear: html,
+                of: Some(PageOf::Artifact),
             }),
             arriving: BTreeMap::new(),
             draft_generations: BTreeMap::new(),
@@ -899,6 +930,18 @@ impl Actor {
             Done::ProjectIcon(generation, sum, png) => {
                 self.finished_project_icon(generation, sum, png)
             }
+            Done::ArtifactRead(generation, gateway, artifact, reply) => {
+                self.finish_artifact_read(generation, gateway, artifact, reply);
+            }
+            Done::ArtifactEvent(generation, gateway, artifact, event) => {
+                self.finish_artifact_event(generation, gateway, artifact, event);
+            }
+            Done::ArtifactMutation(gateway, artifact, op_id, outcome) => {
+                self.finish_artifact_mutation(gateway, artifact, op_id, outcome);
+            }
+            Done::ArtifactManaged(generation, artifact, reload_after, res) => {
+                self.finish_artifact_managed(generation, artifact, reload_after, res);
+            }
             Done::Waited => self.dirty = true,
             Done::KeptBlock(generation, _) if generation != self.gateway_generation => {}
             Done::KeptBlock(_, Ok(path)) => {
@@ -1096,6 +1139,7 @@ impl Actor {
             }
             Ask::Theme { theme, dark } => {
                 self.look = ThemePalette::of(theme, dark);
+                self.artifact.set_look(&self.look);
                 self.dirty = true;
             }
             Ask::OtherThreads { open } => {
@@ -1110,6 +1154,10 @@ impl Actor {
                 return match of {
                     Some(PageOf::Thing(thing)) => self.panels_page_said(thing, said),
                     Some(PageOf::Html) => self.handle_html_message(&said, attaching_new),
+                    Some(PageOf::Artifact) => {
+                        self.handle_artifact_message(&said);
+                        self.reply(id, Ok(Value::Null));
+                    }
                     None => self.page_said(said),
                 };
             }
@@ -1121,6 +1169,10 @@ impl Actor {
                 Some(PageOf::Html) => {
                     self.html.crashed();
                     self.dirty = true;
+                }
+                Some(PageOf::Artifact) => {
+                    self.artifact.crashed();
+                    self.tell_artifact();
                 }
                 Some(PageOf::Thing(thing)) => {
                     if let Some(large) = self.large.as_mut().filter(|large| large.is(&thing)) {
@@ -1185,6 +1237,7 @@ impl Actor {
                     .goes_to_back(index, open, self.mock.is_none(), now_ms());
                 self.lock.leaves(Moment::now());
                 self.screens.looks_away();
+                self.artifact.pause();
             }
             Ask::MayNotify { on } => self.notifications.may_ring(&self.board, on),
             Ask::RegisterPush { push } => self.notifications.registers(&self.board, push),
@@ -1208,6 +1261,7 @@ impl Actor {
             }
             Ask::Covered { on } => {
                 self.you.covers(on);
+                self.artifact.set_covered(on);
                 self.dirty = true;
             }
             Ask::ToastsVisible { on, frozen } => {
@@ -1273,7 +1327,7 @@ impl Actor {
                         large.page.reply_to_message();
                     }
                 }
-                Some(PageOf::Html) => {}
+                Some(PageOf::Html | PageOf::Artifact) => {}
             },
             Ask::JumpTo { thread, seq, words } => self.page.find(thread, seq, words),
             Ask::JumpToReply { thread } => self.jump_to_reply(thread),
@@ -1346,7 +1400,37 @@ impl Actor {
             Ask::Served { path, of, range } => {
                 return self.serves(id, of, &path, range.as_deref());
             }
-            Ask::Frame { path, of } => return self.frame(id, of, &path),
+            Ask::Frame {
+                path,
+                of,
+                is_doc_nav,
+            } => return self.frame(id, of, &path, is_doc_nav),
+            Ask::OpenArtifact { thread, artifact } => self.open_artifact(thread, artifact),
+            Ask::CloseArtifact => self.close_artifact(),
+            Ask::ArtifactVisible { on } => self.artifact_visible(on),
+            Ask::ArtifactResolveConflict { retry_mine } => {
+                self.resolve_artifact_conflict(retry_mine)
+            }
+            Ask::ArtifactReload => self.reload_artifact(),
+            Ask::ArtifactManage {
+                action,
+                version,
+                expected_version,
+                scope_kind,
+                scope_id,
+            } => self.manage_artifact(
+                &action,
+                version,
+                expected_version,
+                scope_kind.as_deref(),
+                scope_id.as_deref(),
+            ),
+            Ask::SendArtifactMessage {
+                thread,
+                artifact,
+                name,
+                text,
+            } => return self.send_artifact_message(id, thread, artifact, name, text),
             Ask::Jump { typed } => self.jump(typed),
             Ask::Skills {
                 thread,

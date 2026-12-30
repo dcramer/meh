@@ -7,6 +7,7 @@ use meh_link::{
         extensions::GetDrawing,
         files::About,
         icons::GetIcon,
+        living_artifacts::{FollowLivingArtifact, LivingArtifactEvent},
         members::Leave,
         screen::FollowScreen,
         terminals::{FollowTerminal, TerminalNews},
@@ -18,7 +19,7 @@ use meh_link::{
     search::Results,
     shared::State,
 };
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::id::{DeviceId, LivingArtifactId, ThreadId};
 use serde::Deserialize;
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -604,6 +605,49 @@ impl Link {
                     },
                     Err(error) if !error.is_no_answer() => {
                         return drop(out.send(TerminalNews::Closed));
+                    }
+                    Err(_) => {}
+                }
+                patience.wait(&client).await;
+            }
+        })
+    }
+
+    pub fn follow_living_artifact(
+        &self,
+        artifact: LivingArtifactId,
+    ) -> Following<LivingArtifactEvent> {
+        let client = match &self.peer {
+            Peer::Remote(client) => client.clone(),
+            Peer::Fake(_) => return self.following(|_out| async {}),
+        };
+        self.following(move |out| async move {
+            let mut patience = ReconnectBackoff::of_an_app();
+            loop {
+                match client.follow(FollowLivingArtifact { artifact }).await {
+                    Ok(mut stream) => loop {
+                        let event = match stream.next().await {
+                            Ok(event) => event,
+                            Err(ClientError::Unreadable(_)) => continue,
+                            Err(_) => break,
+                        };
+                        patience.connected();
+                        let is_deleted = matches!(event, LivingArtifactEvent::Deleted);
+                        if out.send(event).is_err() || is_deleted {
+                            return;
+                        }
+                    },
+                    Err(error) if !error.is_no_answer() => {
+                        if matches!(
+                            error,
+                            ClientError::Refused {
+                                code: ErrorCode::Gone,
+                                ..
+                            }
+                        ) {
+                            let _ = out.send(LivingArtifactEvent::Deleted);
+                        }
+                        return;
                     }
                     Err(_) => {}
                 }

@@ -15,7 +15,7 @@ use meh_client::{html_page, theme::Theme, toasts::Kind as ToastKind, webview_inb
 use meh_link::api::{Input, ScreenRef, notifications::PushRegistration};
 use meh_proto::{
     extension::{ExtensionId, PageId},
-    id::{DeviceId, FileId, KeyId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{DeviceId, FileId, KeyId, LivingArtifactId, ProfileId, ProjectId, QuestionId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -25,6 +25,7 @@ use std::{collections::BTreeSet, path::PathBuf};
 #[serde(rename_all = "snake_case")]
 pub enum PageOf {
     Html,
+    Artifact,
     #[serde(untagged)]
     Thing(ShownId),
 }
@@ -209,6 +210,37 @@ pub enum Ask {
         path: String,
         #[serde(default)]
         of: Option<PageOf>,
+        #[serde(default)]
+        is_doc_nav: bool,
+    },
+    OpenArtifact {
+        thread: ThreadId,
+        artifact: LivingArtifactId,
+    },
+    CloseArtifact,
+    ArtifactVisible {
+        on: bool,
+    },
+    ArtifactResolveConflict {
+        retry_mine: bool,
+    },
+    ArtifactReload,
+    ArtifactManage {
+        action: String,
+        #[serde(default)]
+        version: Option<u64>,
+        #[serde(default)]
+        expected_version: Option<u64>,
+        #[serde(default)]
+        scope_kind: Option<String>,
+        #[serde(default)]
+        scope_id: Option<String>,
+    },
+    SendArtifactMessage {
+        thread: ThreadId,
+        artifact: LivingArtifactId,
+        name: String,
+        text: String,
     },
     AnswerHtmlConfirmation {
         number: u64,
@@ -494,6 +526,13 @@ impl Ask {
             | Self::PageCrashed { .. }
             | Self::Served { .. }
             | Self::Frame { .. }
+            | Self::OpenArtifact { .. }
+            | Self::CloseArtifact
+            | Self::ArtifactVisible { .. }
+            | Self::ArtifactResolveConflict { .. }
+            | Self::ArtifactReload
+            | Self::ArtifactManage { .. }
+            | Self::SendArtifactMessage { .. }
             | Self::Open { .. }
             | Self::OpenLink { .. }
             | Self::OpenPage { .. }

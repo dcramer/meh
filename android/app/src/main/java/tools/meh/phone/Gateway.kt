@@ -164,6 +164,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     private var things by mutableStateOf<JSONObject?>(null)
     private var thing by mutableStateOf<JSONObject?>(null)
     val html = HtmlPageController(this)
+    val artifact = ArtifactPageController(this)
     var old by mutableStateOf<JSONObject?>(null)
     var clicking by mutableStateOf<Where?>(null)
         private set
@@ -177,6 +178,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val draftCursorAtStart = mutableStateMapOf<String, Int>()
     val attached = mutableStateMapOf<String, List<JSONObject>>()
     val replyTo = mutableStateMapOf<String, ReplyTo>()
+    val artifactOrigin = mutableStateMapOf<String, ArtifactOrigin>()
     var replyPickedFromPanel by mutableStateOf<String?>(null)
     private val arriving = mutableStateMapOf<String, Int>()
     var loaded by mutableStateOf(false)
@@ -614,7 +616,11 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "page" -> runPages[event.str("of")]?.invoke(event.str("js"))
             "reload_page" -> {
                 val of = event.str("of")
-                if (of == HTML) html.handle(event) else pageReloads[of] = (pageReloads[of] ?: 0) + 1
+                when (of) {
+                    HTML -> html.handle(event)
+                    ARTIFACT -> artifact.handle(event)
+                    else -> pageReloads[of] = (pageReloads[of] ?: 0) + 1
+                }
             }
             "waiting" -> {
                 pageWaiting[thread] = event.str("waiting")
@@ -650,6 +656,19 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "looks_are_old" -> if (looking == Where.of(event)) old = event
             "clicking" -> clicking = Where.of(event).takeIf { event.bool("on") }
             "open_html_step", "open_thread_from_html", "open_prompt_from_html", "confirm_html_action" -> html.handle(event)
+            "artifact" -> artifact.handle(event)
+            "prefill_artifact_message" -> {
+                val targetThread = event.str("thread")
+                val id = event.str("artifact")
+                val name = event.str("name")
+                val text = event.str("text")
+                if (targetThread.isNotEmpty() && id.isNotEmpty()) {
+                    artifactOrigin[targetThread] = ArtifactOrigin(id, name)
+                    type(targetThread, text)
+                    typesIn = targetThread
+                    replyPickedFromPanel = targetThread
+                }
+            }
             "answered" -> answered[thread] = true
             "toasts" -> toasts = event.rows("toasts").map(ToastItem::from)
             "drafts" -> {
@@ -747,6 +766,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         thing = null
         hasQueue = false
         html.openPrompt = null
+        artifact.disconnect()
+        artifactOrigin.clear()
         old = null
         clicking = null
         looking = null

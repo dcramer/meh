@@ -526,6 +526,7 @@ final class Gateway {
     var draftCursorAtStart: [String: Int] = [:]
     private(set) var attached: [String: [Attached]] = [:]
     private(set) var replyTo: [String: ReplyTo] = [:]
+    var artifactOrigin: [String: ArtifactOrigin] = [:]
     private var arriving: [String: Int] = [:]
     var dragged = 0
     var touched = 0
@@ -549,6 +550,7 @@ final class Gateway {
     let awake = Awake()
     let looks = Looks()
     let html = HtmlPageController()
+    let artifact = ArtifactPageController()
 
     @ObservationIgnored weak var livePicture: LivePicture?
     @ObservationIgnored let pages = NSMapTable<NSString, PageHost>.strongToWeakObjects()
@@ -583,6 +585,7 @@ final class Gateway {
         lock.start(gateway: self)
         looks.start(gateway: self)
         html.start(gateway: self)
+        artifact.start(gateway: self)
         sayZone()
         if let scenario = Self.scenario {
             let instant = UserDefaults.standard.bool(forKey: "MehMockInstant")
@@ -1045,6 +1048,17 @@ final class Gateway {
         case "open_thread_from_html": html.handle(openThread: said)
         case "open_prompt_from_html": html.handle(openPrompt: said)
         case "confirm_html_action": html.handle(confirm: said)
+        case "artifact": artifact.handle(data: data)
+        case "prefill_artifact_message":
+            if let thread = said["thread"] as? String,
+               let id = said["artifact"] as? String,
+               let name = said["name"] as? String,
+               let text = said["text"] as? String {
+                artifactOrigin[thread] = ArtifactOrigin(artifact: id, name: name)
+                type(text, in: thread)
+                typesIn = thread
+                replyPickedFromPanel = thread
+            }
         case "alert":
             guard let threads = said["threads"] as? [String], !threads.isEmpty else { return }
             alerted?(
@@ -1189,6 +1203,8 @@ final class Gateway {
         exports.clear()
         looks.leavesItsGateway()
         html.disconnect()
+        artifact.disconnect()
+        artifactOrigin.removeAll()
     }
 
     private static let decoder: JSONDecoder = {

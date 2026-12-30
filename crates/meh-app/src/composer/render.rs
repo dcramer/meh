@@ -268,6 +268,7 @@ impl Shell {
             )
             .p(px(11.))
             .children(self.render_reply_to(window, cx))
+            .children(self.render_artifact_origin(cx))
             .children(self.render_attached(cx))
             .child(
                 div()
@@ -413,6 +414,63 @@ impl Shell {
                     .children(notice.map(|notice| notice.px(px(0.)).py(px(0.)))),
             )
             .children(peek)
+    }
+
+    fn render_artifact_origin(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let At::Thread(thread) = self.at else {
+            return None;
+        };
+        let (_, origin) = self
+            .composer
+            .artifact_origin
+            .as_ref()
+            .filter(|(t, _)| *t == thread)?;
+        let look = look(cx);
+        let clear = ui::icon_button(
+            "clear-artifact-origin",
+            "x",
+            "Remove artifact attribution",
+            &self.holes,
+            cx,
+        )
+        .size(px(22.))
+        .on_click(cx.listener(|shell, _, _, cx| {
+            shell.composer.artifact_origin = None;
+            cx.notify();
+        }));
+        Some(
+            div()
+                .id("composer-artifact-origin")
+                .named(format!("From artifact {}", origin.name))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(6.))
+                .rounded(px(8.))
+                .bg(look.raise_2)
+                .child(
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(ui::CONTROL)
+                        .child(ui::icon("layout-grid").text_color(look.quiet))
+                        .child(div().text_color(look.quiet).child("From artifact"))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(look.text)
+                                .child(origin.name.clone()),
+                        ),
+                )
+                .child(clear)
+                .into_any_element(),
+        )
     }
 
     fn render_reply_to(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {

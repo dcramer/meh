@@ -1,0 +1,506 @@
+use super::{Actor, Done};
+use meh_client::artifact_host::ArtifactAction;
+use meh_link::{
+    api::{
+        ErrorCode,
+        living_artifacts::{
+            LivingArtifactEvent, ManageArtifactAction, ManageLivingArtifact,
+            MutateLivingArtifactState, ReadLivingArtifact, ReadLivingArtifactReply,
+            ReportLivingArtifactDiagnostic,
+        },
+    },
+    client::ClientError,
+};
+use meh_proto::{
+    id::{DeviceId, LivingArtifactId, ThreadId},
+    living_artifact::{
+        ArtifactMessageOrigin, LivingArtifactScope, LivingArtifactSummary, StateMutationOutcome,
+    },
+};
+use serde_json::{Value, json};
+
+impl Actor {
+    pub(super) fn tell_artifact(&self) {
+        self.tell(self.artifact.snapshot_json(&self.board));
+    }
+
+    pub(super) fn open_artifact(&mut self, thread: ThreadId, artifact: LivingArtifactId) {
+        self.artifact.open(thread, artifact);
+        self.artifact.set_look(&self.look);
+        self.tell_artifact();
+        self.fetch_artifact();
+        self.follow_artifact();
+        self.drain_artifact_mutations();
+    }
+
+    pub(super) fn close_artifact(&mut self) {
+        self.artifact.close();
+        self.tell_artifact();
+    }
+
+    pub(super) fn artifact_visible(&mut self, on: bool) {
+        self.artifact.set_visible(on);
+        if on && self.artifact.active().is_some() {
+            if let Some(gateway) = self.board.link.as_ref().map(|l| l.paired().gateway) {
+                self.artifact
+                    .sync_host(gateway, &mut self.board, &self.look);
+            }
+            self.drain_artifact_mutations();
+        }
+    }
+
+    pub(super) fn fetch_artifact(&mut self) {
+        let Some((_, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let Some(link) = self.board.link.clone() else {
+            self.artifact.set_loading(false);
+            self.artifact
+                .set_error(Some("Not connected to gateway".to_owned()));
+            self.tell_artifact();
+            return;
+        };
+        let gateway = link.paired().gateway;
+        let known_hashes = self.board.artifacts().known_hashes();
+        let generation = self.artifact.generation();
+        self.artifact.set_loading(true);
+        self.artifact.set_error(None);
+        self.tell_artifact();
+        let done = self.done.clone();
+        let handle = self.runtime.spawn(async move {
+            let reply = link
+                .tell(ReadLivingArtifact {
+                    artifact,
+                    version: None,
+                    known_state_rev: None,
+                    known_hashes,
+                })
+                .await;
+            let _ = done.send(Done::ArtifactRead(generation, gateway, artifact, reply));
+        });
+        self.artifact.set_fetch_abort(Some(handle.abort_handle()));
+    }
+
+    pub(super) fn follow_artifact(&mut self) {
+        let Some((_, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let Some(link) = self.board.link.clone() else {
+            return;
+        };
+        let gateway = link.paired().gateway;
+        let generation = self
+            .board
+            .artifacts_mut()
+            .next_subscription_generation(gateway, artifact);
+        self.artifact.set_follow_generation(generation);
+        let mut following = link.follow_living_artifact(artifact);
+        let done = self.done.clone();
+        let handle = self.runtime.spawn(async move {
+            while let Some(event) = following.news.recv().await {
+                let is_deleted = matches!(event, LivingArtifactEvent::Deleted);
+                if done
+                    .send(Done::ArtifactEvent(generation, gateway, artifact, event))
+                    .is_err()
+                    || is_deleted
+                {
+                    break;
+                }
+            }
+        });
+        self.artifact.set_follow_abort(Some(handle.abort_handle()));
+    }
+
+    pub(super) fn drain_artifact_mutations(&mut self) {
+        if self.artifact.is_draining() {
+            return;
+        }
+        let Some((_, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let Some(link) = self.board.link.clone() else {
+            return;
+        };
+        let gateway = link.paired().gateway;
+        let Some(mutation) = self
+            .board
+            .artifacts_mut()
+            .next_mutation_to_send(gateway, artifact)
+        else {
+            return;
+        };
+        self.artifact.set_draining(true);
+        let op_id = mutation.operation_id.clone();
+        let done = self.done.clone();
+        let handle = self.runtime.spawn(async move {
+            let res = link
+                .tell(MutateLivingArtifactState { artifact, mutation })
+                .await;
+            let _ = done.send(Done::ArtifactMutation(gateway, artifact, op_id, res));
+        });
+        self.artifact.set_drain_abort(Some(handle.abort_handle()));
+    }
+
+    pub(super) fn finish_artifact_read(
+        &mut self,
+        generation: u64,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+        reply: Result<ReadLivingArtifactReply, ClientError>,
+    ) {
+        if self.artifact.generation() != generation
+            || self.artifact.active().map(|(_, id)| id) != Some(artifact)
+        {
+            return;
+        }
+        self.artifact.set_loading(false);
+        match reply {
+            Ok(reply) => {
+                self.artifact.set_deleted(false);
+                self.artifact.set_error(None);
+                self.artifact
+                    .set_loaded_version(Some(reply.summary.latest_version));
+                self.board
+                    .artifacts_mut()
+                    .apply_read_reply(gateway, artifact, reply);
+                self.artifact
+                    .sync_host(gateway, &mut self.board, &self.look);
+                self.drain_artifact_mutations();
+            }
+            Err(ClientError::Refused {
+                code: ErrorCode::Gone,
+                ..
+            }) => {
+                self.artifact.set_deleted(true);
+            }
+            Err(err) => {
+                self.artifact.set_error(Some(err.to_string()));
+            }
+        }
+        self.tell_artifact();
+    }
+
+    pub(super) fn finish_artifact_event(
+        &mut self,
+        generation: u64,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+        event: LivingArtifactEvent,
+    ) {
+        if self.artifact.follow_generation() != generation
+            || self.artifact.active().map(|(_, id)| id) != Some(artifact)
+        {
+            return;
+        }
+        let is_deleted = matches!(event, LivingArtifactEvent::Deleted);
+        let Some(delta) = self
+            .board
+            .artifacts_mut()
+            .apply_event(gateway, artifact, generation, event)
+        else {
+            return;
+        };
+        if delta.deleted || is_deleted {
+            self.artifact.set_deleted(true);
+            self.tell_artifact();
+            return;
+        }
+        if delta.reload_content {
+            self.fetch_artifact();
+        } else if delta.state_changed {
+            self.artifact.push_state(gateway, &self.board);
+        }
+        self.tell_artifact();
+    }
+
+    pub(super) fn finish_artifact_mutation(
+        &mut self,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+        op_id: String,
+        outcome: Result<StateMutationOutcome, ClientError>,
+    ) {
+        self.artifact.set_draining(false);
+        let continue_draining = match outcome {
+            Ok(outcome) => {
+                let is_conflict = matches!(outcome, StateMutationOutcome::Conflict { .. });
+                self.board
+                    .artifacts_mut()
+                    .finish_mutation_outcome(gateway, artifact, &op_id, outcome);
+                !is_conflict
+            }
+            Err(_) => {
+                self.board
+                    .artifacts_mut()
+                    .finish_mutation_transport_error(gateway, artifact, &op_id);
+                false
+            }
+        };
+        if self.artifact.active().map(|(_, id)| id) == Some(artifact) {
+            self.artifact.push_state(gateway, &self.board);
+            self.tell_artifact();
+            if continue_draining {
+                self.drain_artifact_mutations();
+            }
+        }
+    }
+
+    pub(super) fn finish_artifact_managed(
+        &mut self,
+        generation: u64,
+        artifact: LivingArtifactId,
+        reload_after: bool,
+        res: Result<LivingArtifactSummary, ClientError>,
+    ) {
+        match res {
+            Ok(_) => {
+                if reload_after
+                    && self.artifact.generation() == generation
+                    && self.artifact.active().map(|(_, id)| id) == Some(artifact)
+                {
+                    self.fetch_artifact();
+                } else {
+                    self.tell_artifact();
+                }
+            }
+            Err(err) => {
+                self.toast_cant(&err.to_string());
+            }
+        }
+    }
+
+    pub(super) fn resolve_artifact_conflict(&mut self, retry_mine: bool) {
+        let Some((_, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let Some(gateway) = self.board.link.as_ref().map(|l| l.paired().gateway) else {
+            return;
+        };
+        if retry_mine {
+            if let Err(why) = self
+                .board
+                .artifacts_mut()
+                .resolve_retry_mine(gateway, artifact)
+            {
+                self.toast_cant(&why);
+                return;
+            }
+            self.artifact.push_state(gateway, &self.board);
+            self.drain_artifact_mutations();
+        } else {
+            self.board
+                .artifacts_mut()
+                .resolve_use_latest(gateway, artifact);
+            self.artifact.push_state(gateway, &self.board);
+        }
+        self.tell_artifact();
+    }
+
+    pub(super) fn reload_artifact(&mut self) {
+        self.artifact.reload();
+        self.fetch_artifact();
+    }
+
+    pub(super) fn manage_artifact(
+        &mut self,
+        action: &str,
+        version: Option<u64>,
+        expected_version: Option<u64>,
+        scope_kind: Option<&str>,
+        scope_id: Option<&str>,
+    ) {
+        let Some((_, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let Some(link) = self.board.link.clone() else {
+            return;
+        };
+        let parsed = match action {
+            "archive" => Some((ManageArtifactAction::Archive, false)),
+            "restore_archived" => Some((ManageArtifactAction::RestoreArchived, true)),
+            "restore_version" => version.map(|v| {
+                (
+                    ManageArtifactAction::RestoreVersion {
+                        version: v,
+                        expected_version,
+                    },
+                    true,
+                )
+            }),
+            "promote" => scope_kind
+                .zip(scope_id)
+                .and_then(|(k, id)| LivingArtifactScope::from_parts(k, id).ok())
+                .map(|target| (ManageArtifactAction::Promote { target }, false)),
+            _ => None,
+        };
+        let Some((manage_action, reload_after)) = parsed else {
+            return;
+        };
+        let generation = self.artifact.generation();
+        let done = self.done.clone();
+        self.runtime.spawn(async move {
+            let res = link
+                .tell(ManageLivingArtifact {
+                    artifact,
+                    action: manage_action,
+                })
+                .await;
+            let _ = done.send(Done::ArtifactManaged(
+                generation,
+                artifact,
+                reload_after,
+                res,
+            ));
+        });
+    }
+
+    pub(super) fn handle_artifact_message(&mut self, said: &Value) {
+        let Some(action) = self.artifact.handle_message(said) else {
+            return;
+        };
+        let Some((thread, artifact)) = self.artifact.active() else {
+            return;
+        };
+        match action {
+            ArtifactAction::Loaded => {
+                self.tell_artifact();
+            }
+            ArtifactAction::StateMutate {
+                request: req, ops, ..
+            } => {
+                let Some(gateway) = self.board.link.as_ref().map(|l| l.paired().gateway) else {
+                    self.artifact
+                        .reject_request(req, "Not connected to gateway");
+                    return;
+                };
+                match self
+                    .board
+                    .artifacts_mut()
+                    .enqueue_mutation(gateway, artifact, ops)
+                {
+                    Ok(()) => {
+                        if let Some(entry) = self.board.artifacts().entry(gateway, artifact) {
+                            self.artifact.resolve_state(
+                                req,
+                                entry.optimistic_state(),
+                                entry.confirmed_rev,
+                                entry.confirmed_schema_version,
+                                entry.pending.len(),
+                                entry.conflict().is_some(),
+                            );
+                        } else {
+                            self.artifact.resolve_ok(req);
+                        }
+                        self.drain_artifact_mutations();
+                        self.tell_artifact();
+                    }
+                    Err(why) => {
+                        self.artifact.reject_request(req, &why);
+                    }
+                }
+            }
+            ArtifactAction::PrefillComposer {
+                request: req,
+                artifact,
+                name,
+                text,
+            } => {
+                self.tell(json!({
+                    "heard": "prefill_artifact_message",
+                    "thread": thread,
+                    "artifact": artifact,
+                    "name": name,
+                    "text": text,
+                }));
+                self.artifact.resolve_ok(req);
+            }
+            ArtifactAction::Copy { request: req, text } => {
+                self.tell(json!({"heard": "copy", "text": text}));
+                self.artifact.resolve_ok(req);
+            }
+            ArtifactAction::Download {
+                request: req,
+                name,
+                bytes,
+                ..
+            } => {
+                let dir = self.home.join("downloads");
+                let _ = std::fs::create_dir_all(&dir);
+                let path = dir.join(&name);
+                match std::fs::write(&path, &bytes) {
+                    Ok(()) => {
+                        self.tell(json!({
+                            "heard": "save",
+                            "path": path.to_string_lossy(),
+                        }));
+                        self.artifact.resolve_ok(req);
+                    }
+                    Err(err) => {
+                        let why = format!("Couldn't save {name}: {err}");
+                        self.artifact.reject_request(req, &why);
+                        self.toast_cant(&why);
+                    }
+                }
+            }
+            ArtifactAction::ReportDiagnostic {
+                artifact,
+                version,
+                message,
+                source,
+                line,
+            } => {
+                if let Some(link) = self.board.link.clone() {
+                    self.runtime.spawn(async move {
+                        let _ = link
+                            .tell(ReportLivingArtifactDiagnostic {
+                                artifact,
+                                version,
+                                message,
+                                source,
+                                line,
+                            })
+                            .await;
+                    });
+                }
+            }
+            ArtifactAction::KeyDown { .. }
+            | ArtifactAction::KeyUp(_)
+            | ArtifactAction::CoverPressed
+            | ArtifactAction::PointerDown => {}
+        }
+    }
+
+    pub(super) fn send_artifact_message(
+        &mut self,
+        id: Option<u64>,
+        thread: ThreadId,
+        artifact: LivingArtifactId,
+        name: String,
+        text: String,
+    ) {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return self.reply(id, Err("Message cannot be empty".into()));
+        }
+        let origin = ArtifactMessageOrigin { artifact, name };
+        let draft_origin = self
+            .board
+            .drafts()
+            .written(&meh_client::drafts::Of::Thread(thread), trimmed, &[])
+            .ok()
+            .and_then(|written| written.origin);
+        let sent = self.page.write_artifact_message(
+            &mut self.board,
+            thread,
+            origin,
+            trimmed,
+            draft_origin,
+            true,
+        );
+        if sent.is_none() {
+            return self.reply(id, Err("Couldn't send message".into()));
+        }
+        self.dirty = true;
+        self.reply(id, Ok(Value::Null));
+    }
+}

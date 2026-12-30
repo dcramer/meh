@@ -307,6 +307,24 @@ impl Overview {
         let new = listed.whats_new.as_ref();
         let new = new.map_or(&[][..], UnseenItems::things).iter();
         let mut new = new.filter(|its| !is_only_for_a_computer(its));
+        let artifacts: Vec<Value> = meh_client::artifact_store::thread_artifacts(index, on.thread)
+            .into_iter()
+            .map(|summary| {
+                let scope = match summary.scope {
+                    meh_proto::living_artifact::LivingArtifactScope::Thread(_) => "",
+                    meh_proto::living_artifact::LivingArtifactScope::Space(_) => "Space",
+                    meh_proto::living_artifact::LivingArtifactScope::Project(_) => "Project",
+                };
+                json!({
+                    "id": summary.id,
+                    "name": summary.name,
+                    "icon": summary.icon.as_deref().unwrap_or("layout-grid"),
+                    "scope": scope,
+                    "has_errors": summary.has_errors,
+                    "when": age(summary.updated_at_ms, now_ms()),
+                })
+            })
+            .collect();
         let has_older_news = new.any(|its| !shown_keys.contains(&Tab::thing(its).key));
         json!({
             "heard": "overview",
@@ -314,6 +332,7 @@ impl Overview {
             "panels": panels,
             "space": space.map(|its| details(index, its)),
             "subthreads": subthreads,
+            "artifacts": artifacts,
             "from": from(index, listed),
             "live": rows(&made.live, listed),
             "things": rows(&made.things, listed),

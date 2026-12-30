@@ -273,6 +273,43 @@ impl Shell {
         });
     }
 
+    pub(super) fn open_where(
+        &mut self,
+        tab: Tab,
+        initial_at: Option<Value>,
+        mode: SplitOpen,
+        in_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(existing) = self.existing_sibling_row_tab(&tab.key, cx) {
+            let target_card = match &existing {
+                RowTab::Item { owner, key } => Some(CardId::new(*owner, key.clone())),
+                RowTab::Thread(_) => None,
+            };
+            self.select_row_tab(existing, window, cx);
+            if let (Some(id), Some(at)) = (target_card, initial_at)
+                && let Some(card) = self.cards.get_mut(&id)
+            {
+                card.open_at(at, window, cx);
+            }
+            return;
+        }
+        if !in_tab && self.side.tabs.has_main(&tab.key) {
+            self.open_main_tab_at(tab, initial_at, window, cx);
+            return;
+        }
+        if !in_tab && self.side.tabs.has_split_key(&tab.key) {
+            self.open_split_tab_at(tab, initial_at, mode, window, cx);
+            return;
+        }
+        if in_tab || self.is_on_main_tab() {
+            self.open_main_tab_at(tab, initial_at, window, cx);
+        } else {
+            self.open_split_tab_at(tab, initial_at, mode, window, cx);
+        }
+    }
+
     pub(super) fn open_tab_where(
         &mut self,
         tab: Tab,
@@ -280,12 +317,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if in_tab || self.is_on_main_tab() {
-            self.open_main_tab_at(tab, None, window, cx);
-        } else {
-            let mode = default_split_mode(&tab.key);
-            self.open_split_tab_at(tab, None, mode, window, cx);
-        }
+        let mode = default_split_mode(&tab.key);
+        self.open_where(tab, None, mode, in_tab, window, cx);
     }
 
     pub(crate) fn open_split_tab(
@@ -307,11 +340,14 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let initial = Some(json!({ "edit": edit }));
-        if in_tab || self.is_on_main_tab() {
-            self.open_main_tab_at(Tab::space(panel), initial, window, cx);
-        } else {
-            self.open_split_tab_at(Tab::space(panel), initial, SplitOpen::Pinned, window, cx);
-        }
+        self.open_where(
+            Tab::space(panel),
+            initial,
+            SplitOpen::Pinned,
+            in_tab,
+            window,
+            cx,
+        );
     }
 
     pub(crate) fn open_space_files(
@@ -322,17 +358,38 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let at = path.map(|path| json!({ "path": path }));
-        if in_tab || self.is_on_main_tab() {
-            self.open_main_tab_at(Tab::space(SpacePanel::Files), at, window, cx);
-        } else {
-            self.open_split_tab_at(
-                Tab::space(SpacePanel::Files),
-                at,
-                SplitOpen::Pinned,
-                window,
-                cx,
-            );
+        self.open_where(
+            Tab::space(SpacePanel::Files),
+            at,
+            SplitOpen::Pinned,
+            in_tab,
+            window,
+            cx,
+        );
+    }
+
+    pub(crate) fn existing_sibling_row_tab(&self, key: &Key, cx: &App) -> Option<RowTab> {
+        let is_shared = matches!(
+            key,
+            Key::Artifact(_)
+                | Key::Space(_)
+                | Key::File(_)
+                | Key::Picture(_)
+                | Key::Page(_)
+                | Key::PullRequest(_)
+        );
+        if !is_shared {
+            return None;
         }
+        let current = self.side.thread?;
+        let (_, entries) = self.row_tabs(cx)?;
+        entries.into_iter().find(|entry| {
+            matches!(
+                entry,
+                RowTab::Item { owner, key: existing }
+                    if *owner != current && is_same_key(existing, key)
+            )
+        })
     }
 
     fn open_main_tab_at(
@@ -342,6 +399,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(existing) = self.existing_sibling_row_tab(&tab.key, cx) {
+            self.select_row_tab(existing, window, cx);
+            return;
+        }
         self.side.clicked = None;
         self.side.subthreads = AllSubthreads::default();
         let key = self.side.tabs.open_in_main(tab);
@@ -370,6 +431,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(existing) = self.existing_sibling_row_tab(&tab.key, cx) {
+            self.select_row_tab(existing, window, cx);
+            return;
+        }
         self.side.clicked = None;
         self.side.subthreads = AllSubthreads::default();
         let narrow = self.is_narrow_workspace(window);
@@ -829,11 +894,7 @@ impl Shell {
         }
         let key = Key::Tool(plugin.id.clone());
         let tab = Tab::new(key, &plugin.name, icon_or_puzzle(&plugin.icon));
-        if in_tab || self.is_on_main_tab() {
-            self.open_main_tab_at(tab, initial_at, window, cx);
-        } else {
-            self.open_split_tab_at(tab, initial_at, SplitOpen::Pinned, window, cx);
-        }
+        self.open_where(tab, initial_at, SplitOpen::Pinned, in_tab, window, cx);
     }
 
     pub fn open_pull_requests_where(

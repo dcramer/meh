@@ -90,10 +90,12 @@ impl Shell {
         let work = self.render_work(changes.as_deref(), window, cx);
         let running = self.render_running(&up, &new_items, window, cx);
         let subthreads = self.render_subthreads(cx);
+        let living_artifacts = self.render_living_artifacts(window, cx);
         let made = self.render_made(&up, &new_items, window, cx);
         let is_empty = work.is_none()
             && running.is_none()
             && subthreads.is_none()
+            && living_artifacts.is_none()
             && made.is_none()
             && say.is_empty();
         let trouble = self.side_trouble(cx);
@@ -120,6 +122,7 @@ impl Shell {
                         .when(is_heard, |body| {
                             body.children(work)
                                 .children(running)
+                                .children(living_artifacts)
                                 .children(made)
                                 .when(!say.is_empty(), |body| body.child(list(say)))
                                 .children(tools)
@@ -130,6 +133,7 @@ impl Shell {
                             .children(work)
                             .children(running)
                             .children(subthreads)
+                            .children(living_artifacts)
                             .children(made)
                             .when(!say.is_empty(), |body| body.child(list(say)))
                             .when(is_empty, |body| {
@@ -674,6 +678,70 @@ impl Shell {
             }
         });
         lines.collect()
+    }
+
+    fn render_living_artifacts(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let thread = self.side.thread?;
+        let summaries: Vec<meh_proto::living_artifact::LivingArtifactSummary> = {
+            let hub = self.hub.read(cx);
+            meh_client::artifact_store::thread_artifacts(&hub.index, thread)
+                .into_iter()
+                .cloned()
+                .collect()
+        };
+        if summaries.is_empty() {
+            return None;
+        }
+        let rows: Vec<AnyElement> = summaries
+            .into_iter()
+            .enumerate()
+            .map(|(at, summary)| {
+                let more = match summary.scope {
+                    meh_proto::living_artifact::LivingArtifactScope::Space(_) => {
+                        if summary.has_errors {
+                            "Space · Error".to_owned()
+                        } else {
+                            "Space".to_owned()
+                        }
+                    }
+                    meh_proto::living_artifact::LivingArtifactScope::Project(_) => {
+                        if summary.has_errors {
+                            "Project · Error".to_owned()
+                        } else {
+                            "Project".to_owned()
+                        }
+                    }
+                    meh_proto::living_artifact::LivingArtifactScope::Thread(_) => {
+                        if summary.has_errors {
+                            "Error".to_owned()
+                        } else {
+                            String::new()
+                        }
+                    }
+                };
+                let when = formatting::ago(summary.updated_at_ms, now_ms());
+                let is_new = summary.has_errors;
+                let tab = Tab::artifact(&summary);
+                self.render_opens(
+                    ("living-artifact", at),
+                    OpenRow {
+                        tab,
+                        more,
+                        when,
+                        is_new,
+                        trailing: None,
+                    },
+                    window,
+                    cx,
+                )
+                .into_any_element()
+            })
+            .collect();
+        Some(section(ui::label("Artifacts", cx), rows))
     }
 
     fn render_made(

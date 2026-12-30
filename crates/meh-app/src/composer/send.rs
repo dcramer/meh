@@ -25,6 +25,7 @@ use meh_proto::{
     extension::ExtensionMetadata,
     goal,
     id::{DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
+    living_artifact::ArtifactMessageOrigin,
     thread::ThreadTarget,
 };
 use std::{path::PathBuf, time::Instant};
@@ -85,13 +86,54 @@ impl Shell {
         let Some(listed) = hub.index.threads.get(&thread) else {
             return;
         };
-        let is_goal = goal::is_command(&text) || self.names_a_command(&text);
+        let target = listed.target;
         let asks = listed.summary.question.is_some();
+        let artifact_origin = self
+            .composer
+            .artifact_origin
+            .as_ref()
+            .filter(|(t, _)| *t == thread)
+            .map(|(_, origin)| origin.clone());
+        if let Some(origin) = artifact_origin {
+            if !self.attached(cx).is_empty() {
+                return self.cant("Artifact messages can't include attachments.", cx);
+            }
+            if !self.can_write_to(thread, window, cx) {
+                return;
+            }
+            let on_tab = self.has_active_tab();
+            let draft_origin = self
+                .hub
+                .read(cx)
+                .drafts()
+                .written(&Of::Thread(thread), &text, &[])
+                .ok()
+                .and_then(|written| written.origin);
+            self.composer.artifact_origin = None;
+            let sent = self.page.update(cx, |page, cx| {
+                page.with_board(cx, |conversation, board| {
+                    conversation.write_artifact_message(
+                        board,
+                        thread,
+                        origin,
+                        text,
+                        draft_origin,
+                        !on_tab,
+                    )
+                })
+            });
+            if sent.is_some() {
+                self.remember_project(target, cx);
+                self.composer.focus(window, cx);
+                self.follow_draft(window, cx);
+            }
+            return;
+        }
+        let is_goal = goal::is_command(&text) || self.names_a_command(&text);
         let is_answer = asks
             && !is_goal
             && self.attached(cx).is_empty()
             && self.explicit_reply_to(cx).is_none();
-        let target = listed.target;
         if is_answer {
             let replied = self.page.update(cx, |page, cx| {
                 page.with_board(cx, |conversation, board| conversation.reply(board, &text))
@@ -112,6 +154,26 @@ impl Shell {
         self.remember_project(target, cx);
         self.composer.focus(window, cx);
         self.follow_draft(window, cx);
+    }
+
+    pub fn prefill_artifact_message(
+        &mut self,
+        thread: ThreadId,
+        origin: ArtifactMessageOrigin,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.at != At::Thread(thread) {
+            self.go(At::Thread(thread), window, cx);
+        }
+        self.composer.artifact_origin = Some((thread, origin));
+        self.composer.field().update(cx, |field, cx| {
+            field.set_value(&text, window, cx);
+        });
+        self.composer_changed(cx);
+        self.composer.focus(window, cx);
+        cx.notify();
     }
 
     pub fn says_from_a_screen(

@@ -194,6 +194,25 @@ impl Shell {
                     self.open_resource(thread, at, in_tab, window, cx);
                 }
             }
+            Opens::Artifact => {
+                if let Ok(id) = detail.parse::<meh_proto::id::LivingArtifactId>() {
+                    let tab = self
+                        .hub
+                        .read(cx)
+                        .index
+                        .living_artifacts
+                        .get(&id)
+                        .map(meh_client::tabs::Tab::artifact)
+                        .unwrap_or_else(|| {
+                            meh_client::tabs::Tab::new(
+                                meh_client::tabs::Key::Artifact(id),
+                                "Artifact",
+                                "layout-grid",
+                            )
+                        });
+                    self.open_tab_where(tab, in_tab, window, cx);
+                }
+            }
         }
     }
 

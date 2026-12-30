@@ -702,6 +702,7 @@ fn tells() -> String {
             thread,
             title: "text".into(),
         }),
+        artifact: None,
         reply_to: None,
         version: 1,
     };

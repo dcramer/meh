@@ -658,6 +658,10 @@ impl Shell {
                         self.move_main_tab_to_split(&tab.key, Some(dest), window, cx);
                     }
                     DragFrom::Overview => {
+                        if let Some(existing) = self.existing_sibling_row_tab(&tab.key, cx) {
+                            self.select_row_tab(existing, window, cx);
+                            return;
+                        }
                         if let Key::Tool(id) = &tab.key {
                             self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
                         }
@@ -721,6 +725,11 @@ impl Shell {
                                 if Some(*owner) != self.side.thread {
                                     return;
                                 }
+                                if let Some(existing) = self.existing_sibling_row_tab(&tab.key, cx)
+                                {
+                                    self.select_row_tab(existing, window, cx);
+                                    return;
+                                }
                                 if let Key::Tool(id) = &tab.key {
                                     self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
                                 }
@@ -745,6 +754,10 @@ impl Shell {
                         self.move_main_tab_to_split(&tab.key, None, window, cx);
                     }
                     DragFrom::Overview => {
+                        if let Some(existing) = self.existing_sibling_row_tab(&tab.key, cx) {
+                            self.select_row_tab(existing, window, cx);
+                            return;
+                        }
                         if let Key::Tool(id) = &tab.key {
                             self.hub.update(cx, |hub, cx| hub.note_opened(id, cx));
                         }

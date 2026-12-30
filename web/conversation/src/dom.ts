@@ -73,6 +73,7 @@ const ICONS = {
   paused: ["M8.4 6v12M15.6 6v12", 3.6],
   told: ["M4 12h14M12.5 6.5L18 12l-5.5 5.5", 2],
   heard: ["M20 12H6M11.5 6.5L6 12l5.5 5.5", 2],
+  artifact: ["M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", 1.8],
   stopped: ["M7 7h10v10H7z", 2],
   "git-pull-request": ["M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM6 9v12M21 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM13 6h3a2 2 0 0 1 2 2v7", 2],
   "git-merge": ["M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM6 21V9a9 9 0 0 0 9 9M21 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0z", 2],

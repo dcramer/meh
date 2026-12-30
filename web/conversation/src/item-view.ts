@@ -1,7 +1,7 @@
 import type { Frames } from "./cards/iframe-registry.ts";
 import type { Asking } from "./prompt.ts";
 import type { Asks, WholeSteps } from "./request-cache.ts";
-import type { Block, BlockRef, GalleryItem, Names, PullRequest, Sender } from "./proto.ts";
+import type { ArtifactMessageOrigin, Block, BlockRef, GalleryItem, Names, PullRequest, Sender } from "./proto.ts";
 import { drawCard } from "./cards/card.ts";
 import { type IconName, el, icon, patch, setIcon } from "./dom.ts";
 import { drawFiles } from "./files.ts";
@@ -67,6 +67,13 @@ export function drawThread({ thread, title }: Sender, send: Send): HTMLElement {
 
 export function drawSender(sender: Sender | undefined, send: Send): (Node | string)[] {
   return sender ? ["From ", drawThread(sender, send)] : ["From another thread"];
+}
+
+export function drawArtifact({ artifact, name }: ArtifactMessageOrigin, send: Send): (Node | string)[] {
+  return [
+    "From artifact ",
+    drawLink("Open this artifact", [document.createTextNode(name)], () => send({ call: "openPanel", name: "artifact", detail: artifact })),
+  ];
 }
 
 export function drawNumbered(said: string, pr: PullRequest, send: Send): Node[] {

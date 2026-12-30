@@ -42,6 +42,7 @@ struct Composer: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 ReplyRow(draft: draft)
+                ArtifactOriginRow(draft: draft)
                 AttachedRow(draft: draft)
                 HStack(alignment: .bottom, spacing: 8) {
                     left
@@ -138,6 +139,34 @@ struct Composer: View {
 
 extension String {
     var isBlank: Bool { allSatisfy(\.isWhitespace) }
+}
+
+private struct ArtifactOriginRow: View {
+    let draft: String
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    var body: some View {
+        if let origin = gateway.artifactOrigin[draft] {
+            HStack(spacing: 6) {
+                Icon(name: "layout-grid", size: 14).foregroundStyle(look.faint)
+                Text("From artifact")
+                    .font(.note)
+                    .foregroundStyle(look.quiet)
+                Text(origin.name)
+                    .font(.control)
+                    .foregroundStyle(look.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                IconButton(icon: "x", name: "Remove artifact attribution") {
+                    gateway.artifactOrigin.removeValue(forKey: draft)
+                }
+            }
+            .padding(.leading, 10)
+            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
+        }
+    }
 }
 
 private struct ReplyRow: View {

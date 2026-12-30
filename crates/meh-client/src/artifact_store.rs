@@ -1,9 +1,12 @@
-use meh_link::api::living_artifacts::{LivingArtifactEvent, ReadLivingArtifactReply};
+use meh_link::api::{
+    Index,
+    living_artifacts::{LivingArtifactEvent, ReadLivingArtifactReply},
+};
 use meh_proto::{
-    id::{DeviceId, LivingArtifactId},
+    id::{DeviceId, LivingArtifactId, ThreadId},
     living_artifact::{
-        ArtifactDiagnostic, LivingArtifactSummary, LivingArtifactVersion, StateMutation,
-        StateMutationOutcome, StateOp, apply_state_ops,
+        ArtifactDiagnostic, LivingArtifactScope, LivingArtifactSummary, LivingArtifactVersion,
+        StateMutation, StateMutationOutcome, StateOp, apply_state_ops,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -101,6 +104,32 @@ impl ArtifactEntry {
             schema_mismatch,
         })
     }
+}
+
+pub fn thread_artifacts(index: &Index, thread: ThreadId) -> Vec<&LivingArtifactSummary> {
+    let listed = index.threads.get(&thread);
+    let space = listed.and_then(|t| t.target.space());
+    let project = listed.and_then(|t| t.target.project());
+    let mut rows: Vec<(u8, &LivingArtifactSummary)> = index
+        .living_artifacts
+        .values()
+        .filter(|summary| summary.archived_at_ms.is_none())
+        .filter_map(|summary| {
+            let rank = match summary.scope {
+                LivingArtifactScope::Thread(id) if id == thread => 0,
+                LivingArtifactScope::Space(id) if space == Some(id) => 1,
+                LivingArtifactScope::Project(id) if project == Some(id) => 1,
+                _ => return None,
+            };
+            Some((rank, summary))
+        })
+        .collect();
+    rows.sort_by(|(ra, a), (rb, b)| {
+        ra.cmp(rb)
+            .then_with(|| b.updated_at_ms.cmp(&a.updated_at_ms))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    rows.into_iter().map(|(_, s)| s).collect()
 }
 
 pub struct ArtifactStore {

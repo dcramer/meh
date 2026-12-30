@@ -61,21 +61,23 @@ export class SendingView {
   }
 }
 
-const whose = ({ from, content, reply_to }: Sending) => ({
-  from: from ? "thread" : "you",
+const whose = ({ from, artifact, content, reply_to }: Sending) => ({
+  from: artifact ? "artifact" : from ? "thread" : "you",
   ...(from && { sender: from }),
+  ...(artifact && { artifact }),
   ...(reply_to && { replyTo: reply_to }),
   content: withoutIntroduction(content, from ?? undefined),
 }) as const;
 
-export type SentNow = Pick<Queued, "id" | "from" | "sender" | "content" | "seq" | "replyTo"> & { at_ms: number };
+export type SentNow = Pick<Queued, "id" | "from" | "sender" | "artifact" | "content" | "seq" | "replyTo"> & { at_ms: number };
 
 const itsWords = (message: Sending): SentNow => ({ id: message.id, at_ms: message.at_ms, seq: 0, ...whose(message) });
 
-const itemOf = ({ id, from, sender, content, seq, at_ms, replyTo }: SentNow): ItemOf<"message"> => ({
+const itemOf = ({ id, from, sender, artifact, content, seq, at_ms, replyTo }: SentNow): ItemOf<"message"> => ({
   key: `sending ${id}`,
   from,
   ...(sender && { sender }),
+  ...(artifact && { artifact }),
   ...(replyTo && { replyTo }),
   at: at_ms,
   rev: 0,

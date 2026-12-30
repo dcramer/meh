@@ -40,6 +40,22 @@ struct OverviewPage: View {
                         }
                     }
                 }
+                if let artifacts = shown?.artifacts, !artifacts.isEmpty {
+                    heading("Artifacts")
+                    ForEach(artifacts) { item in
+                        let about = [item.scope, item.hasErrors ? "Error" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                        ListRow(
+                            icon: item.icon,
+                            name: item.name,
+                            about: about,
+                            when: item.when,
+                            isNew: item.hasErrors,
+                            hasChevron: true
+                        ) {
+                            open.path.append(.artifact(id: item.id, name: item.name))
+                        }
+                    }
+                }
                 if let shown, !shown.live.isEmpty || !shown.things.isEmpty {
                     heading(shown.from)
                     ForEach(shown.live + shown.things) { ThingRow(thing: $0, open: $open) }

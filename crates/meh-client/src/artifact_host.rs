@@ -196,6 +196,14 @@ impl<V: View> ArtifactHost<V> {
         self.closed.as_ref().map(|(_, why)| *why)
     }
 
+    pub fn problem(&self) -> Option<&'static str> {
+        self.closed_reason()
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.loaded.as_ref().is_some_and(|loaded| loaded.has_loaded) && self.closed.is_none()
+    }
+
     pub fn set_covered(&mut self, is_covered: bool) {
         if self.is_covered != is_covered {
             self.is_covered = is_covered;
@@ -347,6 +355,36 @@ impl<V: View> ArtifactHost<V> {
 
     pub fn focus(&self) {
         self.send(&FrameCommand::Focus);
+    }
+
+    pub fn update_state(
+        &mut self,
+        state: Value,
+        state_rev: u64,
+        state_schema_version: u32,
+        pending: usize,
+        has_conflict: bool,
+    ) {
+        let Some(loaded) = &mut self.loaded else {
+            return;
+        };
+        let changed = loaded.state != state
+            || loaded.state_rev != state_rev
+            || loaded.state_schema_version != state_schema_version
+            || loaded.pending_count != pending
+            || loaded.has_conflict != has_conflict;
+        loaded.state = state;
+        loaded.state_rev = state_rev;
+        loaded.state_schema_version = state_schema_version;
+        loaded.pending_count = pending;
+        loaded.has_conflict = has_conflict;
+        if changed {
+            if self.paused {
+                self.state_dirty = true;
+            } else {
+                self.post_current_state();
+            }
+        }
     }
 
     pub fn resolve(&mut self, request: ArtifactRequestRef, result: Option<Value>) {

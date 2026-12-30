@@ -27,6 +27,7 @@ use meh_link::shared::Where;
 use meh_proto::{
     event::ModelChoice,
     id::{DeviceId, FileId, ProfileId, SpaceId, ThreadId},
+    living_artifact::ArtifactMessageOrigin,
     thread::ThreadTarget,
 };
 use std::{
@@ -119,6 +120,7 @@ pub struct Composer {
     start: Start,
     added: Option<ProfileId>,
     untouched: Option<String>,
+    artifact_origin: Option<(ThreadId, ArtifactMessageOrigin)>,
     skills: skills::Skills,
 }
 
@@ -183,6 +185,7 @@ impl Composer {
             start: Start::default(),
             added: None,
             untouched: None,
+            artifact_origin: None,
             skills: skills::Skills::default(),
         }
     }

@@ -3111,6 +3111,26 @@ impl<V: View> Conversation<V> {
         Some(id)
     }
 
+    pub fn write_artifact_message(
+        &mut self,
+        board: &mut ClientState,
+        thread: ThreadId,
+        artifact: meh_proto::living_artifact::ArtifactMessageOrigin,
+        text: impl Into<String>,
+        origin: Option<crate::drafts::Origin>,
+        scroll: bool,
+    ) -> Option<MessageId> {
+        let id = board.write_artifact_message(thread, artifact, text, origin)?;
+        self.sends(board, id, || SendTrace::message(thread, id));
+        if self.thread() == Some(thread) {
+            self.shows(board);
+            if scroll {
+                self.latest();
+            }
+        }
+        Some(id)
+    }
+
     pub fn start(
         &mut self,
         board: &mut ClientState,

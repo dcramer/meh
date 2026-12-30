@@ -90,6 +90,9 @@ private fun PanelPages(
                 one == null && panel.isAll -> AllThingsPage(gateway, thread, trail, around)
                 one == null && panel.isSubthreads -> AllSubthreadsPage(gateway, thread, trail, around)
                 one == null -> OverviewPage(gateway, thread, trail, around)
+                one.has("artifact") -> key(page) {
+                    ArtifactPage(gateway, thread, one.str("artifact"), one.str("name"), around)
+                }
                 one.has("thing") -> key(page) { ThingPage(gateway, thread, one, around) }
                 else -> {
                     val screen = one.obj("screen") ?: one.obj("at") ?: return@Box

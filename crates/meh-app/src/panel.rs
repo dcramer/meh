@@ -54,7 +54,8 @@ use meh_link::api::{
     views::{GetPanels, LookAtPanel, Looked, Panels, Saw},
 };
 use meh_proto::{
-    id::{DeviceId, ThreadId},
+    id::{DeviceId, LivingArtifactId, ThreadId},
+    living_artifact::LivingArtifactScope,
     pr::{PULL_REQUEST_PANEL, PrId},
     ui::{TERMINAL_PANEL as TERMINAL, Tab as Plugin, View},
 };
@@ -118,6 +119,7 @@ pub struct Side {
     pub(crate) temp_right_open: bool,
     pub(crate) narrow_pane_open: bool,
     pub(crate) last_kept_tabs: Option<Tabs>,
+    known_thread_artifacts: Option<(ThreadId, BTreeSet<LivingArtifactId>)>,
     overview_scroll: ScrollHandle,
     overviews: VecDeque<(ThreadId, OverviewState)>,
 }
@@ -485,6 +487,13 @@ impl Shell {
                     }
                 }
             }
+            CardEvent::PrefillArtifactMessage {
+                thread,
+                origin,
+                text,
+            } => {
+                self.prefill_artifact_message(*thread, origin.clone(), text.clone(), window, cx);
+            }
             CardEvent::SayBelow(say) => {
                 self.say_below(say, window, cx);
             }
@@ -824,7 +833,56 @@ impl Shell {
         self.side.has_seen_what_it_did(&now.is());
         self.follow_info(cx);
         self.follow_trial(cx);
+        self.follow_living_artifacts(window, cx);
         self.shut_whats_gone(window, cx);
+    }
+
+    fn follow_living_artifacts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = self.side.thread else {
+            self.side.known_thread_artifacts = None;
+            return;
+        };
+        let current: Vec<meh_proto::living_artifact::LivingArtifactSummary> = self
+            .hub
+            .read(cx)
+            .index
+            .living_artifacts
+            .values()
+            .filter(|summary| {
+                summary.archived_at_ms.is_none()
+                    && summary.scope == LivingArtifactScope::Thread(thread)
+            })
+            .cloned()
+            .collect();
+        let current_ids: BTreeSet<LivingArtifactId> = current.iter().map(|s| s.id).collect();
+        let newly_created = match &mut self.side.known_thread_artifacts {
+            Some((seen_thread, seen)) if *seen_thread == thread => {
+                let fresh: Vec<_> = current
+                    .into_iter()
+                    .filter(|summary| !seen.contains(&summary.id))
+                    .collect();
+                *seen = current_ids;
+                fresh
+            }
+            slot => {
+                *slot = Some((thread, current_ids));
+                vec![]
+            }
+        };
+        if let Some(first) = newly_created.into_iter().max_by_key(|s| s.updated_at_ms)
+            && self.at == At::Thread(thread)
+            && !self.is_on_main_tab()
+            && !self.is_right_pane_open()
+            && self.side.tabs.split.is_empty()
+            && !self.is_narrow_workspace(window)
+        {
+            self.open_split_tab(
+                meh_client::tabs::Tab::artifact(&first),
+                meh_client::tabs::SplitOpen::Pinned,
+                window,
+                cx,
+            );
+        }
     }
 
     fn follow_info(&mut self, cx: &mut Context<Self>) {

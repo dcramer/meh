@@ -94,12 +94,35 @@ impl Actor {
         large.map(|large| &large.page)
     }
 
-    pub(super) fn frame(&mut self, id: Option<u64>, of: Option<PageOf>, path: &str) {
+    pub(super) fn frame(
+        &mut self,
+        id: Option<u64>,
+        of: Option<PageOf>,
+        path: &str,
+        is_doc_nav: bool,
+    ) {
         let of = match &of {
             None => None,
             Some(PageOf::Thing(thing)) => Some(thing),
             Some(PageOf::Html) => {
                 let found = frame_json(self.html.server().frame(path));
+                return self.reply(id, Ok(found));
+            }
+            Some(PageOf::Artifact) => {
+                let found = match self.artifact.bundle_server().serve(path, is_doc_nav) {
+                    Some(resp) => json!({
+                        "status": 200,
+                        "mime": resp.mime,
+                        "policy": resp.csp,
+                        "bytes": STANDARD.encode(&resp.body),
+                    }),
+                    None => json!({
+                        "status": 404,
+                        "mime": "text/plain; charset=utf-8",
+                        "policy": "default-src 'none'; sandbox",
+                        "bytes": STANDARD.encode(b"Not here."),
+                    }),
+                };
                 return self.reply(id, Ok(found));
             }
         };
@@ -122,7 +145,7 @@ impl Actor {
         let page = match &of {
             None => self.page_of(None),
             Some(PageOf::Thing(thing)) => self.page_of(Some(thing)),
-            Some(PageOf::Html) => None,
+            Some(PageOf::Html | PageOf::Artifact) => None,
         };
         let Some(page) = page else {
             return self.reply(id, Err(ISNT_THERE.into()));

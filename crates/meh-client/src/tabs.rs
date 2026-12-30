@@ -106,9 +106,51 @@ impl Key {
     }
 }
 
+fn normalize_file_path(raw: &str) -> String {
+    let mut path = raw.trim();
+    while let Some(rest) = path.strip_prefix("./") {
+        path = rest;
+    }
+    let mut out = String::with_capacity(path.len());
+    let mut prev_slash = false;
+    for ch in path.chars() {
+        if ch == '/' {
+            if !prev_slash {
+                out.push('/');
+            }
+            prev_slash = true;
+        } else {
+            out.push(ch);
+            prev_slash = false;
+        }
+    }
+    while out.len() > 1 && out.ends_with('/') {
+        out.pop();
+    }
+    out
+}
+
+fn file_url_path(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("file://localhost")
+        .or_else(|| url.strip_prefix("file://"))?;
+    let path = rest.split(['?', '#']).next().unwrap_or(rest);
+    if path.is_empty() {
+        return None;
+    }
+    Some(normalize_file_path(path))
+}
+
 pub fn is_same_key(one: &Key, other: &Key) -> bool {
     match (one, other) {
         (Key::Page(a), Key::Page(b)) => is_the_same_page(a, b),
+        (Key::File(a) | Key::Picture(a), Key::File(b) | Key::Picture(b)) => {
+            normalize_file_path(a) == normalize_file_path(b)
+        }
+        (Key::Page(u), Key::File(p) | Key::Picture(p))
+        | (Key::File(p) | Key::Picture(p), Key::Page(u)) => {
+            file_url_path(u).is_some_and(|path| path == normalize_file_path(p))
+        }
         _ => one == other,
     }
 }
@@ -220,10 +262,13 @@ impl Tab {
     pub fn thing(its: &Artifact) -> Self {
         let ArtifactRef { seq, index } = its.at;
         let (key, unnamed) = match &its.url {
-            Some(url) => (Key::Page(url.clone()), address(url)),
-            None => (Key::Block { seq, index }, its.kind.word()),
+            Some(url) => match file_url_path(url) {
+                Some(path) => (Key::File(path.clone()), name_of(&path)),
+                None => (Key::Page(url.clone()), address(url).to_owned()),
+            },
+            None => (Key::Block { seq, index }, its.kind.word().to_owned()),
         };
-        let name = its.title.as_deref().unwrap_or(unnamed);
+        let name = its.title.as_deref().unwrap_or(&unnamed);
         let is_the_same_by_its_title = its.url.is_none() && its.used.is_none();
         let shows = its.title.as_ref().filter(|_| is_the_same_by_its_title);
         Self {
@@ -838,6 +883,16 @@ impl Tabs {
     }
 
     pub fn open_in_split(&mut self, tab: Tab) -> Key {
+        if let Some(pos) = self.main.iter().position(|t| is_same_key(&t.key, &tab.key)) {
+            self.remove_main_at(pos);
+            if self
+                .main_at
+                .as_ref()
+                .is_some_and(|cur| is_same_key(cur, &tab.key))
+            {
+                self.main_at = None;
+            }
+        }
         if let Some(existing) = self.split.iter().find(|t| is_same_key(&t.key, &tab.key)) {
             let key = existing.key.clone();
             if self.at.as_ref().is_some_and(|cur| is_same_key(cur, &key)) {
@@ -1021,6 +1076,12 @@ impl Tabs {
             self.active_subthread = None;
             return;
         }
+        if let Some(existing) = self.split.iter().find(|t| is_same_key(&t.key, &tab.key)) {
+            self.split_at = Some(existing.key.clone());
+            self.main_at = None;
+            self.active_subthread = None;
+            return;
+        }
         self.at = Some(tab.key.clone());
         self.open = vec![tab];
     }
@@ -1032,6 +1093,27 @@ impl Tabs {
     pub fn open_in_main(&mut self, tab: Tab) -> Key {
         if self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key)) {
             self.go_home();
+        }
+        if let Some(pos) = self
+            .split
+            .iter()
+            .position(|t| is_same_key(&t.key, &tab.key))
+        {
+            self.split.remove(pos);
+            if self.is_preview(&tab.key) {
+                self.preview = None;
+            }
+            if self
+                .split_at
+                .as_ref()
+                .is_some_and(|cur| is_same_key(cur, &tab.key))
+            {
+                self.split_at = pos
+                    .checked_sub(1)
+                    .and_then(|prev| self.split.get(prev))
+                    .or_else(|| self.split.first())
+                    .map(|t| t.key.clone());
+            }
         }
         if let Some(existing) = self.main.iter().find(|t| is_same_key(&t.key, &tab.key)) {
             let key = existing.key.clone();
@@ -1530,34 +1612,69 @@ impl Tabs {
                 matched = true;
             }
             if !matched
-                && let Some(existing) = self.split.iter_mut().find(|open| open.is_an_earlier(&tab))
+                && let Some(pos) = self.split.iter().position(|open| open.is_an_earlier(&tab))
             {
-                let old = existing.key.clone();
-                if matches!(existing.key, Key::Page(_)) {
-                    (existing.name, existing.icon) = (tab.name.clone(), tab.icon.clone());
+                let old = self.split[pos].key.clone();
+                if matches!(old, Key::Page(_)) {
+                    (self.split[pos].name, self.split[pos].icon) =
+                        (tab.name.clone(), tab.icon.clone());
                 } else {
-                    if self.split_at.as_ref() == Some(&old) {
-                        self.split_at = Some(tab.key.clone());
+                    let already_elsewhere = self
+                        .split
+                        .iter()
+                        .enumerate()
+                        .any(|(i, t)| i != pos && is_same_key(&t.key, &tab.key))
+                        || self.main.iter().any(|t| is_same_key(&t.key, &tab.key));
+                    if already_elsewhere {
+                        self.split.remove(pos);
+                        if self.split_at.as_ref() == Some(&old) {
+                            self.split_at = self.split.first().map(|t| t.key.clone());
+                        }
+                        if self.preview.as_ref().is_some_and(|p| is_same_key(p, &old)) {
+                            self.preview = None;
+                        }
+                    } else {
+                        if self.split_at.as_ref() == Some(&old) {
+                            self.split_at = Some(tab.key.clone());
+                        }
+                        if self.preview.as_ref().is_some_and(|p| is_same_key(p, &old)) {
+                            self.preview = Some(tab.key.clone());
+                        }
+                        self.split[pos] = tab.clone();
                     }
-                    if self.preview.as_ref().is_some_and(|p| is_same_key(p, &old)) {
-                        self.preview = Some(tab.key.clone());
-                    }
-                    *existing = tab.clone();
                 }
                 again.push(old);
                 matched = true;
             }
             if !matched
-                && let Some(existing) = self.main.iter_mut().find(|open| open.is_an_earlier(&tab))
+                && let Some(pos) = self.main.iter().position(|open| open.is_an_earlier(&tab))
             {
-                let old = existing.key.clone();
-                if matches!(existing.key, Key::Page(_)) {
-                    (existing.name, existing.icon) = (tab.name.clone(), tab.icon.clone());
+                let old = self.main[pos].key.clone();
+                if matches!(old, Key::Page(_)) {
+                    (self.main[pos].name, self.main[pos].icon) =
+                        (tab.name.clone(), tab.icon.clone());
                 } else {
-                    if self.main_at.as_ref() == Some(&old) {
-                        self.main_at = Some(tab.key.clone());
+                    let already_elsewhere = self
+                        .main
+                        .iter()
+                        .enumerate()
+                        .any(|(i, t)| i != pos && is_same_key(&t.key, &tab.key))
+                        || self.split.iter().any(|t| is_same_key(&t.key, &tab.key));
+                    if already_elsewhere {
+                        self.remove_main_at(pos);
+                        if self.main_at.as_ref() == Some(&old) {
+                            self.main_at = self
+                                .main
+                                .iter()
+                                .find(|t| is_same_key(&t.key, &tab.key))
+                                .map(|t| t.key.clone());
+                        }
+                    } else {
+                        if self.main_at.as_ref() == Some(&old) {
+                            self.main_at = Some(tab.key.clone());
+                        }
+                        self.main[pos] = tab.clone();
                     }
-                    *existing = tab.clone();
                 }
                 again.push(old);
                 matched = true;
@@ -2101,6 +2218,70 @@ mod tests {
         assert_eq!(restored.main_at, Some(Key::Artifact(id_main)));
         assert_eq!(restored.split_at, Some(Key::Artifact(id_split)));
         assert!(restored.has_split_key(&Key::Artifact(id_split)));
+    }
+
+    #[test]
+    fn opening_same_artifact_or_file_variants_never_duplicates_tabs() {
+        let mut tabs = Tabs::default();
+        let art = LivingArtifactId::made_at(42);
+        tabs.open_split(
+            Tab::new(Key::Artifact(art), "City Map", "map"),
+            SplitOpen::Pinned,
+        );
+        tabs.open_split(
+            Tab::new(Key::Artifact(art), "City Map", "map"),
+            SplitOpen::Pinned,
+        );
+        assert_eq!(tabs.split.len(), 1);
+        assert!(tabs.main.is_empty());
+
+        tabs.open_in_main(Tab::new(Key::Artifact(art), "City Map", "map"));
+        assert!(tabs.split.is_empty());
+        assert_eq!(tabs.main.len(), 1);
+
+        assert_eq!(
+            tabs.open_split(
+                Tab::new(Key::Artifact(art), "City Map", "map"),
+                SplitOpen::Pinned
+            ),
+            OpenedIn::Main(Key::Artifact(art))
+        );
+        assert!(tabs.split.is_empty());
+        assert_eq!(tabs.main.len(), 1);
+
+        tabs.open_in_split(Tab::new(Key::Artifact(art), "City Map", "map"));
+        assert!(tabs.main.is_empty());
+        assert_eq!(tabs.split.len(), 1);
+
+        tabs.open(Tab::new(Key::Artifact(art), "City Map", "map"));
+        assert!(tabs.open.is_empty());
+        assert_eq!(tabs.split.len(), 1);
+
+        let mut file_tabs = Tabs::default();
+        file_tabs.open_split(
+            Tab::file("./maps/build-map.html", CardKind::Code, None),
+            SplitOpen::Pinned,
+        );
+        file_tabs.open_split(
+            Tab::file("maps//build-map.html", CardKind::Code, None),
+            SplitOpen::Pinned,
+        );
+        file_tabs.open_split(
+            Tab::new(Key::Picture("maps/build-map.html".into()), "Map", "image"),
+            SplitOpen::Pinned,
+        );
+        file_tabs.open_split(
+            Tab::new(
+                Key::Page("file://maps/build-map.html".into()),
+                "Map",
+                "globe",
+            ),
+            SplitOpen::Pinned,
+        );
+        assert_eq!(file_tabs.split.len(), 1);
+        file_tabs.open_in_main(Tab::file("maps/build-map.html", CardKind::Code, None));
+        assert!(file_tabs.split.is_empty());
+        assert_eq!(file_tabs.main.len(), 1);
     }
 
     #[test]

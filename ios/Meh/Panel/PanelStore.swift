@@ -57,10 +57,20 @@ struct Overview: Decodable, Equatable, Sendable {
         let note: String
     }
 
+    struct ListedArtifact: Decodable, Equatable, Identifiable, Sendable {
+        let id: String
+        let name: String
+        let icon: String
+        let scope: String
+        let hasErrors: Bool
+        let when: String
+    }
+
     let thread: String
     let panels: [Place]
     let space: Space?
     let subthreads: SubthreadsSection?
+    let artifacts: [ListedArtifact]?
     let from: String
     let live: [ListedThing]
     let things: [ListedThing]

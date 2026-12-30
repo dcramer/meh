@@ -1,0 +1,330 @@
+use crate::phone::ToApp;
+use meh_client::{
+    artifact_host::{
+        ArtifactAction, ArtifactBundleServer, ArtifactHost, ArtifactRequestRef, ArtifactViewInput,
+    },
+    client_state::ClientState,
+    theme::ThemePalette,
+};
+use meh_proto::{
+    id::{DeviceId, LivingArtifactId, ThreadId},
+    living_artifact::{LivingArtifactScope, LivingArtifactSummary},
+};
+use serde_json::{Value, json};
+use std::ops::{Deref, DerefMut};
+use tokio::task::AbortHandle;
+
+pub struct ArtifactView {
+    host: ArtifactHost<ToApp>,
+    active: Option<(ThreadId, LivingArtifactId)>,
+    visible: bool,
+    loading: bool,
+    deleted: bool,
+    error: Option<String>,
+    draining: bool,
+    loaded_version: Option<u64>,
+    generation: u64,
+    follow_generation: u64,
+    fetch_abort: Option<AbortHandle>,
+    follow_abort: Option<AbortHandle>,
+    drain_abort: Option<AbortHandle>,
+}
+
+impl Deref for ArtifactView {
+    type Target = ArtifactHost<ToApp>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.host
+    }
+}
+
+impl DerefMut for ArtifactView {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.host
+    }
+}
+
+impl ArtifactView {
+    pub fn new(to: ToApp) -> Self {
+        let base_url = if cfg!(target_os = "android") {
+            "https://meh-artifact.invalid/".to_owned()
+        } else {
+            "meh-app://frame/".to_owned()
+        };
+        Self {
+            host: ArtifactHost::new(to, base_url, meh_proto::ui::html_page::Platform::Mobile),
+            active: None,
+            visible: false,
+            loading: false,
+            deleted: false,
+            error: None,
+            draining: false,
+            loaded_version: None,
+            generation: 0,
+            follow_generation: 0,
+            fetch_abort: None,
+            follow_abort: None,
+            drain_abort: None,
+        }
+    }
+
+    pub fn bundle_server(&self) -> ArtifactBundleServer {
+        self.host.server()
+    }
+
+    pub fn active(&self) -> Option<(ThreadId, LivingArtifactId)> {
+        self.active
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn follow_generation(&self) -> u64 {
+        self.follow_generation
+    }
+
+    pub fn set_follow_generation(&mut self, gen_id: u64) {
+        self.follow_generation = gen_id;
+    }
+
+    pub fn set_fetch_abort(&mut self, handle: Option<AbortHandle>) {
+        if let Some(old) = self.fetch_abort.replace_opt(handle) {
+            old.abort();
+        }
+    }
+
+    pub fn set_follow_abort(&mut self, handle: Option<AbortHandle>) {
+        if let Some(old) = self.follow_abort.replace_opt(handle) {
+            old.abort();
+        }
+    }
+
+    pub fn set_drain_abort(&mut self, handle: Option<AbortHandle>) {
+        if let Some(old) = self.drain_abort.replace_opt(handle) {
+            old.abort();
+        }
+    }
+
+    pub fn open(&mut self, thread: ThreadId, artifact: LivingArtifactId) -> u64 {
+        self.abort_tasks();
+        self.generation = self.generation.wrapping_add(1);
+        self.active = Some((thread, artifact));
+        self.visible = true;
+        self.loading = true;
+        self.deleted = false;
+        self.error = None;
+        self.draining = false;
+        self.loaded_version = None;
+        self.host.resume();
+        self.generation
+    }
+
+    pub fn close(&mut self) {
+        self.abort_tasks();
+        self.generation = self.generation.wrapping_add(1);
+        self.active = None;
+        self.visible = false;
+        self.loading = false;
+        self.deleted = false;
+        self.error = None;
+        self.draining = false;
+        self.loaded_version = None;
+        self.host.pause();
+        self.host.unload();
+    }
+
+    pub fn set_visible(&mut self, visible: bool) {
+        self.visible = visible;
+        if visible {
+            self.host.resume();
+        } else {
+            self.host.pause();
+        }
+    }
+
+    pub fn set_loading(&mut self, loading: bool) {
+        self.loading = loading;
+    }
+
+    pub fn set_deleted(&mut self, deleted: bool) {
+        self.deleted = deleted;
+        if deleted {
+            self.loading = false;
+            self.error = None;
+            self.host.unload();
+        }
+    }
+
+    pub fn set_error(&mut self, error: Option<String>) {
+        self.error = error;
+    }
+
+    pub fn set_loaded_version(&mut self, version: Option<u64>) {
+        self.loaded_version = version;
+    }
+
+    pub fn is_draining(&self) -> bool {
+        self.draining
+    }
+
+    pub fn set_draining(&mut self, draining: bool) {
+        self.draining = draining;
+    }
+
+    pub fn handle_message(&mut self, message: &Value) -> Option<ArtifactAction> {
+        self.host.handle_message(message)
+    }
+
+    pub fn resolve_ok(&mut self, req: ArtifactRequestRef) {
+        self.host.resolve(req, None);
+    }
+
+    pub fn reject_request(&mut self, req: ArtifactRequestRef, reason: &str) {
+        self.host.reject(req, reason);
+    }
+
+    pub fn resolve_state(
+        &mut self,
+        req: ArtifactRequestRef,
+        state: Value,
+        rev: u64,
+        schema_version: u32,
+        pending: usize,
+        has_conflict: bool,
+    ) {
+        self.host.resolve(
+            req,
+            Some(json!({
+                "state": state,
+                "rev": rev,
+                "schemaVersion": schema_version,
+                "pending": pending,
+                "hasConflict": has_conflict,
+            })),
+        );
+    }
+
+    pub fn sync_host(&mut self, gateway: DeviceId, board: &mut ClientState, look: &ThemePalette) {
+        let Some((_, artifact)) = self.active else {
+            return;
+        };
+        let store = board.artifacts_mut();
+        let Some(files) = store.bundle_files(gateway, artifact) else {
+            return;
+        };
+        let Some(entry) = store.entry(gateway, artifact) else {
+            return;
+        };
+        let Some(summary) = entry.summary.clone() else {
+            return;
+        };
+        self.host.set_look(look);
+        self.host.show(ArtifactViewInput {
+            gateway,
+            summary,
+            files,
+            state: entry.optimistic_state(),
+            state_rev: entry.confirmed_rev,
+            state_schema_version: entry.confirmed_schema_version,
+            pending: entry.pending.len(),
+            has_conflict: entry.conflict().is_some(),
+        });
+    }
+
+    pub fn push_state(&mut self, gateway: DeviceId, board: &ClientState) {
+        let Some((_, artifact)) = self.active else {
+            return;
+        };
+        let Some(entry) = board.artifacts().entry(gateway, artifact) else {
+            return;
+        };
+        self.host.update_state(
+            entry.optimistic_state(),
+            entry.confirmed_rev,
+            entry.confirmed_schema_version,
+            entry.pending.len(),
+            entry.conflict().is_some(),
+        );
+    }
+
+    pub fn snapshot_json(&self, board: &ClientState) -> Value {
+        let Some((thread, artifact)) = self.active else {
+            return json!({"heard": "artifact", "open": false});
+        };
+        let gateway = board.link.as_ref().map(|l| l.paired().gateway);
+        let entry = gateway.and_then(|gw| board.artifacts().entry(gw, artifact));
+        let summary: Option<&LivingArtifactSummary> = entry
+            .and_then(|e| e.summary.as_ref())
+            .or_else(|| board.index.living_artifacts.get(&artifact));
+        let conflict = entry.and_then(|e| e.conflict()).map(|c| {
+            json!({
+                "reason": c.reason,
+                "schema_mismatch": c.schema_mismatch,
+                "pending_count": c.pending_count,
+            })
+        });
+        let scope_label = summary.map(|s| match s.scope {
+            LivingArtifactScope::Thread(_) => "",
+            LivingArtifactScope::Space(_) => "Space",
+            LivingArtifactScope::Project(_) => "Project",
+        });
+        let promote = summary
+            .filter(|s| matches!(s.scope, LivingArtifactScope::Thread(_)))
+            .and_then(|_| board.index.threads.get(&thread))
+            .and_then(|listed| {
+                listed
+                    .target
+                    .space()
+                    .map(|id| ("Keep in space", "space", id.to_string()))
+                    .or_else(|| {
+                        listed
+                            .target
+                            .project()
+                            .map(|id| ("Keep in project", "project", id.to_string()))
+                    })
+            });
+        json!({
+            "heard": "artifact",
+            "open": true,
+            "thread": thread,
+            "artifact": artifact,
+            "name": summary.map(|s| s.name.as_str()).unwrap_or("Artifact"),
+            "icon": summary.and_then(|s| s.icon.as_deref()).unwrap_or("layout-grid"),
+            "version": summary.map(|s| s.latest_version).unwrap_or(0),
+            "scope_label": scope_label.unwrap_or(""),
+            "archived": summary.is_some_and(|s| s.archived_at_ms.is_some()),
+            "deleted": self.deleted,
+            "loading": self.loading && !self.host.is_visible(),
+            "error": self.error.as_deref().or_else(|| self.host.problem()),
+            "conflict": conflict,
+            "promote": promote.map(|(label, kind, id)| json!({
+                "label": label,
+                "scope_kind": kind,
+                "scope_id": id,
+            })),
+        })
+    }
+
+    fn abort_tasks(&mut self) {
+        if let Some(h) = self.fetch_abort.take() {
+            h.abort();
+        }
+        if let Some(h) = self.follow_abort.take() {
+            h.abort();
+        }
+        if let Some(h) = self.drain_abort.take() {
+            h.abort();
+        }
+    }
+}
+
+trait ReplaceOpt<T> {
+    fn replace_opt(&mut self, next: Option<T>) -> Option<T>;
+}
+
+impl<T> ReplaceOpt<T> for Option<T> {
+    fn replace_opt(&mut self, next: Option<T>) -> Option<T> {
+        std::mem::replace(self, next)
+    }
+}

@@ -221,6 +221,29 @@ impl Actor {
                     self.opens_resource(&link, thread, at);
                 }
             }
+            Wants::Panel(Opens::Artifact, detail, _) => {
+                if let Ok(id) = detail.parse::<meh_proto::id::LivingArtifactId>() {
+                    let (name, icon) = self
+                        .board
+                        .index
+                        .living_artifacts
+                        .get(&id)
+                        .map(|s| {
+                            (
+                                s.name.clone(),
+                                s.icon.clone().unwrap_or_else(|| "layout-grid".to_owned()),
+                            )
+                        })
+                        .unwrap_or_else(|| ("Artifact".to_owned(), "layout-grid".to_owned()));
+                    self.tell(json!({
+                        "heard": "open_panel",
+                        "thread": thread,
+                        "artifact": id,
+                        "name": name,
+                        "icon": icon,
+                    }));
+                }
+            }
             Wants::Gallery { items, at, .. } => self.opens_gallery(thread, items, at),
             Wants::Screen(ScreenRef { by, id }, _) => {
                 self.tell(json!({

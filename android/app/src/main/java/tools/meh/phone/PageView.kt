@@ -85,7 +85,7 @@ class WebPage(
     crashed: () -> Unit
 ) : WebView(context) {
     private val run: (String) -> Unit = { js ->
-        evaluateJavascript(js) { if (of == HTML && "\"post\"" in js) hasDrawn() }
+        evaluateJavascript(js) { if ((of == HTML || of == ARTIFACT) && "\"post\"" in js) hasDrawn() }
     }
     private var released = false
     private var isSeen = true
@@ -144,7 +144,7 @@ class WebPage(
     private fun isReady(on: Boolean) {
         when (of) {
             "" -> gateway.loaded = on
-            HTML -> gateway.panelReady = false
+            HTML, ARTIFACT -> gateway.panelReady = false
             else -> gateway.panelReady = on
         }
     }
@@ -165,13 +165,13 @@ class WebPage(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             touched()
-            if (of == HTML) parent?.requestDisallowInterceptTouchEvent(true)
+            if (of == HTML || of == ARTIFACT) parent?.requestDisallowInterceptTouchEvent(true)
         }
         return super.onTouchEvent(event)
     }
 
     override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? {
-        if (of == HTML) return super.startActionMode(callback, type)
+        if (of == HTML || of == ARTIFACT) return super.startActionMode(callback, type)
         val isConversation = of.isEmpty()
         val selection = object : ActionMode.Callback2() {
             private var reply: MenuItem? = null
@@ -228,6 +228,10 @@ private class PageClient(val gateway: Gateway, val of: String, val crashed: () -
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url
+        if (of == ARTIFACT) {
+            val isArtifactBundle = url.scheme == "https" && url.host == "meh-artifact.invalid"
+            return request.isForMainFrame || !isArtifactBundle
+        }
         val isWritten = of != HTML && url.toString() == "about:srcdoc"
         val isOurs = url.scheme == "meh-app" && url.authority == "frame"
         return request.isForMainFrame || !(isWritten || isOurs)
@@ -238,7 +242,34 @@ private class PageClient(val gateway: Gateway, val of: String, val crashed: () -
         val path = url.path.orEmpty()
         if (request.isForMainFrame) {
             if (url.toString() != address || request.method != "GET") return missing()
-            return response("text/html", gateway.context.assets.open(if (of == HTML) "frame.html" else "conversation.html"))
+            val asset = if (of == HTML || of == ARTIFACT) "frame.html" else "conversation.html"
+            return response("text/html", gateway.context.assets.open(asset))
+        }
+        if (of == ARTIFACT) {
+            if (url.scheme != "https" || url.host != "meh-artifact.invalid" || request.method != "GET") {
+                return missing()
+            }
+            val dest = request.requestHeaders?.entries
+                ?.firstOrNull { it.key.equals("sec-fetch-dest", ignoreCase = true) }
+                ?.value
+                ?.lowercase()
+                .orEmpty()
+            val isDocNav = dest == "document" || dest == "iframe"
+            val ask = json("ask" to "frame", "path" to path, "of" to ARTIFACT, "is_doc_nav" to isDocNav)
+            return runCatching {
+                val found = runBlocking { withTimeout(30_000) { gateway.request(ask) as JSONObject } }
+                if (!found.has("bytes")) return missing(found.optInt("status", 404))
+                val bytes = Base64.decode(found.getString("bytes"), Base64.DEFAULT)
+                val mime = found.optString("mime").ifEmpty { "application/octet-stream" }
+                val status = found.optInt("status", 200)
+                response(
+                    mime,
+                    bytes.inputStream(),
+                    found.getString("policy"),
+                    status = status,
+                    isArtifact = true
+                )
+            }.getOrElse { missing() }
         }
         if (of == HTML && url.scheme != "meh-app") return missing()
         if (url.scheme == "https") {
@@ -293,7 +324,8 @@ private class PageClient(val gateway: Gateway, val of: String, val crashed: () -
         status: Int = 200,
         contentRange: String? = null,
         acceptRanges: Boolean = false,
-        contentLength: Long? = null
+        contentLength: Long? = null,
+        isArtifact: Boolean = false
     ): WebResourceResponse {
         val headers = mutableMapOf(
             "X-Content-Type-Options" to "nosniff",
@@ -301,10 +333,19 @@ private class PageClient(val gateway: Gateway, val of: String, val crashed: () -
             "Permissions-Policy" to "camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=()"
         )
         if (policy != null) headers["Content-Security-Policy"] = policy
+        if (isArtifact) {
+            headers["Referrer-Policy"] = "no-referrer"
+            headers["Access-Control-Allow-Origin"] = "*"
+        }
         if (acceptRanges) headers["Accept-Ranges"] = "bytes"
         if (contentRange != null) headers["Content-Range"] = contentRange
         if (contentLength != null) headers["Content-Length"] = contentLength.toString()
-        val reason = if (status == 206) "Partial Content" else "OK"
+        val reason = when (status) {
+            206 -> "Partial Content"
+            403 -> "Forbidden"
+            404 -> "Not Found"
+            else -> "OK"
+        }
         return WebResourceResponse(mime, if (mime.startsWith("text/")) "utf-8" else null, status, reason, headers, body)
     }
 }

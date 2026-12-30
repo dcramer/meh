@@ -1,0 +1,295 @@
+package tools.meh.phone
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+const val ARTIFACT = "artifact"
+private val keepsArtifactHostFor = 60.seconds
+
+data class ArtifactOrigin(val artifact: String, val name: String)
+
+class ArtifactPageController(private val gateway: Gateway) {
+    var state by mutableStateOf<JSONObject?>(null)
+        private set
+    var recreations by mutableIntStateOf(0)
+        private set
+    private var page: WebPage? = null
+    private var closing: Job? = null
+
+    fun handle(event: JSONObject) {
+        when (event.str("heard")) {
+            "artifact" -> {
+                state = if (event.bool("open")) event else null
+            }
+            "reload_page" -> page?.reload() ?: run { recreations += 1 }
+        }
+    }
+
+    fun open(thread: String, artifactId: String) {
+        gateway.ask("open_artifact", "thread" to thread, "artifact" to artifactId)
+    }
+
+    fun closePanel() {
+        gateway.ask("close_artifact")
+        state = null
+    }
+
+    fun setVisible(on: Boolean) {
+        gateway.ask("artifact_visible", "on" to on)
+    }
+
+    fun resolveConflict(retryMine: Boolean) {
+        gateway.ask("artifact_resolve_conflict", "retry_mine" to retryMine)
+    }
+
+    fun reload() {
+        gateway.ask("artifact_reload")
+    }
+
+    fun manage(
+        action: String,
+        version: Int? = null,
+        expectedVersion: Int? = null,
+        scopeKind: String? = null,
+        scopeId: String? = null
+    ) {
+        val pairs = mutableListOf<Pair<String, Any?>>("action" to action)
+        if (version != null) pairs.add("version" to version)
+        if (expectedVersion != null) pairs.add("expected_version" to expectedVersion)
+        if (scopeKind != null) pairs.add("scope_kind" to scopeKind)
+        if (scopeId != null) pairs.add("scope_id" to scopeId)
+        gateway.ask("artifact_manage", *pairs.toTypedArray())
+    }
+
+    fun attach(container: ViewGroup): WebPage {
+        closing?.cancel()
+        val its = page?.takeIf { it.context === container.context }
+            ?: WebPage(container.context, gateway, ARTIFACT, "Artifact", {}, ::crashed).also { page?.release(); page = it }
+        (its.parent as? ViewGroup)?.removeView(its)
+        setVisible(true)
+        return its
+    }
+
+    private fun crashed() {
+        val its = page ?: return
+        page = null
+        closing?.cancel()
+        if (its.parent == null) gateway.scope.launch { its.release() }
+    }
+
+    fun detach(container: ViewGroup, its: WebPage) {
+        if (its.parent !== container) return
+        container.removeView(its)
+        setVisible(false)
+        if (its !== page) return its.release()
+        its.isSeen(false)
+        closing = gateway.scope.launch {
+            delay(keepsArtifactHostFor)
+            its.release()
+            page = null
+        }
+    }
+
+    fun disconnect() {
+        closing?.cancel()
+        state = null
+        page?.release()
+        page = null
+    }
+}
+
+@SuppressLint("ViewConstructor")
+private class ArtifactPageContainer(context: Context, val controller: ArtifactPageController) : FrameLayout(context) {
+    val page = controller.attach(this).also { addView(it) }
+
+    fun detach() = controller.detach(this, page)
+}
+
+@Composable
+fun ArtifactWebView(gateway: Gateway, isSeen: Boolean) {
+    val look = LocalLook.current
+    val state by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val isInFront = state.isAtLeast(Lifecycle.State.STARTED)
+    LaunchedEffect(isSeen, isInFront) {
+        gateway.artifact.setVisible(isSeen && isInFront)
+    }
+    key(gateway.artifact.recreations) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ArtifactPageContainer(it, gateway.artifact) },
+            update = {
+                it.page.setBackgroundColor(look.ink.toArgb())
+                it.page.isSeen(isSeen && isInFront)
+            },
+            onRelease = { it.detach() }
+        )
+    }
+}
+
+@Composable
+fun ArtifactPage(
+    gateway: Gateway,
+    thread: String,
+    artifactId: String,
+    initialName: String,
+    header: AroundPanel
+) {
+    val look = LocalLook.current
+    var menuOpen by remember { mutableStateOf(false) }
+
+    DisposableEffect(thread, artifactId) {
+        gateway.artifact.open(thread, artifactId)
+        onDispose { gateway.artifact.closePanel() }
+    }
+
+    val current = gateway.artifact.state?.takeIf { it.str("artifact") == artifactId }
+    val title = current?.str("name")?.ifEmpty { null } ?: initialName.ifEmpty { "Artifact" }
+    val subtitle = current?.str("scope_label").orEmpty()
+    val archived = current?.bool("archived") == true
+    val deleted = current?.bool("deleted") == true
+    val loading = current == null || current.bool("loading")
+    val error = current?.optString("error")?.ifEmpty { null }
+    val conflict = current?.obj("conflict")
+    val version = current?.optInt("version", 0) ?: 0
+    val promote = current?.obj("promote")
+
+    Column(Modifier.fillMaxSize().background(look.ink)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                PanelHeader(header, title, subtitle)
+            }
+            if (current != null && !deleted) {
+                Box(Modifier.padding(end = 6.dp)) {
+                    IconButton("more-horizontal", "Artifact actions") { menuOpen = true }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        if (version > 1) {
+                            DropdownMenuItem(
+                                text = { Text("Restore version ${version - 1}", style = Type.control, color = look.text) },
+                                onClick = {
+                                    menuOpen = false
+                                    gateway.artifact.manage("restore_version", version = version - 1, expectedVersion = version)
+                                }
+                            )
+                        }
+                        if (promote != null) {
+                            DropdownMenuItem(
+                                text = { Text(promote.str("label"), style = Type.control, color = look.text) },
+                                onClick = {
+                                    menuOpen = false
+                                    gateway.artifact.manage(
+                                        "promote",
+                                        scopeKind = promote.str("scope_kind"),
+                                        scopeId = promote.str("scope_id")
+                                    )
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Reload", style = Type.control, color = look.text) },
+                            onClick = {
+                                menuOpen = false
+                                gateway.artifact.reload()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (archived) "Restore artifact" else "Archive",
+                                    style = Type.control,
+                                    color = look.text
+                                )
+                            },
+                            onClick = {
+                                menuOpen = false
+                                gateway.artifact.manage(if (archived) "restore_archived" else "archive")
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (archived) {
+            ArtifactBanner("Archived artifact") {
+                PlainButton("Restore") { gateway.artifact.manage("restore_archived") }
+            }
+        } else if (conflict != null) {
+            val schemaMismatch = conflict.bool("schema_mismatch")
+            ArtifactBanner(if (schemaMismatch) "Updated to a newer structure" else "Updated elsewhere") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PlainButton("Use latest") { gateway.artifact.resolveConflict(false) }
+                    if (!schemaMismatch) {
+                        PlainButton("Retry mine") { gateway.artifact.resolveConflict(true) }
+                    }
+                }
+            }
+        }
+
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            when {
+                deleted -> Text("This artifact was deleted", style = Type.control, color = look.quiet)
+                error != null -> Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    FailedLine(error)
+                    PlainButton("Retry") { gateway.artifact.reload() }
+                }
+                else -> {
+                    ArtifactWebView(gateway, isSeen = true)
+                    if (loading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            color = look.quiet,
+                            strokeWidth = 2.dp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtifactBanner(label: String, actions: @Composable () -> Unit) {
+    val look = LocalLook.current
+    Row(
+        Modifier.fillMaxWidth().background(look.raise).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            label,
+            Modifier.weight(1f),
+            style = Type.note,
+            color = look.text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        actions()
+    }
+}

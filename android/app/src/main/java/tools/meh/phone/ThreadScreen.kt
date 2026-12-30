@@ -102,7 +102,26 @@ private fun ThreadComposer(gateway: Gateway, thread: String, column: ReadingColu
         }
         gateway.scope.launch {
             try {
-                gateway.send(thread, json("ask" to "say", "thread" to thread))
+                val origin = gateway.artifactOrigin[thread]
+                if (origin != null) {
+                    if (gateway.attached[thread].orEmpty().isNotEmpty()) {
+                        gateway.toast("cant", "Artifact messages can't include attachments.")
+                    } else {
+                        val text = gateway.drafts[thread].orEmpty()
+                        gateway.artifactOrigin.remove(thread)
+                        gateway.request(
+                            json(
+                                "ask" to "send_artifact_message",
+                                "thread" to thread,
+                                "artifact" to origin.artifact,
+                                "name" to origin.name,
+                                "text" to text
+                            )
+                        )
+                    }
+                } else {
+                    gateway.send(thread, json("ask" to "say", "thread" to thread))
+                }
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {

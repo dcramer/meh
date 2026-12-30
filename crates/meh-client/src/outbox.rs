@@ -270,6 +270,9 @@ pub struct Row {
     pub from: Option<Sender>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
+    pub artifact: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub reply_to: Option<ReplyTo>,
     #[serde(skip)]
     pub version: u32,
@@ -1246,6 +1249,7 @@ impl Outbox {
                     not_sent: message.not_sent.clone(),
                     held: !message.edits.is_empty(),
                     from: message.from.clone(),
+                    artifact: message.artifact.clone(),
                     reply_to: message.reply_to.clone(),
                     version: held_version(message),
                 });
@@ -1282,6 +1286,17 @@ impl Outbox {
                 not_sent: unsent.not_sent.as_ref().map(NotSent::why),
                 held: unsent.is_held(),
                 from: None,
+                artifact: match &unsent.to {
+                    To::ArtifactMessage {
+                        artifact,
+                        artifact_name,
+                        ..
+                    } => Some(meh_proto::living_artifact::ArtifactMessageOrigin {
+                        artifact: *artifact,
+                        name: artifact_name.clone(),
+                    }),
+                    _ => None,
+                },
                 reply_to: unsent.reply_to.clone(),
                 version: unsent.now.version,
             }

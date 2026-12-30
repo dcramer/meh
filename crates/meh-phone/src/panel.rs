@@ -1,3 +1,4 @@
+pub mod artifact_view;
 pub mod expanded_item;
 pub mod html_page;
 pub mod overview;

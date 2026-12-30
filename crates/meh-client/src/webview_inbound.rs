@@ -81,6 +81,7 @@ pub enum Opens {
     Page,
     Attachment,
     Resource,
+    Artifact,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]

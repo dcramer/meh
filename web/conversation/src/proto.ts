@@ -284,7 +284,7 @@ export type OpenTarget =
   | { "kind": "link", link: string }
   | { "kind": "prompt", text: string, source?: string, user_activation?: boolean };
 
-export type Opens = "changes" | "thread" | "file" | "page" | "attachment" | "resource";
+export type Opens = "changes" | "thread" | "file" | "page" | "attachment" | "resource" | "artifact";
 
 export type OtherProject = { id: Id, name: string };
 
@@ -446,6 +446,7 @@ export type Sending = {
   not_sent: string | null;
   held: boolean;
   from: Sender | null;
+  artifact?: ArtifactMessageOrigin;
   reply_to?: ReplyTo;
 };
 

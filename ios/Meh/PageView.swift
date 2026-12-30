@@ -10,6 +10,8 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
     private let gateway: Gateway
     private let of: String
     private var isHtml: Bool { of == HtmlPageController.name }
+    private var isArtifact: Bool { of == ArtifactPageController.name }
+    private var isClosedFrame: Bool { isHtml || isArtifact }
     private var stopped: Set<ObjectIdentifier> = []
     private(set) var loaded = false
     private var scale: CGFloat = 1
@@ -53,7 +55,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         if of.isEmpty {
             page.copiesMessage = { [weak gateway] in gateway?.tell(["ask": "copy_message"]) }
             page.repliesToMessage = { [weak gateway] in gateway?.tell(["ask": "reply_to_message"]) }
-        } else if !isHtml {
+        } else if !isClosedFrame {
             let thing = of
             page.repliesToMessage = { [weak gateway] in
                 gateway?.tell(["ask": "reply_to_message", "of": thing])
@@ -70,13 +72,13 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         webView.scrollView.bouncesZoom = false
         webView.scrollView.pinchGestureRecognizer?.isEnabled = false
         webView.allowsLinkPreview = false
-        webView.accessibilityIdentifier = of.isEmpty ? "Conversation" : isHtml ? "Page" : "Shown"
+        webView.accessibilityIdentifier = of.isEmpty ? "Conversation" : isClosedFrame ? "Page" : "Shown"
         #if DEBUG
             webView.isInspectable = true
         #endif
         gateway.pages.setObject(self, forKey: of as NSString)
         if of.isEmpty { isTheConversation() }
-        if isHtml { keepsItsDrags() }
+        if isClosedFrame { keepsItsDrags() }
         Task {
             await letOnlyNamesOut()
             load()
@@ -108,7 +110,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
     }
 
     func run(_ js: String) {
-        let draws = isHtml && js.contains("\"post\"")
+        let draws = isClosedFrame && js.contains("\"post\"")
         webView?.evaluateJavaScript(js) { [weak self] _, _ in
             if draws, let self { gateway.looks.drawn = of }
         }
@@ -135,7 +137,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
     }
 
     func staysBehindTheFence() {
-        let port = isHtml ? Gateway.nowhere : gateway.fence
+        let port = isClosedFrame ? Gateway.nowhere : gateway.fence
         var fence = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: port))
         fence.allowFailover = false
         store.proxyConfigurations = [fence]
@@ -153,11 +155,11 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
     }
 
     func gestureRecognizer(_ one: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        !isHtml || isInside(other)
+        !isClosedFrame || isInside(other)
     }
 
     func gestureRecognizer(_ one: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-        isHtml && !isInside(other)
+        isClosedFrame && !isInside(other)
     }
 
     private func isInside(_ gesture: UIGestureRecognizer) -> Bool {
@@ -213,7 +215,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         if raw.contains("\"ready\"") {
             loaded = true
             if scale != 1 { scalesPage() }
-            if !of.isEmpty { gateway.looks.drawn = isHtml ? nil : of }
+            if !of.isEmpty { gateway.looks.drawn = isClosedFrame ? nil : of }
         }
         gateway.passOn(pageSaid: raw, of: of)
     }
@@ -223,14 +225,18 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         let path = url?.path ?? "/"
         if url?.scheme == "meh-app" {
             guard onlyNames else { return missing(task) }
-            answer(task, asking: ["ask": "frame", "path": path, "of": whose]) { found in
-                (found["policy"] as? String).map { ("text/html; charset=utf-8", $0) }
+            let dest = task.request.value(forHTTPHeaderField: "Sec-Fetch-Dest")?.lowercased() ?? ""
+            let isDocNav = dest == "document" || dest == "iframe"
+            answer(task, asking: ["ask": "frame", "path": path, "of": whose, "is_doc_nav": isDocNav]) { found in
+                guard let policy = found["policy"] as? String else { return nil }
+                let mime = (found["mime"] as? String) ?? "text/html; charset=utf-8"
+                return (mime, policy)
             }
         } else if path == "/" || path.isEmpty {
-            let page = Bundle.main.url(forResource: isHtml ? "frame" : "conversation", withExtension: "html")
+            let page = Bundle.main.url(forResource: isClosedFrame ? "frame" : "conversation", withExtension: "html")
             let body = page.flatMap { try? Data(contentsOf: $0) } ?? Data("No page.".utf8)
             respond(task, status: 200, mime: "text/html; charset=utf-8", body: body, policy: nil)
-        } else if !isHtml, ["/preview/", "/light/", "/blob/", "/file/", "/video/"].contains(where: path.hasPrefix) {
+        } else if !isClosedFrame, ["/preview/", "/light/", "/blob/", "/file/", "/video/"].contains(where: path.hasPrefix) {
             var ask: [String: Any] = ["ask": "served", "path": path, "of": whose]
             if let range = task.request.value(forHTTPHeaderField: "Range") {
                 ask["range"] = range
@@ -297,6 +303,10 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
             "Cache-Control": "no-store",
         ]
         if let policy { headers["Content-Security-Policy"] = policy }
+        if isArtifact {
+            headers["Referrer-Policy"] = "no-referrer"
+            headers["Access-Control-Allow-Origin"] = "*"
+        }
         if acceptRanges { headers["Accept-Ranges"] = "bytes" }
         if let contentRange { headers["Content-Range"] = contentRange }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)

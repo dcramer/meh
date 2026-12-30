@@ -1,4 +1,4 @@
-import type { BackgroundTask, BesideBlock, Block, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PermissionEnd, PermissionRow, PullRequest, ReplyTo, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait, Widget } from "./proto.ts";
+import type { ArtifactMessageOrigin, BackgroundTask, BesideBlock, Block, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PermissionEnd, PermissionRow, PullRequest, ReplyTo, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait, Widget } from "./proto.ts";
 import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isPinnedResult, isRunning, isSamePr, lastWords, lastingName, needsFix, shownPathOf, standsAlone, withItsOwn } from "./items.ts";
 import { introduction, isOutsidePath } from "./formatters.ts";
 import { date } from "./time.ts";
@@ -7,8 +7,9 @@ export type Unsent = Pick<Sending, "goes_back" | "busy" | "waits_for" | "not_sen
 
 export interface Queued {
   id: Id;
-  from: "you" | "thread";
+  from: "you" | "thread" | "artifact";
   sender?: Sender;
+  artifact?: ArtifactMessageOrigin;
   content: Block[];
   seq: number;
   originSeq?: number;
@@ -253,12 +254,13 @@ export class Turns {
         this.#awaitsTask = !!event.parent;
         break;
       case "user_message": {
-        const { id, device, from: sender } = event;
+        const { id, device, from: sender, artifact } = event;
         const replyTo = event.reply_to ?? undefined;
-        if (device !== null && !event.queued) this.#dropQuestions();
+        if (device !== null && !artifact && !event.queued) this.#dropQuestions();
         this.#heard.add(id);
-        this.#isTold ||= device !== null;
-        const message: Queued = { id, from: device === null ? "thread" : "you", ...(sender && { sender }), content: withoutIntroduction(event.content, sender), seq, originSeq: seq, ...(replyTo && { replyTo }) };
+        this.#isTold ||= device !== null && !artifact;
+        const from = artifact ? "artifact" : device === null ? "thread" : "you";
+        const message: Queued = { id, from, ...(sender && { sender }), ...(artifact && { artifact }), content: withoutIntroduction(event.content, sender), seq, originSeq: seq, ...(replyTo && { replyTo }) };
         if (event.queued) {
           this.queue.push(message);
           this.asideRev++;
@@ -696,12 +698,12 @@ export class Turns {
     const turn = this.#taking(messages[0]!.seq);
     const beginsIt = turn.begun && turn.items.length === turn.leadCount;
     if (turn.begun && !beginsIt && messages.some(({ from }) => from === "you")) turn.answer = null;
-    for (const { id, from, sender, content, seq, originSeq, answers, replyTo } of messages) {
+    for (const { id, from, sender, artifact, content, seq, originSeq, answers, replyTo } of messages) {
       const isTask = this.#awaitsTask && from === "thread";
       this.#awaitsTask = false;
       const key = answers ? `answer ${id}` : id;
       const messageId = answers ? undefined : id;
-      this.#say({ key, is: "message", from, ...(sender && { sender }), ...(isTask && { isTask }), content: place(content, seq), answers, ...(messageId && { messageId }), seq: originSeq ?? seq, ...(replyTo && { replyTo }) }, at, turn);
+      this.#say({ key, is: "message", from, ...(sender && { sender }), ...(artifact && { artifact }), ...(isTask && { isTask }), content: place(content, seq), answers, ...(messageId && { messageId }), seq: originSeq ?? seq, ...(replyTo && { replyTo }) }, at, turn);
     }
     if (messages.some(({ answers }) => answers)) this.#startClock(turn, at);
     if (beginsIt) turn.leadCount = turn.items.length;

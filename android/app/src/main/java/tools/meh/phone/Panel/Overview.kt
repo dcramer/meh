@@ -60,9 +60,10 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
     val subTurnCount = workingSubs.size.coerceAtLeast(1)
     val live = listed?.rows("live").orEmpty()
     val things = listed?.rows("things").orEmpty()
+    val artifacts = listed?.rows("artifacts").orEmpty()
     val all = listed?.str("all").orEmpty()
     val says = listed?.str("says").orEmpty()
-    if (space != null || subthreads != null || things.isNotEmpty() || says.isNotEmpty()) {
+    if (space != null || subthreads != null || artifacts.isNotEmpty() || things.isNotEmpty() || says.isNotEmpty()) {
         SideEffect { gateway.panelReady = true }
     }
     Column(Modifier.fillMaxSize()) {
@@ -83,6 +84,24 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                 }
                 if (allSubs.isNotEmpty()) item("all-subthreads") {
                     ListRow("list", allSubs, isQuiet = true, hasChevron = true, press = trail::listsSubthreads)
+                }
+            }
+            if (artifacts.isNotEmpty()) {
+                item("artifacts") { SectionHeading("Artifacts") }
+                items(artifacts, { "artifact:" + it.str("id") }) { item ->
+                    val scope = item.str("scope")
+                    val hasErrors = item.bool("has_errors")
+                    val about = listOf(scope, if (hasErrors) "Error" else "").filter { it.isNotEmpty() }.joinToString(" · ")
+                    ListRow(
+                        item.str("icon"),
+                        item.str("name"),
+                        about = about,
+                        note = item.str("when"),
+                        isNew = hasErrors,
+                        hasChevron = true
+                    ) {
+                        trail.opens(json("artifact" to item.str("id"), "name" to item.str("name")))
+                    }
                 }
             }
             if (live.isNotEmpty() || things.isNotEmpty()) item("from") {

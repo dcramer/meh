@@ -2,7 +2,7 @@ import { drawCard } from "./cards/card.ts";
 import { el, icon } from "./dom.ts";
 import { drawFiles, filePictures } from "./files.ts";
 import { Tiles, src as pictureSrc } from "./gallery.ts";
-import { type ItemView, type ViewContext, drawSender, row } from "./item-view.ts";
+import { type ItemView, type ViewContext, drawArtifact, drawSender, row } from "./item-view.ts";
 import { type Item, type ItemOf, type Picture, type Placed, answersOf, isFile, isPending, isPicture, textsOf } from "./items.ts";
 import type { Id, ReplyTo } from "./proto.ts";
 import { MarkdownView, drawSaid } from "./markdown-view.ts";
@@ -60,7 +60,11 @@ export class MessageView implements ItemView {
     this.#whose = item.is !== "message" ? "agents" : item.from === "you" ? "yours" : "theirs";
     const answers = answersOf(item);
     if (this.#whose === "theirs") this.#stamp = new Stamp(context.send);
-    const from = this.#stamp && item.is === "message" && el("div", { class: "from" }, el("span", { class: "mark" }, icon("heard")), el("span", {}, ...drawSender(item.sender, context.send)), this.#stamp.el);
+    const from = this.#stamp && item.is === "message" && (
+      item.artifact
+        ? el("div", { class: "from" }, el("span", { class: "mark" }, icon("artifact")), el("span", {}, ...drawArtifact(item.artifact, context.send)), this.#stamp.el)
+        : el("div", { class: "from" }, el("span", { class: "mark" }, icon("heard")), el("span", {}, ...drawSender(item.sender, context.send)), this.#stamp.el)
+    );
     this.el = row(item, from ?? false, answers !== null && this.#asked(answers.question), this.#words);
     this.el.classList.add({ yours: "you", theirs: "theirs", agents: "agent" }[this.#whose]);
     this.el.classList.toggle("task", item.is === "message" && !!item.isTask);

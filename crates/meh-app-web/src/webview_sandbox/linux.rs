@@ -120,6 +120,25 @@ pub fn close_ways_out(view: &WebView, rules: &Rules) -> anyhow::Result<()> {
             webkit_web_view_get_user_content_manager(view),
             rules.0,
         );
+        if let (Some(get_context), Some(get_security), Some(register_cors)) = (
+            found::<unsafe extern "C" fn(*mut c_void) -> *mut c_void>(
+                c"webkit_web_view_get_context",
+            ),
+            found::<unsafe extern "C" fn(*mut c_void) -> *mut c_void>(
+                c"webkit_web_context_get_security_manager",
+            ),
+            found::<unsafe extern "C" fn(*mut c_void, *const c_char)>(
+                c"webkit_security_manager_register_uri_scheme_as_cors_enabled",
+            ),
+        ) {
+            let ctx = get_context(view.cast());
+            if !ctx.is_null() {
+                let sec = get_security(ctx);
+                if !sec.is_null() {
+                    register_cors(sec, c"meh-app".as_ptr());
+                }
+            }
+        }
     }
     let Some(switches) = Switches::since_2_42() else {
         return Ok(());

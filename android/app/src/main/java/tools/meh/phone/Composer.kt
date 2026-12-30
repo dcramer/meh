@@ -109,6 +109,7 @@ fun Composer(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             ReplyRow(gateway, draft)
+            ArtifactOriginRow(gateway, draft)
             AttachedRow(gateway, draft)
             Row(verticalAlignment = Alignment.Bottom) {
                 if (!speech.isOff) {
@@ -163,6 +164,30 @@ fun Composer(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ArtifactOriginRow(gateway: Gateway, draft: String) {
+    val origin = gateway.artifactOrigin[draft] ?: return
+    val look = LocalLook.current
+    val shape = RoundedCornerShape(Rounded.card)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(look.raise2, shape).padding(start = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon("layout-grid", 14.dp, look.faint)
+        Text("From artifact", style = Type.note, color = look.quiet, maxLines = 1)
+        Text(
+            origin.name,
+            Modifier.weight(1f),
+            style = Type.control,
+            color = look.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        IconButton("x", "Remove artifact attribution") { gateway.artifactOrigin.remove(draft) }
     }
 }
 

@@ -5,6 +5,7 @@ enum PanelPage: Hashable, Sendable {
     case subthreads
     case screen(ScreenRef, title: String)
     case thing(Thing)
+    case artifact(id: String, name: String)
     case look(Int)
 
     struct Thing: Hashable, Sendable {
@@ -49,6 +50,7 @@ struct OpenPanel: Equatable, Sendable {
         case .subthreads: .list(thread: thread, words: words, atLeast: 0, subthreads: true)
         case .screen: .screen
         case .thing(let thing): .thing(thread: thread, at: thing.at)
+        case .artifact: .screen
         case .look, nil: .list(thread: thread, words: nil, atLeast: 0, subthreads: false)
         }
     }
@@ -59,11 +61,16 @@ struct OpenPanel: Equatable, Sendable {
 }
 
 extension OpenPanel: Decodable {
-    private enum CodingKeys: String, CodingKey { case thread, panel, at, asked, thing, title, about }
+    private enum CodingKeys: String, CodingKey { case thread, panel, at, asked, thing, artifact, name, title, about }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let thread = try c.decode(String.self, forKey: .thread)
+        if let artifact = try c.decodeIfPresent(String.self, forKey: .artifact) {
+            let name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Artifact"
+            self.init(thread: thread, page: .artifact(id: artifact, name: name))
+            return
+        }
         if let thing = try c.decodeIfPresent(String.self, forKey: .thing) {
             let title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
             let about = try c.decodeIfPresent(String.self, forKey: .about) ?? ""
@@ -206,6 +213,9 @@ private struct PanelPages: View {
                 .id(screen)
         case .thing(let thing):
             ThingPage(thread: open.thread, thing: thing, buttons: buttons, back: back, again: again)
+        case .artifact(let id, let name):
+            ArtifactPage(thread: open.thread, artifactId: id, initialName: name, buttons: buttons, back: back)
+                .id(id)
         case .look(let number):
             LookPage(looking: $open.looking, number: number, buttons: buttons, again: again, back: back, open: openThread)
                 .id(number)
