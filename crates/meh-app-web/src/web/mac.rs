@@ -117,7 +117,7 @@ pub fn snapshot_png(
         return;
     };
     let page = view.webview();
-    let cfg = WKSnapshotConfiguration::new(mtm);
+    let cfg = unsafe { WKSnapshotConfiguration::new(mtm) };
     let bounds = page.bounds().size;
     let max_dim = bounds.width.max(bounds.height);
     if max_dim > 1280.0 && bounds.width > 0.0 {
