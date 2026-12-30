@@ -199,24 +199,3 @@ body {
   border-color: transparent;
   font-weight: 500;
 }
-
-.landing {
-  max-width: 520px;
-  margin: 12vh auto 0;
-  padding: 0 20px;
-  line-height: 1.6;
-}
-
-.landing h1 {
-  font-size: 20px;
-  margin: 0 0 8px;
-}
-
-.landing p {
-  color: var(--quiet);
-  margin: 0;
-}
-
-.landing a {
-  color: var(--focus);
-}

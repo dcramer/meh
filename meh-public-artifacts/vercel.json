@@ -16,6 +16,10 @@
       "schedule": "0 4 * * *"
     }
   ],
+  "redirects": [
+    { "source": "/", "destination": "https://meh.tools/", "statusCode": 302 },
+    { "source": "/index.html", "destination": "https://meh.tools/", "statusCode": 302 }
+  ],
   "rewrites": [
     { "source": "/s/:token", "destination": "/viewer.html" },
     { "source": "/b/:token", "destination": "/api/b/:token" }
@@ -30,7 +34,7 @@
       ]
     },
     {
-      "source": "/(|index\\.html|viewer\\.html|s/.*)",
+      "source": "/(viewer\\.html|s/.*)",
       "headers": [
         {
           "key": "Content-Security-Policy",

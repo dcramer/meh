@@ -18,14 +18,14 @@ import { ValidationError } from "./gzip.ts";
 import type { BlobStore } from "./store.ts";
 import { createFsBlobStore } from "./stores/fs.ts";
 
+export const MAIN_SITE_URL = "https://meh.tools/";
+
 const VIEWER_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const SANDBOX_CSP =
   "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' data: blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 const STATIC_FILES: Record<string, { file: string; mime: string; csp?: string }> = {
-  "/": { file: "index.html", mime: "text/html; charset=utf-8", csp: VIEWER_CSP },
-  "/index.html": { file: "index.html", mime: "text/html; charset=utf-8", csp: VIEWER_CSP },
   "/viewer.html": { file: "viewer.html", mime: "text/html; charset=utf-8", csp: VIEWER_CSP },
   "/viewer.js": { file: "viewer.js", mime: "text/javascript; charset=utf-8" },
   "/viewer.css": { file: "viewer.css", mime: "text/css; charset=utf-8" },
@@ -43,6 +43,13 @@ export function createNodeHandler(store: BlobStore, config: ServiceConfig, publi
     res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
 
     try {
+      if ((pathname === "/" || pathname === "/index.html") && (req.method === "GET" || req.method === "HEAD")) {
+        res.statusCode = 302;
+        res.setHeader("Location", MAIN_SITE_URL);
+        res.end();
+        return;
+      }
+
       if (pathname === "/config.json" && req.method === "GET") {
         res.statusCode = 200;
         res.setHeader("Content-Type", "application/json; charset=utf-8");
