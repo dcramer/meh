@@ -200,6 +200,7 @@ pub enum SpaceChange {
 #[serde(tag = "change", rename_all = "snake_case")]
 pub enum SpaceIconChange {
     Set { icon: SpaceIconOverride },
+    Upload { bytes: Bytes },
     Reset,
 }
 

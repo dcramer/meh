@@ -1,6 +1,6 @@
 use crate::{
     SERVER_NAME, SPACE_CONTEXT_TOOL, SPACE_FILE_READ_TOOL, SPACE_UPDATE_TOOL, SpaceHost,
-    SpaceUpdateOutcome, SpaceUpdatePatch, Work, handle_request, instructions,
+    SpaceIconPatch, SpaceUpdateOutcome, SpaceUpdatePatch, Work, handle_request, instructions,
     mcp::{INVALID_PARAMS, NO_METHOD},
 };
 use meh_link::{
@@ -8,11 +8,11 @@ use meh_link::{
         SpaceSummary,
         spaces::{
             DEFAULT_SPACE_READ_BYTES, GLYPHS, MAX_BRIEF_BYTES, MAX_SPACE_READ_BYTES, SpaceContext,
-            SpaceEntry, SpaceFileText, SpaceIconChange, SpaceIconOverride, SpaceLinkedProject,
-            slice_utf8,
+            SpaceEntry, SpaceFileText, SpaceIconOverride, SpaceLinkedProject, slice_utf8,
         },
         worker_rpc::ProjectBeside,
     },
+    icons::Icon,
     shared::ProjectIconOverride,
 };
 use meh_proto::id::{DeviceId, ProjectId, SpaceId, ThreadId};
@@ -248,8 +248,15 @@ impl SpaceHost for FakeHost {
                 bumped = true;
             }
             match &patch.icon {
-                Some(SpaceIconChange::Set { icon }) => state.summary.icon = Some(icon.clone()),
-                Some(SpaceIconChange::Reset) => state.summary.icon = None,
+                Some(SpaceIconPatch::Set(icon)) => state.summary.icon = Some(icon.clone()),
+                Some(SpaceIconPatch::ImagePath(_)) => {
+                    state.summary.icon = Some(SpaceIconOverride::from_image(Icon {
+                        sum: "uploaded-sum".into(),
+                        fades_on_dark: false,
+                        fades_on_light: false,
+                    }));
+                }
+                Some(SpaceIconPatch::Reset) => state.summary.icon = None,
                 None => {}
             }
             if bumped {
@@ -405,7 +412,7 @@ async fn tools_list_exposes_uniform_toolset_and_eager_claude_meta() {
     assert!(!props.contains_key("device"));
     assert!(!props.contains_key("group"));
     let icon_props = props["icon"]["properties"].as_object().unwrap();
-    assert!(!icon_props.contains_key("image"));
+    assert!(icon_props.contains_key("image"));
     assert_eq!(icon_props["glyph"]["enum"], json!(GLYPHS));
 
     let claude_host = FakeHost::new().with_claude_meta();
@@ -681,16 +688,28 @@ async fn space_update_validates_inputs_and_rejects_empty_or_invalid_calls() {
             json!({"link_projects": ["api"], "unlink_projects": ["acme/api-server"]}),
             "can't both link and unlink",
         ),
-        (json!({"icon": {}}), "at least one of tint, label, or glyph"),
+        (
+            json!({"icon": {}}),
+            "at least one of tint, label, glyph, or image",
+        ),
         (
             json!({"icon": {"reset": true, "tint": 2}}),
             "don't combine icon.reset",
         ),
+        (
+            json!({"icon": {"reset": true, "image": "files/icon.png"}}),
+            "don't combine icon.reset",
+        ),
+        (
+            json!({"icon": {"image": "files/icon.png", "tint": 2}}),
+            "don't combine icon.image",
+        ),
+        (json!({"icon": {"image": "   "}}), "can't be empty"),
         (json!({"icon": {"tint": 6}}), "between 0 and 5"),
         (json!({"icon": {"label": "12"}}), "only contain letters"),
         (json!({"icon": {"label": "ABC"}}), "at most 2 characters"),
         (json!({"icon": {"glyph": "skull"}}), "isn't one of meh's"),
-        (json!({"icon": {"image": "base64"}}), "unknown field"),
+        (json!({"icon": {"unknown": true}}), "unknown field"),
     ] {
         let reply = call(args.clone()).await;
         assert_eq!(reply["isError"], true, "expected error for {args}: {reply}");
@@ -748,18 +767,35 @@ async fn space_update_dispatches_valid_updates_and_returns_summary() {
         assert_eq!(patches[0].unlink_projects, [host.projects[0].id].into());
         assert_eq!(
             patches[0].icon,
-            Some(SpaceIconChange::Set {
-                icon: SpaceIconOverride {
-                    base: ProjectIconOverride {
-                        label: Some("QL".into()),
-                        tint: Some(3),
-                        image: None,
-                    },
-                    glyph: Some("rocket".into()),
-                }
-            })
+            Some(SpaceIconPatch::Set(SpaceIconOverride {
+                base: ProjectIconOverride {
+                    label: Some("QL".into()),
+                    tint: Some(3),
+                    image: None,
+                },
+                glyph: Some("rocket".into()),
+            }))
         );
     }
+
+    let uploaded = handle_request(
+        &host,
+        "tools/call",
+        json!({
+            "name": SPACE_UPDATE_TOOL,
+            "arguments": {"icon": {"image": " files/icon.png "}},
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(uploaded["isError"], false, "{uploaded}");
+    let uploaded_body: Value =
+        serde_json::from_str(uploaded["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(uploaded_body["icon"]["image"]["sum"], "uploaded-sum");
+    assert_eq!(
+        host.state.lock().unwrap().patches.last().unwrap().icon,
+        Some(SpaceIconPatch::ImagePath("files/icon.png".into()))
+    );
 
     let reset = handle_request(
         &host,
@@ -791,7 +827,7 @@ async fn space_update_dispatches_valid_updates_and_returns_summary() {
     assert_eq!(null_reset["isError"], false, "{null_reset}");
     assert_eq!(
         host.state.lock().unwrap().patches.last().unwrap().icon,
-        Some(SpaceIconChange::Reset)
+        Some(SpaceIconPatch::Reset)
     );
 }
 

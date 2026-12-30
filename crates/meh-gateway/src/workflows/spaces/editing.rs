@@ -9,8 +9,8 @@ use meh_link::{
     api::{
         Scope, SpaceSummary,
         spaces::{
-            SetSpaceIcon, SpaceChange, SpaceIconChange, SpaceIconOverride, SpaceInputs,
-            UpdateSpace, UpdatedSpace, valid_group, valid_links, valid_name,
+            MAX_BRIEF_BYTES, SetSpaceIcon, SpaceChange, SpaceIconChange, SpaceIconOverride,
+            SpaceInputs, UpdateSpace, UpdatedSpace, valid_group, valid_links, valid_name,
         },
         worker_rpc,
     },
@@ -103,7 +103,7 @@ pub(super) async fn update_space(
     })
 }
 
-pub fn update_space_for_agent(
+pub async fn update_space_for_agent(
     gateway: &Gateway,
     device: DeviceId,
     asked: worker_rpc::UpdateSpace,
@@ -126,6 +126,33 @@ pub fn update_space_for_agent(
             RpcError::from("can't both link and unlink the same project in one call").into(),
         );
     }
+    let (icon_change, drawn_icon) = match icon {
+        Some(SpaceIconChange::Upload { bytes }) => {
+            if let Some(name) = &name {
+                valid_name(name)?;
+            }
+            if let Some(brief) = &brief
+                && brief.len() > MAX_BRIEF_BYTES
+            {
+                return Err(RpcError::from("that brief is too long").into());
+            }
+            gateway.with(|core| {
+                let view = core.view();
+                may_access_space(view.index(), device, thread, space)?;
+                let before = spaces::find_editable(&view, space)?;
+                if has_links {
+                    valid_links(&view.index().state, before.group.as_ref(), &link_projects)?;
+                }
+                Ok::<_, crate::GatewayError>(())
+            })?;
+            let found = meh_telemetry::blocking(move || draw_upload(&bytes.0))
+                .await
+                .map_err(|_| RpcError::from("couldn't read that image"))?
+                .map_err(RpcError::from)?;
+            (None, Some(found.drawn))
+        }
+        other => (other, None),
+    };
     gateway.with(|core| {
         let before = {
             let view = core.view();
@@ -145,14 +172,23 @@ pub fn update_space_for_agent(
                     step.log(words);
                 }
             }
-            if let Some(icon) = icon {
-                let icon = match icon {
-                    SpaceIconChange::Set { icon } => Some(icon),
-                    SpaceIconChange::Reset => None,
-                };
-                let words = apply(step.settings(), &mut next, SpaceChange::Icon { icon })?;
-                step.log(words);
-            }
+            let uploaded = if let Some(drawn) = drawn_icon {
+                next.icon = Some(SpaceIconOverride::from_image(drawn.icon.clone()));
+                spaces::set_icon(step, space, Some(drawn))?;
+                step.log(format!("changed the icon of the space {}", next.name));
+                true
+            } else {
+                if let Some(icon) = icon_change {
+                    let icon = match icon {
+                        SpaceIconChange::Set { icon } => Some(icon),
+                        SpaceIconChange::Reset => None,
+                        SpaceIconChange::Upload { .. } => unreachable!(),
+                    };
+                    let words = apply(step.settings(), &mut next, SpaceChange::Icon { icon })?;
+                    step.log(words);
+                }
+                false
+            };
             if has_links {
                 valid_links(step.settings(), next.group.as_ref(), &link_projects)?;
                 let mut linked_projects = next.linked_projects.clone();
@@ -184,7 +220,7 @@ pub fn update_space_for_agent(
                 next.inputs_rev += 1;
                 spaces::put(step, space, &next)?;
             }
-            if has_image(&before) && !has_image(&next) {
+            if !uploaded && has_image(&before) && !has_image(&next) {
                 spaces::set_icon(step, space, None)?;
             }
             let brief = spaces::brief(step.tx(), space)?;

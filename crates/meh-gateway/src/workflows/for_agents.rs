@@ -161,7 +161,7 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
         WorkerRequest::ReadSpaceFile(asked) => {
             answer(asked, |its| agent.read_space_file(its)).await
         }
-        WorkerRequest::UpdateSpace(asked) => answer_now(asked, |its| agent.update_space(its)),
+        WorkerRequest::UpdateSpace(asked) => answer(asked, |its| agent.update_space(its)).await,
         WorkerRequest::CreateArtifact(asked) => answer_now(asked, |its| {
             let check =
                 |index: &Index| authorization::may_create_artifact(index, device, &its.request);

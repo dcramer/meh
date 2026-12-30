@@ -1253,6 +1253,39 @@ async fn meh_spaces_mcp_server_is_only_registered_on_space_threads_and_updates_e
         s.remote.net.gateway.index().spaces[&s.space].inputs_rev,
         rev_after
     );
+
+    fs::write(
+        s.at("files/custom-icon.svg"),
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="28" fill="#e05a2b"/></svg>"##,
+    )
+    .unwrap();
+    let uploaded = soon(tools.ask_server(
+        space_thread,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/call".to_owned(),
+        json!({
+            "name": "space_update",
+            "arguments": {
+                "icon": {"image": "files/custom-icon.svg"},
+            },
+        }),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(uploaded["isError"], false, "{uploaded}");
+    let uploaded_body: Value =
+        serde_json::from_str(uploaded["content"][0]["text"].as_str().unwrap()).unwrap();
+    let sum = uploaded_body["icon"]["image"]["sum"]
+        .as_str()
+        .expect("uploaded icon hash");
+    assert!(!sum.is_empty());
+    let gateway_index = s.remote.net.gateway.index();
+    let gateway_icon = gateway_index.spaces[&s.space]
+        .icon
+        .as_ref()
+        .and_then(|icon| icon.base.image.as_ref());
+    assert_eq!(gateway_icon.map(|icon| icon.sum.as_str()), Some(sum));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -10,7 +10,7 @@ pub use space_update::TOOL_NAME as SPACE_UPDATE_TOOL;
 
 use meh_link::api::{
     SpaceSummary,
-    spaces::{SpaceContext, SpaceFileText, SpaceIconChange},
+    spaces::{SpaceContext, SpaceFileText, SpaceIconOverride},
     worker_rpc::ProjectBeside,
 };
 use meh_proto::id::{ProjectId, SpaceId};
@@ -40,13 +40,20 @@ pub fn instructions(space_name: Option<&str>) -> String {
 
 pub type Work<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SpaceIconPatch {
+    Set(SpaceIconOverride),
+    ImagePath(String),
+    Reset,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpaceUpdatePatch {
     pub name: Option<String>,
     pub brief: Option<String>,
     pub link_projects: BTreeSet<ProjectId>,
     pub unlink_projects: BTreeSet<ProjectId>,
-    pub icon: Option<SpaceIconChange>,
+    pub icon: Option<SpaceIconPatch>,
 }
 
 impl SpaceUpdatePatch {

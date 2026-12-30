@@ -416,8 +416,8 @@ impl AgentGateway {
         read_space_file_for_agent(&self.gateway, self.device, asked).await
     }
 
-    pub fn update_space(&self, asked: worker_rpc::UpdateSpace) -> Result<UpdatedSpace> {
-        update_space_for_agent(&self.gateway, self.device, asked)
+    pub async fn update_space(&self, asked: worker_rpc::UpdateSpace) -> Result<UpdatedSpace> {
+        update_space_for_agent(&self.gateway, self.device, asked).await
     }
 
     pub fn record_measurements(&self, its: &worker_rpc::Measured) -> Result<()> {

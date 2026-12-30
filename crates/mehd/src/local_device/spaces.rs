@@ -6,11 +6,15 @@ use crate::{
     worker::{NewThread, PreparedSpace, Said, WorkerError},
 };
 use meh_daemon_common::formatting::error_string;
+use meh_daemon_common::icon_drawing::LARGEST_UPLOAD;
 use meh_daemon_common::space_instructions::render_agents_md;
 use meh_link::{
     api::{
         ancestors,
-        spaces::{SpaceContext, SpaceFileText, SpaceFiles, SpaceInputs, SpaceMemory, StartSpace},
+        spaces::{
+            SpaceContext, SpaceFileText, SpaceFiles, SpaceIconChange, SpaceInputs, SpaceMemory,
+            StartSpace,
+        },
         worker_rpc,
     },
     pairing::Bytes,
@@ -455,6 +459,23 @@ impl LocalDevice {
             || patch.brief.is_some()
             || !patch.link_projects.is_empty()
             || !patch.unlink_projects.is_empty();
+        let icon = match patch.icon {
+            Some(meh_spaces::SpaceIconPatch::Set(icon)) => Some(SpaceIconChange::Set { icon }),
+            Some(meh_spaces::SpaceIconPatch::Reset) => Some(SpaceIconChange::Reset),
+            Some(meh_spaces::SpaceIconPatch::ImagePath(path)) => {
+                let read = self
+                    .read_file(thread, &path, LARGEST_UPLOAD as u64)
+                    .await
+                    .map_err(|error| error.text)?;
+                if read.bytes.is_empty() {
+                    return Err("that file is empty".to_owned());
+                }
+                Some(SpaceIconChange::Upload {
+                    bytes: Bytes(read.bytes),
+                })
+            }
+            None => None,
+        };
         let asked = worker_rpc::UpdateSpace {
             space,
             thread,
@@ -462,7 +483,7 @@ impl LocalDevice {
             brief: patch.brief,
             link_projects: patch.link_projects,
             unlink_projects: patch.unlink_projects,
-            icon: patch.icon,
+            icon,
         };
         let updated = self
             .ask(asked)

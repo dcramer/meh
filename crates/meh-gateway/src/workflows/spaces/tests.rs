@@ -1468,6 +1468,50 @@ async fn an_agent_in_a_space_updates_only_its_own_space_with_same_group_projects
     );
 
     let rev_before = updated.summary.inputs_rev;
+    let svg = Bytes(
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#1b2a4a"/><circle cx="32" cy="32" r="20" fill="#f4b942"/></svg>"##
+            .to_vec(),
+    );
+    let uploaded_val = office
+        .asks(
+            office.near.id,
+            worker_rpc::UpdateSpace {
+                icon: Some(SpaceIconChange::Upload { bytes: svg }),
+                ..base()
+            },
+        )
+        .await
+        .unwrap();
+    let uploaded: UpdatedSpace = serde_json::from_value(uploaded_val).unwrap();
+    let uploaded_sum = uploaded
+        .summary
+        .icon
+        .as_ref()
+        .and_then(|icon| icon.base.image.as_ref())
+        .map(|image| image.sum.clone())
+        .expect("uploaded icon image metadata");
+    assert_eq!(uploaded.summary.inputs_rev, rev_before);
+    assert!(
+        office
+            .gateway
+            .with(|core| crate::components::spaces::icon_png(&core.view(), &uploaded_sum))
+            .is_some()
+    );
+
+    let bad_upload = office
+        .asks(
+            office.near.id,
+            worker_rpc::UpdateSpace {
+                icon: Some(SpaceIconChange::Upload {
+                    bytes: Bytes(b"not an image".to_vec()),
+                }),
+                ..base()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(!bad_upload.words.is_empty());
+
     let reset_val = office
         .asks(
             office.near.id,
@@ -1481,6 +1525,12 @@ async fn an_agent_in_a_space_updates_only_its_own_space_with_same_group_projects
     let reset: UpdatedSpace = serde_json::from_value(reset_val).unwrap();
     assert_eq!(reset.summary.icon, None);
     assert_eq!(reset.summary.inputs_rev, rev_before);
+    assert!(
+        office
+            .gateway
+            .with(|core| crate::components::spaces::icon_png(&core.view(), &uploaded_sum))
+            .is_none()
+    );
 
     office.works();
     office.gateway.unlink(office.near.id, office.near.link);

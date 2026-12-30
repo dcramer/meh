@@ -1,7 +1,7 @@
-use crate::{SpaceHost, SpaceUpdatePatch};
+use crate::{SpaceHost, SpaceIconPatch, SpaceUpdatePatch};
 use meh_link::{
     api::{
-        spaces::{GLYPHS, MAX_BRIEF_BYTES, SpaceIconChange, SpaceIconOverride, valid_name},
+        spaces::{GLYPHS, MAX_BRIEF_BYTES, SpaceIconOverride, valid_name},
         worker_rpc::ProjectBeside,
     },
     shared::ProjectIconOverride,
@@ -46,11 +46,11 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
             "icon": {
                 "type": "object",
                 "additionalProperties": false,
-                "description": "Update the Space icon (replaces any existing custom icon; set tint, 1-2 letter label, or built-in glyph, or set reset: true / null to restore the default icon)",
+                "description": "Update the Space icon (replaces any existing custom icon; set tint, 1-2 letter label, or built-in glyph, upload a custom image via image path, or set reset: true / null to restore the default icon)",
                 "properties": {
                     "reset": {
                         "type": "boolean",
-                        "description": "Set true to reset the icon to default (do not combine with tint, label, or glyph)",
+                        "description": "Set true to reset the icon to default (do not combine with tint, label, glyph, or image)",
                     },
                     "tint": {
                         "type": "integer",
@@ -68,6 +68,11 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
                         "type": "string",
                         "enum": GLYPHS,
                         "description": "Built-in icon glyph name",
+                    },
+                    "image": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Path to a PNG, JPEG, WebP, ICO, or SVG image file to upload as the Space icon (max 1 MB, or 256 KB for SVG; relative to the thread's working directory or absolute, e.g. \"files/icon.png\"; do not combine with tint, label, glyph, or reset)",
                     },
                 },
             },
@@ -99,6 +104,7 @@ struct IconInput {
     tint: Option<u8>,
     label: Option<String>,
     glyph: Option<String>,
+    image: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -130,7 +136,7 @@ struct UpdateReply {
     note: Option<String>,
 }
 
-fn parse_icon(icon: Option<Option<IconInput>>) -> Result<Option<SpaceIconChange>, String> {
+fn parse_icon(icon: Option<Option<IconInput>>) -> Result<Option<SpaceIconPatch>, String> {
     let Some(icon) = icon else {
         return Ok(None);
     };
@@ -139,20 +145,32 @@ fn parse_icon(icon: Option<Option<IconInput>>) -> Result<Option<SpaceIconChange>
         tint,
         label,
         glyph,
+        image,
     }) = icon
     else {
-        return Ok(Some(SpaceIconChange::Reset));
+        return Ok(Some(SpaceIconPatch::Reset));
     };
-    let has_fields = tint.is_some() || label.is_some() || glyph.is_some();
+    let has_style = tint.is_some() || label.is_some() || glyph.is_some();
+    let has_image = image.is_some();
     if reset {
-        if has_fields {
-            return Err("don't combine icon.reset with tint, label, or glyph".to_owned());
+        if has_style || has_image {
+            return Err("don't combine icon.reset with tint, label, glyph, or image".to_owned());
         }
-        return Ok(Some(SpaceIconChange::Reset));
+        return Ok(Some(SpaceIconPatch::Reset));
     }
-    if !has_fields {
+    if let Some(path) = image {
+        if has_style {
+            return Err("don't combine icon.image with tint, label, or glyph".to_owned());
+        }
+        let path = path.trim();
+        if path.is_empty() {
+            return Err("icon.image path can't be empty".to_owned());
+        }
+        return Ok(Some(SpaceIconPatch::ImagePath(path.to_owned())));
+    }
+    if !has_style {
         return Err(
-            "icon must specify at least one of tint, label, or glyph, or set reset: true"
+            "icon must specify at least one of tint, label, glyph, or image, or set reset: true"
                 .to_owned(),
         );
     }
@@ -166,9 +184,9 @@ fn parse_icon(icon: Option<Option<IconInput>>) -> Result<Option<SpaceIconChange>
     };
     let normalized = raw.normalized().map_err(|error| error.to_string())?;
     match normalized {
-        Some(icon) => Ok(Some(SpaceIconChange::Set { icon })),
+        Some(icon) => Ok(Some(SpaceIconPatch::Set(icon))),
         None => Err(
-            "icon must specify at least one of tint, label, or glyph, or set reset: true"
+            "icon must specify at least one of tint, label, glyph, or image, or set reset: true"
                 .to_owned(),
         ),
     }
