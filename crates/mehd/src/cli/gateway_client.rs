@@ -245,6 +245,18 @@ impl Reach {
         self.told(self.client.ask(asked).await)
     }
 
+    pub async fn upload_raw<E: Endpoint>(
+        &self,
+        asked: &E,
+        make_body: impl Fn() -> std::result::Result<reqwest::Body, ClientError>,
+    ) -> std::result::Result<E::Answer, ClientError> {
+        self.client.upload(asked, make_body).await
+    }
+
+    pub fn error(&self, error: ClientError) -> CliError {
+        problem(error, self.way.gateway_is_here)
+    }
+
     pub async fn ask_once_ready<E: Endpoint + Clone>(
         &self,
         asked: &E,

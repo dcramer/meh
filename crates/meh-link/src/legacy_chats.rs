@@ -413,6 +413,7 @@ impl Retarget for WorkerCommand {
             | Self::Update(_)
             | Self::TakeBuild(_)
             | Self::TakePart(_)
+            | Self::PullBuild(_)
             | Self::CouldHost(_)
             | Self::CanReach(_)
             | Self::CheckExtension(_)

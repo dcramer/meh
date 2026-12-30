@@ -150,6 +150,7 @@ Yours alone
   TypeInTerminal
   UpdateAutomation
   UpdateSpace
+  UploadBuild
   UseChannel
 
 A thread's own

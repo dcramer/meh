@@ -175,6 +175,7 @@ pub fn router(gateway: Gateway, routes: Routes) -> Router {
         .route(ENCLOSED, get(enclosed))
         .route("/link/skills/{sum}", get(files_of_skills))
         .route("/link/extensions/{mark}", get(files_of_extension))
+        .route("/link/builds/{sum}", get(build_file))
         .route(agents::PATH, get(agent))
         .route(DATABASE, get(database))
         .route(mcp::PATH, post(connector))
@@ -336,6 +337,15 @@ async fn files_of_extension(
 ) -> Result<Response> {
     let files = extensions::files_for_device(gateway, member.caller, mark).await?;
     Ok(Body::from(files).into_response())
+}
+
+async fn build_file(
+    State(gateway): State<Gateway>,
+    Extension(member): Extension<Member>,
+    Path(sum): Path<String>,
+) -> Result<Response> {
+    crate::components::updates::build_file(gateway, member.caller.device(), member.session, sum)
+        .await
 }
 
 async fn agent(

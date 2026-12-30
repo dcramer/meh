@@ -16,6 +16,7 @@ GET    /v2/builds                       install  GetBuildsToJoin
 POST   /v2/builds                       install  OfferBuilds 1 MB
 GET    /v2/builds/{sum}                 install  GetBuildPart
 POST   /v2/builds/{sum}                 install  GiveBuildPart 1 MB
+PUT    /v2/builds/{sum}                 install  UploadBuild any size
 POST   /v2/challenges                   anyone   MakeChallenge
 POST   /v2/chatgpt/sign-in              manage   StartChatGptSignIn
 POST   /v2/chatgpt/sign-in/finish       manage   FinishChatGptSignIn

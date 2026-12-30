@@ -123,6 +123,10 @@
           "long": "--from",
           "value_name": "folder",
           "help": "Install a build you made on all your devices, from the folder that mise install-meh put it in"
+        },
+        {
+          "long": "--no-wait",
+          "help": "Return once your gateway has the build, without waiting for devices to finish updating"
         }
       ]
     },

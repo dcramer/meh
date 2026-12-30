@@ -111,6 +111,29 @@ impl GatewayClient {
         }
     }
 
+    pub async fn download_build(&self, sum: &str) -> Result<reqwest::Response, DownloadError> {
+        let is_hex_sum = sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit());
+        if !is_hex_sum {
+            return Err(DownloadError {
+                message: "invalid build checksum".to_owned(),
+                retryable: false,
+            });
+        }
+        match self {
+            Self::Local(_) => Err(DownloadError {
+                message: "this device is the gateway already".to_owned(),
+                retryable: false,
+            }),
+            Self::Remote(client) => client
+                .download(&format!("/link/builds/{sum}"))
+                .await
+                .map_err(|error| DownloadError {
+                    retryable: error.is_no_answer(),
+                    message: error.to_string(),
+                }),
+        }
+    }
+
     pub async fn call_connector(&self, asked: AskConnector, method: &str, params: Value) -> Answer {
         let is_a_call = method == "tools/call";
         let client = match self {

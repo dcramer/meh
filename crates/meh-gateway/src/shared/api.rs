@@ -234,6 +234,50 @@ impl Routes {
         self
     }
 
+    pub fn takes_device_file<E, F, A>(mut self, does: F) -> Self
+    where
+        E: Endpoint,
+        F: Fn(Gateway, Caller, E, Body) -> A + Clone + Send + Sync + 'static,
+        A: Future<Output = Result<E::Answer>> + Send + 'static,
+    {
+        const {
+            assert!(
+                E::SCOPE.is_for_a_device() && E::SENDS_A_FILE,
+                "takes_device_file is for a device that's let in, and streams a file"
+            )
+        };
+        let answers = move |State(gateway): State<Gateway>, request: Request| {
+            let does = does.clone();
+            async move {
+                Span::current().record("rpc.method", E::NAME);
+                let answer = async {
+                    let (parts, file) = request.into_parts();
+                    let Admitted {
+                        caller,
+                        mut until_out,
+                    } = let_ask::<E>(&gateway, &parts)?;
+                    let _place = parts.extensions.get::<Arc<Place>>().cloned();
+                    let (who, device) = (Authenticated::from(&caller), caller.device());
+                    let is_out = async {
+                        while until_out.changed().await.is_ok() {
+                            if let Err(why) = lets_ask::<E>(&gateway, who) {
+                                return why;
+                            }
+                        }
+                        gateway.why_its_out(device)
+                    };
+                    let asked = read(Request::from_parts(parts, Body::empty())).await?;
+                    unless(is_out, does(gateway.clone(), caller, asked, file)).await
+                };
+                answer
+                    .await
+                    .map_or_else(|error| problem(&error), |answer| said::<E>(&answer))
+            }
+        };
+        self.adds_at::<E, _, _>(answers);
+        self
+    }
+
     pub fn relay<R: Relay<To>, To: 'static>(self) -> Self {
         self.on(relayed::<R, To>)
     }

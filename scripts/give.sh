@@ -6,7 +6,16 @@ cd "$(dirname "$0")/.."
 fail() { echo "$*" >&2; exit 1; }
 
 only_asks=''
-if [ "${1:-}" = --runs ]; then only_asks=yes; shift; fi
+fleet=''
+no_wait=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --runs) only_asks=yes; shift ;;
+    --fleet) only_asks=yes; fleet=--fleet; shift ;;
+    --no-wait) no_wait=--no-wait; shift ;;
+    *) break ;;
+  esac
+done
 from=${1:-}
 program=$from/mehd-$(scripts/kind.sh)
 [ -z "$only_asks" ] || [ -n "$from" ] || program=$(scripts/mehd-here.sh) || exit
@@ -31,7 +40,11 @@ if [ -z "${MEH_APP_HOME:-}" ] && [ -d "$system32" ]; then
 fi
 
 if [ -n "$only_asks" ]; then
-  "$speaks/mehd" gateway-runs
+  if [ -n "$fleet" ]; then
+    "$speaks/mehd" gateway-runs --fleet 2> /dev/null || "$speaks/mehd" gateway-runs
+  else
+    "$speaks/mehd" gateway-runs
+  fi
 else
-  "$speaks/meh" update --from "$from"
+  "$speaks/meh" update --from "$from" $no_wait
 fi
