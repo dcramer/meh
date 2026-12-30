@@ -1,9 +1,14 @@
 use crate::{
-    habitat::{delete, sandbox::layout::list_sandbox_threads},
+    habitat::{HabitatLocation, delete, sandbox::layout::list_sandbox_threads},
     local_device::LocalDevice,
     worker::WorkerError,
 };
-use std::{collections::HashSet, fs::Metadata, path::Path, time::Duration};
+use std::{
+    collections::HashSet,
+    fs::Metadata,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 const MAY_BE_STARTING: Duration = Duration::from_secs(60 * 60);
 const ITS_MESSAGE_MAY_COME: Duration = Duration::from_secs(5 * 60);
@@ -63,21 +68,52 @@ fn is_being_written(folder: &Path) -> bool {
 
 impl LocalDevice {
     pub async fn clean_sandboxes(&self) -> Result<(), WorkerError> {
-        let sandboxes = self.home().sandboxes();
-        let there = sandboxes.clone();
-        let there = meh_telemetry::blocking(move || list_sandbox_threads(&there)).await?;
+        let current = self.home().sandboxes();
+        let legacy = self.home().legacy_sandboxes();
+        let scan_dirs = [current.clone(), legacy.clone()];
+        let there = meh_telemetry::blocking(move || {
+            let mut ids = list_sandbox_threads(&scan_dirs[0]);
+            ids.extend(list_sandbox_threads(&scan_dirs[1]));
+            ids
+        })
+        .await?;
         let known = self.worker().look_up(|reads| reads.these(&there))?;
-        let used: HashSet<_> = known
+        let used_roots: Vec<PathBuf> = known
             .into_iter()
-            .map(|(thread, ..)| sandboxes.join(thread.to_string()))
-            .collect();
-        let clean = move || {
-            remove_unused(&sandboxes, |one| {
-                (!used.contains(one)).then_some(MAY_BE_STARTING)
+            .filter_map(|(_, _, local)| match local.lives_in {
+                HabitatLocation::Sandbox(instance) => Some(instance.layout.root()),
+                _ => None,
             })
-        };
+            .collect();
+        let clean = move || clean_sandbox_dirs(&current, &legacy, &used_roots);
         Ok(meh_telemetry::blocking(clean).await??)
     }
+}
+
+fn clean_sandbox_dirs(
+    current: &Path,
+    legacy: &Path,
+    used_roots: &[PathBuf],
+) -> std::io::Result<()> {
+    let mut used = HashSet::new();
+    for root in used_roots {
+        used.insert(root.clone());
+        if let Ok(canonical) = root.canonicalize() {
+            used.insert(canonical);
+        }
+    }
+    let is_used = |path: &Path| {
+        used.contains(path)
+            || path
+                .canonicalize()
+                .ok()
+                .is_some_and(|canonical| used.contains(&canonical))
+    };
+    for dir in [current, legacy] {
+        remove_unused(dir, |one| (!is_used(one)).then_some(MAY_BE_STARTING))?;
+    }
+    let _ = std::fs::remove_dir(legacy);
+    Ok(())
 }
 
 fn remove_unused(
@@ -100,4 +136,47 @@ fn remove_unused(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::SystemTime;
+
+    fn backdate(path: &Path) {
+        let old = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+        let file = std::fs::File::open(path).unwrap();
+        file.set_modified(old).unwrap();
+    }
+
+    #[test]
+    fn clean_sandbox_dirs_protects_live_sandboxes_in_both_locations_and_removes_empty_legacy_dir() {
+        let dir = meh_testing::TestDir::new();
+        let current = dir.join("sandboxes");
+        let legacy = dir.join("rooms");
+        let live_new = current.join("live-new");
+        let orphan_new = current.join("orphan-new");
+        let live_old = legacy.join("live-old");
+        let orphan_old = legacy.join("orphan-old");
+        for path in [&live_new, &orphan_new, &live_old, &orphan_old] {
+            std::fs::create_dir_all(path).unwrap();
+            backdate(path);
+        }
+
+        let alias = dir.join("rooms-alias");
+        std::os::unix::fs::symlink(&legacy, &alias).unwrap();
+        let used = vec![live_new.clone(), alias.join("live-old")];
+        clean_sandbox_dirs(&current, &legacy, &used).unwrap();
+
+        assert!(live_new.exists());
+        assert!(!orphan_new.exists());
+        assert!(live_old.exists());
+        assert!(!orphan_old.exists());
+        assert!(legacy.exists(), "legacy dir stays while live_old remains");
+
+        clean_sandbox_dirs(&current, &legacy, std::slice::from_ref(&live_new)).unwrap();
+        assert!(!live_old.exists());
+        assert!(!legacy.exists());
+        assert!(live_new.exists());
+    }
 }

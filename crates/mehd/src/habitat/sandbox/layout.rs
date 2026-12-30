@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
+    ffi::OsStr,
     fs, io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -50,16 +51,53 @@ impl SandboxLayout {
         self.0.symlink_metadata().is_ok()
     }
 
+    fn uses_legacy_layout(&self) -> bool {
+        let has_dir = |name: &str| {
+            self.0
+                .join(name)
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_dir())
+        };
+        if has_dir("guest") || has_dir("host") {
+            return false;
+        }
+        self.0.parent().and_then(Path::file_name) == Some(OsStr::new("rooms"))
+            || has_dir("in")
+            || has_dir("out")
+    }
+
+    fn inside_for(&self, legacy: bool) -> PathBuf {
+        self.0.join(if legacy { "in" } else { "guest" })
+    }
+
+    fn outside_for(&self, legacy: bool) -> PathBuf {
+        self.0.join(if legacy { "out" } else { "host" })
+    }
+
+    fn shared_for(&self, legacy: bool) -> PathBuf {
+        self.outside_for(legacy)
+            .join(if legacy { "given" } else { "shared" })
+    }
+
+    fn macos_for(&self, legacy: bool) -> PathBuf {
+        self.shared_for(legacy)
+            .join(if legacy { "on-a-mac" } else { "macos" })
+    }
+
     pub fn inside_dir(&self) -> PathBuf {
-        self.0.join("in")
+        self.inside_for(self.uses_legacy_layout())
     }
 
     fn outside_dir(&self) -> PathBuf {
-        self.0.join("out")
+        self.outside_for(self.uses_legacy_layout())
     }
 
     pub fn exports_dir(&self) -> PathBuf {
-        self.0.join("taken")
+        self.0.join(if self.uses_legacy_layout() {
+            "taken"
+        } else {
+            "exports"
+        })
     }
 
     pub fn git_dir(&self) -> PathBuf {
@@ -83,19 +121,56 @@ impl SandboxLayout {
     }
 
     pub fn stderr_log(&self) -> PathBuf {
-        self.outside_dir().join("complaints")
+        let legacy = self.uses_legacy_layout();
+        self.outside_for(legacy)
+            .join(if legacy { "complaints" } else { "stderr.log" })
     }
 
     pub fn isolation_dir(&self) -> PathBuf {
-        self.outside_dir().join("wall")
+        let legacy = self.uses_legacy_layout();
+        self.outside_for(legacy)
+            .join(if legacy { "wall" } else { "isolation" })
     }
 
     pub fn macos_dir(&self) -> PathBuf {
-        self.shared_dir().join("on-a-mac")
+        self.macos_for(self.uses_legacy_layout())
+    }
+
+    pub fn macos_cache_dir(&self) -> PathBuf {
+        let legacy = self.uses_legacy_layout();
+        self.inside_for(legacy)
+            .join("cache")
+            .join(if legacy { "of-macos" } else { "macos" })
+    }
+
+    pub fn macos_state_file(&self) -> PathBuf {
+        let legacy = self.uses_legacy_layout();
+        self.outside_for(legacy)
+            .join(if legacy { "wall" } else { "isolation" })
+            .join(if legacy { "kept.json" } else { "state.json" })
+    }
+
+    pub fn macos_guard_file(&self, run_dir: &Path) -> PathBuf {
+        run_dir.join(if self.uses_legacy_layout() {
+            "guarded.json"
+        } else {
+            "guard.json"
+        })
+    }
+
+    pub fn xcode_config_file(&self) -> PathBuf {
+        let legacy = self.uses_legacy_layout();
+        self.macos_for(legacy).join(if legacy {
+            "room.xcconfig"
+        } else {
+            "sandbox.xcconfig"
+        })
     }
 
     pub fn proxy_dir(&self) -> PathBuf {
-        self.outside_dir().join("doors")
+        let legacy = self.uses_legacy_layout();
+        self.outside_for(legacy)
+            .join(if legacy { "doors" } else { "proxy" })
     }
 
     pub fn keys_file(&self) -> PathBuf {
@@ -115,7 +190,7 @@ impl SandboxLayout {
     }
 
     pub fn shared_dir(&self) -> PathBuf {
-        self.outside_dir().join("given")
+        self.shared_for(self.uses_legacy_layout())
     }
 
     pub fn shared_files_dir(&self) -> PathBuf {
@@ -127,15 +202,30 @@ impl SandboxLayout {
     }
 
     pub fn extension_cache_dir(&self, extension: &str) -> PathBuf {
-        self.cache_dir().join("of-extensions").join(extension)
+        let legacy = self.uses_legacy_layout();
+        self.inside_for(legacy)
+            .join("cache")
+            .join(if legacy {
+                "of-extensions"
+            } else {
+                "extensions"
+            })
+            .join(extension)
     }
 
     pub fn no_extra_work_marker(&self) -> PathBuf {
-        self.outside_dir().join("has-nothing-else")
+        let legacy = self.uses_legacy_layout();
+        self.outside_for(legacy)
+            .join(if legacy { "has-nothing-else" } else { "clean" })
     }
 
     fn cached_status_file(&self) -> PathBuf {
-        self.outside_dir().join("last-said.json")
+        let legacy = self.uses_legacy_layout();
+        self.outside_for(legacy).join(if legacy {
+            "last-said.json"
+        } else {
+            "status-cache.json"
+        })
     }
 
     pub fn write_cached_status(&self, status: &CachedStatus) -> io::Result<()> {
@@ -195,5 +285,108 @@ impl SandboxLayout {
             fs::create_dir_all(&folder)?;
         }
         fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_layout_uses_technical_directory_and_file_names() {
+        let dir = meh_testing::TestDir::new();
+        let thread = ThreadId::made_at(1);
+        let layout = SandboxLayout::for_thread(&dir.join("sandboxes"), thread);
+        let root = layout.root();
+        assert_eq!(layout.inside_dir(), root.join("guest"));
+        assert_eq!(layout.git_dir(), root.join("guest/git"));
+        assert_eq!(layout.home_dir(), root.join("guest/home"));
+        assert_eq!(layout.agent_dir(), root.join("guest/home/agent"));
+        assert_eq!(layout.cache_dir(), root.join("guest/cache"));
+        assert_eq!(
+            layout.extension_cache_dir("acme"),
+            root.join("guest/cache/extensions/acme")
+        );
+        assert_eq!(layout.macos_cache_dir(), root.join("guest/cache/macos"));
+        assert_eq!(layout.tmp_dir(), root.join("guest/tmp"));
+        assert_eq!(layout.sockets_dir(), root.join("host/run"));
+        assert_eq!(layout.stderr_log(), root.join("host/stderr.log"));
+        assert_eq!(layout.isolation_dir(), root.join("host/isolation"));
+        assert_eq!(
+            layout.macos_state_file(),
+            root.join("host/isolation/state.json")
+        );
+        assert_eq!(
+            layout.macos_guard_file(&root.join("host/isolation/run1")),
+            root.join("host/isolation/run1/guard.json")
+        );
+        assert_eq!(layout.proxy_dir(), root.join("host/proxy"));
+        assert_eq!(layout.keys_file(), root.join("host/keys.json"));
+        assert_eq!(layout.shared_dir(), root.join("host/shared"));
+        assert_eq!(layout.shared_files_dir(), root.join("host/shared/files"));
+        assert_eq!(layout.skills_dir(), root.join("host/shared/skills"));
+        assert_eq!(layout.models_file(), root.join("host/shared/models.json"));
+        assert_eq!(layout.macos_dir(), root.join("host/shared/macos"));
+        assert_eq!(
+            layout.xcode_config_file(),
+            root.join("host/shared/macos/sandbox.xcconfig")
+        );
+        assert_eq!(layout.no_extra_work_marker(), root.join("host/clean"));
+        assert_eq!(
+            layout.cached_status_file(),
+            root.join("host/status-cache.json")
+        );
+        assert_eq!(layout.exports_dir(), root.join("exports"));
+    }
+
+    #[test]
+    fn legacy_rooms_layout_preserves_existing_paths_and_ignores_stray_files() {
+        let dir = meh_testing::TestDir::new();
+        let thread = ThreadId::made_at(2);
+        let legacy = SandboxLayout::for_thread(&dir.join("rooms"), thread);
+        let root = legacy.root();
+        assert_eq!(legacy.inside_dir(), root.join("in"));
+        assert_eq!(legacy.git_dir(), root.join("in/git"));
+        assert_eq!(legacy.agent_dir(), root.join("in/home/agent"));
+        assert_eq!(
+            legacy.extension_cache_dir("acme"),
+            root.join("in/cache/of-extensions/acme")
+        );
+        assert_eq!(legacy.macos_cache_dir(), root.join("in/cache/of-macos"));
+        assert_eq!(legacy.sockets_dir(), root.join("out/run"));
+        assert_eq!(legacy.stderr_log(), root.join("out/complaints"));
+        assert_eq!(legacy.isolation_dir(), root.join("out/wall"));
+        assert_eq!(legacy.macos_state_file(), root.join("out/wall/kept.json"));
+        assert_eq!(
+            legacy.macos_guard_file(&root.join("out/wall/run1")),
+            root.join("out/wall/run1/guarded.json")
+        );
+        assert_eq!(legacy.proxy_dir(), root.join("out/doors"));
+        assert_eq!(legacy.shared_dir(), root.join("out/given"));
+        assert_eq!(legacy.macos_dir(), root.join("out/given/on-a-mac"));
+        assert_eq!(
+            legacy.xcode_config_file(),
+            root.join("out/given/on-a-mac/room.xcconfig")
+        );
+        assert_eq!(
+            legacy.no_extra_work_marker(),
+            root.join("out/has-nothing-else")
+        );
+        assert_eq!(legacy.cached_status_file(), root.join("out/last-said.json"));
+        assert_eq!(legacy.exports_dir(), root.join("taken"));
+
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("guest"), "not-a-dir").unwrap();
+        assert_eq!(legacy.inside_dir(), root.join("in"));
+
+        let moved = SandboxLayout::for_thread(&dir.join("other"), thread);
+        fs::create_dir_all(moved.root().join("in")).unwrap();
+        assert_eq!(moved.inside_dir(), moved.root().join("in"));
+        assert_eq!(moved.sockets_dir(), moved.root().join("out/run"));
+
+        let current = SandboxLayout::for_thread(&dir.join("sandboxes"), thread);
+        current.create_dirs().unwrap();
+        fs::create_dir_all(current.root().join("in")).unwrap();
+        assert_eq!(current.inside_dir(), current.root().join("guest"));
     }
 }

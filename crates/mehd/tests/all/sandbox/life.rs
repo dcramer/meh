@@ -238,11 +238,7 @@ async fn a_sandboxed_thread_works_closes_idle_and_restores() {
         runtime.running_sandboxes().is_empty(),
         "looking didn't wake it"
     );
-    let run = its
-        ._folder
-        .join("rooms")
-        .join(its.sandbox.thread.to_string())
-        .join("out/run");
+    let run = its.sandbox.instance.layout.sockets_dir();
     assert!(!run.exists(), "a resting sandbox leaves no sockets");
 
     habitat.changes().await.unwrap();
@@ -263,6 +259,9 @@ async fn a_sandboxed_thread_works_closes_idle_and_restores() {
     let left = git(&its.repo, ["log", "-1", "--format=%s", &named]).unwrap();
     assert_eq!(left, "Last word", "its commits outlive it");
     assert!(!its.at().exists());
-    assert_eq!(fs::read_dir(its._folder.join("rooms")).unwrap().count(), 0);
+    assert_eq!(
+        fs::read_dir(its._folder.join("sandboxes")).unwrap().count(),
+        0
+    );
     its.multi_runtime.shutdown_all().await;
 }

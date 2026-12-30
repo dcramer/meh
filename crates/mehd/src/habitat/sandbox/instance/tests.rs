@@ -21,7 +21,7 @@ impl RepoLookup for OneRepo {
 
 fn a_sandbox(project: &Project) -> Sandbox {
     let thread = ThreadId::made_at(1);
-    let layout = SandboxLayout::for_thread(&project.fixture.dir.join("rooms"), thread);
+    let layout = SandboxLayout::for_thread(&project.fixture.dir.join("sandboxes"), thread);
     layout.create_dirs().unwrap();
     let tree = create(&CloneSpec {
         store: &project.store,
@@ -203,7 +203,7 @@ async fn an_expired_sandbox_stays_until_its_branch_synced_to_repo_and_then_goes_
     its.expire().await.unwrap_err();
     assert!(layout.git_dir().exists());
     std::fs::rename(&aside, project.repo()).unwrap();
-    std::fs::create_dir_all(layout.staged_delete_path().join("in/git")).unwrap();
+    std::fs::create_dir_all(layout.staged_delete_path().join("guest/git")).unwrap();
     its.expire().await.unwrap();
     assert!(!layout.exists() && !layout.staged_delete_path().exists());
     let own = format!("{}-sandbox-1", its.tree.branch);

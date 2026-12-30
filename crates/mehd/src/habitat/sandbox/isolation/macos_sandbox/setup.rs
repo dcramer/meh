@@ -141,7 +141,7 @@ fn write_xcode_config(
     );
     let wrapper = bin_dir.join(SWIFTC_BIN);
     write_atomically(&wrapper, script.as_bytes(), 0o755)?;
-    let xcconfig = layout.macos_dir().join("room.xcconfig");
+    let xcconfig = layout.xcode_config_file();
     let contents = format!(
         "OTHER_SWIFT_FLAGS = $(inherited) {DISABLE_SANDBOX_FLAG}\n\
          ENABLE_USER_SCRIPT_SANDBOXING = NO\n\

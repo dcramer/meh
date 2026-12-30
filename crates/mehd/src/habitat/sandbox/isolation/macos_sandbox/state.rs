@@ -21,7 +21,7 @@ pub struct MacosSandboxState {
 }
 
 fn state_file(layout: &SandboxLayout) -> PathBuf {
-    layout.isolation_dir().join("kept.json")
+    layout.macos_state_file()
 }
 
 fn bind_loopback_port(port: u16) -> io::Result<TcpListener> {
@@ -95,15 +95,17 @@ mod tests {
     #[test]
     fn reuses_sandbox_tag_and_proxy_port_until_idle_port_is_busy() {
         let folder = meh_testing::TestDir::new();
-        let layout = SandboxLayout::for_thread(&folder, ThreadId::made_at(1));
-        let (state, listener) = MacosSandboxState::open_or_create(&layout).unwrap();
-        drop(listener);
-        let (reopened, listener) = MacosSandboxState::open_or_create(&layout).unwrap();
-        assert_eq!(reopened, state);
-        let (moved, _new) = MacosSandboxState::open_or_create(&layout).unwrap();
-        assert_eq!(moved.sandbox_tag, state.sandbox_tag);
-        assert_ne!(moved.proxy_port, state.proxy_port);
-        drop(listener);
-        assert_eq!(MacosSandboxState::load(&layout).unwrap(), Some(moved));
+        for dir in ["sandboxes", "rooms"] {
+            let layout = SandboxLayout::for_thread(&folder.join(dir), ThreadId::made_at(1));
+            let (state, listener) = MacosSandboxState::open_or_create(&layout).unwrap();
+            drop(listener);
+            let (reopened, listener) = MacosSandboxState::open_or_create(&layout).unwrap();
+            assert_eq!(reopened, state);
+            let (moved, _new) = MacosSandboxState::open_or_create(&layout).unwrap();
+            assert_eq!(moved.sandbox_tag, state.sandbox_tag);
+            assert_ne!(moved.proxy_port, state.proxy_port);
+            drop(listener);
+            assert_eq!(MacosSandboxState::load(&layout).unwrap(), Some(moved));
+        }
     }
 }

@@ -51,7 +51,9 @@ impl LocalSandboxProvider {
             return Ok(known.clone());
         }
         let Some((tree, location)) = self.lookup.thread_habitat(thread)? else {
-            return match SandboxLayout::for_thread(&self.config.home.sandboxes(), thread).exists() {
+            let exists = SandboxLayout::for_thread(&self.config.home.sandboxes(), thread).exists()
+                || SandboxLayout::for_thread(&self.config.home.legacy_sandboxes(), thread).exists();
+            return match exists {
                 true => Err("a sandbox has no thread".to_owned()),
                 false => Ok(None),
             };
@@ -76,7 +78,9 @@ impl SandboxProvider for LocalSandboxProvider {
     }
 
     fn existing_threads(&self) -> BTreeSet<ThreadId> {
-        list_sandbox_threads(&self.config.home.sandboxes())
+        let mut threads = list_sandbox_threads(&self.config.home.sandboxes());
+        threads.extend(list_sandbox_threads(&self.config.home.legacy_sandboxes()));
+        threads
     }
 
     fn sandbox_for(&self, thread: ThreadId) -> Result<Option<Arc<dyn SandboxHandle>>, String> {

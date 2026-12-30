@@ -784,9 +784,9 @@ async fn a_thread_in_a_sandbox_only_reaches_others_in_one() {
     assert!(seen.contains("\"Race\""), "{seen}");
 
     let is_in_one = |thread: String| {
-        let room = place.folder.join("rooms").join(&thread);
-        let lodging = json!({"room": room, "store": room, "repository": "acme/api"});
-        let lives_in = json!({"sandbox": lodging}).to_string();
+        let sandbox_dir = place.folder.join("sandboxes").join(&thread);
+        let instance = json!({"room": sandbox_dir, "store": sandbox_dir, "repository": "acme/api"});
+        let lives_in = json!({"sandbox": instance}).to_string();
         let db = rusqlite::Connection::open(place.folder.join("home/.meh/threads.db")).unwrap();
         db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
         let set = format!(

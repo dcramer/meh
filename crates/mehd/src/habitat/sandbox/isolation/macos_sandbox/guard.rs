@@ -77,10 +77,10 @@ impl GuardState {
         self.state_dir.join("profile.sb")
     }
 
-    pub fn write_files(&self, profile: &str) -> io::Result<PathBuf> {
+    pub fn write_files(&self, layout: &SandboxLayout, profile: &str) -> io::Result<PathBuf> {
         fs::create_dir_all(&self.state_dir)?;
         fs::write(self.profile_path(), profile)?;
-        let file = self.state_dir.join("guarded.json");
+        let file = layout.macos_guard_file(&self.state_dir);
         fs::write(&file, serde_json::to_vec(self)?)?;
         Ok(file)
     }
@@ -98,9 +98,13 @@ impl GuardState {
             .into_iter()
             .flatten()
             .flatten();
-        let files = entries.filter_map(|entry| fs::read(entry.path().join("guarded.json")).ok());
-        files
-            .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
+        entries
+            .filter_map(|entry| {
+                ["guard.json", "guarded.json"].into_iter().find_map(|name| {
+                    let bytes = fs::read(entry.path().join(name)).ok()?;
+                    serde_json::from_slice(&bytes).ok()
+                })
+            })
             .collect()
     }
 
@@ -141,5 +145,37 @@ impl GuardState {
         }
         terminate_child(&mut runner).await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::id::ThreadId;
+
+    #[test]
+    fn guard_files_write_and_load_without_duplicates_across_layouts() {
+        let dir = meh_testing::TestDir::new();
+        let state = MacosSandboxState {
+            sandbox_tag: "tools.meh.room.abc".to_owned(),
+            proxy_port: 12345,
+        };
+        for (parent, expected_name) in [("sandboxes", "guard.json"), ("rooms", "guarded.json")] {
+            let layout = SandboxLayout::for_thread(&dir.join(parent), ThreadId::made_at(1));
+            let guard = GuardState::new("run-1".to_owned(), &state, &layout, None, 30_000);
+            let written = guard.write_files(&layout, "(version 1)").unwrap();
+            assert_eq!(written.file_name().unwrap(), expected_name);
+            let loaded = GuardState::load_existing(&layout);
+            assert_eq!(loaded.len(), 1);
+            assert_eq!(loaded[0].run_tag, "run-1");
+
+            let other = if expected_name == "guard.json" {
+                "guarded.json"
+            } else {
+                "guard.json"
+            };
+            fs::copy(&written, written.with_file_name(other)).unwrap();
+            assert_eq!(GuardState::load_existing(&layout).len(), 1);
+        }
     }
 }

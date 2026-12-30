@@ -181,7 +181,7 @@ mod tests {
         let mut store = Store::in_memory().unwrap();
         let (thread, _) = with_thread(&mut store);
         let instance = SandboxInstance {
-            layout: SandboxLayout::for_thread("/rooms".as_ref(), thread),
+            layout: SandboxLayout::for_thread("/sandboxes".as_ref(), thread),
             store: "/stores/acme/api.git".into(),
             repository: "acme/api".to_owned(),
         };

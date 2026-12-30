@@ -125,12 +125,7 @@ async fn sandbox_keeps_same_proxy_port_after_mehd_restart() {
     let again = its.again(Internet::nowhere());
     again.ensure_proxy_open().unwrap();
     assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err());
-    let kept = its
-        .layout
-        .isolation_dir()
-        .join("kept.json")
-        .display()
-        .to_string();
+    let kept = its.layout.macos_state_file().display().to_string();
     assert!(its.runs(&format!("cat {kept}")).await.is_err());
     assert!(its.runs(&format!("echo x > {kept}")).await.is_err());
 }
@@ -154,7 +149,7 @@ async fn restarted_mehd_cleans_up_sandbox_processes_after_guard_killed() {
     assert!(links_into(&its).is_empty());
     let kept = fs::read_dir(its.layout.isolation_dir()).unwrap().flatten();
     let kept: Vec<_> = kept.map(|entry| entry.file_name()).collect();
-    assert_eq!(kept, ["kept.json"]);
+    assert_eq!(kept, ["state.json"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -180,7 +175,7 @@ async fn unreadable_directories_are_stripped_from_sandbox_path() {
     let given = format!("{}:/nowhere/bin:/usr/bin:/bin", hidden.display());
     let path = its.its.rewrite_path(given);
     let (own, others) = path.split_once(':').unwrap();
-    assert!(own.ends_with("on-a-mac/bin"), "{path}");
+    assert!(own.ends_with("macos/bin"), "{path}");
     assert!(others.ends_with("/usr/bin:/bin"), "{path}");
     assert!(!others.contains("hidden") && !others.contains("nowhere"));
 }

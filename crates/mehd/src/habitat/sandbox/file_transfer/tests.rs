@@ -42,7 +42,7 @@ impl Life {
             }),
             tree,
             instance: SandboxInstance {
-                layout: SandboxLayout::for_thread(&project.fixture.dir.join("rooms"), thread),
+                layout: SandboxLayout::for_thread(&project.fixture.dir.join("sandboxes"), thread),
                 store: project.store.clone(),
                 repository: "acme/api".to_owned(),
             },

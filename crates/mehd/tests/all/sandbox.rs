@@ -194,7 +194,7 @@ impl Sandboxed {
     fn with(internet: Internet) -> Self {
         let folder = Arc::new(meh_testing::TestDir::new());
         let thread = ThreadId::made_at(1);
-        let layout = SandboxLayout::for_thread(&folder.join("rooms"), thread);
+        let layout = SandboxLayout::for_thread(&folder.join("sandboxes"), thread);
         layout.create_dirs().unwrap();
         let work = folder.join("work");
         fs::create_dir_all(&work).unwrap();

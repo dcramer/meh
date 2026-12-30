@@ -105,7 +105,7 @@ impl MacosSandbox {
                 .map_err(err_string)?;
         let symlinks = match &macos.user_folders {
             Some(folders) => {
-                let cache = layout.cache_dir().join("of-macos");
+                let cache = layout.macos_cache_dir();
                 folders.create_symlinks(&run_tag, &layout.tmp_dir(), &cache)
             }
             None => Ok(vec![]),
@@ -133,7 +133,9 @@ impl MacosSandbox {
             port_block.start_port,
         );
         Ok(PreparedMacosSandbox {
-            state_file: guard.write_files(&profile_text).map_err(err_string)?,
+            state_file: guard
+                .write_files(layout, &profile_text)
+                .map_err(err_string)?,
             guard,
             environment,
             port_block,

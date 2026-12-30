@@ -14,7 +14,7 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
     let held = crate::Port::reserve();
     let port = held.number;
     let thread = ThreadId::made_at(1);
-    let layout = SandboxLayout::for_thread(&folder.join("rooms"), thread);
+    let layout = SandboxLayout::for_thread(&folder.join("sandboxes"), thread);
     layout.create_dirs().unwrap();
     let work = folder.join("work");
     fs::create_dir_all(&work).unwrap();

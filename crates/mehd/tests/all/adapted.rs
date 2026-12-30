@@ -353,7 +353,7 @@ fn in_a_sandbox(folder: &Path, agent: &Agent, internet: SocketAddr) -> Arc<Sandb
     };
     let thread = ThreadId::made_at(1);
     let instance = SandboxInstance {
-        layout: SandboxLayout::for_thread(&folder.join("rooms"), thread),
+        layout: SandboxLayout::for_thread(&folder.join("sandboxes"), thread),
         store: folder.join("stores/acme/api.git"),
         repository: "acme/api".to_owned(),
     };

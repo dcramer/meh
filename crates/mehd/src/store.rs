@@ -1599,7 +1599,7 @@ pub mod tests {
         assert_eq!(local.lives_in, HabitatLocation::Host);
         assert_eq!(local.repo, PathBuf::from("/r"));
         let instance = SandboxInstance {
-            layout: SandboxLayout::for_thread(&folder.join("rooms"), thread),
+            layout: SandboxLayout::for_thread(&folder.join("sandboxes"), thread),
             store: folder.join("stores/acme/api.git"),
             repository: "acme/api".to_owned(),
         };

@@ -1,5 +1,5 @@
 use crate::{
-    habitat::{sandbox::layout::SandboxLayout, worktree_path},
+    habitat::{HabitatLocation, sandbox::layout::SandboxLayout, worktree_path},
     local_device::LocalDevice,
     store::{StoreError, output::expiry::output_sizes_in},
     worker::WorkerError,
@@ -87,7 +87,10 @@ impl LocalDevice {
                 owners.insert(worktree_path(&tree), (thread, Part::Worktree));
             }
             owners.insert(files.of(thread), (thread, Part::Files));
-            let layout = SandboxLayout::for_thread(&sandboxes, thread);
+            let layout = match &lives_in {
+                HabitatLocation::Sandbox(instance) => instance.layout.clone(),
+                _ => SandboxLayout::for_thread(&sandboxes, thread),
+            };
             owners.insert(layout.root(), (thread, Part::Worktree));
             owners.insert(layout.agent_dir(), (thread, Part::Sessions));
         }
@@ -226,7 +229,7 @@ impl Kept {
     fn of(path: &Path) -> Self {
         let name = path.file_name().and_then(|name| name.to_str());
         match name.unwrap_or_default() {
-            "worktrees" | "chats" | "rooms" => Self::Worktrees,
+            "worktrees" | "chats" | "rooms" | "sandboxes" => Self::Worktrees,
             "repositories" | "stores" => Self::Repositories,
             "agents" => Self::Agents,
             "accounts" => Self::Accounts,
@@ -269,6 +272,8 @@ mod tests {
             ("rooms/other", other, Part::Worktree),
             ("rooms/other/in/work", other, Part::Worktree),
             ("rooms/other/in/home/agent", other, Part::Sessions),
+            ("sandboxes/new", thread, Part::Worktree),
+            ("sandboxes/new/guest/home/agent", thread, Part::Sessions),
         ];
         let big = vec![7; 1_000_000];
         for (path, _, _) in &folders {
@@ -294,7 +299,7 @@ mod tests {
             std::fs::write(all.join(path), vec![7; size * 1_000_000]).unwrap();
         }
         std::fs::write(all.join("worktrees/left/big"), &big).unwrap();
-        for path in ["rooms/left", "stores/api"] {
+        for path in ["rooms/left", "sandboxes/left", "stores/api"] {
             std::fs::create_dir_all(all.join(path)).unwrap();
             std::fs::write(all.join(path).join("big"), &big).unwrap();
         }
@@ -305,13 +310,20 @@ mod tests {
             &Records::default(),
         );
         let mb = |bytes: u64| (bytes + 500_000) / 1_000_000;
-        assert_eq!(mb(own.worktrees_bytes), 2, "two that no thread has");
+        assert_eq!(mb(own.worktrees_bytes), 3, "three that no thread has");
         assert_eq!((mb(own.conversations_bytes), mb(own.output_bytes)), (2, 1));
-        assert_eq!((mb(own.agents_bytes), mb(own.sessions_bytes)), (3, 1));
+        assert_eq!((mb(own.agents_bytes), mb(own.sessions_bytes)), (3, 2));
         assert_eq!((mb(own.updates_bytes), mb(own.other_bytes)), (5, 7));
-        assert_eq!((mb(own.accounts_bytes), mb(own.repositories_bytes)), (1, 1));
+        assert_eq!((mb(own.accounts_bytes), mb(own.repositories_bytes)), (2, 1));
         let its = &each[&thread];
-        assert_eq!((mb(its.worktree_bytes), mb(its.files_bytes)), (1, 1));
+        assert_eq!(
+            (
+                mb(its.worktree_bytes),
+                mb(its.files_bytes),
+                mb(its.sessions_bytes)
+            ),
+            (2, 1, 1)
+        );
         let phone = its.extensions["phone"];
         assert_eq!((mb(phone.goes_bytes), mb(phone.stays_bytes)), (2, 1));
         let others = &each[&other];
