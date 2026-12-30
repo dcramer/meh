@@ -35,7 +35,7 @@ const ICON_TILE: Pixels = px(20.);
 const AROUND_WORDS: Pixels = px(7.);
 const TITLE: Pixels = px(20.);
 const MORE: Pixels = px(22.);
-const NEW_SPACE_ICON: &str = "layers-plus";
+const NEW_MENU: &str = "new-menu";
 
 #[derive(Clone)]
 struct Dragged {
@@ -204,23 +204,7 @@ impl Shell {
             .child(list);
         let show_horizon =
             !matches!(self.at, At::New(_)) && f32::from(window.viewport_size().height) >= 560.;
-        let top_actions = div()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .child(
-                line("new", "square-pen", "New thread", "", new, cx)
-                    .flex_1()
-                    .min_w_0()
-                    .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx))),
-            )
-            .when(can_create_a_space, |row| {
-                row.child(
-                    ui::icon_button("new-space", NEW_SPACE_ICON, "New space", &self.holes, cx)
-                        .size(LINE)
-                        .on_click(cx.listener(|shell, _, window, cx| shell.new_space(window, cx))),
-                )
-            });
+        let top_actions = self.render_new_action(new, can_create_a_space || automations_on, cx);
         frame
             .child(
                 div()
@@ -246,6 +230,139 @@ impl Shell {
             .child(self.render_sidebar_footer(cx))
             .child(self.render_edge(ResizeEdge::Sidebar, cx))
             .into_any_element()
+    }
+
+    fn render_new_action(
+        &self,
+        new: bool,
+        has_more: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        if !has_more {
+            return line("new", "square-pen", "New thread", "", new, cx)
+                .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx)))
+                .into_any_element();
+        }
+        let look = look(cx);
+        let menu_open = matches!(
+            &self.over,
+            Some(Overlay::List(list)) if matches!(list.kind, Kind::Menu { of: Some(NEW_MENU), .. })
+        );
+        let main = div()
+            .id("new")
+            .role(Role::Button)
+            .named("New thread")
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .gap(px(9.))
+            .h_full()
+            .pl(AROUND_WORDS)
+            .pr(px(5.))
+            .min_w_0()
+            .rounded_l(px(6.))
+            .cursor_pointer()
+            .text_color(if new { look.text } else { look.quiet })
+            .hover(|style| style.text_color(look.text))
+            .ring(look.focus)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_none()
+                    .size(ICON_TILE)
+                    .child(ui::icon("square-pen").size(px(16.)).text_color(if new {
+                        look.text
+                    } else {
+                        look.quiet
+                    })),
+            )
+            .child(div().min_w_0().truncate().child("New thread"))
+            .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx)));
+        let caret = div()
+            .id(NEW_MENU)
+            .role(Role::Button)
+            .named("New…")
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_none()
+            .w(px(22.))
+            .h(px(26.))
+            .mr(px(2.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            .text_color(if menu_open { look.text } else { look.faint })
+            .when(menu_open, |el| el.bg(look.pick))
+            .when(!menu_open, |el| {
+                el.hover(move |style| style.bg(look.hover).text_color(look.text))
+            })
+            .ring(look.focus)
+            .tooltip(ui::tip("New…", &self.holes))
+            .child(
+                ui::icon("chevron-down")
+                    .size(px(14.))
+                    .text_color(if menu_open {
+                        look.text
+                    } else if new {
+                        look.quiet
+                    } else {
+                        look.faint
+                    }),
+            )
+            .on_click(cx.listener(|shell, _, window, cx| shell.toggle_new_menu(window, cx)));
+        let split = div()
+            .id("new-split")
+            .relative()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .h(LINE)
+            .rounded(px(6.))
+            .lit(new.then_some(look.pick), look.hover)
+            .when(menu_open && !new, |el| el.bg(look.hover))
+            .child(self.spots.record(NEW_MENU.into()))
+            .child(main)
+            .child(caret);
+        div().flex().items_center().child(split).into_any_element()
+    }
+
+    fn toggle_new_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(
+            &self.over,
+            Some(Overlay::List(list)) if matches!(list.kind, Kind::Menu { of: Some(NEW_MENU), .. })
+        ) {
+            self.dismiss(window, cx);
+            return;
+        }
+        let index = &self.hub.read(cx).index;
+        let can_create_a_space = spaces::can_create(index);
+        let automations_on = meh_client::automations::is_enabled(index);
+        let mut lines = vec![Line {
+            icon: Some("square-pen"),
+            right: crate::keys::that(&crate::NewThread),
+            ..Line::new("New thread", |shell, window, cx| {
+                shell.new_thread(window, cx)
+            })
+        }];
+        if can_create_a_space {
+            lines.push(Line {
+                icon: Some("layers"),
+                ..Line::new("New space", |shell, window, cx| shell.new_space(window, cx))
+            });
+        }
+        if automations_on {
+            lines.push(Line {
+                icon: Some("clock"),
+                ..Line::new("New automation", |shell, window, cx| {
+                    shell.open_create_automation(None, window, cx)
+                })
+            });
+        }
+        let at = self.spots.menu_from_the_left(NEW_MENU);
+        self.show_menu_of(NEW_MENU, at, lines, window, cx);
     }
 
     fn render_automations_rail(
