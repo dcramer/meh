@@ -1919,6 +1919,7 @@ impl Shell {
             Wants::GalleryAt(_) => {
                 cx.notify();
             }
+            Wants::Refresh => {}
         }
     }
 

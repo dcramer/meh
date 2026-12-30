@@ -38,6 +38,8 @@ internal fun JSONObject.strings(key: String): List<String> {
     return List(values.length()) { if (values.isNull(it)) "" else values.getString(it) }
 }
 
+data class SyncNote(val words: String, val isUpdating: Boolean)
+
 class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val extras = if (BuildConfig.DEBUG) intent.extras else null
@@ -119,6 +121,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var lastHeardMs by mutableStateOf<Long?>(null)
         private set
     var outboxWaiting by mutableIntStateOf(0)
+        private set
+    var syncNote by mutableStateOf<SyncNote?>(null)
         private set
     var networkLabel by mutableStateOf("Online")
         private set
@@ -249,6 +253,13 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     }
 
     fun lookAgain() = ask("look_again")
+
+    suspend fun refresh() {
+        try {
+            request(json("ask" to "refresh"))
+        } catch (_: IllegalStateException) {
+        }
+    }
 
     private fun demo(scenario: String, instant: Boolean = false) {
         isDemo = true
@@ -689,6 +700,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 delivery.standing()
                 pendingLink?.let { pendingLink = null; link(it) }
             }
+            "sync_note" -> syncNote = if (event.isNull("words")) null else SyncNote(event.str("words"), event.bool("is_updating"))
             "left_gateway" -> {
                 clearGatewayState()
                 ProjectIcons.clear()
@@ -903,6 +915,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         spaceForm = null
         start = null
         models = JSONObject()
+        syncNote = null
         pageWaiting.clear()
         answered.clear()
         found = null

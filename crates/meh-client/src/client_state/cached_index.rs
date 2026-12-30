@@ -109,4 +109,16 @@ mod tests {
         };
         assert_eq!(start.target, chat.into());
     }
+
+    #[test]
+    fn a_kept_list_is_as_old_as_when_the_app_stopped_listening() {
+        use crate::client_state::{ClientState, Stores};
+        let (mut board, _happened) = ClientState::new(Stores::memory());
+        (board.has_the_list, board.is_listening, board.heard_ms) = (true, true, 2);
+        put(&board.local, 2, &Index::default());
+        board.stop_listening();
+        let (heard_ms, _) = get(&board.local).expect("it was kept");
+        assert!(heard_ms > 2, "{heard_ms}");
+        assert_eq!(heard_ms, board.heard_ms);
+    }
 }

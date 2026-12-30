@@ -275,6 +275,7 @@ export const tells: Tell[] = [
   {"tell":"strip","on":true},
   {"tell":"corners","bottomLeft":true,"bottomRight":false},
   {"tell":"onPanel","on":true},
+  {"tell":"refreshed"},
   {"tell":"screens","thread":"00000000000000000000000001","open":[{"by":"text","id":"text"}]},
   {"tell":"choose","number":1},
   {"tell":"answering","answer":{"question":"00000000000000000000000001","text":"text","waits":"text"}},

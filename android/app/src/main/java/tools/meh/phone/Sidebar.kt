@@ -19,7 +19,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 private object Edge {
@@ -49,7 +52,7 @@ private object Edge {
     val words = 33.dp
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun Sidebar(
     gateway: Gateway,
@@ -70,6 +73,7 @@ fun Sidebar(
     val pages = gateway.state.rows("pages")
     val threadSections = gateway.state.rows("sections")
     val listState = rememberLazyListState()
+    var refreshing by remember { mutableStateOf(false) }
     val fieldGround = if (look.isDark) look.raise else look.ink
     val barHeight = TalkSize.besideOthers.height
     val requester = remember { FocusRequester() }
@@ -131,7 +135,10 @@ fun Sidebar(
         ) {
             Icon(if (gateway.hasConnectionBox) Icons.mehAsleep else Icons.meh, Edge.face, look.text)
             Spacer(Modifier.width(Edge.words - Edge.icon - Edge.face))
-            Text("meh", Modifier.weight(1f).semantics { heading() }, color = look.text, style = Type.name)
+            Text("meh", Modifier.semantics { heading() }, color = look.text, style = Type.name)
+            Box(Modifier.weight(1f).padding(start = 10.dp)) {
+                gateway.syncNote?.takeIf { it.isUpdating }?.let { SyncNoteLabel(it) }
+            }
             Row(Modifier.offset(x = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (gateway.hasPages) {
                     val unread = gateway.state.str("unpinned_pages_unread")
@@ -162,205 +169,220 @@ fun Sidebar(
             ConnectionBox(gateway, device) { showsReachability = true }
             Spacer(Modifier.height(4.dp))
         }
-        LazyColumn(
-            Modifier.fillMaxWidth().weight(1f),
-            state = listState,
-            contentPadding = PaddingValues(bottom = Edge.icon)
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                gateway.scope.launch {
+                    try {
+                        gateway.refresh()
+                    } finally {
+                        refreshing = false
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth().weight(1f)
         ) {
-            if (typed.isEmpty()) {
-                val pinnedArtifacts = gateway.state.rows("pinned_artifacts")
-                if (pages.isNotEmpty() || pinnedArtifacts.isNotEmpty()) {
-                    item(key = "pages-top") { Spacer(Modifier.height(4.dp)) }
-                    items(pages, key = { "page:" + it.str("id") }) { page ->
-                        val target = page.obj("place")?.let(Place::found)
-                        PageRow(gateway, page, target != null && trail.place == target) {
-                            target?.let(::go)
-                        }
-                    }
-                    items(pinnedArtifacts, key = { "artifact:" + it.str("id") }) { item ->
-                        val id = item.str("id")
-                        val name = item.str("name").ifEmpty { "Artifact" }
-                        val icon = item.str("icon").ifEmpty { "layout-grid" }
-                        val target = Place.Artifact(id, name)
-                        val active = (trail.place as? Place.Artifact)?.id == id
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = Size.thread.grown)
-                                .padding(top = Size.betweenThreads)
-                                .pick(active, look, Rounded.control)
-                                .press { go(target) }
-                                .padding(horizontal = Edge.icon),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(Modifier.size(Size.projectTile), contentAlignment = Alignment.Center) {
-                                Icon(icon, Size.markColumn, if (active) look.text else look.quiet)
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                state = listState,
+                contentPadding = PaddingValues(bottom = Edge.icon)
+            ) {
+                if (typed.isEmpty()) {
+                    val pinnedArtifacts = gateway.state.rows("pinned_artifacts")
+                    if (pages.isNotEmpty() || pinnedArtifacts.isNotEmpty()) {
+                        item(key = "pages-top") { Spacer(Modifier.height(4.dp)) }
+                        items(pages, key = { "page:" + it.str("id") }) { page ->
+                            val target = page.obj("place")?.let(Place::found)
+                            PageRow(gateway, page, target != null && trail.place == target) {
+                                target?.let(::go)
                             }
-                            Text(
-                                name,
-                                color = if (active) look.text else look.thread,
-                                style = Type.threadTitle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
-                    }
-                }
-                val selectedThread = (trail.place as? Place.Thread)?.id?.let {
-                    gateway.info(it)?.str("top")?.ifEmpty { it } ?: it
-                }
-                threadSections.forEachIndexed { index, section ->
-                    val sid = section.str("id")
-                    val group = section.str("group")
-                    val isPinned = group == "pinned"
-                    val previous = threadSections.getOrNull(index - 1)?.str("group")
-                    if (index > 0 || pages.isNotEmpty() || pinnedArtifacts.isNotEmpty()) {
-                        val isClose = isPinned || previous == "pinned" || previous == "spaces"
-                        val gap = if (isClose) 12.dp else Size.aboveBlock
-                        item(key = "gap:$sid") { Spacer(Modifier.height(gap)) }
-                    } else if (isPinned) {
-                        item(key = "gap:$sid") { Spacer(Modifier.height(6.dp)) }
-                    }
-                    if (isPinned) {
-                        val pinnedRows = section.rows("rows")
-                        item(key = "pinned:$sid") {
-                            Column(
+                        items(pinnedArtifacts, key = { "artifact:" + it.str("id") }) { item ->
+                            val id = item.str("id")
+                            val name = item.str("name").ifEmpty { "Artifact" }
+                            val icon = item.str("icon").ifEmpty { "layout-grid" }
+                            val target = Place.Artifact(id, name)
+                            val active = (trail.place as? Place.Artifact)?.id == id
+                            Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .background(look.hover, RoundedCornerShape(10.dp))
-                                    .padding(vertical = 4.dp)
+                                    .heightIn(min = Size.thread.grown)
+                                    .padding(top = Size.betweenThreads)
+                                    .pick(active, look, Rounded.control)
+                                    .press { go(target) }
+                                    .padding(horizontal = Edge.icon),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                for (row in pinnedRows) {
-                                    val thread = row.str("thread")
-                                    val place = Place.Thread(thread)
-                                    ThreadRow(
-                                        gateway, acts, row, selectedThread == thread, isPinned = true
-                                    ) { go(place) }
+                                Box(Modifier.size(Size.projectTile), contentAlignment = Alignment.Center) {
+                                    Icon(icon, Size.markColumn, if (active) look.text else look.quiet)
                                 }
+                                Text(
+                                    name,
+                                    color = if (active) look.text else look.thread,
+                                    style = Type.threadTitle,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
-                    } else {
-                        if (group == "other") {
-                            val isFolded = section.optBoolean("folded", true)
-                            val name = section.str("name")
-                            item(key = "other:$sid") {
-                                OtherThreadsToggle(name, isFolded) {
-                                    gateway.chooseOtherThreadsOpen(isFolded)
-                                }
-                            }
+                    }
+                    val selectedThread = (trail.place as? Place.Thread)?.id?.let {
+                        gateway.info(it)?.str("top")?.ifEmpty { it } ?: it
+                    }
+                    threadSections.forEachIndexed { index, section ->
+                        val sid = section.str("id")
+                        val group = section.str("group")
+                        val isPinned = group == "pinned"
+                        val previous = threadSections.getOrNull(index - 1)?.str("group")
+                        if (index > 0 || pages.isNotEmpty() || pinnedArtifacts.isNotEmpty()) {
+                            val isClose = isPinned || previous == "pinned" || previous == "spaces"
+                            val gap = if (isClose) 12.dp else Size.aboveBlock
+                            item(key = "gap:$sid") { Spacer(Modifier.height(gap)) }
+                        } else if (isPinned) {
+                            item(key = "gap:$sid") { Spacer(Modifier.height(6.dp)) }
                         }
-                        items(section.rows("rows"), key = { it.str("id") }) { row ->
-                            val thread = row.str("thread")
-                            val place = Place.Thread(thread)
-                            val isRowOpen = selectedThread == thread
-                            val spaceId = row.str("space_id")
-                            val rowArtifacts = row.rows("artifacts")
-                            val totalArtifacts = row.optInt("total_artifacts", rowArtifacts.size)
-                            val hasArtifacts = group == "spaces" && totalArtifacts > 0
-                            val isExpanded = hasArtifacts && row.bool("artifacts_expanded")
-                            Column(Modifier.fillMaxWidth()) {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
+                        if (isPinned) {
+                            val pinnedRows = section.rows("rows")
+                            item(key = "pinned:$sid") {
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .background(look.hover, RoundedCornerShape(10.dp))
+                                        .padding(vertical = 4.dp)
                                 ) {
-                                    Box(Modifier.weight(1f)) {
+                                    for (row in pinnedRows) {
+                                        val thread = row.str("thread")
+                                        val place = Place.Thread(thread)
                                         ThreadRow(
-                                            gateway, acts, row, isRowOpen
+                                            gateway, acts, row, selectedThread == thread, isPinned = true
                                         ) { go(place) }
                                     }
-                                    if (hasArtifacts && spaceId.isNotEmpty()) {
-                                        IconButton(
-                                            if (isExpanded) "chevron-down" else "chevron-right",
-                                            "${if (isExpanded) "Collapse" else "Expand"} ${row.str("title")} artifacts"
-                                        ) {
-                                            gateway.ask("toggle_space_artifacts", "space" to spaceId)
-                                        }
+                                }
+                            }
+                        } else {
+                            if (group == "other") {
+                                val isFolded = section.optBoolean("folded", true)
+                                val name = section.str("name")
+                                item(key = "other:$sid") {
+                                    OtherThreadsToggle(name, isFolded) {
+                                        gateway.chooseOtherThreadsOpen(isFolded)
                                     }
                                 }
-                                if (isExpanded) {
-                                    Column(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 17.dp, top = 2.dp, bottom = 2.dp)
-                                            .drawBehind {
-                                                drawLine(
-                                                    color = look.line,
-                                                    start = androidx.compose.ui.geometry.Offset(0f, 0f),
-                                                    end = androidx.compose.ui.geometry.Offset(0f, size.height),
-                                                    strokeWidth = 1.dp.toPx()
-                                                )
-                                            }
-                                            .padding(start = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                            }
+                            items(section.rows("rows"), key = { it.str("id") }) { row ->
+                                val thread = row.str("thread")
+                                val place = Place.Thread(thread)
+                                val isRowOpen = selectedThread == thread
+                                val spaceId = row.str("space_id")
+                                val rowArtifacts = row.rows("artifacts")
+                                val totalArtifacts = row.optInt("total_artifacts", rowArtifacts.size)
+                                val hasArtifacts = group == "spaces" && totalArtifacts > 0
+                                val isExpanded = hasArtifacts && row.bool("artifacts_expanded")
+                                Column(Modifier.fillMaxWidth()) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        for (art in rowArtifacts) {
-                                            val artId = art.str("id")
-                                            val artName = art.str("name").ifEmpty { "Artifact" }
-                                            val artIcon = art.str("icon").ifEmpty { "layout-grid" }
-                                            val hasErrors = art.bool("has_errors")
-                                            val isArtOpen = (trail.place as? Place.Artifact)?.id == artId
-                                            var artMenuOpen by remember(artId) { mutableStateOf(false) }
-                                            Row(
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .heightIn(min = 44.dp)
-                                                    .pick(isArtOpen, look, Rounded.control)
-                                                    .press { go(Place.Artifact(artId, artName)) }
-                                                    .padding(start = 8.dp, end = 2.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        Box(Modifier.weight(1f)) {
+                                            ThreadRow(
+                                                gateway, acts, row, isRowOpen
+                                            ) { go(place) }
+                                        }
+                                        if (hasArtifacts && spaceId.isNotEmpty()) {
+                                            IconButton(
+                                                if (isExpanded) "chevron-down" else "chevron-right",
+                                                "${if (isExpanded) "Collapse" else "Expand"} ${row.str("title")} artifacts"
                                             ) {
-                                                Icon(artIcon, size = 14.dp, color = if (isArtOpen) look.text else look.quiet)
-                                                Text(
-                                                    artName,
-                                                    Modifier.weight(1f),
-                                                    style = Type.control,
-                                                    color = if (isArtOpen) look.text else look.quiet,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (hasErrors) {
-                                                    Box(Modifier.size(6.dp).clip(CircleShape).background(look.failed))
-                                                }
-                                                Box {
-                                                    IconButton("ellipsis", "More for $artName") { artMenuOpen = true }
-                                                    DropdownMenu(
-                                                        expanded = artMenuOpen,
-                                                        onDismissRequest = { artMenuOpen = false }
-                                                    ) {
-                                                        DropdownMenuItem(
-                                                            text = { Text("Open", style = Type.control, color = look.text) },
-                                                            onClick = {
-                                                                artMenuOpen = false
-                                                                go(Place.Artifact(artId, artName))
-                                                            }
-                                                        )
-                                                        DropdownMenuItem(
-                                                            text = { Text("Archive", style = Type.control, color = look.text) },
-                                                            onClick = {
-                                                                artMenuOpen = false
-                                                                gateway.ask("archive_artifact", "artifact" to artId)
-                                                            }
-                                                        )
-                                                    }
-                                                }
+                                                gateway.ask("toggle_space_artifacts", "space" to spaceId)
                                             }
                                         }
-                                        val extra = (totalArtifacts - rowArtifacts.size).coerceAtLeast(0)
-                                        if (extra > 0) {
-                                            Row(
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .heightIn(min = 44.dp)
-                                                    .press {
-                                                        go(place)
-                                                        trail.lists()
+                                    }
+                                    if (isExpanded) {
+                                        Column(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 17.dp, top = 2.dp, bottom = 2.dp)
+                                                .drawBehind {
+                                                    drawLine(
+                                                        color = look.line,
+                                                        start = androidx.compose.ui.geometry.Offset(0f, 0f),
+                                                        end = androidx.compose.ui.geometry.Offset(0f, size.height),
+                                                        strokeWidth = 1.dp.toPx()
+                                                    )
+                                                }
+                                                .padding(start = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                                        ) {
+                                            for (art in rowArtifacts) {
+                                                val artId = art.str("id")
+                                                val artName = art.str("name").ifEmpty { "Artifact" }
+                                                val artIcon = art.str("icon").ifEmpty { "layout-grid" }
+                                                val hasErrors = art.bool("has_errors")
+                                                val isArtOpen = (trail.place as? Place.Artifact)?.id == artId
+                                                var artMenuOpen by remember(artId) { mutableStateOf(false) }
+                                                Row(
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 44.dp)
+                                                        .pick(isArtOpen, look, Rounded.control)
+                                                        .press { go(Place.Artifact(artId, artName)) }
+                                                        .padding(start = 8.dp, end = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Icon(artIcon, size = 14.dp, color = if (isArtOpen) look.text else look.quiet)
+                                                    Text(
+                                                        artName,
+                                                        Modifier.weight(1f),
+                                                        style = Type.control,
+                                                        color = if (isArtOpen) look.text else look.quiet,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (hasErrors) {
+                                                        Box(Modifier.size(6.dp).clip(CircleShape).background(look.failed))
                                                     }
-                                                    .padding(horizontal = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text("$extra more…", style = Type.note, color = look.faint)
+                                                    Box {
+                                                        IconButton("ellipsis", "More for $artName") { artMenuOpen = true }
+                                                        DropdownMenu(
+                                                            expanded = artMenuOpen,
+                                                            onDismissRequest = { artMenuOpen = false }
+                                                        ) {
+                                                            DropdownMenuItem(
+                                                                text = { Text("Open", style = Type.control, color = look.text) },
+                                                                onClick = {
+                                                                    artMenuOpen = false
+                                                                    go(Place.Artifact(artId, artName))
+                                                                }
+                                                            )
+                                                            DropdownMenuItem(
+                                                                text = { Text("Archive", style = Type.control, color = look.text) },
+                                                                onClick = {
+                                                                    artMenuOpen = false
+                                                                    gateway.ask("archive_artifact", "artifact" to artId)
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            val extra = (totalArtifacts - rowArtifacts.size).coerceAtLeast(0)
+                                            if (extra > 0) {
+                                                Row(
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 44.dp)
+                                                        .press {
+                                                            go(place)
+                                                            trail.lists()
+                                                        }
+                                                        .padding(horizontal = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text("$extra more…", style = Type.note, color = look.faint)
+                                                }
                                             }
                                         }
                                     }
@@ -368,33 +390,33 @@ fun Sidebar(
                             }
                         }
                     }
-                }
-                if (threadSections.isEmpty() && pages.isEmpty()) item(key = "empty") {
-                    val line = when {
-                        gateway.state.bool("synced") -> "No threads yet."
-                        gateway.standing == "connecting" -> "Loading threads…"
-                        else -> "Threads will show up once ${gateway.name.ifEmpty { "your gateway" }} is back."
+                    if (threadSections.isEmpty() && pages.isEmpty()) item(key = "empty") {
+                        val line = when {
+                            gateway.state.bool("synced") -> "No threads yet."
+                            gateway.standing == "connecting" -> "Loading threads…"
+                            else -> "Threads will show up once ${gateway.name.ifEmpty { "your gateway" }} is back."
+                        }
+                        Text(line, Modifier.padding(Edge.icon), style = Type.threadTitle, color = look.quiet)
                     }
-                    Text(line, Modifier.padding(Edge.icon), style = Type.threadTitle, color = look.quiet)
-                }
-            } else {
-                groups.forEachIndexed { index, group ->
-                    val name = group.str("name")
-                    if (index > 0) {
-                        item(key = "fgap:$name") { Spacer(Modifier.height(Size.aboveProject)) }
+                } else {
+                    groups.forEachIndexed { index, group ->
+                        val name = group.str("name")
+                        if (index > 0) {
+                            item(key = "fgap:$name") { Spacer(Modifier.height(Size.aboveProject)) }
+                        }
+                        stickyHeader(key = "fhead:$name") { SectionHeading(name) }
+                        val items = group.rows("found")
+                        items(items.size, key = { idx -> "found:$name:$idx" }) { idx ->
+                            val row = items[idx]
+                            val key = "found:$name:$idx"
+                            val turnIndex = visibleFoundWorking.indexOf(key).coerceAtLeast(0)
+                            val turnCount = visibleFoundWorking.size.coerceAtLeast(1)
+                            Result(row, turnIndex, turnCount) { found(row) }
+                        }
                     }
-                    stickyHeader(key = "fhead:$name") { SectionHeading(name) }
-                    val items = group.rows("found")
-                    items(items.size, key = { idx -> "found:$name:$idx" }) { idx ->
-                        val row = items[idx]
-                        val key = "found:$name:$idx"
-                        val turnIndex = visibleFoundWorking.indexOf(key).coerceAtLeast(0)
-                        val turnCount = visibleFoundWorking.size.coerceAtLeast(1)
-                        Result(row, turnIndex, turnCount) { found(row) }
+                    if (groups.isEmpty()) item(key = "no-matches") {
+                        Text("No matches.", Modifier.padding(Edge.icon), style = Type.threadTitle, color = look.quiet)
                     }
-                }
-                if (groups.isEmpty()) item(key = "no-matches") {
-                    Text("No matches.", Modifier.padding(Edge.icon), style = Type.threadTitle, color = look.quiet)
                 }
             }
         }

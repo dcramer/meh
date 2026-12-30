@@ -66,12 +66,12 @@ impl Opened {
         self.bench.actor.settle();
     }
 
-    fn catching_up_after(&mut self, wait: Duration) -> Vec<Value> {
+    fn notes_after(&mut self, wait: Duration) -> Vec<Value> {
         self.bench.actor.settle_sync_at(Instant::now() + wait);
         let heard = self.bench.heard().into_iter();
         heard
-            .filter(|said| said["heard"] == "catching_up")
-            .map(|said| said["on"].clone())
+            .filter(|said| said["heard"] == "sync_note")
+            .map(|said| said["words"].clone())
             .collect()
     }
 
@@ -83,21 +83,21 @@ impl Opened {
 #[test]
 fn a_phone_that_wakes_is_catching_up_until_its_list_and_thread_are_current() {
     let mut opened = opened_thread();
-    assert!(opened.catching_up_after(REPORT_AFTER).is_empty());
+    assert!(opened.notes_after(REPORT_AFTER).is_empty());
     opened.sleep();
-    assert!(opened.catching_up_after(REPORT_AFTER).is_empty());
+    assert!(opened.notes_after(REPORT_AFTER).is_empty());
 
     opened.wake();
     assert_eq!(opened.gateway.threads_followed(), 2);
-    assert!(opened.catching_up_after(Duration::ZERO).is_empty());
-    assert_eq!(opened.catching_up_after(REPORT_AFTER), [true]);
+    assert!(opened.notes_after(Duration::ZERO).is_empty());
+    assert_eq!(opened.notes_after(REPORT_AFTER), ["Updating"]);
 
     opened.list_arrives("Sign in again");
-    assert!(opened.catching_up_after(REPORT_AFTER).is_empty());
+    assert!(opened.notes_after(REPORT_AFTER).is_empty());
     opened.message_arrives(2);
-    assert!(opened.catching_up_after(REPORT_AFTER).is_empty());
+    assert!(opened.notes_after(REPORT_AFTER).is_empty());
     opened.thread_catches_up();
-    assert_eq!(opened.catching_up_after(REPORT_AFTER), [false]);
+    assert_eq!(opened.notes_after(REPORT_AFTER), [Value::Null]);
 
     let actor = &opened.bench.actor;
     let title = &actor.board.index.threads[&opened.thread].summary.title;
@@ -111,9 +111,9 @@ fn a_thread_that_catches_up_first_still_waits_for_the_list() {
     opened.sleep();
     opened.wake();
     opened.thread_catches_up();
-    assert_eq!(opened.catching_up_after(REPORT_AFTER), [true]);
+    assert_eq!(opened.notes_after(REPORT_AFTER), ["Updating"]);
     opened.list_arrives("Sign in again");
-    assert_eq!(opened.catching_up_after(REPORT_AFTER), [false]);
+    assert_eq!(opened.notes_after(REPORT_AFTER), [Value::Null]);
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn catching_up_at_once_is_never_mentioned() {
     opened.wake();
     opened.list_arrives("Sign in again");
     opened.thread_catches_up();
-    assert!(opened.catching_up_after(REPORT_AFTER).is_empty());
+    assert!(opened.notes_after(REPORT_AFTER).is_empty());
 }
 
 #[test]
@@ -133,18 +133,72 @@ fn coming_back_before_the_phone_sleeps_keeps_what_it_follows() {
     opened.bench.ask(json!({"ask": "in_back"}));
     opened.wake();
     assert_eq!(opened.gateway.threads_followed(), followed);
-    assert!(opened.catching_up_after(REPORT_AFTER).is_empty());
+    assert!(opened.notes_after(REPORT_AFTER).is_empty());
 }
 
 #[test]
-fn a_gateway_out_of_reach_isnt_catching_up() {
+fn a_gateway_out_of_reach_says_how_old_the_copy_is() {
     let mut opened = opened_thread();
     opened.sleep();
     opened.wake();
-    assert_eq!(opened.catching_up_after(REPORT_AFTER), [true]);
+    assert_eq!(opened.notes_after(REPORT_AFTER), ["Updating"]);
     let offline = Told::Offline("nothing answered".into());
     opened.bench.actor.told(offline);
-    assert_eq!(opened.catching_up_after(REPORT_AFTER), [false]);
+    let notes = opened.notes_after(REPORT_AFTER);
+    assert!(
+        notes[0].as_str().unwrap().starts_with("As of "),
+        "{notes:?}"
+    );
+    opened.bench.actor.told(Told::Reached);
+    assert!(opened.notes_after(Duration::ZERO).is_empty());
+    assert_eq!(opened.notes_after(REPORT_AFTER), ["Updating"]);
+}
+
+#[test]
+fn a_gateway_thats_back_and_current_at_once_never_says_updating() {
+    let mut opened = opened_thread();
+    opened.sleep();
+    opened.wake();
+    let offline = Told::Offline("nothing answered".into());
+    opened.bench.actor.told(offline);
+    assert_eq!(opened.notes_after(Duration::ZERO).len(), 1);
+    opened.bench.actor.told(Told::Reached);
+    assert!(opened.notes_after(Duration::ZERO).is_empty());
+    opened.thread_catches_up();
+    opened.bench.heard();
+    opened.list_arrives("Sign in again");
+    assert_eq!(opened.notes_after(Duration::ZERO), [Value::Null]);
+    let actor = &mut opened.bench.actor;
+    assert!(actor.sync.next_change_in(Instant::now()).is_none());
+}
+
+#[test]
+fn what_a_phone_kept_is_as_old_as_when_it_fell_asleep() {
+    let mut opened = opened_thread();
+    opened.sleep();
+    let asleep = now_ms();
+    let clock_goes_on = meh_testing::until(async || now_ms(), |now| *now > asleep);
+    opened.bench._runtime.block_on(clock_goes_on);
+    opened.wake();
+    let offline = Told::Offline("nothing answered".into());
+    opened.bench.actor.told(offline);
+    let since = opened.bench.actor.board.cut_off_since_ms();
+    let since = since.expect("it's cut off");
+    assert!(since <= asleep, "{since} is after {asleep}");
+}
+
+#[test]
+fn pulling_the_conversation_refreshes_until_its_page_hears_its_over() {
+    let mut opened = opened_thread();
+    let followed = opened.gateway.threads_followed();
+    let token = opened.bench.token.clone();
+    let said = json!({"call": "refresh", "token": token});
+    opened.bench.ask(json!({"ask": "page_said", "said": said}));
+    assert_eq!(opened.gateway.threads_followed(), followed + 1);
+    opened.thread_catches_up();
+    opened.bench.heard();
+    opened.list_arrives("Sign in again");
+    opened.bench.last_told("refreshed");
 }
 
 #[test]
@@ -173,5 +227,21 @@ fn a_refresh_ends_when_the_gateway_is_out_of_reach_or_too_slow() {
     let offline = Told::Offline("nothing answered".into());
     opened.bench.actor.told(offline);
     opened.bench.actor.settle();
+    assert!(opened.is_answered());
+}
+
+#[test]
+fn news_from_before_a_refresh_doesnt_end_it() {
+    let mut opened = opened_thread();
+    opened.gateway.tells_the_thread(ThreadNews::CaughtUp);
+    let superseded = meh_testing::soon(opened.bench.came.recv());
+    let superseded = opened.bench._runtime.block_on(superseded);
+    opened.bench.ask(json!({"ask": "refresh"}));
+    opened.list_arrives("Sign in again");
+    let actor = &mut opened.bench.actor;
+    actor.page.came(superseded.expect("it runs"), &actor.board);
+    actor.settle();
+    assert!(!opened.is_answered());
+    opened.thread_catches_up();
     assert!(opened.is_answered());
 }

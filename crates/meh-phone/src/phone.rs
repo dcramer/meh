@@ -38,7 +38,7 @@ use crate::{
     skills,
     spaces::SpaceForm,
     speech::{Speech, YourWords},
-    sync_status::SyncStatus,
+    sync_status::{RefreshedBy, SyncStatus},
     temp_files::AllHanded,
     toasts::PhoneToasts,
     todos,
@@ -1439,19 +1439,11 @@ impl Actor {
             Ask::FallsAsleep => {
                 if self.you.falls_asleep() {
                     self.news = None;
+                    self.board.stop_listening();
                     self.board.local().flush();
                 }
             }
-            Ask::Refresh => {
-                self.news = None;
-                self.wakes();
-                self.board.send_what_waits();
-                self.drain_artifact_mutations();
-                if let Some(request) = id {
-                    self.sync.start_refresh(request, Instant::now());
-                }
-                return;
-            }
+            Ask::Refresh => return self.refresh(id.map(RefreshedBy::Request)),
             Ask::LookAgain => {
                 self.wakes();
                 self.board.send_what_waits();
@@ -2225,15 +2217,30 @@ impl Actor {
 
     fn settle_sync_at(&mut self, now: Instant) {
         let is_thread_outdated = self.page.is_shown() && self.page.waiting() == Waiting::Loading;
-        let is_catching_up =
-            (self.sync.is_list_outdated() || is_thread_outdated) && !self.is_disconnected();
-        for request in self.sync.take_finished_refreshes(is_catching_up, now) {
-            self.reply(Some(request), Ok(Value::Null));
+        let is_offline = self.is_disconnected();
+        let is_catching_up = (self.sync.is_list_outdated() || is_thread_outdated) && !is_offline;
+        for by in self.sync.take_finished_refreshes(is_catching_up, now) {
+            match by {
+                RefreshedBy::Request(id) => self.reply(Some(id), Ok(Value::Null)),
+                RefreshedBy::ConversationPage => self.page.finish_refresh(),
+            }
         }
-        let shows_a_copy = self.has_synced || self.board.knows_a_list();
-        let is_visible = is_catching_up && shows_a_copy && self.you.is_in_front();
-        if let Some(on) = self.sync.report(is_visible, now) {
-            self.tell(json!({"heard": "catching_up", "on": on}));
+        let is_visible = self.you.is_in_front() && !self.shut_out.is_shut_out();
+        let shows_a_copy = is_visible && (self.has_synced || self.board.knows_a_list());
+        let as_of = (is_offline && shows_a_copy).then(|| self.board.as_of());
+        let note = self
+            .sync
+            .update_note(is_catching_up && shows_a_copy, as_of.flatten(), now);
+        self.tell_each(note);
+    }
+
+    pub(super) fn refresh(&mut self, by: Option<RefreshedBy>) {
+        self.news = None;
+        self.wakes();
+        self.board.send_what_waits();
+        self.drain_artifact_mutations();
+        if let Some(by) = by {
+            self.sync.start_refresh(by, Instant::now());
         }
     }
 

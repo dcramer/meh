@@ -218,10 +218,12 @@ pub enum Wants {
     },
     Pressed,
     Entered,
+    Refresh,
 }
 
 pub struct Came {
     opened: u64,
+    subscription: u64,
     what: What,
 }
 
@@ -252,13 +254,18 @@ struct AppCall {
 
 struct Mail {
     opened: u64,
+    subscription: u64,
     comes: UnboundedSender<Came>,
 }
 
 impl Mail {
     fn send(&self, what: What) -> bool {
-        let opened = self.opened;
-        self.comes.send(Came { opened, what }).is_ok()
+        let came = Came {
+            opened: self.opened,
+            subscription: self.subscription,
+            what,
+        };
+        self.comes.send(came).is_ok()
     }
 }
 
@@ -718,6 +725,7 @@ pub struct Conversation<V> {
     cut_off: Option<OutOfReach>,
     told: Option<OnPage>,
     opened: u64,
+    subscription: u64,
     comes: UnboundedSender<Came>,
     following: Option<Following<()>>,
     asked_before: Option<(u64, Option<u64>)>,
@@ -849,6 +857,7 @@ impl<V: View> Conversation<V> {
             cut_off: None,
             told: None,
             opened: 0,
+            subscription: 0,
             comes,
             following: None,
             asked_before: None,
@@ -1484,6 +1493,10 @@ impl<V: View> Conversation<V> {
         self.follow(thread, since);
     }
 
+    pub fn finish_refresh(&self) {
+        self.tell(&WebviewMessage::Refreshed);
+    }
+
     pub fn resubscribe(&mut self) {
         let is_followed = self.following.is_some() && self.waiting != Waiting::Gone;
         let Some(thread) = self.thread().filter(|_| is_followed) else {
@@ -1511,6 +1524,7 @@ impl<V: View> Conversation<V> {
     fn mail(&self) -> Mail {
         Mail {
             opened: self.opened,
+            subscription: self.subscription,
             comes: self.comes.clone(),
         }
     }
@@ -1522,6 +1536,7 @@ impl<V: View> Conversation<V> {
             Some(opening) => opening.within(ask),
             None => ask(),
         };
+        self.subscription += 1;
         let mail = self.mail();
         self.following = Some(link.relay(following, move |news| mail.send(What::News(news))));
     }
@@ -2201,8 +2216,14 @@ impl<V: View> Conversation<V> {
         self.shown = true;
     }
 
-    pub fn came(&mut self, Came { opened, what }: Came, board: &ClientState) {
-        if opened != self.opened {
+    pub fn came(&mut self, came: Came, board: &ClientState) {
+        let Came {
+            opened,
+            subscription,
+            what,
+        } = came;
+        let is_superseded = matches!(what, What::News(_)) && subscription != self.subscription;
+        if opened != self.opened || is_superseded {
             return;
         }
         match what {
@@ -3058,6 +3079,7 @@ impl<V: View> Conversation<V> {
             WebviewCall::System { less_motion } => Wants::System { less_motion },
             WebviewCall::Pressed => Wants::Pressed,
             WebviewCall::Entered => Wants::Entered,
+            WebviewCall::Refresh => Wants::Refresh,
         })
     }
 

@@ -977,6 +977,7 @@ fn tells() -> String {
             bottom_right: false,
         },
         WebviewMessage::OnPanel { on: true },
+        WebviewMessage::Refreshed,
         WebviewMessage::Screens {
             thread: id(1),
             open: &[ScreenRef {

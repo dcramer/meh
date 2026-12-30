@@ -26,6 +26,7 @@ import { ContextMenu } from "./context-menu.ts";
 import { redrawsWith, setExpired, setThread, triesAgain } from "./media-store.ts";
 import type { Absent, AppReply, AutomationFindingRow, AwaitedSignInRow, BlockRef, Call, ConversationView, Event, GalleryEntry, GalleryItem, Held, Host, Id, Look, Names, Made, PermissionRow, Place, ScreenRef, Sending, SubthreadNow, Summary, Tell, Widget } from "./proto.ts";
 import { lineWith, pointOut } from "./search-highlight.ts";
+import { PullToRefresh } from "./pull-to-refresh.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, goesInTray, inTray } from "./pending-messages.ts";
 import { Silence } from "./ack-timeout.ts";
@@ -266,7 +267,8 @@ box.tabIndex = -1;
 const stripInner = el("div", { class: "strip-inner" });
 const strip = el("div", { class: "strip", hidden: true }, stripInner);
 const root = document.documentElement;
-document.body.append(box, latest, tray.el, asking.line, menu.el, aloud.el);
+const pullToRefresh = new PullToRefresh(box, () => host.platform === "mobile", () => send({ call: "refresh" }));
+document.body.append(box, latest, pullToRefresh.el, tray.el, asking.line, menu.el, aloud.el);
 
 const scroll = new Scroll(box, column, conversation.el, {
   first: () => conversation.first(),
@@ -1165,6 +1167,9 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   strip({ on }) {
     setStrip(on);
+  },
+  refreshed() {
+    pullToRefresh.finish();
   },
   corners({ bottomLeft, bottomRight }) {
     root.toggleAttribute("data-flat-bottom-left", !bottomLeft);
