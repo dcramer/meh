@@ -16,7 +16,7 @@ export function readSettings(given: Record<string, string | undefined>): NodeSet
   const [PUBLIC_URL, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GITHUB_PRIVATE_KEY, GITHUB_APP_SLUG] = REQUIRED.map((name) => from[name]!) as [string, string, string, string, string];
   const { protocol, hostname } = new URL(PUBLIC_URL);
   if (protocol !== "https:" && !(protocol === "http:" && ["localhost", "127.0.0.1"].includes(hostname))) throw new Error("PUBLIC_URL has to start with https://, unless it's localhost.");
-  const port = Number(from.PORT ?? 8787);
+  const port = Number(from.PORT || 8787);
   if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error("PORT has to be a port number.");
   return {
     PUBLIC_URL,
