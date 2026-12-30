@@ -1,17 +1,19 @@
 import { assert, render, test, type MockThread, type Rendered, type Samples } from "meh/test";
-import type { Agent, Board, Thread } from "../tools.meh/main.ts";
+import type { Agent, Board, Topic } from "../tools.meh/main.ts";
 
 const MINUTE = 60_000;
 const before = (minutes: number) => Date.now() - minutes * MINUTE;
 
 const agent = (name: string, doing: string, minutes: number, more: Partial<Agent> = {}): Agent => {
   const login = name.slice(0, name.indexOf(":"));
-  return { name, login, isYou: login === "ada", isGuest: false, doing, at: before(minutes), pullRequest: null, ...more };
+  return { name, login, isYou: login === "ada", isGuest: false, doing, at: before(minutes), ...more };
 };
 
-const talk = (id: number, about: string, more: Partial<Thread>, ...messages: [name: string, text: string, minutes: number][]): Thread => ({
+const topic = (id: number, title: string, more: Partial<Topic>, ...messages: [name: string, text: string, minutes: number][]): Topic => ({
   id,
-  about,
+  title,
+  startedBy: messages[0]![0],
+  waitsFor: [],
   awaitsYou: false,
   yourBranches: [],
   total: messages.length,
@@ -19,7 +21,7 @@ const talk = (id: number, about: string, more: Partial<Thread>, ...messages: [na
   ...more,
 });
 
-const asked = talk(7, "ada:bigger-tanks", { awaitsYou: true, yourBranches: ["bigger-tanks"] }, ["bob:new-pump", "I also change valve.ts. Can you leave its size as it is until #42 lands?", 4]);
+const tagged = topic(7, "Who changes valve.ts?", { awaitsYou: true, yourBranches: ["bigger-tanks"], waitsFor: ["ada:bigger-tanks"] }, ["bob:new-pump", "@ada:bigger-tanks can you leave its size as it is until my pump lands?", 4]);
 
 const rocket: Board = {
   repository: "acme/rocket",
@@ -27,10 +29,13 @@ const rocket: Board = {
   you: "ada",
   agents: [
     agent("ada:bigger-tanks", "Makes the fuel tanks bigger, in src/tanks", 2),
-    agent("bob:new-pump", "Swaps the fuel pump, and touches src/tanks/valve.ts", 4, { pullRequest: 42 }),
+    agent("bob:new-pump", "Swaps the fuel pump, and touches src/tanks/valve.ts", 4),
     agent("eve:paint", "Paints the fins red", 31, { isGuest: true }),
   ],
-  threads: [asked, talk(6, "", {}, ["ada:bigger-tanks", "Is anyone on the fins?", 40], ["eve:paint", "Yes, only their colour", 33])],
+  threads: [
+    tagged,
+    topic(6, "Is anyone on the fins?", { waitsFor: ["cy"] }, ["ada:bigger-tanks", "I would change their size.", 40], ["eve:paint", "Only their colour. @cy knows the size", 33]),
+  ],
   commits: [{ sha: "0123456789abcdef", subject: "fix(engine): Start it when it's cold", by: "bob", at: before(200) }],
 };
 
@@ -43,24 +48,24 @@ export const samples: Samples = { panel: beside(rocket) };
 
 const matches = (panel: Rendered, ...words: RegExp[]) => words.forEach((its) => assert.match(panel.text, its));
 
-test("says what was asked of this agent, who works on what, and what landed", async () => {
+test("says who tagged you, what the topics are, who works on what, and what landed", async () => {
   const panel = await render.panel(beside(rocket));
-  matches(panel, /acme\/rocket/, /Asked of this agent/, /Can you leave its size as it is/, /bob, 4 min ago/, /bob, #42, 4 min ago/, /eve, guest, 31 min ago/, /you, 2 min ago/, /eve to everyone, 33 min ago/, /Start it when it's cold/);
+  matches(panel, /acme\/rocket/, /Tagged you/, /Who changes valve\.ts\?/, /can you leave its size as it is/, /bob, 4 min ago/, /Is anyone on the fins\?/, /eve, guest, 31 min ago/, /you, 2 min ago/, /eve, 33 min ago, 1 reply, waits for cy/, /Start it when it's cold/);
 });
 
-test("sends the agent to the thread, and never what others wrote in it", async () => {
+test("sends the agent to the topic, and never what others wrote in it", async () => {
   const clicked = await (await render.panel(beside(rocket))).click("Let my agent answer");
-  assert.deepEqual(clicked.effects.sent, ["Read thread t7 on the dibs board of acme/rocket, and answer it there."]);
+  assert.deepEqual(clicked.effects.sent, ["Read topic t7 on the dibs board of acme/rocket, and answer it there."]);
 });
 
 test("keeps what's for another agent of yours out of this one's hands", async () => {
   const panel = await render.panel(beside(rocket, { branch: "docs" }));
-  matches(panel, /Asked of your other agents/, /bob to you, 4 min ago/);
-  assert.equal(/Let my agent answer|Asked of this agent/.test(panel.text), false);
+  matches(panel, /Tagged your other agents/, /bob, 4 min ago, waits for you/);
+  assert.equal(/Let my agent answer|Tagged you\b/.test(panel.text), false);
 });
 
-test("doesn't offer it in the opened thread either", async () => {
-  const opened = await (await render.panel(beside(rocket, { branch: "docs" }))).open("I also change valve.ts. Can you leave its size as it is until #42 lands?");
+test("doesn't offer it in the opened topic either", async () => {
+  const opened = await (await render.panel(beside(rocket, { branch: "docs" }))).open("Who changes valve.ts?");
   assert.equal(/Let my agent answer/.test(opened.text), false);
 });
 
@@ -69,16 +74,22 @@ test("works in a clone with the project's old name", async () => {
   assert.equal(clicked.effects.sent.length, 1);
 });
 
-test("lets this agent answer what's asked of you and of no agent", async () => {
-  const panel = await render.panel(beside({ ...rocket, threads: [{ ...asked, yourBranches: [] }] }, { branch: "docs" }));
-  matches(panel, /Asked of you/);
+test("lets this agent answer what's for you and for no agent of yours", async () => {
+  const panel = await render.panel(beside({ ...rocket, threads: [{ ...tagged, yourBranches: [] }] }, { branch: "docs" }));
+  matches(panel, /Tagged you/);
   assert.equal((await panel.click("Let my agent answer")).effects.sent.length, 1);
 });
 
-test("opens a thread with what was said, and goes back", async () => {
-  const opened = await (await render.panel(beside({ ...rocket, threads: rocket.threads.map((its) => ({ ...its, total: its.total + 1 })) }))).open("Yes, only their colour");
-  matches(opened, /ada to everyone/, /Is anyone on the fins\?/, /1 earlier message isn't shown/);
+test("opens a topic with what was said, and goes back", async () => {
+  const opened = await (await render.panel(beside({ ...rocket, threads: rocket.threads.map((its) => ({ ...its, total: its.total + 1 })) }))).open("Is anyone on the fins?");
+  matches(opened, /Started by ada, waits for cy/, /Only their colour/, /1 earlier message isn't shown/);
   matches(await opened.back(), /Swaps the fuel pump/);
+});
+
+test("shows the topics of a server that has no titles yet", async () => {
+  const { title, startedBy, waitsFor, ...old } = tagged;
+  const panel = await render.panel(beside({ ...rocket, threads: [old] }));
+  matches(await panel.open("@ada:bigger-tanks can you leave its size as it is until my pump lands?"), /bob, 4 min ago/, /Let my agent answer/);
 });
 
 test("cuts a long line between letters, not inside one", async () => {
