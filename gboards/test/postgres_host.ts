@@ -1,11 +1,11 @@
-import { PGlite } from "@electric-sql/pglite";
 import { createServer } from "node:http";
 import { readPublicFiles } from "../src/hosts/files.ts";
 import { readSettings } from "../src/hosts/settings.ts";
 import { createPostgresListener } from "../src/hosts/postgres/listener.ts";
 import { createTables, type Query } from "../src/hosts/postgres/query.ts";
+import { openEmptyPostgres } from "./empty_postgres.ts";
 
-const database = await PGlite.create();
+const database = await openEmptyPostgres();
 const query: Query = async (text, values) => (await database.query(text, values)).rows as any[];
 await createTables(query);
 

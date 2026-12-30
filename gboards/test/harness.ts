@@ -151,7 +151,7 @@ async function startNode(github: FakeGitHub, port: number, settings: Record<stri
 }
 
 async function startPostgres(github: FakeGitHub, port: number, settings: Record<string, string>, limits: Record<string, number>): Promise<Running> {
-  const { child, stop } = await startChild("test/postgres_host.ts", github, port, settings, limits, {});
+  const { child, stop } = await startChild("test/postgres_host.ts", github, port, settings, limits, { EMPTY_POSTGRES: process.env.EMPTY_POSTGRES! });
   const answers = new Map<number, (rows: any[]) => void>();
   child.on("message", ({ id, rows }: { id: number; rows: any[] }) => answers.get(id)?.(rows));
   let asked = 0;
