@@ -33,6 +33,7 @@ pub struct Window {
     pub split_ratio: Option<f32>,
     pub details_open: bool,
     pub folded: BTreeSet<ProjectId>,
+    pub folded_groups: BTreeSet<String>,
     pub other_threads_open: bool,
     pub bounds: Option<[f32; 4]>,
     pub maximized: bool,
@@ -99,6 +100,7 @@ impl Prefs {
         self.wsl = None;
         self.awake.clear();
         self.window.folded.clear();
+        self.window.folded_groups.clear();
         self.window.other_threads_open = false;
         self.thread = None;
         self.was_over = false;

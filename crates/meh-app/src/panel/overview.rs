@@ -74,13 +74,12 @@ impl Shell {
         let space_has_files_panel = space.as_ref().is_some_and(|(_, its)| !its.unavailable);
         let space_docs = self.render_space_documents(window, cx);
         let space_automations = self.render_space_automations(window, cx);
-        let (space_files, show_files_button) = self.render_space_files(window, cx);
-        let space_projects = self.render_space_projects(cx);
+        let space_files = self.render_space_files(window, cx);
         let hidden_file_tool = space_has_files_panel
             .then(|| self.that_opens(FILE, cx))
             .flatten();
         let (say, tools) = self.without_a_place(changes.as_ref(), hidden_file_tool.as_ref());
-        let tools = self.render_buttons(&tools, &new_items, show_files_button, window, cx);
+        let tools = self.render_buttons(&tools, &new_items, window, cx);
         let say: Vec<_> = say
             .into_iter()
             .map(|it| {
@@ -110,24 +109,21 @@ impl Shell {
         let body = div()
             .flex()
             .flex_col()
-            .gap(px(18.))
+            .gap(px(14.))
             .px(px(16.))
             .pb(px(18.))
             .map(|body| {
                 if is_a_space {
-                    body.children(space_docs)
+                    body.children(tools.or(only_its_own))
+                        .children(space_docs)
+                        .when(is_heard, |body| body.children(work).children(running))
                         .children(subthreads)
                         .children(space_automations)
                         .children(space_files)
-                        .children(space_projects)
-                        .children(only_its_own)
                         .when(is_heard, |body| {
-                            body.children(work)
-                                .children(running)
-                                .children(living_artifacts)
+                            body.children(living_artifacts)
                                 .children(made)
                                 .when(!say.is_empty(), |body| body.child(list(say)))
-                                .children(tools)
                         })
                 } else {
                     body.when(is_heard, |body| {
@@ -175,7 +171,6 @@ impl Shell {
         &self,
         tools: &[&Plugin],
         new_items: &[Tab],
-        show_files_button: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
@@ -185,7 +180,7 @@ impl Shell {
             !panels.iter().any(|shown| shown.id == tool.id)
                 && has_new_key(new_items, &Key::Tool(tool.id.clone()))
         });
-        let mut its = self.render_space_buttons(show_files_button, window, cx);
+        let mut its = self.render_space_buttons(window, cx);
         its.extend(panels.into_iter().map(|it| {
             let is_new = has_new_key(new_items, &Key::Tool(it.id.clone()));
             self.render_tool_button(it, is_new, window, cx)
@@ -324,13 +319,21 @@ impl Shell {
             window,
             cx,
         );
+        let look = look(cx);
+        let projects = self.render_space_projects_footer(cx);
         Some(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .rounded(px(8.))
+                .bg(look.ink)
+                .overflow_hidden()
                 .child(brief)
+                .child(div().h(px(1.)).bg(look.line))
                 .child(memory)
+                .when_some(projects, |card, footer| {
+                    card.child(div().h(px(1.)).bg(look.line)).child(footer)
+                })
                 .into_any_element(),
         )
     }
@@ -465,9 +468,7 @@ impl Shell {
             .flex_col()
             .gap(px(5.))
             .px(px(11.))
-            .py(px(9.))
-            .rounded(px(8.))
-            .bg(look.ink)
+            .py(px(10.))
             .cursor_pointer()
             .hover(move |style| style.bg(look.raise_2))
             .ring(look.focus)
@@ -661,34 +662,27 @@ impl Shell {
         )
     }
 
-    fn render_space_files(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> (Option<AnyElement>, bool) {
-        let Some((_, its)) = self.space_shown(cx) else {
-            return (None, false);
-        };
+    fn render_space_files(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (_, its) = self.space_shown(cx)?;
         if its.unavailable {
-            return (None, false);
+            return None;
         }
         let now_query = self.side.space_files.all().next().map(LiveQuery::now);
         let entries = match &now_query {
             Some(Shows::Here { answer, .. }) => match &**answer {
                 SpaceFiles::Folder { entries } => entries,
-                SpaceFiles::File { .. } => return (None, true),
+                SpaceFiles::File { .. } => return None,
             },
-            Some(Shows::Not { .. }) => return (None, true),
-            _ => return (None, false),
+            _ => return None,
         };
         if entries.is_empty() {
-            return (None, true);
+            return None;
         }
         let look = look(cx);
         let now = now_ms();
         let ordered = spaces::files_in_order(entries);
         let total = ordered.len();
-        let mut rows: Vec<AnyElement> = ordered
+        let rows: Vec<AnyElement> = ordered
             .into_iter()
             .take(spaces::MOST_FILES_IN_OVERVIEW)
             .enumerate()
@@ -725,7 +719,7 @@ impl Shell {
                     .into_any_element()
             })
             .collect();
-        if total > spaces::MOST_FILES_IN_OVERVIEW {
+        let all = (total > spaces::MOST_FILES_IN_OVERVIEW).then(|| {
             let says = format!("All {total}");
             let drag = self.make_dragged_tab(
                 Tab::space(SpacePanel::Files),
@@ -735,31 +729,24 @@ impl Shell {
                 window,
                 cx,
             );
-            rows.push(
-                line("all-space-files", says.clone(), cx)
-                    .items_center()
-                    .h(px(32.))
-                    .child(ui::icon("list").text_color(look.quiet))
-                    .child(quietly(says, &look))
-                    .child(ui::icon("chevron-right").text_color(look.faint))
-                    .on_click(cx.listener(|shell, event: &ClickEvent, window, cx| {
-                        shell.open_space_files(
-                            Some(String::new()),
-                            event.modifiers().secondary(cx),
-                            window,
-                            cx,
-                        );
-                    }))
-                    .when_some(drag, |row, drag| {
-                        row.on_drag(drag, self.tab_drag_constructor(cx))
-                    })
-                    .into_any_element(),
-            );
-        }
-        (Some(section(ui::label("Files", cx), rows)), false)
+            section_action("all-space-files", says, false, cx)
+                .on_click(cx.listener(|shell, event: &ClickEvent, window, cx| {
+                    shell.open_space_files(
+                        Some(String::new()),
+                        event.modifiers().secondary(cx),
+                        window,
+                        cx,
+                    );
+                }))
+                .when_some(drag, |row, drag| {
+                    row.on_drag(drag, self.tab_drag_constructor(cx))
+                })
+                .into_any_element()
+        });
+        Some(section(section_header("Files", Some(total), all, cx), rows))
     }
 
-    fn render_space_projects(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_space_projects_footer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (_, its) = self.space_shown(cx)?;
         let projects = {
             let hub = self.hub.read(cx);
@@ -772,7 +759,7 @@ impl Shell {
         let chips: Vec<AnyElement> = projects
             .into_iter()
             .map(|(id, name, icon)| {
-                let tile = icon_tiles::project_tile_sized(&icon, px(15.), self.hub.read(cx), cx);
+                let tile = icon_tiles::project_tile_sized(&icon, px(14.), self.hub.read(cx), cx);
                 div()
                     .id(SharedString::from(format!("space-project-{id}")))
                     .role(Role::Link)
@@ -781,12 +768,12 @@ impl Shell {
                     .flex()
                     .min_w_0()
                     .items_center()
-                    .gap(px(7.))
-                    .h(px(28.))
-                    .px(px(8.))
+                    .gap(px(6.))
+                    .h(px(24.))
+                    .px(px(7.))
                     .rounded(px(6.))
                     .bg(button_ground(&look))
-                    .text_size(ui::CONTROL)
+                    .text_size(px(12.5))
                     .cursor_pointer()
                     .hover(move |style| style.bg(button_pointed_at(&look)))
                     .ring(look.focus)
@@ -801,26 +788,30 @@ impl Shell {
         Some(
             div()
                 .flex()
-                .flex_col()
+                .flex_wrap()
+                .items_center()
                 .gap(px(6.))
-                .child(ui::label("Projects", cx))
-                .child(div().flex().flex_wrap().gap(px(6.)).children(chips))
+                .px(px(11.))
+                .py(px(8.))
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(look.faint)
+                        .mr(px(2.))
+                        .child("Projects"),
+                )
+                .children(chips)
                 .into_any_element(),
         )
     }
 
-    fn render_space_buttons(
-        &self,
-        show_files_button: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    fn render_space_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let panels = self.space_shown(cx).map(|(_, its)| spaces::panels(&its));
-        let panels = panels.into_iter().flatten().filter(|panel| match panel {
-            SpacePanel::Brief | SpacePanel::Memory => false,
-            SpacePanel::Files => show_files_button,
-            SpacePanel::Settings => true,
-        });
+        let panels = panels
+            .into_iter()
+            .flatten()
+            .filter(|panel| matches!(panel, SpacePanel::Files));
         let buttons = panels.map(|panel| {
             let tab = Tab::space(panel);
             let name = panel.name();
@@ -876,6 +867,7 @@ impl Shell {
         if summaries.is_empty() {
             return None;
         }
+        let total = summaries.len();
         let rows: Vec<AnyElement> = summaries
             .into_iter()
             .enumerate()
@@ -921,7 +913,10 @@ impl Shell {
                 .into_any_element()
             })
             .collect();
-        Some(section(ui::label("Artifacts", cx), rows))
+        Some(section(
+            section_header("Artifacts", Some(total), None, cx),
+            rows,
+        ))
     }
 
     fn render_made(
@@ -965,15 +960,21 @@ impl Shell {
             let is_new = has_new_key(new_items, &row.tab.key);
             self.render_shown(("thing", at), row, is_new, window, cx)
         }));
-        if let Some(says) = made.all {
-            rows.push(self.render_all(says, all_has_news, window, cx));
-        }
+        let all_action = made
+            .all
+            .map(|says| self.render_all(says, all_has_news, window, cx));
         if all.items.is_empty() && self.side_trouble(cx).is_none() {
             let why = self.newest_things().why_not();
             let why = why.map(|why| ui::quiet(why, cx).px(px(BESIDE_A_ROW)));
             rows.extend(why.map(IntoElement::into_any_element));
         }
-        (!rows.is_empty()).then(|| section(ui::label(self.shown_by(cx), cx), rows))
+        let total = (!all.items.is_empty()).then_some(all.items.len());
+        (!rows.is_empty() || all_action.is_some()).then(|| {
+            section(
+                section_header(self.shown_by(cx), total, all_action, cx),
+                rows,
+            )
+        })
     }
 
     pub(super) fn render_shown(
@@ -1008,16 +1009,9 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let look = look(cx);
         let tab = Tab::new(Key::Things, self.shown_by(cx), "list");
         let drag = self.make_dragged_tab(tab, DragFrom::Overview, None, None, window, cx);
-        line("all-of-them", says.clone(), cx)
-            .items_center()
-            .h(px(32.))
-            .child(ui::icon("list").text_color(look.quiet))
-            .child(quietly(says, &look))
-            .when(is_new, |row| row.child(ui::dot(look.news).size(px(7.))))
-            .child(ui::icon("chevron-right").text_color(look.faint))
+        section_action("all-of-them", says, is_new, cx)
             .on_click(cx.listener(|shell, event: &ClickEvent, window, cx| {
                 shell.open_all_things(event.modifiers().secondary(cx), window, cx);
             }))
@@ -1220,13 +1214,84 @@ fn button(
         })
 }
 
+pub(super) fn section_header(
+    title: impl Into<SharedString>,
+    count: Option<usize>,
+    trailing: Option<AnyElement>,
+    cx: &App,
+) -> Div {
+    let look = look(cx);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .pt(px(12.))
+        .pb(px(4.))
+        .border_t_1()
+        .border_color(look.line)
+        .child(
+            div()
+                .text_size(px(11.5))
+                .line_height(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(look.quiet)
+                .child(title.into()),
+        )
+        .children(count.map(|count| {
+            div()
+                .text_size(px(11.5))
+                .line_height(px(16.))
+                .text_color(look.faint)
+                .font_features(ui::even_digits())
+                .child(count.to_string())
+        }))
+        .child(div().flex_1())
+        .children(trailing)
+}
+
+pub(super) fn section_action(
+    id: impl Into<ElementId>,
+    says: String,
+    is_new: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let look = look(cx);
+    div()
+        .id(id.into())
+        .role(Role::Button)
+        .named(says.clone())
+        .tab_index(0)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.))
+        .h(px(22.))
+        .px(px(6.))
+        .mr(px(-6.))
+        .rounded(px(5.))
+        .cursor_pointer()
+        .text_size(px(12.))
+        .text_color(look.faint)
+        .hover(move |style| style.bg(look.raise_2).text_color(look.text))
+        .ring(look.focus)
+        .when(is_new, |action| {
+            action.child(ui::dot(look.news).size(px(6.)))
+        })
+        .child(says)
+        .child(
+            ui::icon("chevron-right")
+                .size(px(12.))
+                .text_color(look.faint),
+        )
+}
+
 pub(super) fn section(head: impl IntoElement, rows: Vec<AnyElement>) -> AnyElement {
     div()
         .flex()
         .flex_col()
         .gap(px(2.))
         .child(head)
-        .child(list(rows))
+        .when(!rows.is_empty(), |sec| sec.child(list(rows)))
         .into_any_element()
 }
 

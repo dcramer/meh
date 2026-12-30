@@ -11,6 +11,7 @@ mod code_boxes;
 mod composer;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod dock;
+mod dot_matrix;
 mod draft_field;
 mod escape_key;
 mod file_download;

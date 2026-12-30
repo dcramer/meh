@@ -1,6 +1,6 @@
 use super::{
     AROUND,
-    overview::{BESIDE_A_ROW, line, note, quietly, section},
+    overview::{BESIDE_A_ROW, line, note, section, section_action, section_header},
 };
 use crate::{
     shell::Shell,
@@ -98,7 +98,7 @@ impl Shell {
             .filter(|row| row.state == State::Working && connected)
             .count();
         let mut working_at = 0;
-        let mut rows: Vec<AnyElement> = sec
+        let rows: Vec<AnyElement> = sec
             .rows
             .iter()
             .enumerate()
@@ -111,10 +111,15 @@ impl Shell {
                 self.render_subthread_row(("subthread", at), row, turn, None, connected, cx)
             })
             .collect();
-        if let Some(says) = sec.all {
-            rows.push(self.render_all_subthreads_row(says, cx));
-        }
-        Some(section(ui::label("Subthreads", cx), rows))
+        let all = sec.all.map(|says| {
+            section_action("all-subthreads", says, false, cx)
+                .on_click(cx.listener(|shell, _, window, cx| shell.open_all_subthreads(window, cx)))
+                .into_any_element()
+        });
+        Some(section(
+            section_header("Subthreads", Some(sec.total), all, cx),
+            rows,
+        ))
     }
 
     fn render_space_subthreads(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -134,19 +139,22 @@ impl Shell {
             .count();
         let mut working_at = 0;
         let mut row_at: usize = 0;
+        let show_group_labels = sec.groups.len() > 1;
         let mut rows: Vec<AnyElement> = Vec::new();
         for (group_idx, group) in sec.groups.iter().enumerate() {
-            rows.push(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .pt(if group_idx == 0 { px(4.) } else { px(10.) })
-                    .pb(px(2.))
-                    .px(px(BESIDE_A_ROW))
-                    .child(note(group.name.to_owned(), &look).font_weight(FontWeight::MEDIUM))
-                    .into_any_element(),
-            );
+            if show_group_labels {
+                rows.push(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .pt(if group_idx == 0 { px(4.) } else { px(10.) })
+                        .pb(px(2.))
+                        .px(px(BESIDE_A_ROW))
+                        .child(note(group.name.to_owned(), &look).font_weight(FontWeight::MEDIUM))
+                        .into_any_element(),
+                );
+            }
             for row in &group.rows {
                 let turn = (row.state == State::Working && connected).then(|| {
                     let turn = (working_at, working_count);
@@ -164,35 +172,15 @@ impl Shell {
                 row_at += 1;
             }
         }
-        if let Some(says) = sec.all {
-            rows.push(self.render_all_subthreads_row(says, cx));
-        }
-        Some(section(ui::label("Subthreads", cx), rows))
-    }
-
-    fn render_all_subthreads_row(&self, says: String, cx: &mut Context<Self>) -> AnyElement {
-        let look = look(cx);
-        line("all-subthreads", says.clone(), cx)
-            .items_center()
-            .gap(px(10.))
-            .h(px(32.))
-            .child(
-                div()
-                    .w(px(16.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(ui::icon("list").size(px(14.)).text_color(look.quiet)),
-            )
-            .child(quietly(says, &look))
-            .child(
-                ui::icon("chevron-right")
-                    .size(px(14.))
-                    .text_color(look.faint),
-            )
-            .on_click(cx.listener(|shell, _, window, cx| shell.open_all_subthreads(window, cx)))
-            .into_any_element()
+        let all = sec.all.map(|says| {
+            section_action("all-subthreads", says, false, cx)
+                .on_click(cx.listener(|shell, _, window, cx| shell.open_all_subthreads(window, cx)))
+                .into_any_element()
+        });
+        Some(section(
+            section_header("Subthreads", Some(sec.total), all, cx),
+            rows,
+        ))
     }
 
     pub(super) fn render_all_subthreads(

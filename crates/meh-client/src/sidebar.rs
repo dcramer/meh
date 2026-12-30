@@ -21,7 +21,7 @@ use std::{
     iter::once,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
     Spaces,
     Pinned,
@@ -39,9 +39,21 @@ impl Group {
         }
     }
 
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "spaces" => Some(Self::Spaces),
+            "pinned" => Some(Self::Pinned),
+            "recent" => Some(Self::Recent),
+            "other" => Some(Self::Other),
+            _ => None,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
-            Self::Spaces | Self::Pinned | Self::Recent => "",
+            Self::Spaces => "Spaces",
+            Self::Pinned => "Pinned",
+            Self::Recent => "Recent",
             Self::Other => "Older",
         }
     }
@@ -124,6 +136,7 @@ pub struct Row {
 pub struct Showing {
     pub open: Option<ThreadId>,
     pub other_expanded: bool,
+    pub folded_groups: BTreeSet<Group>,
     pub unsent: BTreeSet<ThreadId>,
 }
 
@@ -237,13 +250,25 @@ pub fn sections(index: &Index, showing: &Showing, now: u64) -> Vec<Section> {
     if !spaces.is_empty() {
         spaces.sort_by_key(|(space, _)| *space);
         let rows = spaces.into_iter().map(|(_, row)| row).collect();
-        sections.push(Section::new(Group::Spaces, rows));
+        let section = Section::new(Group::Spaces, rows);
+        sections.push(match showing.folded_groups.contains(&Group::Spaces) {
+            true => section.folded(selected),
+            false => section,
+        });
     }
     if !pinned.is_empty() {
-        sections.push(Section::new(Group::Pinned, pinned));
+        let section = Section::new(Group::Pinned, pinned);
+        sections.push(match showing.folded_groups.contains(&Group::Pinned) {
+            true => section.folded(selected),
+            false => section,
+        });
     }
     if !recent.is_empty() {
-        sections.push(Section::new(Group::Recent, recent));
+        let section = Section::new(Group::Recent, recent);
+        sections.push(match showing.folded_groups.contains(&Group::Recent) {
+            true => section.folded(selected),
+            false => section,
+        });
     }
     if !other.is_empty() {
         let section = Section::new(Group::Other, other);
@@ -991,7 +1016,7 @@ pub(crate) mod tests {
         bench.index.state.advanced.spaces = true;
         let list = sections(&bench.index, &showing, 0);
         assert_eq!(lines(&list)[..3], ["spaces", "  Home", "  Music"]);
-        assert_eq!(list[0].name, "", "it has no label");
+        assert_eq!(list[0].name, "Spaces");
         assert_eq!(list[1..], before);
         let row = &list[0].rows[0];
         let its = row.space.as_ref().unwrap();
@@ -2161,5 +2186,50 @@ pub(crate) mod tests {
             lines(&sections(&bench.index, &showing, now)),
             ["other", "  Parent 3d"]
         );
+    }
+
+    #[test]
+    fn folding_groups_keeps_open_row_and_reports_hidden_urgent() {
+        let mut bench = Bench::new();
+        bench.index.state.advanced.spaces = true;
+        let (_space_id, _space_thread) = bench.space("Launch");
+        let _pinned = bench.thread("Pinned work", |s| {
+            s.pinned = true;
+            s.question = Some(QuestionId::made_at(1));
+        });
+        let recent_open = bench.thread("Open recent", |_| {});
+        let _recent_other = bench.thread("Hidden recent", |_| {});
+
+        let mut showing = Showing {
+            open: Some(recent_open),
+            ..Showing::default()
+        };
+        showing.folded_groups.insert(Group::Spaces);
+        showing.folded_groups.insert(Group::Pinned);
+        showing.folded_groups.insert(Group::Recent);
+
+        let list = sections(&bench.index, &showing, 0);
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].group, Group::Spaces);
+        assert_eq!(list[0].name, "Spaces");
+        assert!(list[0].is_folded);
+        assert!(list[0].rows.is_empty());
+        assert_eq!(list[0].hidden_count, 1);
+        assert_eq!(list[0].hides, None);
+
+        assert_eq!(list[1].group, Group::Pinned);
+        assert_eq!(list[1].name, "Pinned");
+        assert!(list[1].is_folded);
+        assert!(list[1].rows.is_empty());
+        assert_eq!(list[1].hidden_count, 1);
+        assert_eq!(list[1].hides.map(|h| h.state), Some(State::NeedsYou));
+
+        assert_eq!(list[2].group, Group::Recent);
+        assert_eq!(list[2].name, "Recent");
+        assert!(list[2].is_folded);
+        assert_eq!(list[2].rows.len(), 1);
+        assert_eq!(list[2].rows[0].thread, recent_open);
+        assert_eq!(list[2].hidden_count, 1);
+        assert_eq!(list[2].hides, None);
     }
 }

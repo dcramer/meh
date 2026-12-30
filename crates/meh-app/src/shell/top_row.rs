@@ -1,4 +1,4 @@
-use super::{At, GAP, Shell, logo_with_face};
+use super::{At, GAP, Shell};
 use crate::{
     Jump,
     app_state::Status,
@@ -25,7 +25,6 @@ use meh_proto::{id::ThreadId, thread::State};
 const SIDEBAR_PAD: f32 = 14.;
 const SIDEBAR_TRAILING: f32 = 10.;
 const SEARCH_GAP: f32 = 2.;
-const BRAND_WIDTH: f32 = 72.;
 const HIDDEN_GAP: f32 = 12.;
 const HIDDEN_COMPACT_GAP: f32 = 10.;
 const MIN_RIGHT_FOR_SEARCH: f32 = 160.;
@@ -56,7 +55,6 @@ struct Layout {
     left_pad: f32,
     left_width: Option<f32>,
     left_right_pad: f32,
-    show_brand: bool,
     show_pages: bool,
     show_search: bool,
     search_beside_toggle: bool,
@@ -103,14 +101,11 @@ impl Layout {
         } else {
             HIDDEN_COMPACT_GAP
         };
-        let show_brand = !input.is_macos && !input.sidebar_hidden;
-        let brand_width = if show_brand { BRAND_WIDTH } else { 0. };
         let show_pages = left_width.is_some_and(|width| {
             show_search
                 && width
                     >= left_pad
                         + ICON_BUTTON
-                        + brand_width
                         + SEARCH_GAP
                         + ICON_BUTTON
                         + SEARCH_GAP
@@ -121,7 +116,6 @@ impl Layout {
             left_pad,
             left_width,
             left_right_pad,
-            show_brand,
             show_pages,
             show_search,
             search_beside_toggle: input.sidebar_hidden && show_search,
@@ -456,7 +450,6 @@ impl Shell {
             hub.status,
             Status::Refused(_) | Status::Suspended | Status::TooOld
         );
-        let is_asleep = hub.trouble_line().is_some();
         let show_content = !refused && !self.shows_trouble;
         let thread = match self.at {
             At::Thread(thread) if show_content => Some(thread),
@@ -582,9 +575,6 @@ impl Shell {
             .child(self.render_sidebar_toggle(window, cx))
             .when(layout.search_beside_toggle, |row| {
                 row.child(div().pl(px(SEARCH_GAP)).child(make_search(cx)))
-            })
-            .when(layout.show_brand, |row| {
-                row.child(div().pl(px(8.)).child(logo_with_face(is_asleep, cx)))
             })
             .when(layout.show_search && !layout.search_beside_toggle, |row| {
                 row.child(div().flex_1())
@@ -1847,8 +1837,6 @@ mod tests {
             assert!(hidden.show_search);
             assert!(!shown.search_beside_toggle);
             assert!(hidden.search_beside_toggle);
-            assert_eq!(shown.show_brand, !is_macos);
-            assert!(!hidden.show_brand);
         }
     }
 
@@ -1921,13 +1909,13 @@ mod tests {
             is_fullscreen: false,
             has_window_buttons: true,
             zoom: 2.0,
-            window_width: 280.,
+            window_width: 250.,
             sidebar_width: 240.,
             sidebar_hidden: false,
             is_narrow: true,
         });
         let left_width = cramped.left_width.unwrap();
-        assert!(left_width + ICON_BUTTON + cramped.right_pad <= 280.);
+        assert!(left_width + ICON_BUTTON + cramped.right_pad <= 250.);
         assert!(!cramped.show_pages);
     }
 

@@ -593,6 +593,11 @@ impl Shell {
             fields: Fields::default(),
             showing: Showing {
                 other_expanded: kept.other_threads_open,
+                folded_groups: kept
+                    .folded_groups
+                    .iter()
+                    .filter_map(|id| meh_client::sidebar::Group::from_id(id))
+                    .collect(),
                 ..Showing::default()
             },
             kept,
@@ -1330,7 +1335,9 @@ impl Shell {
         self.savings.clear();
         self.letting_in = None;
         self.showing.other_expanded = false;
+        self.showing.folded_groups.clear();
         self.kept.folded.clear();
+        self.kept.folded_groups.clear();
         self.kept.other_threads_open = false;
         self.fields = Fields::default();
         self.activity.update(cx, |view, cx| view.reset(cx));
@@ -2034,23 +2041,49 @@ impl Shell {
         {
             return None;
         }
-        let line = match self.at {
-            At::Thread(_) if self.is_side_alone(window) => None,
-            At::Thread(thread) => self
-                .render_place(thread, cx)
-                .map(IntoElement::into_any_element),
-            _ => None,
-        }?;
+        let thread = match self.at {
+            At::Thread(_) if self.is_side_alone(window) => return None,
+            At::Thread(thread) => thread,
+            _ => return None,
+        };
+        let look = look(cx);
+        let title = self
+            .hub
+            .read(cx)
+            .index
+            .threads
+            .get(&thread)
+            .map(|listed| listed.summary.title.trim().to_owned())
+            .filter(|title| !title.is_empty());
+        let place = self
+            .render_place(thread, cx)
+            .map(IntoElement::into_any_element);
+        if title.is_none() && place.is_none() {
+            return None;
+        }
         Some(
             div()
                 .id("pane-info")
                 .flex()
                 .flex_none()
-                .items_center()
-                .h(px(32.))
+                .flex_col()
+                .gap(px(3.))
                 .px(px(20.))
-                .pt(px(4.))
-                .child(div().flex_1().min_w_0().child(line))
+                .pt(px(11.))
+                .pb(px(9.))
+                .border_b_1()
+                .border_color(look.line)
+                .children(title.map(|title| {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(15.))
+                        .line_height(px(20.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(look.text)
+                        .child(title)
+                }))
+                .children(place.map(|line| div().min_w_0().child(line)))
                 .into_any_element(),
         )
     }
@@ -2939,6 +2972,18 @@ impl Render for Shell {
             )
             .on_mouse_move(cx.listener(|shell, _, _, cx| shell.hub.update(cx, AppState::is_used)))
             .on_scroll(cx.listener(|shell, _, _, cx| shell.hub.update(cx, AppState::is_used)))
+            .when(!self.is_covered(cx), |shell| {
+                let sidebar_w = if hidden {
+                    0.
+                } else {
+                    self.widths(window).sidebar()
+                };
+                shell.child(crate::sidebar::sky::render_stars(
+                    sidebar_w,
+                    titlebar::HEADER,
+                    look,
+                ))
+            })
             .children(titlebar::drag_strip(&self.grip, window))
             .when(self.is_covered(cx) && !is_first_run, |shell| {
                 shell.child(self.render_setup_top(window, cx))
@@ -2980,20 +3025,11 @@ pub fn wordmark() -> Div {
 }
 
 pub fn logo(cx: &App) -> Div {
-    logo_with_face(false, cx)
-}
-
-pub fn logo_with_face(asleep: bool, cx: &App) -> Div {
-    let face = if asleep {
-        "meh-face-asleep"
-    } else {
-        "meh-face"
-    };
     div()
         .flex()
         .items_center()
         .gap(px(7.))
-        .child(ui::icon(face).size(px(18.)).text_color(look(cx).text))
+        .child(ui::icon("meh-face").size(px(18.)).text_color(look(cx).text))
         .child(wordmark())
 }
 

@@ -213,7 +213,7 @@ impl Shell {
         its.is_some_and(|its| matches!(its.kind, DeviceKind::Phone | DeviceKind::Script))
     }
 
-    fn gateway(&self, cx: &App) -> Option<DeviceId> {
+    pub(crate) fn gateway(&self, cx: &App) -> Option<DeviceId> {
         let link = self.hub.read(cx).link.as_ref();
         link.map(|link| link.paired().gateway)
     }

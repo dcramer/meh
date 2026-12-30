@@ -617,10 +617,16 @@ pub const OLD: f32 = 0.6;
 
 pub fn meter(left: f64, width: f32, old: bool, look: &AppTheme) -> Div {
     let share = (left / 100.).clamp(0., 1.) as f32;
-    let level = div().h_full().w(relative(share)).rounded_full();
-    let level = level.bg(look.quiet).when(old, |level| level.opacity(OLD));
-    let track = div().flex_none().w(px(width)).h(px(4.)).rounded_full();
-    track.bg(look.raise_3).child(level)
+    div()
+        .flex_none()
+        .w(px(width))
+        .when(old, |meter| meter.opacity(OLD))
+        .child(crate::dot_matrix::meter_static(
+            share,
+            look.quiet,
+            look.raise_3,
+            1,
+        ))
 }
 
 pub trait Ring: StatefulInteractiveElement + Styled + Sized {

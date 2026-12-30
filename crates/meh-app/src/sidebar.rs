@@ -1,9 +1,10 @@
 mod pages;
+pub(crate) mod sky;
 
 use crate::{
     app_state::Status,
     icon_tiles,
-    overlays::{Line, then},
+    overlays::{Kind, Line, Overlay, then},
     pane_resize::ResizeEdge,
     rows::needs_you,
     shell::{At, Shell},
@@ -26,9 +27,8 @@ use meh_proto::{id::ThreadId, thread::State};
 
 const BETWEEN: Pixels = px(1.);
 const ABOVE_FIRST: Pixels = px(4.);
-const ABOVE_BLOCK: Pixels = px(20.);
 const LINE: Pixels = px(30.);
-const DISCLOSURE: Pixels = px(28.);
+const DISCLOSURE: Pixels = px(24.);
 const ROW: Pixels = px(30.);
 const NEEDS_YOU_ROW: Pixels = px(46.);
 const ICON_TILE: Pixels = px(20.);
@@ -138,7 +138,6 @@ impl Shell {
     }
 
     pub fn render_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let look = look(cx);
         let frame = div()
             .relative()
             .flex()
@@ -146,7 +145,6 @@ impl Shell {
             .flex_none()
             .w(px(self.widths(window).sidebar()))
             .h_full()
-            .bg(look.rail)
             .text_size(ui::CONTROL);
         if self.at.page().is_some() {
             return self.render_pages(frame, cx);
@@ -162,6 +160,7 @@ impl Shell {
             meh_client::automations::inbox_badge(&hub.index);
         let on_automations = self.at == At::Automations && !self.shows_trouble;
         let empty = hub.index.state.projects.is_empty() && hub.status == Status::Online;
+        let needs_you = sidebar::need_you(&hub.index, None).is_some();
         let new = matches!(self.at, At::New(_)) && !self.shows_trouble;
         let mut list = div()
             .id("threads")
@@ -203,6 +202,27 @@ impl Shell {
             .flex_col()
             .child(self.spots.record("threads".into()))
             .child(list);
+        let show_horizon =
+            !matches!(self.at, At::New(_)) && f32::from(window.viewport_size().height) >= 560.;
+        let top_actions = if can_create_a_space {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(
+                    compact_action("new", "square-pen", "New thread", new, cx)
+                        .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx))),
+                )
+                .child(
+                    compact_action("new-space", NEW_SPACE_ICON, "New space", false, cx)
+                        .on_click(cx.listener(|shell, _, window, cx| shell.new_space(window, cx))),
+                )
+        } else {
+            div().flex().flex_col().gap(BETWEEN).child(
+                line("new", "square-pen", "New thread", "", new, cx)
+                    .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx))),
+            )
+        };
         frame
             .child(
                 div()
@@ -210,18 +230,7 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap(BETWEEN)
-                    .child(
-                        line("new", "square-pen", "New thread", "", new, cx).on_click(
-                            cx.listener(|shell, _, window, cx| shell.new_thread(window, cx)),
-                        ),
-                    )
-                    .when(can_create_a_space, |its| {
-                        its.child(
-                            line("new-space", NEW_SPACE_ICON, "New space", "", false, cx).on_click(
-                                cx.listener(|shell, _, window, cx| shell.new_space(window, cx)),
-                            ),
-                        )
-                    })
+                    .child(top_actions)
                     .when(automations_on, |its| {
                         its.child(self.render_automations_rail(
                             on_automations,
@@ -232,24 +241,11 @@ impl Shell {
                     }),
             )
             .child(list)
+            .when(show_horizon, |its| {
+                its.child(sky::render_horizon(needs_you, cx))
+            })
             .children(self.render_trouble_line(cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .p(px(8.))
-                    .pr(px(10.))
-                    .child(
-                        line("settings", "settings", "Settings", "", false, cx)
-                            .flex_1()
-                            .on_click(cx.listener(|shell, _, window, cx| {
-                                shell.go(At::Settings(Page::General), window, cx)
-                            })),
-                    )
-                    .child(self.render_activity_button(cx))
-                    .child(self.render_bell(cx)),
-            )
+            .child(self.render_sidebar_footer(cx))
             .child(self.render_edge(ResizeEdge::Sidebar, cx))
             .into_any_element()
     }
@@ -310,6 +306,58 @@ impl Shell {
             .child(div().flex_1().min_w_0().truncate().child("Automations"))
             .children(count_badge)
             .on_click(cx.listener(|shell, _, window, cx| shell.go(At::Automations, window, cx)))
+    }
+
+    fn render_sidebar_footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let devices = self.listed_devices(cx).len();
+        let devices_open = matches!(
+            &self.over,
+            Some(Overlay::List(list)) if matches!(list.kind, Kind::Devices)
+        );
+        let left = if devices > 0 {
+            let label = formatting::count(devices as u64, "device");
+            line("devices", "activity", label, "", devices_open, cx)
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .child(self.spots.record("devices".into()))
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    if matches!(
+                        &shell.over,
+                        Some(Overlay::List(list)) if matches!(list.kind, Kind::Devices)
+                    ) {
+                        shell.dismiss(window, cx);
+                    } else {
+                        shell.open_picker(Kind::Devices, window, cx);
+                    }
+                }))
+                .into_any_element()
+        } else {
+            line("settings", "settings", "Settings", "", false, cx)
+                .flex_1()
+                .min_w_0()
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.go(At::Settings(Page::General), window, cx)
+                }))
+                .into_any_element()
+        };
+        let settings_icon = (devices > 0).then(|| {
+            ui::icon_button("settings", "settings", "Settings", &self.holes, cx).on_click(
+                cx.listener(|shell, _, window, cx| {
+                    shell.go(At::Settings(Page::General), window, cx)
+                }),
+            )
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .p(px(8.))
+            .pr(px(10.))
+            .child(left)
+            .children(settings_icon)
+            .child(self.render_activity_button(cx))
+            .child(self.render_bell(cx))
     }
 
     fn render_activity_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -407,16 +455,16 @@ impl Shell {
         let id = shown_in.id();
         let is_pinned = shown_in == Group::Pinned;
         let is_of_spaces = shown_in == Group::Spaces;
-        let disclosure = (shown_in == Group::Other).then(|| {
-            let row = self.render_other_toggle(&section, cx);
+        let header = (!section.name.is_empty()).then(|| {
+            let row = self.render_section_toggle(&section, cx);
             self.places.label(format!("name-{id}"), row, cx)
         });
         let top_gap = if is_first {
-            if is_pinned { px(6.) } else { ABOVE_FIRST }
+            ABOVE_FIRST
         } else if is_pinned || after_pinned {
             px(12.)
         } else {
-            ABOVE_BLOCK
+            px(14.)
         };
         div()
             .id(SharedString::from(format!("rows-{id}")))
@@ -424,26 +472,20 @@ impl Shell {
             .flex_col()
             .gap(BETWEEN)
             .mt(top_gap)
-            .when(is_pinned, |it| {
-                it.mx(px(-4.)).p(px(4.)).rounded(px(9.)).bg(look.hover)
-            })
-            .children(disclosure)
-            .children(
-                section
-                    .rows
-                    .into_iter()
-                    .map(|row| self.render_row(row, is_pinned, cx)),
-            )
+            .children(header)
+            .children(section.rows.into_iter().map(|row| self.render_row(row, cx)))
             .when(!is_of_spaces, |it| {
-                it.drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
+                it.rounded(px(8.))
+                    .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
                     .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
                         shell.drop_row(dragged.thread, is_pinned, window, cx)
                     }))
             })
     }
 
-    fn render_other_toggle(&self, section: &Section, cx: &mut Context<Self>) -> Div {
+    fn render_section_toggle(&self, section: &Section, cx: &mut Context<Self>) -> Div {
         let look = look(cx);
+        let group = section.group;
         let is_folded = section.is_folded;
         let does = if is_folded { "Expand" } else { "Collapse" };
         let chevron = if is_folded {
@@ -451,11 +493,33 @@ impl Shell {
         } else {
             "chevron-down"
         };
+        let row_id = SharedString::from(format!("fold-{}", group.id()));
+        let group_name = SharedString::from(format!("section-head-{}", group.id()));
+        let hidden_urgent = section
+            .hides
+            .filter(|hidden| is_folded && hidden.state.is_for_you());
+        let hidden_mark = hidden_urgent.map(|hidden| ui::mark(hidden.state, false, &look, cx));
+        let accessible_name = match hidden_urgent {
+            Some(hidden) if !hidden.says.is_empty() => {
+                format!("{does} {}, {}", section.name, hidden.says)
+            }
+            _ => format!("{does} {}", section.name),
+        };
+        let show_chevron_at_rest = is_folded || group == Group::Other;
+        let chevron_el = ui::icon(chevron).size(px(11.)).text_color(look.faint);
+        let chevron_wrap = div()
+            .flex_none()
+            .when(!show_chevron_at_rest, |el| {
+                el.invisible()
+                    .group_hover(group_name.clone(), |el| el.visible())
+            })
+            .child(chevron_el);
         div().child(
             div()
-                .id("fold-other")
+                .id(row_id)
+                .group(group_name)
                 .role(Role::Button)
-                .named(format!("{does} {}", section.name))
+                .named(accessible_name)
                 .tab_index(0)
                 .flex()
                 .items_center()
@@ -464,20 +528,35 @@ impl Shell {
                 .px(AROUND_WORDS)
                 .rounded(px(6.))
                 .cursor_pointer()
-                .text_size(px(12.5))
-                .text_color(look.quiet)
-                .hover(|style| style.bg(look.hover).text_color(look.text))
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(look.faint)
+                .hover(|style| style.bg(look.hover).text_color(look.quiet))
                 .ring(look.focus)
                 .child(div().min_w_0().truncate().child(section.name.clone()))
-                .child(ui::icon(chevron).size(px(12.)).text_color(look.faint))
-                .on_click(cx.listener(|shell, _, _, cx| shell.toggle_other_threads(cx))),
+                .child(chevron_wrap)
+                .children(hidden_mark)
+                .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_section(group, cx))),
         )
     }
 
-    fn toggle_other_threads(&mut self, cx: &mut Context<Self>) {
-        self.showing.other_expanded = !self.showing.other_expanded;
-        let open = self.showing.other_expanded;
-        self.keep(cx, |kept| kept.other_threads_open = open);
+    fn toggle_section(&mut self, group: Group, cx: &mut Context<Self>) {
+        if group == Group::Other {
+            self.showing.other_expanded = !self.showing.other_expanded;
+            let open = self.showing.other_expanded;
+            self.keep(cx, |kept| kept.other_threads_open = open);
+            return;
+        }
+        if !self.showing.folded_groups.remove(&group) {
+            self.showing.folded_groups.insert(group);
+        }
+        let folded: std::collections::BTreeSet<String> = self
+            .showing
+            .folded_groups
+            .iter()
+            .map(|group| group.id().to_owned())
+            .collect();
+        self.keep(cx, |kept| kept.folded_groups = folded);
     }
 
     fn render_tile(
@@ -536,7 +615,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_row(&self, row: Row, is_pinned: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&self, row: Row, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let thread = row.thread;
         let key = thread.to_string();
@@ -561,20 +640,14 @@ impl Shell {
         let own = id.clone();
         let is_live = !self.is_disconnected(cx);
         let has_menu = self.has_menu_of(thread);
-        let well_ground = if is_pinned { look.hover } else { look.rail };
-        let hover_bg = if is_pinned {
-            mix_rgba(look.hover, look.pick, 0.5)
-        } else {
-            look.hover
-        };
         let base_ground = if selected {
             look.pick
         } else if has_menu {
-            hover_bg
+            look.hover
         } else {
-            well_ground
+            look.rail
         };
-        let hover_ground = if selected { look.pick } else { hover_bg };
+        let hover_ground = if selected { look.pick } else { look.hover };
         let tile = self.render_tile(
             &row,
             group.clone(),
@@ -655,8 +728,8 @@ impl Shell {
                 look.thread
             })
             .when(is_for_you, |line| line.font_weight(FontWeight::SEMIBOLD))
-            .lit(selected.then_some(look.pick), hover_bg)
-            .when(has_menu && !selected, |line| line.bg(hover_bg))
+            .lit(selected.then_some(look.pick), look.hover)
+            .when(has_menu && !selected, |line| line.bg(look.hover))
             .ring(look.focus)
             .child(self.spots.record(id.clone().into()))
             .child(tile)
@@ -931,6 +1004,35 @@ impl Shell {
     }
 }
 
+fn compact_action(
+    id: impl Into<ElementId>,
+    icon: &'static str,
+    title: impl Into<SharedString>,
+    on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let (look, title) = (look(cx), title.into());
+    div()
+        .id(id)
+        .role(Role::Button)
+        .named(title.clone())
+        .tab_index(0)
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(px(6.))
+        .h(LINE)
+        .px(px(7.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .text_color(if on { look.text } else { look.quiet })
+        .lit(on.then_some(look.pick), look.hover)
+        .ring(look.focus)
+        .child(ui::icon(icon).size(px(15.)).text_color(look.quiet))
+        .child(div().min_w_0().truncate().child(title))
+}
+
 fn line(
     id: impl Into<ElementId>,
     icon: &'static str,
@@ -998,14 +1100,4 @@ fn line_with_unread(
                     .child(right.to_owned()),
             )
         })
-}
-
-fn mix_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
-    let u = 1. - t;
-    Rgba {
-        r: a.r * u + b.r * t,
-        g: a.g * u + b.g * t,
-        b: a.b * u + b.b * t,
-        a: a.a * u + b.a * t,
-    }
 }

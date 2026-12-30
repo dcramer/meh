@@ -1,4 +1,4 @@
-use crate::{motion, theme::look, ui};
+use crate::{dot_matrix, theme::look, ui};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::limits::{LOW, Window as Limit};
@@ -66,13 +66,5 @@ pub fn bar(share: f32, level: Rgba, cx: &App) -> Div {
 }
 
 pub fn bar_on(track: Rgba, share: f32, level: Rgba, cx: &App) -> Div {
-    let level = motion::follow(
-        div().h_full().rounded_full().bg(level),
-        "level",
-        share.clamp(0., 1.),
-        |level, share| level.w(relative(share)),
-        cx,
-    );
-    let line = div().h(px(6.)).rounded_full().overflow_hidden();
-    line.bg(track).child(level)
+    dot_matrix::meter(share, level, track, 2, cx)
 }

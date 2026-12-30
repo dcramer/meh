@@ -801,6 +801,7 @@ impl Actor {
             open: self.page.thread(),
             other_expanded: self.other_threads_open,
             unsent: self.board.not_sent(),
+            ..sidebar::Showing::default()
         };
         let disconnected = self.is_disconnected();
         let view = view::build(

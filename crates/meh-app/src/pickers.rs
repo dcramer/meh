@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Place, ProjectChoice},
-    formatting, harness, limits,
+    devices, formatting, harness, limits, load,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
     project_icon::{self, ProjectIcon},
     provider_keys::no_model_is_on,
@@ -151,6 +151,54 @@ impl Shell {
             })
         };
         below(lines, [add])
+    }
+
+    pub fn device_lines(&self, cx: &App) -> Vec<Line> {
+        let hub = self.hub.read(cx);
+        let index = &hub.index;
+        let gateway = self.gateway(cx);
+        let mut lines = vec![Line::heading("Devices")];
+        for id in self.listed_devices(cx) {
+            let its = index.device(id);
+            let name = compose::name(index, id);
+            let load = index.loads.get(&id);
+            let detail = if !its.is_online() {
+                devices::in_a_word(its.is).to_owned()
+            } else if let Some(load) = load {
+                load::agents_running(index, id, load)
+            } else if Some(id) == gateway {
+                "Gateway".to_owned()
+            } else {
+                "Online".to_owned()
+            };
+            let right = if its.is_online() {
+                load.map(|load| format!("{}% CPU", load.cpu_percent))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            lines.push(Line {
+                icon: Some(logos::device(hub, id)),
+                detail,
+                right,
+                ..Line::new(name, move |shell, window, cx| {
+                    shell.go(At::Device(id), window, cx);
+                })
+            });
+        }
+        let add = Line {
+            icon: Some("plus"),
+            ..Line::new("Add a device…", |shell, window, cx| {
+                shell.add_computer(window, cx)
+            })
+        };
+        let manage = Line {
+            icon: Some("settings"),
+            ..Line::new("All devices…", |shell, window, cx| {
+                shell.go(At::Settings(Page::Devices), window, cx)
+            })
+        };
+        below(lines, [add, manage])
     }
 
     pub fn profile_lines(&self, cx: &App) -> Vec<Line> {

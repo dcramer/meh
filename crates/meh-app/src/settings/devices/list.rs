@@ -81,7 +81,7 @@ struct Line {
 }
 
 impl Shell {
-    pub(super) fn listed_devices(&self, cx: &App) -> Vec<DeviceId> {
+    pub(crate) fn listed_devices(&self, cx: &App) -> Vec<DeviceId> {
         let hub = self.hub.read(cx);
         let gateway = self.gateway(cx);
         let mut all: Vec<_> = hub.index.state.devices.iter().collect();

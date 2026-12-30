@@ -1,5 +1,5 @@
 use super::load::PANE;
-use crate::{shell::Shell, theme::look, ui};
+use crate::{dot_matrix, shell::Shell, theme::look, ui};
 use gpui_kit::*;
 use meh_client::{formatting::clock, load::Step};
 use meh_link::system_load::{LoadSample, ResourcePressure, SystemLoad, memory_size};
@@ -99,7 +99,13 @@ impl Shell {
             let (threads, others) = shares(what, moment, load);
             let part = |share: f32, colour| {
                 let tall = (share * TALLEST).round();
-                (tall >= 1.).then(|| div().w_full().h(px(tall)).flex_none().bg(colour))
+                (tall >= 1.).then(|| {
+                    div()
+                        .w_full()
+                        .h(px(tall.max(dot_matrix::STEP)))
+                        .flex_none()
+                        .child(dot_matrix::vertical_bar(colour))
+                })
             };
             let words = format!("{}: {}", clock(step.at_ms), says(what, moment));
             column

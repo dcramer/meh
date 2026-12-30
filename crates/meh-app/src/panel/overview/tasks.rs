@@ -1,5 +1,6 @@
 use super::{
     OpenRow, added_and_removed, arrow, has_new_key, line, name, note, quietly, row, section,
+    section_header,
 };
 use crate::{
     overlays::then,
@@ -143,13 +144,13 @@ impl Shell {
         }
         let look = look(cx);
         let now = now_ms();
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .h(px(24.))
-            .child(ui::label("Running", cx).flex_1())
-            .children(self.memory().map(|memory| note(memory, &look)));
+        let head = section_header(
+            "Running",
+            Some(up.len()),
+            self.memory()
+                .map(|memory| note(memory, &look).into_any_element()),
+            cx,
+        );
         let rows = up.iter().enumerate().map(|(at, up)| {
             let since = up.since_ms.map(|since| formatting::ago(since, now));
             let since = since.unwrap_or_default();

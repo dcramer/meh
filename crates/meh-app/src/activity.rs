@@ -429,7 +429,7 @@ impl ActivityView {
             .collect();
         let columns = built.bars.into_iter().enumerate().map(|(at, bar)| {
             let height = if bar.share > 0. {
-                (bar.share * CHART).max(2.)
+                (bar.share * CHART).max(crate::dot_matrix::STEP)
             } else {
                 0.
             };
@@ -443,17 +443,18 @@ impl ActivityView {
                     .whitespace_nowrap()
                     .child(bar.value.clone())
             });
-            let bar_color = if bar.is_selected { look.text } else { look.bar };
-            let rect = div()
-                .h(px(height))
-                .bg(bar_color)
-                .group_hover("bar", |el| el.bg(look.text));
-            let rect = if show_labels {
-                rect.w(relative(0.56)).max_w(px(50.)).rounded_t(px(3.))
+            let bar_color = if bar.is_selected || self.hovered_bar == Some(at) {
+                look.text
             } else {
-                rect.w_full()
-                    .max_w(px(24.))
-                    .rounded_t(px(if height >= 4. { 2. } else { 0. }))
+                look.bar
+            };
+            let rect = div().h(px(height)).when(bar.share > 0., |el| {
+                el.child(crate::dot_matrix::vertical_bar(bar_color))
+            });
+            let rect = if show_labels {
+                rect.w(relative(0.56)).max_w(px(50.))
+            } else {
+                rect.w_full().max_w(px(24.))
             };
             let clicked = bar.clone();
             let col = div()
@@ -776,11 +777,18 @@ impl ActivityView {
             .child(
                 div().flex_1().min_w(px(60.)).child(
                     div()
-                        .h(px(7.))
+                        .relative()
+                        .h(px(8.))
                         .w(relative(row.share.max(0.01)))
-                        .rounded_r(px(4.))
-                        .bg(look.bar)
-                        .group_hover("part", |el| el.bg(look.text)),
+                        .min_w(px(crate::dot_matrix::STEP))
+                        .child(crate::dot_matrix::horizontal_bar(look.bar))
+                        .child(
+                            crate::dot_matrix::horizontal_bar(look.text)
+                                .absolute()
+                                .inset_0()
+                                .invisible()
+                                .group_hover("part", |el| el.visible()),
+                        ),
                 ),
             )
             .child(value.w(px(72.)).flex_none().text_right())
@@ -826,28 +834,39 @@ impl ActivityView {
         let parts = token_parts(found);
         let total: u64 = parts.iter().map(|it| it.amount).sum();
         let strip = (total > 0).then(|| {
-            let segments = parts.iter().filter(|it| it.amount > 0).map(|part| {
-                let tone = token_tone_color(part.tone, &look);
-                let share = part.amount as f32 / total as f32;
-                let tip = format!("{} · {}", part.name, part.percent);
-                div()
-                    .id(("token-seg", part.tone as usize))
-                    .h_full()
-                    .w(relative(share))
-                    .min_w(px(3.))
-                    .bg(tone)
-                    .tooltip(ui::tip(tip, &self.holes))
-            });
+            let mut timeline_slices = Vec::new();
+            let segments: Vec<_> = parts
+                .iter()
+                .filter(|it| it.amount > 0)
+                .map(|part| {
+                    let tone = token_tone_color(part.tone, &look);
+                    let share = part.amount as f32 / total as f32;
+                    timeline_slices.push(crate::dot_matrix::TimelineSlice {
+                        share,
+                        colour: tone,
+                        priority: 1,
+                    });
+                    let tip = format!("{} · {}", part.name, part.percent);
+                    div()
+                        .id(("token-seg", part.tone as usize))
+                        .h_full()
+                        .w(relative(share))
+                        .min_w(px(3.))
+                        .tooltip(ui::tip(tip, &self.holes))
+                })
+                .collect();
             div()
-                .flex()
-                .gap(px(2.))
-                .h(px(6.))
+                .relative()
+                .h(px(8.))
                 .w_full()
-                .rounded(px(2.))
-                .overflow_hidden()
                 .mt(px(8.))
                 .mb(px(8.))
-                .children(segments)
+                .child(
+                    crate::dot_matrix::timeline(timeline_slices, look.raise_3)
+                        .absolute()
+                        .inset_0(),
+                )
+                .child(div().absolute().inset_0().flex().children(segments))
         });
         let rows = parts.into_iter().map(|part: TokenPart| {
             let swatch = div()

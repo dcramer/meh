@@ -1,5 +1,5 @@
 use crate::{
-    motion,
+    dot_matrix,
     rows::CORNER,
     theme::{AppTheme, MONO, look},
     ui::{self, Holes},
@@ -174,9 +174,8 @@ pub fn shares(shares: &[Share], ground: Rgba, cx: &App) -> AnyElement {
                     div()
                         .h(px(BAR))
                         .w(relative(long.unwrap_or_default()))
-                        .min_w(px(NARROWEST))
-                        .rounded_r(px(4.))
-                        .bg(look.bar),
+                        .min_w(px(NARROWEST.max(dot_matrix::STEP)))
+                        .child(dot_matrix::horizontal_bar(look.bar)),
                 ),
             )
             .child(number(it.says.clone()).flex_none().w(px(SAYS)))
@@ -623,11 +622,17 @@ pub fn bars(
             .tooltip(ui::tip(say(at), holes))
             .child(
                 div()
+                    .relative()
                     .w_full()
-                    .h(relative(share.unwrap_or_default().max(0.02)))
-                    .rounded_t(px(3.))
-                    .bg(colour)
-                    .group_hover("bar", |bar| bar.bg(look.text)),
+                    .h(relative(share.unwrap_or_default().max(0.05)))
+                    .child(dot_matrix::vertical_bar(colour))
+                    .child(
+                        dot_matrix::vertical_bar(look.text)
+                            .absolute()
+                            .inset_0()
+                            .invisible()
+                            .group_hover("bar", |bar| bar.visible()),
+                    ),
             )
     });
     div()
@@ -665,19 +670,7 @@ pub fn meter(id: impl Into<SharedString>, label: &str, percent: f64, cx: &App) -
         .role(Role::Meter)
         .aria_label(label.to_owned())
         .child(div().text_size(ui::CONTROL).child(label.to_owned()))
-        .child(
-            div()
-                .h(px(6.))
-                .rounded_full()
-                .bg(look.raise_3)
-                .child(motion::follow(
-                    div().h_full().rounded_full().bg(look.quiet),
-                    "level",
-                    share,
-                    |level, share| level.w(relative(share)),
-                    cx,
-                )),
-        )
+        .child(dot_matrix::meter(share, look.quiet, look.raise_3, 2, cx))
         .into_any_element()
 }
 

@@ -36,6 +36,10 @@ pub const SMALL: Grain = Grain {
     line_gap: 2.6,
     dot_gap: 1.6,
 };
+pub const FINE: Grain = Grain {
+    line_gap: 1.95,
+    dot_gap: 1.25,
+};
 
 struct Star {
     x: f32,

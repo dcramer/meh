@@ -1,6 +1,6 @@
 use super::{super::charts::bars, note, tasks::Up};
 use crate::{
-    icon_tiles,
+    dot_matrix, icon_tiles,
     rows::chevron,
     shell::{At, Shell},
     theme::look,
@@ -75,9 +75,11 @@ impl Shell {
             .as_ref()
             .and_then(|used| used.time.as_ref()?.waited.as_ref());
         let strip = waited.filter(|_| !is_open).map(|waited| {
-            let slices = render_slices(waited, SLICES_IN_BRIEF, cx).into_iter();
-            let slices = slices.map(|(slice, _)| slice);
-            strip(slices, cx).flex_none().w(px(132.)).h(px(16.))
+            let slices = timeline_slices(waited, SLICES_IN_BRIEF, cx);
+            strip(slices.colours, Vec::<Div>::new(), cx)
+                .flex_none()
+                .w(px(132.))
+                .h(px(12.))
         });
         let icon = if is_open {
             "chevron-down"
@@ -171,8 +173,11 @@ impl Shell {
     }
 
     fn render_waited(&self, waited: &Waited, cx: &mut Context<Self>) -> AnyElement {
-        let slices = render_slices(waited, SLICES, cx).into_iter().enumerate();
-        let slices = slices
+        let built = timeline_slices(waited, SLICES, cx);
+        let slices = built
+            .hits
+            .into_iter()
+            .enumerate()
             .map(|(at, (slice, says))| slice.id(("slice", at)).tooltip(ui::tip(says, &self.holes)));
         let ends = waited.ends.iter().cloned();
         let ends = ends.map(|end| ui::quiet(end, cx).text_size(px(12.)));
@@ -189,7 +194,7 @@ impl Shell {
         div()
             .text_size(ui::CONTROL)
             .line_height(px(20.))
-            .child(strip(slices, cx).h(px(28.)))
+            .child(strip(built.colours, slices, cx).h(px(20.)))
             .child(
                 div()
                     .flex()
@@ -339,32 +344,45 @@ fn render_place(
         .into_any_element()
 }
 
-fn strip(slices: impl IntoIterator<Item = impl IntoElement>, cx: &App) -> Div {
+fn strip(
+    colours: Vec<dot_matrix::TimelineSlice>,
+    slices: impl IntoIterator<Item = impl IntoElement>,
+    cx: &App,
+) -> Div {
     div()
-        .flex()
-        .rounded(px(3.))
-        .bg(look(cx).raise_3)
-        .children(slices)
+        .relative()
+        .child(
+            dot_matrix::timeline(colours, look(cx).raise_3)
+                .absolute()
+                .inset_0(),
+        )
+        .child(div().absolute().inset_0().flex().children(slices))
 }
 
-fn render_slices(waited: &Waited, most: u64, cx: &App) -> Vec<(Div, String)> {
+struct TimelineSlices {
+    colours: Vec<dot_matrix::TimelineSlice>,
+    hits: Vec<(Div, String)>,
+}
+
+fn timeline_slices(waited: &Waited, most: u64, cx: &App) -> TimelineSlices {
     let look = look(cx);
     let slices = waited.slices(most);
-    let last = slices.len().saturating_sub(1);
-    let slices = slices.into_iter().enumerate().map(|(at, slice)| {
-        let is = div()
-            .h_full()
-            .w(relative(slice.share))
-            .when(at == 0, |is| is.rounded_l(px(3.)))
-            .when(at == last, |is| is.rounded_r(px(3.)));
-        let is = match slice.spent {
-            _ if slice.needs_you => is.bg(look.needs_you),
-            SpentOn::Work => is.bg(look.quiet),
-            SpentOn::You | SpentOn::Waiting => is,
+    let mut colours = Vec::with_capacity(slices.len());
+    let mut hits = Vec::with_capacity(slices.len());
+    for slice in slices {
+        let (colour, priority) = match slice.spent {
+            _ if slice.needs_you => (look.needs_you, 2),
+            SpentOn::Work => (look.quiet, 1),
+            SpentOn::You | SpentOn::Waiting => (look.raise_3, 0),
         };
-        (is, slice.says)
-    });
-    slices.collect()
+        colours.push(dot_matrix::TimelineSlice {
+            share: slice.share,
+            colour,
+            priority,
+        });
+        hits.push((div().h_full().w(relative(slice.share)), slice.says));
+    }
+    TimelineSlices { colours, hits }
 }
 
 fn render_below(at: usize, it: &OneBelow, cx: &mut Context<Shell>) -> AnyElement {
