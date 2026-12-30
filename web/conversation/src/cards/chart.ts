@@ -87,6 +87,42 @@ function table({ labels, series }: Chart): HTMLElement {
   return el("table", {}, el("thead", {}, head), el("tbody", {}, ...rows));
 }
 
+let nextId = 0;
+
+function hatch(svg: SVGSVGElement, index: number): string {
+  const id = `hatch-${nextId++}`;
+  const pattern = make("pattern", { id, patternUnits: "userSpaceOnUse", width: "4", height: "8" });
+  const lines = make("path", { d: "M-3 -2l6 12M1 -2l6 12", "stroke-width": "1.15" });
+  lines.style.stroke = color(index);
+  pattern.append(lines);
+  svg.append(pattern);
+  return `url(#${id})`;
+}
+
+function shade(svg: SVGSVGElement, values: (number | null)[], x: (i: number) => number, y: (v: number) => number) {
+  const id = `shade-${nextId++}`;
+  const fade = make("linearGradient", { id, x2: "0", y2: "1" });
+  fade.append(
+    make("stop", { offset: "0", "stop-color": "white", "stop-opacity": "0.65" }),
+    make("stop", { offset: "1", "stop-color": "white", "stop-opacity": "0" }),
+  );
+  const mask = make("mask", { id: `${id}-mask` });
+  values.forEach((value, i) => {
+    const previous = values[i - 1];
+    if (value === null || previous == null) return;
+    const left = x(i - 1);
+    const top = y(previous);
+    mask.append(make("rect", {
+      width: "1", height: "1", fill: `url(#${id})`,
+      transform: `matrix(${x(i) - left} ${y(value) - top} 0 76 ${left} ${top})`,
+    }));
+  });
+  const fill = hatch(svg, 0);
+  svg.append(fade, mask, make("rect", {
+    width: "100%", height: String(HEIGHT - BOTTOM), fill, mask: `url(#${id}-mask)`,
+  }));
+}
+
 function drawPlot(chart: Chart, width: number): Node[] {
   const { labels, series, type } = chart;
   const values = series.flatMap((one) => one.values).filter((v) => v !== null);
@@ -132,16 +168,24 @@ function drawPlot(chart: Chart, width: number): Node[] {
   if (bars) {
     const thick = Math.min(THICKEST, (slot * 0.8 - GAP * (series.length - 1)) / series.length);
     const group = thick * series.length + GAP * (series.length - 1);
-    series.forEach((one, s) =>
+    series.forEach((one, s) => {
+      const fill = hatch(svg, s);
       one.values.forEach((value, i) => {
         if (value === null) return;
         const from = x(i) - group / 2 + s * (thick + GAP);
-        const bar = make("path", { d: barPath(from, y(0), thick, y(value)), "data-at": String(i) });
-        bar.style.fill = color(s);
+        const end = y(value);
+        const d = barPath(from, y(0), thick, end);
+        const bar = make("g", { "data-at": String(i) });
+        const cap = make("path", { d });
+        cap.style.fill = color(s);
+        const inset = Math.max(0, Math.abs(y(0) - end) - 2);
+        cap.style.clipPath = value < 0 ? `inset(${inset}px 0 0) fill-box` : `inset(0 0 ${inset}px) fill-box`;
+        bar.append(make("path", { d, fill }), cap);
         svg.append(bar);
-      }),
-    );
+      });
+    });
   } else {
+    shade(svg, series[0]!.values, x, y);
     series.forEach((one, s) => {
       const line = make("path", { class: "line-mark", d: linePath(one.values, x, y) });
       line.style.stroke = color(s);
@@ -204,9 +248,11 @@ function drawRows({ labels, series }: Chart, most: number): HTMLElement {
         "span",
         { class: "bar-group" },
         ...series.map((one, s) => {
-          const bar = el("i", {});
+          const bar = make("svg", { "aria-hidden": "true" });
           bar.style.width = `calc((100% - 72px) * ${most > 0 ? (one.values[i] ?? 0) / most : 0})`;
-          bar.style.background = color(s);
+          const cap = make("rect", { x: "100%", width: "2", height: "100%", transform: "translate(-2)" });
+          cap.style.fill = color(s);
+          bar.append(make("rect", { width: "100%", height: "100%", fill: hatch(bar, s) }), cap);
           return el("span", { class: "bar-line" }, bar, el("span", { class: "bar-value" }, one.values[i] === null ? "" : full.format(one.values[i]!)));
         }),
       ),

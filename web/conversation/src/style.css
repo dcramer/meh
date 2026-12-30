@@ -739,7 +739,7 @@ figcaption code { font-size: 12px; }
 .bar-name { color: var(--quiet); align-self: center; }
 .bar-group { display: grid; gap: 2px; align-content: center; }
 .bar-line { display: flex; align-items: center; gap: 8px; }
-.bar-line i { height: 14px; border-radius: 0 4px 4px 0; }
+.bar-line svg { height: 14px; border-radius: 0 4px 4px 0; }
 .bar-value { font-variant-numeric: tabular-nums; }
 
 .app { border-radius: var(--corner-frame); overflow: hidden; background: var(--raise); }
