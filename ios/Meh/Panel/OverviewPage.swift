@@ -18,6 +18,45 @@ struct OverviewPage: View {
         VStack(spacing: 0) {
             PanelHeader(title: "Overview") { buttons }
             RowsOfAList(says: shown?.says, isLoading: shown?.isLoading == true) {
+                if let artifacts = shown?.artifacts, !artifacts.isEmpty {
+                    heading("Artifacts")
+                    VStack(spacing: 8) {
+                        ForEach(artifacts) { item in
+                            let ver = item.version.map { "v\($0)" } ?? ""
+                            let subtitle = [item.scope, ver, item.when].filter { !$0.isEmpty }.joined(separator: " · ")
+                            Button {
+                                open.path.append(.artifact(id: item.id, name: item.name))
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Icon(name: item.icon, size: 16)
+                                        .foregroundStyle(look.text)
+                                        .frame(width: 34, height: 34)
+                                        .background(look.panel, in: RoundedRectangle(cornerRadius: 8))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.name)
+                                            .font(.sans(Size.control, .medium))
+                                            .foregroundStyle(look.text)
+                                            .lineLimit(1)
+                                        Text(item.hasErrors ? "Error · \(subtitle)" : subtitle)
+                                            .font(.besideTitle)
+                                            .foregroundStyle(item.hasErrors ? look.failed : look.quiet)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                    Icon(name: "chevron-right", size: 14)
+                                        .foregroundStyle(look.faint)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 9)
+                                .background(look.raise, in: RoundedRectangle(cornerRadius: 10))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+                }
                 ForEach(shown?.panels ?? []) { its in
                     ListRow(
                         icon: its.icon, name: its.name, about: its.about, note: its.says, counts: its.counts,
@@ -37,22 +76,6 @@ struct OverviewPage: View {
                         ListRow(icon: "list", name: all, isQuiet: true, hasChevron: true) {
                             open.typed = ""
                             open.path = [.subthreads]
-                        }
-                    }
-                }
-                if let artifacts = shown?.artifacts, !artifacts.isEmpty {
-                    heading("Artifacts")
-                    ForEach(artifacts) { item in
-                        let about = [item.scope, item.hasErrors ? "Error" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
-                        ListRow(
-                            icon: item.icon,
-                            name: item.name,
-                            about: about,
-                            note: item.when,
-                            isNew: item.hasErrors,
-                            hasChevron: true
-                        ) {
-                            open.path.append(.artifact(id: item.id, name: item.name))
                         }
                     }
                 }

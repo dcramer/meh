@@ -116,22 +116,25 @@ impl Shell {
                 if is_a_space {
                     body.children(tools.or(only_its_own))
                         .children(space_docs)
-                        .when(is_heard, |body| body.children(work).children(running))
+                        .when(is_heard, |body| {
+                            body.children(living_artifacts)
+                                .children(work)
+                                .children(running)
+                        })
                         .children(subthreads)
                         .children(space_automations)
                         .children(space_files)
                         .when(is_heard, |body| {
-                            body.children(living_artifacts)
-                                .children(made)
+                            body.children(made)
                                 .when(!say.is_empty(), |body| body.child(list(say)))
                         })
                 } else {
                     body.when(is_heard, |body| {
                         body.children(tools)
+                            .children(living_artifacts)
                             .children(work)
                             .children(running)
                             .children(subthreads)
-                            .children(living_artifacts)
                             .children(made)
                             .when(!say.is_empty(), |body| body.child(list(say)))
                             .when(is_empty, |body| {
@@ -857,66 +860,196 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let thread = self.side.thread?;
-        let summaries: Vec<meh_proto::living_artifact::LivingArtifactSummary> = {
+        let (summaries, pinned_map) = {
             let hub = self.hub.read(cx);
-            meh_client::artifact_store::thread_artifacts(&hub.index, thread)
-                .into_iter()
-                .cloned()
-                .collect()
+            let summaries: Vec<meh_proto::living_artifact::LivingArtifactSummary> =
+                meh_client::artifact_store::thread_artifacts(&hub.index, thread)
+                    .into_iter()
+                    .cloned()
+                    .collect();
+            (summaries, hub.index.state.artifacts_pinned.clone())
         };
         if summaries.is_empty() {
             return None;
         }
         let total = summaries.len();
-        let rows: Vec<AnyElement> = summaries
+        let look = look(cx);
+        let cards: Vec<AnyElement> = summaries
             .into_iter()
             .enumerate()
             .map(|(at, summary)| {
-                let more = match summary.scope {
-                    meh_proto::living_artifact::LivingArtifactScope::Space(_) => {
-                        if summary.has_errors {
-                            "Space · Error".to_owned()
-                        } else {
-                            "Space".to_owned()
-                        }
-                    }
-                    meh_proto::living_artifact::LivingArtifactScope::Project(_) => {
-                        if summary.has_errors {
-                            "Project · Error".to_owned()
-                        } else {
-                            "Project".to_owned()
-                        }
-                    }
-                    meh_proto::living_artifact::LivingArtifactScope::Thread(_) => {
-                        if summary.has_errors {
-                            "Error".to_owned()
-                        } else {
-                            String::new()
-                        }
-                    }
+                let artifact_id = summary.id;
+                let name = summary.name.clone();
+                let icon_name = ui::known_icon(summary.icon.as_deref().unwrap_or("layout-grid"));
+                let is_pinned = pinned_map.get(&artifact_id) == Some(&true);
+                let scope_tag = match summary.scope {
+                    meh_proto::living_artifact::LivingArtifactScope::Space(_) => Some("Space"),
+                    meh_proto::living_artifact::LivingArtifactScope::Project(_) => Some("Project"),
+                    meh_proto::living_artifact::LivingArtifactScope::Thread(_) => None,
                 };
                 let when = formatting::ago(summary.updated_at_ms, now_ms());
-                let is_new = summary.has_errors;
+                let mut meta_parts: Vec<String> = Vec::new();
+                if let Some(scope) = scope_tag {
+                    meta_parts.push(scope.to_owned());
+                }
+                meta_parts.push(format!("v{}", summary.latest_version));
+                if !when.is_empty() {
+                    meta_parts.push(when);
+                }
+                let subtitle = meta_parts.join(" · ");
                 let tab = Tab::artifact(&summary);
-                self.render_opens(
-                    ("living-artifact", at),
-                    OpenRow {
-                        tab,
-                        more,
-                        when,
-                        is_new,
-                        trailing: None,
+                let open_tab = tab.clone();
+                let menu_tab = tab.clone();
+                let group = SharedString::from(format!("overview-artifact-{at}"));
+                let pin_btn = ui::icon_button(
+                    ("overview-artifact-pin", at),
+                    if is_pinned { "pin-off" } else { "pin" },
+                    if is_pinned {
+                        "Unpin from sidebar"
+                    } else {
+                        "Pin to sidebar"
                     },
-                    window,
+                    &self.holes,
                     cx,
                 )
-                .into_any_element()
+                .size(px(24.))
+                .when(!is_pinned, |btn| {
+                    btn.opacity(0.)
+                        .group_hover(group.clone(), |s| s.opacity(1.))
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    cx.stop_propagation();
+                    shell.pin_artifact(artifact_id, !is_pinned, cx);
+                }));
+                let drag = self.make_dragged_tab(
+                    open_tab.clone(),
+                    DragFrom::Overview,
+                    None,
+                    None,
+                    window,
+                    cx,
+                );
+                div()
+                    .id(("living-artifact-card", at))
+                    .group(group)
+                    .role(Role::Button)
+                    .named(name.clone())
+                    .w_full()
+                    .px(px(10.))
+                    .py(px(9.))
+                    .rounded(px(10.))
+                    .bg(look.raise)
+                    .border_1()
+                    .border_color(look.line)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(look.raise_2))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .size(px(32.))
+                            .flex_none()
+                            .rounded(px(8.))
+                            .bg(look.panel)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(ui::icon(icon_name).size(px(16.)).text_color(look.text)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(ui::CONTROL)
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(look.text)
+                                            .child(name),
+                                    )
+                                    .when(summary.has_errors, |row| {
+                                        row.child(ui::dot(look.failed).size(px(6.)).flex_none())
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.5))
+                                    .text_color(if summary.has_errors {
+                                        look.failed
+                                    } else {
+                                        look.quiet
+                                    })
+                                    .child(if summary.has_errors {
+                                        format!("Error · {subtitle}")
+                                    } else {
+                                        subtitle
+                                    }),
+                            ),
+                    )
+                    .child(pin_btn)
+                    .when_some(drag, |el, drag| {
+                        el.on_drag(drag, self.tab_drag_constructor(cx))
+                    })
+                    .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                        let in_tab = event.modifiers().secondary(cx) || event.modifiers().control;
+                        shell.open_tab_in(thread, open_tab.clone(), in_tab, window, cx);
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            let tab_split = menu_tab.clone();
+                            let tab_full = menu_tab.clone();
+                            let lines = vec![
+                                crate::overlays::Line::new("Open in split", move |shell, w, cx| {
+                                    shell.open_tab_in(thread, tab_split.clone(), false, w, cx);
+                                }),
+                                crate::overlays::Line::new(
+                                    "Open in full tab",
+                                    move |shell, w, cx| {
+                                        shell.open_tab_in(thread, tab_full.clone(), true, w, cx);
+                                    },
+                                ),
+                                crate::overlays::Line::new(
+                                    if is_pinned {
+                                        "Unpin from sidebar"
+                                    } else {
+                                        "Pin to sidebar"
+                                    },
+                                    move |shell, _, cx| {
+                                        shell.pin_artifact(artifact_id, !is_pinned, cx);
+                                    },
+                                ),
+                            ];
+                            shell.show_menu(event.position, lines, window, cx);
+                        }),
+                    )
+                    .into_any_element()
             })
             .collect();
-        Some(section(
-            section_header("Artifacts", Some(total), None, cx),
-            rows,
-        ))
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(section_header("Artifacts", Some(total), None, cx))
+                .child(div().flex().flex_col().gap(px(6.)).children(cards))
+                .into_any_element(),
+        )
     }
 
     fn render_made(

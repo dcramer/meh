@@ -449,6 +449,54 @@ impl Shell {
                     shell.close_split_tab(&mid_key, window, cx);
                 }),
             )
+            .when_some(
+                match &tab.key {
+                    Key::Artifact(id) => Some(*id),
+                    _ => None,
+                },
+                |el, artifact_id| {
+                    let close_menu_key = tab.key.clone();
+                    let promote_key = tab.key.clone();
+                    let is_pinned = self
+                        .hub
+                        .read(cx)
+                        .index
+                        .state
+                        .artifacts_pinned
+                        .get(&artifact_id)
+                        == Some(&true);
+                    el.on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            let close_k = close_menu_key.clone();
+                            let promote_k = promote_key.clone();
+                            let lines = vec![
+                                crate::overlays::Line::new(
+                                    if is_pinned {
+                                        "Unpin from sidebar"
+                                    } else {
+                                        "Pin to sidebar"
+                                    },
+                                    move |shell, _, cx| {
+                                        shell.pin_artifact(artifact_id, !is_pinned, cx);
+                                    },
+                                ),
+                                crate::overlays::Line::new(
+                                    "Open in full tab",
+                                    move |shell, w, cx| {
+                                        shell.move_split_to_tab(&promote_k, w, cx);
+                                    },
+                                ),
+                                crate::overlays::Line::new("Close", move |shell, w, cx| {
+                                    shell.close_split_tab(&close_k, w, cx);
+                                }),
+                            ];
+                            shell.show_menu(event.position, lines, window, cx);
+                        }),
+                    )
+                },
+            )
             .when_some(drag, |el, drag| {
                 el.on_drag(drag, self.tab_drag_constructor(cx))
             })

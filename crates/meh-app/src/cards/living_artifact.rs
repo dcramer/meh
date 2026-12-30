@@ -1010,7 +1010,7 @@ impl LivingArtifactView {
             .cursor_pointer()
             .hover(move |s| s.bg(rgb(colours.raise_2.0)))
             .child(
-                ui::icon("more-horizontal")
+                ui::icon("ellipsis")
                     .size(px(15.))
                     .text_color(rgb(colours.quiet.0)),
             )
@@ -1024,7 +1024,7 @@ impl LivingArtifactView {
                     let entity = entity.clone();
                     lines.push(CardMenuLine {
                         label: format!("Restore version {prev}"),
-                        icon: Some("history"),
+                        icon: Some("rotate-ccw-clock"),
                         on: false,
                         run: Rc::new(move |window, cx| {
                             entity.update(cx, |this, cx| {
@@ -1572,5 +1572,29 @@ impl OpenCard for LivingArtifactCard {
     fn reconnected(&mut self, window: &mut Window, cx: &mut App) {
         self.entity
             .update(cx, |view, cx| view.reconnected(window, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ui;
+
+    #[test]
+    fn artifact_ui_icons_all_exist_in_bundle() {
+        for name in [
+            "ellipsis",
+            "rotate-ccw-clock",
+            "bookmark",
+            "pin",
+            "pin-off",
+            "refresh-cw",
+            "eye",
+            "eye-off",
+            "archive",
+            "undo-2",
+            "layout-grid",
+        ] {
+            assert!(ui::has_icon(name), "missing bundled icon '{name}'");
+        }
     }
 }

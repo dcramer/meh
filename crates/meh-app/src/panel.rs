@@ -59,7 +59,6 @@ use meh_link::api::{
 };
 use meh_proto::{
     id::{DeviceId, LivingArtifactId, ThreadId},
-    living_artifact::LivingArtifactScope,
     pr::{PULL_REQUEST_PANEL, PrId},
     ui::{TERMINAL_PANEL as TERMINAL, Tab as Plugin, View},
 };
@@ -902,18 +901,13 @@ impl Shell {
             self.side.known_thread_artifacts = None;
             return;
         };
-        let current: Vec<meh_proto::living_artifact::LivingArtifactSummary> = self
-            .hub
-            .read(cx)
-            .index
-            .living_artifacts
-            .values()
-            .filter(|summary| {
-                summary.archived_at_ms.is_none()
-                    && summary.scope == LivingArtifactScope::Thread(thread)
-            })
-            .cloned()
-            .collect();
+        let current: Vec<meh_proto::living_artifact::LivingArtifactSummary> = {
+            let hub = self.hub.read(cx);
+            meh_client::artifact_store::thread_artifacts(&hub.index, thread)
+                .into_iter()
+                .cloned()
+                .collect()
+        };
         let current_ids: BTreeSet<LivingArtifactId> = current.iter().map(|s| s.id).collect();
         let newly_created = match &mut self.side.known_thread_artifacts {
             Some((seen_thread, seen)) if *seen_thread == thread => {
@@ -932,8 +926,6 @@ impl Shell {
         if let Some(first) = newly_created.into_iter().max_by_key(|s| s.updated_at_ms)
             && self.at == At::Thread(thread)
             && !self.is_on_main_tab()
-            && !self.is_right_pane_open()
-            && self.side.tabs.split.is_empty()
             && !self.is_narrow_workspace(window)
         {
             self.open_split_tab(

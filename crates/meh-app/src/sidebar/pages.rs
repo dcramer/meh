@@ -147,12 +147,46 @@ impl Shell {
         if pinned.is_empty() {
             return None;
         }
+        let look = look(cx);
         Some(
             div()
                 .flex()
                 .flex_col()
                 .gap(BETWEEN)
                 .pt(BETWEEN)
+                .rounded(px(8.))
+                .drag_over::<crate::tab_drag::DraggedTab>(move |style, dragged, _, _| {
+                    if matches!(
+                        &dragged.kind,
+                        crate::tab_drag::DragKind::Tab {
+                            tab: meh_client::tabs::Tab {
+                                key: meh_client::tabs::Key::Artifact(_),
+                                ..
+                            },
+                            ..
+                        }
+                    ) {
+                        style.bg(look.pick)
+                    } else {
+                        style
+                    }
+                })
+                .on_drop(
+                    cx.listener(|shell, dragged: &crate::tab_drag::DraggedTab, window, cx| {
+                        if let crate::tab_drag::DragKind::Tab {
+                            tab:
+                                meh_client::tabs::Tab {
+                                    key: meh_client::tabs::Key::Artifact(id),
+                                    ..
+                                },
+                            ..
+                        } = &dragged.kind
+                        {
+                            shell.pin_artifact(*id, true, cx);
+                            shell.cancel_tab_drag(window, cx);
+                        }
+                    }),
+                )
                 .children(pinned),
         )
     }

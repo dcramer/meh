@@ -119,6 +119,7 @@ impl Artifact {
             index,
         };
         match &event.kind {
+            EventKind::Shown { by, .. } if by == "artifact" => vec![],
             EventKind::Shown { content, title, .. } => {
                 let title = title.as_deref().map(str::trim).filter(|t| !t.is_empty());
                 let is_shown_file = |block: &Block| {
@@ -414,5 +415,25 @@ mod tests {
         assert_eq!(titled_images.len(), 1);
         assert_eq!(titled_images[0].title.as_deref(), Some("Sheets"));
         assert_eq!(titled_images[0].kind, Kind::Picture);
+    }
+
+    #[test]
+    fn artifact_shown_cards_are_skipped_by_overview_list() {
+        let shown = Event {
+            seq: 9,
+            at_ms: 90,
+            kind: EventKind::Shown {
+                content: vec![Block::ResourceLink {
+                    uri: "meh://artifact/01MB2JSEXVF7Z8682NCB0CWE3V".into(),
+                    name: "Megacity Map".into(),
+                    mime: Some("Created · Space · v1".into()),
+                    bytes: None,
+                    resource: None,
+                }],
+                by: "artifact".into(),
+                title: None,
+            },
+        };
+        assert!(Artifact::all_in(&shown).is_empty());
     }
 }

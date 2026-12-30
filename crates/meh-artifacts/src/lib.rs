@@ -51,9 +51,10 @@ Multi-file bundles support co-located relative imports (`./app.js`, `./styles.cs
 artifact without accessing local files. Workflow: build with `artifact_create` (from `html`, \
 inline `files`, or a workspace `source_path`), verify layout and console output with \
 `artifact_check`, update code with `artifact_edit` (targeted `old`/`new` edits or file updates), \
-and patch live state with `artifact_state`. Use `artifact_eval` to run a short inspection script \
-in a live, currently visible Artifact frame when you need to inspect runtime DOM/UI behavior \
-(users can pause inspection at any time). Use `artifact_read`, `artifact_list`, and \
+and patch live state with `artifact_state`. Use `artifact_eval` whenever the user asks what \
+they are looking at, pointing at, or seeing in an open Artifact (viewport, camera/scroll position, \
+selection, or rendered DOM/UI state)—it runs a short async script inside the visible Artifact \
+frame (users can pause inspection at any time). Use `artifact_read`, `artifact_list`, and \
 `artifact_manage` to inspect, search, promote across scopes, archive, or restore versions.";
 
 pub fn instructions() -> &'static str {

@@ -2,7 +2,7 @@ import type { Frames } from "./cards/iframe-registry.ts";
 import type { Asking } from "./prompt.ts";
 import type { Asks, WholeSteps } from "./request-cache.ts";
 import type { ArtifactMessageOrigin, Block, BlockRef, GalleryItem, Names, PullRequest, Sender } from "./proto.ts";
-import { drawCard } from "./cards/card.ts";
+import { cardThatOpens, drawCard } from "./cards/card.ts";
 import { type IconName, el, icon, patch, setIcon } from "./dom.ts";
 import { drawFiles } from "./files.ts";
 import { type Item, type ItemOf, type Picture, isTimer, needsFix } from "./items.ts";
@@ -188,13 +188,46 @@ function pageCard(block: Extract<Block, { type: "resource_link" }>, ref: BlockRe
   return drawCard({ ...block, name }, ref, name === at ? [] : [new Text(at)], context, { act, url, canTab: true });
 }
 
+function artifactCard(block: Extract<Block, { type: "resource_link" }>, context: ViewContext): HTMLElement {
+  const id = block.uri.slice("meh://artifact/".length);
+  const name = block.name || "Artifact";
+  const detail = block.mime || "Artifact";
+  const about = el(
+    "span",
+    { class: "about" },
+    el("span", { class: "name" }, name),
+    el("span", { class: "by" }, detail),
+  );
+  const act = (inTab?: boolean) => {
+    context.send({ call: "openPanel", name: "artifact", detail: id, ...(inTab && { inTab: true }) });
+  };
+  return cardThatOpens(
+    { icon: "opens", act, canTab: true },
+    context.hasPanel,
+    name,
+    el("span", { class: "mark" }, icon("artifact")),
+    about,
+  );
+}
+
 export class CardView implements ItemView {
   readonly el: HTMLElement;
 
   constructor(item: ItemOf<"card">, context: ViewContext) {
     const { block, ref } = item.placed;
     const isPage = item.by === "preview" && block.type === "resource_link";
-    this.el = row(item, isPage ? pageCard(block, ref, context) : drawCard(block, ref, drawParts(words.madeBy(item.by), context.send), context, undefined, item.beside));
+    const isArtifact =
+      item.by === "artifact" &&
+      block.type === "resource_link" &&
+      block.uri.startsWith("meh://artifact/");
+    this.el = row(
+      item,
+      isArtifact
+        ? artifactCard(block, context)
+        : isPage
+          ? pageCard(block, ref, context)
+          : drawCard(block, ref, drawParts(words.madeBy(item.by), context.send), context, undefined, item.beside),
+    );
   }
 
   update() {}

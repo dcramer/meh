@@ -1,12 +1,15 @@
 package tools.meh.phone
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -66,9 +69,61 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
     if (space != null || subthreads != null || artifacts.isNotEmpty() || things.isNotEmpty() || says.isNotEmpty()) {
         SideEffect { gateway.panelReady = true }
     }
+    val look = LocalLook.current
     Column(Modifier.fillMaxSize()) {
         PanelHeader(header, "Overview")
         LazyColumn(Modifier.fillMaxSize(), trail.listAt, contentPadding = around) {
+            if (artifacts.isNotEmpty()) {
+                item("artifacts") { SectionHeading("Artifacts") }
+                items(artifacts, { "artifact:" + it.str("id") }) { item ->
+                    val scope = item.str("scope")
+                    val ver = item.optInt("version", 0).takeIf { it > 0 }?.let { "v$it" }.orEmpty()
+                    val whenText = item.str("when")
+                    val hasErrors = item.bool("has_errors")
+                    val meta = listOf(scope, ver, whenText).filter { it.isNotEmpty() }.joinToString(" · ")
+                    val subtitle = if (hasErrors) "Error · $meta" else meta
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(look.raise)
+                            .press {
+                                trail.opens(json("artifact" to item.str("id"), "name" to item.str("name")))
+                            }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(look.panel),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(item.str("icon"), size = 16.dp, color = look.text)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                item.str("name"),
+                                style = Type.control,
+                                color = look.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                subtitle,
+                                style = Type.note,
+                                color = if (hasErrors) look.failed else look.quiet,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon("chevron-right", size = 14.dp, color = look.faint)
+                    }
+                }
+            }
             items(listed?.rows("panels").orEmpty(), { it.str("panel") }) { panel ->
                 ListRow(
                     panel.str("icon"), panel.str("name"), panel.str("about"), panel.str("says"),
@@ -84,24 +139,6 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                 }
                 if (allSubs.isNotEmpty()) item("all-subthreads") {
                     ListRow("list", allSubs, isQuiet = true, hasChevron = true, press = trail::listsSubthreads)
-                }
-            }
-            if (artifacts.isNotEmpty()) {
-                item("artifacts") { SectionHeading("Artifacts") }
-                items(artifacts, { "artifact:" + it.str("id") }) { item ->
-                    val scope = item.str("scope")
-                    val hasErrors = item.bool("has_errors")
-                    val about = listOf(scope, if (hasErrors) "Error" else "").filter { it.isNotEmpty() }.joinToString(" · ")
-                    ListRow(
-                        item.str("icon"),
-                        item.str("name"),
-                        about = about,
-                        note = item.str("when"),
-                        isNew = hasErrors,
-                        hasChevron = true
-                    ) {
-                        trail.opens(json("artifact" to item.str("id"), "name" to item.str("name")))
-                    }
                 }
             }
             if (live.isNotEmpty() || things.isNotEmpty()) item("from") {

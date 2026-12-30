@@ -323,6 +323,7 @@ impl Overview {
                     "name": summary.name,
                     "icon": summary.icon.as_deref().unwrap_or("layout-grid"),
                     "scope": scope,
+                    "version": summary.latest_version,
                     "has_errors": summary.has_errors,
                     "when": age(summary.updated_at_ms, now_ms()),
                 })

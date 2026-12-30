@@ -17,10 +17,10 @@ pub fn tools_list(host: &dyn ArtifactHost) -> Value {
             artifact_edit::definition(eager.clone()),
             artifact_read::definition(lazy.clone()),
             artifact_state::definition(lazy.clone()),
-            artifact_list::definition(eager),
+            artifact_list::definition(eager.clone()),
             artifact_manage::definition(lazy.clone()),
-            artifact_check::definition(lazy.clone()),
-            artifact_eval::definition(lazy),
+            artifact_check::definition(lazy),
+            artifact_eval::definition(eager),
         ],
     })
 }

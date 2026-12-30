@@ -173,10 +173,12 @@ impl Shell {
         let pages = self.render_pages_of_extensions(cx);
         let has_pages = pages.is_some();
         list = list.children(pages);
-        if !has_pinned
-            && cx.has_active_drag()
-            && self.held_edge(cx).is_none()
-            && self.active_tab_drag(cx).is_none()
+        let dragging_artifact = self.is_dragging_artifact(cx);
+        if dragging_artifact
+            || (!has_pinned
+                && cx.has_active_drag()
+                && self.held_edge(cx).is_none()
+                && self.active_tab_drag(cx).is_none())
         {
             let drop = div().child(self.render_drop_to_pin(cx));
             list = list.child(self.places.label("drop", drop, cx));
@@ -556,6 +558,53 @@ impl Shell {
             .on_drop(cx.listener(|shell, dragged: &Dragged, window, cx| {
                 shell.drop_row(dragged.thread, true, window, cx)
             }))
+            .drag_over::<crate::tab_drag::DraggedTab>(move |style, dragged, _, _| {
+                if matches!(
+                    &dragged.kind,
+                    crate::tab_drag::DragKind::Tab {
+                        tab: meh_client::tabs::Tab {
+                            key: meh_client::tabs::Key::Artifact(_),
+                            ..
+                        },
+                        ..
+                    }
+                ) {
+                    style.bg(look.pick)
+                } else {
+                    style
+                }
+            })
+            .on_drop(
+                cx.listener(|shell, dragged: &crate::tab_drag::DraggedTab, window, cx| {
+                    if let crate::tab_drag::DragKind::Tab {
+                        tab:
+                            meh_client::tabs::Tab {
+                                key: meh_client::tabs::Key::Artifact(id),
+                                ..
+                            },
+                        ..
+                    } = &dragged.kind
+                    {
+                        shell.pin_artifact(*id, true, cx);
+                        shell.cancel_tab_drag(window, cx);
+                    }
+                }),
+            )
+    }
+
+    fn is_dragging_artifact(&self, cx: &App) -> bool {
+        self.active_tab_drag(cx).is_some_and(|active| {
+            matches!(
+                &active.drag.kind,
+                crate::tab_drag::DragKind::Tab {
+                    tab: meh_client::tabs::Tab {
+                        key: meh_client::tabs::Key::Artifact(_),
+                        ..
+                    },
+                    ..
+                }
+            )
+        })
     }
 
     fn render_section(

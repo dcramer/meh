@@ -62,6 +62,7 @@ struct Overview: Decodable, Equatable, Sendable {
         let name: String
         let icon: String
         let scope: String
+        let version: Int?
         let hasErrors: Bool
         let when: String
     }

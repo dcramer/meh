@@ -1329,7 +1329,38 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
         'a,
         Result<meh_link::api::living_artifacts::CreateLivingArtifactReply, String>,
     > {
-        Box::pin(self.local_device.create_artifact_from_agent(req))
+        Box::pin(async move {
+            let reply = self.local_device.create_artifact_from_agent(req).await?;
+            let scope_label = match reply.summary.scope {
+                meh_proto::living_artifact::LivingArtifactScope::Space(_) => "Space Artifact",
+                meh_proto::living_artifact::LivingArtifactScope::Project(_) => "Project Artifact",
+                meh_proto::living_artifact::LivingArtifactScope::Thread(_) => "Artifact",
+            };
+            let block = Block::ResourceLink {
+                name: reply.summary.name.clone(),
+                uri: format!("meh://artifact/{}", reply.summary.id),
+                mime: Some(format!(
+                    "Created · {scope_label} · v{}",
+                    reply.summary.latest_version
+                )),
+                bytes: None,
+                resource: None,
+            };
+            let _ = self
+                .local_device
+                .worker()
+                .record_tool(
+                    self.thread,
+                    EventKind::Shown {
+                        content: vec![block],
+                        by: "artifact".to_owned(),
+                        title: None,
+                    },
+                    None,
+                )
+                .await;
+            Ok(reply)
+        })
     }
 
     fn edit_artifact<'a>(
@@ -1339,7 +1370,40 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
         'a,
         Result<meh_link::api::living_artifacts::EditLivingArtifactReply, String>,
     > {
-        Box::pin(self.local_device.edit_artifact_from_agent(req))
+        Box::pin(async move {
+            let note = req
+                .note
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let reply = self.local_device.edit_artifact_from_agent(req).await?;
+            let detail = match note {
+                Some(note) => format!("Updated · v{} · {note}", reply.summary.latest_version),
+                None => format!("Updated · v{}", reply.summary.latest_version),
+            };
+            let block = Block::ResourceLink {
+                name: reply.summary.name.clone(),
+                uri: format!("meh://artifact/{}", reply.summary.id),
+                mime: Some(detail),
+                bytes: None,
+                resource: None,
+            };
+            let _ = self
+                .local_device
+                .worker()
+                .record_tool(
+                    self.thread,
+                    EventKind::Shown {
+                        content: vec![block],
+                        by: "artifact".to_owned(),
+                        title: None,
+                    },
+                    None,
+                )
+                .await;
+            Ok(reply)
+        })
     }
 
     fn read_artifact<'a>(
