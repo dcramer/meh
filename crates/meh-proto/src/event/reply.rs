@@ -48,6 +48,7 @@ pub enum ReplyTarget {
         #[cfg_attr(feature = "typescript", ts(optional, as = "Option<String>"))]
         name: String,
     },
+    #[serde(alias = "living_artifact")]
     Artifact {
         id: ArtifactId,
         #[serde(default, skip_serializing_if = "str::is_empty")]
@@ -373,5 +374,17 @@ mod tests {
             let back: EventKind = serde_json::from_str(&json).unwrap();
             assert_eq!(back, event);
         }
+        let legacy: ReplyTarget = serde_json::from_str(&format!(
+            r#"{{"is":"living_artifact","id":"{}","name":"Map"}}"#,
+            ArtifactId::made_at(23)
+        ))
+        .unwrap();
+        assert_eq!(
+            legacy,
+            ReplyTarget::Artifact {
+                id: ArtifactId::made_at(23),
+                name: "Map".into(),
+            }
+        );
     }
 }

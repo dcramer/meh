@@ -1045,7 +1045,9 @@ impl Shell {
         } else {
             self.widths(window).right_pane()
         };
-        let cols = (((overview_width - 32.0) / 210.0).floor() as usize).clamp(1, 4);
+        let cols = (((overview_width - 32.0) / 210.0).floor() as usize)
+            .clamp(1, 4)
+            .min(total.max(1));
         let grid = if cols <= 1 {
             div().flex().flex_col().gap(px(6.)).children(cards)
         } else {

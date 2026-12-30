@@ -1837,3 +1837,38 @@ async fn sandboxed_artifact_cannot_be_promoted_to_global() {
         .is_err()
     );
 }
+
+#[test]
+fn unpack_transfer_blobs_reads_and_drops_legacy_table() {
+    let dir = meh_testing::TestDir::new();
+    let db = Connection::open(dir.join("transfer.db")).unwrap();
+    let blobs = BlobStore::new(dir.join("blobs"));
+    let src_blobs = BlobStore::new(dir.join("src-blobs"));
+    let hash = src_blobs.put(b"<h1>legacy</h1>").unwrap();
+    let compressed = src_blobs.get_compressed(&hash).unwrap().unwrap();
+    db.execute_batch(
+        "CREATE TABLE living_artifact_transfer_blobs (
+             hash TEXT PRIMARY KEY,
+             gzip_bytes BLOB NOT NULL
+         ) STRICT, WITHOUT ROWID;",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO living_artifact_transfer_blobs (hash, gzip_bytes) VALUES (?1, ?2)",
+        rusqlite::params![hash, compressed],
+    )
+    .unwrap();
+    store::unpack_transfer_blobs(&db, &blobs).unwrap();
+    assert_eq!(
+        blobs.get(&hash).unwrap().as_deref(),
+        Some(&b"<h1>legacy</h1>"[..])
+    );
+    let still_exists: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='living_artifact_transfer_blobs')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!still_exists);
+}

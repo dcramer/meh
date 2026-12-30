@@ -1319,7 +1319,13 @@ fn resolve_keep_destination(
     {
         return Some(ArtifactScope::Project(project));
     }
-    if !is_sandboxed {
+    if !is_sandboxed
+        && index
+            .state
+            .group_of(listed.target)
+            .and_then(Option::as_ref)
+            .is_none()
+    {
         return Some(ArtifactScope::Global);
     }
     None
@@ -1328,6 +1334,7 @@ fn resolve_keep_destination(
 pub fn apply_keep_promotions(
     step: &mut Step,
     blobs: &BlobStore,
+    threads: &[(ThreadId, meh_proto::id::DeviceId)],
     promotions: &[(ArtifactId, ArtifactScope)],
 ) -> Result<()> {
     for &(artifact, target) in promotions {
@@ -1338,6 +1345,21 @@ pub fn apply_keep_promotions(
             &ManageArtifactAction::Promote { target },
             None,
         )?;
+    }
+    for &(thread, _) in threads {
+        let remaining: i64 = step
+            .tx()
+            .query_row(
+                "SELECT COUNT(*) FROM artifacts WHERE scope_kind = 'thread' AND scope_id = ?1",
+                [thread.to_string()],
+                |row| row.get(0),
+            )
+            .map_err(StoreError::from)?;
+        if remaining > 0 {
+            return Err(bad(
+                "some thread artifacts could not be promoted; thread was not deleted",
+            ));
+        }
     }
     Ok(())
 }
@@ -1652,33 +1674,38 @@ pub fn pack_transfer_blobs(db_path: &Path, blobs: &BlobStore) -> Result<()> {
 }
 
 pub fn unpack_transfer_blobs(tx: &Connection, blobs: &BlobStore) -> Result<()> {
-    let has_table: bool = tx
-        .query_row(
-            "SELECT EXISTS (
-                 SELECT 1 FROM sqlite_schema
-                 WHERE type = 'table' AND name = 'artifact_transfer_blobs'
-             )",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(StoreError::from)?;
-    if !has_table {
-        return Ok(());
-    }
-    let _gc = blobs.hold_gc();
-    {
-        let mut query = tx
-            .prepare("SELECT hash, gzip_bytes FROM artifact_transfer_blobs")
+    let mut held_gc = None;
+    for table in ["artifact_transfer_blobs", "living_artifact_transfer_blobs"] {
+        let has_table: bool = tx
+            .query_row(
+                "SELECT EXISTS (
+                     SELECT 1 FROM sqlite_schema
+                     WHERE type = 'table' AND name = ?1
+                 )",
+                [table],
+                |row| row.get(0),
+            )
             .map_err(StoreError::from)?;
-        let mut rows = query.query([]).map_err(StoreError::from)?;
-        while let Some(row) = rows.next().map_err(StoreError::from)? {
-            let hash: String = row.get(0).map_err(StoreError::from)?;
-            let compressed: Vec<u8> = row.get(1).map_err(StoreError::from)?;
-            blobs.put_compressed(&hash, &compressed)?;
+        if !has_table {
+            continue;
         }
+        if held_gc.is_none() {
+            held_gc = Some(blobs.hold_gc());
+        }
+        {
+            let mut query = tx
+                .prepare(&format!("SELECT hash, gzip_bytes FROM {table}"))
+                .map_err(StoreError::from)?;
+            let mut rows = query.query([]).map_err(StoreError::from)?;
+            while let Some(row) = rows.next().map_err(StoreError::from)? {
+                let hash: String = row.get(0).map_err(StoreError::from)?;
+                let compressed: Vec<u8> = row.get(1).map_err(StoreError::from)?;
+                blobs.put_compressed(&hash, &compressed)?;
+            }
+        }
+        tx.execute(&format!("DROP TABLE {table}"), [])
+            .map_err(StoreError::from)?;
     }
-    tx.execute("DROP TABLE artifact_transfer_blobs", [])
-        .map_err(StoreError::from)?;
     Ok(())
 }
 

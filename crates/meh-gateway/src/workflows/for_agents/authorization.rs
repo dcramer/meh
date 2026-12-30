@@ -290,11 +290,14 @@ impl Rights<'_> {
             .devices
             .get(&self.device)
             .is_some_and(|device| device.group.is_none());
-        let thread_unsandboxed = self
-            .index
-            .threads
-            .get(&thread)
-            .is_some_and(|listed| !listed.summary.is_sandboxed);
+        let thread_unsandboxed = self.index.threads.get(&thread).is_some_and(|listed| {
+            !listed.summary.is_sandboxed
+                && self
+                    .index
+                    .state
+                    .group_of(listed.target)
+                    .is_some_and(Option::is_none)
+        });
         if worker_knows_global && device_ungrouped && thread_unsandboxed {
             allowed.insert(ArtifactScope::Global);
         }

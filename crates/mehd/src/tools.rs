@@ -1478,8 +1478,7 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
                 bytes: None,
                 resource: None,
             };
-            let _ = self
-                .local_device
+            self.local_device
                 .worker()
                 .record_tool(
                     self.thread,
@@ -1490,7 +1489,8 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
                     },
                     None,
                 )
-                .await;
+                .await
+                .map_err(error_string)?;
             Ok(reply.summary)
         })
     }

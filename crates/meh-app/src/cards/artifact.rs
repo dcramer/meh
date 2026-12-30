@@ -49,9 +49,12 @@ struct ArtifactCardView {
     error: Option<String>,
     draining: bool,
     loaded_version: Option<u64>,
+    fetch_seq: u64,
     last_palette: Option<meh_client::theme::ThemePalette>,
     last_pushed_state_gen: Option<u64>,
     last_pushed_topics_gen: Option<u64>,
+    last_pushed_sandboxed: Option<bool>,
+    drain_retries: u32,
     subscription: Option<(DeviceId, u64)>,
     frame_id: String,
     eval_allowed: bool,
@@ -64,6 +67,7 @@ struct ArtifactCardView {
     _eval_timeout_task: Option<Task<()>>,
     _eval_snapshot_task: Option<Task<()>>,
     _drain_task: Option<Task<()>>,
+    _drain_retry_task: Option<Task<()>>,
 }
 
 impl EventEmitter<CardEvent> for ArtifactCardView {}
@@ -106,13 +110,23 @@ impl ArtifactCardView {
                 .artifacts
                 .get(&this.artifact)
                 .cloned();
-            if let Some(summary) = indexed
-                && this
+            if let Some(summary) = indexed {
+                let sandbox_changed = this.last_pushed_sandboxed != Some(summary.is_sandboxed);
+                if this
                     .loaded_version
                     .is_some_and(|v| v != summary.latest_version)
-                && !this.loading
-            {
-                this.fetch(window, cx);
+                    && !this.loading
+                {
+                    this.fetch(window, cx);
+                } else {
+                    if sandbox_changed {
+                        this.last_pushed_sandboxed = Some(summary.is_sandboxed);
+                        this.view.update(cx, |view, cx| {
+                            view.with_host(cx, |host| host.update_summary(summary));
+                        });
+                    }
+                    this.push_state_to_host(cx);
+                }
             } else {
                 this.push_state_to_host(cx);
             }
@@ -139,9 +153,12 @@ impl ArtifactCardView {
             error: None,
             draining: false,
             loaded_version: None,
+            fetch_seq: 0,
             last_palette: None,
             last_pushed_state_gen: None,
             last_pushed_topics_gen: None,
+            last_pushed_sandboxed: None,
+            drain_retries: 0,
             subscription: None,
             frame_id: new_artifact_frame_id("desk"),
             eval_allowed,
@@ -154,6 +171,7 @@ impl ArtifactCardView {
             _eval_timeout_task: None,
             _eval_snapshot_task: None,
             _drain_task: None,
+            _drain_retry_task: None,
         }
     }
 
@@ -236,7 +254,9 @@ impl ArtifactCardView {
         self._eval_timeout_task = None;
         self._eval_snapshot_task = None;
         self._drain_task = None;
+        self._drain_retry_task = None;
         self.draining = false;
+        self.drain_retries = 0;
         if let Some(active) = self.active_eval.take() {
             self.view.update(cx, |view, cx| {
                 view.end_capture(cx);
@@ -636,6 +656,8 @@ impl ArtifactCardView {
             .artifacts()
             .known_hashes_for(gateway, self.artifact);
         let artifact = self.artifact;
+        self.fetch_seq = self.fetch_seq.wrapping_add(1);
+        let req_seq = self.fetch_seq;
         self.loading = true;
         self.error = None;
         cx.notify();
@@ -649,7 +671,13 @@ impl ArtifactCardView {
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if this.fetch_seq != req_seq {
+                    return;
+                }
                 this.loading = false;
+                if this.deleted {
+                    return;
+                }
                 match reply {
                     Ok(reply) => {
                         this.deleted = false;
@@ -664,6 +692,7 @@ impl ArtifactCardView {
                             );
                         }
                         this.loaded_version = Some(reply.summary.latest_version);
+                        this.last_pushed_sandboxed = Some(reply.summary.is_sandboxed);
                         this.hub.update(cx, |hub, _| {
                             hub.board
                                 .artifacts_mut()
@@ -731,6 +760,12 @@ impl ArtifactCardView {
                         ApplyEventResult::Applied(delta) => {
                             if delta.deleted || is_deleted {
                                 this.deleted = true;
+                                this.loading = false;
+                                this.fetch_seq = this.fetch_seq.wrapping_add(1);
+                                this._fetch_task = None;
+                                this._drain_task = None;
+                                this._drain_retry_task = None;
+                                this.draining = false;
                                 this.clear_active_eval_for_reload("artifact deleted", cx);
                                 this.view.update(cx, |view, cx| view.unload(cx));
                                 cx.notify();
@@ -785,6 +820,7 @@ impl ArtifactCardView {
         let palette = self.palette(cx);
         self.last_palette = Some(palette);
         self.last_pushed_state_gen = Some(state_gen);
+        self.last_pushed_sandboxed = Some(input.summary.is_sandboxed);
         self.view
             .update(cx, |view, cx| view.show(input, &palette, window, cx));
     }
@@ -885,6 +921,8 @@ impl ArtifactCardView {
                 let step = this.update(cx, |this, cx| {
                     match res {
                         Ok(outcome) => {
+                            this.drain_retries = 0;
+                            this._drain_retry_task = None;
                             let is_conflict =
                                 matches!(outcome, StateMutationOutcome::Conflict { .. });
                             this.hub.update(cx, |hub, _| {
@@ -900,8 +938,9 @@ impl ArtifactCardView {
                             }
                         }
                         Err(err) => {
+                            let is_transport = err.is_no_answer();
                             this.hub.update(cx, |hub, _| {
-                                if err.is_no_answer() {
+                                if is_transport {
                                     hub.board
                                         .artifacts_mut()
                                         .finish_mutation_transport_error(gateway, artifact, &op_id);
@@ -916,6 +955,25 @@ impl ArtifactCardView {
                             });
                             this.push_state_to_host(cx);
                             this.draining = false;
+                            if is_transport && this.is_shown {
+                                let delay_secs = match this.drain_retries {
+                                    0 => 2,
+                                    1 => 5,
+                                    _ => 15,
+                                };
+                                this.drain_retries = this.drain_retries.saturating_add(1);
+                                this._drain_retry_task = Some(cx.spawn(async move |this, cx| {
+                                    cx.background_executor()
+                                        .timer(Duration::from_secs(delay_secs))
+                                        .await;
+                                    let _ = this.update(cx, |this, cx| {
+                                        this._drain_retry_task = None;
+                                        if this.is_shown && !this.deleted {
+                                            this.drain_mutations(cx);
+                                        }
+                                    });
+                                }));
+                            }
                             cx.notify();
                             return None;
                         }
@@ -1711,6 +1769,9 @@ impl ArtifactCardView {
     }
 
     fn render_body(&mut self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
+        if self.is_shown {
+            self.sync_theme(cx);
+        }
         let look = look(cx);
         let colours = look.its.colours;
         if self.deleted {

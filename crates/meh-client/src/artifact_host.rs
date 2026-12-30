@@ -391,6 +391,10 @@ impl<V: View> ArtifactHost<V> {
         if let Some(pending) = &mut self.pending_swap
             && pending.key == key
         {
+            if input.summary.is_sandboxed && !pending.summary.is_sandboxed {
+                pending.subscribed_topics.clear();
+                pending.topic_snapshots.clear();
+            }
             pending.summary = input.summary;
             pending.state = input.state;
             pending.state_rev = input.state_rev;
@@ -402,6 +406,10 @@ impl<V: View> ArtifactHost<V> {
         if let Some(loaded) = &mut self.loaded
             && loaded.key == key
         {
+            if input.summary.is_sandboxed && !loaded.summary.is_sandboxed {
+                loaded.subscribed_topics.clear();
+                loaded.topic_snapshots.clear();
+            }
             let changed = loaded.state != input.state
                 || loaded.state_rev != input.state_rev
                 || loaded.state_schema_version != input.state_schema_version
@@ -498,6 +506,27 @@ impl<V: View> ArtifactHost<V> {
     pub fn resolve_topic(&mut self, request: ArtifactRequestRef, data: ArtifactTopicData) {
         let value = serde_json::to_value(data).ok();
         self.resolve(request, value);
+    }
+
+    pub fn update_summary(&mut self, summary: ArtifactSummary) {
+        if let Some(pending) = &mut self.pending_swap
+            && pending.key.artifact == summary.id
+        {
+            if summary.is_sandboxed && !pending.summary.is_sandboxed {
+                pending.subscribed_topics.clear();
+                pending.topic_snapshots.clear();
+            }
+            pending.summary = summary.clone();
+        }
+        if let Some(loaded) = &mut self.loaded
+            && loaded.key.artifact == summary.id
+        {
+            if summary.is_sandboxed && !loaded.summary.is_sandboxed {
+                loaded.subscribed_topics.clear();
+                loaded.topic_snapshots.clear();
+            }
+            loaded.summary = summary;
+        }
     }
 
     pub fn push_topic(&mut self, topic: ArtifactQueryTopic, data: ArtifactTopicData) {

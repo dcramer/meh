@@ -79,7 +79,7 @@ fn delete_one_thread(
                 Some(&caller),
                 &all,
                 words,
-                |step| artifacts::apply_keep_promotions(step, blobs, &promotions),
+                |step| artifacts::apply_keep_promotions(step, blobs, &all, &promotions),
                 |_| Ok(()),
             )
         } else {
@@ -132,7 +132,9 @@ fn delete_many_threads(
         for (thread, all) in &groups {
             if let Err(stays) = is_as_seen(&view, *thread, all, device, archived_at_ms) {
                 why.insert(*thread, stays.to_owned());
-                blocked_members.extend(all.iter().map(|(id, _)| *id));
+                if keep_artifacts {
+                    blocked_members.extend(all.iter().map(|(id, _)| *id));
+                }
                 continue;
             }
             if keep_artifacts {
@@ -153,7 +155,7 @@ fn delete_many_threads(
             if why.contains_key(&thread) {
                 continue;
             }
-            if blocked_members.contains(&thread) {
+            if keep_artifacts && blocked_members.contains(&thread) {
                 why.insert(
                     thread,
                     "a parent thread couldn't be deleted while keeping its artifacts".to_owned(),
@@ -178,7 +180,7 @@ fn delete_many_threads(
                     Some(&caller),
                     &all,
                     said,
-                    |step| artifacts::apply_keep_promotions(step, blobs, &promotions),
+                    |step| artifacts::apply_keep_promotions(step, blobs, &all, &promotions),
                     |_| Ok(()),
                 )?;
             } else {

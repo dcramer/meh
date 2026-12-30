@@ -894,4 +894,30 @@ fn global_artifact_authorization_rules() {
         )
         .is_err()
     );
+
+    let grouped_project = ProjectId::made_at(60);
+    let thread_grouped_project = ThreadId::made_at(61);
+    index.state.projects.insert(
+        grouped_project,
+        Project {
+            group: Some("Work".into()),
+            ..Project::default()
+        },
+    );
+    index.threads.insert(
+        thread_grouped_project,
+        Listed::new(worker_global, grouped_project, summary(profile)),
+    );
+    assert!(
+        authorization::may_ask(&index, worker_global, &read_global(thread_grouped_project))
+            .is_err()
+    );
+    assert!(
+        authorization::may_ask(
+            &index,
+            worker_global,
+            &create_global(thread_grouped_project)
+        )
+        .is_err()
+    );
 }

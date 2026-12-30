@@ -950,4 +950,65 @@ async fn delete_thread_keeping_artifacts_promotes_family_and_refuses_sandboxed_c
         ArtifactScope::Project(project)
     );
     assert!(idx.artifacts[&child_art].archived_at_ms.is_some());
+
+    let chat = meh_proto::id::ChatId::made_at(70);
+    let chat_thread = ThreadId::made_at(71);
+    let mut sb_summary = home.its();
+    sb_summary.is_sandboxed = true;
+    home.gateway.with(|core| {
+        core.save(crate::While::ItsTheGateway, crate::Keep::ForSure, |step| {
+            step.show(meh_link::api::News::Thread {
+                thread: chat_thread,
+                listed: Box::new(Listed::new(home.near.id, chat, sb_summary)),
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+    let sb_art = make_art(chat_thread, "Sandboxed Chat Art");
+    let refused = super::super::deleting::delete_thread_keeping_artifacts(
+        home.gateway.clone(),
+        home.someone(),
+        DeleteThreadKeepingArtifacts {
+            thread: chat_thread,
+        },
+    )
+    .await;
+    assert!(refused.is_err());
+    assert!(home.is_listed(chat_thread));
+    assert_eq!(
+        home.gateway.index().artifacts[&sb_art].scope,
+        ArtifactScope::Thread(chat_thread)
+    );
+}
+
+#[tokio::test]
+async fn ordinary_bulk_delete_still_deletes_eligible_child_when_parent_blocked() {
+    let home = Home::new();
+    let top = home.start.id;
+    let open_sibling = ThreadId::made_at(80);
+    home.says(&home.near, top, home.was_archived(None));
+    let mut arch_child = home.below();
+    arch_child.archived = Some(Archived::ByHand);
+    arch_child.archived_at_ms = Some(20);
+    home.says(&home.near, child(), arch_child);
+    let mut open_sib = home.below();
+    open_sib.archived = None;
+    open_sib.archived_at_ms = None;
+    home.says(&home.near, open_sibling, open_sib);
+
+    let left = super::super::deleting::delete_threads(
+        home.gateway.clone(),
+        home.someone(),
+        DeleteThreads {
+            device: home.near.id,
+            archived_at_ms: BTreeMap::from([(top, 20), (child(), 20)]),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(left.why.contains_key(&top));
+    assert!(!left.why.contains_key(&child()));
+    assert!(!home.is_listed(child()));
+    assert!(home.is_listed(top));
 }

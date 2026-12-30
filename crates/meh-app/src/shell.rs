@@ -396,12 +396,12 @@ impl Shell {
                         }
                     }
                     AppStateEvent::Moved(name) => {
-                        shell.reopen(cx);
+                        shell.reopen(window, cx);
                         if shell.is_the_last_used(window, cx) {
                             shell.done_unseen(format!("{name} is your gateway now"), cx);
                         }
                     }
-                    AppStateEvent::Reconnected => shell.reopen(cx),
+                    AppStateEvent::Reconnected => shell.reopen(window, cx),
                     AppStateEvent::Left(initiator) => {
                         if *initiator == Some(cx.entity_id()) {
                             shell.leave_for_switch(window, cx);
@@ -1370,7 +1370,10 @@ impl Shell {
         self.page_of_setup().is_some() || self.hub.read(cx).shut_out().is_some()
     }
 
-    pub fn reopen(&mut self, cx: &mut Context<Self>) {
+    pub fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, card)) = &mut self.standalone_artifact {
+            crate::cards::OpenCard::reconnected(card, window, cx);
+        }
         let At::Thread(thread) = self.at else { return };
         let place = self.hub.read(cx).prefs.places.get(&thread).cloned();
         self.page.update(cx, |page, cx| {
