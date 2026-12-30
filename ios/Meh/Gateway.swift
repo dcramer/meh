@@ -61,6 +61,13 @@ struct ProjectIconInfo: Codable, Hashable, Sendable {
     let fadesOnLight: Bool?
 }
 
+struct SidebarArtifact: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let icon: String
+    let hasErrors: Bool
+}
+
 struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let thread: String
@@ -75,6 +82,10 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let asks: String?
     let detail: String
     let pr: PullRequests?
+    let spaceId: String?
+    let artifacts: [SidebarArtifact]?
+    let totalArtifacts: Int?
+    let artifactsExpanded: Bool?
 }
 
 struct SidebarPage: Codable, Identifiable, Equatable, Sendable {

@@ -60,6 +60,7 @@ struct Sidebar: View {
     @Environment(\.look) private var look
     @Environment(\.bottomLine) private var bottomLine
     @Environment(\.textScale) private var scale
+    @Environment(\.openThreadOverview) private var openThreadOverview
 
     private var whenThreadsShow: String {
         "Threads will show up once \(gateway.gatewayName ?? "your gateway") is back."
@@ -259,6 +260,11 @@ struct Sidebar: View {
         return gateway.threads[open]?.top ?? open
     }
 
+    private var selectedArtifact: String? {
+        guard case .artifact(let id, _) = place else { return nil }
+        return id
+    }
+
     @ViewBuilder
     private func rows(of section: SidebarSection) -> some View {
         let selected = selectedThread
@@ -302,12 +308,106 @@ struct Sidebar: View {
                 .named(section.name)
             }
             ForEach(section.rows) { row in
-                RowView(
-                    row: row,
-                    isOpen: selected == row.thread,
-                    isPinned: false
-                ) {
-                    go(.thread(row.thread))
+                let isRowOpen = selected == row.thread
+                let rowArtifacts = row.artifacts ?? []
+                let totalArtifacts = row.totalArtifacts ?? rowArtifacts.count
+                let hasArtifacts = section.group == "spaces" && totalArtifacts > 0
+                let isExpanded = hasArtifacts && (row.artifactsExpanded ?? false)
+                HStack(spacing: 0) {
+                    RowView(
+                        row: row,
+                        isOpen: isRowOpen,
+                        isPinned: false
+                    ) {
+                        go(.thread(row.thread))
+                    }
+                    if hasArtifacts, let spaceId = row.spaceId {
+                        Button {
+                            gateway.tell(["ask": "toggle_space_artifacts", "space": spaceId])
+                        } label: {
+                            Icon(name: isExpanded ? "chevron-down" : "chevron-right", size: 13)
+                                .foregroundStyle(look.faint)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(isExpanded ? "Collapse" : "Expand") \(row.title) artifacts")
+                    }
+                }
+                if isExpanded {
+                    VStack(alignment: .leading, spacing: 1) {
+                        ForEach(rowArtifacts) { art in
+                            let isArtOpen = selectedArtifact == art.id
+                            HStack(spacing: 0) {
+                                Button {
+                                    go(.artifact(art.id, art.name))
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Icon(name: art.icon, size: 14)
+                                            .foregroundStyle(isArtOpen ? look.text : look.quiet)
+                                            .frame(width: 16, height: 16)
+                                        Text(art.name)
+                                            .font(.control)
+                                            .foregroundStyle(isArtOpen ? look.text : look.quiet)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        if art.hasErrors {
+                                            Circle()
+                                                .fill(look.failed)
+                                                .frame(width: 6, height: 6)
+                                        }
+                                    }
+                                    .padding(.leading, 8)
+                                    .padding(.trailing, 4)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                Menu {
+                                    Button("Open") { go(.artifact(art.id, art.name)) }
+                                    Button("Archive") {
+                                        gateway.tell(["ask": "archive_artifact", "artifact": art.id])
+                                    }
+                                } label: {
+                                    Icon(name: "ellipsis", size: 14)
+                                        .foregroundStyle(look.faint)
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .accessibilityLabel("More for \(art.name)")
+                            }
+                            .background(
+                                isArtOpen ? look.pick : Color.clear,
+                                in: RoundedRectangle(cornerRadius: Rounded.control)
+                            )
+                        }
+                        let extra = max(0, totalArtifacts - rowArtifacts.count)
+                        if extra > 0 {
+                            Button {
+                                if let openThreadOverview {
+                                    openThreadOverview(row.thread)
+                                } else {
+                                    go(.thread(row.thread))
+                                }
+                            } label: {
+                                Text("\(extra) more…")
+                                    .font(.note)
+                                    .foregroundStyle(look.faint)
+                                    .padding(.horizontal, 8)
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(look.line)
+                            .frame(width: 1)
+                    }
+                    .padding(.leading, 17)
+                    .padding(.vertical, 2)
                 }
             }
         }

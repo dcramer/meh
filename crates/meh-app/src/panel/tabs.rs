@@ -1195,7 +1195,7 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn open_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.select_overview(window, cx);
     }
 

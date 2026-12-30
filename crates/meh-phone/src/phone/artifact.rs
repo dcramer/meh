@@ -34,6 +34,7 @@ impl Actor {
             self.tell(json!({"heard": "confirm_artifact_action"}));
         }
         self.artifact.set_look(&self.look);
+        self.dirty = true;
         self.tell_artifact();
         self.fetch_artifact();
         self.follow_artifact();
@@ -69,6 +70,7 @@ impl Actor {
         }
         let had_confirm = self.artifact.has_pending_link();
         self.artifact.close();
+        self.dirty = true;
         if had_confirm {
             self.tell(json!({"heard": "confirm_artifact_action"}));
         }
@@ -703,12 +705,20 @@ impl Actor {
         res: Result<ArtifactSummary, ClientError>,
     ) {
         match res {
-            Ok(_) => {
+            Ok(summary) => {
                 if pin_after {
                     self.board.change(meh_link::api::artifacts::PinArtifact {
                         artifact,
                         pinned: true,
                     });
+                } else if !reload_after && summary.archived_at_ms.is_some() {
+                    self.toast_words(
+                        meh_client::toasts::Kind::Done,
+                        meh_client::toasts::Words {
+                            what: format!("Archived {}", summary.name),
+                            more: None,
+                        },
+                    );
                 }
                 if reload_after
                     && self.artifact.generation() == generation
@@ -1031,6 +1041,26 @@ impl Actor {
         }
         self.artifact.reload();
         self.fetch_artifact();
+    }
+
+    pub(super) fn archive_artifact_by_id(&mut self, artifact: ArtifactId) {
+        let Some(link) = self.board.link.clone() else {
+            self.toast_cant("Not connected to gateway");
+            return;
+        };
+        let generation = self.artifact.generation();
+        let done = self.done.clone();
+        self.runtime.spawn(async move {
+            let res = link
+                .tell(ManageArtifact {
+                    artifact,
+                    action: ManageArtifactAction::Archive,
+                })
+                .await;
+            let _ = done.send(Done::ArtifactManaged(
+                generation, artifact, false, false, res,
+            ));
+        });
     }
 
     pub(super) fn manage_artifact(

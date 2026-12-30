@@ -581,12 +581,30 @@ impl ArtifactView {
                 "pending_count": c.pending_count,
             })
         });
-        let scope_label = summary.map(|s| match s.scope {
-            ArtifactScope::Thread(_) => "",
-            ArtifactScope::Space(_) => "Space",
-            ArtifactScope::Project(_) => "Project",
-            ArtifactScope::Global => "Global",
-        });
+        let scope_label: Option<String> = if thread.is_some() {
+            summary.and_then(|s| match s.scope {
+                ArtifactScope::Project(p) => Some(meh_client::project_name(&board.index, p)),
+                ArtifactScope::Global => Some("Global".to_owned()),
+                ArtifactScope::Thread(_) | ArtifactScope::Space(_) => None,
+            })
+        } else {
+            summary.and_then(|s| match s.scope {
+                ArtifactScope::Space(id) => board
+                    .index
+                    .spaces
+                    .get(&id)
+                    .map(|sp| sp.name.clone())
+                    .filter(|n| !n.is_empty()),
+                ArtifactScope::Thread(t) => board
+                    .index
+                    .threads
+                    .get(&t)
+                    .map(|l| l.summary.title.clone())
+                    .filter(|n| !n.is_empty()),
+                ArtifactScope::Project(p) => Some(meh_client::project_name(&board.index, p)),
+                ArtifactScope::Global => Some("Global".to_owned()),
+            })
+        };
         let promote = summary
             .filter(|s| matches!(s.scope, ArtifactScope::Thread(_)))
             .and_then(|s| match s.scope {
@@ -699,7 +717,7 @@ impl ArtifactView {
             "version": latest_ver,
             "state_schema_version": state_schema_version,
             "state_rev": state_rev,
-            "scope_label": scope_label.unwrap_or(""),
+            "scope_label": scope_label.as_deref().unwrap_or(""),
             "is_thread_scoped": is_thread_scoped,
             "can_keep_globally": can_keep_globally,
             "pinned": pinned,

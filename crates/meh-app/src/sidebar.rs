@@ -824,6 +824,49 @@ impl Shell {
             cx,
         );
         let (pr, detail) = (row.pr.as_ref(), row.detail.clone());
+        let active_artifact_space = match self.at {
+            At::Artifact(id) => sidebar::space_of_artifact(&self.hub.read(cx).index, id),
+            _ => None,
+        };
+        let space_is_active = row
+            .space
+            .as_ref()
+            .is_some_and(|space| selected || active_artifact_space == Some(space.id));
+        let space_toggle = row.space.as_ref().and_then(|space| {
+            if space.total_artifacts == 0 {
+                return None;
+            }
+            let space_id = space.id;
+            let expanded = self.showing.is_space_expanded(space_id, space_is_active);
+            let icon = if expanded {
+                "chevron-down"
+            } else {
+                "chevron-right"
+            };
+            let label = if expanded {
+                format!("Collapse {} artifacts", row.title)
+            } else {
+                format!("Expand {} artifacts", row.title)
+            };
+            Some(
+                ui::icon_button(
+                    SharedString::from(format!("space-fold-{space_id}")),
+                    icon,
+                    label,
+                    &self.holes,
+                    cx,
+                )
+                .size(px(18.))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    cx.stop_propagation();
+                    shell
+                        .showing
+                        .toggle_space_expanded(space_id, space_is_active);
+                    cx.notify();
+                })),
+            )
+        });
         let trailing = (pr.is_some() || !detail.is_empty()).then(|| {
             div()
                 .flex_none()
@@ -939,6 +982,7 @@ impl Shell {
                     )
                     .children(asks_line),
             )
+            .children(space_toggle)
             .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
                 let pressed = &event.keystroke;
                 if pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift) {
@@ -968,9 +1012,260 @@ impl Shell {
                     cx.new(|_| dragged.clone())
                 })
             });
+        let space_sublist = row.space.as_ref().and_then(|space| {
+            if space.total_artifacts == 0
+                || !self.showing.is_space_expanded(space.id, space_is_active)
+            {
+                return None;
+            }
+            Some(self.render_space_artifacts_sublist(thread, space, selected, cx))
+        });
+        let wrapped = div().flex().flex_col().child(line).children(space_sublist);
         self.places
-            .row(thread.to_string(), div().child(line), look.rail, cx)
+            .row(thread.to_string(), wrapped, look.rail, cx)
             .into_any_element()
+    }
+
+    fn render_space_artifacts_sublist(
+        &self,
+        thread: ThreadId,
+        space: &sidebar::SpaceRow,
+        parent_selected: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let look = look(cx);
+        let active_artifact = if let At::Artifact(id) = self.at {
+            Some(id)
+        } else if parent_selected {
+            let active_key = self
+                .side
+                .tabs
+                .main_current()
+                .or_else(|| {
+                    self.is_side_open()
+                        .then(|| self.side.tabs.split_active())
+                        .flatten()
+                })
+                .map(|tab| &tab.key);
+            match active_key {
+                Some(meh_client::tabs::Key::Artifact(id)) => Some(*id),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let extra = space.total_artifacts.saturating_sub(space.artifacts.len());
+        div()
+            .ml(px(17.))
+            .pl(px(10.))
+            .my(px(2.))
+            .border_l_1()
+            .border_color(look.line)
+            .flex()
+            .flex_col()
+            .gap(px(1.))
+            .children(space.artifacts.iter().map(|art| {
+                let art_id = art.id;
+                let art_name = art.name.clone();
+                let icon_name = ui::known_icon(&art.icon);
+                let is_active = active_artifact == Some(art_id);
+                let group = SharedString::from(format!("space-art-{thread}-{art_id}"));
+                let spot_id = SharedString::from(format!("space-art-row-{art_id}"));
+                let menu_spot = spot_id.clone();
+                let key_spot = spot_id.clone();
+                let more_id = SharedString::from(format!("space-art-more-{art_id}"));
+                let more = ui::icon_button(more_id, "ellipsis", "More", &self.holes, cx)
+                    .size(px(20.))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        cx.stop_propagation();
+                        let at = shell.spots.menu(menu_spot.clone());
+                        shell.show_sidebar_artifact_menu(thread, art_id, at, window, cx);
+                    }));
+                div()
+                    .id(spot_id.clone())
+                    .role(Role::Link)
+                    .named(art_name.clone())
+                    .tab_index(0)
+                    .group(group.clone())
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .h(px(26.))
+                    .px(px(6.))
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .text_size(px(12.5))
+                    .text_color(if is_active { look.text } else { look.quiet })
+                    .lit(is_active.then_some(look.pick), look.hover)
+                    .ring(look.focus)
+                    .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
+                        let pressed = &event.keystroke;
+                        if pressed.key == "menu"
+                            || (pressed.key == "f10" && pressed.modifiers.shift)
+                        {
+                            cx.stop_propagation();
+                            let at = shell.spots.menu(key_spot.clone());
+                            shell.show_sidebar_artifact_menu(thread, art_id, at, window, cx);
+                        }
+                    }))
+                    .child(self.spots.record(spot_id.into()))
+                    .child(
+                        ui::icon(icon_name)
+                            .size(px(13.))
+                            .flex_none()
+                            .text_color(if is_active { look.text } else { look.quiet }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .group_hover(group.clone(), |s| s.mr(px(20.)))
+                                    .child(art_name),
+                            )
+                            .when(art.has_errors, |el| {
+                                el.child(
+                                    ui::dot(look.failed)
+                                        .size(px(5.5))
+                                        .flex_none()
+                                        .group_hover(group.clone(), |s| s.invisible()),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .absolute()
+                                    .right(px(-2.))
+                                    .invisible()
+                                    .group_hover(group, |s| s.visible())
+                                    .child(more),
+                            ),
+                    )
+                    .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                        let in_tab = event.modifiers().secondary(cx) || event.modifiers().control;
+                        let Some(summary) =
+                            shell.hub.read(cx).index.artifacts.get(&art_id).cloned()
+                        else {
+                            return;
+                        };
+                        shell.go_and_open(
+                            thread,
+                            meh_client::tabs::Tab::artifact(&summary),
+                            in_tab,
+                            window,
+                            cx,
+                        );
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                            window.prevent_default();
+                            shell.show_sidebar_artifact_menu(
+                                thread,
+                                art_id,
+                                event.position,
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+            }))
+            .when(extra > 0, |col| {
+                let label = format!("{extra} more…");
+                col.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "space-art-more-link-{}",
+                            space.id
+                        )))
+                        .role(Role::Button)
+                        .named(label.clone())
+                        .tab_index(0)
+                        .flex()
+                        .items_center()
+                        .h(px(24.))
+                        .px(px(6.))
+                        .rounded(px(5.))
+                        .cursor_pointer()
+                        .text_size(px(12.))
+                        .text_color(look.faint)
+                        .hover(move |s| s.bg(look.hover).text_color(look.text))
+                        .ring(look.focus)
+                        .on_click(cx.listener(move |shell, _, window, cx| {
+                            shell.go_to_conversation(thread, window, cx);
+                            shell.open_overview(window, cx);
+                        }))
+                        .child(label),
+                )
+            })
+    }
+
+    fn show_sidebar_artifact_menu(
+        &mut self,
+        thread: ThreadId,
+        artifact: meh_proto::id::ArtifactId,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (summary, is_pinned) = {
+            let index = &self.hub.read(cx).index;
+            let Some(summary) = index.artifacts.get(&artifact).cloned() else {
+                return;
+            };
+            let is_pinned = index.state.artifacts_pinned.get(&artifact) == Some(&true);
+            (summary, is_pinned)
+        };
+        let tab_split = meh_client::tabs::Tab::artifact(&summary);
+        let tab_full = tab_split.clone();
+        let archive_name = summary.name.clone();
+        let delete_name = summary.name.clone();
+        let lines = vec![
+            Line::new("Open in split", move |shell, window, cx| {
+                shell.go_and_open(thread, tab_split.clone(), false, window, cx);
+            }),
+            Line::new("Open in full tab", move |shell, window, cx| {
+                shell.go_and_open(thread, tab_full.clone(), true, window, cx);
+            }),
+            Line::default(),
+            Line {
+                icon: Some(if is_pinned { "pin-off" } else { "pin" }),
+                ..Line::new(
+                    if is_pinned {
+                        "Unpin from sidebar"
+                    } else {
+                        "Pin to sidebar"
+                    },
+                    move |shell, window, cx| {
+                        shell.pin_artifact(artifact, !is_pinned, window, cx);
+                    },
+                )
+            },
+            Line {
+                icon: Some("archive"),
+                ..Line::new("Archive", move |shell, window, cx| {
+                    shell.archive_artifact(artifact, archive_name.clone(), window, cx);
+                })
+            },
+            Line::default(),
+            Line {
+                danger: true,
+                icon: Some("trash"),
+                ..Line::new("Delete…", move |shell, window, cx| {
+                    shell.confirm_delete_artifact(artifact, delete_name.clone(), window, cx);
+                })
+            },
+        ];
+        self.show_menu(at, lines, window, cx);
     }
 
     fn drop_row(

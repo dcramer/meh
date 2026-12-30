@@ -400,6 +400,29 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                     let of_space = row.space.as_ref().map(|its| space_icon_json(&its.icon));
                     let project_icon =
                         of_space.unwrap_or_else(|| project_icon_json(&row.project_icon));
+                    let (space_id, artifacts, total_artifacts, artifacts_expanded) =
+                        match row.space.as_ref() {
+                            Some(space) => {
+                                let list: Vec<Value> = space
+                                    .artifacts
+                                    .iter()
+                                    .map(|art| {
+                                        json!({
+                                            "id": art.id,
+                                            "name": art.name,
+                                            "icon": art.icon,
+                                            "has_errors": art.has_errors,
+                                        })
+                                    })
+                                    .collect();
+                                let is_active =
+                                    showing.is_space_active(index, space.id, row.thread);
+                                let expanded = space.total_artifacts > 0
+                                    && showing.is_space_expanded(space.id, is_active);
+                                (Some(space.id), list, space.total_artifacts, expanded)
+                            }
+                            None => (None, Vec::new(), 0, false),
+                        };
                     json!({
                         "id": format!("row:{group}:{}", row.thread),
                         "thread": row.thread,
@@ -415,6 +438,10 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                         "asks": row.asks,
                         "detail": row.detail,
                         "pr": row.pr,
+                        "space_id": space_id,
+                        "artifacts": artifacts,
+                        "total_artifacts": total_artifacts,
+                        "artifacts_expanded": artifacts_expanded,
                     })
                 })
                 .collect();

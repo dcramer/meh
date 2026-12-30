@@ -21,7 +21,7 @@ use meh_proto::{
     extension::{ExtensionId, PageId},
     id::{
         ArtifactId, AutomationId, AutomationRunId, DeviceId, FileId, KeyId, ProfileId, ProjectId,
-        QuestionId, ThreadId,
+        QuestionId, SpaceId, ThreadId,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -131,6 +131,9 @@ pub enum Ask {
     SetConversationView {
         view: ConversationView,
     },
+    ToggleSpaceArtifacts {
+        space: SpaceId,
+    },
     Open {
         thread: ThreadId,
     },
@@ -237,6 +240,9 @@ pub enum Ask {
     PinArtifact {
         artifact: ArtifactId,
         pinned: bool,
+    },
+    ArchiveArtifact {
+        artifact: ArtifactId,
     },
     CloseArtifact,
     ArtifactVisible {
@@ -513,6 +519,7 @@ impl Ask {
                 | Self::Theme { .. }
                 | Self::OtherThreads { .. }
                 | Self::SetConversationView { .. }
+                | Self::ToggleSpaceArtifacts { .. }
                 | Self::PageSaid { .. }
                 | Self::PageCrashed { .. }
                 | Self::Draft { .. }
@@ -545,6 +552,7 @@ impl Ask {
                 | Self::Theme { .. }
                 | Self::OtherThreads { .. }
                 | Self::SetConversationView { .. }
+                | Self::ToggleSpaceArtifacts { .. }
                 | Self::Draft { .. }
                 | Self::WriteNote { .. }
                 | Self::Attach { .. }
@@ -573,6 +581,7 @@ impl Ask {
             | Self::Theme { .. }
             | Self::OtherThreads { .. }
             | Self::SetConversationView { .. }
+            | Self::ToggleSpaceArtifacts { .. }
             | Self::Zone { .. }
             | Self::Draft { .. }
             | Self::WriteNote { .. }
@@ -660,6 +669,7 @@ impl Ask {
             | Self::OpenPrompt { .. }
             | Self::PinPage { .. }
             | Self::PinArtifact { .. }
+            | Self::ArchiveArtifact { .. }
             | Self::AnswerHtmlConfirmation { .. }
             | Self::AnswerArtifactConfirmation { .. }
             | Self::ClearNotifications { .. }

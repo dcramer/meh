@@ -97,7 +97,7 @@ use meh_link::{
 };
 use meh_proto::{
     formatting,
-    id::{DeviceId, ProfileId, ThreadId},
+    id::{DeviceId, ProfileId, SpaceId, ThreadId},
 };
 use project_icons::ProjectIcons;
 use serde_json::{Value, json};
@@ -433,6 +433,8 @@ struct Actor {
     notifications: Notifications,
     look: ThemePalette,
     other_threads_open: bool,
+    expanded_spaces: BTreeSet<SpaceId>,
+    collapsed_spaces: BTreeSet<SpaceId>,
     project_icons: ProjectIcons,
     sign_ins: SignIns,
     savings: Savings,
@@ -552,6 +554,8 @@ impl Actor {
             notifications: Notifications::default(),
             look: ThemePalette::of(Theme::System, true),
             other_threads_open: false,
+            expanded_spaces: BTreeSet::new(),
+            collapsed_spaces: BTreeSet::new(),
             project_icons: ProjectIcons::default(),
             sign_ins: SignIns::default(),
         };
@@ -830,6 +834,18 @@ impl Actor {
         self.tell_each(went);
     }
 
+    fn showing(&self) -> sidebar::Showing {
+        sidebar::Showing {
+            open: self.page.thread(),
+            open_artifact: self.artifact.active().map(|(_, id)| id),
+            other_expanded: self.other_threads_open,
+            expanded_spaces: self.expanded_spaces.clone(),
+            collapsed_spaces: self.collapsed_spaces.clone(),
+            unsent: self.board.not_sent(),
+            ..sidebar::Showing::default()
+        }
+    }
+
     fn flush(&mut self) {
         self.dirty = false;
         if self.shut_out.is_shut_out() {
@@ -851,12 +867,7 @@ impl Actor {
         let is_looked_at = self.is_looked_at();
         self.notifications
             .follow(&self.board, is_looked_at, now_ms());
-        let showing = sidebar::Showing {
-            open: self.page.thread(),
-            other_expanded: self.other_threads_open,
-            unsent: self.board.not_sent(),
-            ..sidebar::Showing::default()
-        };
+        let showing = self.showing();
         let disconnected = self.is_disconnected();
         let view = view::build(
             &self.board,
@@ -1239,6 +1250,16 @@ impl Actor {
                 self.you.set_space_transcript(space_transcript);
                 self.page.set_space_transcript(space_transcript);
                 self.page.shows(&self.board);
+                self.dirty = true;
+            }
+            Ask::ToggleSpaceArtifacts { space } => {
+                let mut showing = self.showing();
+                let is_active = self.board.index.spaces.get(&space).is_some_and(|sp| {
+                    showing.is_space_active(&self.board.index, space, sp.thread_id)
+                });
+                showing.toggle_space_expanded(space, is_active);
+                self.expanded_spaces = showing.expanded_spaces;
+                self.collapsed_spaces = showing.collapsed_spaces;
                 self.dirty = true;
             }
             Ask::PageSaid {
@@ -1693,6 +1714,9 @@ impl Actor {
                 }
                 self.board.change(PinArtifact { artifact, pinned });
                 self.tell_artifact();
+            }
+            Ask::ArchiveArtifact { artifact } => {
+                self.archive_artifact_by_id(artifact);
             }
             Ask::GetAccounts { device } => {
                 let device_name = compose::name(&self.board.index, device);

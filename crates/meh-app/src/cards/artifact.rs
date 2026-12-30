@@ -3170,6 +3170,7 @@ mod tests {
             "copy",
             "chevron-down",
             "chevron-right",
+            "arrow-up-right",
         ] {
             assert!(ui::has_icon(name), "missing bundled icon '{name}'");
         }

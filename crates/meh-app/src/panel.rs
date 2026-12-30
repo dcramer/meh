@@ -550,55 +550,10 @@ impl Shell {
                 self.pin_artifact(*artifact, *pinned, window, cx);
             }
             CardEvent::ArtifactArchived { artifact, name } => {
-                let artifact = *artifact;
-                let restore = then(move |shell, window, cx| {
-                    let Some(link) = shell.link(cx) else {
-                        shell.cant("Not connected to gateway.", cx);
-                        return;
-                    };
-                    cx.spawn_in(window, async move |this, cx| {
-                        let res = link
-                            .tell(meh_link::api::artifacts::ManageArtifact {
-                                artifact,
-                                action:
-                                    meh_link::api::artifacts::ManageArtifactAction::RestoreArchived,
-                            })
-                            .await;
-                        let _ = this.update(cx, |shell, cx| match res {
-                            Ok(_) => shell.done_unseen("Restored artifact", cx),
-                            Err(err) => shell.cant(err.to_string(), cx),
-                        });
-                    })
-                    .detach();
-                });
-                self.done_with_action(format!("Archived {name}"), None, "Undo", restore, cx);
+                self.notify_artifact_archived(*artifact, name.clone(), cx);
             }
             CardEvent::DeleteArtifact { artifact, name } => {
-                let artifact = *artifact;
-                self.confirm_removal(
-                    format!("Delete “{name}”?"),
-                    "This artifact, its version history, and saved data are gone for good.",
-                    vec![],
-                    "Delete artifact",
-                    then(move |shell, window, cx| {
-                        let Some(link) = shell.link(cx) else {
-                            shell.cant("Not connected to gateway.", cx);
-                            return;
-                        };
-                        cx.spawn_in(window, async move |this, cx| {
-                            let res = link
-                                .tell(meh_link::api::artifacts::DeleteArtifact { artifact })
-                                .await;
-                            let _ = this.update(cx, |shell, cx| match res {
-                                Ok(()) => shell.done_unseen("Deleted artifact", cx),
-                                Err(err) => shell.cant(err.to_string(), cx),
-                            });
-                        })
-                        .detach();
-                    }),
-                    window,
-                    cx,
-                );
+                self.confirm_delete_artifact(*artifact, name.clone(), window, cx);
             }
             CardEvent::ExportArtifactHtml {
                 summary,
@@ -2138,6 +2093,93 @@ impl Shell {
         );
     }
 
+    pub(crate) fn notify_artifact_archived(
+        &mut self,
+        artifact: ArtifactId,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let restore = then(move |shell, window, cx| {
+            let Some(link) = shell.link(cx) else {
+                shell.cant("Not connected to gateway.", cx);
+                return;
+            };
+            cx.spawn_in(window, async move |this, cx| {
+                let res = link
+                    .tell(meh_link::api::artifacts::ManageArtifact {
+                        artifact,
+                        action: meh_link::api::artifacts::ManageArtifactAction::RestoreArchived,
+                    })
+                    .await;
+                let _ = this.update(cx, |shell, cx| match res {
+                    Ok(_) => shell.done_unseen("Restored artifact", cx),
+                    Err(err) => shell.cant(err.to_string(), cx),
+                });
+            })
+            .detach();
+        });
+        self.done_with_action(format!("Archived {name}"), None, "Undo", restore, cx);
+    }
+
+    pub(crate) fn archive_artifact(
+        &mut self,
+        artifact: ArtifactId,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.link(cx) else {
+            self.cant("Not connected to gateway.", cx);
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let res = link
+                .tell(meh_link::api::artifacts::ManageArtifact {
+                    artifact,
+                    action: meh_link::api::artifacts::ManageArtifactAction::Archive,
+                })
+                .await;
+            let _ = this.update(cx, |shell, cx| match res {
+                Ok(_) => shell.notify_artifact_archived(artifact, name, cx),
+                Err(err) => shell.cant(err.to_string(), cx),
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn confirm_delete_artifact(
+        &mut self,
+        artifact: ArtifactId,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm_removal(
+            format!("Delete “{name}”?"),
+            "This artifact, its version history, and saved data are gone for good.",
+            vec![],
+            "Delete artifact",
+            then(move |shell, window, cx| {
+                let Some(link) = shell.link(cx) else {
+                    shell.cant("Not connected to gateway.", cx);
+                    return;
+                };
+                cx.spawn_in(window, async move |this, cx| {
+                    let res = link
+                        .tell(meh_link::api::artifacts::DeleteArtifact { artifact })
+                        .await;
+                    let _ = this.update(cx, |shell, cx| match res {
+                        Ok(()) => shell.done_unseen("Deleted artifact", cx),
+                        Err(err) => shell.cant(err.to_string(), cx),
+                    });
+                })
+                .detach();
+            }),
+            window,
+            cx,
+        );
+    }
+
     pub fn open_artifact_from_tool(
         &mut self,
         thread: ThreadId,
@@ -2284,25 +2326,50 @@ impl Shell {
         }
     }
 
-    pub fn render_standalone_artifact(
-        &mut self,
+    pub(crate) fn render_standalone_artifact_top_actions(
+        &self,
         artifact: meh_proto::id::ArtifactId,
-        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let summary = self.hub.read(cx).index.artifacts.get(&artifact).cloned();
+    ) -> Option<AnyElement> {
+        let (title, open_parent_meta) = {
+            let index = &self.hub.read(cx).index;
+            let summary = index.artifacts.get(&artifact)?;
+            let parent = match summary.scope {
+                meh_proto::artifact::ArtifactScope::Space(space_id) => index
+                    .spaces
+                    .get(&space_id)
+                    .filter(|s| index.threads.contains_key(&s.thread_id))
+                    .map(|s| {
+                        let name = if s.name.is_empty() {
+                            "Space".to_owned()
+                        } else {
+                            s.name.clone()
+                        };
+                        let tip = format!("Open in {name}");
+                        (name, tip)
+                    }),
+                meh_proto::artifact::ArtifactScope::Thread(thread_id) => {
+                    index.threads.get(&thread_id).map(|l| {
+                        let name = if l.summary.title.is_empty() {
+                            "Thread".to_owned()
+                        } else {
+                            l.summary.title.clone()
+                        };
+                        let tip = format!("Open in {name}");
+                        (name, tip)
+                    })
+                }
+                meh_proto::artifact::ArtifactScope::Project(project_id) => {
+                    let name = meh_client::project_name(index, project_id);
+                    Some(("New thread".to_owned(), format!("Start a thread in {name}")))
+                }
+                meh_proto::artifact::ArtifactScope::Global => {
+                    Some(("New thread".to_owned(), "Start a new thread".to_owned()))
+                }
+            };
+            (summary.name.clone(), parent)
+        };
         let look = look(cx);
-        let title = summary
-            .as_ref()
-            .map(|s| s.name.clone())
-            .unwrap_or_else(|| "Artifact".to_owned());
-        let icon = summary
-            .as_ref()
-            .and_then(|s| s.icon.as_deref())
-            .unwrap_or("layout-grid");
-        let scope_label = summary
-            .as_ref()
-            .map(|s| meh_client::artifact_mentions::scope_label(&self.hub.read(cx).index, s.scope));
         let icon_of_screens = |_: &str, _: &App| "monitor".to_owned();
         let ctx = RenderCardCtx {
             width: f32::from(self.room.get()),
@@ -2322,6 +2389,69 @@ impl Shell {
             .as_ref()
             .filter(|(id, _)| *id == artifact)
             .and_then(|(_, card)| crate::cards::OpenCard::header_action(card, &ctx, cx));
+        let open_parent = open_parent_meta.map(|(open_label, open_tooltip)| {
+            crate::ui_inspector::Named::named(
+                ui::button("standalone-open-parent", "", ui::Weight::Quiet, cx),
+                open_label.clone(),
+            )
+            .occlude()
+            .min_w_0()
+            .flex_shrink(1.)
+            .max_w(px(180.))
+            .text_color(look.quiet)
+            .tooltip(ui::tip(open_tooltip, &self.holes))
+            .child(div().min_w_0().truncate().child(open_label))
+            .child(
+                ui::icon("arrow-up-right")
+                    .size(px(12.))
+                    .flex_none()
+                    .text_color(look.quiet),
+            )
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.start_thread_for_artifact(artifact, window, cx);
+            }))
+        });
+        Some(
+            div()
+                .occlude()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .children(open_parent)
+                .children(actions)
+                .into_any_element(),
+        )
+    }
+
+    pub fn render_standalone_artifact(
+        &mut self,
+        artifact: meh_proto::id::ArtifactId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let title = self
+            .hub
+            .read(cx)
+            .index
+            .artifacts
+            .get(&artifact)
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| "Artifact".to_owned());
+        let icon_of_screens = |_: &str, _: &App| "monitor".to_owned();
+        let ctx = RenderCardCtx {
+            width: f32::from(self.room.get()),
+            in_tab: true,
+            holes: &self.holes,
+            spots: &self.spots,
+            title: &title,
+            has_trial_trouble: false,
+            gateway_trouble: None,
+            news: &[],
+            on_screen: &[],
+            total_things: 0,
+            icon_of_screens: &icon_of_screens,
+        };
         let body = self
             .standalone_artifact
             .as_mut()
@@ -2332,64 +2462,7 @@ impl Shell {
                     .p(px(24.))
                     .into_any_element()
             });
-        let start_label = match summary.as_ref().map(|s| s.scope) {
-            Some(meh_proto::artifact::ArtifactScope::Space(_)) => "Open space thread",
-            Some(meh_proto::artifact::ArtifactScope::Thread(_)) => "Open thread",
-            _ => "Start a thread",
-        };
-        let header = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(14.))
-            .py(px(10.))
-            .border_b_1()
-            .border_color(look.line)
-            .child(
-                ui::icon(ui::known_icon(icon))
-                    .size(px(16.))
-                    .text_color(look.quiet),
-            )
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(14.))
-                    .text_color(look.text)
-                    .truncate()
-                    .child(title),
-            )
-            .when_some(scope_label, |row, label| {
-                row.child(
-                    div()
-                        .px(px(8.))
-                        .py(px(2.))
-                        .rounded(px(99.))
-                        .bg(look.raise_2)
-                        .text_size(px(11.))
-                        .text_color(look.quiet)
-                        .child(label),
-                )
-            })
-            .child(div().flex_1())
-            .child(
-                ui::button(
-                    "standalone-start-thread",
-                    start_label,
-                    ui::Weight::Quiet,
-                    cx,
-                )
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.start_thread_for_artifact(artifact, window, cx);
-                })),
-            )
-            .children(actions);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(div().flex_1().min_h_0().w_full().child(body))
-            .into_any_element()
+        div().size_full().child(body).into_any_element()
     }
 }
 

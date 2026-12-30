@@ -17,6 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -251,9 +253,119 @@ fun Sidebar(
                         items(section.rows("rows"), key = { it.str("id") }) { row ->
                             val thread = row.str("thread")
                             val place = Place.Thread(thread)
-                            ThreadRow(
-                                gateway, acts, row, selectedThread == thread
-                            ) { go(place) }
+                            val isRowOpen = selectedThread == thread
+                            val spaceId = row.str("space_id")
+                            val rowArtifacts = row.rows("artifacts")
+                            val totalArtifacts = row.optInt("total_artifacts", rowArtifacts.size)
+                            val hasArtifacts = group == "spaces" && totalArtifacts > 0
+                            val isExpanded = hasArtifacts && row.bool("artifacts_expanded")
+                            Column(Modifier.fillMaxWidth()) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(Modifier.weight(1f)) {
+                                        ThreadRow(
+                                            gateway, acts, row, isRowOpen
+                                        ) { go(place) }
+                                    }
+                                    if (hasArtifacts && spaceId.isNotEmpty()) {
+                                        IconButton(
+                                            if (isExpanded) "chevron-down" else "chevron-right",
+                                            "${if (isExpanded) "Collapse" else "Expand"} ${row.str("title")} artifacts"
+                                        ) {
+                                            gateway.ask("toggle_space_artifacts", "space" to spaceId)
+                                        }
+                                    }
+                                }
+                                if (isExpanded) {
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 17.dp, top = 2.dp, bottom = 2.dp)
+                                            .drawBehind {
+                                                drawLine(
+                                                    color = look.line,
+                                                    start = androidx.compose.ui.geometry.Offset(0f, 0f),
+                                                    end = androidx.compose.ui.geometry.Offset(0f, size.height),
+                                                    strokeWidth = 1.dp.toPx()
+                                                )
+                                            }
+                                            .padding(start = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                    ) {
+                                        for (art in rowArtifacts) {
+                                            val artId = art.str("id")
+                                            val artName = art.str("name").ifEmpty { "Artifact" }
+                                            val artIcon = art.str("icon").ifEmpty { "layout-grid" }
+                                            val hasErrors = art.bool("has_errors")
+                                            val isArtOpen = (trail.place as? Place.Artifact)?.id == artId
+                                            var artMenuOpen by remember(artId) { mutableStateOf(false) }
+                                            Row(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 44.dp)
+                                                    .pick(isArtOpen, look, Rounded.control)
+                                                    .press { go(Place.Artifact(artId, artName)) }
+                                                    .padding(start = 8.dp, end = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(artIcon, size = 14.dp, color = if (isArtOpen) look.text else look.quiet)
+                                                Text(
+                                                    artName,
+                                                    Modifier.weight(1f),
+                                                    style = Type.control,
+                                                    color = if (isArtOpen) look.text else look.quiet,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (hasErrors) {
+                                                    Box(Modifier.size(6.dp).clip(CircleShape).background(look.failed))
+                                                }
+                                                Box {
+                                                    IconButton("ellipsis", "More for $artName") { artMenuOpen = true }
+                                                    DropdownMenu(
+                                                        expanded = artMenuOpen,
+                                                        onDismissRequest = { artMenuOpen = false }
+                                                    ) {
+                                                        DropdownMenuItem(
+                                                            text = { Text("Open", style = Type.control, color = look.text) },
+                                                            onClick = {
+                                                                artMenuOpen = false
+                                                                go(Place.Artifact(artId, artName))
+                                                            }
+                                                        )
+                                                        DropdownMenuItem(
+                                                            text = { Text("Archive", style = Type.control, color = look.text) },
+                                                            onClick = {
+                                                                artMenuOpen = false
+                                                                gateway.ask("archive_artifact", "artifact" to artId)
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        val extra = (totalArtifacts - rowArtifacts.size).coerceAtLeast(0)
+                                        if (extra > 0) {
+                                            Row(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 44.dp)
+                                                    .press {
+                                                        go(place)
+                                                        trail.lists()
+                                                    }
+                                                    .padding(horizontal = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text("$extra more…", style = Type.note, color = look.faint)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

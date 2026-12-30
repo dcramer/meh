@@ -402,6 +402,17 @@ impl Shell {
             At::Notifications => Some(("bell", "Inbox".to_owned())),
             At::Automations => Some(("clock", "Automations".to_owned())),
             At::Activity => Some(("chart-column", "Activity".to_owned())),
+            At::Artifact(id) => {
+                let summary = self.hub.read(cx).index.artifacts.get(&id);
+                let icon = summary
+                    .and_then(|s| s.icon.as_deref())
+                    .map(ui::known_icon)
+                    .unwrap_or("layout-grid");
+                let name = summary
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| "Artifact".to_owned());
+                Some((icon, name))
+            }
             at if at.page().is_some() => Some(("settings", "Settings".to_owned())),
             _ => None,
         }
@@ -496,6 +507,13 @@ impl Shell {
             .then(|| self.render_top_trouble(layout.compact_trouble, cx))
             .flatten()
             .map(|el| div().flex_none().mb(px(CONTROL_BOTTOM)).child(el));
+        let narrow_ws = self.is_narrow_workspace(window);
+        let artifact_top_actions = match self.at {
+            At::Artifact(id) if show_content => self
+                .render_standalone_artifact_top_actions(id, cx)
+                .map(|el| div().min_w_0().mb(px(CONTROL_BOTTOM)).child(el)),
+            _ => None,
+        };
         let side_toggle = self
             .render_side_toggle(window, cx)
             .map(|el| div().flex_none().mb(px(CONTROL_BOTTOM)).child(el));
@@ -510,7 +528,6 @@ impl Shell {
         };
         let right_reserved = layout.right_pad + waits_width + trouble_width + side_toggle_width;
         let tabs_available = (window_width - layout.left_used() - right_reserved).max(0.);
-        let narrow_ws = self.is_narrow_workspace(window);
         let row_tabs = show_content.then(|| self.row_tabs(cx)).flatten();
         let has_extra_tabs = row_tabs
             .as_ref()
@@ -525,6 +542,11 @@ impl Shell {
                 .size(px(14.))
                 .text_color(look.quiet)
                 .into_any_element();
+            let max_width = if matches!(self.at, At::Artifact(_)) {
+                THREAD_TAB_MAX
+            } else {
+                PAGE_TAB_MAX
+            };
             vec![
                 tab_shell(
                     "open-tab",
@@ -532,7 +554,7 @@ impl Shell {
                         active: true,
                         left_foot: hidden,
                         right_foot: true,
-                        max_width: PAGE_TAB_MAX,
+                        max_width,
                         leading: Some(leading),
                         title: name.clone(),
                         tooltip: None,
@@ -607,6 +629,7 @@ impl Shell {
             .child(div().flex_1().min_w(min_drag))
             .children(waits)
             .children(trouble)
+            .children(artifact_top_actions)
             .children(side_toggle);
         div()
             .id("top-row")
