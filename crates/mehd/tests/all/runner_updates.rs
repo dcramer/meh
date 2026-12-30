@@ -691,6 +691,7 @@ fn new_thread(
         from: "HEAD".into(),
         parent: None,
         sender: None,
+        artifact: None,
         message: None,
         content: vec![Block::text(prompt)],
         device: None,

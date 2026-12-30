@@ -15,6 +15,7 @@ use crate::{
     shared::{
         access::Caller,
         api::{Goes, Listener, Routes},
+        settings::set,
     },
 };
 use meh_link::{
@@ -25,7 +26,7 @@ use meh_link::{
             CreateLivingArtifactReply, CreateLivingArtifactRequest, DeleteLivingArtifact,
             EditLivingArtifactReply, EditLivingArtifactRequest, FollowLivingArtifact,
             ListLivingArtifacts, ListLivingArtifactsReply, LivingArtifactEvent,
-            ManageLivingArtifact, MutateLivingArtifactState, ReadLivingArtifact,
+            ManageLivingArtifact, MutateLivingArtifactState, PinLivingArtifact, ReadLivingArtifact,
             ReadLivingArtifactBlob, ReadLivingArtifactReply, WorkerListLivingArtifactsRequest,
             WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
             WorkerReadLivingArtifactReply, WorkerReadLivingArtifactRequest,
@@ -120,6 +121,7 @@ pub fn routes() -> Routes {
         .on(read_http)
         .file(read_blob_http)
         .on(mutate_state_http)
+        .on(set::<PinLivingArtifact>)
         .on(manage_http)
         .on(delete_http)
         .live::<FollowLivingArtifact, _, _, _>(follow_http)
@@ -209,7 +211,11 @@ async fn manage_http(
 async fn delete_http(gateway: Gateway, _: Caller, asked: DeleteLivingArtifact) -> Result<()> {
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            store::delete(step, asked.artifact)
+            store::delete(step, asked.artifact)?;
+            step.edit(|state| {
+                state.artifacts_pinned.remove(&asked.artifact);
+                Ok(())
+            })
         })
     })
 }

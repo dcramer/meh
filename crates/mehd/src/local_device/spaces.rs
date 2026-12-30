@@ -623,6 +623,7 @@ impl LocalDevice {
             sandbox: None,
             parent: None,
             sender: None,
+            artifact: None,
             message: Some(message),
             content,
             device,

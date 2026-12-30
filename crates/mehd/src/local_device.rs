@@ -434,6 +434,7 @@ mod tests {
             from: "HEAD".into(),
             parent,
             sender: None,
+            artifact: None,
             message: None,
             content: vec![Block::text("Fix the race")],
             device: None,

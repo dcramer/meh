@@ -226,6 +226,7 @@ fn start(atlas: &Atlas, text: &str) -> StartThread {
         content: vec![Block::text(text)],
         parent: None,
         sender: None,
+        artifact: None,
         title: None,
         notes: ExtensionMetadata::new(),
         message: None,

@@ -163,6 +163,7 @@ pub async fn hands_over(
         content: vec![Block::text(asks)],
         parent: None,
         sender: None,
+        artifact: None,
         title: Some(errand.does),
         notes: errand.notes,
         message: None,

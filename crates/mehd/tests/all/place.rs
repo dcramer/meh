@@ -285,6 +285,7 @@ impl Place {
             content: vec![Block::text(prompt)],
             parent: None,
             sender: None,
+            artifact: None,
             title: Some(title.into()),
             notes: ExtensionMetadata::new(),
             message: None,

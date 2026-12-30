@@ -12,7 +12,7 @@ use meh_proto::{
     compat_serde::lenient,
     event::{Archived, Event, EventKind, samples::every_kind},
     extension::InstalledExtension,
-    id::{KeyId, MessageId, ThreadId},
+    id::{KeyId, LivingArtifactId, MessageId, ThreadId},
     profile::Harness,
 };
 use serde::{Deserialize, Serialize};
@@ -226,6 +226,7 @@ fn index_with_everything() -> Index {
     all["state"]["asked_skills"] = json!({"acme/skills": {"X": {"at_ms": 1}}});
     all["state"]["options_on"] = json!({"coverage": ["X"]});
     all["state"]["named_pages_pinned"] = json!({"coverage": {"traces": true}});
+    all["state"]["artifacts_pinned"] = json!({LivingArtifactId::made_at(1).to_string(): true});
     all["state"]["prompt_projects"] = json!({
         "coverage": {"installation": "1-0", "account_since_ms": 1, "sources": {"S": project}},
     });
@@ -369,6 +370,7 @@ fn index_with_everything() -> Index {
             destinations,
             pages_pinned,
             named_pages_pinned,
+            artifacts_pinned,
             options_on,
             prompt_projects,
             skills,

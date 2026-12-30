@@ -67,6 +67,7 @@ impl Remote {
             content: vec![Block::text(text)],
             parent: None,
             sender: None,
+            artifact: None,
             title: None,
             notes: Default::default(),
             message: None,

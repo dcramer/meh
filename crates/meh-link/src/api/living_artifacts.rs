@@ -1,5 +1,14 @@
-use super::endpoint::{File, Live, endpoint};
-use crate::pairing::Bytes;
+use super::{
+    Index, ancestors,
+    endpoint::{File, Live, endpoint},
+};
+use crate::{
+    pairing::Bytes,
+    shared::{
+        State,
+        setting::{CantSet, Setting},
+    },
+};
 use meh_proto::{
     id::{LivingArtifactId, MessageId, ThreadId},
     living_artifact::{
@@ -7,6 +16,7 @@ use meh_proto::{
         LivingArtifactSummary, LivingArtifactVersion, MAX_ARTIFACT_MESSAGE_BYTES, MAX_BUNDLE_BYTES,
         MAX_STATE_BYTES, StateMutation, StateMutationOutcome, StateOp,
     },
+    thread::ThreadTarget,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -178,6 +188,79 @@ pub struct DeleteLivingArtifact {
 }
 
 endpoint!(DeleteLivingArtifact: DELETE "/v2/living-artifacts/{artifact}" (artifact), Admin => ());
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinLivingArtifact {
+    pub artifact: LivingArtifactId,
+    pub pinned: bool,
+}
+
+endpoint!(PinLivingArtifact: PUT "/v2/living-artifacts/{artifact}/pinned" (artifact), Operate => ());
+
+impl Setting for PinLivingArtifact {
+    fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
+        if self.pinned {
+            state.artifacts_pinned.insert(self.artifact, true);
+        } else {
+            state.artifacts_pinned.remove(&self.artifact);
+        }
+        Ok(())
+    }
+
+    fn describe(&self, _: &State) -> String {
+        let did = if self.pinned { "pinned" } else { "unpinned" };
+        format!("{did} artifact {}", self.artifact)
+    }
+}
+
+pub fn thread_artifact_scopes(index: &Index, thread: ThreadId) -> BTreeSet<LivingArtifactScope> {
+    let mut scopes = BTreeSet::new();
+    scopes.insert(LivingArtifactScope::Thread(thread));
+    let Some(listed) = index.threads.get(&thread) else {
+        return scopes;
+    };
+    match listed.target {
+        ThreadTarget::Project(project) => {
+            if index.state.projects.contains_key(&project) {
+                scopes.insert(LivingArtifactScope::Project(project));
+            }
+        }
+        ThreadTarget::Space(space) => {
+            if let Some(summary) = index.spaces.get(&space)
+                && !summary.deleting
+            {
+                scopes.insert(LivingArtifactScope::Space(space));
+                for &project in &summary.linked_projects {
+                    if index.state.projects.contains_key(&project) {
+                        scopes.insert(LivingArtifactScope::Project(project));
+                    }
+                }
+            }
+        }
+        ThreadTarget::Chat(_) => {}
+    }
+    let parent = |id| index.threads.get(&id)?.summary.parent;
+    for ancestor in ancestors(thread, parent) {
+        if let Some(anc) = index.threads.get(&ancestor)
+            && let ThreadTarget::Space(space) = anc.target
+            && index
+                .spaces
+                .get(&space)
+                .is_some_and(|summary| !summary.deleting)
+        {
+            scopes.insert(LivingArtifactScope::Space(space));
+        }
+    }
+    if let Some(ThreadTarget::Space(space)) = listed.automation.map(|its| its.owner)
+        && index
+            .spaces
+            .get(&space)
+            .is_some_and(|summary| !summary.deleting)
+    {
+        scopes.insert(LivingArtifactScope::Space(space));
+    }
+    scopes
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportLivingArtifactDiagnostic {

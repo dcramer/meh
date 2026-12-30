@@ -675,4 +675,115 @@ async fn send_artifact_message_is_fail_closed_non_human_and_diagnostics_forward_
         archived_err.is_err(),
         "archived artifact must not send messages"
     );
+
+    remote
+        .app
+        .ask(ManageLivingArtifact {
+            artifact: artifact_id,
+            action: ManageArtifactAction::RestoreArchived,
+        })
+        .await
+        .unwrap();
+    remote
+        .app
+        .ask(meh_link::api::living_artifacts::PinLivingArtifact {
+            artifact: artifact_id,
+            pinned: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        remote
+            .net
+            .gateway
+            .index()
+            .state
+            .artifacts_pinned
+            .get(&artifact_id),
+        Some(&true)
+    );
+
+    let started_id = ThreadId::made_at(900);
+    let choice = remote
+        .net
+        .gateway
+        .index()
+        .threads
+        .get(&thread)
+        .unwrap()
+        .summary
+        .choice
+        .clone();
+    remote
+        .app
+        .ask(meh_link::api::StartThread {
+            id: started_id,
+            on: meh_link::shared::Where::Computer { id: remote.worker },
+            target: remote.project.into(),
+            profile: remote.profile,
+            choice,
+            content: vec![Block::text("Explain district supply")],
+            parent: None,
+            sender: None,
+            artifact: Some(ArtifactMessageOrigin {
+                artifact: artifact_id,
+                name: "Spoofed Name".into(),
+            }),
+            title: None,
+            notes: Default::default(),
+            message: None,
+            may_wait: false,
+            habitat: None,
+            prompt_source: None,
+        })
+        .await
+        .unwrap();
+    let started_events = meh_testing::until(
+        async || {
+            remote
+                .local_device
+                .worker()
+                .after(started_id, 0, 100)
+                .unwrap_or_default()
+        },
+        |ev| {
+            ev.iter()
+                .any(|e| matches!(e.kind, EventKind::UserMessage { .. }))
+        },
+    )
+    .await;
+    let first_origin = started_events.iter().find_map(|e| match &e.kind {
+        EventKind::UserMessage {
+            device, artifact, ..
+        } => Some((*device, artifact.as_deref().cloned())),
+        _ => None,
+    });
+    assert_eq!(
+        first_origin,
+        Some((
+            None,
+            Some(ArtifactMessageOrigin {
+                artifact: artifact_id,
+                name: "City Map".into(),
+            })
+        ))
+    );
+
+    remote
+        .app
+        .ask(meh_link::api::living_artifacts::PinLivingArtifact {
+            artifact: artifact_id,
+            pinned: false,
+        })
+        .await
+        .unwrap();
+    assert!(
+        !remote
+            .net
+            .gateway
+            .index()
+            .state
+            .artifacts_pinned
+            .contains_key(&artifact_id)
+    );
 }

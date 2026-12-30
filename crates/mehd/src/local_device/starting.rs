@@ -186,6 +186,9 @@ impl LocalDevice {
         }
         let setup = project.filter(|its| !its.is_folder);
         let setup = setup.map(|its| its.setup.clone()).unwrap_or_default();
+        let is_person =
+            meh_proto::event::Author::of(device, start.sender.as_ref(), start.artifact.as_ref())
+                .is_a_person();
         let new = NewThread {
             sandbox,
             id: start.id,
@@ -200,9 +203,10 @@ impl LocalDevice {
             from,
             parent: start.parent,
             sender: start.sender,
+            artifact: start.artifact,
             message: start.message,
             content: start.content,
-            device,
+            device: is_person.then_some(device).flatten(),
             setup,
             notes: start.notes,
             not_fetched,

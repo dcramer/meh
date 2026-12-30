@@ -71,6 +71,7 @@ fn new_thread(folder: &Path, text: &str) -> NewThread {
         from: "main".into(),
         parent: None,
         sender: None,
+        artifact: None,
         content: vec![Block::text(text)],
         device: None,
         notes: Default::default(),

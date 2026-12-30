@@ -214,6 +214,7 @@ pub struct NewThread {
     pub sandbox: Option<NewSandbox>,
     pub parent: Option<ThreadId>,
     pub sender: Option<Sender>,
+    pub artifact: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
     pub message: Option<MessageId>,
     pub content: Vec<Block>,
     pub device: Option<DeviceId>,
@@ -1377,16 +1378,23 @@ impl Worker {
         };
         let mut content = new.content;
         self.shared.media.describe(&mut content).await;
-        let reply_to = new
-            .device
+        let is_person =
+            meh_proto::event::Author::of(new.device, new.sender.as_ref(), new.artifact.as_ref())
+                .is_a_person();
+        let reply_to = is_person
+            .then_some(new.device)
+            .flatten()
             .and_then(|_| actor::replies::resolve_initial_space_reply(reply_to, &content));
         let said = EventKind::UserMessage {
             id: new.message.unwrap_or_else(|| MessageId::made_at(now_ms())),
             content,
-            device: new.device,
+            device: is_person.then_some(new.device).flatten(),
             queued: false,
-            from: new.sender.filter(|_| new.device.is_none()),
-            artifact: None,
+            from: new
+                .sender
+                .filter(|_| is_person || new.artifact.is_none())
+                .filter(|_| new.device.is_none()),
+            artifact: new.artifact.map(Box::new),
             reply_to,
         };
         let first = [kind].into_iter().chain(noted(new.notes));

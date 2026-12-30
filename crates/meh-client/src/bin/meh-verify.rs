@@ -131,6 +131,7 @@ async fn start(link: &Link, device: &str, repository: &str, words: &str) -> Resu
         content: vec![Block::Text { text: words.into() }],
         parent: None,
         sender: None,
+        artifact: None,
         title: None,
         notes: ExtensionMetadata::new(),
         message: None,

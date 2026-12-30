@@ -1115,6 +1115,8 @@ pub struct StartThread {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender: Option<Sender>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "ExtensionMetadata::is_empty")]
     pub notes: ExtensionMetadata,

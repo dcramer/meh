@@ -1608,6 +1608,7 @@ mod tests {
             content: vec![],
             parent: None,
             sender: None,
+            artifact: None,
             title: None,
             notes: Default::default(),
             message: None,

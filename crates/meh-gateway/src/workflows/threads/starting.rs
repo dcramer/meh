@@ -1,15 +1,15 @@
 use super::{
     delivering,
     sending::{
-        Passed, can_run_goal_command, describes, long_enough_for, passes_if_its_there,
-        passes_once_its_back,
+        Passed, can_run_goal_command, check_artifact_message, describes, long_enough_for,
+        passes_if_its_there, passes_once_its_back,
     },
 };
 use crate::{
     Core, Gateway, GatewayError, Keep, Result, Step, View, While,
     base::work::Failed,
     components::{
-        permissions,
+        living_artifacts, permissions,
         threads::{self, NewQueuedMessage},
     },
     log_error, now_ms,
@@ -108,18 +108,42 @@ fn places(
             .habitat
             .resolve_for(&index.state, start.target, device)
     };
+    let is_person = start.sender.is_none() && start.artifact.is_none();
+    let artifact_tainted = match start.artifact.as_ref() {
+        Some(origin) => {
+            let (summary, sandbox_tainted, _) =
+                view.read(|db| Ok(living_artifacts::load_routing_meta(db, origin.artifact)))??;
+            if summary.archived_at_ms.is_some() {
+                return Err(RpcError::from("archived artifact cannot send messages").into());
+            }
+            sandbox_tainted
+        }
+        None => false,
+    };
+    let check_artifact_start = |device: DeviceId, habitat: HabitatKind| -> Result<()> {
+        if artifact_tainted && habitat != HabitatKind::Sandbox {
+            return Err(
+                RpcError::from("a sandboxed artifact can only start a sandboxed thread").into(),
+            );
+        }
+        check_artifact_message(index, device, start.artifact.as_ref())?;
+        Ok(())
+    };
     let (device, habitat) = match known {
         Some(device) => {
             if listed.is_none() {
                 agent_is_on(&view, Some(device), start.profile)?;
             }
-            can_run_goal_command(index, device, &start.content, start.sender.is_none())?;
-            (device, habitat_on(device))
+            let habitat = habitat_on(device);
+            can_run_goal_command(index, device, &start.content, is_person)?;
+            check_artifact_start(device, habitat)?;
+            (device, habitat)
         }
         None => {
             let device = picks(&view, &start).map_err(RpcError::from)?;
             let habitat = habitat_on(device);
-            can_run_goal_command(index, device, &start.content, start.sender.is_none())?;
+            can_run_goal_command(index, device, &start.content, is_person)?;
+            check_artifact_start(device, habitat)?;
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
                 if start.parent.is_some() {
                     permissions::set_subthread(step, start.id, true)?;
@@ -212,17 +236,37 @@ pub async fn start_thread(
     start: StartThread,
 ) -> Result<StartedThread> {
     let prompt_source = start.prompt_source.clone();
-    let target = gateway.with(|core| core.view().index().state.resolve_target(start.target));
+    let (target, artifact) = gateway.with(|core| -> Result<_> {
+        let view = core.view();
+        let target = view.index().state.resolve_target(start.target);
+        let artifact = match start.artifact {
+            Some(origin) => {
+                let (summary, _, _) =
+                    view.read(|db| Ok(living_artifacts::load_routing_meta(db, origin.artifact)))??;
+                if summary.archived_at_ms.is_some() {
+                    return Err(RpcError::from("archived artifact cannot send messages").into());
+                }
+                Some(meh_proto::living_artifact::ArtifactMessageOrigin {
+                    artifact: origin.artifact,
+                    name: summary.name,
+                })
+            }
+            None => None,
+        };
+        Ok((target, artifact))
+    })?;
+    let is_person = artifact.is_none();
     let (thread, start) = (
         start.id,
         StartThread {
             target,
             sender: None,
+            artifact,
             prompt_source: None,
             ..start
         },
     );
-    validate_initial_message(&start.content, true).map_err(RpcError::from)?;
+    validate_initial_message(&start.content, is_person).map_err(RpcError::from)?;
     gateway.with(|core| {
         let view = core.view();
         let above = start.parent.map(|parent| view.index().threads.get(&parent));
@@ -280,10 +324,11 @@ async fn starts_or_waits(
             let mut content = std::mem::take(&mut start.content);
             describes(gateway, &mut content).await;
             let files = extract(&mut content, now_ms());
+            let is_person = start.sender.is_none() && start.artifact.is_none();
             let written = NewQueuedMessage {
-                by: Some(by),
+                by: is_person.then_some(by),
                 from: None,
-                artifact: None,
+                artifact: start.artifact.clone(),
                 asked_by: None,
                 content,
                 files,

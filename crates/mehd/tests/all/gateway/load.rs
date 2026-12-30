@@ -378,6 +378,7 @@ async fn unreachable_worktree_parent_stays_under_disk_pressure_until_it_returns(
             content: vec![Block::text("Still reachable")],
             parent: None,
             sender: None,
+            artifact: None,
             title: None,
             notes: Default::default(),
             message: None,

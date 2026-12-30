@@ -159,6 +159,7 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
             content: vec![Block::text("quick: summarize the repository")],
             parent: None,
             sender: None,
+            artifact: None,
             title: Some("Quick summary".into()),
             notes: ExtensionMetadata::new(),
             message: None,

@@ -352,12 +352,17 @@ impl Shell {
             Err(why) => return self.cant(sentence(&why), cx),
         };
         let last = on.clone();
-        let prompt_source = {
+        let (prompt_source, artifact) = {
             let hub = self.hub.read(cx);
-            (!target.is_chat())
+            let prompt_source = (!target.is_chat())
                 .then(|| hub.drafts().prompt_source(&Of::New).cloned())
-                .flatten()
+                .flatten();
+            let artifact = hub.drafts().artifact_origin(&Of::New).cloned();
+            (prompt_source, artifact)
         };
+        if artifact.is_some() && !self.attached(cx).is_empty() {
+            return self.cant("Artifact messages can't include attachments.", cx);
+        }
         let start = StartThread {
             id: ThreadId::made_at(meh_client::now_ms()),
             on,
@@ -367,6 +372,7 @@ impl Shell {
             content: vec![],
             parent: None,
             sender: None,
+            artifact,
             title: None,
             notes: ExtensionMetadata::new(),
             message: None,

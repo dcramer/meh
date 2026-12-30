@@ -78,6 +78,7 @@ impl Both {
             from: "HEAD".into(),
             parent: None,
             sender: None,
+            artifact: None,
             message: None,
             content: vec![Block::text("Call it atlas")],
             device: None,

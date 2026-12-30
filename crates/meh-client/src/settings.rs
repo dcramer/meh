@@ -6,6 +6,7 @@ use meh_link::{
         connectors::{ChangeConnector, RemoveConnector},
         exports::RemoveExport,
         extensions::{PinPage, TurnOption},
+        living_artifacts::PinLivingArtifact,
         members::{
             RemoveDevice, ReplaceDevice, ResumeDevice, SettleQuestion, SuspendDevice, TurnScope,
         },
@@ -76,6 +77,7 @@ wanted!(
     SetWord,
     SetHeardAs,
     PinPage,
+    PinLivingArtifact,
     TurnOption,
 );
 

@@ -100,6 +100,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         destinations,
         pages_pinned,
         named_pages_pinned,
+        artifacts_pinned,
         options_on,
         prompt_projects,
         skills,
@@ -144,6 +145,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
             && destinations.is_empty()
             && pages_pinned.is_empty()
             && named_pages_pinned.is_empty()
+            && artifacts_pinned.is_empty()
     );
     assert!(asked_skills.is_empty() && options_on.is_empty() && prompt_projects.is_empty());
     assert!(extension_repositories.is_empty());

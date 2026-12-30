@@ -587,6 +587,7 @@ impl Simulation {
             from: "main".into(),
             parent,
             sender: None,
+            artifact: None,
             content: vec![Block::text(format!("do {title}"))],
             notes: Default::default(),
             not_fetched: None,

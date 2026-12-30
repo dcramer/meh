@@ -484,6 +484,7 @@ async fn a_projectless_space_coordinates_work_through_chat_subthreads() {
             content: vec![Block::text("Check gutter cleaning options")],
             parent: None,
             sender: None,
+            artifact: None,
             title: Some("Gutter cleaning".into()),
             notes: Default::default(),
             message: None,

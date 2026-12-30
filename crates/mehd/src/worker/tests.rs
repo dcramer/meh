@@ -908,6 +908,7 @@ impl Bench {
             from: "main".into(),
             parent: None,
             sender: None,
+            artifact: None,
             content: vec![Block::text(text)],
             device: None,
             notes: ExtensionMetadata::new(),

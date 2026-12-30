@@ -43,6 +43,7 @@ Needs a yes
   InstallAgent
   KeepTried
   LetTrialRun
+  PinLivingArtifact
   PinPage
   RemoveConnector
   RemoveProfile

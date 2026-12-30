@@ -91,6 +91,7 @@ fn starts_like(
         content: vec![],
         parent: None,
         sender: None,
+        artifact: None,
         title: Some(title),
         notes,
         message: None,

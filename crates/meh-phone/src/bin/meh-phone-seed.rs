@@ -221,6 +221,7 @@ async fn start(link: &Link, project: ProjectId, title: &str, words: &str) -> Res
         content: vec![Block::Text { text: words.into() }],
         parent: None,
         sender: None,
+        artifact: None,
         title: Some(title.into()),
         notes: ExtensionMetadata::new(),
         message: None,

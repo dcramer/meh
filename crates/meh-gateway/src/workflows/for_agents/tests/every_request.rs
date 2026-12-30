@@ -234,6 +234,7 @@ fn starts(project: ProjectId, on: DeviceId) -> StartThread {
         content: vec![Block::text("Fix the race")],
         parent: Some(parent()),
         sender: Some(from_the_parent()),
+        artifact: None,
         title: None,
         notes: Default::default(),
         message: Some(MessageId::made_at(2)),

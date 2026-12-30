@@ -537,6 +537,13 @@ impl Actor {
             Ok(written) => written,
             Err(why) => return self.reply(id, Err(why)),
         };
+        let artifact = self.board.drafts().artifact_origin(&Of::New).cloned();
+        if artifact.is_some() && !files.is_empty() {
+            return self.reply(
+                id,
+                Err("Artifact messages can't include attachments.".into()),
+            );
+        }
         let prompt_source = (!target.is_chat())
             .then(|| self.board.drafts().prompt_source(&Of::New).cloned())
             .flatten();
@@ -549,6 +556,7 @@ impl Actor {
             content: vec![],
             parent: None,
             sender: None,
+            artifact,
             title: None,
             notes: ExtensionMetadata::new(),
             message: None,

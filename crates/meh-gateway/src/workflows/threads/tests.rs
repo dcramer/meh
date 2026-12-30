@@ -125,6 +125,7 @@ impl Home {
             content: vec![Block::text("Fix the race")],
             parent: None,
             sender: None,
+            artifact: None,
             title: None,
             notes: Default::default(),
             message: Some(MessageId::made_at(1)),

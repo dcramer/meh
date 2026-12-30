@@ -755,6 +755,7 @@ async fn a_space_starts_a_project_wherever_that_runs() {
         content: vec![Block::text("Fix the race")],
         parent: Some(office.is().thread_id),
         sender: None,
+        artifact: None,
         title: None,
         notes: Default::default(),
         message: Some(MessageId::made_at(9)),

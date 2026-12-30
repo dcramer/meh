@@ -114,6 +114,7 @@ impl Trial {
             content: said(text),
             parent: None,
             sender: None,
+            artifact: None,
             title: None,
             notes: ExtensionMetadata::new(),
             message: None,

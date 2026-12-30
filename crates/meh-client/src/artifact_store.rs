@@ -114,21 +114,19 @@ impl ArtifactEntry {
 }
 
 pub fn thread_artifacts(index: &Index, thread: ThreadId) -> Vec<&LivingArtifactSummary> {
-    let listed = index.threads.get(&thread);
-    let space = listed.and_then(|t| t.target.space());
-    let project = listed.and_then(|t| t.target.project());
+    let scopes = meh_link::api::living_artifacts::thread_artifact_scopes(index, thread);
     let mut rows: Vec<(u8, &LivingArtifactSummary)> = index
         .living_artifacts
         .values()
-        .filter(|summary| summary.archived_at_ms.is_none())
-        .filter_map(|summary| {
+        .filter(|summary| summary.archived_at_ms.is_none() && scopes.contains(&summary.scope))
+        .map(|summary| {
             let rank = match summary.scope {
                 LivingArtifactScope::Thread(id) if id == thread => 0,
-                LivingArtifactScope::Space(id) if space == Some(id) => 1,
-                LivingArtifactScope::Project(id) if project == Some(id) => 1,
-                _ => return None,
+                LivingArtifactScope::Space(_) => 1,
+                LivingArtifactScope::Project(_) => 2,
+                LivingArtifactScope::Thread(_) => 3,
             };
-            Some((rank, summary))
+            (rank, summary)
         })
         .collect();
     rows.sort_by(|(ra, a), (rb, b)| {

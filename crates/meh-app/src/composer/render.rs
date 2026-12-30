@@ -417,15 +417,12 @@ impl Shell {
     }
 
     fn render_artifact_origin(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let At::Thread(thread) = self.at else {
-            return None;
+        let of = match self.at {
+            At::Thread(thread) => Of::Thread(thread),
+            At::New(_) => Of::New,
+            _ => return None,
         };
-        let origin = self
-            .hub
-            .read(cx)
-            .drafts()
-            .artifact_origin(&Of::Thread(thread))?
-            .clone();
+        let origin = self.hub.read(cx).drafts().artifact_origin(&of)?.clone();
         let look = look(cx);
         let clear = ui::icon_button(
             "clear-artifact-origin",
@@ -437,7 +434,7 @@ impl Shell {
         .size(px(22.))
         .on_click(cx.listener(move |shell, _, _, cx| {
             shell.hub.update(cx, |hub, cx| {
-                if hub.board.set_artifact_origin(&Of::Thread(thread), None) {
+                if hub.board.set_artifact_origin(&of, None) {
                     cx.notify();
                 }
             });

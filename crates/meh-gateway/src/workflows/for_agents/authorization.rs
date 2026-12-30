@@ -246,50 +246,39 @@ impl Rights<'_> {
     }
 
     fn accessible_artifact_scopes(&self, thread: ThreadId) -> BTreeSet<LivingArtifactScope> {
-        let mut scopes = BTreeSet::new();
-        scopes.insert(LivingArtifactScope::Thread(thread));
-        let Some(listed) = self.index.threads.get(&thread) else {
-            return scopes;
-        };
-        match listed.target {
-            ThreadTarget::Project(project) => {
-                if self.index.state.projects.contains_key(&project)
-                    && self.is_for(ThreadTarget::Project(project))
-                {
-                    scopes.insert(LivingArtifactScope::Project(project));
+        let candidate = meh_link::api::living_artifacts::thread_artifact_scopes(self.index, thread);
+        candidate
+            .into_iter()
+            .filter(|scope| match *scope {
+                LivingArtifactScope::Thread(id) => id == thread,
+                LivingArtifactScope::Project(project) => {
+                    let via_owned_space =
+                        self.index
+                            .threads
+                            .get(&thread)
+                            .and_then(|listed| listed.target.space())
+                            .is_none_or(|space| {
+                                self.index.spaces.get(&space).is_some_and(|s| {
+                                    s.owner_device_id == self.device && !s.deleting
+                                })
+                            });
+                    via_owned_space && self.is_for(ThreadTarget::Project(project))
                 }
-            }
-            ThreadTarget::Space(space) => {
-                if let Some(summary) = self.index.spaces.get(&space)
-                    && summary.owner_device_id == self.device
-                    && !summary.deleting
-                {
-                    scopes.insert(LivingArtifactScope::Space(space));
-                    for &project in &summary.linked_projects {
-                        if self.index.state.projects.contains_key(&project)
-                            && self.is_for(ThreadTarget::Project(project))
-                        {
-                            scopes.insert(LivingArtifactScope::Project(project));
-                        }
-                    }
+                LivingArtifactScope::Space(space) => {
+                    let directly_owned = self
+                        .index
+                        .threads
+                        .get(&thread)
+                        .is_some_and(|listed| listed.target == ThreadTarget::Space(space))
+                        && self
+                            .index
+                            .spaces
+                            .get(&space)
+                            .is_some_and(|s| s.owner_device_id == self.device && !s.deleting);
+                    directly_owned || self.may_access_space(thread, space).is_ok()
                 }
-            }
-            ThreadTarget::Chat(_) => {}
-        }
-        for ancestor in self.above(thread) {
-            if let Some(anc) = self.index.threads.get(&ancestor)
-                && let ThreadTarget::Space(space) = anc.target
-                && self.may_access_space(thread, space).is_ok()
-            {
-                scopes.insert(LivingArtifactScope::Space(space));
-            }
-        }
-        if let Some(ThreadTarget::Space(space)) = listed.automation.map(|its| its.owner)
-            && self.may_access_space(thread, space).is_ok()
-        {
-            scopes.insert(LivingArtifactScope::Space(space));
-        }
-        scopes
+            })
+            .collect()
     }
 
     fn may_access_artifact_scope(
