@@ -77,6 +77,12 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
     Column(Modifier.fillMaxSize()) {
         PanelHeader(header, "Overview")
         LazyColumn(Modifier.fillMaxSize(), trail.listAt, contentPadding = around) {
+            items(listed?.rows("panels").orEmpty(), { it.str("panel") }) { panel ->
+                ListRow(
+                    panel.str("icon"), panel.str("name"), panel.str("about"), panel.str("says"),
+                    panel.counts(), hasFailed = panel.bool("failed")
+                ) { trail.opens(panel) }
+            }
             if (allArtifacts.isNotEmpty()) {
                 item("artifacts") {
                     Row(
@@ -145,12 +151,6 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                         Icon("chevron-right", size = 14.dp, color = look.faint)
                     }
                 }
-            }
-            items(listed?.rows("panels").orEmpty(), { it.str("panel") }) { panel ->
-                ListRow(
-                    panel.str("icon"), panel.str("name"), panel.str("about"), panel.str("says"),
-                    panel.counts(), hasFailed = panel.bool("failed")
-                ) { trail.opens(panel) }
             }
             if (subthreads != null) {
                 item("subthreads") { SectionHeading("Subthreads") }

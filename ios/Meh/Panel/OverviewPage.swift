@@ -19,6 +19,12 @@ struct OverviewPage: View {
         VStack(spacing: 0) {
             PanelHeader(title: "Overview") { buttons }
             RowsOfAList(says: shown?.says, isLoading: shown?.isLoading == true) {
+                ForEach(shown?.panels ?? []) { its in
+                    ListRow(
+                        icon: its.icon, name: its.name, about: its.about, note: its.says, counts: its.counts,
+                        hasFailed: its.failed
+                    ) { open.looking = Looking(on: Where(thread: open.thread, panel: its.panel), name: its.name) }
+                }
                 if let allArtifacts = shown?.artifacts, !allArtifacts.isEmpty {
                     let archivedCount = shown?.archivedArtifactsCount ?? allArtifacts.filter { $0.archived == true }.count
                     let artifacts = showArchivedArtifacts ? allArtifacts : allArtifacts.filter { $0.archived != true }
@@ -76,12 +82,6 @@ struct OverviewPage: View {
                         .padding(.horizontal, 12)
                         .padding(.bottom, 6)
                     }
-                }
-                ForEach(shown?.panels ?? []) { its in
-                    ListRow(
-                        icon: its.icon, name: its.name, about: its.about, note: its.says, counts: its.counts,
-                        hasFailed: its.failed
-                    ) { open.looking = Looking(on: Where(thread: open.thread, panel: its.panel), name: its.name) }
                 }
                 if let subthreads = shown?.subthreads {
                     heading("Subthreads")

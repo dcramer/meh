@@ -59,6 +59,71 @@ struct SpaceDocumentCard {
     has_draft: bool,
 }
 
+struct OverviewBlocks<C, S> {
+    tools: Option<C>,
+    space_docs: Option<C>,
+    work: Option<C>,
+    artifacts: Option<S>,
+    running: Option<S>,
+    subthreads: Option<S>,
+    space_automations: Option<S>,
+    space_files: Option<S>,
+    made: Option<S>,
+    say: Option<C>,
+    empty: Option<C>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum OverviewItem<C, S> {
+    Card(C),
+    Section { item: S, divided: bool },
+}
+
+fn assemble_overview<C, S>(
+    is_a_space: bool,
+    is_heard: bool,
+    blocks: OverviewBlocks<C, S>,
+) -> Vec<OverviewItem<C, S>> {
+    let mut items = Vec::new();
+    let push_card = |items: &mut Vec<OverviewItem<C, S>>, card: Option<C>| {
+        if let Some(card) = card {
+            items.push(OverviewItem::Card(card));
+        }
+    };
+    let push_section = |items: &mut Vec<OverviewItem<C, S>>, item: Option<S>| {
+        if let Some(item) = item {
+            let divided = !items.is_empty();
+            items.push(OverviewItem::Section { item, divided });
+        }
+    };
+    if is_a_space {
+        push_card(&mut items, blocks.tools);
+        push_card(&mut items, blocks.space_docs);
+        if is_heard {
+            push_card(&mut items, blocks.work);
+            push_section(&mut items, blocks.artifacts);
+            push_section(&mut items, blocks.running);
+        }
+        push_section(&mut items, blocks.subthreads);
+        push_section(&mut items, blocks.space_automations);
+        push_section(&mut items, blocks.space_files);
+        if is_heard {
+            push_section(&mut items, blocks.made);
+            push_card(&mut items, blocks.say);
+        }
+    } else if is_heard {
+        push_card(&mut items, blocks.tools);
+        push_card(&mut items, blocks.work);
+        push_section(&mut items, blocks.artifacts);
+        push_section(&mut items, blocks.running);
+        push_section(&mut items, blocks.subthreads);
+        push_section(&mut items, blocks.made);
+        push_card(&mut items, blocks.say);
+        push_card(&mut items, blocks.empty);
+    }
+    items
+}
+
 pub(super) struct OpenRow {
     pub tab: Tab,
     pub more: String,
@@ -123,55 +188,43 @@ impl Shell {
             .pb(px(18.))
             .map(|body| {
                 let line = look(cx).line;
-                let mut items: Vec<AnyElement> = Vec::new();
-                let push_section = |items: &mut Vec<AnyElement>, item: Option<Div>| {
-                    if let Some(sec) = item {
-                        let sec = if items.is_empty() {
-                            sec
+                let say = (!say.is_empty()).then(|| list(say).into_any_element());
+                let empty = is_empty.then(|| {
+                    ui::quiet(NOTHING_YET, cx)
+                        .py(px(36.))
+                        .flex()
+                        .justify_center()
+                        .into_any_element()
+                });
+                let items = assemble_overview(
+                    is_a_space,
+                    is_heard,
+                    OverviewBlocks {
+                        tools: tools.or(only_its_own).map(IntoElement::into_any_element),
+                        space_docs,
+                        work,
+                        artifacts,
+                        running,
+                        subthreads,
+                        space_automations,
+                        space_files,
+                        made,
+                        say,
+                        empty,
+                    },
+                )
+                .into_iter()
+                .map(|item| match item {
+                    OverviewItem::Card(el) => el,
+                    OverviewItem::Section { item, divided } => {
+                        let sec = if divided {
+                            item.pt(px(12.)).border_t_1().border_color(line)
                         } else {
-                            sec.pt(px(12.)).border_t_1().border_color(line)
+                            item
                         };
-                        items.push(sec.into_any_element());
+                        sec.into_any_element()
                     }
-                };
-                if is_a_space {
-                    items.extend(tools.or(only_its_own).map(IntoElement::into_any_element));
-                    items.extend(space_docs);
-                    if is_heard {
-                        push_section(&mut items, artifacts);
-                        items.extend(work);
-                        push_section(&mut items, running);
-                    }
-                    push_section(&mut items, subthreads);
-                    push_section(&mut items, space_automations);
-                    push_section(&mut items, space_files);
-                    if is_heard {
-                        push_section(&mut items, made);
-                        if !say.is_empty() {
-                            items.push(list(say).into_any_element());
-                        }
-                    }
-                } else if is_heard {
-                    items.extend(tools.map(IntoElement::into_any_element));
-                    push_section(&mut items, artifacts);
-                    items.extend(work);
-                    push_section(&mut items, running);
-                    push_section(&mut items, subthreads);
-                    push_section(&mut items, made);
-                    if !say.is_empty() {
-                        items.push(list(say).into_any_element());
-                    }
-                    if is_empty {
-                        let nothing = ui::quiet(NOTHING_YET, cx);
-                        items.push(
-                            nothing
-                                .py(px(36.))
-                                .flex()
-                                .justify_center()
-                                .into_any_element(),
-                        );
-                    }
-                }
+                });
                 body.children(items)
             })
             .children(trouble.map(|trouble| ui::quiet(trouble, cx)));
@@ -1678,5 +1731,131 @@ mod tests {
         let (snippet, truncated) = preview_snippet(&one_huge_line);
         assert!(truncated);
         assert!(snippet.len() <= PREVIEW_SNIPPET_BYTES);
+    }
+
+    #[test]
+    fn overview_places_work_above_artifacts_with_dividers() {
+        let full = || OverviewBlocks {
+            tools: Some("tools"),
+            space_docs: Some("space_docs"),
+            work: Some("work"),
+            artifacts: Some("artifacts"),
+            running: Some("running"),
+            subthreads: Some("subthreads"),
+            space_automations: Some("space_automations"),
+            space_files: Some("space_files"),
+            made: Some("made"),
+            say: Some("say"),
+            empty: None,
+        };
+
+        assert_eq!(
+            assemble_overview(false, true, full()),
+            vec![
+                OverviewItem::Card("tools"),
+                OverviewItem::Card("work"),
+                OverviewItem::Section {
+                    item: "artifacts",
+                    divided: true,
+                },
+                OverviewItem::Section {
+                    item: "running",
+                    divided: true,
+                },
+                OverviewItem::Section {
+                    item: "subthreads",
+                    divided: true,
+                },
+                OverviewItem::Section {
+                    item: "made",
+                    divided: true,
+                },
+                OverviewItem::Card("say"),
+            ]
+        );
+
+        assert_eq!(
+            assemble_overview(true, true, full()),
+            vec![
+                OverviewItem::Card("tools"),
+                OverviewItem::Card("space_docs"),
+                OverviewItem::Card("work"),
+                OverviewItem::Section {
+                    item: "artifacts",
+                    divided: true,
+                },
+                OverviewItem::Section {
+                    item: "running",
+                    divided: true,
+                },
+                OverviewItem::Section {
+                    item: "subthreads",
+                    divided: true,
+                },
+                OverviewItem::Section {
+                    item: "space_automations",
+                    divided: true,
+                },
+                OverviewItem::Section {
+                    item: "space_files",
+                    divided: true,
+                },
+                OverviewItem::Section {
+                    item: "made",
+                    divided: true,
+                },
+                OverviewItem::Card("say"),
+            ]
+        );
+
+        assert_eq!(
+            assemble_overview(
+                false,
+                true,
+                OverviewBlocks::<&str, &str> {
+                    tools: None,
+                    space_docs: None,
+                    work: None,
+                    artifacts: Some("artifacts"),
+                    running: Some("running"),
+                    subthreads: None,
+                    space_automations: None,
+                    space_files: None,
+                    made: None,
+                    say: None,
+                    empty: None,
+                },
+            ),
+            vec![
+                OverviewItem::Section {
+                    item: "artifacts",
+                    divided: false,
+                },
+                OverviewItem::Section {
+                    item: "running",
+                    divided: true,
+                },
+            ]
+        );
+
+        assert_eq!(
+            assemble_overview(true, false, full()),
+            vec![
+                OverviewItem::Card("tools"),
+                OverviewItem::Card("space_docs"),
+                OverviewItem::Section {
+                    item: "subthreads",
+                    divided: true,
+                },
+                OverviewItem::Section {
+                    item: "space_automations",
+                    divided: true,
+                },
+                OverviewItem::Section {
+                    item: "space_files",
+                    divided: true,
+                },
+            ]
+        );
     }
 }
