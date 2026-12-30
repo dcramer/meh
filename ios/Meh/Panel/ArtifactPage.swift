@@ -1000,7 +1000,8 @@ private struct ArtifactExtensionSheet: View {
                 if (looking?.steps.count ?? 0) > 1 {
                     ToolbarItem(placement: .navigationBarLeading) {
                         Button("Back") {
-                            _ = looking?.back()
+                            guard let steps = looking?.steps else { return }
+                            looking?.keeps(first: steps.count - 1)
                         }
                     }
                 }
