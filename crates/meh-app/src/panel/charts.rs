@@ -175,7 +175,7 @@ pub fn shares(shares: &[Share], ground: Rgba, cx: &App) -> AnyElement {
                         .h(px(BAR))
                         .w(relative(long.unwrap_or_default()))
                         .min_w(px(NARROWEST.max(chart_marks::STEP)))
-                        .child(chart_marks::horizontal_bar(look.bar)),
+                        .child(chart_marks::horizontal_bar(look.ring)),
                 ),
             )
             .child(number(it.says.clone()).flex_none().w(px(SAYS)))
@@ -620,7 +620,7 @@ pub fn bars(
     let shares = placed(values.iter().copied().map(Some));
     let latest = values.len().saturating_sub(1);
     let bars = shares.into_iter().enumerate().map(|(at, share)| {
-        let colour = if at == latest { look.quiet } else { look.bar };
+        let colour = if at == latest { look.quiet } else { look.ring };
         div()
             .id(("bar", at))
             .group("bar")

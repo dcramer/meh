@@ -179,7 +179,7 @@ struct PanelShares: View {
 
     private func bar(_ its: PanelShare) -> some View {
         GeometryReader { space in
-            HatchBar(colour: look.bar)
+            HatchBar(colour: look.ring)
                 .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 4, topTrailingRadius: 4))
                 .frame(width: max(space.size.width * (its.share ?? 0), 2))
         }

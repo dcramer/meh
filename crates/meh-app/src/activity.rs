@@ -446,7 +446,7 @@ impl ActivityView {
             let bar_color = if bar.is_selected || self.hovered_bar == Some(at) {
                 look.text
             } else {
-                look.bar
+                look.ring
             };
             let rect = div().h(px(height)).when(bar.share > 0., |el| {
                 el.child(crate::chart_marks::vertical_bar(bar_color))
@@ -781,7 +781,7 @@ impl ActivityView {
                         .h(px(8.))
                         .w(relative(row.share.max(0.01)))
                         .min_w(px(crate::chart_marks::STEP))
-                        .child(crate::chart_marks::horizontal_bar(look.bar))
+                        .child(crate::chart_marks::horizontal_bar(look.ring))
                         .child(
                             crate::chart_marks::horizontal_bar(look.text)
                                 .absolute()

@@ -149,7 +149,7 @@ private struct Total: View {
                         if at == peak {
                             Text(day.said).font(.note).foregroundStyle(look.quiet).fixedSize()
                         }
-                        HatchBar(colour: look.bar, vertical: true)
+                        HatchBar(colour: look.ring, vertical: true)
                             .clipShape(UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3))
                             .frame(height: max(Self.tallest * day.tokens / most, 2))
                     }

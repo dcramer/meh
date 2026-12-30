@@ -166,7 +166,7 @@ fun PanelShares(node: JSONObject) {
                             second = { Text(says, style = Type.figures, color = look.text) }
                         )
                         Box(Modifier.fillMaxWidth().height(12.dp)) {
-                            Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(share).fillMaxHeight().hatchBar(look.bar, end))
+                            Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(share).fillMaxHeight().hatchBar(look.ring, end))
                         }
                     }
                 }
@@ -182,7 +182,7 @@ fun PanelShares(node: JSONObject) {
                     for (its in shares) Box(Modifier.height(high), contentAlignment = Alignment.CenterStart) {
                         val end = RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)
                         val share = its.optDouble("share", 0.0).toFloat()
-                        Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(share).height(12.dp).hatchBar(look.bar, end))
+                        Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(share).height(12.dp).hatchBar(look.ring, end))
                     }
                 }
                 Column(Modifier.widthIn(min = 46.dp).width(IntrinsicSize.Max)) {

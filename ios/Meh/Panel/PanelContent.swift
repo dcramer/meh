@@ -174,7 +174,7 @@ struct PanelNodeView: View {
                     if most > 0 {
                         HStack(alignment: .bottom, spacing: 3) {
                             ForEach(Array(values.enumerated()), id: \.offset) { _, val in
-                                HatchBar(colour: look.bar, vertical: true)
+                                HatchBar(colour: look.ring, vertical: true)
                                     .clipShape(RoundedRectangle(cornerRadius: 2))
                                     .frame(height: max(48 * val / most, 2))
                                     .frame(maxWidth: .infinity)

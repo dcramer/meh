@@ -116,7 +116,7 @@ private fun Total(usage: JSONObject) {
                                 Text(day.str("said"), Modifier.wrapContentWidth(unbounded = true), style = Type.note, color = look.quiet)
                             }
                             Spacer(Modifier.fillMaxWidth().height(height)
-                                .hatchBar(look.bar, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp), vertical = true))
+                                .hatchBar(look.ring, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp), vertical = true))
                         }
                     }
                 }

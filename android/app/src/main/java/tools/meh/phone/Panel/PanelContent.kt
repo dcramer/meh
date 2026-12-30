@@ -245,7 +245,7 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
                         ) {
                             for (value in values) {
                                 val height = maxOf(2.0, 48 * value / most).dp
-                                Spacer(Modifier.weight(1f).height(height).hatchBar(look.bar, RoundedCornerShape(2.dp), vertical = true))
+                                Spacer(Modifier.weight(1f).height(height).hatchBar(look.ring, RoundedCornerShape(2.dp), vertical = true))
                             }
                         }
                         Row {
