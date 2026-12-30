@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod agents;
+pub mod artifacts;
 pub mod automations;
 pub mod background_jobs;
 pub mod command_proxy;
@@ -18,7 +19,6 @@ pub mod gateway_migration;
 pub mod gateway_rpc;
 pub mod github;
 pub mod icons;
-pub mod living_artifacts;
 pub mod mcp;
 pub mod members;
 pub mod mismatches;
@@ -50,6 +50,7 @@ pub mod worker_commands;
 pub mod worker_rpc;
 
 pub use agents::{AgentFailure, AgentVersion, AgentsThere, NextAgent, OwnSignIn};
+pub use artifacts::Artifacts;
 pub use automations::{
     AutomationFinding, AutomationFindings, AutomationSummary, Automations, ListedAutomation,
 };
@@ -60,7 +61,6 @@ pub use endpoint::Endpoint;
 pub use error::{ErrorCode, Problem};
 pub use gateway_rpc::{GatewayEnvelope, GatewayRequest};
 pub use github::{GitHub, GitHubRepository};
-pub use living_artifacts::LivingArtifacts;
 pub use notifications::{LastHere, Notification, Notifications};
 pub use panel_unseen::{PanelItem, UnseenItems};
 pub use projects::ProjectsThere;
@@ -91,6 +91,7 @@ use crate::{
     trust_alert::TrustAlert,
 };
 use meh_proto::{
+    artifact::ArtifactSummary,
     command::Command,
     compact_events::Turn,
     compat_serde::{PreserveUnknown, known, lenient_de, those_known},
@@ -101,10 +102,9 @@ use meh_proto::{
     },
     extension::ExtensionMetadata,
     id::{
-        AutomationId, AutomationRunId, ChatId, ConnectorId, DeviceId, LivingArtifactId, MessageId,
+        ArtifactId, AutomationId, AutomationRunId, ChatId, ConnectorId, DeviceId, MessageId,
         PermissionId, ProfileId, ProjectId, QuestionId, SpaceId, ThreadId,
     },
-    living_artifact::LivingArtifactSummary,
     pr::{PrCard, PrId},
     profile::{Account, Harness, Model},
     quota::Reading,
@@ -150,7 +150,7 @@ pub struct Index {
         deserialize_with = "known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
-    pub living_artifacts: LivingArtifacts,
+    pub artifacts: Artifacts,
     #[serde(
         default,
         deserialize_with = "known",
@@ -683,9 +683,9 @@ impl Index {
                 }
                 self.state.spaces = spaces::refs(&self.spaces);
             }
-            News::LivingArtifact { artifact, summary } => match summary {
-                Some(summary) => drop(self.living_artifacts.insert(artifact, *summary)),
-                None => drop(self.living_artifacts.remove(&artifact)),
+            News::Artifact { artifact, summary } => match summary {
+                Some(summary) => drop(self.artifacts.insert(artifact, *summary)),
+                None => drop(self.artifacts.remove(&artifact)),
             },
             News::Automation {
                 automation,
@@ -861,9 +861,9 @@ pub enum News {
         space: SpaceId,
         summary: Option<Box<SpaceSummary>>,
     },
-    LivingArtifact {
-        artifact: LivingArtifactId,
-        summary: Option<Box<LivingArtifactSummary>>,
+    Artifact {
+        artifact: ArtifactId,
+        summary: Option<Box<ArtifactSummary>>,
     },
     Automation {
         automation: AutomationId,
@@ -1131,7 +1131,7 @@ pub struct StartThread {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender: Option<Sender>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub artifact: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
+    pub artifact: Option<meh_proto::artifact::ArtifactMessageOrigin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "ExtensionMetadata::is_empty")]

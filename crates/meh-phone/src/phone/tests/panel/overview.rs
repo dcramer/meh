@@ -1,9 +1,9 @@
 use super::*;
 use meh_link::api::{There, threads::ThingPage};
 use meh_proto::{
-    artifact::Artifact,
     content::{Data, Looks},
     event::{Event, EventKind},
+    shown_item::ShownItem,
     ui::Glance,
 };
 
@@ -52,7 +52,7 @@ fn event(seq: u64, block: Block) -> Event {
 }
 
 fn page_of(events: &[Event]) -> ThingPage {
-    let items: Vec<_> = events.iter().rev().flat_map(Artifact::all_in).collect();
+    let items: Vec<_> = events.iter().rev().flat_map(ShownItem::all_in).collect();
     ThingPage {
         total: items.len(),
         items,

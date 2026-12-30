@@ -1,5 +1,5 @@
 use crate::{ArtifactHost, mcp::ToolOutput};
-use meh_link::api::living_artifacts::WorkerListLivingArtifactsRequest;
+use meh_link::api::artifacts::WorkerListArtifactsRequest;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -84,7 +84,7 @@ pub(crate) async fn execute(
         }
         other => Some(host.resolve_scope(other, input.scope_id.as_deref())?),
     };
-    let req = WorkerListLivingArtifactsRequest {
+    let req = WorkerListArtifactsRequest {
         thread: host.thread(),
         scope,
         query: input

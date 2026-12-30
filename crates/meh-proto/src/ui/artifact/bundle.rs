@@ -1,7 +1,7 @@
 use crate::{
+    artifact::{INDEX_HTML, guess_mime, validate_rel_path},
     event::{PrState, PrStatus},
-    id::{AutomationId, DeviceId, LivingArtifactId, ProfileId, ProjectId, SpaceId, ThreadId},
-    living_artifact::{INDEX_HTML, guess_mime, validate_rel_path},
+    id::{ArtifactId, AutomationId, DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
     pr::Size as PrSize,
     ui::{
         artifact::{
@@ -61,8 +61,8 @@ pub fn sample_check_fixtures(
     let second_thread = ThreadId::made_at(6);
     let automation_id = AutomationId::made_at(7);
     let parsed_artifact_id = artifact_id
-        .parse::<LivingArtifactId>()
-        .unwrap_or_else(|_| LivingArtifactId::made_at(8));
+        .parse::<ArtifactId>()
+        .unwrap_or_else(|_| ArtifactId::made_at(8));
 
     let (scope, thread_id, space_id, project_id) = match scope_kind {
         "project" => {

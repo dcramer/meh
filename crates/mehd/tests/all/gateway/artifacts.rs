@@ -465,13 +465,11 @@ async fn space_subthread_can_create_list_and_promote_space_artifacts_while_unrel
 
 #[tokio::test(flavor = "multi_thread")]
 async fn send_artifact_message_is_fail_closed_non_human_and_diagnostics_forward_passively() {
-    use meh_link::api::living_artifacts::{
-        ManageArtifactAction, ManageLivingArtifact, ReadLivingArtifact,
-        ReportLivingArtifactDiagnostic, SendArtifactMessage,
+    use meh_link::api::artifacts::{
+        ManageArtifact, ManageArtifactAction, ReadArtifact, ReportArtifactDiagnostic,
+        SendArtifactMessage,
     };
-    use meh_proto::{
-        event::EventKind, id::LivingArtifactId, living_artifact::ArtifactMessageOrigin,
-    };
+    use meh_proto::{artifact::ArtifactMessageOrigin, event::EventKind, id::ArtifactId};
 
     let remote = remote().await;
     remote.net.works();
@@ -500,7 +498,7 @@ async fn send_artifact_message_is_fail_closed_non_human_and_diagnostics_forward_
     assert_eq!(created["isError"], false, "{created}");
     let created_json: Value =
         serde_json::from_str(created["content"][0]["text"].as_str().unwrap()).unwrap();
-    let artifact_id: LivingArtifactId = created_json["id"].as_str().unwrap().parse().unwrap();
+    let artifact_id: ArtifactId = created_json["id"].as_str().unwrap().parse().unwrap();
 
     let msg_id = MessageId::made_at(500);
     remote
@@ -561,7 +559,7 @@ async fn send_artifact_message_is_fail_closed_non_human_and_diagnostics_forward_
 
     remote
         .app
-        .ask(ReportLivingArtifactDiagnostic {
+        .ask(ReportArtifactDiagnostic {
             artifact: artifact_id,
             version: 1,
             message: "TypeError in meh-app://frame/secret-tok/src/map.js?k=1".into(),
@@ -572,7 +570,7 @@ async fn send_artifact_message_is_fail_closed_non_human_and_diagnostics_forward_
         .unwrap();
     let read_diag = remote
         .app
-        .ask(ReadLivingArtifact {
+        .ask(ReadArtifact {
             artifact: artifact_id,
             version: None,
             known_state_rev: None,
@@ -648,7 +646,7 @@ async fn send_artifact_message_is_fail_closed_non_human_and_diagnostics_forward_
 
     remote
         .app
-        .ask(ManageLivingArtifact {
+        .ask(ManageArtifact {
             artifact: artifact_id,
             action: ManageArtifactAction::Archive,
         })
@@ -671,7 +669,7 @@ async fn send_artifact_message_is_fail_closed_non_human_and_diagnostics_forward_
 
     remote
         .app
-        .ask(ManageLivingArtifact {
+        .ask(ManageArtifact {
             artifact: artifact_id,
             action: ManageArtifactAction::RestoreArchived,
         })
@@ -679,7 +677,7 @@ async fn send_artifact_message_is_fail_closed_non_human_and_diagnostics_forward_
         .unwrap();
     let pin_thread_err = remote
         .app
-        .ask(meh_link::api::living_artifacts::PinLivingArtifact {
+        .ask(meh_link::api::artifacts::PinArtifact {
             artifact: artifact_id,
             pinned: true,
         })
@@ -690,17 +688,17 @@ async fn send_artifact_message_is_fail_closed_non_human_and_diagnostics_forward_
     );
     remote
         .app
-        .ask(ManageLivingArtifact {
+        .ask(ManageArtifact {
             artifact: artifact_id,
             action: ManageArtifactAction::Promote {
-                target: meh_proto::living_artifact::LivingArtifactScope::Global,
+                target: meh_proto::artifact::ArtifactScope::Global,
             },
         })
         .await
         .unwrap();
     remote
         .app
-        .ask(meh_link::api::living_artifacts::PinLivingArtifact {
+        .ask(meh_link::api::artifacts::PinArtifact {
             artifact: artifact_id,
             pinned: true,
         })
@@ -785,8 +783,8 @@ async fn send_artifact_message_is_fail_closed_non_human_and_diagnostics_forward_
 
     let missing_pin = remote
         .app
-        .ask(meh_link::api::living_artifacts::PinLivingArtifact {
-            artifact: LivingArtifactId::made_at(999_999),
+        .ask(meh_link::api::artifacts::PinArtifact {
+            artifact: ArtifactId::made_at(999_999),
             pinned: true,
         })
         .await;
@@ -857,7 +855,7 @@ async fn send_artifact_message_is_fail_closed_non_human_and_diagnostics_forward_
 
     remote
         .app
-        .ask(meh_link::api::living_artifacts::PinLivingArtifact {
+        .ask(meh_link::api::artifacts::PinArtifact {
             artifact: artifact_id,
             pinned: false,
         })

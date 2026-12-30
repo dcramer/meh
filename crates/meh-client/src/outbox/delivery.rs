@@ -185,7 +185,7 @@ impl Errand {
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
-                let message = meh_link::api::living_artifacts::SendArtifactMessage {
+                let message = meh_link::api::artifacts::SendArtifactMessage {
                     artifact: *artifact,
                     thread: *thread,
                     id: self.id,

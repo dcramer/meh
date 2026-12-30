@@ -1,10 +1,10 @@
-pub(crate) mod artifacts;
+pub(crate) mod artifact;
 pub(crate) mod automation;
-pub(crate) mod living_artifact;
 pub(crate) mod media;
 pub(crate) mod page;
 pub(crate) mod panel;
 pub(crate) mod screen;
+pub(crate) mod shown_items;
 pub(crate) mod space;
 pub(crate) mod terminal;
 
@@ -107,7 +107,7 @@ pub enum CardEvent {
         thread: ThreadId,
         path: String,
     },
-    OpenArtifact(meh_proto::id::LivingArtifactId),
+    OpenArtifact(meh_proto::id::ArtifactId),
     OpenChanges(String),
     OpenThread(ThreadId),
     DeleteSpace(SpaceId),
@@ -132,11 +132,11 @@ pub enum CardEvent {
     },
     PrefillArtifactMessage {
         thread: Option<ThreadId>,
-        origin: meh_proto::living_artifact::ArtifactMessageOrigin,
+        origin: meh_proto::artifact::ArtifactMessageOrigin,
         text: String,
     },
     PinArtifact {
-        artifact: meh_proto::id::LivingArtifactId,
+        artifact: meh_proto::id::ArtifactId,
         pinned: bool,
     },
     SayBelow(String),
@@ -323,13 +323,13 @@ pub fn open(
         }
         Key::Space(panel) => space::SpaceCard::open(id.thread, *panel, args, window, cx)
             .map(|card| Box::new(card) as Box<dyn OpenCard>),
-        Key::Artifact(artifact) => Some(Box::new(living_artifact::LivingArtifactCard::open(
+        Key::Artifact(artifact) => Some(Box::new(artifact::ArtifactCard::open(
             id.thread, *artifact, args, window, cx,
         ))),
         Key::Automation(auto_id) => Some(Box::new(automation::AutomationCard::open(
             *auto_id, args, window, cx,
         ))),
-        Key::Things => Some(Box::new(artifacts::ThingsCard::open(
+        Key::Things => Some(Box::new(shown_items::ThingsCard::open(
             id.thread, args, window, cx,
         ))),
     }

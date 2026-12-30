@@ -8,8 +8,8 @@ use meh_client::{
     theme::ThemePalette,
 };
 use meh_proto::{
-    id::{DeviceId, LivingArtifactId, ThreadId},
-    living_artifact::{LivingArtifactScope, LivingArtifactSummary},
+    artifact::{ArtifactScope, ArtifactSummary},
+    id::{ArtifactId, DeviceId, ThreadId},
 };
 use serde_json::{Value, json};
 use std::ops::{Deref, DerefMut};
@@ -25,7 +25,7 @@ pub struct ActiveArtifactEval {
 
 pub struct ArtifactView {
     host: ArtifactHost<ToApp>,
-    active: Option<(Option<ThreadId>, LivingArtifactId)>,
+    active: Option<(Option<ThreadId>, ArtifactId)>,
     visible: bool,
     loading: bool,
     deleted: bool,
@@ -105,7 +105,7 @@ impl ArtifactView {
         self.host.server()
     }
 
-    pub fn active(&self) -> Option<(Option<ThreadId>, LivingArtifactId)> {
+    pub fn active(&self) -> Option<(Option<ThreadId>, ArtifactId)> {
         self.active
     }
 
@@ -257,7 +257,7 @@ impl ArtifactView {
     pub fn open(
         &mut self,
         thread: Option<ThreadId>,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         eval_allowed: bool,
     ) -> u64 {
         self.abort_tasks();
@@ -455,9 +455,9 @@ impl ArtifactView {
         };
         let gateway = board.link.as_ref().map(|l| l.paired().gateway);
         let entry = gateway.and_then(|gw| board.artifacts().entry(gw, artifact));
-        let summary: Option<&LivingArtifactSummary> = entry
+        let summary: Option<&ArtifactSummary> = entry
             .and_then(|e| e.summary.as_ref())
-            .or_else(|| board.index.living_artifacts.get(&artifact));
+            .or_else(|| board.index.artifacts.get(&artifact));
         let conflict = entry.and_then(|e| e.conflict()).map(|c| {
             json!({
                 "reason": c.reason,
@@ -466,15 +466,15 @@ impl ArtifactView {
             })
         });
         let scope_label = summary.map(|s| match s.scope {
-            LivingArtifactScope::Thread(_) => "",
-            LivingArtifactScope::Space(_) => "Space",
-            LivingArtifactScope::Project(_) => "Project",
-            LivingArtifactScope::Global => "Global",
+            ArtifactScope::Thread(_) => "",
+            ArtifactScope::Space(_) => "Space",
+            ArtifactScope::Project(_) => "Project",
+            ArtifactScope::Global => "Global",
         });
         let promote = summary
-            .filter(|s| matches!(s.scope, LivingArtifactScope::Thread(_)))
+            .filter(|s| matches!(s.scope, ArtifactScope::Thread(_)))
             .and_then(|s| match s.scope {
-                LivingArtifactScope::Thread(t) => board.index.threads.get(&t),
+                ArtifactScope::Thread(t) => board.index.threads.get(&t),
                 _ => None,
             })
             .and_then(|listed| {
@@ -490,9 +490,9 @@ impl ArtifactView {
                     })
             });
         let project_id = summary.and_then(|s| match s.scope {
-            LivingArtifactScope::Project(p) => Some(p),
-            LivingArtifactScope::Thread(t) => board.index.threads.get(&t)?.target.project(),
-            LivingArtifactScope::Space(_) | LivingArtifactScope::Global => None,
+            ArtifactScope::Project(p) => Some(p),
+            ArtifactScope::Thread(t) => board.index.threads.get(&t)?.target.project(),
+            ArtifactScope::Space(_) | ArtifactScope::Global => None,
         });
         let pinned = board.index.state.artifacts_pinned.get(&artifact) == Some(&true);
         json!({

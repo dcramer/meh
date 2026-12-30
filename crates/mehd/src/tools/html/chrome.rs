@@ -438,11 +438,8 @@ impl Chrome {
         };
         let (index_bytes, bundle_assets) = prepare_bundle_assets(&bundle.files, &options)
             .ok_or_else(|| "artifact bundle is missing index.html".to_owned())?;
-        let index_url = artifact_asset_url(
-            ARTIFACT_ORIGIN,
-            &token,
-            meh_proto::living_artifact::INDEX_HTML,
-        )?;
+        let index_url =
+            artifact_asset_url(ARTIFACT_ORIGIN, &token, meh_proto::artifact::INDEX_HTML)?;
         let mut assets = BTreeMap::new();
         for (rel, (mime, bytes)) in &bundle_assets {
             let asset_url = artifact_asset_url(ARTIFACT_ORIGIN, &token, rel)?;
@@ -942,7 +939,7 @@ mod tests {
     #[test]
     fn artifact_check_bridge_matches_runtime_api() {
         let files = BTreeMap::from([(
-            meh_proto::living_artifact::INDEX_HTML.to_owned(),
+            meh_proto::artifact::INDEX_HTML.to_owned(),
             b"<!doctype html><html><head></head><body><h1>Hi</h1></body></html>".to_vec(),
         )]);
         let opts = ArtifactDocumentOptions {
@@ -1000,7 +997,7 @@ mod tests {
         assert!(vars.contains_key("--meh-mono"));
 
         let fixtures = sample_check_fixtures(
-            &meh_proto::id::LivingArtifactId::made_at(1).to_string(),
+            &meh_proto::id::ArtifactId::made_at(1).to_string(),
             "Demo",
             "thread",
             &meh_proto::id::ThreadId::made_at(2).to_string(),

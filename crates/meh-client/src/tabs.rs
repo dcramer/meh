@@ -4,12 +4,12 @@ use meh_link::api::{
     panel_unseen::is_the_same_page, views::BeingTried,
 };
 use meh_proto::{
-    artifact::{Artifact, ArtifactRef, Kind},
+    artifact::ArtifactSummary,
     cards::Kind as CardKind,
     content::Block,
-    id::{AutomationId, LivingArtifactId, ThreadId},
-    living_artifact::LivingArtifactSummary,
+    id::{ArtifactId, AutomationId, ThreadId},
     pr::{PULL_REQUEST_PANEL, PrId},
+    shown_item::{Kind, ShownItem, ShownItemRef},
 };
 use serde::{Deserialize, Serialize};
 
@@ -26,7 +26,7 @@ pub enum Key {
     Things,
     PullRequest(PrId),
     Space(SpacePanel),
-    Artifact(LivingArtifactId),
+    Artifact(ArtifactId),
     Automation(AutomationId),
 }
 
@@ -70,7 +70,7 @@ impl Key {
 
     pub fn new_in(&self, listed: &Listed, tried: Option<&BeingTried>) -> Option<PanelItem> {
         let new = listed.whats_new.as_ref()?;
-        let thing = |is_it: &dyn Fn(&Artifact) -> bool| {
+        let thing = |is_it: &dyn Fn(&ShownItem) -> bool| {
             let its = new.things().iter().rfind(|its| is_it(its))?;
             Some(PanelItem::Thing(its.at))
         };
@@ -80,7 +80,7 @@ impl Key {
                 thing(&|its| its.url.as_ref().is_some_and(is_there))
             }
             Self::Block { seq, index } => {
-                let at = ArtifactRef {
+                let at = ShownItemRef {
                     seq: *seq,
                     index: *index,
                 };
@@ -226,7 +226,7 @@ impl Tab {
         Self::new(Key::Space(panel), panel.name(), panel.icon())
     }
 
-    pub fn artifact(summary: &LivingArtifactSummary) -> Self {
+    pub fn artifact(summary: &ArtifactSummary) -> Self {
         let icon = summary.icon.as_deref().unwrap_or("layout-grid");
         Self::new(Key::Artifact(summary.id), &summary.name, icon)
     }
@@ -258,15 +258,15 @@ impl Tab {
     }
 
     pub fn block(seq: u64, index: usize, block: &Block) -> Self {
-        let its = Artifact {
+        let its = ShownItem {
             url: None,
-            ..Artifact::shown(ArtifactRef { seq, index }, 0, block)
+            ..ShownItem::shown(ShownItemRef { seq, index }, 0, block)
         };
         Self::thing(&its)
     }
 
-    pub fn thing(its: &Artifact) -> Self {
-        let ArtifactRef { seq, index } = its.at;
+    pub fn thing(its: &ShownItem) -> Self {
+        let ShownItemRef { seq, index } = its.at;
         let (key, unnamed) = match &its.url {
             Some(url) => match file_url_path(url) {
                 Some(path) => (Key::File(path.clone()), name_of(&path)),
@@ -304,9 +304,9 @@ pub fn icon_of(kind: Kind) -> &'static str {
 }
 
 pub fn not_on<'a>(
-    things: &'a [Artifact],
+    things: &'a [ShownItem],
     screens: &[OnScreen],
-) -> impl Iterator<Item = &'a Artifact> {
+) -> impl Iterator<Item = &'a ShownItem> {
     things.iter().filter(move |thing| {
         let used = thing.used.as_ref();
         !used.is_some_and(|used| {
@@ -742,7 +742,7 @@ struct KeptSpaceTab {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct KeptArtifactTab {
-    id: LivingArtifactId,
+    id: ArtifactId,
     name: String,
     icon: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1612,7 +1612,7 @@ impl Tabs {
         }
     }
 
-    pub fn arrive(&mut self, newest_first: &[Artifact]) -> Vec<Key> {
+    pub fn arrive(&mut self, newest_first: &[ShownItem]) -> Vec<Key> {
         let looked = self.looked;
         let mut new: Vec<_> = newest_first
             .iter()
@@ -2300,8 +2300,8 @@ mod tests {
 
     #[test]
     fn artifact_tabs_restore_without_breaking_older_clients() {
-        let id_split = LivingArtifactId::made_at(10);
-        let id_main = LivingArtifactId::made_at(11);
+        let id_split = ArtifactId::made_at(10);
+        let id_main = ArtifactId::made_at(11);
         let mut tabs = Tabs::default();
         tabs.open_in_main(Tab::new(Key::Artifact(id_main), "City Map", "map"));
         tabs.open_in_split(Tab::new(
@@ -2333,7 +2333,7 @@ mod tests {
     #[test]
     fn opening_same_artifact_or_file_variants_never_duplicates_tabs() {
         let mut tabs = Tabs::default();
-        let art = LivingArtifactId::made_at(42);
+        let art = ArtifactId::made_at(42);
         tabs.open_split(
             Tab::new(Key::Artifact(art), "City Map", "map"),
             SplitOpen::Pinned,
@@ -2511,7 +2511,7 @@ mod tests {
         )
     }
 
-    fn listed(things: &[Artifact]) -> Vec<String> {
+    fn listed(things: &[ShownItem]) -> Vec<String> {
         things.iter().map(|it| Tab::thing(it).name).collect()
     }
 
@@ -2526,7 +2526,7 @@ mod tests {
     const DOCS: &str = "http://localhost:5173/";
 
     impl Bench {
-        fn listed(mut self, newest: &[Artifact], screens: &[ScreenRef]) -> Listed {
+        fn listed(mut self, newest: &[ShownItem], screens: &[ScreenRef]) -> Listed {
             let thread = self.thread("a", |_| {});
             let there = There {
                 newest: newest.to_vec(),
@@ -3006,7 +3006,7 @@ mod tests {
         };
         let all = things(&[page(2, DOCS, "Docs"), page(3, DOCS, "Docs again")]);
         let mut listed = Bench::new().listed(&all, &[on.which()]);
-        let thing = |seq| PanelItem::Thing(ArtifactRef { seq, index: 0 });
+        let thing = |seq| PanelItem::Thing(ShownItemRef { seq, index: 0 });
         let same = Key::Page("HTTP://localhost:5173".into());
         assert_eq!(same.new_in(&listed, None), Some(thing(3)), "the same page");
         let screen = Tab::screen(&on).key;

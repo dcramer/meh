@@ -1,13 +1,13 @@
 use meh_link::api::{
     Index,
-    living_artifacts::{LivingArtifactEvent, ReadLivingArtifactReply},
+    artifacts::{ArtifactEvent, ReadArtifactReply},
 };
 use meh_proto::{
-    id::{DeviceId, LivingArtifactId, ThreadId},
-    living_artifact::{
-        ArtifactDiagnostic, LivingArtifactScope, LivingArtifactSummary, LivingArtifactVersion,
-        StateMutation, StateMutationOutcome, StateOp, apply_state_ops,
+    artifact::{
+        ArtifactDiagnostic, ArtifactScope, ArtifactSummary, ArtifactVersion, StateMutation,
+        StateMutationOutcome, StateOp, apply_state_ops,
     },
+    id::{ArtifactId, DeviceId, ThreadId},
     ui::artifact::MAX_ARTIFACT_OPS_PER_MUTATION,
 };
 use serde::{Deserialize, Serialize};
@@ -50,8 +50,8 @@ struct PersistedPending {
 
 #[derive(Clone, Debug)]
 pub struct ArtifactEntry {
-    pub summary: Option<LivingArtifactSummary>,
-    pub version: Option<LivingArtifactVersion>,
+    pub summary: Option<ArtifactSummary>,
+    pub version: Option<ArtifactVersion>,
     pub confirmed_state: Value,
     pub confirmed_rev: u64,
     pub confirmed_version: u64,
@@ -113,19 +113,19 @@ impl ArtifactEntry {
     }
 }
 
-pub fn thread_artifacts(index: &Index, thread: ThreadId) -> Vec<&LivingArtifactSummary> {
-    let scopes = meh_link::api::living_artifacts::thread_artifact_scopes(index, thread);
-    let mut rows: Vec<(u8, &LivingArtifactSummary)> = index
-        .living_artifacts
+pub fn thread_artifacts(index: &Index, thread: ThreadId) -> Vec<&ArtifactSummary> {
+    let scopes = meh_link::api::artifacts::thread_artifact_scopes(index, thread);
+    let mut rows: Vec<(u8, &ArtifactSummary)> = index
+        .artifacts
         .values()
         .filter(|summary| summary.archived_at_ms.is_none() && scopes.contains(&summary.scope))
         .map(|summary| {
             let rank = match summary.scope {
-                LivingArtifactScope::Thread(id) if id == thread => 0,
-                LivingArtifactScope::Space(_) => 1,
-                LivingArtifactScope::Project(_) => 2,
-                LivingArtifactScope::Thread(_) => 3,
-                LivingArtifactScope::Global => 4,
+                ArtifactScope::Thread(id) if id == thread => 0,
+                ArtifactScope::Space(_) => 1,
+                ArtifactScope::Project(_) => 2,
+                ArtifactScope::Thread(_) => 3,
+                ArtifactScope::Global => 4,
             };
             (rank, summary)
         })
@@ -142,8 +142,8 @@ pub struct ArtifactStore {
     blob_dir: Option<PathBuf>,
     pending_dir: Option<PathBuf>,
     memory_blobs: BTreeMap<String, Vec<u8>>,
-    entries: BTreeMap<(DeviceId, LivingArtifactId), ArtifactEntry>,
-    eval_paused: BTreeSet<LivingArtifactId>,
+    entries: BTreeMap<(DeviceId, ArtifactId), ArtifactEntry>,
+    eval_paused: BTreeSet<ArtifactId>,
 }
 
 impl ArtifactStore {
@@ -171,11 +171,11 @@ impl ArtifactStore {
         }
     }
 
-    pub fn is_eval_paused(&self, artifact: LivingArtifactId) -> bool {
+    pub fn is_eval_paused(&self, artifact: ArtifactId) -> bool {
         self.eval_paused.contains(&artifact)
     }
 
-    pub fn set_eval_paused(&mut self, artifact: LivingArtifactId, paused: bool) {
+    pub fn set_eval_paused(&mut self, artifact: ArtifactId, paused: bool) {
         if paused {
             self.eval_paused.insert(artifact);
         } else {
@@ -183,15 +183,11 @@ impl ArtifactStore {
         }
     }
 
-    pub fn entry(&self, gateway: DeviceId, artifact: LivingArtifactId) -> Option<&ArtifactEntry> {
+    pub fn entry(&self, gateway: DeviceId, artifact: ArtifactId) -> Option<&ArtifactEntry> {
         self.entries.get(&(gateway, artifact))
     }
 
-    pub fn ensure_entry(
-        &mut self,
-        gateway: DeviceId,
-        artifact: LivingArtifactId,
-    ) -> &mut ArtifactEntry {
+    pub fn ensure_entry(&mut self, gateway: DeviceId, artifact: ArtifactId) -> &mut ArtifactEntry {
         let key = (gateway, artifact);
         if !self.entries.contains_key(&key) {
             let mut entry = ArtifactEntry::default();
@@ -266,11 +262,7 @@ impl ArtifactStore {
         set
     }
 
-    pub fn known_hashes_for(
-        &self,
-        gateway: DeviceId,
-        artifact: LivingArtifactId,
-    ) -> BTreeSet<String> {
+    pub fn known_hashes_for(&self, gateway: DeviceId, artifact: ArtifactId) -> BTreeSet<String> {
         let mut set = BTreeSet::new();
         if let Some(entry) = self.entries.get(&(gateway, artifact))
             && let Some(version) = &entry.version
@@ -299,7 +291,7 @@ impl ArtifactStore {
     pub fn bundle_files(
         &mut self,
         gateway: DeviceId,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
     ) -> Option<BTreeMap<String, Vec<u8>>> {
         let version = self.entries.get(&(gateway, artifact))?.version.clone()?;
         let mut out = BTreeMap::new();
@@ -313,8 +305,8 @@ impl ArtifactStore {
     pub fn apply_read_reply(
         &mut self,
         gateway: DeviceId,
-        artifact: LivingArtifactId,
-        reply: ReadLivingArtifactReply,
+        artifact: ArtifactId,
+        reply: ReadArtifactReply,
     ) {
         for (hash, bytes) in reply.blobs {
             self.put_blob(&hash, bytes.0);
@@ -348,7 +340,7 @@ impl ArtifactStore {
         }
     }
 
-    pub fn subscribe(&mut self, gateway: DeviceId, artifact: LivingArtifactId) -> u64 {
+    pub fn subscribe(&mut self, gateway: DeviceId, artifact: ArtifactId) -> u64 {
         let entry = self.ensure_entry(gateway, artifact);
         entry.next_subscription_id = entry.next_subscription_id.saturating_add(1);
         let id = entry.next_subscription_id;
@@ -356,7 +348,7 @@ impl ArtifactStore {
         id
     }
 
-    pub fn unsubscribe(&mut self, gateway: DeviceId, artifact: LivingArtifactId, id: u64) {
+    pub fn unsubscribe(&mut self, gateway: DeviceId, artifact: ArtifactId, id: u64) {
         if let Some(entry) = self.entries.get_mut(&(gateway, artifact)) {
             entry.active_subscriptions.remove(&id);
             if entry.in_flight_owner == Some(id) {
@@ -369,16 +361,16 @@ impl ArtifactStore {
     pub fn apply_event(
         &mut self,
         gateway: DeviceId,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         subscription_id: u64,
-        event: LivingArtifactEvent,
+        event: ArtifactEvent,
     ) -> ApplyEventResult {
         let entry = self.ensure_entry(gateway, artifact);
         if !entry.active_subscriptions.contains(&subscription_id) {
             return ApplyEventResult::StaleSubscription;
         }
         match event {
-            LivingArtifactEvent::Snapshot {
+            ArtifactEvent::Snapshot {
                 summary,
                 state,
                 diagnostics,
@@ -397,7 +389,7 @@ impl ArtifactStore {
                     deleted: false,
                 })
             }
-            LivingArtifactEvent::StateUpdated {
+            ArtifactEvent::StateUpdated {
                 state_rev,
                 state_schema_version,
                 state,
@@ -420,7 +412,7 @@ impl ArtifactStore {
                     deleted: false,
                 })
             }
-            LivingArtifactEvent::VersionUpdated { summary } => {
+            ArtifactEvent::VersionUpdated { summary } => {
                 let content_changed = summary.latest_version != entry.confirmed_version;
                 entry.confirmed_version = summary.latest_version;
                 entry.confirmed_schema_version = summary.state_schema_version;
@@ -431,7 +423,7 @@ impl ArtifactStore {
                     deleted: false,
                 })
             }
-            LivingArtifactEvent::Diagnostic { diagnostic } => {
+            ArtifactEvent::Diagnostic { diagnostic } => {
                 entry.diagnostics.push(diagnostic);
                 if let Some(summary) = &mut entry.summary {
                     summary.has_errors = true;
@@ -442,7 +434,7 @@ impl ArtifactStore {
                     deleted: false,
                 })
             }
-            LivingArtifactEvent::Deleted => {
+            ArtifactEvent::Deleted => {
                 entry.deleted = true;
                 entry.pending.clear();
                 entry.in_flight = None;
@@ -460,7 +452,7 @@ impl ArtifactStore {
     pub fn enqueue_mutation(
         &mut self,
         gateway: DeviceId,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         ops: Vec<StateOp>,
     ) -> Result<(), String> {
         if ops.is_empty() {
@@ -512,7 +504,7 @@ impl ArtifactStore {
     pub fn next_mutation_to_send(
         &mut self,
         gateway: DeviceId,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         owner: Option<u64>,
     ) -> Option<StateMutation> {
         let entry = self.entries.get_mut(&(gateway, artifact))?;
@@ -544,7 +536,7 @@ impl ArtifactStore {
     pub fn release_in_flight(
         &mut self,
         gateway: DeviceId,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         owner: Option<u64>,
     ) {
         if let Some(entry) = self.entries.get_mut(&(gateway, artifact))
@@ -558,7 +550,7 @@ impl ArtifactStore {
     pub fn finish_mutation_transport_error(
         &mut self,
         gateway: DeviceId,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         operation_id: &str,
     ) {
         if let Some(entry) = self.entries.get_mut(&(gateway, artifact))
@@ -572,7 +564,7 @@ impl ArtifactStore {
     pub fn finish_mutation_rejected(
         &mut self,
         gateway: DeviceId,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         operation_id: &str,
         reason: String,
     ) {
@@ -589,7 +581,7 @@ impl ArtifactStore {
     pub fn finish_mutation_outcome(
         &mut self,
         gateway: DeviceId,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         operation_id: &str,
         outcome: StateMutationOutcome,
     ) {
@@ -658,7 +650,7 @@ impl ArtifactStore {
         let _ = self.persist_pending(gateway, artifact);
     }
 
-    pub fn resolve_use_latest(&mut self, gateway: DeviceId, artifact: LivingArtifactId) {
+    pub fn resolve_use_latest(&mut self, gateway: DeviceId, artifact: ArtifactId) {
         if let Some(entry) = self.entries.get_mut(&(gateway, artifact)) {
             entry.pending.clear();
             entry.in_flight = None;
@@ -670,7 +662,7 @@ impl ArtifactStore {
     pub fn resolve_retry_mine(
         &mut self,
         gateway: DeviceId,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
     ) -> Result<(), String> {
         let Some(entry) = self.entries.get_mut(&(gateway, artifact)) else {
             return Ok(());
@@ -699,7 +691,7 @@ impl ArtifactStore {
         Ok(())
     }
 
-    fn pending_path(&self, gateway: DeviceId, artifact: LivingArtifactId) -> Option<PathBuf> {
+    fn pending_path(&self, gateway: DeviceId, artifact: ArtifactId) -> Option<PathBuf> {
         Some(
             self.pending_dir
                 .as_ref()?
@@ -710,14 +702,14 @@ impl ArtifactStore {
     fn load_persisted_pending(
         &self,
         gateway: DeviceId,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
     ) -> Option<PersistedPending> {
         let path = self.pending_path(gateway, artifact)?;
         let raw = fs::read_to_string(path).ok()?;
         serde_json::from_str(&raw).ok()
     }
 
-    fn persist_pending(&self, gateway: DeviceId, artifact: LivingArtifactId) -> Result<(), String> {
+    fn persist_pending(&self, gateway: DeviceId, artifact: ArtifactId) -> Result<(), String> {
         let Some(path) = self.pending_path(gateway, artifact) else {
             return Ok(());
         };
@@ -789,16 +781,16 @@ fn blob_path(root: &Path, hash: &str) -> PathBuf {
 mod tests {
     use super::*;
     use meh_proto::{
+        artifact::{ArtifactKind, ArtifactScope},
         id::ThreadId,
-        living_artifact::{LivingArtifactKind, LivingArtifactScope},
     };
     use meh_testing::TestDir;
 
-    fn sample_summary(id: LivingArtifactId, rev: u64, version: u64) -> LivingArtifactSummary {
-        LivingArtifactSummary {
+    fn sample_summary(id: ArtifactId, rev: u64, version: u64) -> ArtifactSummary {
+        ArtifactSummary {
             id,
-            kind: LivingArtifactKind::Widget,
-            scope: LivingArtifactScope::Thread(ThreadId::made_at(1)),
+            kind: ArtifactKind::Widget,
+            scope: ArtifactScope::Thread(ThreadId::made_at(1)),
             name: "Map".into(),
             icon: None,
             latest_version: version,
@@ -816,7 +808,7 @@ mod tests {
     fn durable_queue_coalesces_survives_restart_and_preserves_conflicts() {
         let dir = TestDir::new();
         let gw = DeviceId::made_at(1);
-        let art = LivingArtifactId::made_at(2);
+        let art = ArtifactId::made_at(2);
 
         let mut store = ArtifactStore::on_disk(dir.join("cache"), dir.join("data"));
         let generation = store.subscribe(gw, art);
@@ -824,7 +816,7 @@ mod tests {
             gw,
             art,
             generation,
-            LivingArtifactEvent::Snapshot {
+            ArtifactEvent::Snapshot {
                 summary: sample_summary(art, 1, 2),
                 state: json!({"zoom": 1, "deposits": false}),
                 diagnostics: vec![],
@@ -921,7 +913,7 @@ mod tests {
     fn submitted_mutation_is_frozen_across_transport_error_and_restart() {
         let dir = TestDir::new();
         let gw = DeviceId::made_at(1);
-        let art = LivingArtifactId::made_at(9);
+        let art = ArtifactId::made_at(9);
 
         let mut store = ArtifactStore::on_disk(dir.join("cache"), dir.join("data"));
         let generation = store.subscribe(gw, art);
@@ -929,7 +921,7 @@ mod tests {
             gw,
             art,
             generation,
-            LivingArtifactEvent::Snapshot {
+            ArtifactEvent::Snapshot {
                 summary: sample_summary(art, 1, 1),
                 state: json!({"a": 0, "b": 0}),
                 diagnostics: vec![],
@@ -975,14 +967,14 @@ mod tests {
     #[test]
     fn ack_preserves_intervening_sse_conflict_and_ignores_stale_reads_after_delete() {
         let gw = DeviceId::made_at(1);
-        let art = LivingArtifactId::made_at(10);
+        let art = ArtifactId::made_at(10);
         let mut store = ArtifactStore::memory();
         let generation = store.subscribe(gw, art);
         store.apply_event(
             gw,
             art,
             generation,
-            LivingArtifactEvent::Snapshot {
+            ArtifactEvent::Snapshot {
                 summary: sample_summary(art, 10, 1),
                 state: json!({"x": 0}),
                 diagnostics: vec![],
@@ -1015,7 +1007,7 @@ mod tests {
             gw,
             art,
             generation,
-            LivingArtifactEvent::StateUpdated {
+            ArtifactEvent::StateUpdated {
                 state_rev: 12,
                 state_schema_version: 1,
                 state: json!({"x": 99}),
@@ -1038,7 +1030,7 @@ mod tests {
             gw,
             art,
             generation,
-            LivingArtifactEvent::StateUpdated {
+            ArtifactEvent::StateUpdated {
                 state_rev: 12,
                 state_schema_version: 1,
                 state: json!({"x": 99}),
@@ -1046,7 +1038,7 @@ mod tests {
         );
         assert_eq!(ignored, ApplyEventResult::Ignored);
 
-        let deleted = store.apply_event(gw, art, generation, LivingArtifactEvent::Deleted);
+        let deleted = store.apply_event(gw, art, generation, ArtifactEvent::Deleted);
         assert!(matches!(
             deleted,
             ApplyEventResult::Applied(ArtifactEventEffect { deleted: true, .. })
@@ -1054,9 +1046,9 @@ mod tests {
         store.apply_read_reply(
             gw,
             art,
-            ReadLivingArtifactReply {
+            ReadArtifactReply {
                 summary: sample_summary(art, 12, 1),
-                version: LivingArtifactVersion {
+                version: ArtifactVersion {
                     version: 1,
                     files: BTreeMap::new(),
                     state_schema_version: 1,
@@ -1087,13 +1079,13 @@ mod tests {
         assert!(fresh.known_hashes().contains(&hash));
 
         let gw = DeviceId::made_at(1);
-        let art = LivingArtifactId::made_at(3);
+        let art = ArtifactId::made_at(3);
         let generation = fresh.subscribe(gw, art);
         fresh.apply_event(
             gw,
             art,
             generation,
-            LivingArtifactEvent::Snapshot {
+            ArtifactEvent::Snapshot {
                 summary: sample_summary(art, 5, 2),
                 state: json!({"v": 5}),
                 diagnostics: vec![],
@@ -1104,7 +1096,7 @@ mod tests {
                 gw,
                 art,
                 generation,
-                LivingArtifactEvent::StateUpdated {
+                ArtifactEvent::StateUpdated {
                     state_rev: 4,
                     state_schema_version: 1,
                     state: json!({"v": 4}),
@@ -1116,7 +1108,7 @@ mod tests {
             gw,
             art,
             generation,
-            LivingArtifactEvent::Snapshot {
+            ArtifactEvent::Snapshot {
                 summary: sample_summary(art, 2, 2),
                 state: json!({"v": 2}),
                 diagnostics: vec![],
@@ -1131,7 +1123,7 @@ mod tests {
     #[test]
     fn two_views_share_artifact_events_and_isolate_in_flight_ownership() {
         let gw = DeviceId::made_at(1);
-        let art = LivingArtifactId::made_at(11);
+        let art = ArtifactId::made_at(11);
         let mut store = ArtifactStore::memory();
         let view_a = store.subscribe(gw, art);
         let view_b = store.subscribe(gw, art);
@@ -1142,7 +1134,7 @@ mod tests {
                 gw,
                 art,
                 view_a,
-                LivingArtifactEvent::Snapshot {
+                ArtifactEvent::Snapshot {
                     summary: sample_summary(art, 1, 1),
                     state: json!({"n": 1}),
                     diagnostics: vec![],
@@ -1155,7 +1147,7 @@ mod tests {
                 gw,
                 art,
                 view_b,
-                LivingArtifactEvent::StateUpdated {
+                ArtifactEvent::StateUpdated {
                     state_rev: 2,
                     state_schema_version: 1,
                     state: json!({"n": 2}),
@@ -1190,7 +1182,7 @@ mod tests {
                 gw,
                 art,
                 view_a,
-                LivingArtifactEvent::StateUpdated {
+                ArtifactEvent::StateUpdated {
                     state_rev: 3,
                     state_schema_version: 1,
                     state: json!({"n": 3}),
@@ -1203,7 +1195,7 @@ mod tests {
                 gw,
                 art,
                 view_b,
-                LivingArtifactEvent::StateUpdated {
+                ArtifactEvent::StateUpdated {
                     state_rev: 3,
                     state_schema_version: 1,
                     state: json!({"n": 3}),

@@ -1,14 +1,13 @@
 use super::{
     Listed, StartThread, ThreadCommand, UsableProfile,
+    artifacts::{
+        CreateArtifactReply, CreateArtifactRequest, EditArtifactReply, EditArtifactRequest,
+        EvalArtifactOutcome, WorkerEvalArtifactRequest, WorkerListArtifactsRequest,
+        WorkerManageArtifactRequest, WorkerMutateArtifactStateRequest, WorkerReadArtifactReply,
+        WorkerReadArtifactRequest,
+    },
     file_transfer::FileBundle,
     gateway_rpc::{Commits, Describe, Finished},
-    living_artifacts::{
-        CreateLivingArtifactReply, CreateLivingArtifactRequest, EditLivingArtifactReply,
-        EditLivingArtifactRequest, EvalLivingArtifactOutcome, WorkerEvalLivingArtifactRequest,
-        WorkerListLivingArtifactsRequest, WorkerManageLivingArtifactRequest,
-        WorkerMutateLivingArtifactStateRequest, WorkerReadLivingArtifactReply,
-        WorkerReadLivingArtifactRequest,
-    },
     mismatches::NumberedMismatch,
     permissions::PermissionAnswer,
     skills::SkillIs,
@@ -191,24 +190,24 @@ requests! {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             icon: Option<super::spaces::SpaceIconChange>,
         } => super::spaces::UpdatedSpace;
-        CreateLivingArtifact {
-            request: Box<CreateLivingArtifactRequest>,
-        } => CreateLivingArtifactReply;
-        EditLivingArtifact {
-            request: Box<EditLivingArtifactRequest>,
-        } => EditLivingArtifactReply;
-        ReadLivingArtifact {
-            request: WorkerReadLivingArtifactRequest,
-        } => WorkerReadLivingArtifactReply;
-        MutateLivingArtifactState {
-            request: Box<WorkerMutateLivingArtifactStateRequest>,
-        } => meh_proto::living_artifact::StateMutationOutcome;
-        ListLivingArtifacts {
-            request: WorkerListLivingArtifactsRequest,
-        } => Vec<meh_proto::living_artifact::LivingArtifactSummary>;
-        ManageLivingArtifact {
-            request: WorkerManageLivingArtifactRequest,
-        } => meh_proto::living_artifact::LivingArtifactSummary;
+        CreateArtifact {
+            request: Box<CreateArtifactRequest>,
+        } => CreateArtifactReply;
+        EditArtifact {
+            request: Box<EditArtifactRequest>,
+        } => EditArtifactReply;
+        ReadArtifact {
+            request: WorkerReadArtifactRequest,
+        } => WorkerReadArtifactReply;
+        MutateArtifactState {
+            request: Box<WorkerMutateArtifactStateRequest>,
+        } => meh_proto::artifact::StateMutationOutcome;
+        ListArtifacts {
+            request: WorkerListArtifactsRequest,
+        } => Vec<meh_proto::artifact::ArtifactSummary>;
+        ManageArtifact {
+            request: WorkerManageArtifactRequest,
+        } => meh_proto::artifact::ArtifactSummary;
         ListAutomations {
             thread: ThreadId,
             owner: ThreadTarget,
@@ -230,9 +229,9 @@ requests! {
             run: AutomationRunId,
             report: Box<super::automations::AutomationReportInput>,
         } => super::automations::AutomationReportReply;
-        EvalLivingArtifact {
-            request: Box<WorkerEvalLivingArtifactRequest>,
-        } => EvalLivingArtifactOutcome;
+        EvalArtifact {
+            request: Box<WorkerEvalArtifactRequest>,
+        } => EvalArtifactOutcome;
         Describe;
         Commits;
         Finished;

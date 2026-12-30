@@ -5,11 +5,11 @@ pub use bundle::*;
 pub use queries::*;
 
 use crate::{
-    id::{LivingArtifactId, ThreadId},
-    living_artifact::{
+    artifact::{
         MAX_ARTIFACT_MESSAGE_BYTES, MAX_DIAGNOSTIC_MESSAGE_BYTES, MAX_DIAGNOSTIC_SOURCE_BYTES,
         StateOp, sanitize_diagnostic_text,
     },
+    id::{ArtifactId, ThreadId},
     ui::html_page::{Platform, Theme, is_hidden_format_char, sanitize_prompt},
 };
 use serde::{Deserialize, Serialize};
@@ -74,7 +74,7 @@ pub enum ArtifactRequest {
     OpenArtifact {
         #[cfg_attr(feature = "typescript", ts(type = "number"))]
         id: u64,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
     },
     OpenFile {
         #[cfg_attr(feature = "typescript", ts(type = "number"))]

@@ -1,5 +1,5 @@
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
-use meh_proto::living_artifact::MAX_BUNDLE_BYTES;
+use meh_proto::artifact::MAX_BUNDLE_BYTES;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
@@ -253,7 +253,7 @@ mod tests {
         let dir = meh_testing::TestDir::new();
         let store = BlobStore::new(dir.as_path().join("artifacts"));
 
-        let payload = b"<html><body>hello living artifact</body></html>";
+        let payload = b"<html><body>hello artifact</body></html>";
         let hash = store.put(payload).unwrap();
         assert!(is_valid_sha256_hex(&hash));
         assert_eq!(store.put(payload).unwrap(), hash);

@@ -439,7 +439,7 @@ export type ReplyTarget =
   | { "is": "message", id: Id, seq: number }
   | { "is": "block", at: At, name?: string }
   | { "is": "file", path: string, name?: string }
-  | { "is": "living_artifact", id: Id, name?: string }
+  | { "is": "artifact", id: Id, name?: string }
   | { "is": "unknown" };
 
 export type ReplyTo = {

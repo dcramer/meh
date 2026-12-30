@@ -1,6 +1,6 @@
 use crate::{ArtifactHost, mcp::ToolOutput, parse_artifact_id};
-use meh_link::api::living_artifacts::{ManageArtifactAction, WorkerManageLivingArtifactRequest};
-use meh_proto::living_artifact::{MAX_ICON_BYTES, MAX_NAME_LEN, normalize_name};
+use meh_link::api::artifacts::{ManageArtifactAction, WorkerManageArtifactRequest};
+use meh_proto::artifact::{MAX_ICON_BYTES, MAX_NAME_LEN, normalize_name};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -163,7 +163,7 @@ pub(crate) async fn execute(
         }
         other => return Err(format!("unknown manage action: {other}")),
     };
-    let req = WorkerManageLivingArtifactRequest {
+    let req = WorkerManageArtifactRequest {
         thread: host.thread(),
         artifact,
         action,

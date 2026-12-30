@@ -7,7 +7,6 @@ use super::{
 };
 use crate::{copy::sentence, rpc::RpcRequest, search::Results};
 use meh_proto::{
-    artifact::{Artifact, ArtifactRef},
     cached::Cached,
     compact_events::Turn,
     compat_serde::lenient_de,
@@ -20,6 +19,7 @@ use meh_proto::{
         SpaceId, SuggestionId, ThreadId, WaitId,
     },
     pr::PrDetail,
+    shown_item::{ShownItem, ShownItemRef},
     thread::{ActivityLog, Summary, ThreadTarget},
     ui::{Shown, Tab},
     widget::Widget,
@@ -157,7 +157,7 @@ pub struct There {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub also_pushed: Vec<AlsoPushed>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub newest: Vec<Artifact>,
+    pub newest: Vec<ShownItem>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub screens: Vec<ScreenRef>,
 }
@@ -331,7 +331,7 @@ pub struct ListThings {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub words: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before: Option<ArtifactRef>,
+    pub before: Option<ShownItemRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
 }
@@ -351,10 +351,10 @@ impl ListThings {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThingPage {
-    pub items: Vec<Artifact>,
+    pub items: Vec<ShownItem>,
     pub total: usize,
     #[serde(default)]
-    pub next: Option<ArtifactRef>,
+    pub next: Option<ShownItemRef>,
 }
 
 endpoint!(ListThings: GET "/v2/threads/{thread}/things" (thread), Read => ThingPage);
@@ -585,7 +585,7 @@ pub struct HeldMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Sender>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub artifact: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
+    pub artifact: Option<meh_proto::artifact::ArtifactMessageOrigin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked_by: Option<DeviceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

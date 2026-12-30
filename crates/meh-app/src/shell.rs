@@ -69,7 +69,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     extension::ExtensionId,
-    id::{ConnectorId, DeviceId, KeyId, LivingArtifactId, ProfileId, ProjectId, ThreadId},
+    id::{ArtifactId, ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, ThreadId},
     thread::ThreadTarget,
 };
 use pending_thread::{By, Coming, returning_to};
@@ -103,7 +103,7 @@ pub enum At {
     ExtensionSettings(ExtensionId),
     ExtensionRepositories,
     PageOfAccount(ExtensionId, Option<meh_proto::extension::PageId>),
-    Artifact(LivingArtifactId),
+    Artifact(ArtifactId),
     Notifications,
     Automations,
     Activity,
@@ -191,7 +191,7 @@ impl At {
                 .whose()
                 .is_some_and(|its| connectors::row_of(index, its).is_some()),
             Self::PageOfAccount(id, _) => state.has_on(id.as_str()),
-            Self::Artifact(id) => index.living_artifacts.contains_key(&id),
+            Self::Artifact(id) => index.artifacts.contains_key(&id),
             Self::Skills(mark) => skills::marked(index, mark).is_some(),
             Self::Device(id) | Self::ThreadsOn(id) => state.devices.contains_key(&id),
             _ => true,
@@ -277,10 +277,7 @@ pub struct Shell {
         std::collections::HashSet<(ThreadId, crate::composer::AmbientSuppressionKey)>,
     pub talk: Option<Talk>,
     pub talk_key: TalkKey,
-    pub(crate) standalone_artifact: Option<(
-        LivingArtifactId,
-        crate::cards::living_artifact::LivingArtifactCard,
-    )>,
+    pub(crate) standalone_artifact: Option<(ArtifactId, crate::cards::artifact::ArtifactCard)>,
     launching: Option<StartupTrace>,
 }
 
@@ -874,7 +871,7 @@ impl Shell {
                     .hub
                     .read(cx)
                     .index
-                    .living_artifacts
+                    .artifacts
                     .get(&id)
                     .map(|its| its.name.clone()),
                 _ => None,
@@ -1305,7 +1302,7 @@ impl Shell {
             At::New(target) => target.is_none_or(|its| hub.index.state.has_target(its)),
             At::Extension(project, id, page) => exists(*project) && pages.get(*id, *page).is_some(),
             At::PageOfAccount(id, page) => pages.of_account(*id, *page).is_some(),
-            At::Artifact(id) => hub.index.living_artifacts.contains_key(id),
+            At::Artifact(id) => hub.index.artifacts.contains_key(id),
             _ => false,
         });
         match there {
@@ -1508,7 +1505,7 @@ impl Shell {
                 .hub
                 .read(cx)
                 .index
-                .living_artifacts
+                .artifacts
                 .get(&id)
                 .map(|its| its.name.clone()),
             _ => None,
@@ -1778,8 +1775,8 @@ impl Shell {
                 kind,
                 in_tab,
             } => {
-                let thing = meh_proto::artifact::Artifact {
-                    at: meh_proto::artifact::ArtifactRef {
+                let thing = meh_proto::shown_item::ShownItem {
+                    at: meh_proto::shown_item::ShownItemRef {
                         seq: at.seq,
                         index: at.index,
                     },

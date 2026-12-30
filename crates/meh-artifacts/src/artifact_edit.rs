@@ -1,6 +1,6 @@
 use crate::{ArtifactHost, mcp::ToolOutput, parse_artifact_id, state_op_schema};
-use meh_link::{api::living_artifacts::EditLivingArtifactRequest, pairing::Bytes};
-use meh_proto::living_artifact::{FileEdit, INDEX_HTML, StateOp, validate_rel_path};
+use meh_link::{api::artifacts::EditArtifactRequest, pairing::Bytes};
+use meh_proto::artifact::{FileEdit, INDEX_HTML, StateOp, validate_rel_path};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -168,7 +168,7 @@ pub(crate) async fn execute(
                 .to_owned(),
         );
     }
-    let req = EditLivingArtifactRequest {
+    let req = EditArtifactRequest {
         thread: host.thread(),
         artifact,
         expected_version: input.expected_version,

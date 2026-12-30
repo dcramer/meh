@@ -15,7 +15,7 @@ use meh_client::{
     tabs::Key,
     webview_inbound::{BlockRef, GalleryItem},
 };
-use meh_proto::{artifact::ArtifactRef, cards::Kind, event::ReplyTo, id::ThreadId};
+use meh_proto::{cards::Kind, event::ReplyTo, id::ThreadId, shown_item::ShownItemRef};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -484,7 +484,7 @@ impl OpenCard for MediaCard {
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| view.title.clone());
                 Some(ReplyTo::open_block(
-                    ArtifactRef {
+                    ShownItemRef {
                         seq: *seq,
                         index: *index,
                     },
@@ -518,7 +518,7 @@ impl OpenCard for MediaCard {
                         name
                     };
                     return Some(ReplyTo::open_block(
-                        ArtifactRef {
+                        ShownItemRef {
                             seq: entry.at.seq,
                             index: entry.at.index,
                         },
@@ -527,7 +527,7 @@ impl OpenCard for MediaCard {
                 }
                 match items.get(view.current_gallery_at(cx))? {
                     GalleryItem::Block { at } => Some(ReplyTo::open_block(
-                        ArtifactRef {
+                        ShownItemRef {
                             seq: at.seq,
                             index: at.index,
                         },

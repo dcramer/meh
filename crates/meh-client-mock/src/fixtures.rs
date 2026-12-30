@@ -35,7 +35,6 @@ use meh_link::{
     trust_alert::TrustAlert,
 };
 use meh_proto::{
-    artifact::Artifact,
     content::{Block, Data, Looks, Size as ImageSize},
     event::{
         Archived, Checks, Event, EventKind, FileChange, ModelChoice, PlanItem, PlanStatus, PrState,
@@ -45,6 +44,7 @@ use meh_proto::{
     pr::{PrCard, PrId, Size as PrSize},
     profile::{Account, Harness, Model},
     quota::Reading,
+    shown_item::ShownItem,
     thread::{Summary, ThreadTarget},
 };
 use std::{
@@ -176,7 +176,7 @@ impl ThreadLog {
 
     fn there(&self) -> There {
         let shown = in_events(&self.events).into_iter();
-        let newest = shown.filter(Artifact::is_opened_for_you).take(NEWEST);
+        let newest = shown.filter(ShownItem::is_opened_for_you).take(NEWEST);
         let screens = screen::open(self).all;
         There {
             newest: newest.collect(),

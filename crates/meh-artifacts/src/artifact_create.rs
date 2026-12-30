@@ -1,7 +1,7 @@
 use crate::{ArtifactHost, mcp::ToolOutput};
-use meh_link::{api::living_artifacts::CreateLivingArtifactRequest, pairing::Bytes};
-use meh_proto::living_artifact::{
-    INDEX_HTML, LivingArtifactKind, MAX_ICON_BYTES, MAX_NAME_LEN, normalize_name, validate_rel_path,
+use meh_link::{api::artifacts::CreateArtifactRequest, pairing::Bytes};
+use meh_proto::artifact::{
+    ArtifactKind, INDEX_HTML, MAX_ICON_BYTES, MAX_NAME_LEN, normalize_name, validate_rel_path,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -153,10 +153,10 @@ pub(crate) async fn execute(
         .map(|k| k.trim().to_owned())
         .filter(|k| !k.is_empty())
         .or_else(|| host.call_id().map(str::to_owned));
-    let req = CreateLivingArtifactRequest {
+    let req = CreateArtifactRequest {
         thread: host.thread(),
         scope,
-        kind: LivingArtifactKind::Widget,
+        kind: ArtifactKind::Widget,
         name,
         icon: input
             .icon

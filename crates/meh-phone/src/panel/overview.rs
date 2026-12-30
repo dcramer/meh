@@ -23,8 +23,8 @@ use meh_link::{
     thread_search,
 };
 use meh_proto::{
-    artifact::{Artifact, ArtifactRef, Kind},
     id::ThreadId,
+    shown_item::{Kind, ShownItem, ShownItemRef},
     ui::Glance,
 };
 use serde::Deserialize;
@@ -87,7 +87,7 @@ impl Listing {
     }
 }
 
-pub fn is_only_for_a_computer(thing: &Artifact) -> bool {
+pub fn is_only_for_a_computer(thing: &ShownItem) -> bool {
     thing.kind == Kind::Page && thing.url.as_deref().is_some_and(is_local)
 }
 
@@ -102,7 +102,7 @@ fn is_local(url: &str) -> bool {
 }
 
 fn for_a_phone(page: &ThingPage) -> ThingPage {
-    let is_shown = |thing: &&Artifact| !is_only_for_a_computer(thing);
+    let is_shown = |thing: &&ShownItem| !is_only_for_a_computer(thing);
     let items: Vec<_> = page.items.iter().filter(is_shown).cloned().collect();
     let left_out = page.items.len() - items.len();
     ThingPage {
@@ -314,10 +314,10 @@ impl Overview {
             .into_iter()
             .map(|summary| {
                 let scope = match summary.scope {
-                    meh_proto::living_artifact::LivingArtifactScope::Thread(_) => "",
-                    meh_proto::living_artifact::LivingArtifactScope::Space(_) => "Space",
-                    meh_proto::living_artifact::LivingArtifactScope::Project(_) => "Project",
-                    meh_proto::living_artifact::LivingArtifactScope::Global => "Global",
+                    meh_proto::artifact::ArtifactScope::Thread(_) => "",
+                    meh_proto::artifact::ArtifactScope::Space(_) => "Space",
+                    meh_proto::artifact::ArtifactScope::Project(_) => "Project",
+                    meh_proto::artifact::ArtifactScope::Global => "Global",
                 };
                 json!({
                     "id": summary.id,
@@ -497,7 +497,9 @@ fn rows(all: &[Row], listed: &Listed) -> Vec<Value> {
         let opens = match &tab.key {
             Key::Screen { by, id } => json!({"screen": {"by": by, "id": id}}),
             Key::Page(url) => json!({"url": url}),
-            Key::Block { seq, index } => json!({"thing": ArtifactRef { seq: *seq, index: *index }}),
+            Key::Block { seq, index } => {
+                json!({"thing": ShownItemRef { seq: *seq, index: *index }})
+            }
             Key::Artifact(id) => json!({"artifact": id}),
             Key::Tool(_)
             | Key::Picture(_)

@@ -101,7 +101,7 @@ pub fn fill(path: &Path, those: &[Those]) {
         usage(&db, its);
         devices(&db, its);
         spaces(&db, its);
-        living_artifacts(&db, its);
+        artifacts(&db, its);
         automations(&db, its);
         seed_stored_values(&db, its);
     }
@@ -445,12 +445,12 @@ fn insert_value(db: &Connection, kind: ValueKind, id: impl ToString, value: Valu
     add(db, "kept", row);
 }
 
-fn living_artifacts(db: &Connection, its: &Those) {
-    let artifact = meh_proto::id::LivingArtifactId::made_at(its.number + 20);
+fn artifacts(db: &Connection, its: &Those) {
+    let artifact = meh_proto::id::ArtifactId::made_at(its.number + 20);
     let hash = "a".repeat(64);
     add(
         db,
-        "living_artifacts",
+        "artifacts",
         json!({
             "id": artifact,
             "kind": "widget",
@@ -470,7 +470,7 @@ fn living_artifacts(db: &Connection, its: &Those) {
     );
     add(
         db,
-        "living_artifact_versions",
+        "artifact_versions",
         json!({
             "artifact_id": artifact,
             "version": 1,
@@ -485,7 +485,7 @@ fn living_artifacts(db: &Connection, its: &Those) {
     );
     add(
         db,
-        "living_artifact_state",
+        "artifact_state",
         json!({
             "artifact_id": artifact,
             "state_rev": 1,
@@ -495,7 +495,7 @@ fn living_artifacts(db: &Connection, its: &Those) {
     );
     add(
         db,
-        "living_artifact_receipts",
+        "artifact_receipts",
         json!({
             "artifact_id": artifact,
             "operation_id": "op-1",
@@ -505,7 +505,7 @@ fn living_artifacts(db: &Connection, its: &Those) {
     );
     add(
         db,
-        "living_artifact_diagnostics",
+        "artifact_diagnostics",
         json!({
             "seq": its.number,
             "artifact_id": artifact,

@@ -5,27 +5,26 @@ use crate::{
 };
 use meh_link::{
     api::{
-        LivingArtifacts, News,
-        living_artifacts::{
-            CreateLivingArtifactReply, CreateLivingArtifactRequest, EditLivingArtifactReply,
-            EditLivingArtifactRequest, LivingArtifactEvent, ManageArtifactAction,
-            ReadLivingArtifactReply,
+        Artifacts, News,
+        artifacts::{
+            ArtifactEvent, CreateArtifactReply, CreateArtifactRequest, EditArtifactReply,
+            EditArtifactRequest, ManageArtifactAction, ReadArtifactReply,
         },
     },
     pairing::Bytes,
     rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{
-    id::{LivingArtifactId, ProjectId, SpaceId, ThreadId},
-    living_artifact::{
-        ArtifactDiagnostic, ArtifactFileMeta, ArtifactManifest, INDEX_HTML, LivingArtifactKind,
-        LivingArtifactScope, LivingArtifactSummary, LivingArtifactVersion, MAX_BUNDLE_BYTES,
+    artifact::{
+        ArtifactDiagnostic, ArtifactFileMeta, ArtifactKind, ArtifactManifest, ArtifactScope,
+        ArtifactSummary, ArtifactVersion, INDEX_HTML, MAX_BUNDLE_BYTES,
         MAX_DIAGNOSTIC_MESSAGE_BYTES, MAX_DIAGNOSTIC_SOURCE_BYTES, MAX_DIAGNOSTICS_PER_ARTIFACT,
         MAX_FILES_PER_VERSION, MAX_RECEIPTS_PER_ARTIFACT, RETAINED_CHECKPOINTS, RETAINED_VERSIONS,
         StateMutation, StateMutationOutcome, apply_file_edits, apply_state_ops, guess_mime,
         normalize_icon, normalize_name, sanitize_diagnostic_text, validate_rel_path,
         validate_state_json,
     },
+    id::{ArtifactId, ProjectId, SpaceId, ThreadId},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -41,7 +40,7 @@ struct AppliedReceipt {
     state_schema_version: u32,
 }
 
-pub const TABLES: &str = "CREATE TABLE living_artifacts (
+pub const LEGACY_TABLES: &str = "CREATE TABLE living_artifacts (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL,
     scope_kind TEXT NOT NULL,
@@ -96,12 +95,27 @@ CREATE TABLE living_artifact_diagnostics (
 CREATE INDEX living_artifact_diagnostics_by_artifact
     ON living_artifact_diagnostics (artifact_id, seq);";
 
-pub const SANDBOX_AND_EDITOR: &str = "ALTER TABLE living_artifacts
+pub const LEGACY_SANDBOX_AND_EDITOR: &str = "ALTER TABLE living_artifacts
     ADD COLUMN sandbox_tainted INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE living_artifacts
     ADD COLUMN last_editor_thread TEXT;";
 
-const NOT_FOUND: &str = "living artifact not found";
+pub const RENAME_TO_ARTIFACTS: &str = "ALTER TABLE living_artifacts RENAME TO artifacts;
+DROP INDEX living_artifacts_by_scope;
+DROP INDEX living_artifacts_idempotency;
+CREATE INDEX artifacts_by_scope ON artifacts (scope_kind, scope_id);
+CREATE UNIQUE INDEX artifacts_idempotency
+    ON artifacts (created_by, scope_kind, scope_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
+ALTER TABLE living_artifact_versions RENAME TO artifact_versions;
+ALTER TABLE living_artifact_state RENAME TO artifact_state;
+ALTER TABLE living_artifact_receipts RENAME TO artifact_receipts;
+ALTER TABLE living_artifact_diagnostics RENAME TO artifact_diagnostics;
+DROP INDEX living_artifact_diagnostics_by_artifact;
+CREATE INDEX artifact_diagnostics_by_artifact
+    ON artifact_diagnostics (artifact_id, seq);";
+
+const NOT_FOUND: &str = "artifact not found";
 
 fn bad(msg: impl Into<String>) -> crate::GatewayError {
     RpcError::from(msg.into()).into()
@@ -111,29 +125,29 @@ fn gone(msg: impl Into<String>) -> crate::GatewayError {
     RpcError::new(RpcErrorKind::Gone, msg).into()
 }
 
-pub fn all(db: &Connection) -> Stored<LivingArtifacts> {
+pub fn all(db: &Connection) -> Stored<Artifacts> {
     let mut query = db.prepare(
         "SELECT id, kind, scope_kind, scope_id, name, icon, latest_version,
                 state_schema_version, state_rev, created_at_ms, updated_at_ms, archived_at_ms,
                 EXISTS (
-                    SELECT 1 FROM living_artifact_diagnostics d
-                    WHERE d.artifact_id = living_artifacts.id
-                      AND d.version = living_artifacts.latest_version
+                    SELECT 1 FROM artifact_diagnostics d
+                    WHERE d.artifact_id = artifacts.id
+                      AND d.version = artifacts.latest_version
                 ),
                 sandbox_tainted
-         FROM living_artifacts",
+         FROM artifacts",
     )?;
     let mut rows = query.query([])?;
-    let mut found = LivingArtifacts::new();
+    let mut found = Artifacts::new();
     while let Some(row) = rows.next()? {
-        let read = || -> Stored<(LivingArtifactId, LivingArtifactSummary)> {
-            let artifact_id: LivingArtifactId = id(&text(row, 0)?)?;
-            let kind: LivingArtifactKind = parse(&format!("\"{}\"", text(row, 1)?))?;
-            let scope = LivingArtifactScope::from_parts(&text(row, 2)?, &text(row, 3)?)
+        let read = || -> Stored<(ArtifactId, ArtifactSummary)> {
+            let artifact_id: ArtifactId = id(&text(row, 0)?)?;
+            let kind: ArtifactKind = parse(&format!("\"{}\"", text(row, 1)?))?;
+            let scope = ArtifactScope::from_parts(&text(row, 2)?, &text(row, 3)?)
                 .map_err(StoreError::Unreadable)?;
             let archived: Option<i64> = row.get(11)?;
             let is_sandboxed: i64 = row.get(13)?;
-            let summary = LivingArtifactSummary {
+            let summary = ArtifactSummary {
                 id: artifact_id,
                 kind,
                 scope,
@@ -153,25 +167,25 @@ pub fn all(db: &Connection) -> Stored<LivingArtifacts> {
         match read() {
             Ok((artifact_id, summary)) => drop(found.insert(artifact_id, summary)),
             Err(error) => {
-                meh_telemetry::report!(error, "left a living artifact alone that can't be read")
+                meh_telemetry::report!(error, "left a artifact alone that can't be read")
             }
         }
     }
     Ok(found)
 }
 
-pub fn load_summary(db: &Connection, artifact: LivingArtifactId) -> Result<LivingArtifactSummary> {
+pub fn load_summary(db: &Connection, artifact: ArtifactId) -> Result<ArtifactSummary> {
     let mut query = db
         .prepare(
             "SELECT id, kind, scope_kind, scope_id, name, icon, latest_version,
                     state_schema_version, state_rev, created_at_ms, updated_at_ms, archived_at_ms,
                     EXISTS (
-                        SELECT 1 FROM living_artifact_diagnostics d
-                        WHERE d.artifact_id = living_artifacts.id
-                          AND d.version = living_artifacts.latest_version
+                        SELECT 1 FROM artifact_diagnostics d
+                        WHERE d.artifact_id = artifacts.id
+                          AND d.version = artifacts.latest_version
                     ),
                     sandbox_tainted
-             FROM living_artifacts WHERE id = ?1",
+             FROM artifacts WHERE id = ?1",
         )
         .map_err(StoreError::from)?;
     let row = query
@@ -210,10 +224,10 @@ pub fn load_summary(db: &Connection, artifact: LivingArtifactId) -> Result<Livin
         .optional()
         .map_err(StoreError::from)?
         .ok_or_else(|| gone(NOT_FOUND))?;
-    let artifact_id: LivingArtifactId = id(&row.0)?;
-    let kind: LivingArtifactKind = parse(&format!("\"{}\"", row.1))?;
-    let scope = LivingArtifactScope::from_parts(&row.2, &row.3).map_err(StoreError::Unreadable)?;
-    Ok(LivingArtifactSummary {
+    let artifact_id: ArtifactId = id(&row.0)?;
+    let kind: ArtifactKind = parse(&format!("\"{}\"", row.1))?;
+    let scope = ArtifactScope::from_parts(&row.2, &row.3).map_err(StoreError::Unreadable)?;
+    Ok(ArtifactSummary {
         id: artifact_id,
         kind,
         scope,
@@ -232,14 +246,14 @@ pub fn load_summary(db: &Connection, artifact: LivingArtifactId) -> Result<Livin
 
 pub fn load_version(
     db: &Connection,
-    artifact: LivingArtifactId,
+    artifact: ArtifactId,
     version: u64,
-) -> Result<LivingArtifactVersion> {
+) -> Result<ArtifactVersion> {
     let row = db
         .query_row(
             "SELECT version, files_manifest_json, state_schema_version,
                     state_checkpoint_hash, note, created_at_ms
-             FROM living_artifact_versions
+             FROM artifact_versions
              WHERE artifact_id = ?1 AND version = ?2",
             params![artifact.to_string(), version.cast_signed()],
             |row| {
@@ -263,7 +277,7 @@ pub fn load_version(
         .map_err(StoreError::from)?
         .ok_or_else(|| bad(format!("artifact version {version} not found")))?;
     let files: ArtifactManifest = parse(&row.1)?;
-    Ok(LivingArtifactVersion {
+    Ok(ArtifactVersion {
         version: row.0.cast_unsigned(),
         files,
         state_schema_version: row.2 as u32,
@@ -273,11 +287,11 @@ pub fn load_version(
     })
 }
 
-pub fn load_state(db: &Connection, artifact: LivingArtifactId) -> Result<(u64, u32, Value)> {
+pub fn load_state(db: &Connection, artifact: ArtifactId) -> Result<(u64, u32, Value)> {
     let row = db
         .query_row(
             "SELECT state_rev, state_schema_version, state_json
-             FROM living_artifact_state WHERE artifact_id = ?1",
+             FROM artifact_state WHERE artifact_id = ?1",
             [artifact.to_string()],
             |row| {
                 let rev: i64 = row.get(0)?;
@@ -295,13 +309,13 @@ pub fn load_state(db: &Connection, artifact: LivingArtifactId) -> Result<(u64, u
 
 pub fn load_diagnostics(
     db: &Connection,
-    artifact: LivingArtifactId,
+    artifact: ArtifactId,
     version: u64,
 ) -> Result<Vec<ArtifactDiagnostic>> {
     let mut query = db
         .prepare(
             "SELECT version, message, source, line, at_ms
-             FROM living_artifact_diagnostics
+             FROM artifact_diagnostics
              WHERE artifact_id = ?1 AND version = ?2
              ORDER BY seq DESC
              LIMIT ?3",
@@ -337,7 +351,7 @@ pub fn load_diagnostics(
 
 fn validate_and_store_files(
     blobs: &BlobStore,
-    kind: LivingArtifactKind,
+    kind: ArtifactKind,
     raw_files: &BTreeMap<String, Bytes>,
 ) -> Result<ArtifactManifest> {
     if raw_files.is_empty() {
@@ -362,7 +376,7 @@ fn validate_and_store_files(
         }
         normalized.insert(clean, content.0.as_slice());
     }
-    if kind == LivingArtifactKind::Widget && !normalized.contains_key(INDEX_HTML) {
+    if kind == ArtifactKind::Widget && !normalized.contains_key(INDEX_HTML) {
         return Err(bad("widget artifact must include index.html"));
     }
     let mut manifest = ArtifactManifest::new();
@@ -388,10 +402,7 @@ pub struct PreparedCreate {
     pub checkpoint_hash: String,
 }
 
-pub fn prepare_create(
-    blobs: &BlobStore,
-    req: &CreateLivingArtifactRequest,
-) -> Result<PreparedCreate> {
+pub fn prepare_create(blobs: &BlobStore, req: &CreateArtifactRequest) -> Result<PreparedCreate> {
     let name = normalize_name(&req.name).map_err(bad)?;
     let icon = normalize_icon(req.icon.as_deref()).map_err(bad)?;
     let manifest = validate_and_store_files(blobs, req.kind, &req.files)?;
@@ -413,15 +424,15 @@ pub fn prepare_create(
 
 pub fn create(
     step: &mut Step,
-    req: &CreateLivingArtifactRequest,
+    req: &CreateArtifactRequest,
     prepared: PreparedCreate,
-) -> Result<CreateLivingArtifactReply> {
+) -> Result<CreateArtifactReply> {
     verify_scope_exists(step, req.scope)?;
     if let Some(idem) = req.idempotency_key.as_deref().filter(|s| !s.is_empty()) {
         let existing: Option<String> = step
             .tx()
             .query_row(
-                "SELECT id FROM living_artifacts
+                "SELECT id FROM artifacts
                  WHERE created_by = ?1 AND scope_kind = ?2 AND scope_id = ?3 AND idempotency_key = ?4",
                 params![req.thread.to_string(), req.scope.kind_str(), req.scope.id_str(), idem],
                 |row| row.get(0),
@@ -429,10 +440,10 @@ pub fn create(
             .optional()
             .map_err(StoreError::from)?;
         if let Some(existing_id) = existing {
-            let artifact_id: LivingArtifactId = id(&existing_id)?;
+            let artifact_id: ArtifactId = id(&existing_id)?;
             let summary = load_summary(step.tx(), artifact_id)?;
             let version = load_version(step.tx(), artifact_id, summary.latest_version)?;
-            return Ok(CreateLivingArtifactReply {
+            return Ok(CreateArtifactReply {
                 summary,
                 files: version.files,
                 created: false,
@@ -449,9 +460,9 @@ pub fn create(
     } = prepared;
 
     let now = step.now_ms();
-    let artifact_id = LivingArtifactId::made_at(now);
+    let artifact_id = ArtifactId::made_at(now);
     let kind_str = match req.kind {
-        LivingArtifactKind::Widget => "widget",
+        ArtifactKind::Widget => "widget",
     };
     let is_sandboxed = step
         .index()
@@ -461,7 +472,7 @@ pub fn create(
 
     step.tx()
         .execute(
-            "INSERT INTO living_artifacts (
+            "INSERT INTO artifacts (
                  id, kind, scope_kind, scope_id, name, icon, latest_version,
                  state_schema_version, state_rev, created_by, idempotency_key,
                  created_at_ms, updated_at_ms, archived_at_ms, sandbox_tainted, last_editor_thread
@@ -483,7 +494,7 @@ pub fn create(
 
     step.tx()
         .execute(
-            "INSERT INTO living_artifact_versions (
+            "INSERT INTO artifact_versions (
                  artifact_id, version, files_manifest_json, state_schema_version,
                  state_checkpoint_hash, note, created_at_ms
              ) VALUES (?1, 1, ?2, 1, ?3, NULL, ?4)",
@@ -498,14 +509,14 @@ pub fn create(
 
     step.tx()
         .execute(
-            "INSERT INTO living_artifact_state (
+            "INSERT INTO artifact_state (
                  artifact_id, state_rev, state_schema_version, state_json
              ) VALUES (?1, 0, 1, ?2)",
             params![artifact_id.to_string(), state_json],
         )
         .map_err(StoreError::from)?;
 
-    let summary = LivingArtifactSummary {
+    let summary = ArtifactSummary {
         id: artifact_id,
         kind: req.kind,
         scope: req.scope,
@@ -521,7 +532,7 @@ pub fn create(
         archived_at_ms: None,
     };
     publish_summary(step, &summary);
-    Ok(CreateLivingArtifactReply {
+    Ok(CreateArtifactReply {
         summary,
         files: manifest,
         created: true,
@@ -531,8 +542,8 @@ pub fn create(
 pub fn edit(
     step: &mut Step,
     blobs: &BlobStore,
-    req: &EditLivingArtifactRequest,
-) -> Result<EditLivingArtifactReply> {
+    req: &EditArtifactRequest,
+) -> Result<EditArtifactReply> {
     let summary = load_summary(step.tx(), req.artifact)?;
     if summary.archived_at_ms.is_some() {
         return Err(bad("archived artifact must be restored before editing"));
@@ -599,7 +610,7 @@ pub fn edit(
             "artifact bundle exceeds maximum size of {MAX_BUNDLE_BYTES} bytes"
         )));
     }
-    if summary.kind == LivingArtifactKind::Widget && !next_manifest.contains_key(INDEX_HTML) {
+    if summary.kind == ArtifactKind::Widget && !next_manifest.contains_key(INDEX_HTML) {
         return Err(bad("widget artifact must include index.html"));
     }
 
@@ -667,7 +678,7 @@ pub fn edit(
         let state_json = serde_json::to_string(&state).map_err(|e| bad(e.to_string()))?;
         step.tx()
             .execute(
-                "UPDATE living_artifact_state
+                "UPDATE artifact_state
                  SET state_rev = ?2, state_schema_version = ?3, state_json = ?4
                  WHERE artifact_id = ?1",
                 params![
@@ -683,7 +694,7 @@ pub fn edit(
     let next_version = base_version + 1;
     step.tx()
         .execute(
-            "INSERT INTO living_artifact_versions (
+            "INSERT INTO artifact_versions (
                  artifact_id, version, files_manifest_json, state_schema_version,
                  state_checkpoint_hash, note, created_at_ms
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -707,7 +718,7 @@ pub fn edit(
 
     step.tx()
         .execute(
-            "UPDATE living_artifacts
+            "UPDATE artifacts
              SET latest_version = ?2, state_schema_version = ?3, state_rev = ?4, updated_at_ms = ?5,
                  sandbox_tainted = sandbox_tainted | ?6, last_editor_thread = ?7
              WHERE id = ?1",
@@ -725,7 +736,7 @@ pub fn edit(
 
     prune_old_versions(step.tx(), req.artifact)?;
 
-    let updated = LivingArtifactSummary {
+    let updated = ArtifactSummary {
         latest_version: next_version,
         state_schema_version,
         state_rev,
@@ -738,7 +749,7 @@ pub fn edit(
     emit_event(
         step,
         req.artifact,
-        LivingArtifactEvent::VersionUpdated {
+        ArtifactEvent::VersionUpdated {
             summary: updated.clone(),
         },
     );
@@ -746,14 +757,14 @@ pub fn edit(
         emit_event(
             step,
             req.artifact,
-            LivingArtifactEvent::StateUpdated {
+            ArtifactEvent::StateUpdated {
                 state_rev,
                 state_schema_version,
                 state,
             },
         );
     }
-    Ok(EditLivingArtifactReply {
+    Ok(EditArtifactReply {
         summary: updated,
         files: next_manifest,
     })
@@ -761,7 +772,7 @@ pub fn edit(
 
 pub fn mutate_state(
     step: &mut Step,
-    artifact: LivingArtifactId,
+    artifact: ArtifactId,
     mutation: &StateMutation,
     caller_thread: Option<ThreadId>,
 ) -> Result<StateMutationOutcome> {
@@ -776,7 +787,7 @@ pub fn mutate_state(
     let existing_receipt: Option<String> = step
         .tx()
         .query_row(
-            "SELECT outcome_json FROM living_artifact_receipts
+            "SELECT outcome_json FROM artifact_receipts
              WHERE artifact_id = ?1 AND operation_id = ?2",
             params![artifact.to_string(), mutation.operation_id],
             |row| row.get(0),
@@ -832,7 +843,7 @@ pub fn mutate_state(
 
     step.tx()
         .execute(
-            "UPDATE living_artifact_state
+            "UPDATE artifact_state
              SET state_rev = ?2, state_json = ?3
              WHERE artifact_id = ?1",
             params![artifact.to_string(), next_rev.cast_signed(), state_json],
@@ -846,7 +857,7 @@ pub fn mutate_state(
     }));
     step.tx()
         .execute(
-            "UPDATE living_artifacts
+            "UPDATE artifacts
              SET state_rev = ?2, updated_at_ms = ?3, sandbox_tainted = sandbox_tainted | ?4
              WHERE id = ?1",
             params![
@@ -873,7 +884,7 @@ pub fn mutate_state(
         },
     )?;
 
-    let updated = LivingArtifactSummary {
+    let updated = ArtifactSummary {
         state_rev: next_rev,
         is_sandboxed: summary.is_sandboxed || taint_delta != 0,
         updated_at_ms: now,
@@ -888,7 +899,7 @@ pub fn mutate_state(
     emit_event(
         step,
         artifact,
-        LivingArtifactEvent::StateUpdated {
+        ArtifactEvent::StateUpdated {
             state_rev: next_rev,
             state_schema_version: current_schema,
             state,
@@ -900,10 +911,10 @@ pub fn mutate_state(
 pub fn manage(
     step: &mut Step,
     blobs: &BlobStore,
-    artifact: LivingArtifactId,
+    artifact: ArtifactId,
     action: &ManageArtifactAction,
     actor_thread: Option<ThreadId>,
-) -> Result<LivingArtifactSummary> {
+) -> Result<ArtifactSummary> {
     let summary = load_summary(step.tx(), artifact)?;
     let now = step.now_ms();
     let sandbox_tainted = match actor_thread {
@@ -917,7 +928,7 @@ pub fn manage(
     };
     match action {
         ManageArtifactAction::Promote { target } => {
-            if *target == LivingArtifactScope::Global && (summary.is_sandboxed || sandbox_tainted) {
+            if *target == ArtifactScope::Global && (summary.is_sandboxed || sandbox_tainted) {
                 return Err(bad(
                     "sandboxed artifacts cannot be promoted to global scope",
                 ));
@@ -925,13 +936,13 @@ pub fn manage(
             if *target == summary.scope {
                 return Ok(summary);
             }
-            if matches!(target, LivingArtifactScope::Thread(_)) {
+            if matches!(target, ArtifactScope::Thread(_)) {
                 return Err(bad("cannot move an artifact back to thread scope"));
             }
             verify_scope_exists(step, *target)?;
             step.tx()
                 .execute(
-                    "UPDATE living_artifacts
+                    "UPDATE artifacts
                      SET scope_kind = ?2, scope_id = ?3, idempotency_key = NULL, updated_at_ms = ?4
                      WHERE id = ?1",
                     params![
@@ -942,7 +953,7 @@ pub fn manage(
                     ],
                 )
                 .map_err(StoreError::from)?;
-            let updated = LivingArtifactSummary {
+            let updated = ArtifactSummary {
                 scope: *target,
                 updated_at_ms: now,
                 ..summary
@@ -951,7 +962,7 @@ pub fn manage(
             emit_event(
                 step,
                 artifact,
-                LivingArtifactEvent::VersionUpdated {
+                ArtifactEvent::VersionUpdated {
                     summary: updated.clone(),
                 },
             );
@@ -961,7 +972,7 @@ pub fn manage(
             let archived_at_ms = summary.archived_at_ms.unwrap_or(now);
             step.tx()
                 .execute(
-                    "UPDATE living_artifacts SET archived_at_ms = ?2, updated_at_ms = ?3 WHERE id = ?1",
+                    "UPDATE artifacts SET archived_at_ms = ?2, updated_at_ms = ?3 WHERE id = ?1",
                     params![
                         artifact.to_string(),
                         archived_at_ms.cast_signed(),
@@ -969,7 +980,7 @@ pub fn manage(
                     ],
                 )
                 .map_err(StoreError::from)?;
-            let updated = LivingArtifactSummary {
+            let updated = ArtifactSummary {
                 archived_at_ms: Some(archived_at_ms),
                 updated_at_ms: now,
                 ..summary
@@ -978,7 +989,7 @@ pub fn manage(
             emit_event(
                 step,
                 artifact,
-                LivingArtifactEvent::VersionUpdated {
+                ArtifactEvent::VersionUpdated {
                     summary: updated.clone(),
                 },
             );
@@ -987,11 +998,11 @@ pub fn manage(
         ManageArtifactAction::RestoreArchived => {
             step.tx()
                 .execute(
-                    "UPDATE living_artifacts SET archived_at_ms = NULL, updated_at_ms = ?2 WHERE id = ?1",
+                    "UPDATE artifacts SET archived_at_ms = NULL, updated_at_ms = ?2 WHERE id = ?1",
                     params![artifact.to_string(), now.cast_signed()],
                 )
                 .map_err(StoreError::from)?;
-            let updated = LivingArtifactSummary {
+            let updated = ArtifactSummary {
                 archived_at_ms: None,
                 updated_at_ms: now,
                 ..summary
@@ -1000,7 +1011,7 @@ pub fn manage(
             emit_event(
                 step,
                 artifact,
-                LivingArtifactEvent::VersionUpdated {
+                ArtifactEvent::VersionUpdated {
                     summary: updated.clone(),
                 },
             );
@@ -1014,7 +1025,7 @@ pub fn manage(
             };
             step.tx()
                 .execute(
-                    "UPDATE living_artifacts
+                    "UPDATE artifacts
                      SET name = ?2, icon = ?3, updated_at_ms = ?4,
                          sandbox_tainted = MAX(sandbox_tainted, ?5)
                      WHERE id = ?1",
@@ -1027,7 +1038,7 @@ pub fn manage(
                     ],
                 )
                 .map_err(StoreError::from)?;
-            let updated = LivingArtifactSummary {
+            let updated = ArtifactSummary {
                 name: clean,
                 icon: next_icon,
                 is_sandboxed: summary.is_sandboxed || sandbox_tainted,
@@ -1038,7 +1049,7 @@ pub fn manage(
             emit_event(
                 step,
                 artifact,
-                LivingArtifactEvent::VersionUpdated {
+                ArtifactEvent::VersionUpdated {
                     summary: updated.clone(),
                 },
             );
@@ -1131,7 +1142,7 @@ pub fn manage(
                 let state_json = serde_json::to_string(&state).map_err(|e| bad(e.to_string()))?;
                 step.tx()
                     .execute(
-                        "UPDATE living_artifact_state
+                        "UPDATE artifact_state
                          SET state_rev = ?2, state_schema_version = ?3, state_json = ?4
                          WHERE artifact_id = ?1",
                         params![
@@ -1152,7 +1163,7 @@ pub fn manage(
             ));
             step.tx()
                 .execute(
-                    "INSERT INTO living_artifact_versions (
+                    "INSERT INTO artifact_versions (
                          artifact_id, version, files_manifest_json, state_schema_version,
                          state_checkpoint_hash, note, created_at_ms
                      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -1169,7 +1180,7 @@ pub fn manage(
                 .map_err(StoreError::from)?;
             step.tx()
                 .execute(
-                    "UPDATE living_artifacts
+                    "UPDATE artifacts
                      SET latest_version = ?2, state_schema_version = ?3,
                          state_rev = ?4, updated_at_ms = ?5,
                          sandbox_tainted = MAX(sandbox_tainted, ?6)
@@ -1185,7 +1196,7 @@ pub fn manage(
                 )
                 .map_err(StoreError::from)?;
             prune_old_versions(step.tx(), artifact)?;
-            let updated = LivingArtifactSummary {
+            let updated = ArtifactSummary {
                 latest_version: next_version,
                 state_schema_version,
                 state_rev,
@@ -1198,7 +1209,7 @@ pub fn manage(
             emit_event(
                 step,
                 artifact,
-                LivingArtifactEvent::VersionUpdated {
+                ArtifactEvent::VersionUpdated {
                     summary: updated.clone(),
                 },
             );
@@ -1206,7 +1217,7 @@ pub fn manage(
                 emit_event(
                     step,
                     artifact,
-                    LivingArtifactEvent::StateUpdated {
+                    ArtifactEvent::StateUpdated {
                         state_rev,
                         state_schema_version,
                         state,
@@ -1218,20 +1229,20 @@ pub fn manage(
     }
 }
 
-pub fn delete(step: &mut Step, artifact: LivingArtifactId) -> Result<()> {
+pub fn delete(step: &mut Step, artifact: ArtifactId) -> Result<()> {
     let key = artifact.to_string();
     let changed = step
         .tx()
-        .execute("DELETE FROM living_artifacts WHERE id = ?1", [&key])
+        .execute("DELETE FROM artifacts WHERE id = ?1", [&key])
         .map_err(StoreError::from)?;
     if changed == 0 {
         return Err(gone(NOT_FOUND));
     }
     for sql in [
-        "DELETE FROM living_artifact_versions WHERE artifact_id = ?1",
-        "DELETE FROM living_artifact_state WHERE artifact_id = ?1",
-        "DELETE FROM living_artifact_receipts WHERE artifact_id = ?1",
-        "DELETE FROM living_artifact_diagnostics WHERE artifact_id = ?1",
+        "DELETE FROM artifact_versions WHERE artifact_id = ?1",
+        "DELETE FROM artifact_state WHERE artifact_id = ?1",
+        "DELETE FROM artifact_receipts WHERE artifact_id = ?1",
+        "DELETE FROM artifact_diagnostics WHERE artifact_id = ?1",
     ] {
         step.tx().execute(sql, [&key]).map_err(StoreError::from)?;
     }
@@ -1239,27 +1250,27 @@ pub fn delete(step: &mut Step, artifact: LivingArtifactId) -> Result<()> {
         state.artifacts_pinned.remove(&artifact);
         Ok(())
     })?;
-    step.show(News::LivingArtifact {
+    step.show(News::Artifact {
         artifact,
         summary: None,
     });
     step.change(move |state: &mut State| {
         state.cleanup_deleted(artifact);
     });
-    emit_event(step, artifact, LivingArtifactEvent::Deleted);
+    emit_event(step, artifact, ArtifactEvent::Deleted);
     Ok(())
 }
 
 pub fn plan_keep_for_thread(
     index: &meh_link::api::Index,
     all_below: &[(ThreadId, meh_proto::id::DeviceId)],
-) -> std::result::Result<Vec<(LivingArtifactId, LivingArtifactScope)>, String> {
+) -> std::result::Result<Vec<(ArtifactId, ArtifactScope)>, String> {
     let mut plan = Vec::new();
     for &(thread, _) in all_below {
-        let mut owned: Vec<&LivingArtifactSummary> = index
-            .living_artifacts
+        let mut owned: Vec<&ArtifactSummary> = index
+            .artifacts
             .values()
-            .filter(|a| a.scope == LivingArtifactScope::Thread(thread))
+            .filter(|a| a.scope == ArtifactScope::Thread(thread))
             .collect();
         owned.sort_by_key(|a| a.id);
         for summary in owned {
@@ -1281,14 +1292,14 @@ fn resolve_keep_destination(
     index: &meh_link::api::Index,
     thread: ThreadId,
     is_sandboxed: bool,
-) -> Option<LivingArtifactScope> {
+) -> Option<ArtifactScope> {
     let listed = index.threads.get(&thread)?;
     if let Some(space) = listed
         .automation
         .and_then(|auto| auto.owner.space())
         .filter(|space| index.spaces.get(space).is_some_and(|s| !s.deleting))
     {
-        return Some(LivingArtifactScope::Space(space));
+        return Some(ArtifactScope::Space(space));
     }
     let parent = |id| index.threads.get(&id)?.summary.parent;
     for ancestor in meh_link::api::ancestors(thread, parent) {
@@ -1298,7 +1309,7 @@ fn resolve_keep_destination(
             .and_then(|anc| anc.target.space())
             .filter(|space| index.spaces.get(space).is_some_and(|s| !s.deleting))
         {
-            return Some(LivingArtifactScope::Space(space));
+            return Some(ArtifactScope::Space(space));
         }
     }
     if let Some(project) = listed
@@ -1306,10 +1317,10 @@ fn resolve_keep_destination(
         .project()
         .filter(|project| index.state.projects.contains_key(project))
     {
-        return Some(LivingArtifactScope::Project(project));
+        return Some(ArtifactScope::Project(project));
     }
     if !is_sandboxed {
-        return Some(LivingArtifactScope::Global);
+        return Some(ArtifactScope::Global);
     }
     None
 }
@@ -1317,7 +1328,7 @@ fn resolve_keep_destination(
 pub fn apply_keep_promotions(
     step: &mut Step,
     blobs: &BlobStore,
-    promotions: &[(LivingArtifactId, LivingArtifactScope)],
+    promotions: &[(ArtifactId, ArtifactScope)],
 ) -> Result<()> {
     for &(artifact, target) in promotions {
         manage(
@@ -1361,9 +1372,9 @@ pub fn fit(step: &mut Step) -> Result<()> {
 fn delete_by_scope(step: &mut Step, scope_kind: &str, scope_id: &str) -> Result<()> {
     let mut query = step
         .tx()
-        .prepare("SELECT id FROM living_artifacts WHERE scope_kind = ?1 AND scope_id = ?2")
+        .prepare("SELECT id FROM artifacts WHERE scope_kind = ?1 AND scope_id = ?2")
         .map_err(StoreError::from)?;
-    let ids: Vec<LivingArtifactId> = query
+    let ids: Vec<ArtifactId> = query
         .query_map(params![scope_kind, scope_id], |row| row.get::<_, String>(0))
         .map_err(StoreError::from)?
         .filter_map(|res| res.ok().and_then(|s| s.parse().ok()))
@@ -1375,14 +1386,12 @@ fn delete_by_scope(step: &mut Step, scope_kind: &str, scope_id: &str) -> Result<
     Ok(())
 }
 
-fn verify_scope_exists(step: &Step, scope: LivingArtifactScope) -> Result<()> {
+fn verify_scope_exists(step: &Step, scope: ArtifactScope) -> Result<()> {
     let exists = match scope {
-        LivingArtifactScope::Thread(thread) => step.index().threads.contains_key(&thread),
-        LivingArtifactScope::Space(space) => {
-            step.index().spaces.get(&space).is_some_and(|s| !s.deleting)
-        }
-        LivingArtifactScope::Project(project) => step.settings().projects.contains_key(&project),
-        LivingArtifactScope::Global => true,
+        ArtifactScope::Thread(thread) => step.index().threads.contains_key(&thread),
+        ArtifactScope::Space(space) => step.index().spaces.get(&space).is_some_and(|s| !s.deleting),
+        ArtifactScope::Project(project) => step.settings().projects.contains_key(&project),
+        ArtifactScope::Global => true,
     };
     if !exists {
         return Err(bad("target scope does not exist"));
@@ -1392,13 +1401,13 @@ fn verify_scope_exists(step: &Step, scope: LivingArtifactScope) -> Result<()> {
 
 pub fn load_routing_meta(
     db: &Connection,
-    artifact: LivingArtifactId,
-) -> Result<(LivingArtifactSummary, bool, Option<ThreadId>)> {
+    artifact: ArtifactId,
+) -> Result<(ArtifactSummary, bool, Option<ThreadId>)> {
     let summary = load_summary(db, artifact)?;
     let row: Option<(i64, Option<String>, Option<String>)> = db
         .query_row(
             "SELECT sandbox_tainted, last_editor_thread, created_by
-             FROM living_artifacts WHERE id = ?1",
+             FROM artifacts WHERE id = ?1",
             [artifact.to_string()],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -1414,7 +1423,7 @@ pub fn load_routing_meta(
 }
 
 pub struct RecordedDiagnostic {
-    pub summary: LivingArtifactSummary,
+    pub summary: ArtifactSummary,
     pub diagnostic: ArtifactDiagnostic,
     pub sandbox_tainted: bool,
     pub target_thread: Option<ThreadId>,
@@ -1422,7 +1431,7 @@ pub struct RecordedDiagnostic {
 
 pub fn report_diagnostic(
     step: &mut Step,
-    artifact: LivingArtifactId,
+    artifact: ArtifactId,
     version: u64,
     message: &str,
     source: Option<String>,
@@ -1439,7 +1448,7 @@ pub fn report_diagnostic(
     let now = step.now_ms();
     step.tx()
         .execute(
-            "INSERT INTO living_artifact_diagnostics (artifact_id, version, message, source, line, at_ms)
+            "INSERT INTO artifact_diagnostics (artifact_id, version, message, source, line, at_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 artifact.to_string(),
@@ -1454,10 +1463,10 @@ pub fn report_diagnostic(
 
     step.tx()
         .execute(
-            "DELETE FROM living_artifact_diagnostics
+            "DELETE FROM artifact_diagnostics
              WHERE artifact_id = ?1
                AND seq NOT IN (
-                   SELECT seq FROM living_artifact_diagnostics
+                   SELECT seq FROM artifact_diagnostics
                    WHERE artifact_id = ?1
                    ORDER BY seq DESC
                    LIMIT ?2
@@ -1474,7 +1483,7 @@ pub fn report_diagnostic(
         at_ms: now,
     };
     let updated = if !summary.has_errors {
-        let updated = LivingArtifactSummary {
+        let updated = ArtifactSummary {
             has_errors: true,
             ..summary
         };
@@ -1486,7 +1495,7 @@ pub fn report_diagnostic(
     emit_event(
         step,
         artifact,
-        LivingArtifactEvent::Diagnostic {
+        ArtifactEvent::Diagnostic {
             diagnostic: diagnostic.clone(),
         },
     );
@@ -1498,16 +1507,13 @@ pub fn report_diagnostic(
     }))
 }
 
-pub fn list_versions(
-    db: &Connection,
-    artifact: LivingArtifactId,
-) -> Result<Vec<LivingArtifactVersion>> {
+pub fn list_versions(db: &Connection, artifact: ArtifactId) -> Result<Vec<ArtifactVersion>> {
     let _ = load_summary(db, artifact)?;
     let mut query = db
         .prepare(
             "SELECT version, files_manifest_json, state_schema_version,
                     state_checkpoint_hash, note, created_at_ms
-             FROM living_artifact_versions
+             FROM artifact_versions
              WHERE artifact_id = ?1
              ORDER BY version DESC",
         )
@@ -1524,7 +1530,7 @@ pub fn list_versions(
         let note: Option<String> = row.get(4).map_err(StoreError::from)?;
         let created_at_ms: i64 = row.get(5).map_err(StoreError::from)?;
         let files: ArtifactManifest = parse(&manifest_json)?;
-        versions.push(LivingArtifactVersion {
+        versions.push(ArtifactVersion {
             version: ver.cast_unsigned(),
             files,
             state_schema_version: schema as u32,
@@ -1539,11 +1545,11 @@ pub fn list_versions(
 pub fn read_for_client(
     db: &Connection,
     blobs: &BlobStore,
-    artifact: LivingArtifactId,
+    artifact: ArtifactId,
     version: Option<u64>,
     known_state_rev: Option<u64>,
     known_hashes: &BTreeSet<String>,
-) -> Result<ReadLivingArtifactReply> {
+) -> Result<ReadArtifactReply> {
     let summary = load_summary(db, artifact)?;
     let target_version = version.unwrap_or(summary.latest_version);
     let version_info = load_version(db, artifact, target_version)?;
@@ -1569,10 +1575,10 @@ pub fn read_for_client(
         }
         let raw = blobs
             .get(&meta.hash)?
-            .ok_or_else(|| bad(format!("living artifact blob missing for {path}")))?;
+            .ok_or_else(|| bad(format!("artifact blob missing for {path}")))?;
         missing.insert(meta.hash.clone(), Bytes(raw));
     }
-    Ok(ReadLivingArtifactReply {
+    Ok(ReadArtifactReply {
         summary,
         version: version_info,
         state,
@@ -1583,9 +1589,8 @@ pub fn read_for_client(
 }
 
 pub fn referenced_blobs(db: &Connection) -> Stored<BTreeSet<String>> {
-    let mut query = db.prepare(
-        "SELECT files_manifest_json, state_checkpoint_hash FROM living_artifact_versions",
-    )?;
+    let mut query =
+        db.prepare("SELECT files_manifest_json, state_checkpoint_hash FROM artifact_versions")?;
     let mut rows = query.query([])?;
     let mut hashes = BTreeSet::new();
     while let Some(row) = rows.next()? {
@@ -1611,7 +1616,7 @@ pub fn pack_transfer_blobs(db_path: &Path, blobs: &BlobStore) -> Result<()> {
     }
     let tx = conn.unchecked_transaction().map_err(StoreError::from)?;
     tx.execute(
-        "CREATE TABLE IF NOT EXISTS living_artifact_transfer_blobs (
+        "CREATE TABLE IF NOT EXISTS artifact_transfer_blobs (
              hash TEXT PRIMARY KEY,
              gzip_bytes BLOB NOT NULL
          ) STRICT, WITHOUT ROWID",
@@ -1621,7 +1626,7 @@ pub fn pack_transfer_blobs(db_path: &Path, blobs: &BlobStore) -> Result<()> {
     {
         let mut insert = tx
             .prepare(
-                "INSERT OR REPLACE INTO living_artifact_transfer_blobs (hash, gzip_bytes)
+                "INSERT OR REPLACE INTO artifact_transfer_blobs (hash, gzip_bytes)
                  VALUES (?1, ?2)",
             )
             .map_err(StoreError::from)?;
@@ -1633,7 +1638,7 @@ pub fn pack_transfer_blobs(db_path: &Path, blobs: &BlobStore) -> Result<()> {
                         .map_err(StoreError::from)?;
                 }
                 Ok(None) => {
-                    tracing::warn!(%hash, "skipping missing living artifact blob during gateway transfer");
+                    tracing::warn!(%hash, "skipping missing artifact blob during gateway transfer");
                 }
                 Err(error) => {
                     return Err(error.into());
@@ -1651,7 +1656,7 @@ pub fn unpack_transfer_blobs(tx: &Connection, blobs: &BlobStore) -> Result<()> {
         .query_row(
             "SELECT EXISTS (
                  SELECT 1 FROM sqlite_schema
-                 WHERE type = 'table' AND name = 'living_artifact_transfer_blobs'
+                 WHERE type = 'table' AND name = 'artifact_transfer_blobs'
              )",
             [],
             |row| row.get(0),
@@ -1663,7 +1668,7 @@ pub fn unpack_transfer_blobs(tx: &Connection, blobs: &BlobStore) -> Result<()> {
     let _gc = blobs.hold_gc();
     {
         let mut query = tx
-            .prepare("SELECT hash, gzip_bytes FROM living_artifact_transfer_blobs")
+            .prepare("SELECT hash, gzip_bytes FROM artifact_transfer_blobs")
             .map_err(StoreError::from)?;
         let mut rows = query.query([]).map_err(StoreError::from)?;
         while let Some(row) = rows.next().map_err(StoreError::from)? {
@@ -1672,7 +1677,7 @@ pub fn unpack_transfer_blobs(tx: &Connection, blobs: &BlobStore) -> Result<()> {
             blobs.put_compressed(&hash, &compressed)?;
         }
     }
-    tx.execute("DROP TABLE living_artifact_transfer_blobs", [])
+    tx.execute("DROP TABLE artifact_transfer_blobs", [])
         .map_err(StoreError::from)?;
     Ok(())
 }
@@ -1680,8 +1685,8 @@ pub fn unpack_transfer_blobs(tx: &Connection, blobs: &BlobStore) -> Result<()> {
 fn ensure_live_state_checkpoint(
     db: &Connection,
     blobs: &BlobStore,
-    artifact: LivingArtifactId,
-    summary: &LivingArtifactSummary,
+    artifact: ArtifactId,
+    summary: &ArtifactSummary,
     current_manifest: &ArtifactManifest,
     backup_note: &str,
     now_ms: u64,
@@ -1689,7 +1694,7 @@ fn ensure_live_state_checkpoint(
     let row: Option<(i64, String)> = db
         .query_row(
             "SELECT state_schema_version, state_json
-             FROM living_artifact_state WHERE artifact_id = ?1",
+             FROM artifact_state WHERE artifact_id = ?1",
             [artifact.to_string()],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -1713,7 +1718,7 @@ fn ensure_live_state_checkpoint(
         && latest_ver.state_schema_version == live_schema as u32
     {
         db.execute(
-            "UPDATE living_artifact_versions
+            "UPDATE artifact_versions
              SET state_checkpoint_hash = ?3
              WHERE artifact_id = ?1 AND version = ?2",
             params![
@@ -1727,7 +1732,7 @@ fn ensure_live_state_checkpoint(
     }
     let backup_version = summary.latest_version + 1;
     db.execute(
-        "INSERT INTO living_artifact_versions (
+        "INSERT INTO artifact_versions (
              artifact_id, version, files_manifest_json, state_schema_version,
              state_checkpoint_hash, note, created_at_ms
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -1745,11 +1750,11 @@ fn ensure_live_state_checkpoint(
     Ok(backup_version)
 }
 
-fn load_state_meta(db: &Connection, artifact: LivingArtifactId) -> Result<(u64, u32)> {
+fn load_state_meta(db: &Connection, artifact: ArtifactId) -> Result<(u64, u32)> {
     let row = db
         .query_row(
             "SELECT state_rev, state_schema_version
-             FROM living_artifact_state WHERE artifact_id = ?1",
+             FROM artifact_state WHERE artifact_id = ?1",
             [artifact.to_string()],
             |row| {
                 let rev: i64 = row.get(0)?;
@@ -1765,28 +1770,28 @@ fn load_state_meta(db: &Connection, artifact: LivingArtifactId) -> Result<(u64, 
 
 fn record_receipt(
     db: &Connection,
-    artifact: LivingArtifactId,
+    artifact: ArtifactId,
     operation_id: &str,
     receipt: &AppliedReceipt,
 ) -> Result<()> {
     let next_seq: i64 = db
         .query_row(
-            "SELECT COALESCE(MAX(seq), 0) + 1 FROM living_artifact_receipts WHERE artifact_id = ?1",
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM artifact_receipts WHERE artifact_id = ?1",
             [artifact.to_string()],
             |row| row.get(0),
         )
         .map_err(StoreError::from)?;
     db.execute(
-        "INSERT OR REPLACE INTO living_artifact_receipts (artifact_id, operation_id, seq, outcome_json)
+        "INSERT OR REPLACE INTO artifact_receipts (artifact_id, operation_id, seq, outcome_json)
          VALUES (?1, ?2, ?3, ?4)",
         params![artifact.to_string(), operation_id, next_seq, json(receipt)],
     )
     .map_err(StoreError::from)?;
     db.execute(
-        "DELETE FROM living_artifact_receipts
+        "DELETE FROM artifact_receipts
          WHERE artifact_id = ?1
            AND seq NOT IN (
-               SELECT seq FROM living_artifact_receipts
+               SELECT seq FROM artifact_receipts
                WHERE artifact_id = ?1
                ORDER BY seq DESC
                LIMIT ?2
@@ -1797,18 +1802,18 @@ fn record_receipt(
     Ok(())
 }
 
-fn prune_old_versions(db: &Connection, artifact: LivingArtifactId) -> Result<()> {
+fn prune_old_versions(db: &Connection, artifact: ArtifactId) -> Result<()> {
     db.execute(
-        "DELETE FROM living_artifact_versions
+        "DELETE FROM artifact_versions
          WHERE artifact_id = ?1
            AND version NOT IN (
-               SELECT version FROM living_artifact_versions
+               SELECT version FROM artifact_versions
                WHERE artifact_id = ?1
                ORDER BY version DESC
                LIMIT ?2
            )
            AND version NOT IN (
-               SELECT version FROM living_artifact_versions
+               SELECT version FROM artifact_versions
                WHERE artifact_id = ?1
                  AND state_checkpoint_hash IS NOT NULL
                ORDER BY version DESC
@@ -1824,14 +1829,14 @@ fn prune_old_versions(db: &Connection, artifact: LivingArtifactId) -> Result<()>
     Ok(())
 }
 
-fn publish_summary(step: &mut Step, summary: &LivingArtifactSummary) {
-    step.show(News::LivingArtifact {
+fn publish_summary(step: &mut Step, summary: &ArtifactSummary) {
+    step.show(News::Artifact {
         artifact: summary.id,
         summary: Some(Box::new(summary.clone())),
     });
 }
 
-fn emit_event(step: &mut Step, artifact: LivingArtifactId, event: LivingArtifactEvent) {
+fn emit_event(step: &mut Step, artifact: ArtifactId, event: ArtifactEvent) {
     step.change(move |state: &mut State| {
         state.publish_event(artifact, event);
     });

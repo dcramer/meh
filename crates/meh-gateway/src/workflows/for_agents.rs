@@ -162,42 +162,38 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
             answer(asked, |its| agent.read_space_file(its)).await
         }
         WorkerRequest::UpdateSpace(asked) => answer_now(asked, |its| agent.update_space(its)),
-        WorkerRequest::CreateLivingArtifact(asked) => answer_now(asked, |its| {
-            let check = |index: &Index| {
-                authorization::may_create_living_artifact(index, device, &its.request)
-            };
-            agent.create_living_artifact(&its.request, check)
+        WorkerRequest::CreateArtifact(asked) => answer_now(asked, |its| {
+            let check =
+                |index: &Index| authorization::may_create_artifact(index, device, &its.request);
+            agent.create_artifact(&its.request, check)
         }),
-        WorkerRequest::EditLivingArtifact(asked) => answer_now(asked, |its| {
-            let check = |index: &Index| {
-                authorization::may_edit_living_artifact(index, device, &its.request)
-            };
-            agent.edit_living_artifact(&its.request, check)
+        WorkerRequest::EditArtifact(asked) => answer_now(asked, |its| {
+            let check =
+                |index: &Index| authorization::may_edit_artifact(index, device, &its.request);
+            agent.edit_artifact(&its.request, check)
         }),
-        WorkerRequest::ReadLivingArtifact(asked) => answer_now(asked, |its| {
-            let check = |index: &Index| {
-                authorization::may_read_living_artifact(index, device, &its.request)
-            };
-            agent.read_living_artifact(&its.request, check)
+        WorkerRequest::ReadArtifact(asked) => answer_now(asked, |its| {
+            let check =
+                |index: &Index| authorization::may_read_artifact(index, device, &its.request);
+            agent.read_artifact(&its.request, check)
         }),
-        WorkerRequest::MutateLivingArtifactState(asked) => answer_now(asked, |its| {
+        WorkerRequest::MutateArtifactState(asked) => answer_now(asked, |its| {
             let check = |index: &Index| {
-                authorization::may_mutate_living_artifact_state(index, device, &its.request)
+                authorization::may_mutate_artifact_state(index, device, &its.request)
             };
-            agent.mutate_living_artifact_state(&its.request, check)
+            agent.mutate_artifact_state(&its.request, check)
         }),
-        WorkerRequest::ListLivingArtifacts(asked) => answer_now(asked, |its| {
+        WorkerRequest::ListArtifacts(asked) => answer_now(asked, |its| {
             let check = |index: &Index| {
-                authorization::may_list_living_artifacts(index, device, &its.request)?;
+                authorization::may_list_artifacts(index, device, &its.request)?;
                 Ok(accessible_scopes(index, device, its.request.thread))
             };
-            agent.list_living_artifacts(&its.request, check)
+            agent.list_artifacts(&its.request, check)
         }),
-        WorkerRequest::ManageLivingArtifact(asked) => answer_now(asked, |its| {
-            let check = |index: &Index| {
-                authorization::may_manage_living_artifact(index, device, &its.request)
-            };
-            agent.manage_living_artifact(&its.request, check)
+        WorkerRequest::ManageArtifact(asked) => answer_now(asked, |its| {
+            let check =
+                |index: &Index| authorization::may_manage_artifact(index, device, &its.request);
+            agent.manage_artifact(&its.request, check)
         }),
         WorkerRequest::ListAutomations(asked) => {
             answer_now(asked, |its| agent.list_automations(its.owner))
@@ -211,12 +207,12 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
         WorkerRequest::ReportAutomationRun(asked) => answer_now(asked, |its| {
             agent.report_automation_run(its.thread, its.automation, its.run, *its.report)
         }),
-        WorkerRequest::EvalLivingArtifact(asked) => {
+        WorkerRequest::EvalArtifact(asked) => {
             answer(asked, |its| {
-                let for_check = WorkerRequest::EvalLivingArtifact(its.clone());
+                let for_check = WorkerRequest::EvalArtifact(its.clone());
                 let check = move |index: &Index| may_ask(index, device, &for_check);
                 let request = its.request;
-                async move { agent.eval_living_artifact(&request, check).await }
+                async move { agent.eval_artifact(&request, check).await }
             })
             .await
         }

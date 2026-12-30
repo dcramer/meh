@@ -159,7 +159,7 @@ pub enum WebviewCall {
         subthread: ThreadId,
         at: BlockRef,
         title: String,
-        kind: meh_proto::artifact::Kind,
+        kind: meh_proto::shown_item::Kind,
         #[serde(default)]
         #[cfg_attr(test, ts(optional))]
         in_tab: Option<bool>,

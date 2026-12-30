@@ -1,7 +1,7 @@
 use crate::{
     Gateway, GatewayError, Keep, Result, View, While,
     components::{
-        connectors, exports, github, living_artifacts, skills,
+        artifacts, connectors, exports, github, skills,
         threads::{self, has_heard_from_all},
         usage,
     },
@@ -67,64 +67,63 @@ impl AgentGateway {
         &self.gateway
     }
 
-    pub fn create_living_artifact(
+    pub fn create_artifact(
         &self,
-        req: &meh_link::api::living_artifacts::CreateLivingArtifactRequest,
+        req: &meh_link::api::artifacts::CreateArtifactRequest,
         authorize: impl Fn(&Index) -> Result<()>,
-    ) -> Result<meh_link::api::living_artifacts::CreateLivingArtifactReply> {
-        living_artifacts::create_for_worker(&self.gateway, req, authorize)
+    ) -> Result<meh_link::api::artifacts::CreateArtifactReply> {
+        artifacts::create_for_worker(&self.gateway, req, authorize)
     }
 
-    pub fn edit_living_artifact(
+    pub fn edit_artifact(
         &self,
-        req: &meh_link::api::living_artifacts::EditLivingArtifactRequest,
+        req: &meh_link::api::artifacts::EditArtifactRequest,
         authorize: impl FnOnce(&Index) -> Result<()>,
-    ) -> Result<meh_link::api::living_artifacts::EditLivingArtifactReply> {
-        living_artifacts::edit_for_worker(&self.gateway, req, authorize)
+    ) -> Result<meh_link::api::artifacts::EditArtifactReply> {
+        artifacts::edit_for_worker(&self.gateway, req, authorize)
     }
 
-    pub fn read_living_artifact(
+    pub fn read_artifact(
         &self,
-        req: &meh_link::api::living_artifacts::WorkerReadLivingArtifactRequest,
+        req: &meh_link::api::artifacts::WorkerReadArtifactRequest,
         authorize: impl FnOnce(&Index) -> Result<()>,
-    ) -> Result<meh_link::api::living_artifacts::WorkerReadLivingArtifactReply> {
-        living_artifacts::read_for_worker(&self.gateway, req, authorize)
+    ) -> Result<meh_link::api::artifacts::WorkerReadArtifactReply> {
+        artifacts::read_for_worker(&self.gateway, req, authorize)
     }
 
-    pub fn mutate_living_artifact_state(
+    pub fn mutate_artifact_state(
         &self,
-        req: &meh_link::api::living_artifacts::WorkerMutateLivingArtifactStateRequest,
+        req: &meh_link::api::artifacts::WorkerMutateArtifactStateRequest,
         authorize: impl FnOnce(&Index) -> Result<()>,
-    ) -> Result<meh_proto::living_artifact::StateMutationOutcome> {
-        living_artifacts::mutate_state_for_worker(&self.gateway, req, authorize)
+    ) -> Result<meh_proto::artifact::StateMutationOutcome> {
+        artifacts::mutate_state_for_worker(&self.gateway, req, authorize)
     }
 
-    pub fn list_living_artifacts(
+    pub fn list_artifacts(
         &self,
-        req: &meh_link::api::living_artifacts::WorkerListLivingArtifactsRequest,
+        req: &meh_link::api::artifacts::WorkerListArtifactsRequest,
         authorize: impl FnOnce(
             &Index,
-        ) -> Result<
-            std::collections::BTreeSet<meh_proto::living_artifact::LivingArtifactScope>,
-        >,
-    ) -> Result<Vec<meh_proto::living_artifact::LivingArtifactSummary>> {
-        living_artifacts::list_for_worker(&self.gateway, req, authorize)
+        )
+            -> Result<std::collections::BTreeSet<meh_proto::artifact::ArtifactScope>>,
+    ) -> Result<Vec<meh_proto::artifact::ArtifactSummary>> {
+        artifacts::list_for_worker(&self.gateway, req, authorize)
     }
 
-    pub fn manage_living_artifact(
+    pub fn manage_artifact(
         &self,
-        req: &meh_link::api::living_artifacts::WorkerManageLivingArtifactRequest,
+        req: &meh_link::api::artifacts::WorkerManageArtifactRequest,
         authorize: impl FnOnce(&Index) -> Result<()>,
-    ) -> Result<meh_proto::living_artifact::LivingArtifactSummary> {
-        living_artifacts::manage_for_worker(&self.gateway, req, authorize)
+    ) -> Result<meh_proto::artifact::ArtifactSummary> {
+        artifacts::manage_for_worker(&self.gateway, req, authorize)
     }
 
-    pub async fn eval_living_artifact(
+    pub async fn eval_artifact(
         &self,
-        req: &meh_link::api::living_artifacts::WorkerEvalLivingArtifactRequest,
+        req: &meh_link::api::artifacts::WorkerEvalArtifactRequest,
         authorize: impl FnOnce(&Index) -> Result<()>,
-    ) -> Result<meh_link::api::living_artifacts::EvalLivingArtifactOutcome> {
-        living_artifacts::eval_for_worker(&self.gateway, req, authorize).await
+    ) -> Result<meh_link::api::artifacts::EvalArtifactOutcome> {
+        artifacts::eval_for_worker(&self.gateway, req, authorize).await
     }
 
     pub fn device(&self) -> DeviceId {

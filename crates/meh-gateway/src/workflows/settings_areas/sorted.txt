@@ -22,12 +22,12 @@ Only reads
   GetProjectSkills
   GetThreadSkills
   GetUsage
+  ListArtifactVersions
+  ListArtifacts
   ListAutomationRuns
-  ListLivingArtifactVersions
-  ListLivingArtifacts
   LookForRelease
-  ReadLivingArtifact
-  ReadLivingArtifactBlob
+  ReadArtifact
+  ReadArtifactBlob
   TryConnector
 
 Needs a yes
@@ -46,7 +46,7 @@ Needs a yes
   InstallAgent
   KeepTried
   LetTrialRun
-  PinLivingArtifact
+  PinArtifact
   PinPage
   RemoveConnector
   RemoveProfile
@@ -78,8 +78,8 @@ Yours alone
   CreateAutomation
   CreateSpace
   DeclinePermission
+  DeleteArtifact
   DeleteAutomation
-  DeleteLivingArtifact
   DeleteSpace
   DeleteSpaceFile
   DismissAutomationFindings
@@ -176,7 +176,7 @@ A thread's own
   EditGoal
   EditMessage
   FetchFromPort
-  FollowLivingArtifact
+  FollowArtifact
   FollowScreen
   FollowThread
   GetBlob
@@ -187,7 +187,7 @@ A thread's own
   GetThreadUsage
   GetVersion
   GetVideo
-  InspectLivingArtifact
+  InspectArtifact
   InterruptThread
   KeepNote
   KeepThread
@@ -201,11 +201,11 @@ A thread's own
   ListTurns
   LookAtPanel
   LookInFolder
-  ManageLivingArtifact
+  ManageArtifact
   MarkPanelSeen
   MarkUnread
   MoveMessage
-  MutateLivingArtifactState
+  MutateArtifactState
   NoteOpened
   OpenResource
   PinThread
@@ -215,7 +215,7 @@ A thread's own
   RemoveMessage
   RenameThread
   ReplyArtifactEval
-  ReportLivingArtifactDiagnostic
+  ReportArtifactDiagnostic
   RestoreThread
   ResumeGoal
   SayTried

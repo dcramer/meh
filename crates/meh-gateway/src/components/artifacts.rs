@@ -6,8 +6,9 @@ mod tests;
 
 pub use blobs::BlobStore;
 pub use store::{
-    SANDBOX_AND_EDITOR, TABLES, all, apply_keep_promotions, delete_for_space, delete_for_thread,
-    fit, load_routing_meta, pack_transfer_blobs, plan_keep_for_thread, report_diagnostic,
+    LEGACY_SANDBOX_AND_EDITOR, LEGACY_TABLES, RENAME_TO_ARTIFACTS, all, apply_keep_promotions,
+    delete_for_space, delete_for_thread, fit, load_routing_meta, pack_transfer_blobs,
+    plan_keep_for_thread, report_diagnostic,
 };
 
 use crate::{
@@ -23,30 +24,25 @@ use crate::{
 use meh_link::{
     api::{
         Index,
-        endpoint::File,
-        living_artifacts::{
-            ArtifactInspectEvent, ClaimArtifactEval, ClaimArtifactEvalReply,
-            CreateLivingArtifactReply, CreateLivingArtifactRequest, DEFAULT_EVAL_TIMEOUT_MS,
-            DeleteLivingArtifact, EditLivingArtifactReply, EditLivingArtifactRequest,
-            EvalLivingArtifactOutcome, FollowLivingArtifact, InspectLivingArtifact,
-            ListLivingArtifactVersions, ListLivingArtifactVersionsReply, ListLivingArtifacts,
-            ListLivingArtifactsReply, LivingArtifactEvent, MAX_EVAL_SCRIPT_BYTES,
-            MAX_EVAL_TIMEOUT_MS, ManageLivingArtifact, MutateLivingArtifactState,
-            PinLivingArtifact, ReadLivingArtifact, ReadLivingArtifactBlob, ReadLivingArtifactReply,
-            ReplyArtifactEval, UpdateArtifactFrame, WorkerEvalLivingArtifactRequest,
-            WorkerListLivingArtifactsRequest, WorkerManageLivingArtifactRequest,
-            WorkerMutateLivingArtifactStateRequest, WorkerReadLivingArtifactReply,
-            WorkerReadLivingArtifactRequest,
+        artifacts::{
+            ArtifactEvent, ArtifactInspectEvent, ClaimArtifactEval, ClaimArtifactEvalReply,
+            CreateArtifactReply, CreateArtifactRequest, DEFAULT_EVAL_TIMEOUT_MS, DeleteArtifact,
+            EditArtifactReply, EditArtifactRequest, EvalArtifactOutcome, FollowArtifact,
+            InspectArtifact, ListArtifactVersions, ListArtifactVersionsReply, ListArtifacts,
+            ListArtifactsReply, MAX_EVAL_SCRIPT_BYTES, MAX_EVAL_TIMEOUT_MS, ManageArtifact,
+            MutateArtifactState, PinArtifact, ReadArtifact, ReadArtifactBlob, ReadArtifactReply,
+            ReplyArtifactEval, UpdateArtifactFrame, WorkerEvalArtifactRequest,
+            WorkerListArtifactsRequest, WorkerManageArtifactRequest,
+            WorkerMutateArtifactStateRequest, WorkerReadArtifactReply, WorkerReadArtifactRequest,
         },
+        endpoint::File,
     },
     pairing::Bytes,
     rpc::{RpcError, RpcErrorKind},
 };
 use meh_proto::{
-    id::LivingArtifactId,
-    living_artifact::{
-        LivingArtifactScope, LivingArtifactSummary, StateMutationOutcome, validate_rel_path,
-    },
+    artifact::{ArtifactScope, ArtifactSummary, StateMutationOutcome, validate_rel_path},
+    id::ArtifactId,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -61,9 +57,9 @@ const MAX_DIAGNOSTIC_FORWARDS_PER_MIN: usize = 5;
 
 pub struct State {
     blobs: BlobStore,
-    channels: BTreeMap<LivingArtifactId, broadcast::Sender<LivingArtifactEvent>>,
-    diagnostic_seen: BTreeMap<(LivingArtifactId, u64, String), u64>,
-    diagnostic_window: BTreeMap<LivingArtifactId, Vec<u64>>,
+    channels: BTreeMap<ArtifactId, broadcast::Sender<ArtifactEvent>>,
+    diagnostic_seen: BTreeMap<(ArtifactId, u64, String), u64>,
+    diagnostic_window: BTreeMap<ArtifactId, Vec<u64>>,
     inspect: inspect::InspectRegistry,
 }
 
@@ -82,7 +78,7 @@ impl State {
 
     pub fn should_forward_diagnostic(
         &mut self,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         version: u64,
         message: &str,
         at_ms: u64,
@@ -107,37 +103,34 @@ impl State {
         &self.blobs
     }
 
-    pub fn subscribe(
-        &mut self,
-        artifact: LivingArtifactId,
-    ) -> broadcast::Receiver<LivingArtifactEvent> {
+    pub fn subscribe(&mut self, artifact: ArtifactId) -> broadcast::Receiver<ArtifactEvent> {
         self.channels
             .entry(artifact)
             .or_insert_with(|| broadcast::channel(EVENT_CHANNEL_CAPACITY).0)
             .subscribe()
     }
 
-    pub(super) fn publish_event(&mut self, artifact: LivingArtifactId, event: LivingArtifactEvent) {
+    pub(super) fn publish_event(&mut self, artifact: ArtifactId, event: ArtifactEvent) {
         if matches!(
             event,
-            LivingArtifactEvent::VersionUpdated { .. } | LivingArtifactEvent::Deleted
+            ArtifactEvent::VersionUpdated { .. } | ArtifactEvent::Deleted
         ) {
             self.inspect
                 .invalidate_artifact(artifact, "artifact changed");
         }
         if let Some(tx) = self.channels.get(&artifact) {
             let _ = tx.send(event.clone());
-            if matches!(event, LivingArtifactEvent::Deleted) || tx.receiver_count() == 0 {
+            if matches!(event, ArtifactEvent::Deleted) || tx.receiver_count() == 0 {
                 self.channels.remove(&artifact);
             }
         }
     }
 
-    pub(super) fn invalidate_inspect(&mut self, artifact: LivingArtifactId, reason: &str) {
+    pub(super) fn invalidate_inspect(&mut self, artifact: ArtifactId, reason: &str) {
         self.inspect.invalidate_artifact(artifact, reason);
     }
 
-    pub(super) fn cleanup_deleted(&mut self, artifact: LivingArtifactId) {
+    pub(super) fn cleanup_deleted(&mut self, artifact: ArtifactId) {
         self.inspect.remove_artifact(artifact, "artifact deleted");
         self.diagnostic_window.remove(&artifact);
         self.diagnostic_seen.retain(|(id, _, _), _| *id != artifact);
@@ -157,24 +150,26 @@ pub fn routes() -> Routes {
         .on(update_frame_http)
         .on(claim_eval_http)
         .on(reply_eval_http)
-        .live::<FollowLivingArtifact, _, _, _>(follow_http)
-        .live::<InspectLivingArtifact, _, _, _>(inspect_http)
+        .live::<FollowArtifact, _, _, _>(follow_http)
+        .live::<InspectArtifact, _, _, _>(inspect_http)
 }
 
 async fn list_http(
     gateway: Gateway,
     _: Caller,
-    asked: ListLivingArtifacts,
-) -> Result<ListLivingArtifactsReply> {
+    asked: ListArtifacts,
+) -> Result<ListArtifactsReply> {
     let scope = asked.resolved_scope().map_err(RpcError::from)?;
-    if !asked.knows_global_artifacts && scope == Some(LivingArtifactScope::Global) {
+    if !asked.knows_global_artifacts && scope == Some(ArtifactScope::Global) {
         return Err(RpcError::from("client does not support global artifacts").into());
     }
     let artifacts = gateway.with(|core| {
         let view = core.view();
-        let items = view.index().living_artifacts.values().filter(|item| {
-            asked.knows_global_artifacts || item.scope != LivingArtifactScope::Global
-        });
+        let items = view
+            .index()
+            .artifacts
+            .values()
+            .filter(|item| asked.knows_global_artifacts || item.scope != ArtifactScope::Global);
         filter_summaries(
             items,
             scope,
@@ -183,26 +178,22 @@ async fn list_http(
             asked.limit,
         )
     });
-    Ok(ListLivingArtifactsReply { artifacts })
+    Ok(ListArtifactsReply { artifacts })
 }
 
 async fn list_versions_http(
     gateway: Gateway,
     _: Caller,
-    asked: ListLivingArtifactVersions,
-) -> Result<ListLivingArtifactVersionsReply> {
+    asked: ListArtifactVersions,
+) -> Result<ListArtifactVersionsReply> {
     let versions = gateway.with(|core| {
         core.view()
             .read(|db| Ok(store::list_versions(db, asked.artifact)))?
     })?;
-    Ok(ListLivingArtifactVersionsReply { versions })
+    Ok(ListArtifactVersionsReply { versions })
 }
 
-async fn read_http(
-    gateway: Gateway,
-    _: Caller,
-    asked: ReadLivingArtifact,
-) -> Result<ReadLivingArtifactReply> {
+async fn read_http(gateway: Gateway, _: Caller, asked: ReadArtifact) -> Result<ReadArtifactReply> {
     gateway.with(|core| {
         let view = core.view();
         let blobs = view.mine::<State>().blobs().clone();
@@ -219,15 +210,11 @@ async fn read_http(
     })
 }
 
-async fn read_blob_http(
-    gateway: Gateway,
-    _: Caller,
-    asked: ReadLivingArtifactBlob,
-) -> Result<File> {
+async fn read_blob_http(gateway: Gateway, _: Caller, asked: ReadArtifactBlob) -> Result<File> {
     let blobs = gateway.with(|core| core.view().mine::<State>().blobs().clone());
     let raw = blobs
         .get(&asked.hash)?
-        .ok_or_else(|| RpcError::new(RpcErrorKind::Gone, "living artifact blob not found"))?;
+        .ok_or_else(|| RpcError::new(RpcErrorKind::Gone, "artifact blob not found"))?;
     Ok(File {
         mime: "application/octet-stream".to_owned(),
         bytes: Bytes(raw),
@@ -237,7 +224,7 @@ async fn read_blob_http(
 async fn mutate_state_http(
     gateway: Gateway,
     _: Caller,
-    asked: MutateLivingArtifactState,
+    asked: MutateArtifactState,
 ) -> Result<StateMutationOutcome> {
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
@@ -249,8 +236,8 @@ async fn mutate_state_http(
 async fn manage_http(
     gateway: Gateway,
     _: Caller,
-    asked: ManageLivingArtifact,
-) -> Result<LivingArtifactSummary> {
+    asked: ManageArtifact,
+) -> Result<ArtifactSummary> {
     let blobs = gateway.with(|core| core.view().mine::<State>().blobs().clone());
     let _gc = blobs.hold_gc();
     gateway.with(|core| {
@@ -260,14 +247,14 @@ async fn manage_http(
     })
 }
 
-async fn pin_http(gateway: Gateway, caller: Caller, asked: PinLivingArtifact) -> Result<()> {
+async fn pin_http(gateway: Gateway, caller: Caller, asked: PinArtifact) -> Result<()> {
     if !asked.pinned {
         return set(gateway, caller, asked).await;
     }
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
             let summary = store::load_summary(step.tx(), asked.artifact)?;
-            if matches!(summary.scope, LivingArtifactScope::Thread(_)) {
+            if matches!(summary.scope, ArtifactScope::Thread(_)) {
                 return Err(
                     RpcError::from("promote thread-scoped artifacts before pinning").into(),
                 );
@@ -277,7 +264,7 @@ async fn pin_http(gateway: Gateway, caller: Caller, asked: PinLivingArtifact) ->
     })
 }
 
-async fn delete_http(gateway: Gateway, _: Caller, asked: DeleteLivingArtifact) -> Result<()> {
+async fn delete_http(gateway: Gateway, _: Caller, asked: DeleteArtifact) -> Result<()> {
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             store::delete(step, asked.artifact)
@@ -287,27 +274,24 @@ async fn delete_http(gateway: Gateway, _: Caller, asked: DeleteLivingArtifact) -
 
 fn snapshot_and_subscribe(
     gateway: &Gateway,
-    artifact: LivingArtifactId,
-) -> Result<(
-    broadcast::Receiver<LivingArtifactEvent>,
-    LivingArtifactEvent,
-)> {
+    artifact: ArtifactId,
+) -> Result<(broadcast::Receiver<ArtifactEvent>, ArtifactEvent)> {
     gateway.with(|core| -> Result<_> {
-        let snapshot = core.view().read(
-            |db| -> crate::base::db::Stored<Result<LivingArtifactEvent>> {
-                Ok((|| -> Result<LivingArtifactEvent> {
-                    let summary = store::load_summary(db, artifact)?;
-                    let (_, _, state) = store::load_state(db, artifact)?;
-                    let diagnostics =
-                        store::load_diagnostics(db, artifact, summary.latest_version)?;
-                    Ok(LivingArtifactEvent::Snapshot {
-                        summary,
-                        state,
-                        diagnostics,
-                    })
-                })())
-            },
-        )??;
+        let snapshot =
+            core.view()
+                .read(|db| -> crate::base::db::Stored<Result<ArtifactEvent>> {
+                    Ok((|| -> Result<ArtifactEvent> {
+                        let summary = store::load_summary(db, artifact)?;
+                        let (_, _, state) = store::load_state(db, artifact)?;
+                        let diagnostics =
+                            store::load_diagnostics(db, artifact, summary.latest_version)?;
+                        Ok(ArtifactEvent::Snapshot {
+                            summary,
+                            state,
+                            diagnostics,
+                        })
+                    })())
+                })??;
         let rx = core.view().mine_mut::<State>().subscribe(artifact);
         Ok((rx, snapshot))
     })
@@ -316,15 +300,15 @@ fn snapshot_and_subscribe(
 async fn follow_http(
     gateway: Gateway,
     _: Caller,
-    asked: FollowLivingArtifact,
-    listener: Listener<LivingArtifactEvent>,
+    asked: FollowArtifact,
+    listener: Listener<ArtifactEvent>,
 ) -> Result<Goes> {
     let (mut rx, snapshot) = snapshot_and_subscribe(&gateway, asked.artifact)?;
     if !asked.knows_global_artifacts
         && matches!(
             &snapshot,
-            LivingArtifactEvent::Snapshot { summary, .. }
-                if summary.scope == LivingArtifactScope::Global
+            ArtifactEvent::Snapshot { summary, .. }
+                if summary.scope == ArtifactScope::Global
         )
     {
         return Err(RpcError::from("client does not support global artifacts").into());
@@ -344,14 +328,14 @@ async fn follow_http(
                     if !asked.knows_global_artifacts
                         && matches!(
                             &event,
-                            LivingArtifactEvent::VersionUpdated { summary }
-                                if summary.scope == LivingArtifactScope::Global
+                            ArtifactEvent::VersionUpdated { summary }
+                                if summary.scope == ArtifactScope::Global
                         )
                     {
-                        let _ = listener.hears(&LivingArtifactEvent::Deleted).await;
+                        let _ = listener.hears(&ArtifactEvent::Deleted).await;
                         return;
                     }
-                    let deleted = matches!(event, LivingArtifactEvent::Deleted);
+                    let deleted = matches!(event, ArtifactEvent::Deleted);
                     if !listener.hears(&event).await || deleted {
                         return;
                     }
@@ -362,11 +346,11 @@ async fn follow_http(
                             if !asked.knows_global_artifacts
                                 && matches!(
                                     &snap,
-                                    LivingArtifactEvent::Snapshot { summary, .. }
-                                        if summary.scope == LivingArtifactScope::Global
+                                    ArtifactEvent::Snapshot { summary, .. }
+                                        if summary.scope == ArtifactScope::Global
                                 )
                             {
-                                let _ = listener.hears(&LivingArtifactEvent::Deleted).await;
+                                let _ = listener.hears(&ArtifactEvent::Deleted).await;
                                 return;
                             }
                             rx = next_rx;
@@ -397,7 +381,7 @@ fn validate_frame_id(raw: &str) -> Result<()> {
 
 struct FrameDropGuard {
     gateway: Gateway,
-    artifact: LivingArtifactId,
+    artifact: ArtifactId,
     frame_id: String,
     conn_gen: u64,
 }
@@ -417,7 +401,7 @@ impl Drop for FrameDropGuard {
 async fn inspect_http(
     gateway: Gateway,
     caller: Caller,
-    asked: InspectLivingArtifact,
+    asked: InspectArtifact,
     listener: Listener<ArtifactInspectEvent>,
 ) -> Result<Goes> {
     validate_frame_id(&asked.frame_id)?;
@@ -528,9 +512,9 @@ async fn reply_eval_http(gateway: Gateway, caller: Caller, asked: ReplyArtifactE
 
 pub async fn eval_for_worker(
     gateway: &Gateway,
-    req: &WorkerEvalLivingArtifactRequest,
+    req: &WorkerEvalArtifactRequest,
     authorize: impl FnOnce(&Index) -> Result<()>,
-) -> Result<EvalLivingArtifactOutcome> {
+) -> Result<EvalArtifactOutcome> {
     if req.script.trim().is_empty() && !req.screenshot {
         return Err(RpcError::from("either script or screenshot: true is required").into());
     }
@@ -597,7 +581,7 @@ pub async fn eval_for_worker(
     };
     match tokio::time::timeout(Duration::from_millis(timeout_ms), rx).await {
         Ok(Ok(outcome)) => Ok(outcome),
-        Ok(Err(_)) => Ok(EvalLivingArtifactOutcome::Indeterminate {
+        Ok(Err(_)) => Ok(EvalArtifactOutcome::Indeterminate {
             frame_id,
             reason: "live frame disconnected during evaluation".to_owned(),
         }),
@@ -612,9 +596,9 @@ pub async fn eval_for_worker(
 
 pub fn create_for_worker(
     gateway: &Gateway,
-    req: &CreateLivingArtifactRequest,
+    req: &CreateArtifactRequest,
     authorize: impl Fn(&Index) -> Result<()>,
-) -> Result<CreateLivingArtifactReply> {
+) -> Result<CreateArtifactReply> {
     let blobs = gateway.with(|core| -> Result<BlobStore> {
         authorize(core.view().index())?;
         Ok(core.view().mine::<State>().blobs().clone())
@@ -631,9 +615,9 @@ pub fn create_for_worker(
 
 pub fn edit_for_worker(
     gateway: &Gateway,
-    req: &EditLivingArtifactRequest,
+    req: &EditArtifactRequest,
     authorize: impl FnOnce(&Index) -> Result<()>,
-) -> Result<EditLivingArtifactReply> {
+) -> Result<EditArtifactReply> {
     let blobs = gateway.with(|core| core.view().mine::<State>().blobs().clone());
     let _gc = blobs.hold_gc();
     gateway.with(|core| {
@@ -646,15 +630,15 @@ pub fn edit_for_worker(
 
 pub fn read_for_worker(
     gateway: &Gateway,
-    req: &WorkerReadLivingArtifactRequest,
+    req: &WorkerReadArtifactRequest,
     authorize: impl FnOnce(&Index) -> Result<()>,
-) -> Result<WorkerReadLivingArtifactReply> {
+) -> Result<WorkerReadArtifactReply> {
     let blobs = gateway.with(|core| core.view().mine::<State>().blobs().clone());
     let _gc = blobs.hold_gc();
     gateway.with(|core| {
         authorize(core.view().index())?;
         core.view().read(|db| {
-            Ok((|| -> Result<WorkerReadLivingArtifactReply> {
+            Ok((|| -> Result<WorkerReadArtifactReply> {
                 let summary = store::load_summary(db, req.artifact)?;
                 let target_ver = req.version.unwrap_or(summary.latest_version);
                 let version = store::load_version(db, req.artifact, target_ver)?;
@@ -663,7 +647,7 @@ pub fn read_for_worker(
                     let clean = validate_rel_path(wanted).map_err(RpcError::from)?;
                     if let Some(meta) = version.files.get(&clean) {
                         let raw = blobs.get(&meta.hash)?.ok_or_else(|| {
-                            RpcError::from(format!("living artifact blob missing for {clean}"))
+                            RpcError::from(format!("artifact blob missing for {clean}"))
                         })?;
                         files.insert(clean, Bytes(raw));
                     }
@@ -678,7 +662,7 @@ pub fn read_for_worker(
                 } else {
                     vec![]
                 };
-                Ok(WorkerReadLivingArtifactReply {
+                Ok(WorkerReadArtifactReply {
                     summary,
                     version,
                     files,
@@ -692,7 +676,7 @@ pub fn read_for_worker(
 
 pub fn mutate_state_for_worker(
     gateway: &Gateway,
-    req: &WorkerMutateLivingArtifactStateRequest,
+    req: &WorkerMutateArtifactStateRequest,
     authorize: impl FnOnce(&Index) -> Result<()>,
 ) -> Result<StateMutationOutcome> {
     gateway.with(|core| {
@@ -705,15 +689,15 @@ pub fn mutate_state_for_worker(
 
 pub fn list_for_worker(
     gateway: &Gateway,
-    req: &WorkerListLivingArtifactsRequest,
-    authorize: impl FnOnce(&Index) -> Result<BTreeSet<LivingArtifactScope>>,
-) -> Result<Vec<LivingArtifactSummary>> {
+    req: &WorkerListArtifactsRequest,
+    authorize: impl FnOnce(&Index) -> Result<BTreeSet<ArtifactScope>>,
+) -> Result<Vec<ArtifactSummary>> {
     gateway.with(|core| {
         let view = core.view();
         let allowed_scopes = authorize(view.index())?;
         let scoped = view
             .index()
-            .living_artifacts
+            .artifacts
             .values()
             .filter(|item| allowed_scopes.contains(&item.scope));
         Ok(filter_summaries(
@@ -728,9 +712,9 @@ pub fn list_for_worker(
 
 pub fn manage_for_worker(
     gateway: &Gateway,
-    req: &WorkerManageLivingArtifactRequest,
+    req: &WorkerManageArtifactRequest,
     authorize: impl FnOnce(&Index) -> Result<()>,
-) -> Result<LivingArtifactSummary> {
+) -> Result<ArtifactSummary> {
     let blobs = gateway.with(|core| core.view().mine::<State>().blobs().clone());
     let _gc = blobs.hold_gc();
     gateway.with(|core| {
@@ -749,17 +733,17 @@ pub fn gc_blobs(gateway: &Gateway) -> Result<usize> {
 }
 
 fn filter_summaries<'a>(
-    items: impl Iterator<Item = &'a LivingArtifactSummary>,
-    scope: Option<LivingArtifactScope>,
+    items: impl Iterator<Item = &'a ArtifactSummary>,
+    scope: Option<ArtifactScope>,
     include_archived: bool,
     query: Option<&str>,
     limit: Option<usize>,
-) -> Vec<LivingArtifactSummary> {
+) -> Vec<ArtifactSummary> {
     let needle = query
         .map(str::trim)
         .filter(|q| !q.is_empty())
         .map(str::to_ascii_lowercase);
-    let mut out: Vec<LivingArtifactSummary> = items
+    let mut out: Vec<ArtifactSummary> = items
         .filter(|item| scope.is_none_or(|s| item.scope == s))
         .filter(|item| include_archived || item.archived_at_ms.is_none())
         .filter(|item| {

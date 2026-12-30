@@ -157,7 +157,7 @@ struct Going {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reply_snapshot: Option<Attached>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    artifact_origin: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
+    artifact_origin: Option<meh_proto::artifact::ArtifactMessageOrigin>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -174,7 +174,7 @@ pub struct Draft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_snapshot: Option<Attached>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub artifact_origin: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
+    pub artifact_origin: Option<meh_proto::artifact::ArtifactMessageOrigin>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     is_goal: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -417,10 +417,7 @@ impl Drafts {
         self.of(of).and_then(|draft| draft.reply_to.as_ref())
     }
 
-    pub fn artifact_origin(
-        &self,
-        of: &Of,
-    ) -> Option<&meh_proto::living_artifact::ArtifactMessageOrigin> {
+    pub fn artifact_origin(&self, of: &Of) -> Option<&meh_proto::artifact::ArtifactMessageOrigin> {
         self.of(of).and_then(|draft| draft.artifact_origin.as_ref())
     }
 
@@ -492,7 +489,7 @@ impl Drafts {
     pub fn set_artifact_origin(
         &mut self,
         of: &Of,
-        origin: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
+        origin: Option<meh_proto::artifact::ArtifactMessageOrigin>,
         now_ms: u64,
     ) -> bool {
         self.change(of, now_ms, |draft| draft.artifact_origin = origin)
@@ -501,7 +498,7 @@ impl Drafts {
     pub fn prefill_artifact_message(
         &mut self,
         of: &Of,
-        origin: meh_proto::living_artifact::ArtifactMessageOrigin,
+        origin: meh_proto::artifact::ArtifactMessageOrigin,
         text: &str,
         now_ms: u64,
     ) -> bool {
@@ -821,7 +818,7 @@ impl Origin {
 #[cfg(test)]
 mod artifact_origin_tests {
     use super::*;
-    use meh_proto::{id::LivingArtifactId, living_artifact::ArtifactMessageOrigin};
+    use meh_proto::{artifact::ArtifactMessageOrigin, id::ArtifactId};
     use meh_testing::TestDir;
 
     #[test]
@@ -830,7 +827,7 @@ mod artifact_origin_tests {
         let thread = ThreadId::made_at(1);
         let of = Of::Thread(thread);
         let origin = ArtifactMessageOrigin {
-            artifact: LivingArtifactId::made_at(2),
+            artifact: ArtifactId::made_at(2),
             name: "City Map".to_owned(),
         };
 

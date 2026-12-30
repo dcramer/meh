@@ -70,7 +70,7 @@ pub enum To {
         seen: u64,
     },
     ArtifactMessage {
-        artifact: meh_proto::id::LivingArtifactId,
+        artifact: meh_proto::id::ArtifactId,
         artifact_name: String,
         thread: ThreadId,
         seen: u64,
@@ -272,7 +272,7 @@ pub struct Row {
     pub from: Option<Sender>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
-    pub artifact: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
+    pub artifact: Option<meh_proto::artifact::ArtifactMessageOrigin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub reply_to: Option<ReplyTo>,
@@ -493,7 +493,7 @@ impl Outbox {
     pub fn say_from_artifact(
         &mut self,
         gateway: DeviceId,
-        origin: meh_proto::living_artifact::ArtifactMessageOrigin,
+        origin: meh_proto::artifact::ArtifactMessageOrigin,
         thread: ThreadId,
         listed: &Listed,
         text: String,
@@ -1311,7 +1311,7 @@ impl Outbox {
                         artifact,
                         artifact_name,
                         ..
-                    } => Some(meh_proto::living_artifact::ArtifactMessageOrigin {
+                    } => Some(meh_proto::artifact::ArtifactMessageOrigin {
                         artifact: *artifact,
                         name: artifact_name.clone(),
                     }),

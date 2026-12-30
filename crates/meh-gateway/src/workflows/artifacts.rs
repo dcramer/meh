@@ -1,20 +1,20 @@
 use crate::{
     Gateway, Keep, Result, While,
-    components::living_artifacts,
+    components::artifacts,
     now_ms,
     shared::{access::Caller, api::Routes},
     workflows::threads::sending,
 };
 use meh_link::{
     api::{
+        artifacts::{ReportArtifactDiagnostic, SendArtifactMessage},
         gateway_rpc,
-        living_artifacts::{ReportLivingArtifactDiagnostic, SendArtifactMessage},
     },
     rpc::RpcError,
 };
 use meh_proto::{
+    artifact::{ArtifactMessageOrigin, MAX_ARTIFACT_MESSAGE_BYTES},
     content::Block,
-    living_artifact::{ArtifactMessageOrigin, MAX_ARTIFACT_MESSAGE_BYTES},
 };
 use std::time::Duration;
 
@@ -27,11 +27,11 @@ pub fn routes() -> Routes {
 async fn report_diagnostic_http(
     gateway: Gateway,
     _: Caller,
-    asked: ReportLivingArtifactDiagnostic,
+    asked: ReportArtifactDiagnostic,
 ) -> Result<()> {
     let forwarded = gateway.with(|core| -> Result<_> {
         let recorded = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            living_artifacts::report_diagnostic(
+            artifacts::report_diagnostic(
                 step,
                 asked.artifact,
                 asked.version,
@@ -51,7 +51,7 @@ async fn report_diagnostic_http(
         let sandbox_tainted = recorded.sandbox_tainted;
         let mut view = core.view();
         let allow = view
-            .mine_mut::<living_artifacts::State>()
+            .mine_mut::<artifacts::State>()
             .should_forward_diagnostic(
                 summary.id,
                 diagnostic.version,
@@ -111,7 +111,7 @@ async fn send_message_http(gateway: Gateway, _: Caller, asked: SendArtifactMessa
     let origin = gateway.with(|core| -> Result<ArtifactMessageOrigin> {
         let view = core.view();
         let (summary, sandbox_tainted, _) =
-            view.read(|db| Ok(living_artifacts::load_routing_meta(db, asked.artifact)))??;
+            view.read(|db| Ok(artifacts::load_routing_meta(db, asked.artifact)))??;
         if summary.archived_at_ms.is_some() {
             return Err(RpcError::from("archived artifact cannot send messages").into());
         }

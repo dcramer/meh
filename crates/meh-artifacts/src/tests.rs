@@ -4,21 +4,20 @@ use crate::{
     mcp::{INVALID_PARAMS, NO_METHOD},
 };
 use meh_link::{
-    api::living_artifacts::{
-        CreateLivingArtifactReply, CreateLivingArtifactRequest, EditLivingArtifactReply,
-        EditLivingArtifactRequest, EvalLivingArtifactOutcome, ListLivingArtifactsReply,
-        ManageArtifactAction, WorkerEvalLivingArtifactRequest, WorkerListLivingArtifactsRequest,
-        WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
-        WorkerReadLivingArtifactReply, WorkerReadLivingArtifactRequest,
+    api::artifacts::{
+        CreateArtifactReply, CreateArtifactRequest, EditArtifactReply, EditArtifactRequest,
+        EvalArtifactOutcome, ListArtifactsReply, ManageArtifactAction, WorkerEvalArtifactRequest,
+        WorkerListArtifactsRequest, WorkerManageArtifactRequest, WorkerMutateArtifactStateRequest,
+        WorkerReadArtifactReply, WorkerReadArtifactRequest,
     },
     pairing::Bytes,
 };
 use meh_proto::{
-    id::{LivingArtifactId, ProjectId, SpaceId, ThreadId},
-    living_artifact::{
-        ArtifactFileMeta, LivingArtifactKind, LivingArtifactScope, LivingArtifactSummary,
-        LivingArtifactVersion, StateMutationOutcome,
+    artifact::{
+        ArtifactFileMeta, ArtifactKind, ArtifactScope, ArtifactSummary, ArtifactVersion,
+        StateMutationOutcome,
     },
+    id::{ArtifactId, ProjectId, SpaceId, ThreadId},
 };
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, sync::Mutex};
@@ -29,15 +28,15 @@ struct MockHost {
     space: SpaceId,
     call_id: Option<String>,
     source_files: BTreeMap<String, Bytes>,
-    last_create: Mutex<Option<CreateLivingArtifactRequest>>,
-    last_edit: Mutex<Option<EditLivingArtifactRequest>>,
-    last_manage: Mutex<Option<WorkerManageLivingArtifactRequest>>,
-    last_state: Mutex<Option<WorkerMutateLivingArtifactStateRequest>>,
-    last_list: Mutex<Option<WorkerListLivingArtifactsRequest>>,
+    last_create: Mutex<Option<CreateArtifactRequest>>,
+    last_edit: Mutex<Option<EditArtifactRequest>>,
+    last_manage: Mutex<Option<WorkerManageArtifactRequest>>,
+    last_state: Mutex<Option<WorkerMutateArtifactStateRequest>>,
+    last_list: Mutex<Option<WorkerListArtifactsRequest>>,
     last_check: Mutex<Option<CheckArtifactRequest>>,
-    last_eval: Mutex<Option<WorkerEvalLivingArtifactRequest>>,
-    last_open: Mutex<Option<LivingArtifactId>>,
-    eval_outcome: Mutex<EvalLivingArtifactOutcome>,
+    last_eval: Mutex<Option<WorkerEvalArtifactRequest>>,
+    last_open: Mutex<Option<ArtifactId>>,
+    eval_outcome: Mutex<EvalArtifactOutcome>,
 }
 
 impl MockHost {
@@ -59,7 +58,7 @@ impl MockHost {
             last_check: Mutex::new(None),
             last_eval: Mutex::new(None),
             last_open: Mutex::new(None),
-            eval_outcome: Mutex::new(EvalLivingArtifactOutcome::Ok {
+            eval_outcome: Mutex::new(EvalArtifactOutcome::Ok {
                 frame_id: "frame-1".to_owned(),
                 device_name: "MacBook".to_owned(),
                 value: json!({"rows": 12}),
@@ -68,14 +67,10 @@ impl MockHost {
         }
     }
 
-    fn sample_summary(
-        &self,
-        id: LivingArtifactId,
-        scope: LivingArtifactScope,
-    ) -> LivingArtifactSummary {
-        LivingArtifactSummary {
+    fn sample_summary(&self, id: ArtifactId, scope: ArtifactScope) -> ArtifactSummary {
+        ArtifactSummary {
             id,
-            kind: LivingArtifactKind::Widget,
+            kind: ArtifactKind::Widget,
             scope,
             name: "Triage".to_owned(),
             icon: Some("table".to_owned()),
@@ -112,32 +107,32 @@ impl ArtifactHost for MockHost {
         &self,
         scope: Option<&str>,
         scope_id: Option<&str>,
-    ) -> Result<LivingArtifactScope, String> {
+    ) -> Result<ArtifactScope, String> {
         match scope.unwrap_or("thread") {
             "thread" => match scope_id {
                 Some(raw) => raw
                     .parse::<ThreadId>()
-                    .map(LivingArtifactScope::Thread)
+                    .map(ArtifactScope::Thread)
                     .map_err(|e| e.to_string()),
-                None => Ok(LivingArtifactScope::Thread(self.thread)),
+                None => Ok(ArtifactScope::Thread(self.thread)),
             },
             "project" => match scope_id {
                 Some(raw) => raw
                     .parse::<ProjectId>()
-                    .map(LivingArtifactScope::Project)
+                    .map(ArtifactScope::Project)
                     .map_err(|e| e.to_string()),
-                None => Ok(LivingArtifactScope::Project(self.project)),
+                None => Ok(ArtifactScope::Project(self.project)),
             },
             "space" => match scope_id {
                 Some(raw) => raw
                     .parse::<SpaceId>()
-                    .map(LivingArtifactScope::Space)
+                    .map(ArtifactScope::Space)
                     .map_err(|e| e.to_string()),
-                None => Ok(LivingArtifactScope::Space(self.space)),
+                None => Ok(ArtifactScope::Space(self.space)),
             },
             "global" => match scope_id.map(str::trim).filter(|s| !s.is_empty()) {
                 Some(_) => Err("scope_id cannot be used when scope is \"global\"".to_owned()),
-                None => Ok(LivingArtifactScope::Global),
+                None => Ok(ArtifactScope::Global),
             },
             other => Err(format!("unknown scope: {other}")),
         }
@@ -153,8 +148,8 @@ impl ArtifactHost for MockHost {
 
     fn create_artifact<'a>(
         &'a self,
-        req: CreateLivingArtifactRequest,
-    ) -> Work<'a, Result<CreateLivingArtifactReply, String>> {
+        req: CreateArtifactRequest,
+    ) -> Work<'a, Result<CreateArtifactReply, String>> {
         let scope = req.scope;
         let name = req.name.clone();
         let icon = req.icon.clone();
@@ -166,18 +161,18 @@ impl ArtifactHost for MockHost {
                     k.clone(),
                     ArtifactFileMeta {
                         hash: "abc".to_owned(),
-                        mime: meh_proto::living_artifact::guess_mime(k).to_owned(),
+                        mime: meh_proto::artifact::guess_mime(k).to_owned(),
                         bytes: v.0.len() as u64,
                     },
                 )
             })
             .collect();
         *self.last_create.lock().unwrap() = Some(req);
-        let mut summary = self.sample_summary(LivingArtifactId::made_at(10), scope);
+        let mut summary = self.sample_summary(ArtifactId::made_at(10), scope);
         summary.name = name;
         summary.icon = icon;
         Box::pin(async move {
-            Ok(CreateLivingArtifactReply {
+            Ok(CreateArtifactReply {
                 summary,
                 files,
                 created: true,
@@ -187,15 +182,15 @@ impl ArtifactHost for MockHost {
 
     fn edit_artifact<'a>(
         &'a self,
-        req: EditLivingArtifactRequest,
-    ) -> Work<'a, Result<EditLivingArtifactReply, String>> {
+        req: EditArtifactRequest,
+    ) -> Work<'a, Result<EditArtifactReply, String>> {
         let id = req.artifact;
         let next_v = req.expected_version + 1;
         *self.last_edit.lock().unwrap() = Some(req);
-        let mut summary = self.sample_summary(id, LivingArtifactScope::Thread(self.thread));
+        let mut summary = self.sample_summary(id, ArtifactScope::Thread(self.thread));
         summary.latest_version = next_v;
         Box::pin(async move {
-            Ok(EditLivingArtifactReply {
+            Ok(EditArtifactReply {
                 summary,
                 files: BTreeMap::new(),
             })
@@ -204,9 +199,9 @@ impl ArtifactHost for MockHost {
 
     fn read_artifact<'a>(
         &'a self,
-        req: WorkerReadLivingArtifactRequest,
-    ) -> Work<'a, Result<WorkerReadLivingArtifactReply, String>> {
-        let summary = self.sample_summary(req.artifact, LivingArtifactScope::Thread(self.thread));
+        req: WorkerReadArtifactRequest,
+    ) -> Work<'a, Result<WorkerReadArtifactReply, String>> {
+        let summary = self.sample_summary(req.artifact, ArtifactScope::Thread(self.thread));
         let mut files = BTreeMap::new();
         let mut manifest = BTreeMap::new();
         manifest.insert(
@@ -232,7 +227,7 @@ impl ArtifactHost for MockHost {
                 files.insert(wanted.clone(), Bytes(vec![0xff, 0xd8, 0xff, 0x00]));
             }
         }
-        let version = LivingArtifactVersion {
+        let version = ArtifactVersion {
             version: req.version.unwrap_or(1),
             files: manifest,
             state_schema_version: 1,
@@ -242,7 +237,7 @@ impl ArtifactHost for MockHost {
         };
         let state = req.include_state.then(|| json!({"count": 3}));
         Box::pin(async move {
-            Ok(WorkerReadLivingArtifactReply {
+            Ok(WorkerReadArtifactReply {
                 summary,
                 version,
                 files,
@@ -254,7 +249,7 @@ impl ArtifactHost for MockHost {
 
     fn mutate_state<'a>(
         &'a self,
-        req: WorkerMutateLivingArtifactStateRequest,
+        req: WorkerMutateArtifactStateRequest,
     ) -> Work<'a, Result<StateMutationOutcome, String>> {
         let rev = req.mutation.base_state_rev + 1;
         let schema = req.mutation.state_schema_version;
@@ -270,15 +265,13 @@ impl ArtifactHost for MockHost {
 
     fn list_artifacts<'a>(
         &'a self,
-        req: WorkerListLivingArtifactsRequest,
-    ) -> Work<'a, Result<ListLivingArtifactsReply, String>> {
+        req: WorkerListArtifactsRequest,
+    ) -> Work<'a, Result<ListArtifactsReply, String>> {
         *self.last_list.lock().unwrap() = Some(req);
-        let summary = self.sample_summary(
-            LivingArtifactId::made_at(10),
-            LivingArtifactScope::Thread(self.thread),
-        );
+        let summary =
+            self.sample_summary(ArtifactId::made_at(10), ArtifactScope::Thread(self.thread));
         Box::pin(async move {
-            Ok(ListLivingArtifactsReply {
+            Ok(ListArtifactsReply {
                 artifacts: vec![summary],
             })
         })
@@ -286,11 +279,11 @@ impl ArtifactHost for MockHost {
 
     fn manage_artifact<'a>(
         &'a self,
-        req: WorkerManageLivingArtifactRequest,
-    ) -> Work<'a, Result<LivingArtifactSummary, String>> {
+        req: WorkerManageArtifactRequest,
+    ) -> Work<'a, Result<ArtifactSummary, String>> {
         let id = req.artifact;
         *self.last_manage.lock().unwrap() = Some(req);
-        let summary = self.sample_summary(id, LivingArtifactScope::Project(self.project));
+        let summary = self.sample_summary(id, ArtifactScope::Project(self.project));
         Box::pin(async move { Ok(summary) })
     }
 
@@ -309,8 +302,8 @@ impl ArtifactHost for MockHost {
 
     fn eval_artifact<'a>(
         &'a self,
-        req: WorkerEvalLivingArtifactRequest,
-    ) -> Work<'a, Result<EvalLivingArtifactOutcome, String>> {
+        req: WorkerEvalArtifactRequest,
+    ) -> Work<'a, Result<EvalArtifactOutcome, String>> {
         *self.last_eval.lock().unwrap() = Some(req);
         let outcome = self.eval_outcome.lock().unwrap().clone();
         Box::pin(async move { Ok(outcome) })
@@ -318,10 +311,10 @@ impl ArtifactHost for MockHost {
 
     fn open_artifact<'a>(
         &'a self,
-        artifact: LivingArtifactId,
-    ) -> Work<'a, Result<LivingArtifactSummary, String>> {
+        artifact: ArtifactId,
+    ) -> Work<'a, Result<ArtifactSummary, String>> {
         *self.last_open.lock().unwrap() = Some(artifact);
-        let summary = self.sample_summary(artifact, LivingArtifactScope::Space(self.space));
+        let summary = self.sample_summary(artifact, ArtifactScope::Space(self.space));
         Box::pin(async move { Ok(summary) })
     }
 }
@@ -416,7 +409,7 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
     .unwrap();
     assert_eq!(from_src["isError"], false);
     let last_src = host.last_create.lock().unwrap().clone().unwrap();
-    assert_eq!(last_src.scope, LivingArtifactScope::Project(host.project));
+    assert_eq!(last_src.scope, ArtifactScope::Project(host.project));
     assert!(last_src.files.contains_key("app.js"));
 
     let bad_create = handle_request(
@@ -435,7 +428,7 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
     .unwrap();
     assert_eq!(bad_create["isError"], true);
 
-    let id = LivingArtifactId::made_at(10).to_string();
+    let id = ArtifactId::made_at(10).to_string();
     let edited = handle_request(
         &host,
         "tools/call",
@@ -647,7 +640,7 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
         Some(3000)
     );
 
-    *host.eval_outcome.lock().unwrap() = EvalLivingArtifactOutcome::Indeterminate {
+    *host.eval_outcome.lock().unwrap() = EvalArtifactOutcome::Indeterminate {
         frame_id: "frame-1".to_owned(),
         reason: "stopped by user while script was executing".to_owned(),
     };
@@ -690,7 +683,7 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
     .unwrap();
     assert_eq!(empty_eval["isError"], true);
 
-    *host.eval_outcome.lock().unwrap() = EvalLivingArtifactOutcome::Ok {
+    *host.eval_outcome.lock().unwrap() = EvalArtifactOutcome::Ok {
         frame_id: "frame-1".to_owned(),
         device_name: "Linux".to_owned(),
         value: Value::Null,
@@ -723,7 +716,7 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
 #[tokio::test]
 async fn open_artifact_and_global_scope_round_trip() {
     let host = MockHost::new();
-    let id = LivingArtifactId::made_at(44);
+    let id = ArtifactId::made_at(44);
     let opened = handle_request(
         &host,
         "tools/call",
@@ -761,7 +754,7 @@ async fn open_artifact_and_global_scope_round_trip() {
     assert_eq!(
         host.last_manage.lock().unwrap().as_ref().unwrap().action,
         ManageArtifactAction::Promote {
-            target: LivingArtifactScope::Global
+            target: ArtifactScope::Global
         }
     );
 

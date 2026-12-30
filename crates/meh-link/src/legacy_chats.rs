@@ -347,17 +347,17 @@ impl Retarget for WorkerRequest {
             | Self::Describe(_)
             | Self::Commits(_)
             | Self::ReadSettings(_)
-            | Self::CreateLivingArtifact(_)
-            | Self::EditLivingArtifact(_)
-            | Self::ReadLivingArtifact(_)
-            | Self::MutateLivingArtifactState(_)
-            | Self::ListLivingArtifacts(_)
-            | Self::ManageLivingArtifact(_)
+            | Self::CreateArtifact(_)
+            | Self::EditArtifact(_)
+            | Self::ReadArtifact(_)
+            | Self::MutateArtifactState(_)
+            | Self::ListArtifacts(_)
+            | Self::ManageArtifact(_)
             | Self::ListAutomations(_)
             | Self::ProposeCreateAutomation(_)
             | Self::ProposeUpdateAutomation(_)
             | Self::ReportAutomationRun(_)
-            | Self::EvalLivingArtifact(_) => {}
+            | Self::EvalArtifact(_) => {}
         }
     }
 }
@@ -510,7 +510,7 @@ impl News {
             Self::Worker { info, .. } => info.projects_to_chats(known),
             Self::ThreadGone { .. }
             | Self::Space { .. }
-            | Self::LivingArtifact { .. }
+            | Self::Artifact { .. }
             | Self::Automation { .. }
             | Self::AutomationFinding { .. }
             | Self::HeldMessages { .. }
@@ -569,7 +569,7 @@ impl News {
             Self::Worker { info, .. } => info.chats_to_projects(chats),
             Self::ThreadGone { .. }
             | Self::Space { .. }
-            | Self::LivingArtifact { .. }
+            | Self::Artifact { .. }
             | Self::Automation { .. }
             | Self::AutomationFinding { .. }
             | Self::HeldMessages { .. }

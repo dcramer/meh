@@ -7,7 +7,7 @@ pub use send::OutgoingTransfer;
 use super::{
     Core, Gateway, GatewayError, Keep, Result,
     base::work::Still,
-    components::{agents, living_artifacts, updates},
+    components::{agents, artifacts, updates},
     save::While,
     shared::{access::Moving, devices::another_name, settings::StagedSettings, sign_ins},
     store,
@@ -194,10 +194,10 @@ impl Gateway {
                 return Err(GatewayError::NotPaired);
             }
             let name = known.name.clone();
-            let blobs = core.parts.living_artifacts.blobs().clone();
+            let blobs = core.parts.artifacts.blobs().clone();
             core.store.copy(database.path())?;
             drop(core);
-            block_in_place(|| living_artifacts::pack_transfer_blobs(database.path(), &blobs))?;
+            block_in_place(|| artifacts::pack_transfer_blobs(database.path(), &blobs))?;
             return Ok((name, database));
         }
         let mut device = Introduction {
@@ -210,7 +210,7 @@ impl Gateway {
             device.name = name;
         }
         let name = device.name.clone();
-        let blobs = core.parts.living_artifacts.blobs().clone();
+        let blobs = core.parts.artifacts.blobs().clone();
         let mut with_it = StagedSettings::new(&core.settings);
         with_it.edit(|state| {
             state.add_device(device);
@@ -218,7 +218,7 @@ impl Gateway {
         })?;
         core.store.copy_with(database.path(), with_it)?;
         drop(core);
-        block_in_place(|| living_artifacts::pack_transfer_blobs(database.path(), &blobs))?;
+        block_in_place(|| artifacts::pack_transfer_blobs(database.path(), &blobs))?;
         Ok((name, database))
     }
 
@@ -395,9 +395,9 @@ impl Gateway {
         let blobs = {
             let core = self.core();
             core.store.copy(database.path())?;
-            core.parts.living_artifacts.blobs().clone()
+            core.parts.artifacts.blobs().clone()
         };
-        block_in_place(|| living_artifacts::pack_transfer_blobs(database.path(), &blobs))?;
+        block_in_place(|| artifacts::pack_transfer_blobs(database.path(), &blobs))?;
         Ok(database)
     }
 

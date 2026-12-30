@@ -15,8 +15,8 @@ use super::{
         secrets::{self, Secrets},
     },
     components::{
-        agents, automations, connectors, devices, exports, extensions, living_artifacts, members,
-        skills, spaces, threads, usage, views,
+        agents, artifacts, automations, connectors, devices, exports, extensions, members, skills,
+        spaces, threads, usage, views,
     },
     shared::{
         permissions, repositories,
@@ -45,7 +45,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 67] = [
+pub const STEPS: [Step; 68] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -171,10 +171,11 @@ pub const STEPS: [Step; 67] = [
     Step::Sql(usage::TARGETS),
     Step::Sql(spaces::TABLES),
     code!(chats_out_of_projects::step),
-    Step::Sql(living_artifacts::TABLES),
-    Step::Sql(living_artifacts::SANDBOX_AND_EDITOR),
+    Step::Sql(artifacts::LEGACY_TABLES),
+    Step::Sql(artifacts::LEGACY_SANDBOX_AND_EDITOR),
     Step::Sql(automations::TABLES),
     Step::Sql(permissions::AWAITED_DETAILS),
+    Step::Sql(artifacts::RENAME_TO_ARTIFACTS),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -1551,5 +1552,61 @@ mod tests {
                 },
             )]
         );
+    }
+
+    #[test]
+    fn a_gateway_from_before_artifact_rename_migrates_existing_rows() {
+        use meh_proto::id::{ArtifactId, ThreadId};
+
+        const BEFORE: usize = 67;
+        let folder = meh_testing::TestDir::new();
+        let path = folder.join("gateway.db");
+        let artifact = ArtifactId::made_at(10);
+        let thread = ThreadId::made_at(11);
+        let mut old = Connection::open(&path).unwrap();
+        migrate(&mut old, None, &STEPS[..BEFORE]).unwrap();
+        old.execute(
+            "INSERT INTO living_artifacts (
+                id, kind, scope_kind, scope_id, name, icon, latest_version,
+                state_schema_version, state_rev, created_by, idempotency_key,
+                created_at_ms, updated_at_ms, archived_at_ms, sandbox_tainted, last_editor_thread
+            ) VALUES (?1, 'widget', 'thread', ?2, 'Map', 'map', 1, 1, 0, NULL, NULL, 100, 100, NULL, 0, NULL)",
+            [artifact.to_string(), thread.to_string()],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO living_artifact_versions (
+                artifact_id, version, files_manifest_json, state_schema_version,
+                state_checkpoint_hash, note, created_at_ms
+            ) VALUES (?1, 1, '{}', 1, NULL, 'v1', 100)",
+            [artifact.to_string()],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO living_artifact_state (artifact_id, state_rev, state_schema_version, state_json)
+             VALUES (?1, 0, 1, '{}')",
+            [artifact.to_string()],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO living_artifact_receipts (artifact_id, operation_id, seq, outcome_json)
+             VALUES (?1, 'op-1', 1, '{}')",
+            [artifact.to_string()],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO living_artifact_diagnostics (artifact_id, version, message, source, line, at_ms)
+             VALUES (?1, 1, 'err', NULL, NULL, 100)",
+            [artifact.to_string()],
+        )
+        .unwrap();
+        drop(old);
+
+        let store = Store::open(&path).unwrap();
+        let all = store.read(artifacts::all).unwrap();
+        let summary = all.get(&artifact).expect("artifact migrated");
+        assert_eq!(summary.name, "Map");
+        assert!(summary.has_errors);
+        assert!(!summary.is_sandboxed);
     }
 }

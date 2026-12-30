@@ -16,8 +16,8 @@ use meh_link::api::{Input, ScreenRef, notifications::PushRegistration};
 use meh_proto::{
     extension::{ExtensionId, PageId},
     id::{
-        AutomationId, AutomationRunId, DeviceId, FileId, KeyId, LivingArtifactId, ProfileId,
-        ProjectId, QuestionId, ThreadId,
+        ArtifactId, AutomationId, AutomationRunId, DeviceId, FileId, KeyId, ProfileId, ProjectId,
+        QuestionId, ThreadId,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -225,10 +225,10 @@ pub enum Ask {
     OpenArtifact {
         #[serde(default)]
         thread: Option<ThreadId>,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
     },
     PinArtifact {
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         pinned: bool,
     },
     CloseArtifact,
@@ -261,7 +261,7 @@ pub enum Ask {
     },
     SendArtifactMessage {
         thread: ThreadId,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         name: String,
         text: String,
     },

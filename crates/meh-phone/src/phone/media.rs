@@ -14,9 +14,9 @@ use meh_client::{
 };
 use meh_link::client::ClientError;
 use meh_proto::{
-    artifact::{Artifact, ArtifactRef},
     content::Block,
     id::ThreadId,
+    shown_item::{ShownItem, ShownItemRef},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, io};
@@ -190,9 +190,9 @@ impl Actor {
                 .as_ref()
                 .and_then(|large| large.page.event_at(seq))
         });
-        let at = ArtifactRef { seq, index };
+        let at = ShownItemRef { seq, index };
         let block = event.as_ref().and_then(|it| it.kind.content().get(index));
-        let row = block.map(|block| Row::thing(&Artifact::shown(at, 0, block), str::to_owned));
+        let row = block.map(|block| Row::thing(&ShownItem::shown(at, 0, block), str::to_owned));
         self.tell(json!({
             "heard": "open_panel",
             "thread": thread,
@@ -223,7 +223,7 @@ impl Actor {
                         "thread": thread,
                         "thing": ShownId::File(path.clone()),
                         "title": files::name_of(&path),
-                        "about": meh_proto::artifact::Kind::Picture.word(),
+                        "about": meh_proto::shown_item::Kind::Picture.word(),
                     }));
                 }
             }
@@ -238,7 +238,7 @@ impl Actor {
             "thread": thread,
             "thing": ShownId::Gallery(id),
             "title": title,
-            "about": meh_proto::artifact::Kind::Picture.word(),
+            "about": meh_proto::shown_item::Kind::Picture.word(),
         }));
     }
 

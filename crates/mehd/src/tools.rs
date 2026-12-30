@@ -1303,7 +1303,7 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
         &self,
         scope: Option<&str>,
         scope_id: Option<&str>,
-    ) -> Result<meh_proto::living_artifact::LivingArtifactScope, String> {
+    ) -> Result<meh_proto::artifact::ArtifactScope, String> {
         self.local_device
             .resolve_artifact_scope(self.thread, self.resolved_space, scope, scope_id)
     }
@@ -1324,21 +1324,17 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
 
     fn create_artifact<'a>(
         &'a self,
-        req: meh_link::api::living_artifacts::CreateLivingArtifactRequest,
-    ) -> meh_artifacts::Work<
-        'a,
-        Result<meh_link::api::living_artifacts::CreateLivingArtifactReply, String>,
-    > {
+        req: meh_link::api::artifacts::CreateArtifactRequest,
+    ) -> meh_artifacts::Work<'a, Result<meh_link::api::artifacts::CreateArtifactReply, String>>
+    {
         Box::pin(async move {
             let reply = self.local_device.create_artifact_from_agent(req).await?;
             if reply.created {
                 let scope_label = match reply.summary.scope {
-                    meh_proto::living_artifact::LivingArtifactScope::Space(_) => "Space Artifact",
-                    meh_proto::living_artifact::LivingArtifactScope::Project(_) => {
-                        "Project Artifact"
-                    }
-                    meh_proto::living_artifact::LivingArtifactScope::Global => "Global Artifact",
-                    meh_proto::living_artifact::LivingArtifactScope::Thread(_) => "Artifact",
+                    meh_proto::artifact::ArtifactScope::Space(_) => "Space Artifact",
+                    meh_proto::artifact::ArtifactScope::Project(_) => "Project Artifact",
+                    meh_proto::artifact::ArtifactScope::Global => "Global Artifact",
+                    meh_proto::artifact::ArtifactScope::Thread(_) => "Artifact",
                 };
                 let block = Block::ResourceLink {
                     name: reply.summary.name.clone(),
@@ -1370,11 +1366,8 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
 
     fn edit_artifact<'a>(
         &'a self,
-        req: meh_link::api::living_artifacts::EditLivingArtifactRequest,
-    ) -> meh_artifacts::Work<
-        'a,
-        Result<meh_link::api::living_artifacts::EditLivingArtifactReply, String>,
-    > {
+        req: meh_link::api::artifacts::EditArtifactRequest,
+    ) -> meh_artifacts::Work<'a, Result<meh_link::api::artifacts::EditArtifactReply, String>> {
         Box::pin(async move {
             let note = req
                 .note
@@ -1413,74 +1406,62 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
 
     fn read_artifact<'a>(
         &'a self,
-        req: meh_link::api::living_artifacts::WorkerReadLivingArtifactRequest,
-    ) -> meh_artifacts::Work<
-        'a,
-        Result<meh_link::api::living_artifacts::WorkerReadLivingArtifactReply, String>,
-    > {
+        req: meh_link::api::artifacts::WorkerReadArtifactRequest,
+    ) -> meh_artifacts::Work<'a, Result<meh_link::api::artifacts::WorkerReadArtifactReply, String>>
+    {
         Box::pin(self.local_device.read_artifact_from_agent(req))
     }
 
     fn mutate_state<'a>(
         &'a self,
-        req: meh_link::api::living_artifacts::WorkerMutateLivingArtifactStateRequest,
-    ) -> meh_artifacts::Work<'a, Result<meh_proto::living_artifact::StateMutationOutcome, String>>
-    {
+        req: meh_link::api::artifacts::WorkerMutateArtifactStateRequest,
+    ) -> meh_artifacts::Work<'a, Result<meh_proto::artifact::StateMutationOutcome, String>> {
         Box::pin(self.local_device.mutate_artifact_state_from_agent(req))
     }
 
     fn list_artifacts<'a>(
         &'a self,
-        req: meh_link::api::living_artifacts::WorkerListLivingArtifactsRequest,
-    ) -> meh_artifacts::Work<
-        'a,
-        Result<meh_link::api::living_artifacts::ListLivingArtifactsReply, String>,
-    > {
+        req: meh_link::api::artifacts::WorkerListArtifactsRequest,
+    ) -> meh_artifacts::Work<'a, Result<meh_link::api::artifacts::ListArtifactsReply, String>> {
         Box::pin(self.local_device.list_artifacts_from_agent(req))
     }
 
     fn manage_artifact<'a>(
         &'a self,
-        req: meh_link::api::living_artifacts::WorkerManageLivingArtifactRequest,
-    ) -> meh_artifacts::Work<'a, Result<meh_proto::living_artifact::LivingArtifactSummary, String>>
-    {
+        req: meh_link::api::artifacts::WorkerManageArtifactRequest,
+    ) -> meh_artifacts::Work<'a, Result<meh_proto::artifact::ArtifactSummary, String>> {
         Box::pin(self.local_device.manage_artifact_from_agent(req))
     }
 
     fn eval_artifact<'a>(
         &'a self,
-        req: meh_link::api::living_artifacts::WorkerEvalLivingArtifactRequest,
-    ) -> meh_artifacts::Work<
-        'a,
-        Result<meh_link::api::living_artifacts::EvalLivingArtifactOutcome, String>,
-    > {
+        req: meh_link::api::artifacts::WorkerEvalArtifactRequest,
+    ) -> meh_artifacts::Work<'a, Result<meh_link::api::artifacts::EvalArtifactOutcome, String>>
+    {
         Box::pin(self.local_device.eval_artifact_from_agent(req))
     }
 
     fn open_artifact<'a>(
         &'a self,
-        artifact: meh_proto::id::LivingArtifactId,
-    ) -> meh_artifacts::Work<'a, Result<meh_proto::living_artifact::LivingArtifactSummary, String>>
-    {
+        artifact: meh_proto::id::ArtifactId,
+    ) -> meh_artifacts::Work<'a, Result<meh_proto::artifact::ArtifactSummary, String>> {
         Box::pin(async move {
             let reply = self
                 .local_device
-                .read_artifact_from_agent(
-                    meh_link::api::living_artifacts::WorkerReadLivingArtifactRequest {
-                        thread: self.thread,
-                        artifact,
-                        version: None,
-                        include_files: vec![],
-                        include_state: false,
-                        include_diagnostics: false,
-                    },
-                )
+                .read_artifact_from_agent(meh_link::api::artifacts::WorkerReadArtifactRequest {
+                    thread: self.thread,
+                    artifact,
+                    version: None,
+                    include_files: vec![],
+                    include_state: false,
+                    include_diagnostics: false,
+                })
                 .await?;
             let scope_label = match reply.summary.scope {
-                meh_proto::living_artifact::LivingArtifactScope::Space(_) => "Space Artifact",
-                meh_proto::living_artifact::LivingArtifactScope::Project(_) => "Project Artifact",
-                meh_proto::living_artifact::LivingArtifactScope::Global => "Global Artifact",
-                meh_proto::living_artifact::LivingArtifactScope::Thread(_) => "Artifact",
+                meh_proto::artifact::ArtifactScope::Space(_) => "Space Artifact",
+                meh_proto::artifact::ArtifactScope::Project(_) => "Project Artifact",
+                meh_proto::artifact::ArtifactScope::Global => "Global Artifact",
+                meh_proto::artifact::ArtifactScope::Thread(_) => "Artifact",
             };
             let detail = if reply.summary.archived_at_ms.is_some() {
                 format!(
@@ -1521,30 +1502,26 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
         Box::pin(async move {
             let manifest_reply = self
                 .local_device
-                .read_artifact_from_agent(
-                    meh_link::api::living_artifacts::WorkerReadLivingArtifactRequest {
-                        thread: self.thread,
-                        artifact: req.artifact,
-                        version: req.version,
-                        include_files: vec![],
-                        include_state: true,
-                        include_diagnostics: false,
-                    },
-                )
+                .read_artifact_from_agent(meh_link::api::artifacts::WorkerReadArtifactRequest {
+                    thread: self.thread,
+                    artifact: req.artifact,
+                    version: req.version,
+                    include_files: vec![],
+                    include_state: true,
+                    include_diagnostics: false,
+                })
                 .await?;
             let paths: Vec<String> = manifest_reply.version.files.keys().cloned().collect();
             let full_reply = self
                 .local_device
-                .read_artifact_from_agent(
-                    meh_link::api::living_artifacts::WorkerReadLivingArtifactRequest {
-                        thread: self.thread,
-                        artifact: req.artifact,
-                        version: Some(manifest_reply.version.version),
-                        include_files: paths,
-                        include_state: false,
-                        include_diagnostics: false,
-                    },
-                )
+                .read_artifact_from_agent(meh_link::api::artifacts::WorkerReadArtifactRequest {
+                    thread: self.thread,
+                    artifact: req.artifact,
+                    version: Some(manifest_reply.version.version),
+                    include_files: paths,
+                    include_state: false,
+                    include_diagnostics: false,
+                })
                 .await?;
             let files: std::collections::BTreeMap<String, Vec<u8>> = full_reply
                 .files

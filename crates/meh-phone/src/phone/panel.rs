@@ -18,7 +18,7 @@ use meh_client::{
     views::{needs_a_newer_gateway, what_opens},
 };
 use meh_link::api::views::{Clicked, Did};
-use meh_proto::{artifact::ArtifactRef, id::ThreadId};
+use meh_proto::{id::ThreadId, shown_item::ShownItemRef};
 use serde_json::{Value, json};
 use std::sync::PoisonError;
 
@@ -28,7 +28,7 @@ impl Actor {
             return;
         }
         let large = self.large.as_ref().and_then(|large| {
-            let ArtifactRef { seq, index } = large.its.thing.as_block()?;
+            let ShownItemRef { seq, index } = large.its.thing.as_block()?;
             Some((large.its.thread, Key::Block { seq, index }))
         });
         let watched = self.screens.all_watched().map(|(thread, by, id)| {

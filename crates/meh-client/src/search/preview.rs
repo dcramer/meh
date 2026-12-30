@@ -99,7 +99,7 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
         Place::AddProject => says("One you already have."),
         Place::NewProject => says("An empty one, from just a name."),
         Place::Artifact(id) => {
-            let facts = index.living_artifacts.get(&id).map(|summary| {
+            let facts = index.artifacts.get(&id).map(|summary| {
                 vec![
                     (
                         "Scope",

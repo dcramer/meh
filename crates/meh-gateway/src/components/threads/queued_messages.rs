@@ -15,10 +15,10 @@ use meh_link::{
     rpc::RpcError,
 };
 use meh_proto::{
+    artifact::ArtifactMessageOrigin,
     content::{Block, reworded, words},
     event::{ReplyTo, Sender},
     id::{BlobId, DeviceId, EditId, MessageId, ThreadId},
-    living_artifact::ArtifactMessageOrigin,
 };
 use std::collections::{BTreeMap, BTreeSet};
 

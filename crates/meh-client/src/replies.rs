@@ -1,7 +1,7 @@
 use meh_proto::{
-    artifact::ArtifactRef,
     event::{ReplyPart, ReplyTarget, ReplyTo},
-    id::LivingArtifactId,
+    id::ArtifactId,
+    shown_item::ShownItemRef,
 };
 use serde::Serialize;
 
@@ -27,7 +27,7 @@ pub enum ReplyDestination {
         words: Vec<String>,
     },
     Block {
-        at: ArtifactRef,
+        at: ShownItemRef,
         name: Option<String>,
         icon: Option<String>,
         part: Option<ReplyPart>,
@@ -38,8 +38,8 @@ pub enum ReplyDestination {
         part: Option<ReplyPart>,
         words: Vec<String>,
     },
-    LivingArtifact {
-        id: LivingArtifactId,
+    Artifact {
+        id: ArtifactId,
         name: Option<String>,
     },
     None,
@@ -52,7 +52,7 @@ pub fn present(reply: &ReplyTo) -> ReplyPresentation {
         ReplyTarget::Block { .. } | ReplyTarget::File { .. } => {
             reply.display_name().unwrap_or("File").to_owned()
         }
-        ReplyTarget::LivingArtifact { .. } => reply.display_name().unwrap_or("Artifact").to_owned(),
+        ReplyTarget::Artifact { .. } => reply.display_name().unwrap_or("Artifact").to_owned(),
     };
     let detail = part_detail(reply.part.as_deref());
     let snippet = collapse_whitespace(&reply.excerpt);
@@ -86,7 +86,7 @@ pub fn destination(reply: &ReplyTo) -> ReplyDestination {
             part: reply.part.as_deref().cloned(),
             words,
         },
-        ReplyTarget::LivingArtifact { id, .. } => ReplyDestination::LivingArtifact {
+        ReplyTarget::Artifact { id, .. } => ReplyDestination::Artifact {
             id: *id,
             name: reply.display_name().map(str::to_owned),
         },
@@ -134,7 +134,7 @@ fn target_icon(reply: &ReplyTo) -> Option<&'static str> {
             let hint = if !name.is_empty() { name } else { path };
             Some(icon_for_part_or_name(reply.part.as_deref(), hint))
         }
-        ReplyTarget::LivingArtifact { .. } => Some("layout-grid"),
+        ReplyTarget::Artifact { .. } => Some("layout-grid"),
     }
 }
 
@@ -244,7 +244,7 @@ mod tests {
     #[test]
     fn presents_block_and_file_replies_with_kind_icons_and_details() {
         let prose = ReplyTo::block(
-            ArtifactRef { seq: 10, index: 1 },
+            ShownItemRef { seq: 10, index: 1 },
             "report.md".into(),
             Some(ReplyPart::Prose {
                 section: Some("Trade-offs".into()),
@@ -281,7 +281,7 @@ mod tests {
         let area = ReplyTo {
             has_snapshot: true,
             ..ReplyTo::block(
-                ArtifactRef { seq: 14, index: 0 },
+                ShownItemRef { seq: 14, index: 0 },
                 "diagram.png".into(),
                 Some(ReplyPart::Area {
                     x: 1000,
@@ -298,7 +298,7 @@ mod tests {
         assert!(shown.has_snapshot);
 
         let mesh = ReplyTo::block(
-            ArtifactRef { seq: 15, index: 0 },
+            ShownItemRef { seq: 15, index: 0 },
             "rocket.glb".into(),
             Some(ReplyPart::Mesh {
                 name: "Nose".into(),
@@ -312,7 +312,7 @@ mod tests {
         assert_eq!(shown.detail.as_deref(), Some("Nose"));
 
         let element = ReplyTo::block(
-            ArtifactRef { seq: 16, index: 0 },
+            ShownItemRef { seq: 16, index: 0 },
             "arch.html".into(),
             Some(ReplyPart::Element {
                 label: "Gateway box".into(),
@@ -327,7 +327,7 @@ mod tests {
 
     #[test]
     fn explicit_reply_takes_precedence_over_ambient() {
-        let ambient = ReplyTo::open_block(ArtifactRef { seq: 3, index: 0 }, "notes.md".into());
+        let ambient = ReplyTo::open_block(ShownItemRef { seq: 3, index: 0 }, "notes.md".into());
         let explicit = ReplyTo::message(MessageId::made_at(2), 4, "hello".into(), false);
         assert_eq!(
             effective_reply(Some(&explicit), Some(&ambient)),

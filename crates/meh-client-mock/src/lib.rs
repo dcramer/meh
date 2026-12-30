@@ -92,13 +92,13 @@ use meh_link::{
     thread_search::{titles, with_those_above},
 };
 use meh_proto::{
-    artifact::Artifact,
     compact_events::{Turn, outline},
     content::{Block, words},
     event::{Archived, Event, EventKind, TurnEnd, Usage},
     excerpt, goal,
     id::{BlobId, DeviceId, MessageId, ThreadId},
     pr::{PrCard, PrId},
+    shown_item::ShownItem,
     thread::Summary,
 };
 use permissions::Permissions;
@@ -932,7 +932,7 @@ impl Mock {
                 let asked: ListThings = parse(body)?;
                 let all = in_events(&self.lock().log(thread)?.events);
                 let total = all.len();
-                let is_wanted = |it: &Artifact| {
+                let is_wanted = |it: &ShownItem| {
                     asked.before.is_none_or(|before| it.at < before) && it.has(&asked.words)
                 };
                 let mut items: Vec<_> = all.into_iter().filter(is_wanted).collect();

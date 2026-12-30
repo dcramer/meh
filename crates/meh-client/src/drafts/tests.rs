@@ -665,7 +665,7 @@ fn reply_snapshot_attaches_cleans_up_prepends_and_never_sticks_to_newer_reply() 
     let thread = ThreadId::made_at(43);
     let of = Of::Thread(thread);
     let area = meh_proto::event::ReplyTo::block(
-        meh_proto::artifact::ArtifactRef { seq: 5, index: 0 },
+        meh_proto::shown_item::ShownItemRef { seq: 5, index: 0 },
         "chart.png".into(),
         Some(meh_proto::event::ReplyPart::Area {
             x: 1000,
@@ -731,7 +731,7 @@ fn reply_snapshot_survives_restart_and_jpeg_keeps_extension() {
     let thread = ThreadId::made_at(44);
     let of = Of::Thread(thread);
     let area = meh_proto::event::ReplyTo::block(
-        meh_proto::artifact::ArtifactRef { seq: 6, index: 0 },
+        meh_proto::shown_item::ShownItemRef { seq: 6, index: 0 },
         "photo.jpg".into(),
         Some(meh_proto::event::ReplyPart::Spot { x: 4000, y: 5000 }),
         String::new(),

@@ -46,9 +46,9 @@ use meh_link::{
     shared::{PromptSource, State},
 };
 use meh_proto::{
+    artifact::ArtifactMessageOrigin,
     content::words,
     id::{DeviceId, EditId, FileId, MessageId, PermissionId, SpaceId, ThreadId},
-    living_artifact::ArtifactMessageOrigin,
     thread::ThreadTarget,
 };
 use serde::Serialize;

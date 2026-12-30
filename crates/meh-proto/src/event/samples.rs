@@ -485,9 +485,9 @@ pub fn every_kind() -> Vec<EventKind> {
             end: SubthreadEnd::Stopped,
             waits_for_you: true,
             shown: Some(Delivered {
-                at: crate::artifact::ArtifactRef { seq: 1, index: 0 },
+                at: crate::shown_item::ShownItemRef { seq: 1, index: 0 },
                 title: text(),
-                kind: crate::artifact::Kind::Text,
+                kind: crate::shown_item::Kind::Text,
             }),
         },
         EventKind::ThreadTold {

@@ -1,8 +1,8 @@
 use crate::{artifact_store::thread_artifacts, project_name, spaces};
 use meh_link::api::Index;
 use meh_proto::{
-    id::{LivingArtifactId, ThreadId},
-    living_artifact::{LivingArtifactScope, LivingArtifactSummary},
+    artifact::{ArtifactScope, ArtifactSummary},
+    id::{ArtifactId, ThreadId},
     thread::ThreadTarget,
 };
 use std::ops::Range;
@@ -18,7 +18,7 @@ pub enum MentionContext {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MentionChoice {
-    pub artifact: LivingArtifactId,
+    pub artifact: ArtifactId,
     pub name: String,
     pub icon: String,
     pub scope_label: String,
@@ -34,7 +34,7 @@ pub struct MentionMenu {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MentionToken {
     pub range: Range<usize>,
-    pub artifact: LivingArtifactId,
+    pub artifact: ArtifactId,
     pub label: String,
 }
 
@@ -58,13 +58,13 @@ pub fn active_range(text: &str, cursor: usize) -> Option<(Range<usize>, &str)> {
     Some((at..cursor, query))
 }
 
-pub fn format_mention(summary: &LivingArtifactSummary) -> String {
+pub fn format_mention(summary: &ArtifactSummary) -> String {
     format!("@{}{MARKER_PREFIX}{}] ", summary.name, summary.id)
 }
 
-pub fn scope_label(index: &Index, scope: LivingArtifactScope) -> String {
+pub fn scope_label(index: &Index, scope: ArtifactScope) -> String {
     match scope {
-        LivingArtifactScope::Thread(thread) => index
+        ArtifactScope::Thread(thread) => index
             .threads
             .get(&thread)
             .map(|listed| {
@@ -76,28 +76,28 @@ pub fn scope_label(index: &Index, scope: LivingArtifactScope) -> String {
                 }
             })
             .unwrap_or_else(|| "Thread".to_owned()),
-        LivingArtifactScope::Space(space) => index
+        ArtifactScope::Space(space) => index
             .spaces
             .get(&space)
             .map(|its| format!("Space · {}", its.name))
             .unwrap_or_else(|| "Space".to_owned()),
-        LivingArtifactScope::Project(project) => {
+        ArtifactScope::Project(project) => {
             format!("Project · {}", project_name(index, project))
         }
-        LivingArtifactScope::Global => "Global".to_owned(),
+        ArtifactScope::Global => "Global".to_owned(),
     }
 }
 
-pub fn scoped_artifacts(index: &Index, context: MentionContext) -> Vec<&LivingArtifactSummary> {
+pub fn scoped_artifacts(index: &Index, context: MentionContext) -> Vec<&ArtifactSummary> {
     match context {
         MentionContext::Thread(thread) => thread_artifacts(index, thread),
         MentionContext::Target(ThreadTarget::Project(project)) => {
-            let mut rows: Vec<&LivingArtifactSummary> = index
-                .living_artifacts
+            let mut rows: Vec<&ArtifactSummary> = index
+                .artifacts
                 .values()
                 .filter(|summary| {
                     summary.archived_at_ms.is_none()
-                        && summary.scope == LivingArtifactScope::Project(project)
+                        && summary.scope == ArtifactScope::Project(project)
                 })
                 .collect();
             rows.sort_by(|a, b| {
@@ -112,15 +112,13 @@ pub fn scoped_artifacts(index: &Index, context: MentionContext) -> Vec<&LivingAr
                 return vec![];
             }
             let linked = index.spaces.get(&space).map(|s| &s.linked_projects);
-            let mut rows: Vec<(u8, &LivingArtifactSummary)> = index
-                .living_artifacts
+            let mut rows: Vec<(u8, &ArtifactSummary)> = index
+                .artifacts
                 .values()
                 .filter(|summary| summary.archived_at_ms.is_none())
                 .filter_map(|summary| match summary.scope {
-                    LivingArtifactScope::Space(id) if id == space => Some((0, summary)),
-                    LivingArtifactScope::Project(p)
-                        if linked.is_some_and(|set| set.contains(&p)) =>
-                    {
+                    ArtifactScope::Space(id) if id == space => Some((0, summary)),
+                    ArtifactScope::Project(p) if linked.is_some_and(|set| set.contains(&p)) => {
                         Some((1, summary))
                     }
                     _ => None,
@@ -145,7 +143,7 @@ pub fn menu(
 ) -> Option<MentionMenu> {
     let (place, query) = active_range(text, cursor)?;
     let needle = query.to_ascii_lowercase();
-    let mut ranked: Vec<(u8, &LivingArtifactSummary)> = scoped_artifacts(index, context)
+    let mut ranked: Vec<(u8, &ArtifactSummary)> = scoped_artifacts(index, context)
         .into_iter()
         .filter_map(|summary| {
             let lower = summary.name.to_ascii_lowercase();
@@ -197,7 +195,7 @@ pub fn mention_tokens(text: &str) -> Vec<MentionToken> {
         };
         let id_end = id_start + rel_close;
         let id_raw = &text[id_start..id_end];
-        if let Ok(artifact) = id_raw.parse::<LivingArtifactId>()
+        if let Ok(artifact) = id_raw.parse::<ArtifactId>()
             && let Some(at_pos) = text[pos..marker_start].rfind('@')
         {
             let start = pos + at_pos;
@@ -226,8 +224,8 @@ mod tests {
     use super::*;
     use meh_link::api::Listed;
     use meh_proto::{
+        artifact::ArtifactKind,
         id::{DeviceId, ProfileId, ProjectId},
-        living_artifact::LivingArtifactKind,
     };
 
     #[test]
@@ -252,11 +250,11 @@ mod tests {
                 meh_testing::thread_summary("Thread", ProfileId::made_at(1), 1),
             ),
         );
-        let art = LivingArtifactId::made_at(5);
-        let summary = LivingArtifactSummary {
+        let art = ArtifactId::made_at(5);
+        let summary = ArtifactSummary {
             id: art,
-            kind: LivingArtifactKind::Widget,
-            scope: LivingArtifactScope::Project(project),
+            kind: ArtifactKind::Widget,
+            scope: ArtifactScope::Project(project),
             name: "City Map".into(),
             icon: Some("map".into()),
             latest_version: 1,
@@ -268,7 +266,7 @@ mod tests {
             updated_at_ms: 10,
             archived_at_ms: None,
         };
-        index.living_artifacts.insert(art, summary.clone());
+        index.artifacts.insert(art, summary.clone());
 
         let shown = menu(&index, MentionContext::Thread(thread), "check @cit", 10).unwrap();
         assert_eq!(shown.place, 6..10);

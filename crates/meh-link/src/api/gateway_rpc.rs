@@ -10,16 +10,16 @@ use crate::{
     shared::{self, SkillOrigin},
 };
 use meh_proto::{
-    artifact::ArtifactRef,
+    artifact::ArtifactDiagnostic,
     cached::Cached,
     ci_watch::BuildStatus,
     compact_events,
     event::Event,
     extension::OfferedModel,
-    id::{ConnectorId, DeviceId, LivingArtifactId, ProjectId, SpaceId, ThreadId, WaitId},
-    living_artifact::ArtifactDiagnostic,
+    id::{ArtifactId, ConnectorId, DeviceId, ProjectId, SpaceId, ThreadId, WaitId},
     pr::PrDetail,
     profile::Account,
+    shown_item::ShownItemRef,
     thread,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
@@ -169,7 +169,7 @@ requests! {
             #[serde(default, skip_serializing_if = "String::is_empty")]
             words: String,
             #[serde(default, skip_serializing_if = "Option::is_none")]
-            before: Option<ArtifactRef>,
+            before: Option<ShownItemRef>,
             limit: usize,
         } => super::threads::ThingPage;
         SendFile {
@@ -204,7 +204,7 @@ requests! {
         StartSpace => ThreadId;
         SurfaceArtifactDiagnostic {
             thread: ThreadId,
-            artifact: LivingArtifactId,
+            artifact: ArtifactId,
             name: String,
             version: u64,
             diagnostic: ArtifactDiagnostic,

@@ -78,9 +78,9 @@ use meh_link::{
     api::{
         InTurn, Said, Scope, ScreenRef, Whose,
         agents::InstallAgent,
+        artifacts::PinArtifact,
         automations::DismissAutomationFindings,
         extensions::PinPage,
-        living_artifacts::PinLivingArtifact,
         notifications::SayHere,
         profiles::{AddProfile, GetAccounts, GroupProfile, RemoveProfile, RenameProfile},
         settings::{Change, SetHeardAs, SetWord},
@@ -165,41 +165,41 @@ enum Done {
     ArtifactRead(
         u64,
         DeviceId,
-        meh_proto::id::LivingArtifactId,
-        Result<meh_link::api::living_artifacts::ReadLivingArtifactReply, ClientError>,
+        meh_proto::id::ArtifactId,
+        Result<meh_link::api::artifacts::ReadArtifactReply, ClientError>,
     ),
     ArtifactEvent(
         u64,
         DeviceId,
-        meh_proto::id::LivingArtifactId,
-        meh_link::api::living_artifacts::LivingArtifactEvent,
+        meh_proto::id::ArtifactId,
+        meh_link::api::artifacts::ArtifactEvent,
     ),
     ArtifactMutation(
         DeviceId,
-        meh_proto::id::LivingArtifactId,
+        meh_proto::id::ArtifactId,
         String,
-        Result<meh_proto::living_artifact::StateMutationOutcome, ClientError>,
+        Result<meh_proto::artifact::StateMutationOutcome, ClientError>,
     ),
     ArtifactManaged(
         u64,
-        meh_proto::id::LivingArtifactId,
+        meh_proto::id::ArtifactId,
         bool,
-        Result<meh_proto::living_artifact::LivingArtifactSummary, ClientError>,
+        Result<meh_proto::artifact::ArtifactSummary, ClientError>,
     ),
     ArtifactInspectEvent(
         u64,
-        meh_proto::id::LivingArtifactId,
-        meh_link::api::living_artifacts::ArtifactInspectEvent,
+        meh_proto::id::ArtifactId,
+        meh_link::api::artifacts::ArtifactInspectEvent,
     ),
     ArtifactEvalClaimed(
         u64,
-        meh_proto::id::LivingArtifactId,
+        meh_proto::id::ArtifactId,
         u64,
         String,
         Option<String>,
-        Result<meh_link::api::living_artifacts::ClaimArtifactEvalReply, ClientError>,
+        Result<meh_link::api::artifacts::ClaimArtifactEvalReply, ClientError>,
     ),
-    ArtifactEvalTimedOut(u64, meh_proto::id::LivingArtifactId, String),
+    ArtifactEvalTimedOut(u64, meh_proto::id::ArtifactId, String),
     Waited,
 }
 
@@ -1610,7 +1610,7 @@ impl Actor {
                 pinned,
             }),
             Ask::PinArtifact { artifact, pinned } => {
-                self.board.change(PinLivingArtifact { artifact, pinned });
+                self.board.change(PinArtifact { artifact, pinned });
                 self.tell_artifact();
             }
             Ask::GetAccounts { device } => {

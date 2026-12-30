@@ -197,12 +197,12 @@ impl Shell {
                 }
             }
             Opens::Artifact => {
-                if let Ok(id) = detail.parse::<meh_proto::id::LivingArtifactId>() {
+                if let Ok(id) = detail.parse::<meh_proto::id::ArtifactId>() {
                     let tab = self
                         .hub
                         .read(cx)
                         .index
-                        .living_artifacts
+                        .artifacts
                         .get(&id)
                         .map(meh_client::tabs::Tab::artifact)
                         .unwrap_or_else(|| {
@@ -276,7 +276,7 @@ impl Shell {
                 };
                 self.open_file(thread, link, true, window, cx);
             }
-            ReplyDestination::LivingArtifact { id, name } => {
+            ReplyDestination::Artifact { id, name } => {
                 if self.at != At::Thread(thread) {
                     self.go(At::Thread(thread), window, cx);
                 }
@@ -284,7 +284,7 @@ impl Shell {
                     .hub
                     .read(cx)
                     .index
-                    .living_artifacts
+                    .artifacts
                     .get(&id)
                     .map(meh_client::tabs::Tab::artifact)
                     .unwrap_or_else(|| {

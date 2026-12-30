@@ -15,16 +15,14 @@ use meh_client::{
     artifact_store::ApplyEventResult,
     link::{ArtifactInspectState, new_artifact_frame_id},
 };
-use meh_link::api::living_artifacts::{
-    ArtifactInspectEvent, ClaimArtifactEval, ClientEvalReply, LivingArtifactEvent,
-    MAX_EVAL_TIMEOUT_MS, ManageArtifactAction, ManageLivingArtifact, MutateLivingArtifactState,
-    ReadLivingArtifact, ReplyArtifactEval, ReportLivingArtifactDiagnostic, UpdateArtifactFrame,
+use meh_link::api::artifacts::{
+    ArtifactEvent, ArtifactInspectEvent, ClaimArtifactEval, ClientEvalReply, MAX_EVAL_TIMEOUT_MS,
+    ManageArtifact, ManageArtifactAction, MutateArtifactState, ReadArtifact, ReplyArtifactEval,
+    ReportArtifactDiagnostic, UpdateArtifactFrame,
 };
 use meh_proto::{
-    id::{DeviceId, LivingArtifactId, ThreadId},
-    living_artifact::{
-        ArtifactMessageOrigin, LivingArtifactScope, LivingArtifactSummary, StateMutationOutcome,
-    },
+    artifact::{ArtifactMessageOrigin, ArtifactScope, ArtifactSummary, StateMutationOutcome},
+    id::{ArtifactId, DeviceId, ThreadId},
 };
 use std::{rc::Rc, time::Duration};
 use tokio::sync::watch;
@@ -38,9 +36,9 @@ struct ActiveEval {
     ran_script: bool,
 }
 
-struct LivingArtifactView {
+struct ArtifactCardView {
     thread: Option<ThreadId>,
-    artifact: LivingArtifactId,
+    artifact: ArtifactId,
     hub: Entity<AppState>,
     view: Entity<ArtifactView>,
     _view_sub: [Subscription; 2],
@@ -65,12 +63,12 @@ struct LivingArtifactView {
     _drain_task: Option<Task<()>>,
 }
 
-impl EventEmitter<CardEvent> for LivingArtifactView {}
+impl EventEmitter<CardEvent> for ArtifactCardView {}
 
-impl LivingArtifactView {
+impl ArtifactCardView {
     fn new(
         thread: Option<ThreadId>,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         args: OpenCardArgs<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -102,7 +100,7 @@ impl LivingArtifactView {
                 .hub
                 .read(cx)
                 .index
-                .living_artifacts
+                .artifacts
                 .get(&this.artifact)
                 .cloned();
             if let Some(summary) = indexed
@@ -162,7 +160,7 @@ impl LivingArtifactView {
             .map(|link| link.paired().gateway)
     }
 
-    fn summary(&self, cx: &App) -> Option<LivingArtifactSummary> {
+    fn summary(&self, cx: &App) -> Option<ArtifactSummary> {
         if let Some(gateway) = self.gateway_id(cx)
             && let Some(entry) = self
                 .hub
@@ -177,7 +175,7 @@ impl LivingArtifactView {
         self.hub
             .read(cx)
             .index
-            .living_artifacts
+            .artifacts
             .get(&self.artifact)
             .cloned()
     }
@@ -343,7 +341,7 @@ impl LivingArtifactView {
         self.inspect_state.send_replace(state);
         let rx = self.inspect_state.subscribe();
         let mut following =
-            link.inspect_living_artifact(self.artifact, self.frame_id.clone(), self.thread, rx);
+            link.inspect_artifact(self.artifact, self.frame_id.clone(), self.thread, rx);
         self._inspect_task = Some(cx.spawn_in(window, async move |this, cx| {
             while let Some(event) = following.news.recv().await {
                 let keep_going = this.update_in(cx, |this, window, cx| {
@@ -423,10 +421,10 @@ impl LivingArtifactView {
                     return;
                 }
                 let start_timeout =
-                    |this: &mut LivingArtifactView,
+                    |this: &mut ArtifactCardView,
                      timed_eval: String,
                      window: &mut Window,
-                     cx: &mut Context<LivingArtifactView>| {
+                     cx: &mut Context<ArtifactCardView>| {
                         this._eval_timeout_task =
                             Some(cx.spawn_in(window, async move |this, cx| {
                                 cx.background_executor()
@@ -624,7 +622,7 @@ impl LivingArtifactView {
         cx.notify();
         self._fetch_task = Some(cx.spawn_in(window, async move |this, cx| {
             let reply = link
-                .tell(ReadLivingArtifact {
+                .tell(ReadArtifact {
                     artifact,
                     version: None,
                     known_state_rev: None,
@@ -691,11 +689,11 @@ impl LivingArtifactView {
             hub.board.artifacts_mut().subscribe(gateway, artifact)
         });
         self.subscription = Some((gateway, sub_id));
-        let mut following = link.follow_living_artifact(artifact);
+        let mut following = link.follow_artifact(artifact);
         self._follow_task = Some(cx.spawn_in(window, async move |this, cx| {
             while let Some(event) = following.news.recv().await {
                 let keep_going = this.update_in(cx, |this, window, cx| {
-                    let is_deleted = matches!(event, LivingArtifactEvent::Deleted);
+                    let is_deleted = matches!(event, ArtifactEvent::Deleted);
                     let result = this.hub.update(cx, |hub, cx| {
                         let res = hub
                             .board
@@ -803,7 +801,7 @@ impl LivingArtifactView {
             meh_proto::ui::artifact::ArtifactTopicData,
         )> = {
             let hub = self.hub.read(cx);
-            let Some(summary) = hub.index.living_artifacts.get(&self.artifact).cloned() else {
+            let Some(summary) = hub.index.artifacts.get(&self.artifact).cloned() else {
                 return;
             };
             let ctx = context_from_index(&hub.index, summary, self.thread);
@@ -844,9 +842,7 @@ impl LivingArtifactView {
             let mut current = Some(mutation);
             while let Some(mutation) = current {
                 let op_id = mutation.operation_id.clone();
-                let res = link
-                    .tell(MutateLivingArtifactState { artifact, mutation })
-                    .await;
+                let res = link.tell(MutateArtifactState { artifact, mutation }).await;
                 let step = this.update(cx, |this, cx| {
                     match res {
                         Ok(outcome) => {
@@ -952,7 +948,7 @@ impl LivingArtifactView {
                 | ManageArtifactAction::RestoreArchived
         );
         cx.spawn_in(window, async move |this, cx| {
-            let res = link.tell(ManageLivingArtifact { artifact, action }).await;
+            let res = link.tell(ManageArtifact { artifact, action }).await;
             let _ = this.update_in(cx, |this, window, cx| match res {
                 Ok(_) => {
                     if reload_after {
@@ -1085,7 +1081,7 @@ impl LivingArtifactView {
                 let result = {
                     let hub = self.hub.read(cx);
                     hub.index
-                        .living_artifacts
+                        .artifacts
                         .get(&self.artifact)
                         .cloned()
                         .map(|summary| {
@@ -1118,13 +1114,7 @@ impl LivingArtifactView {
                 request: req,
                 artifact,
             } => {
-                if self
-                    .hub
-                    .read(cx)
-                    .index
-                    .living_artifacts
-                    .contains_key(&artifact)
-                {
+                if self.hub.read(cx).index.artifacts.contains_key(&artifact) {
                     cx.emit(CardEvent::OpenArtifact(artifact));
                     Self::reply_ok(&frame, req, cx);
                 } else {
@@ -1138,13 +1128,11 @@ impl LivingArtifactView {
             } => {
                 let target_thread = self.thread.or_else(|| {
                     let hub = self.hub.read(cx);
-                    let summary = hub.index.living_artifacts.get(&self.artifact)?;
+                    let summary = hub.index.artifacts.get(&self.artifact)?;
                     let candidate = match summary.scope {
-                        LivingArtifactScope::Thread(t) => Some(t),
-                        LivingArtifactScope::Space(s) => {
-                            hub.index.spaces.get(&s).map(|sp| sp.thread_id)
-                        }
-                        LivingArtifactScope::Project(_) | LivingArtifactScope::Global => None,
+                        ArtifactScope::Thread(t) => Some(t),
+                        ArtifactScope::Space(s) => hub.index.spaces.get(&s).map(|sp| sp.thread_id),
+                        ArtifactScope::Project(_) | ArtifactScope::Global => None,
                     }?;
                     hub.index
                         .threads
@@ -1246,7 +1234,7 @@ impl LivingArtifactView {
                 };
                 cx.spawn(async move |_, _| {
                     let _ = link
-                        .tell(ReportLivingArtifactDiagnostic {
+                        .tell(ReportArtifactDiagnostic {
                             artifact,
                             version,
                             message,
@@ -1336,7 +1324,7 @@ impl LivingArtifactView {
                         }),
                     });
                 }
-                if let LivingArtifactScope::Thread(scope_thread) = summary.scope {
+                if let ArtifactScope::Thread(scope_thread) = summary.scope {
                     let target =
                         this.hub
                             .read(cx)
@@ -1347,10 +1335,10 @@ impl LivingArtifactView {
                                 listed
                                     .target
                                     .space()
-                                    .map(|id| (LivingArtifactScope::Space(id), "Keep in space"))
+                                    .map(|id| (ArtifactScope::Space(id), "Keep in space"))
                                     .or_else(|| {
                                         listed.target.project().map(|id| {
-                                            (LivingArtifactScope::Project(id), "Keep in project")
+                                            (ArtifactScope::Project(id), "Keep in project")
                                         })
                                     })
                             });
@@ -1785,20 +1773,20 @@ impl LivingArtifactView {
     }
 }
 
-pub(crate) struct LivingArtifactCard {
-    entity: Entity<LivingArtifactView>,
+pub(crate) struct ArtifactCard {
+    entity: Entity<ArtifactCardView>,
     _watching: [Subscription; 2],
 }
 
-impl LivingArtifactCard {
+impl ArtifactCard {
     pub(crate) fn open(
         thread: ThreadId,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         args: OpenCardArgs<'_>,
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) -> Self {
-        let entity = cx.new(|cx| LivingArtifactView::new(Some(thread), artifact, args, window, cx));
+        let entity = cx.new(|cx| ArtifactCardView::new(Some(thread), artifact, args, window, cx));
         let watching = watch(&entity, window, cx);
         Self {
             entity,
@@ -1807,12 +1795,12 @@ impl LivingArtifactCard {
     }
 
     pub(crate) fn open_standalone(
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         args: OpenCardArgs<'_>,
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) -> Self {
-        let entity = cx.new(|cx| LivingArtifactView::new(None, artifact, args, window, cx));
+        let entity = cx.new(|cx| ArtifactCardView::new(None, artifact, args, window, cx));
         let watching = watch(&entity, window, cx);
         Self {
             entity,
@@ -1821,7 +1809,7 @@ impl LivingArtifactCard {
     }
 }
 
-impl OpenCard for LivingArtifactCard {
+impl OpenCard for ArtifactCard {
     fn shown(&mut self, window: &mut Window, cx: &mut App) {
         self.entity.update(cx, |view, cx| view.shown(window, cx));
     }
@@ -1879,7 +1867,7 @@ impl OpenCard for LivingArtifactCard {
             .summary(cx)
             .map(|s| s.name)
             .unwrap_or_else(|| "Artifact".to_owned());
-        Some(meh_proto::event::ReplyTo::open_living_artifact(
+        Some(meh_proto::event::ReplyTo::open_artifact(
             view.artifact,
             name,
         ))

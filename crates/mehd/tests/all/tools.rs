@@ -723,7 +723,7 @@ async fn an_agent_shows_images_by_their_paths() {
         .await
         .unwrap();
     assert_eq!(things.items[0].title.as_deref(), Some("Critic report"));
-    assert_eq!(things.items[0].kind, meh_proto::artifact::Kind::Text);
+    assert_eq!(things.items[0].kind, meh_proto::shown_item::Kind::Text);
     assert_eq!(things.total, 2);
 
     let started: serde_json::Value = serde_json::from_str(&place.use_tool(
@@ -767,7 +767,7 @@ async fn an_agent_shows_images_by_their_paths() {
         })
         .expect("subthread delivery");
     assert_eq!(delivered.title, "Critic report");
-    assert_eq!(delivered.kind, meh_proto::artifact::Kind::Text);
+    assert_eq!(delivered.kind, meh_proto::shown_item::Kind::Text);
     assert_eq!(delivered.at.index, 0);
 }
 

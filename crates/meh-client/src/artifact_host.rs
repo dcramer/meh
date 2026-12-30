@@ -9,10 +9,10 @@ use crate::{
     theme::ThemePalette,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use meh_link::api::living_artifacts::ClientEvalReply;
+use meh_link::api::artifacts::ClientEvalReply;
 use meh_proto::{
-    id::{DeviceId, LivingArtifactId, ThreadId},
-    living_artifact::{LivingArtifactSummary, StateOp},
+    artifact::{ArtifactSummary, StateOp},
+    id::{ArtifactId, DeviceId, ThreadId},
     ui::{
         artifact::{
             ArtifactEvent, ArtifactQuery, ArtifactQueryTopic, ArtifactRequest, ArtifactTopicData,
@@ -48,7 +48,7 @@ static NEXT_ARTIFACT_DOCUMENT: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArtifactKey {
     pub gateway: DeviceId,
-    pub artifact: LivingArtifactId,
+    pub artifact: ArtifactId,
     pub version: u64,
 }
 
@@ -62,12 +62,12 @@ pub struct ArtifactRequestRef {
 pub enum ArtifactAction {
     StateMutate {
         request: ArtifactRequestRef,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         ops: Vec<StateOp>,
     },
     PrefillComposer {
         request: ArtifactRequestRef,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         name: String,
         text: String,
     },
@@ -94,7 +94,7 @@ pub enum ArtifactAction {
     },
     OpenArtifact {
         request: ArtifactRequestRef,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
     },
     OpenFile {
         request: ArtifactRequestRef,
@@ -110,7 +110,7 @@ pub enum ArtifactAction {
         message: String,
     },
     ReportDiagnostic {
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         version: u64,
         message: String,
         source: Option<String>,
@@ -136,7 +136,7 @@ pub enum ArtifactAction {
 #[derive(Clone, Debug)]
 pub struct ArtifactViewInput {
     pub gateway: DeviceId,
-    pub summary: LivingArtifactSummary,
+    pub summary: ArtifactSummary,
     pub files: BTreeMap<String, Vec<u8>>,
     pub state: Value,
     pub state_rev: u64,
@@ -147,7 +147,7 @@ pub struct ArtifactViewInput {
 
 struct LoadedArtifact {
     key: ArtifactKey,
-    summary: LivingArtifactSummary,
+    summary: ArtifactSummary,
     files: BTreeMap<String, Vec<u8>>,
     state: Value,
     state_rev: u64,
@@ -192,7 +192,7 @@ pub struct ArtifactHost<V> {
     crashes: Crashes,
     loaded: Option<LoadedArtifact>,
     pending_swap: Option<LoadedArtifact>,
-    view_state: Option<(DeviceId, LivingArtifactId, Value)>,
+    view_state: Option<(DeviceId, ArtifactId, Value)>,
     closed: Option<(ArtifactKey, &'static str)>,
     in_eval: Option<(u64, String)>,
     in_capture: bool,
@@ -1227,7 +1227,7 @@ impl<V: View> ArtifactHost<V> {
         })
     }
 
-    fn current_view_state(&self, gateway: DeviceId, artifact: LivingArtifactId) -> Option<Value> {
+    fn current_view_state(&self, gateway: DeviceId, artifact: ArtifactId) -> Option<Value> {
         self.view_state
             .as_ref()
             .filter(|(gw, art, _)| *gw == gateway && *art == artifact)
@@ -1399,8 +1399,8 @@ mod tests {
     use super::*;
     use crate::theme::ThemePalette;
     use meh_proto::{
+        artifact::{ArtifactKind, ArtifactScope, INDEX_HTML},
         id::ThreadId,
-        living_artifact::{INDEX_HTML, LivingArtifactKind, LivingArtifactScope},
     };
     use std::cell::RefCell;
 
@@ -1422,10 +1422,10 @@ mod tests {
     fn input(version: u64, state: Value) -> ArtifactViewInput {
         ArtifactViewInput {
             gateway: DeviceId::made_at(1),
-            summary: LivingArtifactSummary {
-                id: LivingArtifactId::made_at(2),
-                kind: LivingArtifactKind::Widget,
-                scope: LivingArtifactScope::Thread(ThreadId::made_at(3)),
+            summary: ArtifactSummary {
+                id: ArtifactId::made_at(2),
+                kind: ArtifactKind::Widget,
+                scope: ArtifactScope::Thread(ThreadId::made_at(3)),
                 name: "City Map".into(),
                 icon: Some("map".into()),
                 latest_version: version,

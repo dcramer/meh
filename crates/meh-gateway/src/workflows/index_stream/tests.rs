@@ -277,7 +277,7 @@ async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
                 asks_for_facts,
                 knows_extensions: 18,
                 knows_spaces: false,
-                knows_living_artifacts: false,
+                knows_artifacts: false,
                 knows_global_artifacts: false,
                 knows_automations: false,
             },
@@ -310,7 +310,7 @@ async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
                 asks_for_facts,
                 knows_extensions: 18,
                 knows_spaces: false,
-                knows_living_artifacts: false,
+                knows_artifacts: false,
                 knows_global_artifacts: false,
                 knows_automations: false,
             },
@@ -503,9 +503,9 @@ fn follow_news_translates_every_chat_event_for_an_older_app() {
 }
 
 #[tokio::test]
-async fn an_older_app_without_living_artifacts_capability_sees_none() {
-    use meh_link::{api::living_artifacts::CreateLivingArtifactRequest, pairing::Bytes};
-    use meh_proto::living_artifact::{INDEX_HTML, LivingArtifactKind, LivingArtifactScope};
+async fn an_older_app_without_artifacts_capability_sees_none() {
+    use meh_link::{api::artifacts::CreateArtifactRequest, pairing::Bytes};
+    use meh_proto::artifact::{ArtifactKind, ArtifactScope, INDEX_HTML};
     use std::collections::BTreeMap;
 
     let bench = Bench::new();
@@ -531,12 +531,12 @@ async fn an_older_app_without_living_artifacts_capability_sees_none() {
         })
         .unwrap();
     });
-    let created = crate::components::living_artifacts::create_for_worker(
+    let created = crate::components::artifacts::create_for_worker(
         &bench.gateway,
-        &CreateLivingArtifactRequest {
+        &CreateArtifactRequest {
             thread,
-            kind: LivingArtifactKind::Widget,
-            scope: LivingArtifactScope::Thread(thread),
+            kind: ArtifactKind::Widget,
+            scope: ArtifactScope::Thread(thread),
             name: "Board".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Hi</h1>".to_vec()))]),
@@ -551,18 +551,18 @@ async fn an_older_app_without_living_artifacts_capability_sees_none() {
         bench.gateway.clone(),
         caller(),
         GetIndex {
-            knows_living_artifacts: false,
+            knows_artifacts: false,
             ..GetIndex::OURS
         },
     )
     .await
     .unwrap();
-    assert!(old_index.living_artifacts.is_empty());
+    assert!(old_index.artifacts.is_empty());
 
     let new_index = get_index(bench.gateway.clone(), caller(), GetIndex::OURS)
         .await
         .unwrap();
-    assert!(new_index.living_artifacts.contains_key(&created.summary.id));
+    assert!(new_index.artifacts.contains_key(&created.summary.id));
 }
 
 #[tokio::test]
@@ -856,12 +856,12 @@ async fn an_older_app_without_automations_capability_sees_none_on_index_or_strea
 async fn an_older_app_without_global_artifacts_capability_sees_global_omitted_and_removed_on_promote()
  {
     use meh_link::{
-        api::living_artifacts::{
-            CreateLivingArtifactRequest, ManageArtifactAction, WorkerManageLivingArtifactRequest,
+        api::artifacts::{
+            CreateArtifactRequest, ManageArtifactAction, WorkerManageArtifactRequest,
         },
         pairing::Bytes,
     };
-    use meh_proto::living_artifact::{INDEX_HTML, LivingArtifactKind, LivingArtifactScope};
+    use meh_proto::artifact::{ArtifactKind, ArtifactScope, INDEX_HTML};
     use std::collections::BTreeMap;
 
     let bench = Bench::new();
@@ -893,12 +893,12 @@ async fn an_older_app_without_global_artifacts_capability_sees_global_omitted_an
         .unwrap();
     });
 
-    let created = crate::components::living_artifacts::create_for_worker(
+    let created = crate::components::artifacts::create_for_worker(
         &bench.gateway,
-        &CreateLivingArtifactRequest {
+        &CreateArtifactRequest {
             thread,
-            kind: LivingArtifactKind::Widget,
-            scope: LivingArtifactScope::Thread(thread),
+            kind: ArtifactKind::Widget,
+            scope: ArtifactScope::Thread(thread),
             name: "Shared Board".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Hi</h1>".to_vec()))]),
@@ -910,39 +910,39 @@ async fn an_older_app_without_global_artifacts_capability_sees_global_omitted_an
     .unwrap();
     let id = created.summary.id;
 
-    let promoted = crate::components::living_artifacts::manage_for_worker(
+    let promoted = crate::components::artifacts::manage_for_worker(
         &bench.gateway,
-        &WorkerManageLivingArtifactRequest {
+        &WorkerManageArtifactRequest {
             thread,
             artifact: id,
             action: ManageArtifactAction::Promote {
-                target: LivingArtifactScope::Global,
+                target: ArtifactScope::Global,
             },
         },
         |_| Ok(()),
     )
     .unwrap();
-    assert_eq!(promoted.scope, LivingArtifactScope::Global);
+    assert_eq!(promoted.scope, ArtifactScope::Global);
 
     let old_index = get_index(
         bench.gateway.clone(),
         caller(),
         GetIndex {
-            knows_living_artifacts: true,
+            knows_artifacts: true,
             knows_global_artifacts: false,
             ..GetIndex::OURS
         },
     )
     .await
     .unwrap();
-    assert!(!old_index.living_artifacts.contains_key(&id));
+    assert!(!old_index.artifacts.contains_key(&id));
 
     let new_index = get_index(bench.gateway.clone(), caller(), GetIndex::OURS)
         .await
         .unwrap();
-    assert!(new_index.living_artifacts.contains_key(&id));
+    assert!(new_index.artifacts.contains_key(&id));
 
-    let news = News::LivingArtifact {
+    let news = News::Artifact {
         artifact: id,
         summary: Some(Box::new(promoted)),
     };
@@ -950,14 +950,14 @@ async fn an_older_app_without_global_artifacts_capability_sees_global_omitted_an
         &bench.gateway,
         news,
         FollowNews {
-            knows_living_artifacts: true,
+            knows_artifacts: true,
             knows_global_artifacts: false,
             ..FollowNews::OURS
         },
     );
     assert!(matches!(
         rewritten,
-        News::LivingArtifact {
+        News::Artifact {
             artifact,
             summary: None
         } if artifact == id

@@ -1,10 +1,10 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use meh_link::api::living_artifacts::{
+use meh_link::api::artifacts::{
     ArtifactInspectEvent, ClaimArtifactEval, ClaimArtifactEvalReply, ClientEvalReply,
-    EvalLivingArtifactOutcome, MAX_EVAL_RESULT_BYTES, MAX_EVAL_SCREENSHOT_BASE64_BYTES,
+    EvalArtifactOutcome, MAX_EVAL_RESULT_BYTES, MAX_EVAL_SCREENSHOT_BASE64_BYTES,
     MAX_EVAL_SCREENSHOT_BYTES, ReplyArtifactEval, UpdateArtifactFrame,
 };
-use meh_proto::id::{DeviceId, LivingArtifactId, ThreadId};
+use meh_proto::id::{ArtifactId, DeviceId, ThreadId};
 use rand::RngExt as _;
 use std::{
     collections::BTreeMap,
@@ -69,11 +69,11 @@ pub struct PendingEval {
     pub caller_sandboxed: bool,
     pub claimed: bool,
     pub claimed_conn_gen: Option<u64>,
-    pub reply: oneshot::Sender<EvalLivingArtifactOutcome>,
+    pub reply: oneshot::Sender<EvalArtifactOutcome>,
 }
 
 pub struct RegisterFrame {
-    pub artifact: LivingArtifactId,
+    pub artifact: ArtifactId,
     pub frame_id: String,
     pub device: DeviceId,
     pub device_name: String,
@@ -86,7 +86,7 @@ pub struct RegisterFrame {
 }
 
 pub struct ReserveEval<'a> {
-    pub artifact: LivingArtifactId,
+    pub artifact: ArtifactId,
     pub caller_thread: ThreadId,
     pub caller_sandboxed: bool,
     pub requested_frame: Option<&'a str>,
@@ -100,7 +100,7 @@ pub struct ReserveEval<'a> {
 
 #[derive(Default)]
 pub struct InspectRegistry {
-    frames: BTreeMap<(LivingArtifactId, String), RegisteredFrame>,
+    frames: BTreeMap<(ArtifactId, String), RegisteredFrame>,
 }
 
 impl InspectRegistry {
@@ -161,7 +161,7 @@ impl InspectRegistry {
         Ok((conn_gen, rx))
     }
 
-    pub fn unregister(&mut self, artifact: LivingArtifactId, frame_id: &str, conn_gen: u64) {
+    pub fn unregister(&mut self, artifact: ArtifactId, frame_id: &str, conn_gen: u64) {
         let key = (artifact, frame_id.to_owned());
         let matches = self
             .frames
@@ -198,12 +198,12 @@ impl InspectRegistry {
         if !req.eval_allowed {
             if let Some(pending) = frame.pending.take() {
                 let outcome = if pending.claimed {
-                    EvalLivingArtifactOutcome::Indeterminate {
+                    EvalArtifactOutcome::Indeterminate {
                         frame_id: req.frame_id.clone(),
                         reason: "stopped by user while script was executing".to_owned(),
                     }
                 } else {
-                    EvalLivingArtifactOutcome::StoppedByUser {
+                    EvalArtifactOutcome::StoppedByUser {
                         frame_id: req.frame_id.clone(),
                     }
                 };
@@ -220,10 +220,8 @@ impl InspectRegistry {
     pub fn reserve(
         &mut self,
         req: ReserveEval<'_>,
-    ) -> Result<
-        (String, String, oneshot::Receiver<EvalLivingArtifactOutcome>),
-        Box<EvalLivingArtifactOutcome>,
-    > {
+    ) -> Result<(String, String, oneshot::Receiver<EvalArtifactOutcome>), Box<EvalArtifactOutcome>>
+    {
         let ReserveEval {
             artifact,
             caller_thread,
@@ -240,36 +238,36 @@ impl InspectRegistry {
             let key = (artifact, wanted.to_owned());
             match self.frames.get(&key) {
                 None => {
-                    return Err(Box::new(EvalLivingArtifactOutcome::NoVisibleFrame {
+                    return Err(Box::new(EvalArtifactOutcome::NoVisibleFrame {
                         reason: format!("frame '{wanted}' is not connected"),
                     }));
                 }
                 Some(f) if !f.eval_allowed => {
-                    return Err(Box::new(EvalLivingArtifactOutcome::StoppedByUser {
+                    return Err(Box::new(EvalArtifactOutcome::StoppedByUser {
                         frame_id: wanted.to_owned(),
                     }));
                 }
                 Some(f) if !f.visible => {
-                    return Err(Box::new(EvalLivingArtifactOutcome::NoVisibleFrame {
+                    return Err(Box::new(EvalArtifactOutcome::NoVisibleFrame {
                         reason: format!("frame '{wanted}' is not currently visible"),
                     }));
                 }
                 Some(f) if f.version != current_version => {
-                    return Err(Box::new(EvalLivingArtifactOutcome::FrameOutdated {
+                    return Err(Box::new(EvalArtifactOutcome::FrameOutdated {
                         frame_id: wanted.to_owned(),
                         frame_version: f.version,
                         current_version,
                     }));
                 }
                 Some(f) if f.pending.is_some() => {
-                    return Err(Box::new(EvalLivingArtifactOutcome::Busy {
+                    return Err(Box::new(EvalArtifactOutcome::Busy {
                         frame_id: wanted.to_owned(),
                     }));
                 }
                 Some(_) => key,
             }
         } else {
-            let mut candidates: Vec<(&(LivingArtifactId, String), &RegisteredFrame)> = self
+            let mut candidates: Vec<(&(ArtifactId, String), &RegisteredFrame)> = self
                 .frames
                 .iter()
                 .filter(|((a, _), _)| *a == artifact)
@@ -307,19 +305,17 @@ impl InspectRegistry {
             if let Some(key) = picked {
                 key
             } else if let Some(frame_id) = first_busy {
-                return Err(Box::new(EvalLivingArtifactOutcome::Busy { frame_id }));
+                return Err(Box::new(EvalArtifactOutcome::Busy { frame_id }));
             } else if let Some((frame_id, frame_version)) = first_outdated {
-                return Err(Box::new(EvalLivingArtifactOutcome::FrameOutdated {
+                return Err(Box::new(EvalArtifactOutcome::FrameOutdated {
                     frame_id,
                     frame_version,
                     current_version,
                 }));
             } else if let Some(frame_id) = first_stopped {
-                return Err(Box::new(EvalLivingArtifactOutcome::StoppedByUser {
-                    frame_id,
-                }));
+                return Err(Box::new(EvalArtifactOutcome::StoppedByUser { frame_id }));
             } else {
-                return Err(Box::new(EvalLivingArtifactOutcome::NoVisibleFrame {
+                return Err(Box::new(EvalArtifactOutcome::NoVisibleFrame {
                     reason: "artifact is not open and visible on any device; use artifact_read or artifact_check instead".to_owned(),
                 }));
             }
@@ -340,7 +336,7 @@ impl InspectRegistry {
             agent_name,
         });
         if sent.is_err() {
-            return Err(Box::new(EvalLivingArtifactOutcome::NoVisibleFrame {
+            return Err(Box::new(EvalArtifactOutcome::NoVisibleFrame {
                 reason: "live inspection channel is full or closed".to_owned(),
             }));
         }
@@ -387,7 +383,7 @@ impl InspectRegistry {
             .ok_or_else(|| "evaluation request is no longer active".to_owned())?;
         if pending.caller_sandboxed != sandbox_tainted {
             if let Some(p) = frame.pending.take() {
-                let _ = p.reply.send(EvalLivingArtifactOutcome::NoVisibleFrame {
+                let _ = p.reply.send(EvalArtifactOutcome::NoVisibleFrame {
                     reason: "artifact sandbox isolation changed before evaluation started"
                         .to_owned(),
                 });
@@ -400,7 +396,7 @@ impl InspectRegistry {
         if now_ms >= pending.deadline_ms {
             let expired = frame.pending.take();
             if let Some(p) = expired {
-                let _ = p.reply.send(EvalLivingArtifactOutcome::NoVisibleFrame {
+                let _ = p.reply.send(EvalArtifactOutcome::NoVisibleFrame {
                     reason: "frame missed evaluation claim deadline".to_owned(),
                 });
             }
@@ -448,7 +444,7 @@ impl InspectRegistry {
                     None
                 };
                 if bytes > MAX_EVAL_RESULT_BYTES {
-                    EvalLivingArtifactOutcome::Error {
+                    EvalArtifactOutcome::Error {
                         frame_id: req.frame_id,
                         device_name,
                         message: format!(
@@ -457,19 +453,19 @@ impl InspectRegistry {
                     }
                 } else if pending.screenshot {
                     match screenshot_png_base64 {
-                        None => EvalLivingArtifactOutcome::Error {
+                        None => EvalArtifactOutcome::Error {
                             frame_id: req.frame_id,
                             device_name,
                             message: "Connected client did not return a screenshot (update the meh app on that device to support live artifact screenshots)".to_owned(),
                         },
                         Some(encoded) => match validate_screenshot_png_base64(&encoded) {
-                            Ok(()) => EvalLivingArtifactOutcome::Ok {
+                            Ok(()) => EvalArtifactOutcome::Ok {
                                 frame_id: req.frame_id,
                                 device_name,
                                 value,
                                 screenshot_png_base64: Some(encoded),
                             },
-                            Err(message) => EvalLivingArtifactOutcome::Error {
+                            Err(message) => EvalArtifactOutcome::Error {
                                 frame_id: req.frame_id,
                                 device_name,
                                 message,
@@ -477,7 +473,7 @@ impl InspectRegistry {
                         },
                     }
                 } else {
-                    EvalLivingArtifactOutcome::Ok {
+                    EvalArtifactOutcome::Ok {
                         frame_id: req.frame_id,
                         device_name,
                         value,
@@ -485,23 +481,23 @@ impl InspectRegistry {
                     }
                 }
             }
-            ClientEvalReply::Error { message } => EvalLivingArtifactOutcome::Error {
+            ClientEvalReply::Error { message } => EvalArtifactOutcome::Error {
                 frame_id: req.frame_id,
                 device_name,
                 message: message.chars().take(4096).collect(),
             },
-            ClientEvalReply::Indeterminate { reason } => EvalLivingArtifactOutcome::Indeterminate {
+            ClientEvalReply::Indeterminate { reason } => EvalArtifactOutcome::Indeterminate {
                 frame_id: req.frame_id,
                 reason: reason.chars().take(512).collect(),
             },
             ClientEvalReply::StoppedByUser => {
                 if pending.claimed {
-                    EvalLivingArtifactOutcome::Indeterminate {
+                    EvalArtifactOutcome::Indeterminate {
                         frame_id: req.frame_id,
                         reason: "stopped by user while script was executing".to_owned(),
                     }
                 } else {
-                    EvalLivingArtifactOutcome::StoppedByUser {
+                    EvalArtifactOutcome::StoppedByUser {
                         frame_id: req.frame_id,
                     }
                 }
@@ -513,34 +509,34 @@ impl InspectRegistry {
 
     pub fn timeout(
         &mut self,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         frame_id: &str,
         eval_id: &str,
-    ) -> EvalLivingArtifactOutcome {
+    ) -> EvalArtifactOutcome {
         let key = (artifact, frame_id.to_owned());
         if let Some(frame) = self.frames.get_mut(&key)
             && frame.pending.as_ref().is_some_and(|p| p.eval_id == eval_id)
             && let Some(pending) = frame.pending.take()
         {
             return if pending.claimed {
-                EvalLivingArtifactOutcome::Indeterminate {
+                EvalArtifactOutcome::Indeterminate {
                     frame_id: frame_id.to_owned(),
                     reason: "timed out after script began executing in the open frame".to_owned(),
                 }
             } else {
-                EvalLivingArtifactOutcome::NoVisibleFrame {
+                EvalArtifactOutcome::NoVisibleFrame {
                     reason: "open frame did not claim the evaluation before timeout".to_owned(),
                 }
             };
         }
-        EvalLivingArtifactOutcome::Indeterminate {
+        EvalArtifactOutcome::Indeterminate {
             frame_id: frame_id.to_owned(),
             reason: "evaluation timed out".to_owned(),
         }
     }
 
-    pub fn invalidate_artifact(&mut self, artifact: LivingArtifactId, reason: &str) {
-        let keys: Vec<(LivingArtifactId, String)> = self
+    pub fn invalidate_artifact(&mut self, artifact: ArtifactId, reason: &str) {
+        let keys: Vec<(ArtifactId, String)> = self
             .frames
             .keys()
             .filter(|(a, _)| *a == artifact)
@@ -553,8 +549,8 @@ impl InspectRegistry {
         }
     }
 
-    pub fn remove_artifact(&mut self, artifact: LivingArtifactId, reason: &str) {
-        let keys: Vec<(LivingArtifactId, String)> = self
+    pub fn remove_artifact(&mut self, artifact: ArtifactId, reason: &str) {
+        let keys: Vec<(ArtifactId, String)> = self
             .frames
             .keys()
             .filter(|(a, _)| *a == artifact)
@@ -573,12 +569,12 @@ fn finish_pending_on_drop(frame_id: String, pending: Option<PendingEval>, reason
         return;
     };
     let outcome = if pending.claimed {
-        EvalLivingArtifactOutcome::Indeterminate {
+        EvalArtifactOutcome::Indeterminate {
             frame_id,
             reason: format!("{reason} while script was executing"),
         }
     } else {
-        EvalLivingArtifactOutcome::NoVisibleFrame {
+        EvalArtifactOutcome::NoVisibleFrame {
             reason: format!("{reason} before script started"),
         }
     };

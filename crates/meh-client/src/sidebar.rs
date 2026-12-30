@@ -13,7 +13,7 @@ use meh_link::{
 };
 use meh_proto::{
     extension::ExtensionId,
-    id::{ConnectorId, DeviceId, LivingArtifactId, ProfileId, ProjectId, SpaceId, ThreadId},
+    id::{ArtifactId, ConnectorId, DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
     thread::{Does, State, Status, ThreadTarget, Went},
 };
 use std::{
@@ -667,7 +667,7 @@ pub enum Place {
     ProjectSettings(ProjectId),
     Extension(ProjectId, ExtensionId, Option<meh_proto::extension::PageId>),
     PageOfAccount(ExtensionId, Option<meh_proto::extension::PageId>),
-    Artifact(LivingArtifactId),
+    Artifact(ArtifactId),
 }
 
 impl Place {

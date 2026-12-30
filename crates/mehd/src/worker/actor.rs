@@ -1017,7 +1017,7 @@ impl Actor {
         content: Vec<Block>,
         device: Option<DeviceId>,
         from: Option<Sender>,
-        artifact: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
+        artifact: Option<meh_proto::artifact::ArtifactMessageOrigin>,
         settles_new_task: bool,
         reply_to: Option<ReplyTo>,
         traceparent: Option<String>,

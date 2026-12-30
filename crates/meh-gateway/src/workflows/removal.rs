@@ -2,7 +2,7 @@ use super::threads as its_threads;
 use crate::{
     Components, Result, Step,
     components::{
-        agents, automations, connectors, devices::metrics, github, living_artifacts, notifications,
+        agents, artifacts, automations, connectors, devices::metrics, github, notifications,
         projects, skills, spaces, threads, todos, updates, usage, views,
     },
     shared::{
@@ -21,7 +21,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         exports: _,
         extensions: _,
         github: _,
-        living_artifacts: _,
+        artifacts: _,
         members: _,
         flags: _,
         notifications: _,
@@ -51,7 +51,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         .collect();
     spaces::forget_devices(step, devices)?;
     for space in finishing_spaces {
-        living_artifacts::delete_for_space(step, space)?;
+        artifacts::delete_for_space(step, space)?;
         let orphaned_runs =
             automations::delete_for_owner(step, meh_proto::thread::ThreadTarget::Space(space))?;
         for (tid, worker_opt) in orphaned_runs {
@@ -99,7 +99,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
         exports: _,
         extensions: _,
         github: _,
-        living_artifacts: _,
+        artifacts: _,
         members: _,
         flags: _,
         notifications: _,

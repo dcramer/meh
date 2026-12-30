@@ -345,22 +345,22 @@ fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
 
 fn artifacts_named(index: &Index, read: &Typed) -> Vec<Match> {
     index
-        .living_artifacts
+        .artifacts
         .values()
         .filter(|summary| summary.archived_at_ms.is_none())
         .filter(|summary| match summary.scope {
-            meh_proto::living_artifact::LivingArtifactScope::Space(space) => {
+            meh_proto::artifact::ArtifactScope::Space(space) => {
                 spaces::is_shown(index, meh_proto::thread::ThreadTarget::Space(space))
                     && index.spaces.get(&space).is_some_and(|s| !s.deleting)
             }
-            meh_proto::living_artifact::LivingArtifactScope::Thread(thread) => index
+            meh_proto::artifact::ArtifactScope::Thread(thread) => index
                 .threads
                 .get(&thread)
                 .is_some_and(|listed| spaces::is_shown(index, listed.target)),
-            meh_proto::living_artifact::LivingArtifactScope::Project(project) => {
+            meh_proto::artifact::ArtifactScope::Project(project) => {
                 index.state.projects.contains_key(&project)
             }
-            meh_proto::living_artifact::LivingArtifactScope::Global => true,
+            meh_proto::artifact::ArtifactScope::Global => true,
         })
         .filter_map(|summary| {
             let place = Place::Artifact(summary.id);
@@ -414,7 +414,7 @@ pub(super) fn name(index: &Index, place: Place) -> String {
             named(page.map(|page| &page.name))
         }
         Place::Skills(mark) => named(skills::marked(index, mark).map(|its| its.is.name).as_ref()),
-        Place::Artifact(id) => named(index.living_artifacts.get(&id).map(|its| &its.name)),
+        Place::Artifact(id) => named(index.artifacts.get(&id).map(|its| &its.name)),
     }
 }
 

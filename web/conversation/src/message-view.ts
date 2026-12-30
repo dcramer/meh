@@ -108,7 +108,7 @@ export class MessageView implements ItemView {
     const title =
       replyTo.to.is === "message"
         ? "Jump to message"
-        : replyTo.to.is === "block" || replyTo.to.is === "file" || replyTo.to.is === "living_artifact"
+        : replyTo.to.is === "block" || replyTo.to.is === "file" || replyTo.to.is === "artifact"
           ? `Open ${snippet}`
           : snippet;
     const thumb = thumbUrl ? el("img", { class: "reply-thumb" }) : null;
@@ -135,7 +135,7 @@ export class MessageView implements ItemView {
               detail: replyTo.to.path,
               ...(this.#context.hasPanel && { inTab: true }),
             });
-          } else if (replyTo.to.is === "living_artifact" && replyTo.to.id) {
+          } else if (replyTo.to.is === "artifact" && replyTo.to.id) {
             this.#context.send({
               call: "openPanel",
               name: "artifact",

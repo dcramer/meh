@@ -3,23 +3,22 @@ use crate::habitat::{ExportLimits, expand_home, read_up_to};
 use meh_daemon_common::formatting::error_string;
 use meh_link::{
     api::{
-        living_artifacts::{
-            CreateLivingArtifactReply, CreateLivingArtifactRequest, EditLivingArtifactReply,
-            EditLivingArtifactRequest, EvalLivingArtifactOutcome, ListLivingArtifactsReply,
-            WorkerEvalLivingArtifactRequest, WorkerListLivingArtifactsRequest,
-            WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
-            WorkerReadLivingArtifactReply, WorkerReadLivingArtifactRequest,
+        artifacts::{
+            CreateArtifactReply, CreateArtifactRequest, EditArtifactReply, EditArtifactRequest,
+            EvalArtifactOutcome, ListArtifactsReply, WorkerEvalArtifactRequest,
+            WorkerListArtifactsRequest, WorkerManageArtifactRequest,
+            WorkerMutateArtifactStateRequest, WorkerReadArtifactReply, WorkerReadArtifactRequest,
         },
         worker_rpc,
     },
     pairing::Bytes,
 };
 use meh_proto::{
-    id::{LivingArtifactId, ProjectId, SpaceId, ThreadId},
-    living_artifact::{
-        ArtifactDiagnostic, INDEX_HTML, LivingArtifactScope, LivingArtifactSummary,
-        MAX_BUNDLE_BYTES, MAX_FILES_PER_VERSION, StateMutationOutcome, validate_rel_path,
+    artifact::{
+        ArtifactDiagnostic, ArtifactScope, ArtifactSummary, INDEX_HTML, MAX_BUNDLE_BYTES,
+        MAX_FILES_PER_VERSION, StateMutationOutcome, validate_rel_path,
     },
+    id::{ArtifactId, ProjectId, SpaceId, ThreadId},
     thread::ThreadTarget,
 };
 use std::{
@@ -31,9 +30,9 @@ use std::{
 impl LocalDevice {
     pub(crate) async fn create_artifact_from_agent(
         &self,
-        req: CreateLivingArtifactRequest,
-    ) -> Result<CreateLivingArtifactReply, String> {
-        self.ask(worker_rpc::CreateLivingArtifact {
+        req: CreateArtifactRequest,
+    ) -> Result<CreateArtifactReply, String> {
+        self.ask(worker_rpc::CreateArtifact {
             request: Box::new(req),
         })
         .await
@@ -43,9 +42,9 @@ impl LocalDevice {
 
     pub(crate) async fn edit_artifact_from_agent(
         &self,
-        req: EditLivingArtifactRequest,
-    ) -> Result<EditLivingArtifactReply, String> {
-        self.ask(worker_rpc::EditLivingArtifact {
+        req: EditArtifactRequest,
+    ) -> Result<EditArtifactReply, String> {
+        self.ask(worker_rpc::EditArtifact {
             request: Box::new(req),
         })
         .await
@@ -55,9 +54,9 @@ impl LocalDevice {
 
     pub(crate) async fn read_artifact_from_agent(
         &self,
-        req: WorkerReadLivingArtifactRequest,
-    ) -> Result<WorkerReadLivingArtifactReply, String> {
-        self.ask(worker_rpc::ReadLivingArtifact { request: req })
+        req: WorkerReadArtifactRequest,
+    ) -> Result<WorkerReadArtifactReply, String> {
+        self.ask(worker_rpc::ReadArtifact { request: req })
             .await
             .map_err(crate::panels::extension::not_from_the_gateway)
             .map_err(error_string)
@@ -65,9 +64,9 @@ impl LocalDevice {
 
     pub(crate) async fn mutate_artifact_state_from_agent(
         &self,
-        req: WorkerMutateLivingArtifactStateRequest,
+        req: WorkerMutateArtifactStateRequest,
     ) -> Result<StateMutationOutcome, String> {
-        self.ask(worker_rpc::MutateLivingArtifactState {
+        self.ask(worker_rpc::MutateArtifactState {
             request: Box::new(req),
         })
         .await
@@ -77,21 +76,21 @@ impl LocalDevice {
 
     pub(crate) async fn list_artifacts_from_agent(
         &self,
-        req: WorkerListLivingArtifactsRequest,
-    ) -> Result<ListLivingArtifactsReply, String> {
+        req: WorkerListArtifactsRequest,
+    ) -> Result<ListArtifactsReply, String> {
         let artifacts = self
-            .ask(worker_rpc::ListLivingArtifacts { request: req })
+            .ask(worker_rpc::ListArtifacts { request: req })
             .await
             .map_err(crate::panels::extension::not_from_the_gateway)
             .map_err(error_string)?;
-        Ok(ListLivingArtifactsReply { artifacts })
+        Ok(ListArtifactsReply { artifacts })
     }
 
     pub(crate) async fn manage_artifact_from_agent(
         &self,
-        req: WorkerManageLivingArtifactRequest,
-    ) -> Result<LivingArtifactSummary, String> {
-        self.ask(worker_rpc::ManageLivingArtifact { request: req })
+        req: WorkerManageArtifactRequest,
+    ) -> Result<ArtifactSummary, String> {
+        self.ask(worker_rpc::ManageArtifact { request: req })
             .await
             .map_err(crate::panels::extension::not_from_the_gateway)
             .map_err(error_string)
@@ -99,17 +98,17 @@ impl LocalDevice {
 
     pub(crate) async fn eval_artifact_from_agent(
         &self,
-        req: WorkerEvalLivingArtifactRequest,
-    ) -> Result<EvalLivingArtifactOutcome, String> {
+        req: WorkerEvalArtifactRequest,
+    ) -> Result<EvalArtifactOutcome, String> {
         let frame_hint = req.frame_id.clone().unwrap_or_default();
         match self
-            .ask_once_tracking_uncertainty(worker_rpc::EvalLivingArtifact {
+            .ask_once_tracking_uncertainty(worker_rpc::EvalArtifact {
                 request: Box::new(req),
             })
             .await
         {
             Ok(outcome) => Ok(outcome),
-            Err((_, true)) => Ok(EvalLivingArtifactOutcome::Indeterminate {
+            Err((_, true)) => Ok(EvalArtifactOutcome::Indeterminate {
                 frame_id: frame_hint,
                 reason: "lost connection to gateway while evaluation was in flight".to_owned(),
             }),
@@ -125,21 +124,21 @@ impl LocalDevice {
         resolved_space: Option<SpaceId>,
         scope: Option<&str>,
         scope_id: Option<&str>,
-    ) -> Result<LivingArtifactScope, String> {
+    ) -> Result<ArtifactScope, String> {
         let kind = scope.unwrap_or("thread");
         let target = self.worker().target(thread).map_err(error_string)?;
         match kind {
             "thread" => match scope_id.map(str::trim).filter(|s| !s.is_empty()) {
                 Some(raw) => raw
                     .parse::<ThreadId>()
-                    .map(LivingArtifactScope::Thread)
+                    .map(ArtifactScope::Thread)
                     .map_err(|e| format!("invalid thread id '{raw}': {e}")),
-                None => Ok(LivingArtifactScope::Thread(thread)),
+                None => Ok(ArtifactScope::Thread(thread)),
             },
             "project" => match scope_id.map(str::trim).filter(|s| !s.is_empty()) {
                 Some(raw) => {
                     if let Ok(id) = raw.parse::<ProjectId>() {
-                        return Ok(LivingArtifactScope::Project(id));
+                        return Ok(ArtifactScope::Project(id));
                     }
                     let state = self.state();
                     let matches: Vec<ProjectId> = state
@@ -156,7 +155,7 @@ impl LocalDevice {
                         .map(|(id, _)| *id)
                         .collect();
                     match matches.as_slice() {
-                        [only] => Ok(LivingArtifactScope::Project(*only)),
+                        [only] => Ok(ArtifactScope::Project(*only)),
                         [] => Err(format!("no project called '{raw}'")),
                         _ => Err(format!(
                             "multiple projects match '{raw}'; pass an explicit project ID"
@@ -164,7 +163,7 @@ impl LocalDevice {
                     }
                 }
                 None => match target {
-                    ThreadTarget::Project(project) => Ok(LivingArtifactScope::Project(project)),
+                    ThreadTarget::Project(project) => Ok(ArtifactScope::Project(project)),
                     _ => Err(
                         "this thread is not in a project; pass scope_id or use scope=\"thread\""
                             .to_owned(),
@@ -174,7 +173,7 @@ impl LocalDevice {
             "space" => match scope_id.map(str::trim).filter(|s| !s.is_empty()) {
                 Some(raw) => {
                     if let Ok(id) = raw.parse::<SpaceId>() {
-                        return Ok(LivingArtifactScope::Space(id));
+                        return Ok(ArtifactScope::Space(id));
                     }
                     let state = self.state();
                     let matches: Vec<SpaceId> = state
@@ -184,7 +183,7 @@ impl LocalDevice {
                         .map(|(id, _)| *id)
                         .collect();
                     match matches.as_slice() {
-                        [only] => Ok(LivingArtifactScope::Space(*only)),
+                        [only] => Ok(ArtifactScope::Space(*only)),
                         [] => Err(format!("no space called '{raw}'")),
                         _ => Err(format!(
                             "multiple spaces match '{raw}'; pass an explicit space ID"
@@ -193,7 +192,7 @@ impl LocalDevice {
                 }
                 None => resolved_space
                     .or_else(|| self.space_for(thread))
-                    .map(LivingArtifactScope::Space)
+                    .map(ArtifactScope::Space)
                     .ok_or_else(|| {
                         "this thread is not in a space; pass scope_id or use scope=\"thread\""
                             .to_owned()
@@ -201,7 +200,7 @@ impl LocalDevice {
             },
             "global" => match scope_id.map(str::trim).filter(|s| !s.is_empty()) {
                 Some(_) => Err("scope_id cannot be used when scope is \"global\"".to_owned()),
-                None => Ok(LivingArtifactScope::Global),
+                None => Ok(ArtifactScope::Global),
             },
             other => Err(format!(
                 "unknown scope '{other}'; use thread, project, space, or global"
@@ -240,7 +239,7 @@ impl LocalDevice {
     pub(crate) async fn surface_artifact_diagnostic(
         &self,
         thread: ThreadId,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         name: &str,
         version: u64,
         diagnostic: &ArtifactDiagnostic,

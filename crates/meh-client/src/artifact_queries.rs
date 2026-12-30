@@ -1,7 +1,7 @@
 use meh_link::api::{Index, automations::RunStatus, devices::DeviceIs};
 use meh_proto::{
-    id::{AutomationId, DeviceId, LivingArtifactId, ProfileId, ProjectId, SpaceId, ThreadId},
-    living_artifact::{LivingArtifactScope, LivingArtifactSummary},
+    artifact::{ArtifactScope, ArtifactSummary},
+    id::{ArtifactId, AutomationId, DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
     ui::artifact::{
         ArtifactAutomationStatus, ArtifactAutomationView, ArtifactContextView,
         ArtifactDeviceLoadView, ArtifactDeviceStatus, ArtifactDeviceView, ArtifactIdentityView,
@@ -21,7 +21,7 @@ const MAX_PR_LIMIT: usize = 200;
 
 #[derive(Clone, Debug)]
 pub struct ArtifactQueryContext {
-    pub artifact: LivingArtifactSummary,
+    pub artifact: ArtifactSummary,
     pub thread: Option<ThreadId>,
     pub space: Option<SpaceId>,
     pub project: Option<ProjectId>,
@@ -29,21 +29,21 @@ pub struct ArtifactQueryContext {
 
 pub fn context_from_index(
     index: &Index,
-    artifact: LivingArtifactSummary,
+    artifact: ArtifactSummary,
     active_thread: Option<ThreadId>,
 ) -> ArtifactQueryContext {
     let mut space = None;
     let mut project = None;
     match artifact.scope {
-        LivingArtifactScope::Space(id) => space = Some(id),
-        LivingArtifactScope::Project(id) => project = Some(id),
-        LivingArtifactScope::Thread(t) => {
+        ArtifactScope::Space(id) => space = Some(id),
+        ArtifactScope::Project(id) => project = Some(id),
+        ArtifactScope::Thread(t) => {
             if let Some(listed) = index.threads.get(&t) {
                 space = listed.target.space();
                 project = listed.target.project();
             }
         }
-        LivingArtifactScope::Global => {}
+        ArtifactScope::Global => {}
     }
     if let Some(t) = active_thread
         && let Some(listed) = index.threads.get(&t)
@@ -366,29 +366,29 @@ fn query_artifacts(
     ctx: &ArtifactQueryContext,
     filter: &ArtifactsQueryFilter,
 ) -> Vec<ArtifactSummaryView> {
-    let mut rows: Vec<(u64, LivingArtifactId, ArtifactSummaryView)> = index
-        .living_artifacts
+    let mut rows: Vec<(u64, ArtifactId, ArtifactSummaryView)> = index
+        .artifacts
         .values()
         .filter(|summary| filter.include_archived || summary.archived_at_ms.is_none())
         .filter(|summary| match filter.scope {
             None | Some(ArtifactScopeFilter::All) => true,
             Some(ArtifactScopeFilter::Current) => match summary.scope {
-                LivingArtifactScope::Thread(t) => ctx.thread == Some(t),
-                LivingArtifactScope::Space(s) => ctx.space == Some(s),
-                LivingArtifactScope::Project(p) => ctx.project == Some(p),
-                LivingArtifactScope::Global => false,
+                ArtifactScope::Thread(t) => ctx.thread == Some(t),
+                ArtifactScope::Space(s) => ctx.space == Some(s),
+                ArtifactScope::Project(p) => ctx.project == Some(p),
+                ArtifactScope::Global => false,
             },
             Some(ArtifactScopeFilter::Thread) => {
-                matches!(summary.scope, LivingArtifactScope::Thread(_))
+                matches!(summary.scope, ArtifactScope::Thread(_))
             }
             Some(ArtifactScopeFilter::Space) => {
-                matches!(summary.scope, LivingArtifactScope::Space(_))
+                matches!(summary.scope, ArtifactScope::Space(_))
             }
             Some(ArtifactScopeFilter::Project) => {
-                matches!(summary.scope, LivingArtifactScope::Project(_))
+                matches!(summary.scope, ArtifactScope::Project(_))
             }
             Some(ArtifactScopeFilter::Global) => {
-                matches!(summary.scope, LivingArtifactScope::Global)
+                matches!(summary.scope, ArtifactScope::Global)
             }
         })
         .map(|summary| {
@@ -465,7 +465,7 @@ mod tests {
         system_load::{Capacity, SystemLoad},
     };
     use meh_proto::{
-        living_artifact::LivingArtifactKind,
+        artifact::ArtifactKind,
         profile::{Account, Harness},
         quota::Reading,
         thread::ThreadTarget,
@@ -480,7 +480,7 @@ mod tests {
         let space = SpaceId::made_at(3);
         let prof = ProfileId::made_at(4);
         let thread = ThreadId::made_at(5);
-        let art_id = LivingArtifactId::made_at(6);
+        let art_id = ArtifactId::made_at(6);
 
         index.state.devices.insert(
             dev,
@@ -570,10 +570,10 @@ mod tests {
             Listed::new(dev, ThreadTarget::Space(space), summary),
         );
 
-        let art_summary = LivingArtifactSummary {
+        let art_summary = ArtifactSummary {
             id: art_id,
-            kind: LivingArtifactKind::Widget,
-            scope: LivingArtifactScope::Space(space),
+            kind: ArtifactKind::Widget,
+            scope: ArtifactScope::Space(space),
             name: "Megacity Map".into(),
             icon: Some("map".into()),
             latest_version: 2,
@@ -585,7 +585,7 @@ mod tests {
             updated_at_ms: 5_000,
             archived_at_ms: None,
         };
-        index.living_artifacts.insert(art_id, art_summary.clone());
+        index.artifacts.insert(art_id, art_summary.clone());
 
         let ctx = context_from_index(&index, art_summary, Some(thread));
 

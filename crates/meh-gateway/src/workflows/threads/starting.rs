@@ -9,7 +9,7 @@ use crate::{
     Core, Gateway, GatewayError, Keep, Result, Step, View, While,
     base::work::Failed,
     components::{
-        living_artifacts, permissions,
+        artifacts, permissions,
         threads::{self, NewQueuedMessage},
     },
     log_error, now_ms,
@@ -112,7 +112,7 @@ fn places(
     let artifact_tainted = match start.artifact.as_ref() {
         Some(origin) => {
             let (summary, sandbox_tainted, _) =
-                view.read(|db| Ok(living_artifacts::load_routing_meta(db, origin.artifact)))??;
+                view.read(|db| Ok(artifacts::load_routing_meta(db, origin.artifact)))??;
             if summary.archived_at_ms.is_some() {
                 return Err(RpcError::from("archived artifact cannot send messages").into());
             }
@@ -242,11 +242,11 @@ pub async fn start_thread(
         let artifact = match start.artifact {
             Some(origin) => {
                 let (summary, _, _) =
-                    view.read(|db| Ok(living_artifacts::load_routing_meta(db, origin.artifact)))??;
+                    view.read(|db| Ok(artifacts::load_routing_meta(db, origin.artifact)))??;
                 if summary.archived_at_ms.is_some() {
                     return Err(RpcError::from("archived artifact cannot send messages").into());
                 }
-                Some(meh_proto::living_artifact::ArtifactMessageOrigin {
+                Some(meh_proto::artifact::ArtifactMessageOrigin {
                     artifact: origin.artifact,
                     name: summary.name,
                 })

@@ -1,9 +1,7 @@
 use crate::{
+    artifact::ArtifactScope,
     event::{PrState, PrStatus},
-    id::{
-        AutomationId, ChatId, DeviceId, LivingArtifactId, ProfileId, ProjectId, SpaceId, ThreadId,
-    },
-    living_artifact::LivingArtifactScope,
+    id::{ArtifactId, AutomationId, ChatId, DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
     pr::Size as PrSize,
     thread::{State as ThreadState, ThreadTarget},
 };
@@ -72,13 +70,13 @@ pub enum ArtifactScopeView {
     Global,
 }
 
-impl From<LivingArtifactScope> for ArtifactScopeView {
-    fn from(scope: LivingArtifactScope) -> Self {
+impl From<ArtifactScope> for ArtifactScopeView {
+    fn from(scope: ArtifactScope) -> Self {
         match scope {
-            LivingArtifactScope::Thread(id) => Self::Thread { id },
-            LivingArtifactScope::Space(id) => Self::Space { id },
-            LivingArtifactScope::Project(id) => Self::Project { id },
-            LivingArtifactScope::Global => Self::Global,
+            ArtifactScope::Thread(id) => Self::Thread { id },
+            ArtifactScope::Space(id) => Self::Space { id },
+            ArtifactScope::Project(id) => Self::Project { id },
+            ArtifactScope::Global => Self::Global,
         }
     }
 }
@@ -243,7 +241,7 @@ impl ArtifactQuery {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct ArtifactIdentityView {
-    pub id: LivingArtifactId,
+    pub id: ArtifactId,
     pub name: String,
     pub icon: Option<String>,
     #[cfg_attr(feature = "typescript", ts(type = "number"))]
@@ -402,7 +400,7 @@ pub struct ArtifactPrView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct ArtifactSummaryView {
-    pub id: LivingArtifactId,
+    pub id: ArtifactId,
     pub name: String,
     pub icon: Option<String>,
     pub scope: ArtifactScopeView,

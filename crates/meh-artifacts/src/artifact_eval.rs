@@ -1,7 +1,7 @@
 use crate::{ArtifactHost, mcp::ToolOutput, parse_artifact_id};
-use meh_link::api::living_artifacts::{
-    DEFAULT_EVAL_TIMEOUT_MS, EvalLivingArtifactOutcome, MAX_EVAL_SCRIPT_BYTES, MAX_EVAL_TIMEOUT_MS,
-    WorkerEvalLivingArtifactRequest,
+use meh_link::api::artifacts::{
+    DEFAULT_EVAL_TIMEOUT_MS, EvalArtifactOutcome, MAX_EVAL_SCRIPT_BYTES, MAX_EVAL_TIMEOUT_MS,
+    WorkerEvalArtifactRequest,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -92,7 +92,7 @@ pub(crate) async fn execute(
         ));
     }
     let outcome = host
-        .eval_artifact(WorkerEvalLivingArtifactRequest {
+        .eval_artifact(WorkerEvalArtifactRequest {
             thread: host.thread(),
             artifact,
             script,
@@ -103,7 +103,7 @@ pub(crate) async fn execute(
         .await?;
     let mut screenshot_png = None;
     let payload = match outcome {
-        EvalLivingArtifactOutcome::Ok {
+        EvalArtifactOutcome::Ok {
             frame_id,
             device_name,
             value,
@@ -119,7 +119,7 @@ pub(crate) async fn execute(
                 "has_screenshot": has_screenshot,
             })
         }
-        EvalLivingArtifactOutcome::Error {
+        EvalArtifactOutcome::Error {
             frame_id,
             device_name,
             message,
@@ -129,17 +129,17 @@ pub(crate) async fn execute(
             "device_name": device_name,
             "error": message,
         }),
-        EvalLivingArtifactOutcome::Indeterminate { frame_id, reason } => json!({
+        EvalArtifactOutcome::Indeterminate { frame_id, reason } => json!({
             "status": "indeterminate",
             "frame_id": frame_id,
             "reason": reason,
             "note": "The script may have started or mutated DOM/state before completion. Inspect state before retrying.",
         }),
-        EvalLivingArtifactOutcome::NoVisibleFrame { reason } => json!({
+        EvalArtifactOutcome::NoVisibleFrame { reason } => json!({
             "status": "no_visible_frame",
             "reason": reason,
         }),
-        EvalLivingArtifactOutcome::FrameOutdated {
+        EvalArtifactOutcome::FrameOutdated {
             frame_id,
             frame_version,
             current_version,
@@ -150,12 +150,12 @@ pub(crate) async fn execute(
             "current_version": current_version,
             "reason": "The open frame has not finished reloading the latest artifact version yet.",
         }),
-        EvalLivingArtifactOutcome::Busy { frame_id } => json!({
+        EvalArtifactOutcome::Busy { frame_id } => json!({
             "status": "busy",
             "frame_id": frame_id,
             "reason": "Another evaluation is already running in this frame.",
         }),
-        EvalLivingArtifactOutcome::StoppedByUser { frame_id } => json!({
+        EvalArtifactOutcome::StoppedByUser { frame_id } => json!({
             "status": "stopped_by_user",
             "frame_id": frame_id,
             "reason": "The user paused live inspection for this frame.",

@@ -1,4 +1,4 @@
-use crate::{artifact, content::Block};
+use crate::{content::Block, shown_item};
 use serde::Deserialize;
 use std::{collections::BTreeMap, sync::LazyLock};
 
@@ -28,7 +28,7 @@ pub enum Kind {
 #[derive(Deserialize)]
 struct Listed {
     kind: Kind,
-    thing: artifact::Kind,
+    thing: shown_item::Kind,
     types: Vec<String>,
     endings: Vec<String>,
     #[serde(default)]
@@ -111,7 +111,7 @@ impl Kind {
         its.expect("cards.json lists every kind of card")
     }
 
-    pub fn thing(self) -> artifact::Kind {
+    pub fn thing(self) -> shown_item::Kind {
         self.listed().thing
     }
 
@@ -144,7 +144,7 @@ mod tests {
             let kind = Kind::of_file(&its.r#type, &its.uri, its.is_words);
             assert_eq!(kind, its.kind, "{} {}", its.r#type, its.uri);
             assert!(
-                artifact::Kind::File != kind.thing()
+                shown_item::Kind::File != kind.thing()
                     || matches!(kind, Kind::Sound | Kind::Video | Kind::File)
             );
         }

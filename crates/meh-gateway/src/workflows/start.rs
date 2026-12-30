@@ -4,8 +4,8 @@ use crate::{
     base::{GatewayStorage, Tx},
     components::{
         agents::{self, OpenAi},
-        automations, connectors, exports, extensions, github, living_artifacts, members,
-        notifications, programs, projects, skills, spaces, threads, todos, updates, usage, views,
+        artifacts, automations, connectors, exports, extensions, github, members, notifications,
+        programs, projects, skills, spaces, threads, todos, updates, usage, views,
     },
     now_ms,
     shared::{
@@ -44,7 +44,7 @@ pub fn load(
         exports: exports::load()?,
         extensions: extensions::load(tx, &apps, storage)?,
         github: github::load(tx)?,
-        living_artifacts: living_artifacts::State::load(tx, storage)?,
+        artifacts: artifacts::State::load(tx, storage)?,
         members: members::load(tx)?,
         flags: flags::load(tx)?,
         notifications: notifications::load(tx, key)?,
@@ -98,7 +98,7 @@ pub fn show(view: &mut View) {
         exports: _,
         extensions: _,
         github: _,
-        living_artifacts: _,
+        artifacts: _,
         members: _,
         flags: _,
         notifications: _,

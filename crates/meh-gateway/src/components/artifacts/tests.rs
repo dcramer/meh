@@ -6,9 +6,9 @@ use crate::{
 use meh_link::{
     api::{
         Listed,
-        living_artifacts::{
-            CreateLivingArtifactRequest, EditLivingArtifactRequest, ListLivingArtifacts,
-            ManageArtifactAction, ReadLivingArtifactBlob, WorkerReadLivingArtifactRequest,
+        artifacts::{
+            CreateArtifactRequest, EditArtifactRequest, ListArtifacts, ManageArtifactAction,
+            ReadArtifactBlob, WorkerReadArtifactRequest,
         },
         projects::RemoveProject,
     },
@@ -16,12 +16,12 @@ use meh_link::{
     shared::Project,
 };
 use meh_proto::{
-    id::{ProfileId, ProjectId, SpaceId, ThreadId},
-    living_artifact::{
-        FileEdit, INDEX_HTML, LivingArtifactKind, LivingArtifactScope,
-        MAX_DIAGNOSTIC_MESSAGE_BYTES, MAX_DIAGNOSTICS_PER_ARTIFACT, MAX_ICON_BYTES,
-        RETAINED_CHECKPOINTS, RETAINED_VERSIONS, StateMutation, StateMutationOutcome, StateOp,
+    artifact::{
+        ArtifactKind, ArtifactScope, FileEdit, INDEX_HTML, MAX_DIAGNOSTIC_MESSAGE_BYTES,
+        MAX_DIAGNOSTICS_PER_ARTIFACT, MAX_ICON_BYTES, RETAINED_CHECKPOINTS, RETAINED_VERSIONS,
+        StateMutation, StateMutationOutcome, StateOp,
     },
+    id::{ProfileId, ProjectId, SpaceId, ThreadId},
 };
 use rusqlite::Connection;
 use serde_json::json;
@@ -49,13 +49,13 @@ fn seed_thread(bench: &Bench, thread: ThreadId, project: ProjectId) {
 
 fn create_req(
     thread: ThreadId,
-    scope: LivingArtifactScope,
+    scope: ArtifactScope,
     name: &str,
     idem: Option<&str>,
-) -> CreateLivingArtifactRequest {
-    CreateLivingArtifactRequest {
+) -> CreateArtifactRequest {
+    CreateArtifactRequest {
         thread,
-        kind: LivingArtifactKind::Widget,
+        kind: ArtifactKind::Widget,
         scope,
         name: name.into(),
         icon: Some("chart-bar".into()),
@@ -90,7 +90,7 @@ fn create_deduplicates_per_thread_and_edit_enforces_version_and_state_rev() {
 
     let req_a = create_req(
         thread_a,
-        LivingArtifactScope::Project(project),
+        ArtifactScope::Project(project),
         "Triage Board",
         Some("dashboard"),
     );
@@ -100,27 +100,22 @@ fn create_deduplicates_per_thread_and_edit_enforces_version_and_state_rev() {
 
     let req_b = create_req(
         thread_b,
-        LivingArtifactScope::Project(project),
+        ArtifactScope::Project(project),
         "Other Board",
         Some("dashboard"),
     );
     let other_thread = create_for_worker(&bench.gateway, &req_b, allow).unwrap();
     assert_ne!(first.summary.id, other_thread.summary.id);
 
-    let bad_icon = CreateLivingArtifactRequest {
+    let bad_icon = CreateArtifactRequest {
         icon: Some("x".repeat(MAX_ICON_BYTES + 1)),
-        ..create_req(
-            thread_a,
-            LivingArtifactScope::Thread(thread_a),
-            "BadIcon",
-            None,
-        )
+        ..create_req(thread_a, ArtifactScope::Thread(thread_a), "BadIcon", None)
     };
     assert!(create_for_worker(&bench.gateway, &bad_icon, allow).is_err());
 
     let missing_scope = create_req(
         thread_a,
-        LivingArtifactScope::Project(ProjectId::made_at(999)),
+        ArtifactScope::Project(ProjectId::made_at(999)),
         "Orphan",
         None,
     );
@@ -128,7 +123,7 @@ fn create_deduplicates_per_thread_and_edit_enforces_version_and_state_rev() {
 
     let conflict = edit_for_worker(
         &bench.gateway,
-        &EditLivingArtifactRequest {
+        &EditArtifactRequest {
             thread: thread_a,
             artifact: first.summary.id,
             expected_version: 99,
@@ -148,7 +143,7 @@ fn create_deduplicates_per_thread_and_edit_enforces_version_and_state_rev() {
 
     let missing_state_rev = edit_for_worker(
         &bench.gateway,
-        &EditLivingArtifactRequest {
+        &EditArtifactRequest {
             thread: thread_a,
             artifact: first.summary.id,
             expected_version: 1,
@@ -171,7 +166,7 @@ fn create_deduplicates_per_thread_and_edit_enforces_version_and_state_rev() {
 
     let stale_state_rev = edit_for_worker(
         &bench.gateway,
-        &EditLivingArtifactRequest {
+        &EditArtifactRequest {
             thread: thread_a,
             artifact: first.summary.id,
             expected_version: 1,
@@ -194,7 +189,7 @@ fn create_deduplicates_per_thread_and_edit_enforces_version_and_state_rev() {
 
     let missing_index = edit_for_worker(
         &bench.gateway,
-        &EditLivingArtifactRequest {
+        &EditArtifactRequest {
             thread: thread_a,
             artifact: first.summary.id,
             expected_version: 1,
@@ -214,7 +209,7 @@ fn create_deduplicates_per_thread_and_edit_enforces_version_and_state_rev() {
 
     let edited = edit_for_worker(
         &bench.gateway,
-        &EditLivingArtifactRequest {
+        &EditArtifactRequest {
             thread: thread_a,
             artifact: first.summary.id,
             expected_version: 1,
@@ -245,7 +240,7 @@ fn create_deduplicates_per_thread_and_edit_enforces_version_and_state_rev() {
 
     let read = read_for_worker(
         &bench.gateway,
-        &WorkerReadLivingArtifactRequest {
+        &WorkerReadArtifactRequest {
             thread: thread_a,
             artifact: first.summary.id,
             version: None,
@@ -276,7 +271,7 @@ fn state_mutation_retries_return_coherent_current_rev_after_intervening_writes()
     seed_thread(&bench, thread, project);
     let created = create_for_worker(
         &bench.gateway,
-        &create_req(thread, LivingArtifactScope::Thread(thread), "Counter", None),
+        &create_req(thread, ArtifactScope::Thread(thread), "Counter", None),
         allow,
     )
     .unwrap();
@@ -294,7 +289,7 @@ fn state_mutation_retries_return_coherent_current_rev_after_intervening_writes()
     };
     let conflict = mutate_state_for_worker(
         &bench.gateway,
-        &WorkerMutateLivingArtifactStateRequest {
+        &WorkerMutateArtifactStateRequest {
             thread,
             artifact: id,
             mutation: stale_op,
@@ -324,7 +319,7 @@ fn state_mutation_retries_return_coherent_current_rev_after_intervening_writes()
     };
     let applied_a = mutate_state_for_worker(
         &bench.gateway,
-        &WorkerMutateLivingArtifactStateRequest {
+        &WorkerMutateArtifactStateRequest {
             thread,
             artifact: id,
             mutation: op_a.clone(),
@@ -353,7 +348,7 @@ fn state_mutation_retries_return_coherent_current_rev_after_intervening_writes()
     };
     let applied_b = mutate_state_for_worker(
         &bench.gateway,
-        &WorkerMutateLivingArtifactStateRequest {
+        &WorkerMutateArtifactStateRequest {
             thread,
             artifact: id,
             mutation: op_b,
@@ -372,7 +367,7 @@ fn state_mutation_retries_return_coherent_current_rev_after_intervening_writes()
 
     let replayed_a = mutate_state_for_worker(
         &bench.gateway,
-        &WorkerMutateLivingArtifactStateRequest {
+        &WorkerMutateArtifactStateRequest {
             thread,
             artifact: id,
             mutation: op_a,
@@ -401,7 +396,7 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
         &bench.gateway,
         &create_req(
             thread,
-            LivingArtifactScope::Thread(thread),
+            ArtifactScope::Thread(thread),
             "Ephemeral",
             Some("same-key"),
         ),
@@ -412,7 +407,7 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
         &bench.gateway,
         &create_req(
             thread,
-            LivingArtifactScope::Thread(thread),
+            ArtifactScope::Thread(thread),
             "Keeper",
             Some("same-key-2"),
         ),
@@ -421,19 +416,14 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
     .unwrap();
     let space_art = create_for_worker(
         &bench.gateway,
-        &create_req(
-            thread,
-            LivingArtifactScope::Space(space),
-            "Space Widget",
-            None,
-        ),
+        &create_req(thread, ArtifactScope::Space(space), "Space Widget", None),
         allow,
     )
     .unwrap();
 
     let renamed = manage_for_worker(
         &bench.gateway,
-        &WorkerManageLivingArtifactRequest {
+        &WorkerManageArtifactRequest {
             thread,
             artifact: promoted_art.summary.id,
             action: ManageArtifactAction::Rename {
@@ -449,11 +439,11 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
     assert!(
         manage_for_worker(
             &bench.gateway,
-            &WorkerManageLivingArtifactRequest {
+            &WorkerManageArtifactRequest {
                 thread,
                 artifact: promoted_art.summary.id,
                 action: ManageArtifactAction::Promote {
-                    target: LivingArtifactScope::Project(ProjectId::made_at(999)),
+                    target: ArtifactScope::Project(ProjectId::made_at(999)),
                 },
             },
             allow,
@@ -463,21 +453,21 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
 
     let promoted = manage_for_worker(
         &bench.gateway,
-        &WorkerManageLivingArtifactRequest {
+        &WorkerManageArtifactRequest {
             thread,
             artifact: promoted_art.summary.id,
             action: ManageArtifactAction::Promote {
-                target: LivingArtifactScope::Project(project),
+                target: ArtifactScope::Project(project),
             },
         },
         allow,
     )
     .unwrap();
-    assert_eq!(promoted.scope, LivingArtifactScope::Project(project));
+    assert_eq!(promoted.scope, ArtifactScope::Project(project));
 
     let archived = manage_for_worker(
         &bench.gateway,
-        &WorkerManageLivingArtifactRequest {
+        &WorkerManageArtifactRequest {
             thread,
             artifact: promoted.id,
             action: ManageArtifactAction::Archive,
@@ -489,7 +479,7 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
     assert!(
         mutate_state_for_worker(
             &bench.gateway,
-            &WorkerMutateLivingArtifactStateRequest {
+            &WorkerMutateArtifactStateRequest {
                 thread,
                 artifact: promoted.id,
                 mutation: StateMutation {
@@ -507,7 +497,7 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
 
     let restored = manage_for_worker(
         &bench.gateway,
-        &WorkerManageLivingArtifactRequest {
+        &WorkerManageArtifactRequest {
             thread,
             artifact: promoted.id,
             action: ManageArtifactAction::RestoreArchived,
@@ -519,7 +509,7 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
 
     edit_for_worker(
         &bench.gateway,
-        &EditLivingArtifactRequest {
+        &EditArtifactRequest {
             thread,
             artifact: promoted.id,
             expected_version: 1,
@@ -543,7 +533,7 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
     assert!(
         manage_for_worker(
             &bench.gateway,
-            &WorkerManageLivingArtifactRequest {
+            &WorkerManageArtifactRequest {
                 thread,
                 artifact: promoted.id,
                 action: ManageArtifactAction::RestoreCheckpoint {
@@ -559,7 +549,7 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
 
     let db = Connection::open(bench.database()).unwrap();
     db.execute(
-        "UPDATE living_artifact_state SET state_json = 'not-valid-json' WHERE artifact_id = ?1",
+        "UPDATE artifact_state SET state_json = 'not-valid-json' WHERE artifact_id = ?1",
         [promoted.id.to_string()],
     )
     .unwrap();
@@ -567,7 +557,7 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
 
     let restored_cp = manage_for_worker(
         &bench.gateway,
-        &WorkerManageLivingArtifactRequest {
+        &WorkerManageArtifactRequest {
             thread,
             artifact: promoted.id,
             action: ManageArtifactAction::RestoreCheckpoint {
@@ -593,16 +583,10 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
         !bench
             .gateway
             .index()
-            .living_artifacts
+            .artifacts
             .contains_key(&thread_art.summary.id)
     );
-    assert!(
-        bench
-            .gateway
-            .index()
-            .living_artifacts
-            .contains_key(&promoted.id)
-    );
+    assert!(bench.gateway.index().artifacts.contains_key(&promoted.id));
 
     bench.gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
@@ -614,18 +598,12 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
         !bench
             .gateway
             .index()
-            .living_artifacts
+            .artifacts
             .contains_key(&space_art.summary.id)
     );
 
     bench.gateway.set(RemoveProject { project }).unwrap();
-    assert!(
-        !bench
-            .gateway
-            .index()
-            .living_artifacts
-            .contains_key(&promoted.id)
-    );
+    assert!(!bench.gateway.index().artifacts.contains_key(&promoted.id));
 }
 
 #[test]
@@ -642,7 +620,7 @@ fn diagnostics_checkpoint_pruning_transfer_blobs_and_gc_safety_work() {
 
     let created = create_for_worker(
         &bench.gateway,
-        &create_req(thread, LivingArtifactScope::Thread(thread), "Diag", None),
+        &create_req(thread, ArtifactScope::Thread(thread), "Diag", None),
         allow,
     )
     .unwrap();
@@ -664,7 +642,7 @@ fn diagnostics_checkpoint_pruning_transfer_blobs_and_gc_safety_work() {
             .unwrap();
         });
     }
-    assert!(bench.gateway.index().living_artifacts[&id].has_errors);
+    assert!(bench.gateway.index().artifacts[&id].has_errors);
 
     let full = bench
         .gateway
@@ -718,7 +696,7 @@ fn diagnostics_checkpoint_pruning_transfer_blobs_and_gc_safety_work() {
     for ver in 1..=(RETAINED_VERSIONS as u64 + RETAINED_CHECKPOINTS as u64 + 10) {
         edit_for_worker(
             &bench.gateway,
-            &EditLivingArtifactRequest {
+            &EditArtifactRequest {
                 thread,
                 artifact: id,
                 expected_version: ver,
@@ -742,12 +720,12 @@ fn diagnostics_checkpoint_pruning_transfer_blobs_and_gc_safety_work() {
         )
         .unwrap();
     }
-    assert!(!bench.gateway.index().living_artifacts[&id].has_errors);
+    assert!(!bench.gateway.index().artifacts[&id].has_errors);
 
     let retained_count: i64 = Connection::open(bench.database())
         .unwrap()
         .query_row(
-            "SELECT COUNT(*) FROM living_artifact_versions WHERE artifact_id = ?1",
+            "SELECT COUNT(*) FROM artifact_versions WHERE artifact_id = ?1",
             [id.to_string()],
             |row| row.get(0),
         )
@@ -760,7 +738,7 @@ fn diagnostics_checkpoint_pruning_transfer_blobs_and_gc_safety_work() {
     let (moved_gateway, moved_dir) = bench.moved_from(&bench.gateway);
     let moved_read = read_for_worker(
         &moved_gateway,
-        &WorkerReadLivingArtifactRequest {
+        &WorkerReadArtifactRequest {
             thread,
             artifact: id,
             version: None,
@@ -777,7 +755,7 @@ fn diagnostics_checkpoint_pruning_transfer_blobs_and_gc_safety_work() {
         .query_row(
             "SELECT EXISTS (
                  SELECT 1 FROM sqlite_schema
-                 WHERE type = 'table' AND name = 'living_artifact_transfer_blobs'
+                 WHERE type = 'table' AND name = 'artifact_transfer_blobs'
              )",
             [],
             |row| row.get(0),
@@ -785,14 +763,14 @@ fn diagnostics_checkpoint_pruning_transfer_blobs_and_gc_safety_work() {
         .unwrap();
     assert!(!has_transfer_table);
 
-    let scoped_query = ListLivingArtifacts::for_scope(LivingArtifactScope::Thread(thread));
+    let scoped_query = ListArtifacts::for_scope(ArtifactScope::Thread(thread));
     assert_eq!(
         scoped_query.resolved_scope().unwrap(),
-        Some(LivingArtifactScope::Thread(thread))
+        Some(ArtifactScope::Thread(thread))
     );
 
     let hash = moved_read.version.files[INDEX_HTML].hash.clone();
-    let _blob_req = ReadLivingArtifactBlob { hash };
+    let _blob_req = ReadArtifactBlob { hash };
 }
 
 #[test]
@@ -809,12 +787,7 @@ fn gateway_transfer_fails_when_referenced_blob_is_unreadable() {
 
     let created = create_for_worker(
         &bench.gateway,
-        &create_req(
-            thread,
-            LivingArtifactScope::Thread(thread),
-            "Unreadable",
-            None,
-        ),
+        &create_req(thread, ArtifactScope::Thread(thread), "Unreadable", None),
         allow,
     )
     .unwrap();
@@ -846,12 +819,7 @@ fn gc_aborts_when_a_manifest_is_unreadable_and_read_errors_on_missing_blob() {
 
     let created = create_for_worker(
         &bench.gateway,
-        &create_req(
-            thread,
-            LivingArtifactScope::Thread(thread),
-            "Integrity",
-            None,
-        ),
+        &create_req(thread, ArtifactScope::Thread(thread), "Integrity", None),
         allow,
     )
     .unwrap();
@@ -869,7 +837,7 @@ fn gc_aborts_when_a_manifest_is_unreadable_and_read_errors_on_missing_blob() {
 
     let missing_read = read_for_worker(
         &bench.gateway,
-        &WorkerReadLivingArtifactRequest {
+        &WorkerReadArtifactRequest {
             thread,
             artifact: id,
             version: None,
@@ -883,7 +851,7 @@ fn gc_aborts_when_a_manifest_is_unreadable_and_read_errors_on_missing_blob() {
 
     let db = Connection::open(bench.database()).unwrap();
     db.execute(
-        "UPDATE living_artifact_versions SET files_manifest_json = '{corrupt' WHERE artifact_id = ?1",
+        "UPDATE artifact_versions SET files_manifest_json = '{corrupt' WHERE artifact_id = ?1",
         [id.to_string()],
     )
     .unwrap();
@@ -920,12 +888,7 @@ fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_and_rate
 
     let created = create_for_worker(
         &bench.gateway,
-        &create_req(
-            clean_thread,
-            LivingArtifactScope::Project(project),
-            "Board",
-            None,
-        ),
+        &create_req(clean_thread, ArtifactScope::Project(project), "Board", None),
         allow,
     )
     .unwrap();
@@ -943,7 +906,7 @@ fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_and_rate
         &bench.gateway,
         &create_req(
             clean_thread,
-            LivingArtifactScope::Project(project),
+            ArtifactScope::Project(project),
             "Clean Name",
             None,
         ),
@@ -954,7 +917,7 @@ fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_and_rate
     .id;
     manage_for_worker(
         &bench.gateway,
-        &WorkerManageLivingArtifactRequest {
+        &WorkerManageArtifactRequest {
             thread: sandbox_thread,
             artifact: rename_target,
             action: ManageArtifactAction::Rename {
@@ -977,7 +940,7 @@ fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_and_rate
 
     edit_for_worker(
         &bench.gateway,
-        &EditLivingArtifactRequest {
+        &EditArtifactRequest {
             thread: sandbox_thread,
             artifact: id,
             expected_version: 1,
@@ -1008,7 +971,7 @@ fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_and_rate
 
     edit_for_worker(
         &bench.gateway,
-        &EditLivingArtifactRequest {
+        &EditArtifactRequest {
             thread: clean_thread,
             artifact: id,
             expected_version: 2,
@@ -1056,9 +1019,9 @@ fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_and_rate
 
 #[tokio::test]
 async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() {
-    use meh_link::api::living_artifacts::{
-        ArtifactInspectEvent, ClaimArtifactEval, ClientEvalReply, EvalLivingArtifactOutcome,
-        ReplyArtifactEval, UpdateArtifactFrame, WorkerEvalLivingArtifactRequest,
+    use meh_link::api::artifacts::{
+        ArtifactInspectEvent, ClaimArtifactEval, ClientEvalReply, EvalArtifactOutcome,
+        ReplyArtifactEval, UpdateArtifactFrame, WorkerEvalArtifactRequest,
     };
 
     let bench = Bench::new();
@@ -1091,10 +1054,10 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
     let allow = |_: &Index| Ok(());
     let clean_art = create_for_worker(
         &bench.gateway,
-        &CreateLivingArtifactRequest {
+        &CreateArtifactRequest {
             thread: clean_thread,
-            kind: LivingArtifactKind::Widget,
-            scope: LivingArtifactScope::Project(project),
+            kind: ArtifactKind::Widget,
+            scope: ArtifactScope::Project(project),
             name: "Clean Widget".into(),
             icon: None,
             files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Clean</h1>".to_vec()))]),
@@ -1108,10 +1071,10 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
     .id;
     let tainted_art = create_for_worker(
         &bench.gateway,
-        &CreateLivingArtifactRequest {
+        &CreateArtifactRequest {
             thread: sandbox_thread,
-            kind: LivingArtifactKind::Widget,
-            scope: LivingArtifactScope::Project(project),
+            kind: ArtifactKind::Widget,
+            scope: ArtifactScope::Project(project),
             name: "Tainted Widget".into(),
             icon: None,
             files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Sand</h1>".to_vec()))]),
@@ -1126,7 +1089,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
 
     let err_unsandboxed = eval_for_worker(
         &bench.gateway,
-        &WorkerEvalLivingArtifactRequest {
+        &WorkerEvalArtifactRequest {
             thread: clean_thread,
             artifact: tainted_art,
             script: "return 1;".into(),
@@ -1142,7 +1105,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
 
     let err_sandboxed = eval_for_worker(
         &bench.gateway,
-        &WorkerEvalLivingArtifactRequest {
+        &WorkerEvalArtifactRequest {
             thread: sandbox_thread,
             artifact: clean_art,
             script: "return 1;".into(),
@@ -1179,7 +1142,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
     let eval_task = tokio::spawn(async move {
         eval_for_worker(
             &gateway_clone,
-            &WorkerEvalLivingArtifactRequest {
+            &WorkerEvalArtifactRequest {
                 thread: clean_thread,
                 artifact: clean_art,
                 script: "return 42;".into(),
@@ -1254,7 +1217,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
     let outcome = eval_task.await.unwrap().unwrap();
     assert_eq!(
         outcome,
-        EvalLivingArtifactOutcome::Ok {
+        EvalArtifactOutcome::Ok {
             frame_id: "frame_a".into(),
             device_name: "Laptop".into(),
             value: serde_json::json!(42),
@@ -1297,7 +1260,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
 
     let stopped = eval_for_worker(
         &bench.gateway,
-        &WorkerEvalLivingArtifactRequest {
+        &WorkerEvalArtifactRequest {
             thread: clean_thread,
             artifact: clean_art,
             script: "return 1;".into(),
@@ -1311,7 +1274,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
     .unwrap();
     assert_eq!(
         stopped,
-        EvalLivingArtifactOutcome::StoppedByUser {
+        EvalArtifactOutcome::StoppedByUser {
             frame_id: "frame_a".into()
         }
     );
@@ -1339,7 +1302,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
     let stop_after_claim = tokio::spawn(async move {
         eval_for_worker(
             &gateway_clone,
-            &WorkerEvalLivingArtifactRequest {
+            &WorkerEvalArtifactRequest {
                 thread: clean_thread,
                 artifact: clean_art,
                 script: "while(true){}".into(),
@@ -1385,10 +1348,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
             .unwrap();
     });
     let indet = stop_after_claim.await.unwrap().unwrap();
-    assert!(matches!(
-        indet,
-        EvalLivingArtifactOutcome::Indeterminate { .. }
-    ));
+    assert!(matches!(indet, EvalArtifactOutcome::Indeterminate { .. }));
 
     bench.gateway.with(|core| {
         core.view()
@@ -1399,10 +1359,10 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
 
     let thread_art = create_for_worker(
         &bench.gateway,
-        &CreateLivingArtifactRequest {
+        &CreateArtifactRequest {
             thread: clean_thread,
-            kind: LivingArtifactKind::Widget,
-            scope: LivingArtifactScope::Thread(clean_thread),
+            kind: ArtifactKind::Widget,
+            scope: ArtifactScope::Thread(clean_thread),
             name: "Pinned Thread Widget".into(),
             icon: None,
             files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Pin</h1>".to_vec()))]),
@@ -1439,8 +1399,8 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
 
 #[tokio::test]
 async fn eval_screenshot_validation_rejects_missing_corrupt_and_oversized_pngs() {
-    use meh_link::api::living_artifacts::{
-        ArtifactInspectEvent, ClaimArtifactEval, ClientEvalReply, EvalLivingArtifactOutcome,
+    use meh_link::api::artifacts::{
+        ArtifactInspectEvent, ClaimArtifactEval, ClientEvalReply, EvalArtifactOutcome,
         ReplyArtifactEval,
     };
     let bench = Bench::new();
@@ -1455,10 +1415,10 @@ async fn eval_screenshot_validation_rejects_missing_corrupt_and_oversized_pngs()
     let allow = |_: &Index| Ok(());
     let created = create_for_worker(
         &bench.gateway,
-        &CreateLivingArtifactRequest {
+        &CreateArtifactRequest {
             thread,
-            kind: LivingArtifactKind::Widget,
-            scope: LivingArtifactScope::Thread(thread),
+            kind: ArtifactKind::Widget,
+            scope: ArtifactScope::Thread(thread),
             name: "Shot Check".into(),
             icon: None,
             files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Shot</h1>".to_vec()))]),
@@ -1472,10 +1432,10 @@ async fn eval_screenshot_validation_rejects_missing_corrupt_and_oversized_pngs()
     assert!(!created.summary.is_sandboxed);
     let replay = create_for_worker(
         &bench.gateway,
-        &CreateLivingArtifactRequest {
+        &CreateArtifactRequest {
             thread,
-            kind: LivingArtifactKind::Widget,
-            scope: LivingArtifactScope::Thread(thread),
+            kind: ArtifactKind::Widget,
+            scope: ArtifactScope::Thread(thread),
             name: "Shot Check".into(),
             icon: None,
             files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Shot</h1>".to_vec()))]),
@@ -1528,7 +1488,7 @@ async fn eval_screenshot_validation_rejects_missing_corrupt_and_oversized_pngs()
         let task = tokio::spawn(async move {
             eval_for_worker(
                 &gw,
-                &WorkerEvalLivingArtifactRequest {
+                &WorkerEvalArtifactRequest {
                     thread,
                     artifact: art,
                     script: String::new(),
@@ -1575,7 +1535,7 @@ async fn eval_screenshot_validation_rejects_missing_corrupt_and_oversized_pngs()
         });
         let outcome = task.await.unwrap().unwrap();
         assert!(
-            matches!(outcome, EvalLivingArtifactOutcome::Error { .. }),
+            matches!(outcome, EvalArtifactOutcome::Error { .. }),
             "expected error for {label}, got {outcome:?}"
         );
     }
@@ -1603,7 +1563,7 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
         .unwrap();
     seed_thread(&bench, thread, project);
 
-    let mut req = create_req(thread, LivingArtifactScope::Thread(thread), "Planner", None);
+    let mut req = create_req(thread, ArtifactScope::Thread(thread), "Planner", None);
     req.initial_state = Some(json!({"step": 1}));
     let created = create_for_worker(&bench.gateway, &req, allow).unwrap();
     let id = created.summary.id;
@@ -1611,7 +1571,7 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
     let mutated = mutate_state_http(
         bench.gateway.clone(),
         caller(),
-        MutateLivingArtifactState {
+        MutateArtifactState {
             artifact: id,
             mutation: StateMutation {
                 operation_id: "op-live-1".into(),
@@ -1636,7 +1596,7 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
         manage_http(
             bench.gateway.clone(),
             caller(),
-            ManageLivingArtifact {
+            ManageArtifact {
                 artifact: id,
                 action: ManageArtifactAction::RestoreCheckpoint {
                     version: 1,
@@ -1652,7 +1612,7 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
     let restored = manage_http(
         bench.gateway.clone(),
         caller(),
-        ManageLivingArtifact {
+        ManageArtifact {
             artifact: id,
             action: ManageArtifactAction::RestoreCheckpoint {
                 version: 1,
@@ -1669,7 +1629,7 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
     let versions = list_versions_http(
         bench.gateway.clone(),
         caller(),
-        ListLivingArtifactVersions { artifact: id },
+        ListArtifactVersions { artifact: id },
     )
     .await
     .unwrap()
@@ -1684,7 +1644,7 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
     let preview_backup = read_http(
         bench.gateway.clone(),
         caller(),
-        ReadLivingArtifact {
+        ReadArtifact {
             artifact: id,
             version: Some(2),
             known_state_rev: None,
@@ -1698,7 +1658,7 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
 
     let migrated = edit_for_worker(
         &bench.gateway,
-        &EditLivingArtifactRequest {
+        &EditArtifactRequest {
             thread,
             artifact: id,
             expected_version: 3,
@@ -1725,7 +1685,7 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
         manage_http(
             bench.gateway.clone(),
             caller(),
-            ManageLivingArtifact {
+            ManageArtifact {
                 artifact: id,
                 action: ManageArtifactAction::RestoreVersion {
                     version: 1,
@@ -1741,7 +1701,7 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
         pin_http(
             bench.gateway.clone(),
             caller(),
-            PinLivingArtifact {
+            PinArtifact {
                 artifact: id,
                 pinned: true,
             },
@@ -1753,24 +1713,24 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
     let promoted = manage_http(
         bench.gateway.clone(),
         caller(),
-        ManageLivingArtifact {
+        ManageArtifact {
             artifact: id,
             action: ManageArtifactAction::Promote {
-                target: LivingArtifactScope::Project(project),
+                target: ArtifactScope::Project(project),
             },
         },
     )
     .await
     .unwrap();
-    assert_eq!(promoted.scope, LivingArtifactScope::Project(project));
+    assert_eq!(promoted.scope, ArtifactScope::Project(project));
     assert!(
         manage_http(
             bench.gateway.clone(),
             caller(),
-            ManageLivingArtifact {
+            ManageArtifact {
                 artifact: id,
                 action: ManageArtifactAction::Promote {
-                    target: LivingArtifactScope::Thread(thread),
+                    target: ArtifactScope::Thread(thread),
                 },
             },
         )
@@ -1781,16 +1741,16 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
     let global_summary = manage_http(
         bench.gateway.clone(),
         caller(),
-        ManageLivingArtifact {
+        ManageArtifact {
             artifact: id,
             action: ManageArtifactAction::Promote {
-                target: LivingArtifactScope::Global,
+                target: ArtifactScope::Global,
             },
         },
     )
     .await
     .unwrap();
-    assert_eq!(global_summary.scope, LivingArtifactScope::Global);
+    assert_eq!(global_summary.scope, ArtifactScope::Global);
 
     let (_gen, mut rx) = bench.gateway.with(|core| {
         core.view()
@@ -1813,12 +1773,12 @@ async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
     delete_http(
         bench.gateway.clone(),
         caller(),
-        DeleteLivingArtifact { artifact: id },
+        DeleteArtifact { artifact: id },
     )
     .await
     .unwrap();
     assert!(rx.try_recv().is_err());
-    assert!(!bench.gateway.index().living_artifacts.contains_key(&id));
+    assert!(!bench.gateway.index().artifacts.contains_key(&id));
 }
 
 #[tokio::test]
@@ -1856,7 +1816,7 @@ async fn sandboxed_artifact_cannot_be_promoted_to_global() {
 
     let created = create_for_worker(
         &bench.gateway,
-        &create_req(thread, LivingArtifactScope::Thread(thread), "Tainted", None),
+        &create_req(thread, ArtifactScope::Thread(thread), "Tainted", None),
         allow,
     )
     .unwrap();
@@ -1866,10 +1826,10 @@ async fn sandboxed_artifact_cannot_be_promoted_to_global() {
         manage_http(
             bench.gateway.clone(),
             caller,
-            ManageLivingArtifact {
+            ManageArtifact {
                 artifact: created.summary.id,
                 action: ManageArtifactAction::Promote {
-                    target: LivingArtifactScope::Global,
+                    target: ArtifactScope::Global,
                 },
             },
         )

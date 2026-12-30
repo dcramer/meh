@@ -1,4 +1,5 @@
 use crate::{
+    artifact::ArtifactMessageOrigin,
     ci_watch::WatchTarget,
     compact_events::Skipped,
     content::Block,
@@ -8,7 +9,6 @@ use crate::{
         DeviceId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId, SecretRequestId,
         SuggestionId, THREAD_LINK, ThreadId, WaitId,
     },
-    living_artifact::ArtifactMessageOrigin,
     pr::{FIND_OUT_WHY, ONLY_ITS_OWN, PrId, READ_THE_REVIEWS, RESOLVE},
     remote::are_at_one_site,
     step_summary::StepSummary,
@@ -915,10 +915,10 @@ impl PullRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Delivered {
-    pub at: crate::artifact::ArtifactRef,
+    pub at: crate::shown_item::ShownItemRef,
     pub title: String,
     #[serde(default)]
-    pub kind: crate::artifact::Kind,
+    pub kind: crate::shown_item::Kind,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

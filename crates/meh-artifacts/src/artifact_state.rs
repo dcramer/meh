@@ -1,6 +1,6 @@
 use crate::{ArtifactHost, mcp::ToolOutput, parse_artifact_id, state_op_schema};
-use meh_link::api::living_artifacts::WorkerMutateLivingArtifactStateRequest;
-use meh_proto::living_artifact::{StateMutation, StateOp};
+use meh_link::api::artifacts::WorkerMutateArtifactStateRequest;
+use meh_proto::artifact::{StateMutation, StateOp};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
@@ -104,7 +104,7 @@ pub(crate) async fn execute(
             let seq = AUTO_OP_SEQ.fetch_add(1, Ordering::Relaxed);
             format!("op:{}:{now_ns}:{seq}", host.thread())
         });
-    let req = WorkerMutateLivingArtifactStateRequest {
+    let req = WorkerMutateArtifactStateRequest {
         thread: host.thread(),
         artifact,
         mutation: StateMutation {

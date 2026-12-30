@@ -4,10 +4,10 @@ use crate::{
 use meh_daemon_common::formatting::error_string;
 use meh_link::{api::threads::SuggestedTitle, rpc::RpcError};
 use meh_proto::{
-    artifact::Artifact,
     content::texts,
     event::{Event, EventKind},
     id::ThreadId,
+    shown_item::ShownItem,
     thread::ThreadTarget,
 };
 use std::collections::HashMap;
@@ -155,9 +155,9 @@ async fn change(screens: &mut Option<watch::Receiver<()>>) {
 fn changes_whats_newest(event: &Event) -> bool {
     match &event.kind {
         EventKind::Archived { .. } | EventKind::Restored => true,
-        _ => Artifact::all_in(event)
+        _ => ShownItem::all_in(event)
             .iter()
-            .any(Artifact::is_opened_for_you),
+            .any(ShownItem::is_opened_for_you),
     }
 }
 

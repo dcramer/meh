@@ -1,15 +1,15 @@
 use super::{super::see_in_panel, *};
 use meh_link::api::{News, PanelItem, ScreenRef, panel_unseen::MarkPanelSeen};
 use meh_proto::{
-    artifact::{Artifact, ArtifactRef},
     content::{Data, Looks},
+    shown_item::{ShownItem, ShownItemRef},
 };
 
-fn at(seq: u64) -> ArtifactRef {
-    ArtifactRef { seq, index: 0 }
+fn at(seq: u64) -> ShownItemRef {
+    ShownItemRef { seq, index: 0 }
 }
 
-fn drawing(seq: u64) -> Artifact {
+fn drawing(seq: u64) -> ShownItem {
     let block = Block::Resource {
         uri: format!("meh://shown/{seq}"),
         mime: "text/html".into(),
@@ -17,7 +17,7 @@ fn drawing(seq: u64) -> Artifact {
         looks: Looks::default(),
         card: None,
     };
-    Artifact::shown(at(seq), 0, &block)
+    ShownItem::shown(at(seq), 0, &block)
 }
 
 fn screen() -> ScreenRef {

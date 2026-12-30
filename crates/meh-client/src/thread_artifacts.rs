@@ -10,7 +10,7 @@ use meh_link::{
     },
     client::ClientError,
 };
-use meh_proto::{artifact::Artifact, event::Event, id::ThreadId};
+use meh_proto::{event::Event, id::ThreadId, shown_item::ShownItem};
 use std::time::Duration;
 
 pub(crate) const TYPING_RESTS: Duration = Duration::from_millis(120);
@@ -89,9 +89,9 @@ impl Query for ThreadArtifacts {
     }
 }
 
-pub fn in_events(events: &[Event]) -> Vec<Artifact> {
-    let mut all: Vec<Artifact> = vec![];
-    for thing in events.iter().flat_map(Artifact::all_in) {
+pub fn in_events(events: &[Event]) -> Vec<ShownItem> {
+    let mut all: Vec<ShownItem> = vec![];
+    for thing in events.iter().flat_map(ShownItem::all_in) {
         all.retain(|before| !thing.replaces(before));
         all.push(thing);
     }

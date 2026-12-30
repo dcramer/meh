@@ -1,3 +1,4 @@
+pub mod artifacts;
 pub mod automations;
 mod connectors_skills;
 mod credential_leases;
@@ -6,7 +7,6 @@ pub mod for_agents;
 mod icons;
 pub mod index_stream;
 mod install_telemetry;
-pub mod living_artifacts;
 pub mod notifications;
 mod permissions;
 mod project_discovery;

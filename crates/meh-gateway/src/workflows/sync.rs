@@ -87,7 +87,7 @@ pub fn follow(view: &mut View) {
         exports: _,
         extensions: _,
         github: _,
-        living_artifacts: _,
+        artifacts: _,
         members: _,
         flags: _,
         notifications: _,

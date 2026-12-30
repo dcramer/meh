@@ -492,12 +492,12 @@ impl Shell {
         }
         let look = look(cx);
         let mut shown = meh_client::replies::present(&reply);
-        if let meh_proto::event::ReplyTarget::LivingArtifact { id, .. } = &reply.to
+        if let meh_proto::event::ReplyTarget::Artifact { id, .. } = &reply.to
             && let Some(icon) = self
                 .hub
                 .read(cx)
                 .index
-                .living_artifacts
+                .artifacts
                 .get(id)
                 .and_then(|summary| summary.icon.as_deref())
         {

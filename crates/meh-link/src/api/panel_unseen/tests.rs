@@ -12,11 +12,11 @@ fn listed() -> Listed {
     Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary)
 }
 
-fn at(seq: u64) -> ArtifactRef {
-    ArtifactRef { seq, index: 0 }
+fn at(seq: u64) -> ShownItemRef {
+    ShownItemRef { seq, index: 0 }
 }
 
-fn drawing(seq: u64, title: &str) -> Artifact {
+fn drawing(seq: u64, title: &str) -> ShownItem {
     let block = Block::Resource {
         uri: format!("meh://shown/{title}"),
         mime: "text/html".into(),
@@ -24,10 +24,10 @@ fn drawing(seq: u64, title: &str) -> Artifact {
         looks: Looks::default(),
         card: None,
     };
-    Artifact::shown(at(seq), 0, &block)
+    ShownItem::shown(at(seq), 0, &block)
 }
 
-fn page(seq: u64, url: &str) -> Artifact {
+fn page(seq: u64, url: &str) -> ShownItem {
     let block = Block::ResourceLink {
         uri: url.into(),
         name: String::new(),
@@ -35,7 +35,7 @@ fn page(seq: u64, url: &str) -> Artifact {
         bytes: None,
         resource: None,
     };
-    Artifact::shown(at(seq), 0, &block)
+    ShownItem::shown(at(seq), 0, &block)
 }
 
 fn screen(id: &str) -> ScreenRef {
@@ -46,7 +46,7 @@ fn screen(id: &str) -> ScreenRef {
 }
 
 impl Listed {
-    fn shows(self, newest: &[Artifact]) -> Self {
+    fn shows(self, newest: &[ShownItem]) -> Self {
         let there = There {
             newest: newest.to_vec(),
             screens: self.there.screens.clone(),

@@ -60,7 +60,7 @@ pub enum Body {
         #[serde(default)]
         from: Option<Sender>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        artifact: Option<Box<meh_proto::living_artifact::ArtifactMessageOrigin>>,
+        artifact: Option<Box<meh_proto::artifact::ArtifactMessageOrigin>>,
         #[serde(default)]
         queued: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]

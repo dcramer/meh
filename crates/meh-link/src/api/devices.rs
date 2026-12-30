@@ -49,7 +49,7 @@ pub struct GetIndex {
     #[serde(default)]
     pub knows_chats: bool,
     #[serde(default)]
-    pub knows_living_artifacts: bool,
+    pub knows_artifacts: bool,
     #[serde(default)]
     pub knows_global_artifacts: bool,
     #[serde(default)]
@@ -63,7 +63,7 @@ impl GetIndex {
         knows_extensions: API,
         knows_spaces: true,
         knows_chats: true,
-        knows_living_artifacts: true,
+        knows_artifacts: true,
         knows_global_artifacts: true,
         knows_automations: true,
     };
@@ -84,7 +84,7 @@ pub struct FollowNews {
     #[serde(default)]
     pub knows_chats: bool,
     #[serde(default)]
-    pub knows_living_artifacts: bool,
+    pub knows_artifacts: bool,
     #[serde(default)]
     pub knows_global_artifacts: bool,
     #[serde(default)]
@@ -98,7 +98,7 @@ impl FollowNews {
         knows_extensions: API,
         knows_spaces: true,
         knows_chats: true,
-        knows_living_artifacts: true,
+        knows_artifacts: true,
         knows_global_artifacts: true,
         knows_automations: true,
     };

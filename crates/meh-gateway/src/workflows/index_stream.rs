@@ -83,19 +83,19 @@ pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Res
             knows_extensions: asked.knows_extensions,
             knows_spaces: asked.knows_spaces,
             knows_chats: asked.knows_chats,
-            knows_living_artifacts: asked.knows_living_artifacts,
+            knows_artifacts: asked.knows_artifacts,
             knows_global_artifacts: asked.knows_global_artifacts,
             knows_automations: asked.knows_automations,
         };
         if !asked.knows_spaces {
             HiddenSpaces::default().remove_from(&mut index);
         }
-        if !asked.knows_living_artifacts {
-            index.living_artifacts.clear();
+        if !asked.knows_artifacts {
+            index.artifacts.clear();
         } else if !asked.knows_global_artifacts {
-            index.living_artifacts.retain(|_, summary| {
-                summary.scope != meh_proto::living_artifact::LivingArtifactScope::Global
-            });
+            index
+                .artifacts
+                .retain(|_, summary| summary.scope != meh_proto::artifact::ArtifactScope::Global);
         }
         if !asked.knows_automations {
             index.automations.clear();
@@ -206,11 +206,11 @@ fn with_extensions_as_known(gateway: &Gateway, mut news: News, asked: FollowNews
             if asked.knows_extensions < SINCE_PAGES {
                 index.pages_unread.clear();
             }
-            if !asked.knows_living_artifacts {
-                index.living_artifacts.clear();
+            if !asked.knows_artifacts {
+                index.artifacts.clear();
             } else if !asked.knows_global_artifacts {
-                index.living_artifacts.retain(|_, summary| {
-                    summary.scope != meh_proto::living_artifact::LivingArtifactScope::Global
+                index.artifacts.retain(|_, summary| {
+                    summary.scope != meh_proto::artifact::ArtifactScope::Global
                 });
             }
             if !asked.knows_automations {
@@ -220,11 +220,11 @@ fn with_extensions_as_known(gateway: &Gateway, mut news: News, asked: FollowNews
             (&mut index.state, &mut index.views)
         }
         News::State { state, views, .. } => (&mut **state, views),
-        News::LivingArtifact { summary, .. }
+        News::Artifact { summary, .. }
             if !asked.knows_global_artifacts
-                && summary.as_ref().is_some_and(|s| {
-                    s.scope == meh_proto::living_artifact::LivingArtifactScope::Global
-                }) =>
+                && summary
+                    .as_ref()
+                    .is_some_and(|s| s.scope == meh_proto::artifact::ArtifactScope::Global) =>
         {
             *summary = None;
             return news;
@@ -257,17 +257,17 @@ async fn tells(
         match heard {
             Ok((to, _)) if to.is_some_and(|to| to != client) => {}
             Ok((_, News::PagesUnread { .. })) if asked.knows_extensions < SINCE_PAGES => {}
-            Ok((_, News::LivingArtifact { .. })) if !asked.knows_living_artifacts => {}
+            Ok((_, News::Artifact { .. })) if !asked.knows_artifacts => {}
             Ok((
                 _,
-                News::LivingArtifact {
+                News::Artifact {
                     artifact,
                     summary: Some(summary),
                 },
             )) if !asked.knows_global_artifacts
-                && summary.scope == meh_proto::living_artifact::LivingArtifactScope::Global =>
+                && summary.scope == meh_proto::artifact::ArtifactScope::Global =>
             {
-                let gone = News::LivingArtifact {
+                let gone = News::Artifact {
                     artifact,
                     summary: None,
                 };

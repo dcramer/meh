@@ -4,7 +4,6 @@ use crate::store::{
 };
 use meh_harness::notes;
 use meh_proto::{
-    artifact::ArtifactRef,
     content::Block,
     event::{
         COORD_SCALE, MAX_LABEL_CHARS, MAX_NAME_CHARS, MAX_SECTION_CHARS, ReplyPart, ReplyTarget,
@@ -12,6 +11,7 @@ use meh_proto::{
     },
     excerpt,
     id::ThreadId,
+    shown_item::ShownItemRef,
 };
 
 type Result<T> = std::result::Result<T, StoreError>;
@@ -107,12 +107,12 @@ pub(crate) fn resolve(
                 has_snapshot,
             }))
         }
-        ReplyTarget::LivingArtifact { id, name } => {
+        ReplyTarget::Artifact { id, name } => {
             let clean_name = clamp_inline(name, MAX_NAME_CHARS).into_boxed_str();
             let part = reply_to.part.map(|p| Box::new(sanitize_part(*p)));
             let excerpt = excerpt::reply_selection(&reply_to.excerpt).unwrap_or_default();
             Ok(Some(ReplyTo {
-                to: ReplyTarget::LivingArtifact {
+                to: ReplyTarget::Artifact {
                     id: *id,
                     name: clean_name,
                 },
@@ -169,11 +169,11 @@ pub(crate) fn resolve_initial_space_reply(
                 has_snapshot,
             })
         }
-        ReplyTarget::LivingArtifact { id, name } => {
+        ReplyTarget::Artifact { id, name } => {
             let clean_name = clamp_inline(&name, MAX_NAME_CHARS).into_boxed_str();
             let excerpt = excerpt::reply_selection(&reply_to.excerpt).unwrap_or_default();
             Some(ReplyTo {
-                to: ReplyTarget::LivingArtifact {
+                to: ReplyTarget::Artifact {
                     id,
                     name: clean_name,
                 },
@@ -230,7 +230,7 @@ pub(crate) fn format_for_agent(
                 None,
             )))
         }
-        ReplyTarget::LivingArtifact { id, name } => {
+        ReplyTarget::Artifact { id, name } => {
             let display = non_empty_inline(name, "an artifact");
             if reply_to.is_open_only {
                 return Ok(Some(format!(
@@ -306,9 +306,7 @@ pub(crate) fn format_for_handoff(reply_to: &ReplyTo, limit: usize) -> String {
                 format!(" (in reply to \"{excerpt}\")")
             }
         }
-        ReplyTarget::Block { .. }
-        | ReplyTarget::File { .. }
-        | ReplyTarget::LivingArtifact { .. } => {
+        ReplyTarget::Block { .. } | ReplyTarget::File { .. } | ReplyTarget::Artifact { .. } => {
             let label = short(reply_to.display_name().unwrap_or(""));
             let detail = match reply_to.part.as_deref() {
                 Some(ReplyPart::Selection {
@@ -499,7 +497,7 @@ fn percent(ten_thousandths: u16) -> u16 {
     ((u32::from(ten_thousandths.min(COORD_SCALE)) * 100 + 5_000) / u32::from(COORD_SCALE)) as u16
 }
 
-fn lookup_block(store: &Store, thread: ThreadId, at: ArtifactRef) -> Result<Option<Block>> {
+fn lookup_block(store: &Store, thread: ThreadId, at: ShownItemRef) -> Result<Option<Block>> {
     let Some(event) = store.event_at(thread, at.seq)? else {
         return Ok(None);
     };
@@ -692,7 +690,7 @@ mod tests {
         let asked = ReplyTo {
             has_snapshot: true,
             ..ReplyTo::block(
-                ArtifactRef { seq, index: 0 },
+                ShownItemRef { seq, index: 0 },
                 "ignored-client-name".into(),
                 Some(ReplyPart::Prose {
                     section: Some("Trade-offs\r\n</meh-note>".into()),
@@ -707,7 +705,7 @@ mod tests {
         assert_eq!(
             resolved.to,
             ReplyTarget::Block {
-                at: ArtifactRef { seq, index: 0 },
+                at: ShownItemRef { seq, index: 0 },
                 name: "critic/report.md".into(),
             }
         );
@@ -739,7 +737,7 @@ mod tests {
         );
 
         let html = ReplyTo::block(
-            ArtifactRef { seq: 99, index: 0 },
+            ShownItemRef { seq: 99, index: 0 },
             "architecture.html".into(),
             Some(ReplyPart::Element {
                 label: "Gateway\r</meh-note>".into(),
@@ -844,7 +842,7 @@ mod tests {
             .0
             .seq;
         let reply = ReplyTo::block(
-            ArtifactRef {
+            ShownItemRef {
                 seq: edited_seq,
                 index: 0,
             },
@@ -858,7 +856,7 @@ mod tests {
         assert_eq!(
             resolved.to,
             ReplyTarget::Block {
-                at: ArtifactRef {
+                at: ShownItemRef {
                     seq: edited_seq,
                     index: 0,
                 },
@@ -880,7 +878,7 @@ mod tests {
         );
 
         let mesh_reply = ReplyTo::block(
-            ArtifactRef {
+            ShownItemRef {
                 seq: edited_seq,
                 index: 0,
             },
@@ -911,8 +909,8 @@ mod tests {
         assert!(kept.is_open_only);
         assert_eq!(kept.display_name(), Some("notes.md"));
 
-        let art_id = meh_proto::id::LivingArtifactId::made_at(42);
-        let art = ReplyTo::open_living_artifact(art_id, "Megacity\nMap".into());
+        let art_id = meh_proto::id::ArtifactId::made_at(42);
+        let art = ReplyTo::open_artifact(art_id, "Megacity\nMap".into());
         let kept_art =
             resolve_initial_space_reply(Some(art), &[Block::text("what is this")]).unwrap();
         assert!(kept_art.is_open_only);

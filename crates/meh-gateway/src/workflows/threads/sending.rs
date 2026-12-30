@@ -34,11 +34,11 @@ use meh_link::{
     rpc::{RpcError, RpcErrorKind, read},
 };
 use meh_proto::{
+    artifact::ArtifactMessageOrigin,
     content::Block,
     event::{Author, ReplyTo, Sender},
     goal::{self, GoalCommand},
     id::{DeviceId, MessageId, ThreadId},
-    living_artifact::ArtifactMessageOrigin,
     ui::Shown,
 };
 use serde_json::Value;

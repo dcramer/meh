@@ -3,10 +3,10 @@ pub mod advanced;
 use crate::link::{Asked, Link};
 use meh_link::{
     api::{
+        artifacts::PinArtifact,
         connectors::{ChangeConnector, RemoveConnector},
         exports::RemoveExport,
         extensions::{PinPage, TurnOption},
-        living_artifacts::PinLivingArtifact,
         members::{
             RemoveDevice, ReplaceDevice, ResumeDevice, SettleQuestion, SuspendDevice, TurnScope,
         },
@@ -77,7 +77,7 @@ wanted!(
     SetWord,
     SetHeardAs,
     PinPage,
-    PinLivingArtifact,
+    PinArtifact,
     TurnOption,
 );
 

@@ -22,10 +22,10 @@ use meh_link::{
     shared::PromptSource,
 };
 use meh_proto::{
+    artifact::ArtifactMessageOrigin,
     extension::ExtensionMetadata,
     goal,
     id::{DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
-    living_artifact::ArtifactMessageOrigin,
     thread::ThreadTarget,
 };
 use std::{path::PathBuf, time::Instant};

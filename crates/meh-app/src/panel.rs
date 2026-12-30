@@ -59,7 +59,7 @@ use meh_link::api::{
     views::{GetPanels, LookAtPanel, Looked, Panels, Saw},
 };
 use meh_proto::{
-    id::{DeviceId, LivingArtifactId, ThreadId},
+    id::{ArtifactId, DeviceId, ThreadId},
     pr::{PULL_REQUEST_PANEL, PrId},
     ui::{TERMINAL_PANEL as TERMINAL, Tab as Plugin, View},
 };
@@ -123,7 +123,7 @@ pub struct Side {
     pub(crate) temp_right_open: bool,
     pub(crate) narrow_pane_open: bool,
     pub(crate) last_kept_tabs: Option<Tabs>,
-    known_thread_artifacts: Option<(ThreadId, u64, BTreeSet<LivingArtifactId>)>,
+    known_thread_artifacts: Option<(ThreadId, u64, BTreeSet<ArtifactId>)>,
     overview_scroll: ScrollHandle,
     overviews: VecDeque<(ThreadId, OverviewState)>,
 }
@@ -497,13 +497,8 @@ impl Shell {
             CardEvent::OpenArtifact(artifact) => {
                 if matches!(self.at, At::Artifact(_)) || self.side.thread.is_none() {
                     self.open_artifact_from_place(*artifact, window, cx);
-                } else if let Some(summary) = self
-                    .hub
-                    .read(cx)
-                    .index
-                    .living_artifacts
-                    .get(artifact)
-                    .cloned()
+                } else if let Some(summary) =
+                    self.hub.read(cx).index.artifacts.get(artifact).cloned()
                 {
                     self.open_tab_where(
                         meh_client::tabs::Tab::artifact(&summary),
@@ -922,17 +917,17 @@ impl Shell {
         self.side.has_seen_what_it_did(&now.is());
         self.follow_info(cx);
         self.follow_trial(cx);
-        self.follow_living_artifacts(window, cx);
+        self.follow_artifacts(window, cx);
         self.shut_whats_gone(window, cx);
     }
 
-    fn follow_living_artifacts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn follow_artifacts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(thread) = self.side.thread else {
             self.side.known_thread_artifacts = None;
             return;
         };
         let (current, space): (
-            Vec<meh_proto::living_artifact::LivingArtifactSummary>,
+            Vec<meh_proto::artifact::ArtifactSummary>,
             Option<meh_proto::id::SpaceId>,
         ) = {
             let hub = self.hub.read(cx);
@@ -951,7 +946,7 @@ impl Shell {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        let current_ids: BTreeSet<LivingArtifactId> = current.iter().map(|s| s.id).collect();
+        let current_ids: BTreeSet<ArtifactId> = current.iter().map(|s| s.id).collect();
         let newly_created = match &mut self.side.known_thread_artifacts {
             Some((seen_thread, entered_at_ms, seen)) if *seen_thread == thread => {
                 let min_created_ms = entered_at_ms.saturating_sub(30_000);
@@ -962,14 +957,10 @@ impl Shell {
                             && summary.latest_version == 1
                             && summary.created_at_ms >= min_created_ms
                             && match summary.scope {
-                                meh_proto::living_artifact::LivingArtifactScope::Thread(t) => {
-                                    t == thread
-                                }
-                                meh_proto::living_artifact::LivingArtifactScope::Space(s) => {
-                                    space == Some(s)
-                                }
-                                meh_proto::living_artifact::LivingArtifactScope::Project(_)
-                                | meh_proto::living_artifact::LivingArtifactScope::Global => false,
+                                meh_proto::artifact::ArtifactScope::Thread(t) => t == thread,
+                                meh_proto::artifact::ArtifactScope::Space(s) => space == Some(s),
+                                meh_proto::artifact::ArtifactScope::Project(_)
+                                | meh_proto::artifact::ArtifactScope::Global => false,
                             }
                     })
                     .collect();
@@ -1719,11 +1710,11 @@ pub(crate) fn confirm_card(
 impl Shell {
     pub fn open_artifact_from_place(
         &mut self,
-        artifact: meh_proto::id::LivingArtifactId,
+        artifact: meh_proto::id::ArtifactId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(_) = self.hub.read(cx).index.living_artifacts.get(&artifact) else {
+        let Some(_) = self.hub.read(cx).index.artifacts.get(&artifact) else {
             return;
         };
         self.go(At::Artifact(artifact), window, cx);
@@ -1753,7 +1744,7 @@ impl Shell {
                     quiet: false,
                     in_tab: true,
                 };
-                let card = crate::cards::living_artifact::LivingArtifactCard::open_standalone(
+                let card = crate::cards::artifact::ArtifactCard::open_standalone(
                     artifact, args, window, cx,
                 );
                 self.standalone_artifact = Some((artifact, card));
@@ -1773,29 +1764,22 @@ impl Shell {
 
     pub fn start_thread_for_artifact(
         &mut self,
-        artifact: meh_proto::id::LivingArtifactId,
+        artifact: meh_proto::id::ArtifactId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(summary) = self
-            .hub
-            .read(cx)
-            .index
-            .living_artifacts
-            .get(&artifact)
-            .cloned()
-        else {
+        let Some(summary) = self.hub.read(cx).index.artifacts.get(&artifact).cloned() else {
             return;
         };
         let mention = meh_client::artifact_mentions::format_mention(&summary);
         match summary.scope {
-            meh_proto::living_artifact::LivingArtifactScope::Thread(thread) => {
+            meh_proto::artifact::ArtifactScope::Thread(thread) => {
                 if self.hub.read(cx).index.threads.contains_key(&thread) {
                     let tab = meh_client::tabs::Tab::artifact(&summary);
                     self.go_and_open(thread, tab, false, window, cx);
                 }
             }
-            meh_proto::living_artifact::LivingArtifactScope::Space(space) => {
+            meh_proto::artifact::ArtifactScope::Space(space) => {
                 let space_thread = self
                     .hub
                     .read(cx)
@@ -1810,7 +1794,7 @@ impl Shell {
                     self.go_and_open(thread, tab, false, window, cx);
                 }
             }
-            meh_proto::living_artifact::LivingArtifactScope::Project(project) => {
+            meh_proto::artifact::ArtifactScope::Project(project) => {
                 self.go(At::New(Some(project.into())), window, cx);
                 self.hub.update(cx, |hub, cx| {
                     let current = hub
@@ -1825,7 +1809,7 @@ impl Shell {
                 self.follow_draft(window, cx);
                 self.composer.focus(window, cx);
             }
-            meh_proto::living_artifact::LivingArtifactScope::Global => {
+            meh_proto::artifact::ArtifactScope::Global => {
                 self.go(At::New(None), window, cx);
                 self.hub.update(cx, |hub, cx| {
                     let current = hub
@@ -1845,7 +1829,7 @@ impl Shell {
 
     pub fn prefill_standalone_artifact_message(
         &mut self,
-        origin: meh_proto::living_artifact::ArtifactMessageOrigin,
+        origin: meh_proto::artifact::ArtifactMessageOrigin,
         text: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1854,14 +1838,14 @@ impl Shell {
             .hub
             .read(cx)
             .index
-            .living_artifacts
+            .artifacts
             .get(&origin.artifact)
             .map(|s| s.scope);
         match scope {
-            Some(meh_proto::living_artifact::LivingArtifactScope::Thread(thread)) => {
+            Some(meh_proto::artifact::ArtifactScope::Thread(thread)) => {
                 self.prefill_artifact_message(thread, origin, text, window, cx);
             }
-            Some(meh_proto::living_artifact::LivingArtifactScope::Space(space)) => {
+            Some(meh_proto::artifact::ArtifactScope::Space(space)) => {
                 let thread = self
                     .hub
                     .read(cx)
@@ -1873,7 +1857,7 @@ impl Shell {
                     self.prefill_artifact_message(thread, origin, text, window, cx);
                 }
             }
-            Some(meh_proto::living_artifact::LivingArtifactScope::Project(project)) => {
+            Some(meh_proto::artifact::ArtifactScope::Project(project)) => {
                 let target_changed_with_draft = {
                     let hub = self.hub.read(cx);
                     let existing = hub.board.drafts().text(&meh_client::drafts::Of::New);
@@ -1902,7 +1886,7 @@ impl Shell {
                 self.composer.focus(window, cx);
                 cx.notify();
             }
-            Some(meh_proto::living_artifact::LivingArtifactScope::Global) => {
+            Some(meh_proto::artifact::ArtifactScope::Global) => {
                 let target_changed_with_draft = {
                     let hub = self.hub.read(cx);
                     let existing = hub.board.drafts().text(&meh_client::drafts::Of::New);
@@ -1937,17 +1921,11 @@ impl Shell {
 
     pub fn render_standalone_artifact(
         &mut self,
-        artifact: meh_proto::id::LivingArtifactId,
+        artifact: meh_proto::id::ArtifactId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let summary = self
-            .hub
-            .read(cx)
-            .index
-            .living_artifacts
-            .get(&artifact)
-            .cloned();
+        let summary = self.hub.read(cx).index.artifacts.get(&artifact).cloned();
         let look = look(cx);
         let title = summary
             .as_ref()
@@ -1990,8 +1968,8 @@ impl Shell {
                     .into_any_element()
             });
         let start_label = match summary.as_ref().map(|s| s.scope) {
-            Some(meh_proto::living_artifact::LivingArtifactScope::Space(_)) => "Open space thread",
-            Some(meh_proto::living_artifact::LivingArtifactScope::Thread(_)) => "Open thread",
+            Some(meh_proto::artifact::ArtifactScope::Space(_)) => "Open space thread",
+            Some(meh_proto::artifact::ArtifactScope::Thread(_)) => "Open thread",
             _ => "Start a thread",
         };
         let header = div()

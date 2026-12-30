@@ -15,7 +15,6 @@ pub mod goal;
 pub mod hlc;
 pub mod id;
 pub mod json_lines;
-pub mod living_artifact;
 pub mod media;
 pub mod pr;
 pub mod pr_card_view;
@@ -24,6 +23,7 @@ pub mod quota;
 pub mod remote;
 #[cfg(feature = "schema")]
 pub(crate) mod schema;
+pub mod shown_item;
 pub mod skills;
 pub mod speech;
 pub mod step_summary;

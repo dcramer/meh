@@ -32,10 +32,10 @@ use meh_link::{
     shared::Where,
 };
 use meh_proto::{
-    artifact::ArtifactRef,
     extension::ExtensionMetadata,
     goal,
     id::{FileId, MessageId, ProjectId, ThreadId},
+    shown_item::ShownItemRef,
     thread::ThreadTarget,
 };
 use serde_json::{Value, json};
@@ -191,7 +191,7 @@ impl Actor {
                 kind,
                 ..
             } => {
-                let at = ArtifactRef {
+                let at = ShownItemRef {
                     seq: at.seq,
                     index: at.index,
                 };
@@ -224,11 +224,11 @@ impl Actor {
                 }
             }
             Wants::Panel(Opens::Artifact, detail, _) => {
-                if let Ok(id) = detail.parse::<meh_proto::id::LivingArtifactId>() {
+                if let Ok(id) = detail.parse::<meh_proto::id::ArtifactId>() {
                     let (name, icon) = self
                         .board
                         .index
-                        .living_artifacts
+                        .artifacts
                         .get(&id)
                         .map(|s| {
                             (
@@ -381,7 +381,7 @@ impl Actor {
                     self.opens_file(&link, Linked { thread, path });
                 }
             }
-            meh_client::replies::ReplyDestination::LivingArtifact { id, .. } => {
+            meh_client::replies::ReplyDestination::Artifact { id, .. } => {
                 self.open_artifact(Some(thread), id);
             }
             meh_client::replies::ReplyDestination::None => {}

@@ -880,18 +880,15 @@ async fn an_expired_thread_stays_so_whatever_an_older_copy_says() {
 
 #[tokio::test]
 async fn delete_thread_keeping_artifacts_promotes_family_and_refuses_sandboxed_chat() {
-    use crate::components::living_artifacts::{create_for_worker, manage_for_worker};
+    use crate::components::artifacts::{create_for_worker, manage_for_worker};
     use meh_link::{
         api::{
-            living_artifacts::{
-                CreateLivingArtifactRequest, ManageArtifactAction,
-                WorkerManageLivingArtifactRequest,
-            },
+            artifacts::{CreateArtifactRequest, ManageArtifactAction, WorkerManageArtifactRequest},
             threads::DeleteThreadKeepingArtifacts,
         },
         pairing::Bytes,
     };
-    use meh_proto::living_artifact::{INDEX_HTML, LivingArtifactKind, LivingArtifactScope};
+    use meh_proto::artifact::{ArtifactKind, ArtifactScope, INDEX_HTML};
     use std::collections::BTreeMap;
 
     let home = Home::new();
@@ -903,10 +900,10 @@ async fn delete_thread_keeping_artifacts_promotes_family_and_refuses_sandboxed_c
     let make_art = |thread: ThreadId, name: &str| {
         create_for_worker(
             &home.gateway,
-            &CreateLivingArtifactRequest {
+            &CreateArtifactRequest {
                 thread,
-                kind: LivingArtifactKind::Widget,
-                scope: LivingArtifactScope::Thread(thread),
+                kind: ArtifactKind::Widget,
+                scope: ArtifactScope::Thread(thread),
                 name: name.into(),
                 icon: None,
                 files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>x</h1>".to_vec()))]),
@@ -924,7 +921,7 @@ async fn delete_thread_keeping_artifacts_promotes_family_and_refuses_sandboxed_c
     let child_art = make_art(child(), "Child Archived Art");
     manage_for_worker(
         &home.gateway,
-        &WorkerManageLivingArtifactRequest {
+        &WorkerManageArtifactRequest {
             thread: child(),
             artifact: child_art,
             action: ManageArtifactAction::Archive,
@@ -945,12 +942,12 @@ async fn delete_thread_keeping_artifacts_promotes_family_and_refuses_sandboxed_c
     assert!(!home.is_listed(child()));
     let idx = home.gateway.index();
     assert_eq!(
-        idx.living_artifacts[&parent_art].scope,
-        LivingArtifactScope::Project(project)
+        idx.artifacts[&parent_art].scope,
+        ArtifactScope::Project(project)
     );
     assert_eq!(
-        idx.living_artifacts[&child_art].scope,
-        LivingArtifactScope::Project(project)
+        idx.artifacts[&child_art].scope,
+        ArtifactScope::Project(project)
     );
-    assert!(idx.living_artifacts[&child_art].archived_at_ms.is_some());
+    assert!(idx.artifacts[&child_art].archived_at_ms.is_some());
 }

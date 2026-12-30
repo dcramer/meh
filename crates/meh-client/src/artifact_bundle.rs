@@ -1,4 +1,4 @@
-use meh_proto::living_artifact::{INDEX_HTML, validate_rel_path};
+use meh_proto::artifact::{INDEX_HTML, validate_rel_path};
 pub use meh_proto::ui::artifact::{
     ArtifactDocumentOptions, BundleAssets, bundle_csp, prepare_bundle_assets, render_artifact_index,
 };

@@ -1,12 +1,11 @@
 use super::{
-    automations, devices as its_devices, icons, index_stream,
-    living_artifacts as its_living_artifacts, notifications as its_notifications, permissions,
-    project_discovery, setting_up, signing_in, spaces, threads as its_threads, update_checks,
-    views,
+    artifacts as its_artifacts, automations, devices as its_devices, icons, index_stream,
+    notifications as its_notifications, permissions, project_discovery, setting_up, signing_in,
+    spaces, threads as its_threads, update_checks, views,
 };
 use crate::{
     components::{
-        agents, connectors, devices, exports, extensions, github, living_artifacts, members,
+        agents, artifacts, connectors, devices, exports, extensions, github, members,
         notifications, programs, projects, skills, threads, todos, updates, usage,
     },
     shared::{api::Routes, settings},
@@ -24,8 +23,8 @@ pub fn routes() -> Routes {
         .and(extensions::routes())
         .and(github::routes())
         .and(icons::routes())
-        .and(living_artifacts::routes())
-        .and(its_living_artifacts::routes())
+        .and(artifacts::routes())
+        .and(its_artifacts::routes())
         .and(members::routes())
         .and(index_stream::routes())
         .and(notifications::routes())

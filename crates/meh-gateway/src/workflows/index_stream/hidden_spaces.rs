@@ -1,7 +1,7 @@
 use meh_link::api::{Index, Listed, News};
 use meh_proto::{
+    artifact::ArtifactScope,
     id::{AutomationId, AutomationRunId, ThreadId},
-    living_artifact::LivingArtifactScope,
 };
 use std::collections::BTreeSet;
 
@@ -50,10 +50,10 @@ impl HiddenSpaces {
         let unread = &mut index.notifications.unread;
         unread.retain(|thread, _| is_shown(thread));
         index.last_here = index.last_here.take().filter(|its| is_shown(&its.thread));
-        index.living_artifacts.retain(|_, its| match its.scope {
-            LivingArtifactScope::Space(_) => false,
-            LivingArtifactScope::Thread(thread) => is_shown(&thread),
-            LivingArtifactScope::Project(_) | LivingArtifactScope::Global => true,
+        index.artifacts.retain(|_, its| match its.scope {
+            ArtifactScope::Space(_) => false,
+            ArtifactScope::Thread(thread) => is_shown(&thread),
+            ArtifactScope::Project(_) | ArtifactScope::Global => true,
         });
         index
             .automations
@@ -118,13 +118,13 @@ impl HiddenSpaces {
                 request: Some(request),
                 ..
             } => self.threads.contains(&request.thread),
-            News::LivingArtifact {
+            News::Artifact {
                 summary: Some(summary),
                 ..
             } => match summary.scope {
-                LivingArtifactScope::Space(_) => true,
-                LivingArtifactScope::Thread(thread) => self.threads.contains(&thread),
-                LivingArtifactScope::Project(_) | LivingArtifactScope::Global => false,
+                ArtifactScope::Space(_) => true,
+                ArtifactScope::Thread(thread) => self.threads.contains(&thread),
+                ArtifactScope::Project(_) | ArtifactScope::Global => false,
             },
             News::Automation {
                 automation,
@@ -153,7 +153,7 @@ impl HiddenSpaces {
                 }
             }
             News::AutomationFinding { run, finding: None } => self.findings.remove(run),
-            News::LivingArtifact { summary: None, .. }
+            News::Artifact { summary: None, .. }
             | News::Permission { request: None, .. }
             | News::Worker { .. }
             | News::App { .. }

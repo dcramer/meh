@@ -4,20 +4,18 @@ use meh_client::{artifact_host::ArtifactAction, artifact_store::ApplyEventResult
 use meh_link::{
     api::{
         ErrorCode,
-        living_artifacts::{
-            ArtifactInspectEvent, ClaimArtifactEval, ClaimArtifactEvalReply, ClientEvalReply,
-            LivingArtifactEvent, MAX_EVAL_TIMEOUT_MS, ManageArtifactAction, ManageLivingArtifact,
-            MutateLivingArtifactState, ReadLivingArtifact, ReadLivingArtifactReply,
-            ReplyArtifactEval, ReportLivingArtifactDiagnostic, UpdateArtifactFrame,
+        artifacts::{
+            ArtifactEvent, ArtifactInspectEvent, ClaimArtifactEval, ClaimArtifactEvalReply,
+            ClientEvalReply, MAX_EVAL_TIMEOUT_MS, ManageArtifact, ManageArtifactAction,
+            MutateArtifactState, ReadArtifact, ReadArtifactReply, ReplyArtifactEval,
+            ReportArtifactDiagnostic, UpdateArtifactFrame,
         },
     },
     client::ClientError,
 };
 use meh_proto::{
-    id::{DeviceId, LivingArtifactId, ThreadId},
-    living_artifact::{
-        ArtifactMessageOrigin, LivingArtifactScope, LivingArtifactSummary, StateMutationOutcome,
-    },
+    artifact::{ArtifactMessageOrigin, ArtifactScope, ArtifactSummary, StateMutationOutcome},
+    id::{ArtifactId, DeviceId, ThreadId},
 };
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -27,7 +25,7 @@ impl Actor {
         self.tell(self.artifact.snapshot_json(&self.board));
     }
 
-    pub(super) fn open_artifact(&mut self, thread: Option<ThreadId>, artifact: LivingArtifactId) {
+    pub(super) fn open_artifact(&mut self, thread: Option<ThreadId>, artifact: ArtifactId) {
         let had_confirm = self.artifact.has_pending_link();
         let eval_allowed = !self.board.artifacts().is_eval_paused(artifact);
         self.artifact.open(thread, artifact, eval_allowed);
@@ -120,7 +118,7 @@ impl Actor {
         let rx = self.artifact.inspect_state_rx();
         let frame_id = self.artifact.frame_id().to_owned();
         let generation = self.artifact.generation();
-        let mut following = link.inspect_living_artifact(artifact, frame_id, thread, rx);
+        let mut following = link.inspect_artifact(artifact, frame_id, thread, rx);
         let done = self.done.clone();
         let handle = self.runtime.spawn(async move {
             while let Some(event) = following.news.recv().await {
@@ -156,7 +154,7 @@ impl Actor {
         });
     }
 
-    fn clear_active_eval_for_reload(&mut self, artifact: LivingArtifactId, reason: &str) {
+    fn clear_active_eval_for_reload(&mut self, artifact: ArtifactId, reason: &str) {
         self.artifact.set_eval_timeout_abort(None);
         if let Some(active) = self.artifact.take_active_eval() {
             self.artifact.end_capture();
@@ -173,7 +171,7 @@ impl Actor {
 
     fn send_artifact_eval_reply(
         &self,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         eval_id: String,
         reply: ClientEvalReply,
     ) {
@@ -194,7 +192,7 @@ impl Actor {
     pub(super) fn finish_artifact_inspect_event(
         &mut self,
         generation: u64,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         event: ArtifactInspectEvent,
     ) {
         if self.artifact.generation() != generation
@@ -240,7 +238,7 @@ impl Actor {
     pub(super) fn finish_artifact_eval_claimed(
         &mut self,
         generation: u64,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         version: u64,
         eval_id: String,
         agent_name: Option<String>,
@@ -372,7 +370,7 @@ impl Actor {
         let reply = if let Some(err) = error.filter(|e| !e.is_empty()) {
             ClientEvalReply::Error { message: err }
         } else if let Some(data) = png_base64.filter(|s| !s.is_empty()) {
-            if data.len() > meh_link::api::living_artifacts::MAX_EVAL_SCREENSHOT_BASE64_BYTES {
+            if data.len() > meh_link::api::artifacts::MAX_EVAL_SCREENSHOT_BASE64_BYTES {
                 ClientEvalReply::Error {
                     message: "captured artifact screenshot exceeds maximum size".to_owned(),
                 }
@@ -394,7 +392,7 @@ impl Actor {
     pub(super) fn finish_artifact_eval_timeout(
         &mut self,
         generation: u64,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         eval_id: String,
     ) {
         if self.artifact.generation() != generation
@@ -482,7 +480,7 @@ impl Actor {
         let done = self.done.clone();
         let handle = self.runtime.spawn(async move {
             let reply = link
-                .tell(ReadLivingArtifact {
+                .tell(ReadArtifact {
                     artifact,
                     version: None,
                     known_state_rev: None,
@@ -510,11 +508,11 @@ impl Actor {
         }
         let generation = self.board.artifacts_mut().subscribe(gateway, artifact);
         self.artifact.set_follow_generation(generation);
-        let mut following = link.follow_living_artifact(artifact);
+        let mut following = link.follow_artifact(artifact);
         let done = self.done.clone();
         let handle = self.runtime.spawn(async move {
             while let Some(event) = following.news.recv().await {
-                let is_deleted = matches!(event, LivingArtifactEvent::Deleted);
+                let is_deleted = matches!(event, ArtifactEvent::Deleted);
                 if done
                     .send(Done::ArtifactEvent(generation, gateway, artifact, event))
                     .is_err()
@@ -553,9 +551,7 @@ impl Actor {
         let op_id = mutation.operation_id.clone();
         let done = self.done.clone();
         let handle = self.runtime.spawn(async move {
-            let res = link
-                .tell(MutateLivingArtifactState { artifact, mutation })
-                .await;
+            let res = link.tell(MutateArtifactState { artifact, mutation }).await;
             let _ = done.send(Done::ArtifactMutation(gateway, artifact, op_id, res));
         });
         self.artifact.set_drain_abort(Some(handle.abort_handle()));
@@ -565,8 +561,8 @@ impl Actor {
         &mut self,
         generation: u64,
         gateway: DeviceId,
-        artifact: LivingArtifactId,
-        reply: Result<ReadLivingArtifactReply, ClientError>,
+        artifact: ArtifactId,
+        reply: Result<ReadArtifactReply, ClientError>,
     ) {
         if self.artifact.generation() != generation
             || self.artifact.active().map(|(_, id)| id) != Some(artifact)
@@ -614,15 +610,15 @@ impl Actor {
         &mut self,
         generation: u64,
         gateway: DeviceId,
-        artifact: LivingArtifactId,
-        event: LivingArtifactEvent,
+        artifact: ArtifactId,
+        event: ArtifactEvent,
     ) {
         if self.artifact.follow_generation() != generation
             || self.artifact.active().map(|(_, id)| id) != Some(artifact)
         {
             return;
         }
-        let is_deleted = matches!(event, LivingArtifactEvent::Deleted);
+        let is_deleted = matches!(event, ArtifactEvent::Deleted);
         let delta = match self
             .board
             .artifacts_mut()
@@ -648,7 +644,7 @@ impl Actor {
     pub(super) fn finish_artifact_mutation(
         &mut self,
         gateway: DeviceId,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         op_id: String,
         outcome: Result<StateMutationOutcome, ClientError>,
     ) {
@@ -689,9 +685,9 @@ impl Actor {
     pub(super) fn finish_artifact_managed(
         &mut self,
         generation: u64,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         reload_after: bool,
-        res: Result<LivingArtifactSummary, ClientError>,
+        res: Result<ArtifactSummary, ClientError>,
     ) {
         match res {
             Ok(_) => {
@@ -773,7 +769,7 @@ impl Actor {
             }),
             "promote" => scope_kind
                 .zip(scope_id)
-                .and_then(|(k, id)| LivingArtifactScope::from_parts(k, id).ok())
+                .and_then(|(k, id)| ArtifactScope::from_parts(k, id).ok())
                 .map(|target| (ManageArtifactAction::Promote { target }, false)),
             _ => None,
         };
@@ -784,7 +780,7 @@ impl Actor {
         let done = self.done.clone();
         self.runtime.spawn(async move {
             let res = link
-                .tell(ManageLivingArtifact {
+                .tell(ManageArtifact {
                     artifact,
                     action: manage_action,
                 })
@@ -888,21 +884,16 @@ impl Actor {
                 name,
                 text,
             } => {
-                let scope = self
-                    .board
-                    .index
-                    .living_artifacts
-                    .get(&artifact)
-                    .map(|s| s.scope);
+                let scope = self.board.index.artifacts.get(&artifact).map(|s| s.scope);
                 let target_thread = thread.or_else(|| match scope? {
-                    LivingArtifactScope::Thread(t) => Some(t),
-                    LivingArtifactScope::Space(s) => {
+                    ArtifactScope::Thread(t) => Some(t),
+                    ArtifactScope::Space(s) => {
                         self.board.index.spaces.get(&s).map(|sp| sp.thread_id)
                     }
-                    LivingArtifactScope::Project(_) | LivingArtifactScope::Global => None,
+                    ArtifactScope::Project(_) | ArtifactScope::Global => None,
                 });
                 let project_id = match scope {
-                    Some(LivingArtifactScope::Project(p)) => Some(p),
+                    Some(ArtifactScope::Project(p)) => Some(p),
                     _ => None,
                 };
                 let of = match target_thread {
@@ -951,7 +942,7 @@ impl Actor {
                 let result = self
                     .board
                     .index
-                    .living_artifacts
+                    .artifacts
                     .get(&artifact)
                     .cloned()
                     .map(|summary| {
@@ -992,7 +983,7 @@ impl Actor {
                 request: req,
                 artifact: target,
             } => {
-                if let Some(summary) = self.board.index.living_artifacts.get(&target).cloned() {
+                if let Some(summary) = self.board.index.artifacts.get(&target).cloned() {
                     let icon = summary
                         .icon
                         .clone()
@@ -1022,15 +1013,14 @@ impl Actor {
                 path,
                 line,
             } => {
-                let target_thread = thread.or_else(|| {
-                    match self.board.index.living_artifacts.get(&artifact)?.scope {
-                        LivingArtifactScope::Thread(t) => Some(t),
-                        LivingArtifactScope::Space(s) => {
+                let target_thread =
+                    thread.or_else(|| match self.board.index.artifacts.get(&artifact)?.scope {
+                        ArtifactScope::Thread(t) => Some(t),
+                        ArtifactScope::Space(s) => {
                             self.board.index.spaces.get(&s).map(|sp| sp.thread_id)
                         }
-                        LivingArtifactScope::Project(_) | LivingArtifactScope::Global => None,
-                    }
-                });
+                        ArtifactScope::Project(_) | ArtifactScope::Global => None,
+                    });
                 let target_path = match line {
                     Some(n) => format!("{path}:{n}"),
                     None => path,
@@ -1103,7 +1093,7 @@ impl Actor {
                 if let Some(link) = self.board.link.clone() {
                     self.runtime.spawn(async move {
                         let _ = link
-                            .tell(ReportLivingArtifactDiagnostic {
+                            .tell(ReportArtifactDiagnostic {
                                 artifact,
                                 version,
                                 message,
@@ -1140,7 +1130,7 @@ impl Actor {
         if topics.is_empty() {
             return;
         }
-        let Some(summary) = self.board.index.living_artifacts.get(&artifact).cloned() else {
+        let Some(summary) = self.board.index.artifacts.get(&artifact).cloned() else {
             return;
         };
         let now_ms = std::time::SystemTime::now()
@@ -1164,7 +1154,7 @@ impl Actor {
         &mut self,
         id: Option<u64>,
         thread: ThreadId,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         name: String,
         text: String,
     ) {

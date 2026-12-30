@@ -10,19 +10,19 @@ use crate::{
     },
 };
 use meh_proto::{
-    id::{LivingArtifactId, MessageId, ThreadId},
-    living_artifact::{
-        ArtifactDiagnostic, ArtifactManifest, FileEdit, LivingArtifactKind, LivingArtifactScope,
-        LivingArtifactSummary, LivingArtifactVersion, MAX_ARTIFACT_MESSAGE_BYTES, MAX_BUNDLE_BYTES,
-        MAX_STATE_BYTES, StateMutation, StateMutationOutcome, StateOp,
+    artifact::{
+        ArtifactDiagnostic, ArtifactKind, ArtifactManifest, ArtifactScope, ArtifactSummary,
+        ArtifactVersion, FileEdit, MAX_ARTIFACT_MESSAGE_BYTES, MAX_BUNDLE_BYTES, MAX_STATE_BYTES,
+        StateMutation, StateMutationOutcome, StateOp,
     },
+    id::{ArtifactId, MessageId, ThreadId},
     thread::ThreadTarget,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub type LivingArtifacts = BTreeMap<LivingArtifactId, LivingArtifactSummary>;
+pub type Artifacts = BTreeMap<ArtifactId, ArtifactSummary>;
 
 const MAX_STATE_BODY: usize = MAX_STATE_BYTES + 64 * 1024;
 const MAX_DIAGNOSTIC_BODY: usize = 32 * 1024;
@@ -30,7 +30,7 @@ const MAX_MANAGE_BODY: usize = 32 * 1024;
 pub const MAX_ARTIFACT_UPLOAD_BODY: usize = MAX_BUNDLE_BYTES / 3 * 4 + MAX_STATE_BYTES + 128 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ListLivingArtifacts {
+pub struct ListArtifacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -45,12 +45,12 @@ pub struct ListLivingArtifacts {
     pub knows_global_artifacts: bool,
 }
 
-impl ListLivingArtifacts {
-    pub fn for_scope(scope: LivingArtifactScope) -> Self {
+impl ListArtifacts {
+    pub fn for_scope(scope: ArtifactScope) -> Self {
         Self {
             scope_kind: Some(scope.kind_str().to_owned()),
             scope_id: match scope {
-                LivingArtifactScope::Global => None,
+                ArtifactScope::Global => None,
                 other => Some(other.id_str()),
             },
             knows_global_artifacts: true,
@@ -58,27 +58,27 @@ impl ListLivingArtifacts {
         }
     }
 
-    pub fn resolved_scope(&self) -> Result<Option<LivingArtifactScope>, String> {
+    pub fn resolved_scope(&self) -> Result<Option<ArtifactScope>, String> {
         match (self.scope_kind.as_deref(), self.scope_id.as_deref()) {
             (None, None) => Ok(None),
-            (Some("global"), None | Some("")) => Ok(Some(LivingArtifactScope::Global)),
+            (Some("global"), None | Some("")) => Ok(Some(ArtifactScope::Global)),
             (Some("global"), Some(_)) => Err("global scope does not take a scope_id".to_owned()),
-            (Some(kind), Some(id)) => LivingArtifactScope::from_parts(kind, id).map(Some),
+            (Some(kind), Some(id)) => ArtifactScope::from_parts(kind, id).map(Some),
             _ => Err("scope_kind and scope_id must both be provided".to_owned()),
         }
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ListLivingArtifactsReply {
-    pub artifacts: Vec<LivingArtifactSummary>,
+pub struct ListArtifactsReply {
+    pub artifacts: Vec<ArtifactSummary>,
 }
 
-endpoint!(ListLivingArtifacts: GET "/v2/living-artifacts" (), Read => ListLivingArtifactsReply);
+endpoint!(ListArtifacts: GET "/v2/artifacts" (), Read => ListArtifactsReply);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReadLivingArtifact {
-    pub artifact: LivingArtifactId,
+pub struct ReadArtifact {
+    pub artifact: ArtifactId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,9 +88,9 @@ pub struct ReadLivingArtifact {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ReadLivingArtifactReply {
-    pub summary: LivingArtifactSummary,
-    pub version: LivingArtifactVersion,
+pub struct ReadArtifactReply {
+    pub summary: ArtifactSummary,
+    pub version: ArtifactVersion,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -101,45 +101,45 @@ pub struct ReadLivingArtifactReply {
     pub diagnostics: Vec<ArtifactDiagnostic>,
 }
 
-endpoint!(ReadLivingArtifact: POST "/v2/living-artifacts/{artifact}/read" (artifact), Read => ReadLivingArtifactReply {
+endpoint!(ReadArtifact: POST "/v2/artifacts/{artifact}/read" (artifact), Read => ReadArtifactReply {
     const MOST: usize = 64 * 1024;
 });
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ListLivingArtifactVersions {
-    pub artifact: LivingArtifactId,
+pub struct ListArtifactVersions {
+    pub artifact: ArtifactId,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ListLivingArtifactVersionsReply {
-    pub versions: Vec<LivingArtifactVersion>,
+pub struct ListArtifactVersionsReply {
+    pub versions: Vec<ArtifactVersion>,
 }
 
-endpoint!(ListLivingArtifactVersions: GET "/v2/living-artifacts/{artifact}/versions" (artifact), Read => ListLivingArtifactVersionsReply);
+endpoint!(ListArtifactVersions: GET "/v2/artifacts/{artifact}/versions" (artifact), Read => ListArtifactVersionsReply);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReadLivingArtifactBlob {
+pub struct ReadArtifactBlob {
     pub hash: String,
 }
 
-endpoint!(ReadLivingArtifactBlob: GET "/v2/living-artifacts/blobs/{hash}" (hash), Read => File);
+endpoint!(ReadArtifactBlob: GET "/v2/artifacts/blobs/{hash}" (hash), Read => File);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MutateLivingArtifactState {
-    pub artifact: LivingArtifactId,
+pub struct MutateArtifactState {
+    pub artifact: ArtifactId,
     #[serde(flatten)]
     pub mutation: StateMutation,
 }
 
-endpoint!(MutateLivingArtifactState: POST "/v2/living-artifacts/{artifact}/state" (artifact), Operate => StateMutationOutcome {
+endpoint!(MutateArtifactState: POST "/v2/artifacts/{artifact}/state" (artifact), Operate => StateMutationOutcome {
     const MOST: usize = MAX_STATE_BODY;
 });
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
-pub enum LivingArtifactEvent {
+pub enum ArtifactEvent {
     Snapshot {
-        summary: LivingArtifactSummary,
+        summary: ArtifactSummary,
         state: Value,
         diagnostics: Vec<ArtifactDiagnostic>,
     },
@@ -149,7 +149,7 @@ pub enum LivingArtifactEvent {
         state: Value,
     },
     VersionUpdated {
-        summary: LivingArtifactSummary,
+        summary: ArtifactSummary,
     },
     Diagnostic {
         diagnostic: ArtifactDiagnostic,
@@ -158,19 +158,19 @@ pub enum LivingArtifactEvent {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FollowLivingArtifact {
-    pub artifact: LivingArtifactId,
+pub struct FollowArtifact {
+    pub artifact: ArtifactId,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub knows_global_artifacts: bool,
 }
 
-endpoint!(FollowLivingArtifact: GET "/v2/living-artifacts/{artifact}/events" (artifact), Read => Live<LivingArtifactEvent>);
+endpoint!(FollowArtifact: GET "/v2/artifacts/{artifact}/events" (artifact), Read => Live<ArtifactEvent>);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum ManageArtifactAction {
     Promote {
-        target: LivingArtifactScope,
+        target: ArtifactScope,
     },
     Archive,
     RestoreArchived,
@@ -198,32 +198,32 @@ pub enum ManageArtifactAction {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ManageLivingArtifact {
-    pub artifact: LivingArtifactId,
+pub struct ManageArtifact {
+    pub artifact: ArtifactId,
     #[serde(flatten)]
     pub action: ManageArtifactAction,
 }
 
-endpoint!(ManageLivingArtifact: POST "/v2/living-artifacts/{artifact}/manage" (artifact), Operate => LivingArtifactSummary {
+endpoint!(ManageArtifact: POST "/v2/artifacts/{artifact}/manage" (artifact), Operate => ArtifactSummary {
     const MOST: usize = MAX_MANAGE_BODY;
 });
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DeleteLivingArtifact {
-    pub artifact: LivingArtifactId,
+pub struct DeleteArtifact {
+    pub artifact: ArtifactId,
 }
 
-endpoint!(DeleteLivingArtifact: DELETE "/v2/living-artifacts/{artifact}" (artifact), Admin => ());
+endpoint!(DeleteArtifact: DELETE "/v2/artifacts/{artifact}" (artifact), Admin => ());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PinLivingArtifact {
-    pub artifact: LivingArtifactId,
+pub struct PinArtifact {
+    pub artifact: ArtifactId,
     pub pinned: bool,
 }
 
-endpoint!(PinLivingArtifact: PUT "/v2/living-artifacts/{artifact}/pinned" (artifact), Operate => ());
+endpoint!(PinArtifact: PUT "/v2/artifacts/{artifact}/pinned" (artifact), Operate => ());
 
-impl Setting for PinLivingArtifact {
+impl Setting for PinArtifact {
     fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
         if self.pinned {
             state.artifacts_pinned.insert(self.artifact, true);
@@ -239,26 +239,26 @@ impl Setting for PinLivingArtifact {
     }
 }
 
-pub fn thread_artifact_scopes(index: &Index, thread: ThreadId) -> BTreeSet<LivingArtifactScope> {
+pub fn thread_artifact_scopes(index: &Index, thread: ThreadId) -> BTreeSet<ArtifactScope> {
     let mut scopes = BTreeSet::new();
-    scopes.insert(LivingArtifactScope::Thread(thread));
+    scopes.insert(ArtifactScope::Thread(thread));
     let Some(listed) = index.threads.get(&thread) else {
         return scopes;
     };
     match listed.target {
         ThreadTarget::Project(project) => {
             if index.state.projects.contains_key(&project) {
-                scopes.insert(LivingArtifactScope::Project(project));
+                scopes.insert(ArtifactScope::Project(project));
             }
         }
         ThreadTarget::Space(space) => {
             if let Some(summary) = index.spaces.get(&space)
                 && !summary.deleting
             {
-                scopes.insert(LivingArtifactScope::Space(space));
+                scopes.insert(ArtifactScope::Space(space));
                 for &project in &summary.linked_projects {
                     if index.state.projects.contains_key(&project) {
-                        scopes.insert(LivingArtifactScope::Project(project));
+                        scopes.insert(ArtifactScope::Project(project));
                     }
                 }
             }
@@ -274,7 +274,7 @@ pub fn thread_artifact_scopes(index: &Index, thread: ThreadId) -> BTreeSet<Livin
                 .get(&space)
                 .is_some_and(|summary| !summary.deleting)
         {
-            scopes.insert(LivingArtifactScope::Space(space));
+            scopes.insert(ArtifactScope::Space(space));
         }
     }
     if let Some(ThreadTarget::Space(space)) = listed.automation.map(|its| its.owner)
@@ -283,14 +283,14 @@ pub fn thread_artifact_scopes(index: &Index, thread: ThreadId) -> BTreeSet<Livin
             .get(&space)
             .is_some_and(|summary| !summary.deleting)
     {
-        scopes.insert(LivingArtifactScope::Space(space));
+        scopes.insert(ArtifactScope::Space(space));
     }
     scopes
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReportLivingArtifactDiagnostic {
-    pub artifact: LivingArtifactId,
+pub struct ReportArtifactDiagnostic {
+    pub artifact: ArtifactId,
     pub version: u64,
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -299,13 +299,13 @@ pub struct ReportLivingArtifactDiagnostic {
     pub line: Option<u32>,
 }
 
-endpoint!(ReportLivingArtifactDiagnostic: POST "/v2/living-artifacts/{artifact}/diagnostics" (artifact), Operate => () {
+endpoint!(ReportArtifactDiagnostic: POST "/v2/artifacts/{artifact}/diagnostics" (artifact), Operate => () {
     const MOST: usize = MAX_DIAGNOSTIC_BODY;
 });
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendArtifactMessage {
-    pub artifact: LivingArtifactId,
+    pub artifact: ArtifactId,
     pub thread: ThreadId,
     pub id: MessageId,
     pub text: String,
@@ -313,15 +313,15 @@ pub struct SendArtifactMessage {
     pub seen: Option<u64>,
 }
 
-endpoint!(SendArtifactMessage: POST "/v2/living-artifacts/{artifact}/messages" (artifact), Operate => () {
+endpoint!(SendArtifactMessage: POST "/v2/artifacts/{artifact}/messages" (artifact), Operate => () {
     const MOST: usize = MAX_ARTIFACT_MESSAGE_BYTES + 4 * 1024;
 });
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CreateLivingArtifactRequest {
+pub struct CreateArtifactRequest {
     pub thread: ThreadId,
-    pub scope: LivingArtifactScope,
-    pub kind: LivingArtifactKind,
+    pub scope: ArtifactScope,
+    pub kind: ArtifactKind,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
@@ -337,17 +337,17 @@ fn default_true() -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CreateLivingArtifactReply {
-    pub summary: LivingArtifactSummary,
+pub struct CreateArtifactReply {
+    pub summary: ArtifactSummary,
     pub files: ArtifactManifest,
     #[serde(default = "default_true")]
     pub created: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct EditLivingArtifactRequest {
+pub struct EditArtifactRequest {
     pub thread: ThreadId,
-    pub artifact: LivingArtifactId,
+    pub artifact: ArtifactId,
     pub expected_version: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_state_rev: Option<u64>,
@@ -370,15 +370,15 @@ pub struct EditLivingArtifactRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EditLivingArtifactReply {
-    pub summary: LivingArtifactSummary,
+pub struct EditArtifactReply {
+    pub summary: ArtifactSummary,
     pub files: ArtifactManifest,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkerReadLivingArtifactRequest {
+pub struct WorkerReadArtifactRequest {
     pub thread: ThreadId,
-    pub artifact: LivingArtifactId,
+    pub artifact: ArtifactId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -390,9 +390,9 @@ pub struct WorkerReadLivingArtifactRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct WorkerReadLivingArtifactReply {
-    pub summary: LivingArtifactSummary,
-    pub version: LivingArtifactVersion,
+pub struct WorkerReadArtifactReply {
+    pub summary: ArtifactSummary,
+    pub version: ArtifactVersion,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub files: BTreeMap<String, Bytes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -402,18 +402,18 @@ pub struct WorkerReadLivingArtifactReply {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct WorkerMutateLivingArtifactStateRequest {
+pub struct WorkerMutateArtifactStateRequest {
     pub thread: ThreadId,
-    pub artifact: LivingArtifactId,
+    pub artifact: ArtifactId,
     #[serde(flatten)]
     pub mutation: StateMutation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkerListLivingArtifactsRequest {
+pub struct WorkerListArtifactsRequest {
     pub thread: ThreadId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope: Option<LivingArtifactScope>,
+    pub scope: Option<ArtifactScope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub query: Option<String>,
     #[serde(default)]
@@ -423,9 +423,9 @@ pub struct WorkerListLivingArtifactsRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkerManageLivingArtifactRequest {
+pub struct WorkerManageArtifactRequest {
     pub thread: ThreadId,
-    pub artifact: LivingArtifactId,
+    pub artifact: ArtifactId,
     #[serde(flatten)]
     pub action: ManageArtifactAction,
 }
@@ -451,8 +451,8 @@ pub enum ArtifactInspectEvent {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InspectLivingArtifact {
-    pub artifact: LivingArtifactId,
+pub struct InspectArtifact {
+    pub artifact: ArtifactId,
     pub frame_id: String,
     pub version: u64,
     #[serde(default)]
@@ -465,11 +465,11 @@ pub struct InspectLivingArtifact {
     pub seq: u64,
 }
 
-endpoint!(InspectLivingArtifact: GET "/v2/living-artifacts/{artifact}/inspect" (artifact), Operate => Live<ArtifactInspectEvent>);
+endpoint!(InspectArtifact: GET "/v2/artifacts/{artifact}/inspect" (artifact), Operate => Live<ArtifactInspectEvent>);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateArtifactFrame {
-    pub artifact: LivingArtifactId,
+    pub artifact: ArtifactId,
     pub frame_id: String,
     pub seq: u64,
     pub version: u64,
@@ -477,11 +477,11 @@ pub struct UpdateArtifactFrame {
     pub eval_allowed: bool,
 }
 
-endpoint!(UpdateArtifactFrame: POST "/v2/living-artifacts/{artifact}/frames/{frame_id}" (artifact, frame_id), Operate => ());
+endpoint!(UpdateArtifactFrame: POST "/v2/artifacts/{artifact}/frames/{frame_id}" (artifact, frame_id), Operate => ());
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClaimArtifactEval {
-    pub artifact: LivingArtifactId,
+    pub artifact: ArtifactId,
     pub eval_id: String,
     pub frame_id: String,
     pub version: u64,
@@ -498,7 +498,7 @@ pub struct ClaimArtifactEvalReply {
     pub remaining_ms: u64,
 }
 
-endpoint!(ClaimArtifactEval: POST "/v2/living-artifacts/{artifact}/eval/{eval_id}/claim" (artifact, eval_id), Operate => ClaimArtifactEvalReply);
+endpoint!(ClaimArtifactEval: POST "/v2/artifacts/{artifact}/eval/{eval_id}/claim" (artifact, eval_id), Operate => ClaimArtifactEvalReply);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -519,21 +519,21 @@ pub enum ClientEvalReply {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReplyArtifactEval {
-    pub artifact: LivingArtifactId,
+    pub artifact: ArtifactId,
     pub eval_id: String,
     pub frame_id: String,
     #[serde(flatten)]
     pub reply: ClientEvalReply,
 }
 
-endpoint!(ReplyArtifactEval: POST "/v2/living-artifacts/{artifact}/eval/{eval_id}/reply" (artifact, eval_id), Operate => () {
+endpoint!(ReplyArtifactEval: POST "/v2/artifacts/{artifact}/eval/{eval_id}/reply" (artifact, eval_id), Operate => () {
     const MOST: usize = MAX_EVAL_RESULT_BYTES + MAX_EVAL_SCREENSHOT_BASE64_BYTES + 32 * 1024;
 });
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkerEvalLivingArtifactRequest {
+pub struct WorkerEvalArtifactRequest {
     pub thread: ThreadId,
-    pub artifact: LivingArtifactId,
+    pub artifact: ArtifactId,
     #[serde(default)]
     pub script: String,
     #[serde(default)]
@@ -546,7 +546,7 @@ pub struct WorkerEvalLivingArtifactRequest {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
-pub enum EvalLivingArtifactOutcome {
+pub enum EvalArtifactOutcome {
     Ok {
         frame_id: String,
         device_name: String,
@@ -585,17 +585,17 @@ mod tests {
     use crate::api::endpoint;
 
     #[test]
-    fn list_living_artifacts_scoped_query_round_trips_through_get_codec() {
+    fn list_artifacts_scoped_query_round_trips_through_get_codec() {
         let thread = ThreadId::made_at(42);
-        let req = ListLivingArtifacts::for_scope(LivingArtifactScope::Thread(thread));
+        let req = ListArtifacts::for_scope(ArtifactScope::Thread(thread));
         let written = endpoint::write(&req).unwrap();
-        assert!(written.path.starts_with("/v2/living-artifacts?"));
+        assert!(written.path.starts_with("/v2/artifacts?"));
         assert!(written.body.is_none());
         let query = written.path.split_once('?').unwrap().1;
-        let decoded: ListLivingArtifacts = endpoint::read(&[], query, &[]).unwrap();
+        let decoded: ListArtifacts = endpoint::read(&[], query, &[]).unwrap();
         assert_eq!(
             decoded.resolved_scope().unwrap(),
-            Some(LivingArtifactScope::Thread(thread))
+            Some(ArtifactScope::Thread(thread))
         );
     }
 
@@ -637,8 +637,8 @@ mod tests {
 
     #[test]
     fn inspect_and_reply_eval_endpoints_round_trip() {
-        let artifact = LivingArtifactId::made_at(9);
-        let inspect = InspectLivingArtifact {
+        let artifact = ArtifactId::made_at(9);
+        let inspect = InspectArtifact {
             artifact,
             frame_id: "frame_1".to_owned(),
             version: 3,
@@ -649,7 +649,7 @@ mod tests {
         };
         let written = endpoint::write(&inspect).unwrap();
         let query = written.path.split_once('?').unwrap().1;
-        let decoded: InspectLivingArtifact =
+        let decoded: InspectArtifact =
             endpoint::read(&[("artifact".into(), artifact.to_string())], query, &[]).unwrap();
         assert_eq!(decoded, inspect);
 

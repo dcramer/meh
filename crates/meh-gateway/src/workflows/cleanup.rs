@@ -1,7 +1,7 @@
 use crate::{
     Gateway, Keep, Result, View, While,
     base::work::{Did, Every, Job, Next},
-    components::{extensions, living_artifacts, notifications, skills, threads},
+    components::{artifacts, extensions, notifications, skills, threads},
     now_ms,
     shared::{error::Error, repositories},
 };
@@ -89,10 +89,10 @@ pub async fn tidies(gateway: Gateway) -> Did {
         })
     })?;
     let gc = gateway.clone();
-    match meh_telemetry::blocking(move || living_artifacts::gc_blobs(&gc)).await {
+    match meh_telemetry::blocking(move || artifacts::gc_blobs(&gc)).await {
         Ok(Ok(_)) => {}
-        Ok(Err(error)) => meh_telemetry::report!(error, "couldn't tidy living artifact blobs"),
-        Err(error) => meh_telemetry::report!(error, "living artifact blob tidying task failed"),
+        Ok(Err(error)) => meh_telemetry::report!(error, "couldn't tidy artifact blobs"),
+        Err(error) => meh_telemetry::report!(error, "artifact blob tidying task failed"),
     }
     super::automations::prune_old_runs(&gateway).await;
     Ok(match has_more {

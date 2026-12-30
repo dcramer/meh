@@ -12,7 +12,7 @@ use meh_proto::{
     compat_serde::lenient,
     event::{Archived, Event, EventKind, samples::every_kind},
     extension::InstalledExtension,
-    id::{KeyId, LivingArtifactId, MessageId, ThreadId},
+    id::{ArtifactId, KeyId, MessageId, ThreadId},
     profile::Harness,
 };
 use serde::{Deserialize, Serialize};
@@ -226,7 +226,7 @@ fn index_with_everything() -> Index {
     all["state"]["asked_skills"] = json!({"acme/skills": {"X": {"at_ms": 1}}});
     all["state"]["options_on"] = json!({"coverage": ["X"]});
     all["state"]["named_pages_pinned"] = json!({"coverage": {"traces": true}});
-    all["state"]["artifacts_pinned"] = json!({LivingArtifactId::made_at(1).to_string(): true});
+    all["state"]["artifacts_pinned"] = json!({ArtifactId::made_at(1).to_string(): true});
     all["state"]["prompt_projects"] = json!({
         "coverage": {"installation": "1-0", "account_since_ms": 1, "sources": {"S": project}},
     });
@@ -260,9 +260,9 @@ fn index_with_everything() -> Index {
     all["last_here"] = json!({"thread": ThreadId::made_at(1), "device": meh_proto::id::DeviceId::made_at(1), "at_ms": 1});
     all["slow_move"] =
         json!({"to": meh_proto::id::DeviceId::made_at(1), "name": "X", "since_ms": 1});
-    let living_artifact = meh_proto::id::LivingArtifactId::made_at(1).to_string();
-    all["living_artifacts"] = json!({&living_artifact: {
-        "id": &living_artifact, "kind": "widget", "scope": {"kind": "thread", "id": ThreadId::made_at(1)},
+    let artifact = meh_proto::id::ArtifactId::made_at(1).to_string();
+    all["artifacts"] = json!({&artifact: {
+        "id": &artifact, "kind": "widget", "scope": {"kind": "thread", "id": ThreadId::made_at(1)},
         "name": "X", "icon": "box", "latest_version": 1, "state_schema_version": 1,
         "state_rev": 1, "has_errors": true, "created_at_ms": 1, "updated_at_ms": 1,
         "archived_at_ms": 2,
@@ -301,7 +301,7 @@ fn index_with_everything() -> Index {
             state,
             threads,
             spaces,
-            living_artifacts,
+            artifacts,
             automations,
             automation_findings,
             workers,

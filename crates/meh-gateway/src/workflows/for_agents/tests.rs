@@ -247,19 +247,17 @@ fn a_chat_is_only_reached_by_a_device_that_has_it() {
 }
 
 #[test]
-fn living_artifact_authorization_enforces_thread_space_project_and_promotion_boundaries() {
+fn artifact_authorization_enforces_thread_space_project_and_promotion_boundaries() {
     use meh_link::api::{
         SpaceSummary,
-        living_artifacts::{
-            CreateLivingArtifactRequest, ManageArtifactAction, WorkerManageLivingArtifactRequest,
-            WorkerReadLivingArtifactRequest,
+        artifacts::{
+            CreateArtifactRequest, ManageArtifactAction, WorkerManageArtifactRequest,
+            WorkerReadArtifactRequest,
         },
     };
     use meh_proto::{
-        id::LivingArtifactId,
-        living_artifact::{
-            INDEX_HTML, LivingArtifactKind, LivingArtifactScope, LivingArtifactSummary,
-        },
+        artifact::{ArtifactKind, ArtifactScope, ArtifactSummary, INDEX_HTML},
+        id::ArtifactId,
     };
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -312,13 +310,13 @@ fn living_artifact_authorization_enforces_thread_space_project_and_promotion_bou
         },
     );
 
-    let put_artifact = |index: &mut Index, seed: u64, scope: LivingArtifactScope| {
-        let id = LivingArtifactId::made_at(seed);
-        index.living_artifacts.insert(
+    let put_artifact = |index: &mut Index, seed: u64, scope: ArtifactScope| {
+        let id = ArtifactId::made_at(seed);
+        index.artifacts.insert(
             id,
-            LivingArtifactSummary {
+            ArtifactSummary {
                 id,
-                kind: LivingArtifactKind::Widget,
+                kind: ArtifactKind::Widget,
                 scope,
                 name: "W".into(),
                 icon: None,
@@ -334,18 +332,18 @@ fn living_artifact_authorization_enforces_thread_space_project_and_promotion_bou
         );
         id
     };
-    let art_proj_thread = put_artifact(&mut index, 10, LivingArtifactScope::Thread(t_proj));
-    let art_other_thread = put_artifact(&mut index, 11, LivingArtifactScope::Thread(t_other));
-    let art_chat_thread = put_artifact(&mut index, 12, LivingArtifactScope::Thread(t_chat));
-    let art_space = put_artifact(&mut index, 13, LivingArtifactScope::Space(space));
-    let art_proj_b = put_artifact(&mut index, 14, LivingArtifactScope::Project(proj_b));
+    let art_proj_thread = put_artifact(&mut index, 10, ArtifactScope::Thread(t_proj));
+    let art_other_thread = put_artifact(&mut index, 11, ArtifactScope::Thread(t_other));
+    let art_chat_thread = put_artifact(&mut index, 12, ArtifactScope::Thread(t_chat));
+    let art_space = put_artifact(&mut index, 13, ArtifactScope::Space(space));
+    let art_proj_b = put_artifact(&mut index, 14, ArtifactScope::Project(proj_b));
 
     let may = |dev, what: WorkerRequest| authorization::may_ask(&index, dev, &what).is_ok();
     let create = |thread, scope| -> WorkerRequest {
-        worker_rpc::CreateLivingArtifact {
-            request: Box::new(CreateLivingArtifactRequest {
+        worker_rpc::CreateArtifact {
+            request: Box::new(CreateArtifactRequest {
                 thread,
-                kind: LivingArtifactKind::Widget,
+                kind: ArtifactKind::Widget,
                 scope,
                 name: "X".into(),
                 icon: None,
@@ -360,8 +358,8 @@ fn living_artifact_authorization_enforces_thread_space_project_and_promotion_bou
         .into()
     };
     let read = |thread, artifact| -> WorkerRequest {
-        worker_rpc::ReadLivingArtifact {
-            request: WorkerReadLivingArtifactRequest {
+        worker_rpc::ReadArtifact {
+            request: WorkerReadArtifactRequest {
                 thread,
                 artifact,
                 version: None,
@@ -373,8 +371,8 @@ fn living_artifact_authorization_enforces_thread_space_project_and_promotion_bou
         .into()
     };
     let promote = |thread, artifact, target| -> WorkerRequest {
-        worker_rpc::ManageLivingArtifact {
-            request: WorkerManageLivingArtifactRequest {
+        worker_rpc::ManageArtifact {
+            request: WorkerManageArtifactRequest {
                 thread,
                 artifact,
                 action: ManageArtifactAction::Promote { target },
@@ -383,39 +381,15 @@ fn living_artifact_authorization_enforces_thread_space_project_and_promotion_bou
         .into()
     };
 
-    assert!(may(
-        dev_a,
-        create(t_proj, LivingArtifactScope::Thread(t_proj))
-    ));
-    assert!(may(
-        dev_a,
-        create(t_proj, LivingArtifactScope::Project(proj_a))
-    ));
-    assert!(!may(
-        dev_a,
-        create(t_proj, LivingArtifactScope::Project(proj_b))
-    ));
-    assert!(!may(
-        dev_b,
-        create(t_proj, LivingArtifactScope::Thread(t_proj))
-    ));
+    assert!(may(dev_a, create(t_proj, ArtifactScope::Thread(t_proj))));
+    assert!(may(dev_a, create(t_proj, ArtifactScope::Project(proj_a))));
+    assert!(!may(dev_a, create(t_proj, ArtifactScope::Project(proj_b))));
+    assert!(!may(dev_b, create(t_proj, ArtifactScope::Thread(t_proj))));
 
-    assert!(may(
-        dev_a,
-        create(t_space, LivingArtifactScope::Space(space))
-    ));
-    assert!(may(
-        dev_a,
-        create(t_space, LivingArtifactScope::Project(proj_a))
-    ));
-    assert!(!may(
-        dev_a,
-        create(t_space, LivingArtifactScope::Project(proj_b))
-    ));
-    assert!(!may(
-        dev_b,
-        create(t_space, LivingArtifactScope::Space(space))
-    ));
+    assert!(may(dev_a, create(t_space, ArtifactScope::Space(space))));
+    assert!(may(dev_a, create(t_space, ArtifactScope::Project(proj_a))));
+    assert!(!may(dev_a, create(t_space, ArtifactScope::Project(proj_b))));
+    assert!(!may(dev_b, create(t_space, ArtifactScope::Space(space))));
 
     assert!(may(dev_a, read(t_proj, art_proj_thread)));
     assert!(!may(dev_a, read(t_proj, art_other_thread)));
@@ -424,35 +398,23 @@ fn living_artifact_authorization_enforces_thread_space_project_and_promotion_bou
 
     assert!(may(
         dev_a,
-        promote(
-            t_proj,
-            art_proj_thread,
-            LivingArtifactScope::Project(proj_a)
-        )
+        promote(t_proj, art_proj_thread, ArtifactScope::Project(proj_a))
     ));
     assert!(!may(
         dev_a,
-        promote(
-            t_proj,
-            art_proj_thread,
-            LivingArtifactScope::Project(proj_b)
-        )
+        promote(t_proj, art_proj_thread, ArtifactScope::Project(proj_b))
     ));
     assert!(may(
         dev_a,
-        promote(t_space, art_space, LivingArtifactScope::Project(proj_a))
+        promote(t_space, art_space, ArtifactScope::Project(proj_a))
     ));
     assert!(!may(
         dev_a,
-        promote(t_space, art_space, LivingArtifactScope::Project(proj_b))
+        promote(t_space, art_space, ArtifactScope::Project(proj_b))
     ));
     assert!(!may(
         dev_a,
-        promote(
-            t_chat,
-            art_chat_thread,
-            LivingArtifactScope::Project(proj_a)
-        )
+        promote(t_chat, art_chat_thread, ArtifactScope::Project(proj_a))
     ));
 }
 
@@ -711,21 +673,18 @@ fn space_access_allows_space_root_and_descendants_across_devices_and_rejects_unr
 #[test]
 fn global_artifact_authorization_rules() {
     use meh_link::api::{
+        artifacts::{
+            CreateArtifactRequest, ManageArtifactAction, WorkerListArtifactsRequest,
+            WorkerManageArtifactRequest, WorkerMutateArtifactStateRequest,
+            WorkerReadArtifactRequest,
+        },
         automations::ListedAutomation,
         devices::WorkerInfo,
-        living_artifacts::{
-            CreateLivingArtifactRequest, ManageArtifactAction, WorkerListLivingArtifactsRequest,
-            WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
-            WorkerReadLivingArtifactRequest,
-        },
         worker_rpc,
     };
     use meh_proto::{
-        id::{AutomationId, AutomationRunId, LivingArtifactId},
-        living_artifact::{
-            INDEX_HTML, LivingArtifactKind, LivingArtifactScope, LivingArtifactSummary,
-            StateMutation,
-        },
+        artifact::{ArtifactKind, ArtifactScope, ArtifactSummary, INDEX_HTML, StateMutation},
+        id::{ArtifactId, AutomationId, AutomationRunId},
     };
     use std::collections::BTreeMap;
 
@@ -750,7 +709,7 @@ fn global_artifact_authorization_rules() {
     index.state.devices.insert(
         worker_global,
         Device::new(
-            "Global",
+            "Global".into(),
             DeviceKind::Computer,
             DeviceKey::generate().public(),
         ),
@@ -760,7 +719,7 @@ fn global_artifact_authorization_rules() {
         Device {
             group: Some("Work".into()),
             ..Device::new(
-                "Grouped",
+                "Grouped".into(),
                 DeviceKind::Computer,
                 DeviceKey::generate().public(),
             )
@@ -796,12 +755,12 @@ fn global_artifact_authorization_rules() {
     });
     index.threads.insert(thread_auto, listed_auto);
 
-    let global_id = LivingArtifactId::made_at(40);
-    let thread_art_id = LivingArtifactId::made_at(41);
-    let tainted_art_id = LivingArtifactId::made_at(42);
-    let make_summary = |id, scope, is_sandboxed| LivingArtifactSummary {
+    let global_id = ArtifactId::made_at(40);
+    let thread_art_id = ArtifactId::made_at(41);
+    let tainted_art_id = ArtifactId::made_at(42);
+    let make_summary = |id, scope, is_sandboxed| ArtifactSummary {
         id,
-        kind: LivingArtifactKind::Widget,
+        kind: ArtifactKind::Widget,
         scope,
         name: "Art".into(),
         icon: None,
@@ -814,22 +773,22 @@ fn global_artifact_authorization_rules() {
         updated_at_ms: 1,
         archived_at_ms: None,
     };
-    index.living_artifacts.insert(
+    index.artifacts.insert(
         global_id,
-        make_summary(global_id, LivingArtifactScope::Global, false),
+        make_summary(global_id, ArtifactScope::Global, false),
     );
-    index.living_artifacts.insert(
+    index.artifacts.insert(
         thread_art_id,
-        make_summary(thread_art_id, LivingArtifactScope::Thread(thread_ok), false),
+        make_summary(thread_art_id, ArtifactScope::Thread(thread_ok), false),
     );
-    index.living_artifacts.insert(
+    index.artifacts.insert(
         tainted_art_id,
-        make_summary(tainted_art_id, LivingArtifactScope::Thread(thread_ok), true),
+        make_summary(tainted_art_id, ArtifactScope::Thread(thread_ok), true),
     );
 
     let read_global = |thread| -> WorkerRequest {
-        worker_rpc::ReadLivingArtifact {
-            request: WorkerReadLivingArtifactRequest {
+        worker_rpc::ReadArtifact {
+            request: WorkerReadArtifactRequest {
                 thread,
                 artifact: global_id,
                 version: None,
@@ -841,10 +800,10 @@ fn global_artifact_authorization_rules() {
         .into()
     };
     let list_global = |thread| -> WorkerRequest {
-        worker_rpc::ListLivingArtifacts {
-            request: WorkerListLivingArtifactsRequest {
+        worker_rpc::ListArtifacts {
+            request: WorkerListArtifactsRequest {
                 thread,
-                scope: Some(LivingArtifactScope::Global),
+                scope: Some(ArtifactScope::Global),
                 query: None,
                 include_archived: false,
                 limit: None,
@@ -853,11 +812,11 @@ fn global_artifact_authorization_rules() {
         .into()
     };
     let create_global = |thread| -> WorkerRequest {
-        worker_rpc::CreateLivingArtifact {
-            request: Box::new(CreateLivingArtifactRequest {
+        worker_rpc::CreateArtifact {
+            request: Box::new(CreateArtifactRequest {
                 thread,
-                scope: LivingArtifactScope::Global,
-                kind: LivingArtifactKind::Widget,
+                scope: ArtifactScope::Global,
+                kind: ArtifactKind::Widget,
                 name: "G".into(),
                 icon: None,
                 files: BTreeMap::from([(
@@ -871,8 +830,8 @@ fn global_artifact_authorization_rules() {
         .into()
     };
     let mutate_global = |thread| -> WorkerRequest {
-        worker_rpc::MutateLivingArtifactState {
-            request: Box::new(WorkerMutateLivingArtifactStateRequest {
+        worker_rpc::MutateArtifactState {
+            request: Box::new(WorkerMutateArtifactStateRequest {
                 thread,
                 artifact: global_id,
                 mutation: StateMutation {
@@ -887,12 +846,12 @@ fn global_artifact_authorization_rules() {
         .into()
     };
     let promote_to_global = |thread, artifact| -> WorkerRequest {
-        worker_rpc::ManageLivingArtifact {
-            request: WorkerManageLivingArtifactRequest {
+        worker_rpc::ManageArtifact {
+            request: WorkerManageArtifactRequest {
                 thread,
                 artifact,
                 action: ManageArtifactAction::Promote {
-                    target: LivingArtifactScope::Global,
+                    target: ArtifactScope::Global,
                 },
             },
         }

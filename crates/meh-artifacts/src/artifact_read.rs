@@ -1,7 +1,7 @@
 use crate::{ArtifactHost, mcp::ToolOutput, parse_artifact_id};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use meh_link::api::living_artifacts::WorkerReadLivingArtifactRequest;
-use meh_proto::living_artifact::validate_rel_path;
+use meh_link::api::artifacts::WorkerReadArtifactRequest;
+use meh_proto::artifact::validate_rel_path;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -88,7 +88,7 @@ pub(crate) async fn execute(
     for path in input.include_files {
         include_files.push(validate_rel_path(&path)?);
     }
-    let req = WorkerReadLivingArtifactRequest {
+    let req = WorkerReadArtifactRequest {
         thread: host.thread(),
         artifact,
         version: input.version,

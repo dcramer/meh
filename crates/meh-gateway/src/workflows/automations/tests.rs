@@ -36,9 +36,9 @@ use meh_link::{
     system_load::{Capacity, SystemLoad},
 };
 use meh_proto::{
+    artifact::ArtifactScope,
     event::Archived,
     id::{AutomationId, AutomationRunId, DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
-    living_artifact::LivingArtifactScope,
     profile::{Account, Harness},
     quota::Reading,
     thread::ThreadTarget,
@@ -513,7 +513,7 @@ fn parentless_hiding_space_auth_reply_to_promote_and_space_deletion() {
 
     assert!(may_access_space(&index, worker, thread_hidden, space).is_ok());
     let scopes = accessible_scopes(&index, worker, thread_hidden);
-    assert!(scopes.contains(&LivingArtifactScope::Space(space)));
+    assert!(scopes.contains(&ArtifactScope::Space(space)));
 
     gw.with(|core| promote_automation_if_needed(core, desktop_a, thread_promoted, true))
         .unwrap();

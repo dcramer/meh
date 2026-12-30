@@ -50,7 +50,7 @@ use super::{permissions, spaces};
 use crate::{
     Result, Step, View,
     components::{
-        living_artifacts, notifications,
+        artifacts, notifications,
         permissions::thread_is_gone,
         threads::{self, Left},
     },
@@ -107,7 +107,7 @@ pub fn threads_changed(step: &mut Step, turned: &[Turned]) -> Result<()> {
 fn is_forgotten(step: &mut Step, thread: ThreadId) -> Result<()> {
     thread_is_gone(step, thread)?;
     notifications::forget(step, thread)?;
-    living_artifacts::delete_for_thread(step, thread)?;
+    artifacts::delete_for_thread(step, thread)?;
     crate::components::automations::thread_is_gone(step, thread)
 }
 

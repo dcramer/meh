@@ -21,18 +21,17 @@ pub use artifact_state::TOOL_NAME as ARTIFACT_STATE_TOOL;
 pub use mcp::{McpError, handle_request, tools_list};
 
 use meh_link::{
-    api::living_artifacts::{
-        CreateLivingArtifactReply, CreateLivingArtifactRequest, EditLivingArtifactReply,
-        EditLivingArtifactRequest, EvalLivingArtifactOutcome, ListLivingArtifactsReply,
-        WorkerEvalLivingArtifactRequest, WorkerListLivingArtifactsRequest,
-        WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
-        WorkerReadLivingArtifactReply, WorkerReadLivingArtifactRequest,
+    api::artifacts::{
+        CreateArtifactReply, CreateArtifactRequest, EditArtifactReply, EditArtifactRequest,
+        EvalArtifactOutcome, ListArtifactsReply, WorkerEvalArtifactRequest,
+        WorkerListArtifactsRequest, WorkerManageArtifactRequest, WorkerMutateArtifactStateRequest,
+        WorkerReadArtifactReply, WorkerReadArtifactRequest,
     },
     pairing::Bytes,
 };
 use meh_proto::{
-    id::{LivingArtifactId, ThreadId},
-    living_artifact::{LivingArtifactScope, LivingArtifactSummary, StateMutationOutcome},
+    artifact::{ArtifactScope, ArtifactSummary, StateMutationOutcome},
+    id::{ArtifactId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -100,7 +99,7 @@ pub enum CheckPlatform {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckArtifactRequest {
-    pub artifact: LivingArtifactId,
+    pub artifact: ArtifactId,
     pub version: Option<u64>,
     pub width: Option<u32>,
     pub theme: CheckTheme,
@@ -127,7 +126,7 @@ pub trait ArtifactHost: Send + Sync {
         &self,
         scope: Option<&str>,
         scope_id: Option<&str>,
-    ) -> Result<LivingArtifactScope, String>;
+    ) -> Result<ArtifactScope, String>;
 
     fn read_source_files<'a>(
         &'a self,
@@ -136,33 +135,33 @@ pub trait ArtifactHost: Send + Sync {
 
     fn create_artifact<'a>(
         &'a self,
-        req: CreateLivingArtifactRequest,
-    ) -> Work<'a, Result<CreateLivingArtifactReply, String>>;
+        req: CreateArtifactRequest,
+    ) -> Work<'a, Result<CreateArtifactReply, String>>;
 
     fn edit_artifact<'a>(
         &'a self,
-        req: EditLivingArtifactRequest,
-    ) -> Work<'a, Result<EditLivingArtifactReply, String>>;
+        req: EditArtifactRequest,
+    ) -> Work<'a, Result<EditArtifactReply, String>>;
 
     fn read_artifact<'a>(
         &'a self,
-        req: WorkerReadLivingArtifactRequest,
-    ) -> Work<'a, Result<WorkerReadLivingArtifactReply, String>>;
+        req: WorkerReadArtifactRequest,
+    ) -> Work<'a, Result<WorkerReadArtifactReply, String>>;
 
     fn mutate_state<'a>(
         &'a self,
-        req: WorkerMutateLivingArtifactStateRequest,
+        req: WorkerMutateArtifactStateRequest,
     ) -> Work<'a, Result<StateMutationOutcome, String>>;
 
     fn list_artifacts<'a>(
         &'a self,
-        req: WorkerListLivingArtifactsRequest,
-    ) -> Work<'a, Result<ListLivingArtifactsReply, String>>;
+        req: WorkerListArtifactsRequest,
+    ) -> Work<'a, Result<ListArtifactsReply, String>>;
 
     fn manage_artifact<'a>(
         &'a self,
-        req: WorkerManageLivingArtifactRequest,
-    ) -> Work<'a, Result<LivingArtifactSummary, String>>;
+        req: WorkerManageArtifactRequest,
+    ) -> Work<'a, Result<ArtifactSummary, String>>;
 
     fn check_artifact<'a>(
         &'a self,
@@ -171,18 +170,18 @@ pub trait ArtifactHost: Send + Sync {
 
     fn eval_artifact<'a>(
         &'a self,
-        req: WorkerEvalLivingArtifactRequest,
-    ) -> Work<'a, Result<EvalLivingArtifactOutcome, String>>;
+        req: WorkerEvalArtifactRequest,
+    ) -> Work<'a, Result<EvalArtifactOutcome, String>>;
 
     fn open_artifact<'a>(
         &'a self,
-        artifact: LivingArtifactId,
-    ) -> Work<'a, Result<LivingArtifactSummary, String>>;
+        artifact: ArtifactId,
+    ) -> Work<'a, Result<ArtifactSummary, String>>;
 }
 
-pub(crate) fn parse_artifact_id(raw: &str) -> Result<LivingArtifactId, String> {
+pub(crate) fn parse_artifact_id(raw: &str) -> Result<ArtifactId, String> {
     raw.trim()
-        .parse::<LivingArtifactId>()
+        .parse::<ArtifactId>()
         .map_err(|e| format!("invalid artifact id '{raw}': {e}"))
 }
 

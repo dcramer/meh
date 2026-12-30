@@ -14,9 +14,9 @@ use meh_link::{
     shared::{ProjectScope, ToolOwner},
 };
 use meh_proto::{
-    artifact::{Artifact, ArtifactRef, Kind},
     folder::{Found, Look},
     id::{ConnectorId, DeviceId, ProjectId},
+    shown_item::{Kind, ShownItem, ShownItemRef},
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -314,9 +314,9 @@ async fn a_part_shows_until_the_rest_is_there() {
 async fn a_list_grows_without_shrinking_first_and_asks_again_once_more_was_shown() {
     let mut bench = Bench::on(&LocalStore::memory());
     bench.store.is_back();
-    let page = |titles: &[&str], next: Option<ArtifactRef>| {
-        let thing = |title: &&str| Artifact {
-            at: ArtifactRef { seq: 1, index: 0 },
+    let page = |titles: &[&str], next: Option<ShownItemRef>| {
+        let thing = |title: &&str| ShownItem {
+            at: ShownItemRef { seq: 1, index: 0 },
             at_ms: 1,
             kind: Kind::Page,
             title: Some((*title).to_owned()),
@@ -329,7 +329,7 @@ async fn a_list_grows_without_shrinking_first_and_asks_again_once_more_was_shown
             next,
         })
     };
-    let more = Some(ArtifactRef { seq: 1, index: 0 });
+    let more = Some(ShownItemRef { seq: 1, index: 0 });
     let things = |at_least| ThreadArtifacts {
         thread: thread(),
         words: String::new(),

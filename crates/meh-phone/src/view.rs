@@ -88,7 +88,7 @@ fn place(index: Option<&Index>, of: sidebar::Place) -> Option<Value> {
         sidebar::Place::Project(project) => json!({"project": project}),
         sidebar::Place::Artifact(id) => {
             let name = index
-                .and_then(|idx| idx.living_artifacts.get(&id))
+                .and_then(|idx| idx.artifacts.get(&id))
                 .map(|s| s.name.as_str())
                 .unwrap_or("Artifact");
             json!({"artifact": id, "name": name})
@@ -556,7 +556,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         .artifacts_pinned
         .iter()
         .filter(|(_, pinned)| **pinned)
-        .filter_map(|(id, _)| index.living_artifacts.get(id))
+        .filter_map(|(id, _)| index.artifacts.get(id))
         .filter(|summary| summary.archived_at_ms.is_none())
         .collect();
     pinned_artifacts.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
@@ -564,9 +564,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         .into_iter()
         .map(|summary| {
             let thread = match summary.scope {
-                meh_proto::living_artifact::LivingArtifactScope::Thread(t)
-                    if index.threads.contains_key(&t) =>
-                {
+                meh_proto::artifact::ArtifactScope::Thread(t) if index.threads.contains_key(&t) => {
                     Some(t)
                 }
                 _ => None,

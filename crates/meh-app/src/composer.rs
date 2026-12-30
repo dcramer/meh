@@ -42,9 +42,9 @@ const FIRST_REPEAT_WITHIN: Duration = Duration::from_millis(1200);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum AmbientSuppressionKey {
-    LivingArtifact(meh_proto::id::LivingArtifactId),
+    Artifact(meh_proto::id::ArtifactId),
     File(String),
-    Block(meh_proto::artifact::ArtifactRef),
+    Block(meh_proto::shown_item::ShownItemRef),
     Other(meh_proto::event::ReplyTarget),
 }
 
@@ -52,9 +52,7 @@ pub(crate) fn ambient_suppression_key(
     target: &meh_proto::event::ReplyTarget,
 ) -> AmbientSuppressionKey {
     match target {
-        meh_proto::event::ReplyTarget::LivingArtifact { id, .. } => {
-            AmbientSuppressionKey::LivingArtifact(*id)
-        }
+        meh_proto::event::ReplyTarget::Artifact { id, .. } => AmbientSuppressionKey::Artifact(*id),
         meh_proto::event::ReplyTarget::File { path, .. } => {
             AmbientSuppressionKey::File(path.clone())
         }

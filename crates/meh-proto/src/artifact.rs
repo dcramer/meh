@@ -1,439 +1,640 @@
-use crate::{
-    cards,
-    content::Block,
-    event::{Event, EventKind},
-};
+use crate::id::{ArtifactId, ProjectId, SpaceId, ThreadId};
 use serde::{Deserialize, Serialize};
-use std::{fmt, str::FromStr};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
-const UNTITLED: &str = "untitled";
-const LONGEST_WORDS: usize = 200;
+pub const MAX_BUNDLE_BYTES: usize = 5 * 1024 * 1024;
+pub const MAX_FILES_PER_VERSION: usize = 64;
+pub const MAX_STATE_BYTES: usize = 1024 * 1024;
+pub const MAX_STATE_DEPTH: usize = 32;
+pub const MAX_DIAGNOSTICS_PER_ARTIFACT: usize = 20;
+pub const MAX_RECEIPTS_PER_ARTIFACT: usize = 128;
+pub const RETAINED_VERSIONS: usize = 20;
+pub const RETAINED_CHECKPOINTS: usize = 10;
+pub const MAX_DIAGNOSTIC_MESSAGE_BYTES: usize = 4 * 1024;
+pub const MAX_DIAGNOSTIC_SOURCE_BYTES: usize = 256;
+pub const MAX_ARTIFACT_MESSAGE_BYTES: usize = 32 * 1024;
+pub const MAX_NAME_LEN: usize = 120;
+pub const MAX_ICON_BYTES: usize = 64;
+pub const INDEX_HTML: &str = "index.html";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(
-    feature = "typescript",
-    derive(ts_rs::TS),
-    ts(rename = "At", type = "string")
-)]
-#[serde(try_from = "String", into = "String")]
-pub struct ArtifactRef {
-    pub seq: u64,
-    pub index: usize,
-}
-
-impl fmt::Display for ArtifactRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}", self.seq, self.index)
-    }
-}
-
-impl FromStr for ArtifactRef {
-    type Err = String;
-
-    fn from_str(text: &str) -> Result<Self, String> {
-        let at = text.split_once('.').and_then(|(seq, index)| {
-            Some(Self {
-                seq: seq.parse().ok()?,
-                index: index.parse().ok()?,
-            })
-        });
-        at.ok_or_else(|| "that isn't a place in a conversation".to_owned())
-    }
-}
-
-impl TryFrom<String> for ArtifactRef {
-    type Error = String;
-
-    fn try_from(text: String) -> Result<Self, String> {
-        text.parse()
-    }
-}
-
-impl From<ArtifactRef> for String {
-    fn from(at: ArtifactRef) -> Self {
-        at.to_string()
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "ThingKind"))]
 #[serde(rename_all = "snake_case")]
-pub enum Kind {
-    Page,
-    Drawing,
-    Table,
-    Chart,
-    Text,
-    Picture,
-    #[default]
-    #[serde(other)]
-    File,
+pub enum ArtifactKind {
+    Widget,
 }
 
-impl Kind {
-    pub fn of(block: &Block) -> Self {
-        match block {
-            Block::Structured { .. } => Self::Table,
-            _ => cards::Kind::of(block).thing(),
-        }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum ArtifactScope {
+    Thread(ThreadId),
+    Space(SpaceId),
+    Project(ProjectId),
+    Global,
+}
 
-    pub fn word(self) -> &'static str {
+impl ArtifactScope {
+    pub fn kind_str(self) -> &'static str {
         match self {
-            Self::Page => "Page",
-            Self::Drawing => "Drawing",
-            Self::Picture => "Picture",
-            Self::Table => "Table",
-            Self::Chart => "Chart",
-            Self::Text => "Text",
-            Self::File => "File",
+            Self::Thread(_) => "thread",
+            Self::Space(_) => "space",
+            Self::Project(_) => "project",
+            Self::Global => "global",
+        }
+    }
+
+    pub fn id_str(self) -> String {
+        match self {
+            Self::Thread(id) => id.to_string(),
+            Self::Space(id) => id.to_string(),
+            Self::Project(id) => id.to_string(),
+            Self::Global => String::new(),
+        }
+    }
+
+    pub fn from_parts(kind: &str, id: &str) -> Result<Self, String> {
+        match kind {
+            "thread" => id
+                .parse::<ThreadId>()
+                .map(Self::Thread)
+                .map_err(|e| e.to_string()),
+            "space" => id
+                .parse::<SpaceId>()
+                .map(Self::Space)
+                .map_err(|e| e.to_string()),
+            "project" => id
+                .parse::<ProjectId>()
+                .map(Self::Project)
+                .map_err(|e| e.to_string()),
+            "global" if id.is_empty() => Ok(Self::Global),
+            "global" => Err("global scope does not take a scope_id".to_owned()),
+            other => Err(format!("unknown artifact scope kind: {other}")),
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArtifactScreen {
-    pub by: String,
-    pub id: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub about: String,
+pub struct ArtifactFileMeta {
+    pub hash: String,
+    pub mime: String,
+    pub bytes: u64,
+}
+
+pub type ArtifactManifest = BTreeMap<String, ArtifactFileMeta>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactSummary {
+    pub id: ArtifactId,
+    pub kind: ArtifactKind,
+    pub scope: ArtifactScope,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    pub latest_version: u64,
+    pub state_schema_version: u32,
+    pub state_rev: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_errors: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_sandboxed: bool,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Artifact {
-    pub at: ArtifactRef,
+pub struct ArtifactVersion {
+    pub version: u64,
+    pub files: ArtifactManifest,
+    pub state_schema_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_checkpoint_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub created_at_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEdit {
+    pub old: String,
+    pub new: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum StateOp {
+    Set {
+        path: Vec<String>,
+        value: Value,
+    },
+    Delete {
+        path: Vec<String>,
+    },
+    Merge {
+        path: Vec<String>,
+        value: Map<String, Value>,
+    },
+    ReplaceRoot {
+        value: Map<String, Value>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StateMutation {
+    pub operation_id: String,
+    pub base_state_rev: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_content_version: Option<u64>,
+    pub state_schema_version: u32,
+    #[serde(default)]
+    pub ops: Vec<StateOp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum StateMutationOutcome {
+    Applied {
+        state_rev: u64,
+        state_schema_version: u32,
+        state: Value,
+    },
+    Conflict {
+        current_state_rev: u64,
+        current_content_version: u64,
+        current_state_schema_version: u32,
+        state: Value,
+        reason: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct ArtifactMessageOrigin {
+    pub artifact: ArtifactId,
+    pub name: String,
+}
+
+impl ArtifactMessageOrigin {
+    pub fn introduces(&self, message: &str) -> String {
+        let name = &self.name;
+        let id = self.artifact;
+        format!("From the artifact \"{name}\" (id {id}), not the person:\n\n{message}")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactDiagnostic {
+    pub version: u64,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
     pub at_ms: u64,
-    pub kind: Kind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub used: Option<ArtifactScreen>,
 }
 
-impl Artifact {
-    pub fn all_in(event: &Event) -> Vec<Self> {
-        let at = |index| ArtifactRef {
-            seq: event.seq,
-            index,
+fn is_disallowed_name_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{200E}'
+                | '\u{200F}'
+                | '\u{061C}'
+        )
+}
+
+pub fn normalize_name(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("artifact name cannot be empty".to_owned());
+    }
+    if trimmed.chars().count() > MAX_NAME_LEN {
+        return Err(format!(
+            "artifact name must be at most {MAX_NAME_LEN} characters"
+        ));
+    }
+    if trimmed.chars().any(is_disallowed_name_char) {
+        return Err("artifact name contains disallowed control or bidi characters".to_owned());
+    }
+    Ok(trimmed.to_owned())
+}
+
+pub fn sanitize_diagnostic_text(raw: &str, max_bytes: usize) -> String {
+    let mut cleaned = String::with_capacity(raw.len().min(max_bytes));
+    let mut rest = raw;
+    let prefixes = [
+        "meh-app://frame/",
+        "http://meh-app.localhost/",
+        "https://meh-artifact.invalid/",
+    ];
+    while !rest.is_empty() {
+        let next = prefixes
+            .iter()
+            .filter_map(|p| rest.find(p).map(|idx| (idx, *p)))
+            .min_by_key(|(idx, _)| *idx);
+        let Some((idx, prefix)) = next else {
+            cleaned.push_str(rest);
+            break;
         };
-        match &event.kind {
-            EventKind::Shown { by, .. } if by == "artifact" => vec![],
-            EventKind::Shown { content, title, .. } => {
-                let title = title.as_deref().map(str::trim).filter(|t| !t.is_empty());
-                let is_shown_file = |block: &Block| {
-                    matches!(block, Block::Image { .. })
-                        || matches!(block, Block::Resource { uri, .. } if uri.starts_with("meh://shown/"))
-                };
-                let is_prose_file = |block: &Block| {
-                    matches!(block, Block::Resource { uri, .. } if uri.starts_with("meh://shown/"))
-                        && Kind::of(block) == Kind::Text
-                };
-                let grouped = title.is_some()
-                    || (content.len() > 1
-                        && content.iter().all(is_shown_file)
-                        && content.iter().any(is_prose_file));
-                if grouped {
-                    if content.is_empty() {
-                        return vec![];
-                    }
-                    let primary = content.iter().position(is_prose_file).unwrap_or(0);
-                    let mut thing = Self::shown(at(primary), event.at_ms, &content[primary]);
-                    if let Some(title) = title {
-                        thing.title = Some(in_short(title));
-                    }
-                    return vec![thing];
+        cleaned.push_str(&rest[..idx]);
+        let after = &rest[idx + prefix.len()..];
+        let end = after
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']' | '>'))
+            .unwrap_or(after.len());
+        let tail = &after[..end];
+        let without_query = tail.split(['?', '#']).next().unwrap_or(tail);
+        if let Some((_, file)) = without_query.split_once('/') {
+            cleaned.push_str("artifact:/");
+            cleaned.push_str(file);
+        } else {
+            cleaned.push_str("artifact:/");
+        }
+        rest = &after[end..];
+    }
+    let filtered: String = cleaned
+        .chars()
+        .map(|c| {
+            if c.is_control() && c != '\n' && c != '\t' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    truncate_utf8_bytes(&filtered, max_bytes).to_owned()
+}
+
+pub fn validate_rel_path(path: &str) -> Result<String, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("file path cannot be empty".to_owned());
+    }
+    if trimmed.starts_with('/') || trimmed.contains('\\') || trimmed.contains('\0') {
+        return Err(format!("invalid artifact file path: {path}"));
+    }
+    let mut parts = Vec::new();
+    for segment in trimmed.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(format!("invalid path segment in artifact file: {path}"));
+        }
+        parts.push(segment);
+    }
+    Ok(parts.join("/"))
+}
+
+pub fn guess_mime(path: &str) -> &'static str {
+    let ext = path
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("html" | "htm") => "text/html; charset=utf-8",
+        Some("js" | "mjs") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json") => "application/json; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        Some("wasm") => "application/wasm",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("woff2") => "font/woff2",
+        Some("woff") => "font/woff",
+        Some("txt" | "md") => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+pub fn apply_file_edits(content: &str, edits: &[FileEdit]) -> Result<String, String> {
+    let mut current = content.to_owned();
+    for (idx, edit) in edits.iter().enumerate() {
+        if edit.old.is_empty() {
+            return Err(format!("edit #{idx}: old text cannot be empty"));
+        }
+        let mut matches = current.match_indices(&edit.old);
+        let Some((start, _)) = matches.next() else {
+            return Err(format!("edit #{idx}: target text not found"));
+        };
+        if matches.next().is_some() {
+            return Err(format!(
+                "edit #{idx}: target text matched multiple times; include more context"
+            ));
+        }
+        let end = start + edit.old.len();
+        current.replace_range(start..end, &edit.new);
+    }
+    Ok(current)
+}
+
+pub fn apply_state_ops(state: &mut Value, ops: &[StateOp]) -> Result<(), String> {
+    if !state.is_object() {
+        return Err("artifact state root must be a JSON object".to_owned());
+    }
+    let mut candidate = state.clone();
+    for op in ops {
+        match op {
+            StateOp::ReplaceRoot { value } => {
+                candidate = Value::Object(value.clone());
+            }
+            StateOp::Set { path, value } => {
+                if path.len() > MAX_STATE_DEPTH {
+                    return Err(format!(
+                        "artifact state path exceeds maximum depth of {MAX_STATE_DEPTH}"
+                    ));
                 }
-                let all = content.iter().enumerate();
-                all.map(|(index, block)| Self::shown(at(index), event.at_ms, block))
-                    .collect()
+                if path.is_empty() {
+                    if !value.is_object() {
+                        return Err("cannot set artifact state root to a non-object".to_owned());
+                    }
+                    candidate = value.clone();
+                } else {
+                    let parent = ensure_parent_object(&mut candidate, &path[..path.len() - 1])?;
+                    parent.insert(path[path.len() - 1].clone(), value.clone());
+                }
             }
-            EventKind::ScreenUsed {
-                by,
-                id,
-                title,
-                about,
-                content,
-            } => {
-                let used = content.first().map(|block| Self {
-                    at: at(0),
-                    at_ms: event.at_ms,
-                    kind: Kind::of(block),
-                    title: Some(in_short(title)),
-                    url: None,
-                    used: Some(ArtifactScreen {
-                        by: by.clone(),
-                        id: id.clone(),
-                        about: in_short(about),
-                    }),
-                });
-                used.into_iter().collect()
+            StateOp::Delete { path } => {
+                if path.is_empty() {
+                    return Err("cannot delete artifact state root".to_owned());
+                }
+                if let Some(parent) =
+                    find_parent_object_mut(&mut candidate, &path[..path.len() - 1])
+                {
+                    parent.remove(&path[path.len() - 1]);
+                }
             }
-            _ => vec![],
+            StateOp::Merge { path, value } => {
+                if path.len() > MAX_STATE_DEPTH {
+                    return Err(format!(
+                        "artifact state path exceeds maximum depth of {MAX_STATE_DEPTH}"
+                    ));
+                }
+                let target = if path.is_empty() {
+                    candidate
+                        .as_object_mut()
+                        .ok_or_else(|| "artifact state root must be an object".to_owned())?
+                } else {
+                    let parent = ensure_parent_object(&mut candidate, &path[..path.len() - 1])?;
+                    let leaf = &path[path.len() - 1];
+                    let entry = parent
+                        .entry(leaf.clone())
+                        .or_insert_with(|| Value::Object(Map::new()));
+                    entry
+                        .as_object_mut()
+                        .ok_or_else(|| format!("merge target at {leaf} is not an object"))?
+                };
+                for (k, v) in value {
+                    target.insert(k.clone(), v.clone());
+                }
+            }
         }
     }
-
-    pub fn shown(at: ArtifactRef, at_ms: u64, block: &Block) -> Self {
-        let url = match block {
-            Block::ResourceLink { uri, .. } => Some(uri.clone()),
-            _ => None,
-        };
-        let title = match block {
-            Block::ResourceLink { name, uri, .. } => {
-                (!name.is_empty() && name != uri).then(|| name.clone())
-            }
-            block => Some(block.name()).filter(|name| name != UNTITLED),
-        };
-        Self {
-            at,
-            at_ms,
-            kind: Kind::of(block),
-            title: title.as_deref().map(in_short),
-            url,
-            used: None,
-        }
-    }
-
-    pub fn replaces(&self, before: &Self) -> bool {
-        match (&self.used, &before.used) {
-            (Some(now), Some(then)) => {
-                now.by == then.by && (now.id == then.id || self.title == before.title)
-            }
-            (None, None) if self.url.is_some() => self.url == before.url,
-            (None, None) => {
-                self.title.is_some() && (self.kind, &self.title) == (before.kind, &before.title)
-            }
-            _ => false,
-        }
-    }
-
-    pub fn is_opened_for_you(&self) -> bool {
-        self.used.is_none() && matches!(self.kind, Kind::Page | Kind::Drawing)
-    }
-
-    pub fn has(&self, words: &str) -> bool {
-        let about = self.used.as_ref().map(|used| used.about.as_str());
-        let its = [
-            Some(self.kind.word()),
-            self.title.as_deref(),
-            self.url.as_deref(),
-            about,
-        ];
-        let its = its.into_iter().flatten().collect::<Vec<_>>();
-        let its = its.join("\n").to_lowercase();
-        let words = words.to_lowercase();
-        words.split_whitespace().all(|word| its.contains(word))
-    }
+    validate_state_json(&candidate)?;
+    *state = candidate;
+    Ok(())
 }
 
-fn in_short(words: &str) -> String {
-    words.chars().take(LONGEST_WORDS).collect()
+fn ensure_parent_object<'a>(
+    root: &'a mut Value,
+    segments: &[String],
+) -> Result<&'a mut Map<String, Value>, String> {
+    let mut cursor = root;
+    for segment in segments {
+        let map = cursor
+            .as_object_mut()
+            .ok_or_else(|| format!("path segment {segment} parent is not an object"))?;
+        cursor = map
+            .entry(segment.clone())
+            .or_insert_with(|| Value::Object(Map::new()));
+    }
+    cursor
+        .as_object_mut()
+        .ok_or_else(|| "target parent is not a JSON object".to_owned())
+}
+
+fn find_parent_object_mut<'a>(
+    root: &'a mut Value,
+    segments: &[String],
+) -> Option<&'a mut Map<String, Value>> {
+    let mut cursor = root;
+    for segment in segments {
+        cursor = cursor.as_object_mut()?.get_mut(segment)?;
+    }
+    cursor.as_object_mut()
+}
+
+pub fn normalize_icon(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > MAX_ICON_BYTES {
+        return Err(format!(
+            "artifact icon exceeds maximum length of {MAX_ICON_BYTES} bytes"
+        ));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err("artifact icon cannot contain control characters".to_owned());
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+pub fn truncate_utf8_bytes(input: &str, max_bytes: usize) -> &str {
+    if input.len() <= max_bytes {
+        return input;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    &input[..end]
+}
+
+fn check_json_depth(value: &Value, max_depth: usize) -> Result<(), String> {
+    let mut stack = vec![(value, 1usize)];
+    while let Some((current, depth)) = stack.pop() {
+        if depth > max_depth {
+            return Err(format!(
+                "artifact state exceeds maximum nesting depth of {max_depth}"
+            ));
+        }
+        match current {
+            Value::Array(items) => {
+                for item in items {
+                    stack.push((item, depth + 1));
+                }
+            }
+            Value::Object(map) => {
+                for item in map.values() {
+                    stack.push((item, depth + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_state_json(value: &Value) -> Result<Vec<u8>, String> {
+    if !value.is_object() {
+        return Err("artifact state root must be a JSON object".to_owned());
+    }
+    check_json_depth(value, MAX_STATE_DEPTH)?;
+    let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    if bytes.len() > MAX_STATE_BYTES {
+        return Err(format!(
+            "artifact state exceeds maximum size of {MAX_STATE_BYTES} bytes"
+        ));
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::Data;
-    use crate::content::Looks;
-
-    fn at(seq: u64) -> ArtifactRef {
-        ArtifactRef { seq, index: 0 }
-    }
-
-    fn picture(seq: u64, name: &str) -> Artifact {
-        let block = Block::Image {
-            mime: "image/png".into(),
-            data: Data::Text(String::new()),
-            name: Some(name.into()),
-            looks: Looks::default(),
-        };
-        Artifact::shown(at(seq), 0, &block)
-    }
-
-    fn drawing(seq: u64, title: &str) -> Artifact {
-        let block = Block::Resource {
-            uri: format!("meh://shown/{title}"),
-            mime: "text/html".into(),
-            data: Data::Text(String::new()),
-            looks: Looks::default(),
-            card: None,
-        };
-        Artifact::shown(at(seq), 0, &block)
-    }
-
-    fn page(seq: u64, uri: &str, name: &str) -> Artifact {
-        let block = Block::ResourceLink {
-            uri: uri.into(),
-            name: name.into(),
-            mime: None,
-            bytes: None,
-            resource: None,
-        };
-        Artifact::shown(at(seq), 0, &block)
-    }
-
-    fn used(seq: u64, id: &str, title: &str) -> Artifact {
-        let kind = EventKind::ScreenUsed {
-            by: "browser".into(),
-            id: id.into(),
-            title: title.into(),
-            about: "localhost:3000".into(),
-            content: vec![Block::text("")],
-        };
-        let at_ms = 0;
-        Artifact::all_in(&Event { seq, at_ms, kind }).remove(0)
-    }
+    use serde_json::json;
 
     #[test]
-    fn only_the_same_thing_shown_again_takes_its_place() {
-        assert!(picture(2, "a.png").replaces(&picture(1, "a.png")));
-        assert!(!picture(2, "a.png").replaces(&picture(1, "b.png")));
-        assert!(!picture(2, "Logo").replaces(&drawing(1, "Logo")));
-        assert!(!drawing(2, "untitled").replaces(&drawing(1, "untitled")));
-        let docs = "http://localhost:5173/";
-        assert!(page(2, docs, "Docs").replaces(&page(1, docs, docs)));
-        assert!(!page(2, docs, "Docs").replaces(&page(1, "https://a.dev", "Docs")));
-    }
-
-    #[test]
-    fn a_screen_is_the_same_one_by_its_id_or_its_title() {
-        assert!(used(2, "a", "2 to-dos").replaces(&used(1, "a", "To-dos")));
-        assert!(used(2, "b", "To-dos").replaces(&used(1, "a", "To-dos")));
-        assert!(!used(2, "b", "Docs").replaces(&used(1, "a", "To-dos")));
-        assert!(!picture(2, "To-dos").replaces(&used(1, "a", "To-dos")));
-        assert!(!used(2, "a", "To-dos").replaces(&picture(1, "To-dos")));
-    }
-
-    #[test]
-    fn its_found_by_each_word_a_row_says() {
-        let its = picture(1, "Bulwark-sheet.jpg");
-        for words in ["", "sheet", "SHEET bul", "picture .jpg"] {
-            assert!(its.has(words), "{words}");
-        }
-        assert!(!its.has("sheet gif"));
-        assert!(used(1, "a", "To-dos").has("localhost"));
-        assert!(drawing(1, "untitled").has("drawing"));
-        assert!(!drawing(1, "untitled").has("untitled"));
-    }
-
-    #[test]
-    fn a_place_reads_back_as_it_was_written() {
-        let place = ArtifactRef { seq: 12, index: 3 };
-        let json = serde_json::to_string(&place).unwrap();
-        assert_eq!(json, "\"12.3\"");
-        assert_eq!(serde_json::from_str::<ArtifactRef>(&json).unwrap(), place);
-        for odd in ["12", "a.b", "", "1.2.3"] {
-            assert!(odd.parse::<ArtifactRef>().is_err(), "{odd}");
+    fn validates_relative_paths_and_rejects_escapes() {
+        assert_eq!(validate_rel_path("index.html").unwrap(), "index.html");
+        assert_eq!(validate_rel_path("lib/chart.js").unwrap(), "lib/chart.js");
+        for bad in [
+            "",
+            "/etc/passwd",
+            "../secret.js",
+            "a/../b.js",
+            "./index.html",
+            "a\\b.js",
+            "a//b.js",
+            "a\0b.js",
+        ] {
+            assert!(validate_rel_path(bad).is_err(), "{bad}");
         }
     }
 
     #[test]
-    fn a_kind_from_a_newer_mehd_is_a_file() {
-        assert_eq!(
-            serde_json::from_str::<Kind>("\"video\"").unwrap(),
-            Kind::File
+    fn applies_unique_file_edits_atomically() {
+        let src = "const a = 1;\nconst b = 2;\n";
+        let edited = apply_file_edits(
+            src,
+            &[
+                FileEdit {
+                    old: "a = 1".into(),
+                    new: "a = 10".into(),
+                },
+                FileEdit {
+                    old: "b = 2".into(),
+                    new: "b = 20".into(),
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(edited, "const a = 10;\nconst b = 20;\n");
+
+        let dup = "x\nx\n";
+        assert!(
+            apply_file_edits(
+                dup,
+                &[FileEdit {
+                    old: "x".into(),
+                    new: "y".into()
+                }]
+            )
+            .is_err()
         );
     }
 
     #[test]
-    fn a_titled_or_non_image_delivery_groups_into_one_thing() {
-        let report = Block::Resource {
-            uri: "meh://shown/report.md".into(),
-            mime: "text/markdown".into(),
-            data: Data::Text("# Report".into()),
-            looks: Looks::default(),
-            card: None,
-        };
-        let sheet = Block::Image {
-            mime: "image/jpeg".into(),
-            data: Data::Base64(String::new()),
-            name: Some("21.jpg".into()),
-            looks: Looks::default(),
-        };
-        let event = |content, title: Option<&str>| Event {
-            seq: 5,
-            at_ms: 1,
-            kind: EventKind::Shown {
-                content,
-                by: "show".into(),
-                title: title.map(str::to_owned),
-            },
-        };
-        let titled = Artifact::all_in(&event(
-            vec![report.clone(), sheet.clone()],
-            Some("  Critic report  "),
-        ));
-        assert_eq!(titled.len(), 1);
-        assert_eq!(titled[0].at, ArtifactRef { seq: 5, index: 0 });
-        assert_eq!(titled[0].title.as_deref(), Some("Critic report"));
-        assert_eq!(titled[0].kind, Kind::Text);
+    fn applies_state_ops_atomically_and_rejects_invalid_mutations() {
+        let mut state = json!({"count": 1, "filters": {"env": "prod"}});
+        apply_state_ops(
+            &mut state,
+            &[
+                StateOp::Set {
+                    path: vec!["count".into()],
+                    value: json!(2),
+                },
+                StateOp::Merge {
+                    path: vec!["filters".into()],
+                    value: serde_json::from_value(json!({"only_open": true})).unwrap(),
+                },
+                StateOp::Set {
+                    path: vec!["nested".into(), "flag".into()],
+                    value: json!("on"),
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            state,
+            json!({"count": 2, "filters": {"env": "prod", "only_open": true}, "nested": {"flag": "on"}})
+        );
 
-        let untitled_report = Artifact::all_in(&event(vec![report.clone(), sheet.clone()], None));
-        assert_eq!(untitled_report.len(), 1);
-        assert_eq!(untitled_report[0].at, ArtifactRef { seq: 5, index: 0 });
-        assert_eq!(untitled_report[0].title.as_deref(), Some("report.md"));
-
-        let reversed = Artifact::all_in(&event(vec![sheet.clone(), report.clone()], None));
-        assert_eq!(reversed.len(), 1);
-        assert_eq!(reversed[0].at, ArtifactRef { seq: 5, index: 1 });
-        assert_eq!(reversed[0].title.as_deref(), Some("report.md"));
-        assert_eq!(reversed[0].kind, Kind::Text);
-
-        let reversed_titled =
-            Artifact::all_in(&event(vec![sheet.clone(), report], Some("Critic report")));
-        assert_eq!(reversed_titled.len(), 1);
-        assert_eq!(reversed_titled[0].at, ArtifactRef { seq: 5, index: 1 });
-        assert_eq!(reversed_titled[0].title.as_deref(), Some("Critic report"));
-        assert_eq!(reversed_titled[0].kind, Kind::Text);
-
-        let untitled_images =
-            Artifact::all_in(&event(vec![sheet.clone(), sheet.clone()], Some("  ")));
-        assert_eq!(untitled_images.len(), 2);
-
-        let model = |name: &str| Block::Resource {
-            uri: format!("meh://shown/{name}"),
-            mime: crate::content::MODEL.into(),
-            data: Data::Base64(String::new()),
-            looks: Looks::default(),
-            card: None,
-        };
-        let models = Artifact::all_in(&event(vec![model("a.glb"), model("b.glb")], None));
-        assert_eq!(models.len(), 2);
-
-        let link = |n: usize| Block::ResourceLink {
-            uri: format!("https://acme.dev/{n}"),
-            name: String::new(),
-            mime: None,
-            bytes: None,
-            resource: None,
-        };
-        let pages = Artifact::all_in(&event(vec![link(1), link(2), link(3)], None));
-        assert_eq!(pages.len(), 3);
-
-        let titled_images = Artifact::all_in(&event(vec![sheet.clone(), sheet], Some("Sheets")));
-        assert_eq!(titled_images.len(), 1);
-        assert_eq!(titled_images[0].title.as_deref(), Some("Sheets"));
-        assert_eq!(titled_images[0].kind, Kind::Picture);
+        let before = state.clone();
+        assert!(
+            apply_state_ops(
+                &mut state,
+                &[
+                    StateOp::Set {
+                        path: vec!["count".into()],
+                        value: json!(99),
+                    },
+                    StateOp::Delete { path: vec![] },
+                ],
+            )
+            .is_err()
+        );
+        assert_eq!(state, before);
     }
 
     #[test]
-    fn artifact_shown_cards_are_skipped_by_overview_list() {
-        let shown = Event {
-            seq: 9,
-            at_ms: 90,
-            kind: EventKind::Shown {
-                content: vec![Block::ResourceLink {
-                    uri: "meh://artifact/01MB2JSEXVF7Z8682NCB0CWE3V".into(),
-                    name: "Megacity Map".into(),
-                    mime: Some("Created · Space · v1".into()),
-                    bytes: None,
-                    resource: None,
-                }],
-                by: "artifact".into(),
-                title: None,
-            },
-        };
-        assert!(Artifact::all_in(&shown).is_empty());
+    fn rejects_deeply_nested_state_and_enforces_icon_and_utf8_byte_caps() {
+        let mut state = json!({});
+        let deep_path: Vec<String> = (0..140).map(|i| format!("k{i}")).collect();
+        assert!(
+            apply_state_ops(
+                &mut state,
+                &[StateOp::Set {
+                    path: deep_path,
+                    value: json!(1),
+                }]
+            )
+            .is_err()
+        );
+
+        let mut nested = json!(1);
+        for _ in 0..40 {
+            nested = json!({"n": nested});
+        }
+        assert!(validate_state_json(&nested).is_err());
+
+        assert_eq!(
+            normalize_icon(Some("  box  ")).unwrap().as_deref(),
+            Some("box")
+        );
+        assert_eq!(normalize_icon(Some("   ")).unwrap(), None);
+        assert!(normalize_icon(Some(&"a".repeat(MAX_ICON_BYTES + 1))).is_err());
+        assert!(normalize_icon(Some("bad\nicon")).is_err());
+
+        let wide = "🔥".repeat(2000);
+        let cut = truncate_utf8_bytes(&wide, MAX_DIAGNOSTIC_MESSAGE_BYTES);
+        assert!(cut.len() <= MAX_DIAGNOSTIC_MESSAGE_BYTES);
+        assert_eq!(cut.len() % 4, 0);
+
+        assert!(normalize_name("Query\nTriage").is_err());
+        assert!(normalize_name("Query\u{202E}Triage").is_err());
+        assert_eq!(normalize_name("  Query Triage  ").unwrap(), "Query Triage");
+
+        let redacted = sanitize_diagnostic_text(
+            "Error at meh-app://frame/secret-tok-123/src/app.js?x=1:12",
+            MAX_DIAGNOSTIC_SOURCE_BYTES,
+        );
+        assert!(!redacted.contains("secret-tok-123"), "{redacted}");
+        assert!(!redacted.contains("x=1"), "{redacted}");
+        assert!(redacted.contains("artifact:/src/app.js"), "{redacted}");
     }
 }

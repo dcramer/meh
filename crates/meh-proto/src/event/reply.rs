@@ -1,6 +1,6 @@
 use crate::{
-    artifact::ArtifactRef,
-    id::{LivingArtifactId, MessageId},
+    id::{ArtifactId, MessageId},
+    shown_item::ShownItemRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -37,7 +37,7 @@ pub enum ReplyTarget {
         seq: u64,
     },
     Block {
-        at: ArtifactRef,
+        at: ShownItemRef,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         #[cfg_attr(feature = "typescript", ts(optional, as = "Option<String>"))]
         name: String,
@@ -48,8 +48,8 @@ pub enum ReplyTarget {
         #[cfg_attr(feature = "typescript", ts(optional, as = "Option<String>"))]
         name: String,
     },
-    LivingArtifact {
-        id: LivingArtifactId,
+    Artifact {
+        id: ArtifactId,
         #[serde(default, skip_serializing_if = "str::is_empty")]
         #[cfg_attr(feature = "typescript", ts(optional, as = "Option<String>"))]
         name: Box<str>,
@@ -184,7 +184,7 @@ impl ReplyTo {
         }
     }
 
-    pub fn block(at: ArtifactRef, name: String, part: Option<ReplyPart>, excerpt: String) -> Self {
+    pub fn block(at: ShownItemRef, name: String, part: Option<ReplyPart>, excerpt: String) -> Self {
         Self {
             to: ReplyTarget::Block { at, name },
             part: part.map(Box::new),
@@ -204,7 +204,7 @@ impl ReplyTo {
         }
     }
 
-    pub fn open_block(at: ArtifactRef, name: String) -> Self {
+    pub fn open_block(at: ShownItemRef, name: String) -> Self {
         Self {
             is_open_only: true,
             ..Self::block(at, name, None, String::new())
@@ -218,9 +218,9 @@ impl ReplyTo {
         }
     }
 
-    pub fn open_living_artifact(id: LivingArtifactId, name: String) -> Self {
+    pub fn open_artifact(id: ArtifactId, name: String) -> Self {
         Self {
-            to: ReplyTarget::LivingArtifact {
+            to: ReplyTarget::Artifact {
                 id,
                 name: name.into_boxed_str(),
             },
@@ -245,7 +245,7 @@ impl ReplyTo {
     pub fn display_name(&self) -> Option<&str> {
         match &self.to {
             ReplyTarget::Block { name, .. } if !name.is_empty() => Some(name.as_str()),
-            ReplyTarget::LivingArtifact { name, .. } if !name.is_empty() => Some(name),
+            ReplyTarget::Artifact { name, .. } if !name.is_empty() => Some(name),
             ReplyTarget::File { name, path } => {
                 if !name.is_empty() {
                     Some(name.as_str())
@@ -312,7 +312,7 @@ mod tests {
         let cases = [
             ReplyTo::message(MessageId::made_at(1), 5, "hi".into(), false),
             ReplyTo::block(
-                ArtifactRef { seq: 12, index: 1 },
+                ShownItemRef { seq: 12, index: 1 },
                 "report.md".into(),
                 Some(ReplyPart::Prose {
                     section: Some("Trade-offs".into()),
@@ -329,7 +329,7 @@ mod tests {
             ReplyTo {
                 has_snapshot: true,
                 ..ReplyTo::block(
-                    ArtifactRef { seq: 20, index: 0 },
+                    ShownItemRef { seq: 20, index: 0 },
                     "render.png".into(),
                     Some(ReplyPart::Area {
                         x: 2000,
@@ -341,15 +341,15 @@ mod tests {
                 )
             },
             ReplyTo::open_block(
-                ArtifactRef { seq: 21, index: 0 },
+                ShownItemRef { seq: 21, index: 0 },
                 "architecture.html".into(),
             ),
-            ReplyTo::open_living_artifact(
-                LivingArtifactId::made_at(23),
+            ReplyTo::open_artifact(
+                ArtifactId::made_at(23),
                 "Songs of Syx — Megacity Map".into(),
             ),
             ReplyTo::block(
-                ArtifactRef { seq: 22, index: 0 },
+                ShownItemRef { seq: 22, index: 0 },
                 "rocket.glb".into(),
                 Some(ReplyPart::Mesh {
                     name: "Nose".into(),

@@ -107,7 +107,7 @@ ids! {
     ParcelId,
     ClickId,
     PermissionId,
-    LivingArtifactId,
+    ArtifactId,
     AutomationId,
     AutomationRunId,
 }

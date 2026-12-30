@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     Core, Gateway, Keep, Result, Step, View, While,
-    components::{github, living_artifacts, permissions, threads},
+    components::{artifacts, github, permissions, threads},
     shared::{
         access::Caller,
         api::{Words, where_it_runs, words},
@@ -50,14 +50,8 @@ fn delete_one_thread(
     command: ThreadCommand,
     keep_artifacts: bool,
 ) -> Result<()> {
-    let blobs = keep_artifacts.then(|| {
-        gateway.with(|core| {
-            core.view()
-                .mine::<living_artifacts::State>()
-                .blobs()
-                .clone()
-        })
-    });
+    let blobs = keep_artifacts
+        .then(|| gateway.with(|core| core.view().mine::<artifacts::State>().blobs().clone()));
     let _gc = blobs.as_ref().map(|b| b.hold_gc());
     gateway.with(|core| {
         let view = core.view();
@@ -79,13 +73,13 @@ fn delete_one_thread(
         let all = threads::with_all_below(&view, thread);
         if let Some(blobs) = blobs.as_ref() {
             let promotions =
-                living_artifacts::plan_keep_for_thread(index, &all).map_err(RpcError::from)?;
+                artifacts::plan_keep_for_thread(index, &all).map_err(RpcError::from)?;
             delete_with_before(
                 core,
                 Some(&caller),
                 &all,
                 words,
-                |step| living_artifacts::apply_keep_promotions(step, blobs, &promotions),
+                |step| artifacts::apply_keep_promotions(step, blobs, &promotions),
                 |_| Ok(()),
             )
         } else {
@@ -120,14 +114,8 @@ fn delete_many_threads(
     if archived_at_ms.len() > ExpireThreads::MOST_THREADS {
         return Err(RpcError::from(TOO_MANY).into());
     }
-    let blobs = keep_artifacts.then(|| {
-        gateway.with(|core| {
-            core.view()
-                .mine::<living_artifacts::State>()
-                .blobs()
-                .clone()
-        })
-    });
+    let blobs = keep_artifacts
+        .then(|| gateway.with(|core| core.view().mine::<artifacts::State>().blobs().clone()));
     let _gc = blobs.as_ref().map(|b| b.hold_gc());
     gateway.with(|core| {
         let view = core.view();
@@ -148,7 +136,7 @@ fn delete_many_threads(
                 continue;
             }
             if keep_artifacts {
-                match living_artifacts::plan_keep_for_thread(index, all) {
+                match artifacts::plan_keep_for_thread(index, all) {
                     Ok(promotions) => {
                         plans.insert(*thread, promotions);
                     }
@@ -190,7 +178,7 @@ fn delete_many_threads(
                     Some(&caller),
                     &all,
                     said,
-                    |step| living_artifacts::apply_keep_promotions(step, blobs, &promotions),
+                    |step| artifacts::apply_keep_promotions(step, blobs, &promotions),
                     |_| Ok(()),
                 )?;
             } else {

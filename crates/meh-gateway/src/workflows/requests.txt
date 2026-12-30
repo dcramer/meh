@@ -5,6 +5,21 @@ DELETE /v2/agent-sign-ins/{profile}/{run} manage   EndAgentSignIn
 POST   /v2/agents/update                manage   UpdateAgents
 POST   /v2/agents/{agent}/check         manage   CheckAgent
 POST   /v2/agents/{agent}/update        manage   UpdateAgent
+GET    /v2/artifacts                    read     ListArtifacts
+GET    /v2/artifacts/blobs/{hash}       read     ReadArtifactBlob
+DELETE /v2/artifacts/{artifact}         admin    DeleteArtifact
+POST   /v2/artifacts/{artifact}/diagnostics operate  ReportArtifactDiagnostic
+POST   /v2/artifacts/{artifact}/eval/{eval_id}/claim operate  ClaimArtifactEval
+POST   /v2/artifacts/{artifact}/eval/{eval_id}/reply operate  ReplyArtifactEval 1 MB
+GET    /v2/artifacts/{artifact}/events  read     FollowArtifact
+POST   /v2/artifacts/{artifact}/frames/{frame_id} operate  UpdateArtifactFrame
+GET    /v2/artifacts/{artifact}/inspect operate  InspectArtifact
+POST   /v2/artifacts/{artifact}/manage  operate  ManageArtifact
+POST   /v2/artifacts/{artifact}/messages operate  SendArtifactMessage
+PUT    /v2/artifacts/{artifact}/pinned  operate  PinArtifact
+POST   /v2/artifacts/{artifact}/read    read     ReadArtifact
+POST   /v2/artifacts/{artifact}/state   operate  MutateArtifactState 2 MB
+GET    /v2/artifacts/{artifact}/versions read     ListArtifactVersions
 POST   /v2/automations                  admin    CreateAutomation
 POST   /v2/automations/findings/dismiss operate  DismissAutomationFindings
 DELETE /v2/automations/{automation}     admin    DeleteAutomation
@@ -110,21 +125,6 @@ PUT    /v2/keys/{key}/models            manage   TurnKeysModels
 POST   /v2/knocks                       anyone   Knock
 POST   /v2/knocks/{device}/turn-away    admin    TurnAway
 POST   /v2/leave                        member   Leave
-GET    /v2/living-artifacts             read     ListLivingArtifacts
-GET    /v2/living-artifacts/blobs/{hash} read     ReadLivingArtifactBlob
-DELETE /v2/living-artifacts/{artifact}  admin    DeleteLivingArtifact
-POST   /v2/living-artifacts/{artifact}/diagnostics operate  ReportLivingArtifactDiagnostic
-POST   /v2/living-artifacts/{artifact}/eval/{eval_id}/claim operate  ClaimArtifactEval
-POST   /v2/living-artifacts/{artifact}/eval/{eval_id}/reply operate  ReplyArtifactEval 1 MB
-GET    /v2/living-artifacts/{artifact}/events read     FollowLivingArtifact
-POST   /v2/living-artifacts/{artifact}/frames/{frame_id} operate  UpdateArtifactFrame
-GET    /v2/living-artifacts/{artifact}/inspect operate  InspectLivingArtifact
-POST   /v2/living-artifacts/{artifact}/manage operate  ManageLivingArtifact
-POST   /v2/living-artifacts/{artifact}/messages operate  SendArtifactMessage
-PUT    /v2/living-artifacts/{artifact}/pinned operate  PinLivingArtifact
-POST   /v2/living-artifacts/{artifact}/read read     ReadLivingArtifact
-POST   /v2/living-artifacts/{artifact}/state operate  MutateLivingArtifactState 2 MB
-GET    /v2/living-artifacts/{artifact}/versions read     ListLivingArtifactVersions
 GET    /v2/log                          admin    GetLog
 GET    /v2/news                         read     FollowNews
 GET    /v2/notifications                read     ListNotifications

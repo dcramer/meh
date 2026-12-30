@@ -13,10 +13,10 @@ use meh_client::{
     project_name,
     sidebar::Place,
 };
-use meh_link::api::{extensions::PinPage, living_artifacts::PinLivingArtifact};
+use meh_link::api::{artifacts::PinArtifact, extensions::PinPage};
 use meh_proto::{
     extension::{ExtensionId, PageId},
-    id::LivingArtifactId,
+    id::ArtifactId,
 };
 
 const UNPIN: Pixels = px(22.);
@@ -57,13 +57,8 @@ impl Shell {
         );
     }
 
-    pub fn pin_artifact(
-        &mut self,
-        artifact: LivingArtifactId,
-        pinned: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.change(PinLivingArtifact { artifact, pinned }, cx);
+    pub fn pin_artifact(&mut self, artifact: ArtifactId, pinned: bool, cx: &mut Context<Self>) {
+        self.change(PinArtifact { artifact, pinned }, cx);
     }
 
     pub(crate) fn render_pages_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -134,7 +129,7 @@ impl Shell {
                 .artifacts_pinned
                 .iter()
                 .filter(|(_, is_pinned)| **is_pinned)
-                .filter_map(|(id, _)| index.living_artifacts.get(id))
+                .filter_map(|(id, _)| index.artifacts.get(id))
                 .filter(|summary| summary.archived_at_ms.is_none())
                 .cloned()
                 .collect();
@@ -188,7 +183,7 @@ impl Shell {
 
     fn render_pinned_artifact(
         &self,
-        summary: &meh_proto::living_artifact::LivingArtifactSummary,
+        summary: &meh_proto::artifact::ArtifactSummary,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let artifact = summary.id;

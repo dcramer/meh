@@ -2,15 +2,15 @@ use crate::{bandwidth::LinkBandwidth, query::Reads, thread_cache::TURNS_AT_FIRST
 use meh_link::{
     api::{
         Endpoint, ErrorCode, Index, News, OnScreen, ThreadNews,
+        artifacts::{
+            ArtifactEvent, ArtifactInspectEvent, FollowArtifact, InspectArtifact,
+            UpdateArtifactFrame,
+        },
         devices::{FollowNews, GetIndex},
         endpoint::{File, Passed},
         extensions::GetDrawing,
         files::About,
         icons::GetIcon,
-        living_artifacts::{
-            ArtifactInspectEvent, FollowLivingArtifact, InspectLivingArtifact, LivingArtifactEvent,
-            UpdateArtifactFrame,
-        },
         members::Leave,
         screen::FollowScreen,
         terminals::{FollowTerminal, TerminalNews},
@@ -22,7 +22,7 @@ use meh_link::{
     search::Results,
     shared::State,
 };
-use meh_proto::id::{DeviceId, LivingArtifactId, ThreadId};
+use meh_proto::id::{ArtifactId, DeviceId, ThreadId};
 use serde::Deserialize;
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -629,10 +629,7 @@ impl Link {
         })
     }
 
-    pub fn follow_living_artifact(
-        &self,
-        artifact: LivingArtifactId,
-    ) -> Following<LivingArtifactEvent> {
+    pub fn follow_artifact(&self, artifact: ArtifactId) -> Following<ArtifactEvent> {
         let client = match &self.peer {
             Peer::Remote(client) => client.clone(),
             Peer::Fake(_) => return self.following(|_out| async {}),
@@ -641,7 +638,7 @@ impl Link {
             let mut patience = ReconnectBackoff::of_an_app();
             loop {
                 match client
-                    .follow(FollowLivingArtifact {
+                    .follow(FollowArtifact {
                         artifact,
                         knows_global_artifacts: true,
                     })
@@ -654,7 +651,7 @@ impl Link {
                             Err(_) => break,
                         };
                         patience.connected();
-                        let is_deleted = matches!(event, LivingArtifactEvent::Deleted);
+                        let is_deleted = matches!(event, ArtifactEvent::Deleted);
                         if out.send(event).is_err() || is_deleted {
                             return;
                         }
@@ -667,7 +664,7 @@ impl Link {
                                 ..
                             }
                         ) {
-                            let _ = out.send(LivingArtifactEvent::Deleted);
+                            let _ = out.send(ArtifactEvent::Deleted);
                         }
                         return;
                     }
@@ -678,9 +675,9 @@ impl Link {
         })
     }
 
-    pub fn inspect_living_artifact(
+    pub fn inspect_artifact(
         &self,
-        artifact: LivingArtifactId,
+        artifact: ArtifactId,
         frame_id: String,
         thread: Option<ThreadId>,
         state: tokio::sync::watch::Receiver<ArtifactInspectState>,
@@ -693,7 +690,7 @@ impl Link {
             let mut patience = ReconnectBackoff::of_an_app();
             loop {
                 let current = *state.borrow();
-                let req = InspectLivingArtifact {
+                let req = InspectArtifact {
                     artifact,
                     frame_id: frame_id.clone(),
                     version: current.version,

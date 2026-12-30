@@ -7,7 +7,7 @@ use meh_link::{
     api::{OnScreen, threads::ThingPage},
     shared::Profile,
 };
-use meh_proto::{artifact::Artifact, ui};
+use meh_proto::{shown_item::ShownItem, ui};
 
 pub const ASKS_BEFORE_THE_END: usize = 20;
 pub const NOTHING_YET: &str = "Nothing to look at yet.";
@@ -42,7 +42,7 @@ impl Row {
         }
     }
 
-    pub fn thing(its: &Artifact, icon_of: impl Fn(&str) -> String) -> Self {
+    pub fn thing(its: &ShownItem, icon_of: impl Fn(&str) -> String) -> Self {
         let mut tab = Tab::thing(its);
         if let Some(used) = &its.used {
             tab.icon = icon_of(&used.by);
@@ -85,7 +85,7 @@ pub fn buttons<'a>(tools: &[&'a ui::Tab], newest_first: &[String]) -> Buttons<'a
     }
 }
 
-fn about(thing: &Artifact) -> String {
+fn about(thing: &ShownItem) -> String {
     if let Some(used) = &thing.used {
         return used.about.clone();
     }
@@ -100,7 +100,7 @@ fn about(thing: &Artifact) -> String {
 pub fn made(
     all: &ThingPage,
     screens: &[OnScreen],
-    is_above: impl Fn(&Artifact) -> bool,
+    is_above: impl Fn(&ShownItem) -> bool,
     icon_of: impl Fn(&str) -> String,
 ) -> Made {
     let is_many = is_many(all.total);
@@ -135,11 +135,11 @@ mod tests {
     use super::*;
     use crate::formatting;
     use meh_proto::{
-        artifact::{ArtifactRef, ArtifactScreen, Kind},
         content::{Block, Data, Looks},
+        shown_item::{Kind, ShownItemRef, ShownItemScreen},
     };
 
-    fn drawing(seq: u64) -> Artifact {
+    fn drawing(seq: u64) -> ShownItem {
         let block = Block::Resource {
             uri: format!("meh://shown/{seq}"),
             mime: "text/html".to_owned(),
@@ -147,7 +147,7 @@ mod tests {
             looks: Looks::default(),
             card: None,
         };
-        Artifact::shown(ArtifactRef { seq, index: 0 }, seq * 60_000, &block)
+        ShownItem::shown(ShownItemRef { seq, index: 0 }, seq * 60_000, &block)
     }
 
     fn page(count: u64) -> ThingPage {
@@ -177,9 +177,9 @@ mod tests {
             ..OnScreen::default()
         };
         let mut few = page(8);
-        few.items[0] = Artifact {
+        few.items[0] = ShownItem {
             title: Some("Sign in".to_owned()),
-            used: Some(ArtifactScreen {
+            used: Some(ShownItemScreen {
                 by: "browser".to_owned(),
                 id: "a".to_owned(),
                 about: "before".to_owned(),
@@ -221,8 +221,8 @@ mod tests {
                 bytes: None,
                 resource: None,
             };
-            about(&Artifact::shown(
-                ArtifactRef { seq: 1, index: 0 },
+            about(&ShownItem::shown(
+                ShownItemRef { seq: 1, index: 0 },
                 0,
                 &block,
             ))

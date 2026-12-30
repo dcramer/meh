@@ -1,11 +1,11 @@
 pub mod agents;
+pub mod artifacts;
 pub mod automations;
 pub mod connectors;
 pub mod devices;
 pub mod exports;
 pub mod extensions;
 pub mod github;
-pub mod living_artifacts;
 pub mod members;
 pub mod notifications;
 pub mod permissions;

@@ -1,8 +1,8 @@
 use super::super::{AgentGateway, answers};
 use crate::{
     components::{
+        artifacts,
         github::{self, tests::Desk},
-        living_artifacts,
         spaces::tests::{keep_space, owned_by},
     },
     now_ms,
@@ -12,13 +12,13 @@ use meh_daemon_common::mcp::skills::tests::Files;
 use meh_link::{
     api::{
         Finished, GatewayEnvelope, GatewayRequest, Report, StartThread, SuggestionAct,
-        ThreadCommand, ThreadRequest, WorkerInfo, WorkerRequest, gateway_rpc,
-        living_artifacts::{
-            CreateLivingArtifactRequest, EditLivingArtifactRequest, ManageArtifactAction,
-            WorkerEvalLivingArtifactRequest, WorkerListLivingArtifactsRequest,
-            WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
-            WorkerReadLivingArtifactRequest,
+        ThreadCommand, ThreadRequest, WorkerInfo, WorkerRequest,
+        artifacts::{
+            CreateArtifactRequest, EditArtifactRequest, ManageArtifactAction,
+            WorkerEvalArtifactRequest, WorkerListArtifactsRequest, WorkerManageArtifactRequest,
+            WorkerMutateArtifactStateRequest, WorkerReadArtifactRequest,
         },
+        gateway_rpc,
         mismatches::{Mismatch, NumberedMismatch, Was},
         spaces::{
             SpaceFiles, SpaceIconChange, SpaceIconOverride, SpaceMemory, SpaceMemorySnapshot,
@@ -34,16 +34,14 @@ use meh_link::{
     system_load::SystemLoad,
 };
 use meh_proto::{
+    artifact::{ArtifactKind, ArtifactScope, INDEX_HTML, StateMutation, StateOp},
     content::Block,
     event::{ModelChoice, Sender},
     extension::{CODE, MANIFEST, Package},
     folder::{Found, Look, Seen},
     id::{
-        ConnectorId, DeviceId, EditId, LivingArtifactId, MessageId, ProfileId, ProjectId,
-        QuestionId, SecretRequestId, SpaceId, SuggestionId, ThreadId, WaitId,
-    },
-    living_artifact::{
-        INDEX_HTML, LivingArtifactKind, LivingArtifactScope, StateMutation, StateOp,
+        ArtifactId, ConnectorId, DeviceId, EditId, MessageId, ProfileId, ProjectId, QuestionId,
+        SecretRequestId, SpaceId, SuggestionId, ThreadId, WaitId,
     },
     pr::{NewPr, PULL_REQUEST_PANEL, PrChange, PrId},
     profile::{Account, Harness},
@@ -273,7 +271,7 @@ fn next(
     last: Option<&WorkerRequest>,
     project: ProjectId,
     by: DeviceId,
-    artifact: LivingArtifactId,
+    artifact: ArtifactId,
     automation: meh_proto::id::AutomationId,
     automation_run: meh_proto::id::AutomationRunId,
     automation_thread: ThreadId,
@@ -475,11 +473,11 @@ fn next(
             }),
         }
         .into(),
-        Some(WorkerRequest::UpdateSpace(_)) => worker_rpc::CreateLivingArtifact {
-            request: Box::new(CreateLivingArtifactRequest {
+        Some(WorkerRequest::UpdateSpace(_)) => worker_rpc::CreateArtifact {
+            request: Box::new(CreateArtifactRequest {
                 thread: parent(),
-                kind: LivingArtifactKind::Widget,
-                scope: LivingArtifactScope::Thread(parent()),
+                kind: ArtifactKind::Widget,
+                scope: ArtifactScope::Thread(parent()),
                 name: "Widget".into(),
                 icon: None,
                 files: BTreeMap::from([(
@@ -491,8 +489,8 @@ fn next(
             }),
         }
         .into(),
-        Some(WorkerRequest::CreateLivingArtifact(_)) => worker_rpc::EditLivingArtifact {
-            request: Box::new(EditLivingArtifactRequest {
+        Some(WorkerRequest::CreateArtifact(_)) => worker_rpc::EditArtifact {
+            request: Box::new(EditArtifactRequest {
                 thread: parent(),
                 artifact,
                 expected_version: 1,
@@ -511,8 +509,8 @@ fn next(
             }),
         }
         .into(),
-        Some(WorkerRequest::EditLivingArtifact(_)) => worker_rpc::ReadLivingArtifact {
-            request: WorkerReadLivingArtifactRequest {
+        Some(WorkerRequest::EditArtifact(_)) => worker_rpc::ReadArtifact {
+            request: WorkerReadArtifactRequest {
                 thread: parent(),
                 artifact,
                 version: None,
@@ -522,8 +520,8 @@ fn next(
             },
         }
         .into(),
-        Some(WorkerRequest::ReadLivingArtifact(_)) => worker_rpc::MutateLivingArtifactState {
-            request: Box::new(WorkerMutateLivingArtifactStateRequest {
+        Some(WorkerRequest::ReadArtifact(_)) => worker_rpc::MutateArtifactState {
+            request: Box::new(WorkerMutateArtifactStateRequest {
                 thread: parent(),
                 artifact,
                 mutation: StateMutation {
@@ -539,8 +537,8 @@ fn next(
             }),
         }
         .into(),
-        Some(WorkerRequest::MutateLivingArtifactState(_)) => worker_rpc::ListLivingArtifacts {
-            request: WorkerListLivingArtifactsRequest {
+        Some(WorkerRequest::MutateArtifactState(_)) => worker_rpc::ListArtifacts {
+            request: WorkerListArtifactsRequest {
                 thread: parent(),
                 scope: None,
                 include_archived: false,
@@ -549,8 +547,8 @@ fn next(
             },
         }
         .into(),
-        Some(WorkerRequest::ListLivingArtifacts(_)) => worker_rpc::ManageLivingArtifact {
-            request: WorkerManageLivingArtifactRequest {
+        Some(WorkerRequest::ListArtifacts(_)) => worker_rpc::ManageArtifact {
+            request: WorkerManageArtifactRequest {
                 thread: parent(),
                 artifact,
                 action: ManageArtifactAction::Rename {
@@ -560,7 +558,7 @@ fn next(
             },
         }
         .into(),
-        Some(WorkerRequest::ManageLivingArtifact(_)) => worker_rpc::ListAutomations {
+        Some(WorkerRequest::ManageArtifact(_)) => worker_rpc::ListAutomations {
             thread: parent(),
             owner: meh_proto::thread::ThreadTarget::Project(project),
         }
@@ -613,8 +611,8 @@ fn next(
             }),
         }
         .into(),
-        Some(WorkerRequest::ReportAutomationRun(_)) => worker_rpc::EvalLivingArtifact {
-            request: Box::new(WorkerEvalLivingArtifactRequest {
+        Some(WorkerRequest::ReportAutomationRun(_)) => worker_rpc::EvalArtifact {
+            request: Box::new(WorkerEvalArtifactRequest {
                 thread: parent(),
                 artifact,
                 script: "return document.title;".into(),
@@ -624,7 +622,7 @@ fn next(
             }),
         }
         .into(),
-        Some(WorkerRequest::EvalLivingArtifact(_)) => return vec![],
+        Some(WorkerRequest::EvalArtifact(_)) => return vec![],
     };
     vec![one]
 }
@@ -632,7 +630,7 @@ fn next(
 fn every_request(
     project: ProjectId,
     by: DeviceId,
-    artifact: LivingArtifactId,
+    artifact: ArtifactId,
     automation: meh_proto::id::AutomationId,
     automation_run: meh_proto::id::AutomationRunId,
     automation_thread: ThreadId,
@@ -897,12 +895,12 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
     };
     gateway.with(|core| github::note_click(&mut core.view(), by, &click));
 
-    let seeded_artifact = living_artifacts::create_for_worker(
+    let seeded_artifact = artifacts::create_for_worker(
         &gateway,
-        &CreateLivingArtifactRequest {
+        &CreateArtifactRequest {
             thread: parent(),
-            kind: LivingArtifactKind::Widget,
-            scope: LivingArtifactScope::Thread(parent()),
+            kind: ArtifactKind::Widget,
+            scope: ArtifactScope::Thread(parent()),
             name: "Seeded".into(),
             icon: None,
             files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>Seed</h1>".to_vec()))]),

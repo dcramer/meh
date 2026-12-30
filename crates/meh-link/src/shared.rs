@@ -902,7 +902,7 @@ pub struct State {
         deserialize_with = "lenient_de::known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
-    pub artifacts_pinned: BTreeMap<meh_proto::id::LivingArtifactId, bool>,
+    pub artifacts_pinned: BTreeMap<meh_proto::id::ArtifactId, bool>,
     #[serde(
         default,
         deserialize_with = "lenient_de::known",
