@@ -16,8 +16,8 @@ use meh_client::{
 };
 use meh_proto::ui::TERMINAL_PANEL as TERMINAL;
 
-pub(crate) const SPLIT_BAR_HEIGHT: f32 = 36.;
-const TAB_HEIGHT: f32 = 28.;
+pub(crate) const SPLIT_BAR_HEIGHT: f32 = 44.;
+pub(crate) const TAB_HEIGHT: f32 = 28.;
 const TAB_GAP: f32 = 4.;
 const TAB_CLOSE: f32 = 18.;
 const CHAR_WIDTH: f32 = 7.0;

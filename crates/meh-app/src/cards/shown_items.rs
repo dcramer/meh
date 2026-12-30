@@ -1,7 +1,7 @@
 use super::{CardEvent, OpenCard, OpenCardArgs, RenderCardCtx, watch};
 use crate::{
     app_state::AppState,
-    panel::{AROUND, overview},
+    panel::{AROUND, layout::CardFrame, overview},
     shell::Shell,
     theme::look,
     ui, ui_inspector,
@@ -192,8 +192,7 @@ impl ThingsView {
         let count = page.as_ref().map_or(0, |page| page.items.len());
         let field = {
             let field = ui::input(&self.field).cleanable().aria_label(SEARCH);
-            let field = ui_inspector::field(SEARCH, field);
-            div().flex_none().px(px(AROUND)).pb(px(8.)).child(field)
+            ui_inspector::field(SEARCH, field)
         };
         let icon_of_screens = ctx.icon_of_screens;
         let rows_data: Vec<(Row, bool)> = page
@@ -257,21 +256,21 @@ impl ThingsView {
             .size_full()
             .px(px(AROUND - overview::BESIDE_A_ROW))
             .track_scroll(&self.scroll);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(field)
-            .children((count > 0).then(|| {
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(list)
-                    .vertical_scrollbar(&self.scroll)
-            }))
-            .children(below)
-            .into_any_element()
+        CardFrame::new(ctx.host()).control(field).finish(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children((count > 0).then(|| {
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .child(list)
+                        .vertical_scrollbar(&self.scroll)
+                }))
+                .children(below),
+        )
     }
 
     fn saved_state(&self) -> Value {

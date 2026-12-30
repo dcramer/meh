@@ -1,7 +1,10 @@
 use crate::{
     app_state::AppState,
     cards::CardEvent,
-    panel::{AROUND, reply_menu},
+    panel::{
+        layout::{CardFrame, CardHost},
+        reply_menu,
+    },
     rows::{segment, segments},
     theme::look,
     ui::{self, Weight},
@@ -640,7 +643,7 @@ impl DocumentView {
                 Document::Brief => "No brief yet.",
                 Document::Memory => "Nothing in MEMORY.md yet.",
             };
-            return ui::quiet(empty, cx).pt(px(4.)).into_any_element();
+            return ui::quiet(empty, cx).into_any_element();
         };
         let view = cx.weak_entity();
         let follow = move |url: &str, _: &mut Window, cx: &mut App| {
@@ -723,41 +726,38 @@ impl DocumentView {
             .flex_1()
             .min_h_0()
             .mx(px(-8.))
+            .mt(px(-6.))
             .child(field)
             .into_any_element()
     }
 
     pub(super) fn render_body(
         &mut self,
+        host: CardHost,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.follows(window, cx);
-        let note = self
-            .status_note()
-            .map(|says| ui::quiet(says, cx).flex_none().line_height(relative(1.45)));
+        let note = self.status_note().map(|says| {
+            ui::quiet(says, cx)
+                .flex_none()
+                .line_height(relative(1.45))
+                .into_any_element()
+        });
         let content = match &self.stands {
             Stands::Loading { is_slow } => is_slow.then(|| ui::busy("Loading", cx)),
             Stands::Not { why } => Some(ui::quiet(why.clone(), cx).into_any_element()),
             _ if self.shows_markdown() => Some(self.render_markdown(cx)),
             _ => Some(self.render_field()),
         };
-        let trouble = self.trouble.as_deref();
-        let trouble = trouble.map(|why| ui::trouble_line(why, cx));
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .px(px(AROUND))
-            .pb(px(AROUND))
-            .text_size(ui::CONTROL)
-            .child(self.render_top(cx))
-            .children(note)
-            .children(self.render_behind(cx))
-            .children(trouble)
-            .children(content)
-            .into_any_element()
+        let trouble = self.trouble.as_deref().map(|why| ui::trouble_line(why, cx));
+        let banners = [note, self.render_behind(cx), trouble]
+            .into_iter()
+            .flatten();
+        CardFrame::new(host)
+            .toolbar(self.render_top(cx))
+            .banners(banners)
+            .finish_padded(content)
     }
 }
 

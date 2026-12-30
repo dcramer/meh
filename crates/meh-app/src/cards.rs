@@ -9,8 +9,14 @@ pub(crate) mod space;
 pub(crate) mod terminal;
 
 use crate::{
-    app_state::AppState, html_page::Frame, page::Page, panel::Region, screen::Screen, shell::Shell,
-    ui, ui_inspector::InPage,
+    app_state::AppState,
+    html_page::Frame,
+    page::Page,
+    panel::{Region, layout::CardHost},
+    screen::Screen,
+    shell::Shell,
+    ui,
+    ui_inspector::InPage,
 };
 use gpui_kit::*;
 use meh_app_web::web::Web;
@@ -60,6 +66,12 @@ pub struct RenderCardCtx<'a> {
     pub on_screen: &'a [OnScreen],
     pub total_things: usize,
     pub icon_of_screens: &'a dyn Fn(&str, &App) -> String,
+}
+
+impl RenderCardCtx<'_> {
+    pub(crate) fn host(&self) -> CardHost {
+        CardHost::from_in_tab(self.in_tab)
+    }
 }
 
 pub struct OpenCardArgs<'a> {

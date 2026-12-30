@@ -8,6 +8,7 @@ mod extension_trial;
 mod header;
 pub(crate) mod host;
 mod html_page;
+pub(crate) mod layout;
 pub(crate) mod line_scroll;
 pub(crate) mod overview;
 mod project_pages;
@@ -20,8 +21,8 @@ pub(crate) mod subthreads;
 mod tabs;
 pub(crate) mod view;
 
-pub(crate) use self::charts::meter;
 use self::subthreads::AllSubthreads;
+pub(crate) use self::{charts::meter, layout::AROUND};
 pub use self::{
     extension_pages::{AccountPageNav, ItsView},
     host::InputsInView,
@@ -71,7 +72,6 @@ use std::{
     sync::Arc,
 };
 
-pub(crate) const AROUND: f32 = 16.;
 const MOST_OVERVIEWS: usize = 20;
 
 pub type Region = Rc<Cell<Option<Bounds<Pixels>>>>;
@@ -1437,9 +1437,9 @@ impl Shell {
                 .child(self.render_panel_header(cx))
                 .into_any_element();
             let body = if self.side.subthreads.open {
-                self.render_all_subthreads(window, cx)
+                self.render_all_subthreads(layout::CardHost::TitledPane, window, cx)
             } else {
-                self.render_overview(window, cx)
+                self.render_overview(layout::CardHost::TitledPane, window, cx)
             };
             (head, None, body)
         } else if let Some(id) = self.split_card_id() {
@@ -1458,9 +1458,9 @@ impl Shell {
             let why_old = self.side_why_old();
             let bar = self.render_split_bar(width, why_old, None, window, cx);
             let body = if self.side.subthreads.open {
-                self.render_all_subthreads(window, cx)
+                self.render_all_subthreads(layout::CardHost::SplitPane, window, cx)
             } else {
-                self.render_overview(window, cx)
+                self.render_overview(layout::CardHost::SplitPane, window, cx)
             };
             (bar, None, body)
         };
@@ -1609,15 +1609,14 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .child(head)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .child(self.render_all_subthreads(window, cx)),
-                )
+                .child(div().flex_1().min_h_0().child(self.render_all_subthreads(
+                    layout::CardHost::TitledPane,
+                    window,
+                    cx,
+                )))
                 .into_any_element()
         } else {
-            self.render_overview(window, cx)
+            self.render_overview(layout::CardHost::MainTab, window, cx)
         };
         div().size_full().child(body).into_any_element()
     }

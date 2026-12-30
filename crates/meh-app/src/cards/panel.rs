@@ -17,6 +17,7 @@ use crate::{
         AROUND, code,
         host::{ClickFn, Clicked, InputsInView, LinkFn, RunFn, Seen, TypedSubscription, ViewHost},
         image_format,
+        layout::{self, CardFrame},
         line_scroll::Line,
         prompts::Typed,
         view,
@@ -924,7 +925,7 @@ impl PanelView {
         ])
     }
 
-    fn render_file_alone(&self, path: &str, cx: &App) -> AnyElement {
+    fn render_file_alone(&self, path: &str, top_pad: Pixels, cx: &App) -> AnyElement {
         if let Some((shown, large, _)) = &self.file_view
             && shown == path
         {
@@ -937,10 +938,7 @@ impl PanelView {
         }
         match self.files.get(path) {
             Some(Ok(picture)) => in_the_middle(picture),
-            Some(Err(_)) => div()
-                .px(px(AROUND))
-                .child(self.render_file(path, cx))
-                .into_any_element(),
+            Some(Err(_)) => layout::message_with_top(top_pad, self.render_file(path, cx)),
             None => div().into_any_element(),
         }
     }
@@ -1114,91 +1112,97 @@ impl PanelView {
                 }))
         });
         let up_bar = (back.is_some() || save.is_some()).then(|| {
-            let right = if save.is_some() { px(10.) } else { px(16.) };
+            let right = if save.is_some() { px(10.) } else { px(AROUND) };
             div()
                 .flex()
                 .flex_none()
                 .items_center()
-                .pl(px(16.))
+                .pl(px(AROUND))
                 .pr(right)
-                .pb(px(6.))
                 .children(back)
                 .child(div().flex_1())
                 .children(save)
         });
         let shown = self.view.clone();
-        let view = shown.as_deref().and_then(seen_view);
         let trouble = ctx
             .gateway_trouble
             .map(str::to_owned)
             .or_else(|| self.trouble.clone());
         let key = self.panel.clone();
-        let body = match (view, trouble) {
-            (None, Some(_)) if ctx.has_trial_trouble => div().into_any_element(),
-            (_, Some(trouble)) if !ctx.has_trial_trouble => div()
-                .px(px(16.))
-                .child(ui::quiet(trouble, cx))
-                .into_any_element(),
-            _ if shown.as_ref().is_some_and(|its| its.page.is_some()) => {
-                match self.html.as_ref().map(|(html, _)| html.read(cx)) {
-                    Some(html) => match html.problem(cx) {
-                        Some(why) => ui::quiet(sentence(why), cx).px(px(16.)).into_any_element(),
-                        None => html.render(),
-                    },
-                    None => div().into_any_element(),
+        CardFrame::new(ctx.host())
+            .control_some(find)
+            .raw_control_some(way)
+            .raw_control_some(up_bar)
+            .finish_with_top(|body_top| {
+                let view = shown.as_deref().and_then(seen_view);
+                match (view, trouble) {
+                    (None, Some(_)) if ctx.has_trial_trouble => div().into_any_element(),
+                    (_, Some(trouble)) if !ctx.has_trial_trouble => {
+                        layout::message_with_top(body_top, ui::quiet(trouble, cx))
+                    }
+                    _ if shown.as_ref().is_some_and(|its| its.page.is_some()) => {
+                        match self.html.as_ref().map(|(html, _)| html.read(cx)) {
+                            Some(html) => match html.problem(cx) {
+                                Some(why) => {
+                                    layout::message_with_top(body_top, ui::quiet(sentence(why), cx))
+                                }
+                                None => html.render(),
+                            },
+                            None => div().into_any_element(),
+                        }
+                    }
+                    (Some(view), _) => {
+                        #[cfg(all(test, target_os = "linux"))]
+                        crate::ui_inspector::LAST_DRAWN_VIEW
+                            .with_borrow_mut(|last| *last = Some(view.clone()));
+                        match view {
+                            View::PullRequest(its) => {
+                                self.render_pull_request_view(its, body_top, ctx, window, cx)
+                            }
+                            View::PullRequests { groups } => {
+                                self.render_pull_requests_view(groups, body_top, ctx, window, cx)
+                            }
+                            View::File { path } => self.render_file_alone(path, body_top, cx),
+                            _ if self.uses_diff_list() => {
+                                let looked = shown.as_ref().unwrap();
+                                self.render_diff_list_view(
+                                    looked, view, &key, body_top, ctx, window, cx,
+                                )
+                            }
+                            view => {
+                                let entity = cx.entity();
+                                let rendered = {
+                                    let mut host = PanelViewHost::new(
+                                        self,
+                                        entity,
+                                        ctx.holes.clone(),
+                                        ctx.spots.clone(),
+                                    );
+                                    view::render_view(&mut host, view, key, window, cx)
+                                };
+                                ui::vertical_scroll(
+                                    "tool",
+                                    &self.scroll,
+                                    div()
+                                        .px(px(AROUND))
+                                        .pt(body_top)
+                                        .pb(px(20.))
+                                        .child(rendered),
+                                )
+                                .size_full()
+                                .into_any_element()
+                            }
+                        }
+                    }
+                    (None, _) => div()
+                        .px(px(AROUND))
+                        .pt(body_top)
+                        .text_color(look.quiet)
+                        .text_size(ui::CONTROL)
+                        .children(self.is_slow().then(|| ui::busy("Loading", cx)))
+                        .into_any_element(),
                 }
-            }
-            (Some(view), _) => {
-                #[cfg(all(test, target_os = "linux"))]
-                crate::ui_inspector::LAST_DRAWN_VIEW
-                    .with_borrow_mut(|last| *last = Some(view.clone()));
-                match view {
-                    View::PullRequest(its) => self.render_pull_request_view(its, ctx, window, cx),
-                    View::PullRequests { groups } => {
-                        self.render_pull_requests_view(groups, ctx, window, cx)
-                    }
-                    View::File { path } => self.render_file_alone(path, cx),
-                    _ if self.uses_diff_list() => {
-                        let looked = shown.as_ref().unwrap();
-                        self.render_diff_list_view(looked, view, &key, ctx, window, cx)
-                    }
-                    view => {
-                        let entity = cx.entity();
-                        let rendered = {
-                            let mut host = PanelViewHost::new(
-                                self,
-                                entity,
-                                ctx.holes.clone(),
-                                ctx.spots.clone(),
-                            );
-                            view::render_view(&mut host, view, key, window, cx)
-                        };
-                        ui::vertical_scroll(
-                            "tool",
-                            &self.scroll,
-                            div().px(px(AROUND)).pb(px(20.)).child(rendered),
-                        )
-                        .size_full()
-                        .into_any_element()
-                    }
-                }
-            }
-            (None, _) => div()
-                .px(px(16.))
-                .text_color(look.quiet)
-                .text_size(ui::CONTROL)
-                .children(self.is_slow().then(|| ui::busy("Loading", cx)))
-                .into_any_element(),
-        };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .children(find)
-            .children(way)
-            .children(up_bar)
-            .child(div().flex_1().min_h_0().child(body))
-            .into_any_element()
+            })
     }
 
     fn saved_state(&self) -> Value {

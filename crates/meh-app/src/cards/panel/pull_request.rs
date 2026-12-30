@@ -2,7 +2,7 @@ use super::{PanelView, PanelViewHost};
 use crate::{
     cards::{CardEvent, RenderCardCtx},
     panel::{
-        AROUND,
+        AROUND, layout,
         overview::{self, BESIDE_A_ROW, arrow, clickable},
         prompts::{self, Typed},
         view,
@@ -59,6 +59,7 @@ impl PanelView {
     pub(super) fn render_pull_request_view(
         &mut self,
         its: &PullRequestView,
+        top_pad: Pixels,
         ctx: &RenderCardCtx<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -85,10 +86,11 @@ impl PanelView {
             &self.scroll,
             div()
                 .px(px(AROUND))
-                .pb(px(16.))
+                .pt(top_pad)
+                .pb(px(AROUND))
                 .flex()
                 .flex_col()
-                .gap(px(16.))
+                .gap(px(layout::SECTION_GAP))
                 .child(what_it_is)
                 .children(trouble.map(|trouble| ui::text(trouble, cx)))
                 .child(gates)
@@ -116,6 +118,7 @@ impl PanelView {
     pub(super) fn render_pull_requests_view(
         &mut self,
         groups: &[PrGroup],
+        top_pad: Pixels,
         ctx: &RenderCardCtx<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -186,6 +189,7 @@ impl PanelView {
             &self.scroll,
             div()
                 .px(px(AROUND - BESIDE_A_ROW))
+                .pt(top_pad)
                 .pb(px(20.))
                 .flex()
                 .flex_col()
@@ -193,7 +197,7 @@ impl PanelView {
                 .children(field.map(|field| div().px(px(BESIDE_A_ROW)).child(field)))
                 .children(parts)
                 .when(found == 0, |list| {
-                    list.child(ui::quiet("Nothing matches.", cx).px(px(BESIDE_A_ROW)))
+                    list.child(layout::aligned_note(ui::quiet("Nothing matches.", cx)))
                 }),
         )
         .size_full()
@@ -238,7 +242,6 @@ impl PanelView {
             .flex()
             .items_start()
             .gap(px(10.))
-            .pt(px(4.))
             .child(
                 div()
                     .id("how-it-is")

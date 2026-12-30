@@ -5,7 +5,7 @@ use crate::{
         AROUND,
         code::{self, PreparedDiff},
         host::Seen,
-        reply_menu, view,
+        layout, reply_menu, view,
     },
     rows::scrolls_by_page,
     theme::{MONO, look},
@@ -191,6 +191,7 @@ struct DiffListKey {
     view_ptr: usize,
     wrap: bool,
     can_open_file: bool,
+    top_pad_px: u32,
     files_loaded: usize,
     fields: Vec<(String, String)>,
     unfolded: Vec<Value>,
@@ -199,6 +200,7 @@ struct DiffListKey {
 
 #[derive(Clone)]
 enum DiffListRow {
+    TopPad(u32),
     Preamble {
         view: View,
         key: String,
@@ -418,6 +420,7 @@ impl PartialEq for DiffListRow {
                     looked: bl,
                 },
             ) => ak == bk && ao == bo && Arc::ptr_eq(al, bl),
+            (Self::TopPad(a), Self::TopPad(b)) => a == b,
             (Self::NoMatches, Self::NoMatches) | (Self::BottomPad, Self::BottomPad) => true,
             _ => false,
         }
@@ -980,11 +983,13 @@ impl PanelView {
         (now, looked)
     }
 
+    #[expect(clippy::too_many_arguments, reason = "internal render helper")]
     pub(super) fn render_diff_list_view(
         &mut self,
         looked: &Arc<Looked>,
         view: &View,
         key: &str,
+        top_pad: Pixels,
         ctx: &RenderCardCtx<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1000,6 +1005,7 @@ impl PanelView {
 
         let wrap = !self.diff_nowrap;
         let can_open_file = what_opens(&self.hub.read(cx).index, FILE).is_some();
+        let top_pad_px = f32::from(top_pad).max(0.).round() as u32;
 
         let next_key = self.compute_diff_list_key(
             looked,
@@ -1007,6 +1013,7 @@ impl PanelView {
             key,
             wrap,
             can_open_file,
+            top_pad_px,
             &holes,
             &spots,
             window,
@@ -1026,6 +1033,10 @@ impl PanelView {
             let mut diffs = Vec::new();
             let mut filter_handles = HashMap::new();
             let mut file_row_spans = Vec::new();
+
+            if top_pad_px > 0 {
+                rows.push(DiffListRow::TopPad(top_pad_px));
+            }
 
             if let Some((path, text)) = standalone_diff_in(view) {
                 let prepared = self.diff_list.prepare_for_looked(looked, path, text);
@@ -1181,6 +1192,7 @@ impl PanelView {
         key: &str,
         wrap: bool,
         can_open_file: bool,
+        top_pad_px: u32,
         holes: &ui::Holes,
         spots: &ui::Spots,
         window: &mut Window,
@@ -1214,6 +1226,7 @@ impl PanelView {
             view_ptr: Arc::as_ptr(looked) as usize,
             wrap,
             can_open_file,
+            top_pad_px,
             files_loaded: self.files.len(),
             fields,
             unfolded: self.unfolded.clone(),
@@ -1455,13 +1468,14 @@ impl PanelView {
         let look = self.surface_look(cx);
         let entity = cx.entity();
         match row {
+            DiffListRow::TopPad(height) => div().w_full().h(px(*height as f32)).into_any_element(),
             DiffListRow::Preamble { view, key } => {
                 let mut host = PanelViewHost::new(self, entity, holes.clone(), spots.clone());
                 let rendered = view::render_view(&mut host, view, key.clone(), window, cx);
                 div()
                     .w_full()
                     .px(px(AROUND))
-                    .pb(px(12.))
+                    .pb(px(layout::ITEM_GAP))
                     .child(rendered)
                     .into_any_element()
             }

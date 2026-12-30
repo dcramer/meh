@@ -1,5 +1,6 @@
 use super::{
     AROUND,
+    layout::{CardFrame, CardHost},
     overview::{BESIDE_A_ROW, line, note, section, section_action, section_header},
 };
 use crate::{
@@ -185,6 +186,7 @@ impl Shell {
 
     pub(super) fn render_all_subthreads(
         &mut self,
+        host: CardHost,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -256,11 +258,7 @@ impl Shell {
         };
         let field = self.side.subthreads.field.as_ref().map(|field| {
             let input = ui::input(field).cleanable().aria_label(all.search.clone());
-            div()
-                .flex_none()
-                .px(px(AROUND))
-                .pb(px(8.))
-                .child(ui_inspector::field(all.search.clone(), input))
+            ui_inspector::field(all.search.clone(), input)
         });
         let entries_rc = self.side.subthreads.entries.clone();
         let count = entries_rc.len();
@@ -314,23 +312,23 @@ impl Shell {
                 .justify_center()
                 .child(ui::quiet(says, cx))
         });
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .children(field)
-            .children((count > 0).then(|| {
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .pb(px(14.))
-                    .child(self.spots.record(ALL_SUBTHREADS_LIST.into()))
-                    .child(rows.size_full())
-                    .vertical_scrollbar(&self.side.subthreads.list)
-            }))
-            .children(empty)
-            .into_any_element()
+        CardFrame::new(host).control_some(field).finish(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children((count > 0).then(|| {
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .pb(px(14.))
+                        .child(self.spots.record(ALL_SUBTHREADS_LIST.into()))
+                        .child(rows.size_full())
+                        .vertical_scrollbar(&self.side.subthreads.list)
+                }))
+                .children(empty),
+        )
     }
 
     fn render_subthread_row(

@@ -1,5 +1,5 @@
 use super::{OpenCard, OpenCardArgs, RenderCardCtx, watch};
-use crate::{automations::detail::AutomationDetailView, panel::AROUND, shell::Shell, ui};
+use crate::{automations::detail::AutomationDetailView, panel::layout, shell::Shell};
 use gpui_kit::*;
 use meh_proto::id::AutomationId;
 
@@ -35,15 +35,14 @@ impl OpenCard for AutomationCard {
         self.view.update(cx, |view, _| view.hidden());
     }
 
-    fn render(&mut self, _: &RenderCardCtx<'_>, _: &mut Window, _: &mut App) -> AnyElement {
-        let body = div()
-            .max_w(px(560.))
-            .px(px(AROUND))
-            .pb(px(AROUND))
-            .child(self.view.clone());
-        ui::vertical_scroll("automation-card-scroll", &self.scroll, body)
-            .size_full()
-            .into_any_element()
+    fn render(&mut self, ctx: &RenderCardCtx<'_>, _: &mut Window, _: &mut App) -> AnyElement {
+        layout::padded_scroll(
+            "automation-card-scroll",
+            &self.scroll,
+            ctx.host(),
+            Some(px(560.)),
+            self.view.clone(),
+        )
     }
 
     fn reconnected(&mut self, _: &mut Window, cx: &mut App) {

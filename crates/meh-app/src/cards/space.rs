@@ -4,7 +4,7 @@ mod files;
 pub(crate) use self::files::entry_icon_and_size;
 use self::{document::DocumentView, files::FilesView};
 use super::{OpenCard, OpenCardArgs, RenderCardCtx, watch};
-use crate::{panel::AROUND, shell::Shell, spaces::SpaceForm, ui};
+use crate::{panel::layout, shell::Shell, spaces::SpaceForm};
 use gpui_kit::*;
 use meh_client::{
     files as client_files,
@@ -107,19 +107,13 @@ impl OpenCard for SpaceCard {
         }
     }
 
-    fn render(&mut self, _: &RenderCardCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+    fn render(&mut self, ctx: &RenderCardCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+        let host = ctx.host();
         match &self.view {
-            View::Document(view) => view.update(cx, |view, cx| view.render_body(window, cx)),
-            View::Files(view) => view.update(cx, |view, cx| view.render_body(window, cx)),
+            View::Document(view) => view.update(cx, |view, cx| view.render_body(host, window, cx)),
+            View::Files(view) => view.update(cx, |view, cx| view.render_body(host, window, cx)),
             View::Settings { form, scroll } => {
-                let form = div()
-                    .max_w(px(560.))
-                    .px(px(AROUND))
-                    .pb(px(AROUND))
-                    .child(form.clone());
-                ui::vertical_scroll("space-settings", scroll, form)
-                    .size_full()
-                    .into_any_element()
+                layout::padded_scroll("space-settings", scroll, host, Some(px(560.)), form.clone())
             }
         }
     }

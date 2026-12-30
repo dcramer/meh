@@ -278,9 +278,6 @@ impl PanelView {
         let input = ui::input(field).cleanable().aria_label(label.clone());
         let its = div()
             .key_context("List")
-            .flex_none()
-            .px(px(16.))
-            .pb(px(8.))
             .on_action(cx.listener(|this, _: &Up, _, cx| {
                 this.moves(-1);
                 cx.notify();
@@ -331,9 +328,8 @@ impl PanelView {
             .items_center()
             .gap(px(4.))
             .h(px(28.))
-            .ml(px(16.))
-            .mr(right)
-            .mb(px(6.))
+            .pl(px(16.))
+            .pr(right)
             .child(steps)
             .children(save)
     }

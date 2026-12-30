@@ -329,10 +329,7 @@ impl MediaView {
     fn render_body(&mut self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
         self.set_in_tab(ctx.in_tab, cx);
         if let Some(trouble) = ctx.gateway_trouble.or(self.trouble.as_deref()) {
-            return div()
-                .px(px(16.))
-                .child(ui::quiet(trouble.to_owned(), cx))
-                .into_any_element();
+            return crate::panel::layout::message(ctx.host(), ui::quiet(trouble.to_owned(), cx));
         }
         let save = ctx
             .in_tab

@@ -3,7 +3,10 @@ mod tasks;
 
 use self::tasks::Up;
 pub(crate) use self::tasks::render_pull_request_row;
-use super::MarkdownPreview;
+use super::{
+    MarkdownPreview,
+    layout::{AROUND, CardHost},
+};
 use crate::{
     cards::space::entry_icon_and_size,
     icon_tiles,
@@ -65,7 +68,12 @@ pub(super) struct OpenRow {
 }
 
 impl Shell {
-    pub fn render_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_overview(
+        &mut self,
+        host: CardHost,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let new_items = self.side_news(cx);
         let up = self.what_is_up(cx);
         let changes = self.that_opens(CHANGE, cx);
@@ -110,7 +118,8 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .px(px(16.))
+            .px(px(AROUND))
+            .pt(host.top_inset())
             .pb(px(18.))
             .map(|body| {
                 if is_a_space {

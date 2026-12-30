@@ -1,7 +1,11 @@
 use crate::{
     app_state::AppState,
     cards::CardEvent,
-    panel::{AROUND, image_format, overview, reply_menu},
+    panel::{
+        AROUND, image_format,
+        layout::{self, CardHost},
+        overview, reply_menu,
+    },
     theme::{MONO, look},
     ui,
 };
@@ -396,7 +400,12 @@ impl FilesView {
         }
     }
 
-    pub(super) fn render_body(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_body(
+        &mut self,
+        host: CardHost,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let now = self.live.as_ref().map(LiveQuery::now);
         let mut lines = vec![];
         lines.extend(self.render_up(cx));
@@ -404,13 +413,13 @@ impl FilesView {
             let hub = self.hub.read(cx);
             files_note(&hub.index, self.space, hub.is_up_to_date(), now.is())
         });
-        lines.extend(note.map(|note| ui::quiet(note, cx).into_any_element()));
+        lines.extend(note.map(|note| layout::aligned_note(ui::quiet(note, cx))));
         match &now {
             Some(Shows::Here { answer, .. }) => match &**answer {
                 SpaceFiles::Folder { entries } if entries.is_empty() => {
                     self.clear_picture(cx);
                     let nothing = "Nothing is in it yet. Its agent keeps its files here.";
-                    lines.push(ui::quiet(nothing, cx).into_any_element());
+                    lines.push(layout::aligned_note(ui::quiet(nothing, cx)));
                 }
                 SpaceFiles::Folder { entries } => {
                     self.clear_picture(cx);
@@ -427,14 +436,15 @@ impl FilesView {
                     lines.push(
                         div()
                             .px(px(overview::BESIDE_A_ROW))
-                            .py(px(8.))
+                            .pt(px(layout::ITEM_GAP))
+                            .pb(px(8.))
                             .child(file)
                             .into_any_element(),
                     );
                 }
             },
             Some(Shows::NotYet { is_slow: true } | Shows::Before { is_slow: true, .. }) => {
-                lines.push(ui::busy("Loading", cx));
+                lines.push(layout::aligned_note(ui::busy("Loading", cx)));
             }
             _ => {}
         }
@@ -442,6 +452,7 @@ impl FilesView {
             .flex()
             .flex_col()
             .px(px(AROUND - overview::BESIDE_A_ROW))
+            .pt(host.top_inset())
             .pb(px(AROUND))
             .text_size(ui::CONTROL)
             .children(lines);
@@ -613,7 +624,7 @@ mod tests {
                     window
                         .update(cx, |_, window, cx| {
                             view.update(cx, |view, cx| {
-                                let _ = view.render_body(window, cx);
+                                let _ = view.render_body(CardHost::SplitPane, window, cx);
                                 view.picture.clone()
                             })
                         })
@@ -646,7 +657,7 @@ mod tests {
                     window
                         .update(cx, |_, window, cx| {
                             view.update(cx, |view, cx| {
-                                let _ = view.render_body(window, cx);
+                                let _ = view.render_body(CardHost::SplitPane, window, cx);
                                 view.picture
                                     .clone()
                                     .filter(|(sum, _)| *sum != first_picture.0)

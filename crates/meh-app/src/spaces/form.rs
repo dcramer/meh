@@ -918,7 +918,7 @@ impl Render for SpaceForm {
             .flex()
             .flex_col()
             .flex_none()
-            .gap(px(16.))
+            .gap(px(crate::panel::layout::SECTION_GAP))
             .text_size(ui::CONTROL)
             .child(ui::field("Name", &self.name, cx))
             .children(self.render_icon(cx))

@@ -2,6 +2,7 @@ use super::form::{AutomationForm, FormChanged};
 use crate::{
     app_state::AppState,
     cards::CardEvent,
+    panel::layout,
     theme::look,
     ui::{self, Ring as _, Weight},
     ui_inspector::Named as _,
@@ -728,7 +729,7 @@ impl Render for AutomationDetailView {
         div()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(layout::SECTION_GAP))
             .child(self.render_status_bar(&detail, cx))
             .children(self.trouble.as_deref().map(|why| ui::trouble_line(why, cx)))
             .children(self.form.clone())
