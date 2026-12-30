@@ -153,7 +153,7 @@ export class Board {
     });
   }
 
-  async say(person: Person, branch: string, text: string, to?: string, wait?: boolean): Promise<Reply> {
+  async say(person: Person, branch: string, text: string, to?: string, mayWait?: boolean): Promise<Reply> {
     let waiting: Waiting | undefined;
     const reply = await this.answer(person, async (login) => {
       const words = this.checked(text, LONGEST_MESSAGE, "text");
@@ -178,7 +178,7 @@ export class Board {
       const history = earlier.length
         ? `Said there before${left ? `, after ${count(left, "older message")} that \`look\` shows` : ""}:\n${earlier.map((message) => this.showMessage(message)).join("\n")}`
         : "";
-      if (wait && (await this.env.accountOf(person.id).mayWait())) waiting = { agent: agent.id, after: sent, receipt, history };
+      if (mayWait) waiting = { agent: agent.id, after: sent, receipt, history };
       return [receipt, history, waiting ? "" : this.takeNews(agent)];
     });
     return waiting ? { ...reply, waiting } : reply;
@@ -193,7 +193,7 @@ export class Board {
       if (!(await this.env.accountOf(person.id).isSignedIn(person.generation))) throw new Mistake(refusal("signed_out", installUrl(this.env)));
       const waited = this.agents().find(({ id, person: owner }) => id === agent && owner === person.id);
       return [receipt, history, waited ? this.takeNews(waited) : "", isAnswered ? "" : "No answer yet. Carry on: it comes with your next call."];
-    });
+    }, { isCounted: false });
     return reply.isError ? { ...reply, text: `${receipt} ${reply.text}` } : reply;
   }
 
@@ -346,12 +346,13 @@ export class Board {
   private async answer(
     person: Person,
     act: (login: string, repository: Repository) => Promise<string[]>,
+    { isCounted } = { isCounted: true },
   ): Promise<Reply> {
     try {
       const entered = await this.enter(person.id);
       if ("refused" in entered) throw new Mistake(refusal(entered.refused, installUrl(this.env)));
       const { login, repository } = entered;
-      this.limitCalls(person.id);
+      if (isCounted) this.limitCalls(person.id);
       const parts = await act(login, repository);
       return { text: [...parts.filter(Boolean), NOTE].join("\n\n"), repository };
     } catch (error) {

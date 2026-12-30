@@ -32,7 +32,16 @@ export class PostgresObjects<Of extends Core> {
     while (Date.now() < until) {
       const due = await this.query<{ id: string }>("SELECT id FROM gboards_objects WHERE kind = $1 AND alarm_at <= $2 ORDER BY alarm_at LIMIT $3", [this.kind.name, Date.now(), MOST_ALARMS_AT_ONCE]);
       if (!due.length) return;
-      for (const { id } of due) await this.inTurn(Number(id), (kept) => this.change(Number(id), kept, async () => undefined));
+      for (const { id } of due) await this.runDue(Number(id));
+    }
+  }
+
+  private async runDue(id: number) {
+    try {
+      await this.inTurn(id, (kept) => this.change(id, kept, async () => undefined));
+    } catch (error) {
+      console.error("alarm_failed", this.kind.name, id, error);
+      await this.query("UPDATE gboards_objects SET alarm_at = $3 WHERE kind = $1 AND id = $2", [this.kind.name, id, Date.now() + RETRY_MS]);
     }
   }
 
@@ -60,7 +69,7 @@ export class PostgresObjects<Of extends Core> {
       await this.load(id, kept);
       if (kept.alarmAt !== null && kept.alarmAt <= Date.now()) {
         await this.runAlarm(id, kept);
-        if (!(await this.save(id, kept))) kept.isLoaded = false;
+        await this.save(id, kept);
         if (!kept.isLoaded) await this.load(id, kept);
       }
       let result: { value: T } | { error: unknown };
@@ -73,7 +82,6 @@ export class PostgresObjects<Of extends Core> {
         if ("error" in result) throw result.error;
         return result.value;
       }
-      kept.isLoaded = false;
       await new Promise((resolve) => setTimeout(resolve, Math.random() * 20 * tries));
     }
     throw new Error(`${this.kind.name} ${id} changed too often elsewhere`);
@@ -95,6 +103,7 @@ export class PostgresObjects<Of extends Core> {
       [this.kind.name, id, kept.isLoaded ? kept.version : null],
     );
     if (kept.isLoaded && (saved?.version ?? null) === kept.version) return;
+    kept.isLoaded = false;
     kept.database.load(saved?.data ?? undefined);
     kept.core.reload();
     kept.database.markSaved();
@@ -104,8 +113,9 @@ export class PostgresObjects<Of extends Core> {
   }
 
   private async save(id: number, kept: Kept<Of>): Promise<boolean> {
+    if (!kept.database.isCleared && !kept.database.hasChanged && kept.alarmAt === kept.savedAlarmAt) return true;
+    kept.isLoaded = false;
     if (kept.database.isCleared) return this.remove(id, kept);
-    if (!kept.database.hasChanged && kept.alarmAt === kept.savedAlarmAt) return true;
     const version = randomUUID();
     const saved = await this.query(
       kept.version === null
@@ -117,6 +127,7 @@ export class PostgresObjects<Of extends Core> {
     kept.database.markSaved();
     kept.savedAlarmAt = kept.alarmAt;
     kept.version = version;
+    kept.isLoaded = true;
     return true;
   }
 
@@ -125,7 +136,6 @@ export class PostgresObjects<Of extends Core> {
       const removed = await this.query("DELETE FROM gboards_objects WHERE kind = $1 AND id = $2 AND version = $3 RETURNING version", [this.kind.name, id, kept.version]);
       if (!removed.length) return false;
     }
-    kept.isLoaded = false;
     kept.version = null;
     return true;
   }

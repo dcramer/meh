@@ -24,7 +24,7 @@ await build({
   banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
   logLevel: "warning",
 });
-write(`${FUNCTION}/.vc-config.json`, { runtime: "nodejs24.x", handler: "index.mjs", launcherType: "Nodejs", shouldAddHelpers: false, supportsResponseStreaming: true, maxDuration: 90 });
+write(`${FUNCTION}/.vc-config.json`, { runtime: "nodejs24.x", handler: "index.mjs", launcherType: "Nodejs", shouldAddHelpers: false, supportsResponseStreaming: true, maxDuration: 300 });
 write(`${OUT}/config.json`, {
   version: 3,
   routes: [{ src: "/[^/]+\\.(?:js|css|svg|ico)", headers, continue: true }, { handle: "filesystem" }, { src: "/.*", dest: "/index" }],
