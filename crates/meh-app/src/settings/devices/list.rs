@@ -19,7 +19,6 @@ use meh_client::{
 };
 use meh_link::{
     api::devices::DeviceIs,
-    pairing::DeviceKind,
     system_load::{ResourcePressure, SystemLoad},
 };
 use meh_proto::{id::DeviceId, thread::State};
@@ -85,11 +84,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let gateway = self.gateway(cx);
         let mut all: Vec<_> = hub.index.state.devices.iter().collect();
-        all.retain(|(id, device)| {
-            Some(**id) == gateway
-                || device.kind == DeviceKind::Computer
-                || hub.index.workers.contains_key(id)
-        });
+        all.retain(|(id, _)| Some(**id) == gateway || devices::is_worker(&hub.index, **id));
         all.sort_by_key(|(id, device)| (Some(**id) != gateway, device.name.to_lowercase()));
         all.into_iter().map(|(id, _)| *id).collect()
     }

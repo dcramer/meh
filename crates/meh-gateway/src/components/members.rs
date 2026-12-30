@@ -134,7 +134,7 @@ pub fn may_settle(step: &Step, caller: &Caller, device: DeviceId) -> Result<()> 
     step.beyond_doubt(caller)?;
     not_itself(caller.device(), device)?;
     if caller.device() != step.own() && !may_answer(step.settings()).contains(&caller.device()) {
-        let why = "only a trusted app or phone with admin access can settle that";
+        let why = "only a desktop app or phone with permission to change devices can answer that";
         return Err(GatewayError::Worker(why.into()));
     }
     Ok(())

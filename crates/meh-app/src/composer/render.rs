@@ -80,7 +80,7 @@ impl Shell {
                 .py(px(12.))
                 .flex()
                 .justify_center()
-                .child(ui::quiet("This device can't start or answer threads.", cx))
+                .child(ui::quiet("This app can only read threads.", cx))
                 .into_any_element();
         }
         if let Some(thread) = self.expired(cx) {

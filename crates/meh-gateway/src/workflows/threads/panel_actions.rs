@@ -140,7 +140,7 @@ fn wants(view: &View, caller: &Caller, (thread, by): (ThreadId, &str), say: Say)
         Say::Choose { choice } => {
             if !view.may(caller, Scope::Admin) {
                 return Err(refused(
-                    "that's turned off for this device. Turn on admin access under Settings, then Devices",
+                    "that's turned off for this device. Turn it on under Settings, then Devices, on another device",
                 ));
             }
             let by = by.to_owned();

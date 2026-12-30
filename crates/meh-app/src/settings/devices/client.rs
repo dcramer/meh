@@ -25,7 +25,7 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let hub = self.hub.read(cx);
         let is_own = id == hub.device;
-        let can_edit_scopes = !is_own && hub.is_trusted_admin();
+        let can_edit_scopes = devices::can_change_scopes(&hub.index, hub.device, id);
         let suspended = self.suspended(id, cx);
         let kind = devices::client_kind_label(device.kind);
         let is_known = hub.index.apps.contains_key(&id) && suspended.is_none();
@@ -36,6 +36,7 @@ impl Shell {
             joined(&[kind.to_owned(), seen.unwrap_or_default()])
         };
         let app_info = hub.index.apps.get(&id).cloned();
+        let client_switches = devices::client_switches(&hub.index, id);
         let head = Head::new(device.name.clone())
             .below(self.at, &cx.weak_entity(), cx)
             .about(ui::quiet(about, cx));
@@ -46,12 +47,10 @@ impl Shell {
         let asks = self.asks_here(cx).into_iter().filter(|it| it.device == id);
         let mut waiting: Vec<_> = asks.map(|it| self.ask_row(it, cx)).collect();
         waiting.extend(suspended.map(|why| self.suspended_row(id, why, cx)));
-        let switches: Vec<_> = its
-            .switches
-            .iter()
-            .filter_map(|(&scope, &on)| {
-                let (name, detail) = devices::scope_words(scope)?;
-                let switch = ui::switch(name, name, on, cx)
+        let switches: Vec<_> = client_switches
+            .into_iter()
+            .map(|item| {
+                let switch = ui::switch(item.title, item.title, item.on, cx)
                     .when(!can_edit_scopes, |switch| {
                         switch
                             .opacity(0.5)
@@ -62,13 +61,16 @@ impl Shell {
                         switch.on_click(cx.listener(move |shell, _, _, cx| {
                             let turned = TurnScope {
                                 device: id,
-                                scope,
-                                on: !on,
+                                scope: item.scope,
+                                on: !item.on,
                             };
                             shell.change(turned, cx)
                         }))
                     });
-                Some(Row::new(name).detail(detail).control(switch).render(cx))
+                Row::new(item.title)
+                    .detail(item.detail)
+                    .control(switch)
+                    .render(cx)
             })
             .collect();
         let mut details = vec![];
@@ -108,10 +110,7 @@ impl Shell {
                         .flex_col()
                         .gap(px(8.))
                         .child(section)
-                        .child(ui::quiet(
-                            "Change what this app may do on another admin device.",
-                            cx,
-                        ))
+                        .child(ui::quiet("Change this on another device.", cx))
                         .into_any_element(),
                 );
             } else {

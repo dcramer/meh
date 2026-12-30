@@ -55,12 +55,7 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
         }
         Place::Device(id) => {
             let its = index.device(id);
-            let is_worker = index.workers.contains_key(&id)
-                || state
-                    .devices
-                    .get(&id)
-                    .is_some_and(|d| d.kind == meh_link::pairing::DeviceKind::Computer);
-            if is_worker {
+            if devices::is_worker(index, id) {
                 Preview {
                     facts: vec![("State", devices::in_a_word(its.is).into())],
                     near_is: "Latest threads",

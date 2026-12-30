@@ -75,7 +75,7 @@ async fn an_admin_turns_scopes_for_any_other_client_and_the_log_says_so() {
     .await
     .unwrap_err();
     assert!(
-        script_settles.to_string().contains("trusted app or phone"),
+        script_settles.to_string().contains("app or phone"),
         "{script_settles}"
     );
     settle_question(

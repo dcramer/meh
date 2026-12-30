@@ -185,12 +185,12 @@ impl NewDevice {
 
     pub fn has_paired(&self, devices: &BTreeMap<DeviceId, Device>) -> Option<Vec<DeviceId>> {
         let is_waiting = matches!(self.view, View::Computer | View::Link | View::Phone);
-        let is_an_app =
-            |device: &Device| matches!(device.kind, DeviceKind::App | DeviceKind::Phone);
         let new = devices.iter().filter(|(id, _)| !self.known.contains(id));
-        let apps = new.filter(|(_, device)| is_an_app(device));
-        let apps: Vec<_> = apps.map(|(id, _)| *id).collect();
-        (is_waiting && !apps.is_empty()).then_some(apps)
+        let clients: Vec<_> = new
+            .filter(|(_, device)| device.kind.is_client())
+            .map(|(id, _)| *id)
+            .collect();
+        (is_waiting && !clients.is_empty()).then_some(clients)
     }
 }
 

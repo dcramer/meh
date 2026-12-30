@@ -311,9 +311,7 @@ fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
         Place::Keys,
     ];
     let devices = state.devices.iter().map(|(&id, device)| {
-        let label = if index.workers.contains_key(&id)
-            || device.kind == meh_link::pairing::DeviceKind::Computer
-        {
+        let label = if crate::devices::is_worker(index, id) {
             "Device"
         } else {
             crate::devices::client_kind_label(device.kind)

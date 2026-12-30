@@ -40,7 +40,7 @@ impl Shell {
         if !can_admin {
             content.push(
                 ui::quiet(
-                    "Admin access is turned off for this device. Change it on another admin device to edit these settings.",
+                    "This app can't change these settings. Allow it on another device, under Settings, then Devices.",
                     cx,
                 )
                 .into_any_element(),

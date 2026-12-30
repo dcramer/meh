@@ -73,6 +73,11 @@ impl DeviceKind {
         }
     }
 
+    pub fn default_may(self, scope: Scope) -> bool {
+        let scope = scope.effective();
+        self.fixed_scopes().contains(&scope) || self.default_scopes().contains(&scope)
+    }
+
     pub fn scopes(self) -> &'static [Scope] {
         use Scope::{Admin, Install, Manage, Member, Operate, Read, Work};
         match self {

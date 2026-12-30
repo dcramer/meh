@@ -925,30 +925,11 @@ impl AppState {
     }
 
     pub fn may(&self, scope: meh_link::api::Scope) -> bool {
-        let scope = scope.effective();
-        self.board
-            .index
-            .state
-            .devices
-            .get(&self.device)
-            .map_or_else(
-                || {
-                    DeviceKind::App.default_scopes().contains(&scope)
-                        || DeviceKind::App.fixed_scopes().contains(&scope)
-                },
-                |device| device.may(scope),
-            )
+        meh_client::devices::may(&self.board.index, self.device, DeviceKind::App, scope)
     }
 
     pub fn is_trusted_admin(&self) -> bool {
-        self.may(meh_link::api::Scope::Admin)
-            && self
-                .board
-                .index
-                .state
-                .devices
-                .get(&self.device)
-                .is_some_and(|device| device.concerns.is_empty() && device.suspended.is_none())
+        meh_client::devices::is_trusted_admin(&self.board.index, self.device)
     }
 
     fn alert_at_the_door(&mut self, device: DeviceId, cx: &mut Context<Self>) {

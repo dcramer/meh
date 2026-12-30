@@ -239,14 +239,7 @@ impl Shell {
 
     pub(super) fn is_a_client(&self, id: DeviceId, cx: &App) -> bool {
         let hub = self.hub.read(cx);
-        self.gateway(cx) != Some(id)
-            && !hub.index.workers.contains_key(&id)
-            && hub
-                .index
-                .state
-                .devices
-                .get(&id)
-                .is_some_and(|its| its.kind != DeviceKind::Computer)
+        self.gateway(cx) != Some(id) && devices::is_client(&hub.index, id)
     }
 
     pub(crate) fn gateway(&self, cx: &App) -> Option<DeviceId> {
@@ -720,11 +713,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let gateway = self.gateway(cx);
         let mut apps: Vec<_> = hub.index.state.devices.iter().collect();
-        apps.retain(|(id, device)| {
-            Some(**id) != gateway
-                && device.kind != DeviceKind::Computer
-                && !hub.index.workers.contains_key(id)
-        });
+        apps.retain(|(id, _)| Some(**id) != gateway && devices::is_client(&hub.index, **id));
         apps.sort_by_key(|(id, device)| (**id != hub.device, device.name.to_lowercase()));
         apps.into_iter().map(|(id, _)| *id).collect()
     }
@@ -986,18 +975,19 @@ impl Shell {
             ));
         }
         let is_suspended = hub.index.device(id).is == DeviceIs::Suspended;
-        if can_trust_act {
+        let can_manage = devices::can_manage_device(&hub.index, hub.device, self.gateway(cx), id);
+        if can_manage {
             if is_suspended {
                 lines.push(Line::new("Unblock", move |shell, _, cx| {
                     shell.change(resumes(id), cx);
                 }));
-            } else if !is_gateway && !own {
+            } else {
                 lines.push(Line::new("Block", move |shell, _, cx| {
                     shell.change(SuspendDevice { device: id }, cx);
                 }));
             }
         }
-        if !is_gateway && (own || can_trust_act) {
+        if own || can_manage {
             lines.push(Line {
                 danger: true,
                 ..Line::new("Remove…", move |shell, window, cx| {
@@ -1026,11 +1016,12 @@ impl Shell {
             "This app forgets your threads and has to be set up again. The threads carry on. It's your only app, so you'll need a link from {}. Run this there:",
             hub.gateway_name()
         );
+        let is_worker = devices::is_worker(&hub.index, id);
         let what = if id == hub.device && is_only_one {
             &needs_a_code
         } else if id == hub.device {
             "This app forgets your threads and has to be set up again. The threads carry on."
-        } else if device.kind != DeviceKind::Computer {
+        } else if !is_worker {
             "It's cut off right away. You can add it again later."
         } else {
             "It's cut off right away, and forgets the keys your gateway lent it. You can add it again later. meh stays on it, with its threads and its own sign-ins. To sign out and remove meh there too, run these on it, in this order:"
@@ -1039,7 +1030,7 @@ impl Shell {
         if id == hub.device && is_only_one {
             sign_outs.push(("meh".to_owned(), "meh setup code".to_owned()));
         }
-        if device.kind == DeviceKind::Computer {
+        if is_worker {
             sign_outs = compose::sign_outs_on(&hub.index, id);
             sign_outs.push(("meh".to_owned(), UNINSTALL.to_owned()));
         }

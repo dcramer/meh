@@ -194,6 +194,79 @@ pub fn seen(app: &DeviceState, now: u64) -> String {
     }
 }
 
+pub fn is_worker(index: &Index, id: DeviceId) -> bool {
+    index.workers.contains_key(&id)
+        || index
+            .state
+            .devices
+            .get(&id)
+            .is_some_and(|device| device.kind == DeviceKind::Computer || device.gateway.is_some())
+}
+
+pub fn is_client(index: &Index, id: DeviceId) -> bool {
+    index.state.devices.contains_key(&id) && !is_worker(index, id)
+}
+
+pub fn may(
+    index: &Index,
+    device: DeviceId,
+    fallback_kind: DeviceKind,
+    scope: meh_link::api::Scope,
+) -> bool {
+    index.state.devices.get(&device).map_or_else(
+        || fallback_kind.default_may(scope),
+        |its| its.suspended.is_none() && its.may(scope),
+    )
+}
+
+pub fn is_trusted_admin(index: &Index, device: DeviceId) -> bool {
+    index.state.devices.get(&device).is_some_and(|its| {
+        its.suspended.is_none() && its.concerns.is_empty() && its.may(meh_link::api::Scope::Admin)
+    })
+}
+
+pub fn can_change_scopes(index: &Index, own: DeviceId, target: DeviceId) -> bool {
+    own != target && is_trusted_admin(index, own) && is_client(index, target)
+}
+
+pub fn can_manage_device(
+    index: &Index,
+    own: DeviceId,
+    gateway: Option<DeviceId>,
+    target: DeviceId,
+) -> bool {
+    own != target
+        && is_trusted_admin(index, own)
+        && index.state.devices.get(&target).is_some_and(|device| {
+            gateway.map_or_else(|| device.gateway.is_none(), |gw| gw != target)
+        })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClientSwitch {
+    pub scope: meh_link::api::Scope,
+    pub title: &'static str,
+    pub detail: &'static str,
+    pub on: bool,
+}
+
+pub fn client_switches(index: &Index, id: DeviceId) -> Vec<ClientSwitch> {
+    index
+        .device(id)
+        .switches
+        .iter()
+        .filter_map(|(&scope, &on)| {
+            let (title, detail) = scope_words(scope)?;
+            Some(ClientSwitch {
+                scope,
+                title,
+                detail,
+                on,
+            })
+        })
+        .collect()
+}
+
 pub fn client_kind_label(kind: DeviceKind) -> &'static str {
     match kind {
         DeviceKind::App => "Desktop app",
@@ -794,5 +867,112 @@ pub(crate) mod tests {
         let words = format!("0.4.4 didn't work. {sentence}. It'll try again within a day.");
         assert_eq!(bench.waits(first), words);
         assert_eq!((says.can, says.has_failed()), (Some(Act::TryAgain), true));
+    }
+
+    #[test]
+    fn worker_and_client_partition_and_admin_checks_agree() {
+        use meh_link::{
+            api::Scope,
+            keys::DeviceKey,
+            pairing::Bytes,
+            shared::{Device, Gateway},
+            trust_alert::TrustAlert,
+        };
+
+        let mut bench = Bench::new();
+        let (gateway, worker) = (bench.first, bench.second);
+        bench.index.state.devices.get_mut(&gateway).unwrap().gateway = Some(Gateway {
+            addresses: vec![],
+            on_a_vpn: vec![],
+            only_lead_out: vec![],
+            certificate: Bytes(vec![0; 32]),
+        });
+        let app = DeviceId::made_at(3);
+        let phone = DeviceId::made_at(4);
+        let script = DeviceId::made_at(5);
+        bench.index.state.devices.insert(
+            app,
+            Device::new(
+                "Mac".into(),
+                DeviceKind::App,
+                DeviceKey::generate().public(),
+            ),
+        );
+        bench.index.state.devices.insert(
+            phone,
+            Device::new(
+                "iPhone".into(),
+                DeviceKind::Phone,
+                DeviceKey::generate().public(),
+            ),
+        );
+        bench.index.state.devices.insert(
+            script,
+            Device::new(
+                "CI".into(),
+                DeviceKind::Script,
+                DeviceKey::generate().public(),
+            ),
+        );
+
+        for id in [gateway, worker] {
+            assert!(is_worker(&bench.index, id));
+            assert!(!is_client(&bench.index, id));
+        }
+        for id in [app, phone, script] {
+            assert!(!is_worker(&bench.index, id));
+            assert!(is_client(&bench.index, id));
+        }
+
+        assert!(is_trusted_admin(&bench.index, app));
+        assert!(!is_trusted_admin(&bench.index, phone));
+        assert!(can_change_scopes(&bench.index, app, phone));
+        assert!(!can_change_scopes(&bench.index, app, app));
+        assert!(!can_change_scopes(&bench.index, app, worker));
+        assert!(can_manage_device(&bench.index, app, Some(gateway), worker));
+        assert!(!can_manage_device(
+            &bench.index,
+            app,
+            Some(gateway),
+            gateway
+        ));
+        assert!(!can_manage_device(&bench.index, app, None, gateway));
+        assert!(!can_manage_device(&bench.index, app, Some(gateway), app));
+
+        bench
+            .index
+            .state
+            .devices
+            .get_mut(&phone)
+            .unwrap()
+            .turn(Scope::Admin, true);
+        assert!(is_trusted_admin(&bench.index, phone));
+        assert!(can_change_scopes(&bench.index, phone, app));
+        assert!(can_manage_device(&bench.index, phone, Some(gateway), app));
+
+        bench
+            .index
+            .state
+            .devices
+            .get_mut(&phone)
+            .unwrap()
+            .concerns
+            .insert(TrustAlert::Joined, 1);
+        assert!(!is_trusted_admin(&bench.index, phone));
+        assert!(!can_change_scopes(&bench.index, phone, app));
+
+        let switches = client_switches(&bench.index, app);
+        assert_eq!(switches.len(), 3);
+        assert!(switches.iter().all(|item| item.on));
+
+        let unknown = DeviceId::made_at(99);
+        assert!(may(&bench.index, unknown, DeviceKind::App, Scope::Admin));
+        assert!(!may(&bench.index, unknown, DeviceKind::Phone, Scope::Admin));
+        assert!(may(
+            &bench.index,
+            unknown,
+            DeviceKind::Phone,
+            Scope::Operate
+        ));
     }
 }

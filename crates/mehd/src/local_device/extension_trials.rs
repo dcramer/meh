@@ -360,7 +360,7 @@ impl LocalDevice {
                 || !device.concerns.is_empty()
                 || (!device.may(meh_link::api::Scope::Admin) && device.gateway.is_none())
         }) {
-            return Err("only a trusted admin device can agree to that".to_owned());
+            return Err("this device can't agree to that".to_owned());
         }
         let _changing = self.0.trials.changing.lock().await;
         let trying = self.worker().summary(thread).map_err(error_string)?.trying;
