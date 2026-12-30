@@ -21,6 +21,7 @@ pub const VIDEO: &str = "/video/";
 pub const PREVIEW: &str = "/preview/";
 pub const LIGHT: &str = "/light/";
 pub const ORIGINAL: &str = "/blob/";
+pub const ICON: &str = "/icon/";
 pub const RANGE_CHUNK_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_VIDEO_PART_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_OLD_WORKER_SKIP: u64 = 20 * 1024 * 1024;
@@ -66,6 +67,15 @@ pub enum MediaRoute {
     Preview(Which),
     Light(Which),
     Blob(Which),
+    Icon(String),
+}
+
+fn is_icon_sum(sum: &str) -> bool {
+    !sum.is_empty()
+        && sum.len() <= 128
+        && sum
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
 pub fn parse_route(path: &str) -> Option<MediaRoute> {
@@ -83,6 +93,9 @@ pub fn parse_route(path: &str) -> Option<MediaRoute> {
     }
     if let Some(which) = path.strip_prefix(ORIGINAL).and_then(Which::read) {
         return Some(MediaRoute::Blob(which));
+    }
+    if let Some(sum) = path.strip_prefix(ICON).filter(|sum| is_icon_sum(sum)) {
+        return Some(MediaRoute::Icon(sum.to_owned()));
     }
     None
 }
@@ -572,6 +585,13 @@ mod tests {
             parse_route(&format!("/video/file/{thread}/a.mp4/../secret")),
             None
         );
+        assert_eq!(
+            parse_route("/icon/abc123_def-0"),
+            Some(MediaRoute::Icon("abc123_def-0".into()))
+        );
+        assert_eq!(parse_route("/icon/"), None);
+        assert_eq!(parse_route("/icon/../secret"), None);
+        assert_eq!(parse_route("/icon/a/b"), None);
     }
 
     #[test]

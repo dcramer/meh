@@ -300,6 +300,7 @@ final class ProjectIcons {
 struct ProjectIconView: View {
     let icon: ProjectIconInfo?
     var size: CGFloat = Size.projectTile
+    var onInverted: Bool = false
     @Environment(\.look) private var look
 
     private var isSpace: Bool { icon?.kind == "space" }
@@ -312,10 +313,11 @@ struct ProjectIconView: View {
         Group {
             if let icon, isSpace || icon.kind == "monogram", let label = icon.label {
                 if let sum = icon.imageSum, let uiImage = ProjectIcons.shared.image(sum) {
-                    let fades = look.isDark ? (icon.fadesOnDark ?? false) : (icon.fadesOnLight ?? false)
+                    let isDarkSurface = onInverted ? !look.isDark : look.isDark
+                    let fades = isDarkSurface ? (icon.fadesOnDark ?? false) : (icon.fadesOnLight ?? false)
                     if fades {
                         shape
-                            .fill(look.text)
+                            .fill(onInverted ? look.ink : look.text)
                             .overlay {
                                 Image(uiImage: uiImage)
                                     .resizable()

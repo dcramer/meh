@@ -287,10 +287,18 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .subthread-badge { display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--faint); }
 .subthread-badge .icon { width: 13px; height: 13px; stroke: currentColor; }
 .subthread-badge .icon.is-filled { fill: currentColor; stroke: none; }
-.project-tile { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; overflow: hidden; border-radius: 3.75px; background: var(--tile-bg); color: var(--tile-fg); font-size: 8.5px; font-weight: 600; line-height: 1; letter-spacing: -0.02em; user-select: none; -webkit-user-select: none; }
+.project-tile { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; overflow: hidden; border-radius: 3.75px; background: var(--tile-bg); color: var(--tile-fg); font-size: 8.5px; font-weight: 600; line-height: 1; letter-spacing: -0.02em; user-select: none; -webkit-user-select: none; pointer-events: none; }
 .project-tile.is-pair { font-size: 7.5px; }
 .project-tile.is-chat { background: var(--raise-2); color: var(--quiet); }
 .project-tile.is-chat .icon { width: 10px; height: 10px; stroke: currentColor; }
+.project-tile.has-image { background: transparent; }
+.project-tile.has-image > .project-tile-label { display: none; }
+.project-tile-img { width: 0; height: 0; opacity: 0; pointer-events: none; }
+.project-tile.has-image > .project-tile-img { width: 100%; height: 100%; object-fit: cover; opacity: 1; }
+:root:not([data-theme="light"]) .project-tile.has-image.fades-dark,
+:root[data-theme="light"] .project-tile.has-image.fades-light { background: var(--text); }
+:root:not([data-theme="light"]) .project-tile.has-image.fades-dark > .project-tile-img,
+:root[data-theme="light"] .project-tile.has-image.fades-light > .project-tile-img { width: 72%; height: 72%; object-fit: contain; }
 .subthread-sep { width: 1px; height: 10px; background: var(--line); flex: none; }
 .subthread-tail { display: inline-flex; align-items: center; gap: 7px; }
 .subthread-pr { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }

@@ -250,6 +250,7 @@ fn render(index: &Index, form: &OpenForm, can_operate: bool) -> Value {
     let group_label = active_group
         .clone()
         .unwrap_or_else(|| "No group".to_owned());
+    let icons = meh_client::project_icon::all(&index.state.projects);
     let linked_projects: Vec<Value> = spaces::linkable(index, form.new.group.as_ref())
         .into_iter()
         .map(|(id, name)| {
@@ -257,6 +258,7 @@ fn render(index: &Index, form: &OpenForm, can_operate: bool) -> Value {
                 "id": id,
                 "name": name,
                 "selected": form.new.linked_projects.contains(&id),
+                "project_icon": icons.get(&id).map(view::project_icon_json),
             })
         })
         .collect();

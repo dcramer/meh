@@ -10,6 +10,7 @@ struct SpaceFormProject: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let selected: Bool
+    let projectIcon: ProjectIconInfo?
 }
 
 struct SpaceFormState: Codable, Equatable, Sendable {
@@ -257,6 +258,9 @@ struct SpaceFormSheet: View {
                         HStack(spacing: 6) {
                             if project.selected {
                                 Icon(name: "check", size: 13)
+                            }
+                            if let icon = project.projectIcon {
+                                ProjectIconView(icon: icon, size: 16, onInverted: project.selected)
                             }
                             Text(project.name)
                                 .font(.sans(Size.control, project.selected ? .medium : .regular))

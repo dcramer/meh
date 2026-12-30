@@ -2482,3 +2482,130 @@ async fn refresh_file_updates_open_markdown_image_and_gallery_with_fresh_blob_id
         .to_owned();
     assert_ne!(vid_id2, vid_id1);
 }
+
+#[tokio::test]
+async fn serves_project_icons_from_gateway_and_local_cache() {
+    use crate::link::{BoxFuture, Fake, Since, Told};
+    use meh_link::{
+        api::{
+            Endpoint as _, ThreadNews, endpoint::File, icons::GetIcon, screen::FollowScreen,
+            terminals::TerminalNews, threads::SearchThreads,
+        },
+        client::Paired,
+        pairing::Bytes,
+        search::Results,
+    };
+    use meh_proto::id::DeviceId;
+
+    struct IconGateway {
+        paired: Paired,
+        sum: String,
+        png: Vec<u8>,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl Fake for IconGateway {
+        fn paired(&self) -> &Paired {
+            &self.paired
+        }
+
+        fn ask(&self, _: &'static str, _: Value) -> BoxFuture<Result<Value, ClientError>> {
+            Box::pin(async { Ok(json!({})) })
+        }
+
+        fn file(&self, name: &'static str, body: Value) -> BoxFuture<Result<File, ClientError>> {
+            if name == GetIcon::NAME && body["sum"].as_str() == Some(self.sum.as_str()) {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                let png = self.png.clone();
+                return Box::pin(async move {
+                    Ok(File {
+                        mime: "image/png".into(),
+                        bytes: Bytes(png),
+                    })
+                });
+            }
+            Box::pin(async {
+                Err(ClientError::Refused {
+                    code: ErrorCode::Gone,
+                    message: "not found".into(),
+                })
+            })
+        }
+
+        fn follow(&self) -> UnboundedReceiver<Told> {
+            unreachable!()
+        }
+
+        fn follow_thread(&self, _: ThreadId, _: Since) -> UnboundedReceiver<ThreadNews> {
+            let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            rx
+        }
+
+        fn frame(&self, _: &FollowScreen) -> Option<meh_link::api::Frame> {
+            None
+        }
+
+        fn search(&self, _: &SearchThreads) -> UnboundedReceiver<Result<Results, ClientError>> {
+            unreachable!()
+        }
+
+        fn follow_terminal(&self, _: DeviceId, _: &str) -> UnboundedReceiver<TerminalNews> {
+            unreachable!()
+        }
+    }
+
+    let png = b"\x89PNG\r\n\x1a\nICON".to_vec();
+    let sum = meh_link::icons::sum_of(&png);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let gateway = Arc::new(IconGateway {
+        paired: Paired {
+            device: DeviceId::made_at(1),
+            gateway: DeviceId::made_at(2),
+            gateway_key: DeviceKey::generate().public(),
+            gateway_name: "atlas".into(),
+            addresses: vec![],
+            certificate: Bytes(vec![]),
+        },
+        sum: sum.clone(),
+        png: png.clone(),
+        calls: calls.clone(),
+    });
+    let link = Link::fake(gateway, tokio::runtime::Handle::current());
+
+    let mut threads = Threads::new();
+    let thread = threads.thread("Space", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.board.link = Some(link);
+    bench.page.open(&bench.board, thread, None);
+
+    let serve_icon = |serves: Serves, sum: &str| {
+        let path = format!("/icon/{sum}");
+        async move {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            serves.media(&path, move |found| {
+                let _ = tx.send(found);
+            });
+            meh_testing::soon(rx).await.unwrap()
+        }
+    };
+
+    let fetched = serve_icon(bench.page.serves().clone(), &sum).await.unwrap();
+    assert_eq!(fetched, ("image/png".to_owned(), png.clone()));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+    let gone = serve_icon(bench.page.serves().clone(), "0000000000000000").await;
+    assert_eq!(gone, Err(NotShown::Cleared));
+
+    bench.page.close();
+    let cached = serve_icon(bench.page.serves().clone(), &sum).await.unwrap();
+    assert_eq!(cached, ("image/png".to_owned(), png));
+    assert_eq!(
+        calls.load(Ordering::Relaxed),
+        1,
+        "cached icon is served offline without hitting the gateway"
+    );
+
+    let missing = serve_icon(bench.page.serves().clone(), "0000000000000000").await;
+    assert_eq!(missing, Err(NotShown::NotNow));
+}

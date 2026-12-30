@@ -2226,8 +2226,9 @@ pub(crate) mod tests {
         assert_eq!(children[&chat_thread].title, "songs-of-syx");
         assert_eq!(
             children[&chat_thread].project,
-            Some(subthreads::SubthreadProject::Chat {
+            Some(subthreads::SubthreadProject {
                 name: "Chats".into(),
+                icon: ProjectIcon::Chat,
             })
         );
         assert_eq!(

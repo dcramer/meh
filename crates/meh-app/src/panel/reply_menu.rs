@@ -283,6 +283,7 @@ pub(crate) fn menu_lines(
     let mut lines = vec![CardMenuLine {
         label: "Reply".to_owned(),
         icon: Some("reply"),
+        project_icon: None,
         on: false,
         danger: false,
         run: Rc::new(move |window, cx| {
@@ -294,6 +295,7 @@ pub(crate) fn menu_lines(
         lines.push(CardMenuLine {
             label,
             icon: Some("copy"),
+            project_icon: None,
             on: false,
             danger: false,
             run: Rc::new(move |window, cx| on_copy(text.clone(), window, cx)),

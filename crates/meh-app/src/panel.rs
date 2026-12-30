@@ -1724,9 +1724,10 @@ fn menu_lines_from(lines: &[crate::cards::CardMenuLine]) -> Vec<MenuLine> {
                 on: line.on,
                 danger: line.danger,
                 icon: line.icon,
-                sits: match line.icon {
-                    Some(_) => Sits::First,
-                    None => Sits::default(),
+                project_icon: line.project_icon.clone(),
+                sits: match line.icon.is_some() || line.project_icon.is_some() {
+                    true => Sits::First,
+                    false => Sits::default(),
                 },
                 ..MenuLine::new(line.label.clone(), move |_, window, cx| {
                     run(window, cx);

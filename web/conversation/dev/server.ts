@@ -171,6 +171,13 @@ export async function serve({ port = 0 } = {}) {
         ? replyMedia(blob.mime, blob.isBase64 ? Buffer.from(blob.body, "base64") : Buffer.from(blob.body), sec)
         : reply(404, "text/plain", "No such file");
     }
+    if (url.pathname.startsWith("/icon/")) {
+      const sum = decodeURIComponent(url.pathname.slice("/icon/".length));
+      if (!sum || sum.includes("/") || sum.startsWith("missing-")) return reply(404, "text/plain", "No such icon");
+      return void readFile(here("pawn.png")).then((body) =>
+        reply(200, "image/png", body, { "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'" }),
+      );
+    }
     if (/^\/(?:blob|preview|light)\//.test(url.pathname)) {
       const isPreview = url.pathname.startsWith("/preview/");
       const id = decodeURIComponent(url.pathname.split("/")[3]!);

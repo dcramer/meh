@@ -756,6 +756,7 @@ function setAway() {
   mood.cutOff = now?.says ?? null;
   stopClock(awaySince, now?.since_ms ?? null);
   if (mood.isAway !== isAway || mood.cutOff !== cutOff) moodChanged();
+  if (cutOff !== null && mood.cutOff === null) triesAgain();
   root.toggleAttribute("data-away", mood.isAway);
   root.toggleAttribute("data-cut-off", mood.cutOff !== null);
 }

@@ -9,18 +9,28 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const PROJECT_TINT_COUNT: u8 = 6;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ProjectIcon"))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProjectIcon {
     Monogram {
         label: String,
         tint: u8,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
         image: Option<Icon>,
     },
     Chat,
 }
 
 impl ProjectIcon {
+    pub fn fallback(name: &str) -> Self {
+        Self::Monogram {
+            label: "?".to_owned(),
+            tint: tint_of(name),
+            image: None,
+        }
+    }
+
     pub fn for_project(project: &Project) -> Self {
         let tokens = tokenize(&project.name);
         let label = custom_label(project).unwrap_or_else(|| primary_label(&tokens, &project.name));

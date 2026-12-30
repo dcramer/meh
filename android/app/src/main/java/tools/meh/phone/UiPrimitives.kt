@@ -195,7 +195,7 @@ object ProjectIcons {
 }
 
 @Composable
-fun ProjectIconView(icon: JSONObject?, size: Dp = Size.projectTile) {
+fun ProjectIconView(icon: JSONObject?, size: Dp = Size.projectTile, onInverted: Boolean = false) {
     val look = LocalLook.current
     val isSpace = icon?.str("kind") == "space"
     val shape = RoundedCornerShape((size.value * 0.25f).coerceIn(3f, 8f).dp)
@@ -204,10 +204,11 @@ fun ProjectIconView(icon: JSONObject?, size: Dp = Size.projectTile) {
             val imageSum = icon.str("image_sum")
             val bitmap = imageSum.takeIf { it.isNotEmpty() }?.let { ProjectIcons.brought[it] }
             if (bitmap != null) {
-                val fades = if (look.isDark) icon.bool("fades_on_dark") else icon.bool("fades_on_light")
+                val isDarkSurface = if (onInverted) !look.isDark else look.isDark
+                val fades = if (isDarkSurface) icon.bool("fades_on_dark") else icon.bool("fades_on_light")
                 if (fades) {
                     Box(
-                        Modifier.fillMaxSize().background(look.text, shape),
+                        Modifier.fillMaxSize().background(if (onInverted) look.ink else look.text, shape),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(

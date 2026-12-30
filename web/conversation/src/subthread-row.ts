@@ -1,6 +1,7 @@
 import { badgeIcon, el, icon, isNewTab, type IconName } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import { drawSaid } from "./markdown-view.ts";
+import { projectIconKey, projectTile } from "./project-icon.ts";
 import { toned } from "./pr-view.ts";
 import type { Delivered, Id, PullRequestsDrawn, SubthreadDevice, SubthreadProfile, SubthreadProject } from "./proto.ts";
 
@@ -38,21 +39,9 @@ function parseAt(at: string): { seq: number; index: number } | null {
 }
 
 function projectBadge(project: SubthreadProject): HTMLElement {
-  const label = project.kind === "chat" ? project.name : `Project: ${project.name}`;
-  const wrap = el("span", { class: "subthread-badge", label });
+  const label = project.icon.kind === "chat" ? project.name : `Project: ${project.name}`;
+  const wrap = el("span", { class: "subthread-badge", label }, projectTile(project.icon));
   wrap.setAttribute("role", "img");
-  if (project.kind === "monogram") {
-    const tile = el("span", { class: `project-tile${project.label.length > 1 ? " is-pair" : ""}` }, project.label);
-    const tint = ((project.tint % 6) + 6) % 6;
-    tile.style.setProperty("--tile-bg", `var(--project-${tint}-bg)`);
-    tile.style.setProperty("--tile-fg", `var(--project-${tint}-fg)`);
-    tile.setAttribute("aria-hidden", "true");
-    wrap.append(tile);
-  } else {
-    const tile = el("span", { class: "project-tile is-chat" }, badgeIcon("message-circle"));
-    tile.setAttribute("aria-hidden", "true");
-    wrap.append(tile);
-  }
   return wrap;
 }
 
@@ -75,6 +64,13 @@ export class SubthreadRow {
   #shownKey = "";
   #drawn = "";
   #known = "";
+  #projectKey = "";
+  #projectEl: HTMLElement | null = null;
+  #iconsKey = "";
+  #tailKey = "";
+  #iconsEl: HTMLElement | null = null;
+  #sepEl: HTMLElement | null = null;
+  #tailEl: HTMLElement | null = null;
 
   constructor(thread: Id, context: ViewContext) {
     this.#thread = thread;
@@ -114,30 +110,69 @@ export class SubthreadRow {
       this.#shown.title = valid?.title ?? "";
       this.#shown.replaceChildren(...(valid ? [icon("file"), el("span", { class: "name" }, valid.title)] : []));
     }
-    const projectKey = project ? (project.kind === "monogram" ? `m:${project.name}:${project.label}:${project.tint}` : `c:${project.name}`) : "";
-    const known = `${projectKey}|${profile?.icon ?? ""}:${profile?.name ?? ""}|${device?.icon ?? ""}:${device?.name ?? ""}|${time}|${pr?.icon ?? ""}:${pr?.tone ?? ""}:${pr?.words ?? ""}:${pr?.says ?? ""}`;
+    const projectKey = project ? `${project.name}:${projectIconKey(project.icon)}` : "";
+    const iconsKey = `${projectKey}|${profile?.icon ?? ""}:${profile?.name ?? ""}|${device?.icon ?? ""}:${device?.name ?? ""}`;
+    const tailKey = `${time}|${pr?.icon ?? ""}:${pr?.tone ?? ""}:${pr?.words ?? ""}:${pr?.says ?? ""}`;
+    const known = `${iconsKey}|${tailKey}`;
     if (titleChanged || known !== this.#known) {
       const details = [project?.name, profile?.name, device?.name, pr?.says].filter(Boolean).join(" · ");
       this.#title.title = details ? `${title}\n${details}` : title;
     }
     if (known === this.#known) return;
     this.#known = known;
-    const icons: HTMLElement[] = [];
-    if (project) icons.push(projectBadge(project));
-    if (profile) icons.push(glyphBadge(profile.icon, profile.name));
-    if (device) icons.push(glyphBadge(device.icon, device.name));
-    const tail: HTMLElement[] = [];
-    if (pr) tail.push(el("span", { class: "subthread-pr", label: pr.says }, toned(pr.icon as IconName, pr.tone), el("span", {}, pr.words)));
-    if (time) tail.push(el("span", { class: "subthread-time" }, time));
-    const parts: HTMLElement[] = [];
-    if (icons.length) parts.push(el("span", { class: "subthread-icons" }, ...icons));
-    if (icons.length && tail.length) {
-      const sep = el("span", { class: "subthread-sep" });
-      sep.setAttribute("aria-hidden", "true");
-      parts.push(sep);
+    let structureChanged = false;
+    if (iconsKey !== this.#iconsKey) {
+      this.#iconsKey = iconsKey;
+      if (projectKey !== this.#projectKey) {
+        this.#projectKey = projectKey;
+        this.#projectEl = project ? projectBadge(project) : null;
+      }
+      const icons: HTMLElement[] = [];
+      if (this.#projectEl) icons.push(this.#projectEl);
+      if (profile) icons.push(glyphBadge(profile.icon, profile.name));
+      if (device) icons.push(glyphBadge(device.icon, device.name));
+      if (icons.length) {
+        if (this.#iconsEl) {
+          this.#iconsEl.replaceChildren(...icons);
+        } else {
+          this.#iconsEl = el("span", { class: "subthread-icons" }, ...icons);
+          structureChanged = true;
+        }
+      } else if (this.#iconsEl) {
+        this.#iconsEl = null;
+        structureChanged = true;
+      }
     }
-    if (tail.length) parts.push(el("span", { class: "subthread-tail" }, ...tail));
-    this.#facts.replaceChildren(...parts);
+    if (tailKey !== this.#tailKey) {
+      this.#tailKey = tailKey;
+      const tail: HTMLElement[] = [];
+      if (pr) tail.push(el("span", { class: "subthread-pr", label: pr.says }, toned(pr.icon as IconName, pr.tone), el("span", {}, pr.words)));
+      if (time) tail.push(el("span", { class: "subthread-time" }, time));
+      if (tail.length) {
+        if (this.#tailEl) {
+          this.#tailEl.replaceChildren(...tail);
+        } else {
+          this.#tailEl = el("span", { class: "subthread-tail" }, ...tail);
+          structureChanged = true;
+        }
+      } else if (this.#tailEl) {
+        this.#tailEl = null;
+        structureChanged = true;
+      }
+    }
+    if (structureChanged) {
+      const parts: HTMLElement[] = [];
+      if (this.#iconsEl) parts.push(this.#iconsEl);
+      if (this.#iconsEl && this.#tailEl) {
+        if (!this.#sepEl) {
+          this.#sepEl = el("span", { class: "subthread-sep" });
+          this.#sepEl.setAttribute("aria-hidden", "true");
+        }
+        parts.push(this.#sepEl);
+      }
+      if (this.#tailEl) parts.push(this.#tailEl);
+      this.#facts.replaceChildren(...parts);
+    }
   }
 }
 

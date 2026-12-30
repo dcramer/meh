@@ -82,6 +82,7 @@ pub type MenuRun = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct CardMenuLine {
     pub label: String,
     pub icon: Option<&'static str>,
+    pub project_icon: Option<meh_client::project_icon::ProjectIcon>,
     pub on: bool,
     pub danger: bool,
     pub run: MenuRun,

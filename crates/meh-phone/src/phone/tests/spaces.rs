@@ -785,6 +785,7 @@ fn create_space_form_live_updates_and_submits() {
 
     let projects = form["linked_projects"].as_array().unwrap().clone();
     assert!(!projects.is_empty());
+    assert_eq!(projects[0]["project_icon"]["kind"], "monogram");
     let first_project = projects[0]["id"].as_str().unwrap().to_owned();
 
     its.ask(json!({

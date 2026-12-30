@@ -237,7 +237,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
             let page = Bundle.main.url(forResource: isClosedFrame ? "frame" : "conversation", withExtension: "html")
             let body = page.flatMap { try? Data(contentsOf: $0) } ?? Data("No page.".utf8)
             respond(task, status: 200, mime: "text/html; charset=utf-8", body: body, policy: nil)
-        } else if !isClosedFrame, ["/preview/", "/light/", "/blob/", "/file/", "/video/"].contains(where: path.hasPrefix) {
+        } else if !isClosedFrame, ["/preview/", "/light/", "/blob/", "/file/", "/video/", "/icon/"].contains(where: path.hasPrefix) {
             var ask: [String: Any] = ["ask": "served", "path": path, "of": whose]
             if let range = task.request.value(forHTTPHeaderField: "Range") {
                 ask["range"] = range

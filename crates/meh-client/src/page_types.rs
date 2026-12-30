@@ -458,12 +458,38 @@ fn subthreads_now() -> Vec<subthreads::Now> {
             name: "Codex".into(),
             icon: "agent-codex".into(),
         }),
-        project: Some(subthreads::SubthreadProject::Monogram {
+        project: Some(subthreads::SubthreadProject {
             name: "web".into(),
-            label: "W".into(),
-            tint: 0,
+            icon: crate::project_icon::ProjectIcon::Monogram {
+                label: "W".into(),
+                tint: 0,
+                image: None,
+            },
         }),
         pr: several_pull_requests(),
+    };
+    let with_image = subthreads::Now {
+        title: "text".into(),
+        began_ms: 1,
+        state: State::Working,
+        is_working: true,
+        is_away: false,
+        asks: None,
+        device: None,
+        profile: None,
+        project: Some(subthreads::SubthreadProject {
+            name: "api".into(),
+            icon: crate::project_icon::ProjectIcon::Monogram {
+                label: "A".into(),
+                tint: 2,
+                image: Some(meh_link::icons::Icon {
+                    sum: "0123456789abcdef".into(),
+                    fades_on_dark: true,
+                    fades_on_light: false,
+                }),
+            },
+        }),
+        pr: None,
     };
     let chat = subthreads::Now {
         title: "text".into(),
@@ -474,8 +500,9 @@ fn subthreads_now() -> Vec<subthreads::Now> {
         asks: None,
         device: None,
         profile: None,
-        project: Some(subthreads::SubthreadProject::Chat {
+        project: Some(subthreads::SubthreadProject {
             name: "Chats".into(),
+            icon: crate::project_icon::ProjectIcon::Chat,
         }),
         pr: None,
     };
@@ -491,7 +518,7 @@ fn subthreads_now() -> Vec<subthreads::Now> {
         project: None,
         pr: None,
     };
-    vec![full, chat, little]
+    vec![full, with_image, chat, little]
 }
 
 fn listed<T: TS + Serialize>(name: &str, samples: &[T]) -> String {

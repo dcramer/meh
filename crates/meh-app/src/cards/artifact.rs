@@ -2039,6 +2039,7 @@ impl ArtifactCardView {
                     lines.push(CardMenuLine {
                         label: "Version history…".to_owned(),
                         icon: Some("rotate-ccw-clock"),
+                        project_icon: None,
                         on: this.history_open,
                         danger: false,
                         run: Rc::new(move |window, cx| {
@@ -2053,6 +2054,7 @@ impl ArtifactCardView {
                     lines.push(CardMenuLine {
                         label: "View source".to_owned(),
                         icon: Some("code"),
+                        project_icon: None,
                         on: this.source_open,
                         danger: false,
                         run: Rc::new(move |_, cx| {
@@ -2067,6 +2069,7 @@ impl ArtifactCardView {
                     lines.push(CardMenuLine {
                         label: "Export HTML…".to_owned(),
                         icon: Some("download"),
+                        project_icon: None,
                         on: false,
                         danger: false,
                         run: Rc::new(move |_, cx| {
@@ -2087,6 +2090,7 @@ impl ArtifactCardView {
                     lines.push(CardMenuLine {
                         label: says.clone(),
                         icon: None,
+                        project_icon: None,
                         on: is_open,
                         danger: false,
                         run: Rc::new(move |_, cx| {
@@ -2120,6 +2124,7 @@ impl ArtifactCardView {
                         lines.push(CardMenuLine {
                             label: label.to_owned(),
                             icon: Some("bookmark"),
+                            project_icon: None,
                             on: false,
                             danger: false,
                             run: Rc::new(move |window, cx| {
@@ -2139,6 +2144,7 @@ impl ArtifactCardView {
                     lines.push(CardMenuLine {
                         label: "Keep globally".to_owned(),
                         icon: Some("globe"),
+                        project_icon: None,
                         on: false,
                         danger: false,
                         run: Rc::new(move |window, cx| {
@@ -2172,6 +2178,7 @@ impl ArtifactCardView {
                             "Pin to sidebar".to_owned()
                         },
                         icon: Some(if is_pinned { "pin-off" } else { "pin" }),
+                        project_icon: None,
                         on: is_pinned,
                         danger: false,
                         run: Rc::new(move |_, cx| {
@@ -2189,6 +2196,7 @@ impl ArtifactCardView {
                     lines.push(CardMenuLine {
                         label: "Reload".to_owned(),
                         icon: Some("refresh-cw"),
+                        project_icon: None,
                         on: false,
                         danger: false,
                         run: Rc::new(move |window, cx| {
@@ -2210,6 +2218,7 @@ impl ArtifactCardView {
                             "Resume inspection".to_owned()
                         },
                         icon: Some(if eval_allowed { "eye-off" } else { "eye" }),
+                        project_icon: None,
                         on: !eval_allowed,
                         danger: false,
                         run: Rc::new(move |window, cx| {
@@ -2233,6 +2242,7 @@ impl ArtifactCardView {
                             "Archive".to_owned()
                         },
                         icon: Some(if is_archived { "undo-2" } else { "archive" }),
+                        project_icon: None,
                         on: false,
                         danger: false,
                         run: Rc::new(move |window, cx| {
@@ -2254,6 +2264,7 @@ impl ArtifactCardView {
                     lines.push(CardMenuLine {
                         label: "Delete…".to_owned(),
                         icon: Some("trash"),
+                        project_icon: None,
                         on: false,
                         danger: true,
                         run: Rc::new(move |_, cx| {

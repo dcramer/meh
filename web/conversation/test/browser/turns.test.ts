@@ -400,6 +400,132 @@ test("the subthread that needs you says what it asks, beside others still going,
   assert.deepEqual(await rows(), ["Running Install on macOS AI 7m", "Goes on later Install on Linux AI 7m"]);
 });
 
+test("subthread cards render custom project icon images with fade contrast and fall back to monogram on error", async () => {
+  const { tab, scene } = await host.open("needsYou");
+  const next = {
+    ...scene.subthreads,
+    "01JTHREADINSTALLMACOS00000": {
+      ...scene.subthreads!["01JTHREADINSTALLMACOS00000"],
+      project: {
+        name: "acme-installer",
+        icon: {
+          kind: "monogram",
+          label: "AI",
+          tint: 1,
+          image: { sum: "demo-fading-icon", fades_on_dark: true, fades_on_light: false },
+        },
+      },
+    },
+    "01JTHREADINSTALLLINUX00000": {
+      ...scene.subthreads!["01JTHREADINSTALLLINUX00000"],
+      project: {
+        name: "acme-installer",
+        icon: {
+          kind: "monogram",
+          label: "AI",
+          tint: 1,
+          image: { sum: "missing-icon", fades_on_dark: false, fades_on_light: false },
+        },
+      },
+    },
+  };
+  await tab.run(`meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify(next)} }); ${frame}`);
+  await tab.until("return document.querySelectorAll('.going .project-tile')[0]?.classList.contains('has-image') === true");
+  await tab.until("return document.querySelectorAll('.going .project-tile')[1]?.querySelector('img') === null");
+
+  const [first, second] = await tab.run<{ hasImage: boolean; fadesDark: boolean; imgSrc: string | null; labelVisible: boolean; bg: string }[]>(`
+    return [...document.querySelectorAll('.going .project-tile')].map((tile) => {
+      const img = tile.querySelector('img');
+      const label = tile.querySelector('.project-tile-label');
+      return {
+        hasImage: tile.classList.contains('has-image'),
+        fadesDark: tile.classList.contains('fades-dark'),
+        imgSrc: img?.getAttribute('src') ?? null,
+        labelVisible: label ? getComputedStyle(label).display !== 'none' : false,
+        bg: getComputedStyle(tile).backgroundColor,
+      };
+    });
+  `);
+  assert.equal(first!.hasImage, true);
+  assert.equal(first!.fadesDark, true);
+  assert.equal(first!.imgSrc, "/icon/demo-fading-icon");
+  assert.equal(first!.labelVisible, false);
+  const textColor = await tab.run<string>("return getComputedStyle(document.querySelector('.going .title')).color");
+  assert.equal(first!.bg, textColor, "fading icon on dark theme uses the high-contrast text backdrop");
+
+  assert.equal(second!.hasImage, false);
+  assert.equal(second!.imgSrc, null);
+  assert.equal(second!.labelVisible, true, "failed icon falls back to the monogram");
+
+  await tab.run(`document.documentElement.dataset.theme = "light"; ${frame}`);
+  const lightBg = await tab.run<string>("return getComputedStyle(document.querySelector('.going .project-tile')).backgroundColor");
+  assert.equal(lightBg, "rgba(0, 0, 0, 0)", "icon that only fades on dark has transparent backdrop on light theme");
+
+  await tab.run(`window.__firstIconImg = document.querySelector('.going .project-tile img'); window.passes(60_000); ${frame}`);
+  const preservedAfterTick = await tab.run<boolean>("return document.querySelector('.going .project-tile img') === window.__firstIconImg && document.querySelector('.going .project-tile').classList.contains('has-image')");
+  assert.equal(preservedAfterTick, true, "elapsed-time ticks keep the icon image node intact without flashing or re-fetching");
+});
+
+test("overflow active subthreads keep custom project icons when expanded and retry failed icons on gateway reconnect", async () => {
+  const { tab, scene } = await host.open("crowded");
+  const ids = Object.keys(scene.subthreads!);
+  const withIcons = Object.fromEntries(
+    Object.entries(scene.subthreads!).map(([thread, one], index) => [
+      thread,
+      {
+        ...one,
+        state: index === 3 ? "later" : one.state,
+        project: {
+          name: "acme",
+          icon: {
+            kind: "monogram",
+            label: "A",
+            tint: 0,
+            image: { sum: `demo-overflow-${index}`, fades_on_dark: false, fades_on_light: false },
+          },
+        },
+      },
+    ]),
+  );
+  await tab.run(`meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify(withIcons)} }); ${frame}`);
+  await tab.until("return [...document.querySelectorAll('.going .project-tile')].every((tile) => tile.classList.contains('has-image'))");
+  await tab.run(`document.querySelector('.going > .rest > button').click(); ${frame}`);
+  await tab.until("return document.querySelectorAll('.going .project-tile').length > 3 && [...document.querySelectorAll('.going .project-tile')].every((tile) => tile.classList.contains('has-image'))");
+
+  await tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, cut_off: { says: "Can't reach atlas", since_ms: NOW } })} }); ${frame}`);
+  const firstId = ids[0]!;
+  await tab.run(`
+    meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify({
+      ...withIcons,
+      [firstId]: {
+        ...withIcons[firstId],
+        project: { name: "retry-proj", icon: { kind: "monogram", label: "R", tint: 0, image: { sum: "missing-first", fades_on_dark: false, fades_on_light: false } } },
+      },
+    })} });
+  `);
+  const retryTile = ".going [aria-label='Project: retry-proj'] .project-tile";
+  await tab.until(`return document.querySelector(${JSON.stringify(retryTile)}) !== null && document.querySelector(${JSON.stringify(`${retryTile} img`)}) === null`);
+  await tab.run(`
+    window.__iconRetries = 0;
+    const origDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+    Object.defineProperty(HTMLImageElement.prototype, "src", {
+      configurable: true,
+      get() { return origDesc.get.call(this); },
+      set(v) {
+        if (String(v).includes("missing-first")) {
+          window.__iconRetries++;
+          return origDesc.set.call(this, "/icon/recovered-icon");
+        }
+        return origDesc.set.call(this, v);
+      },
+    });
+    meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, cut_off: null })} });
+  `);
+  await tab.until(`return window.__iconRetries > 0 && document.querySelector(${JSON.stringify(retryTile)})?.classList.contains('has-image') === true`);
+  const retried = await tab.run<boolean>("return window.__iconRetries === 1");
+  assert.equal(retried, true, "gateway reconnect retries failed project icons");
+});
+
 test("a message from a thread names it and opens it, and stays out of the tray while queued", async () => {
   const { tab } = await host.open("messages");
   const words = (selector: string) => tab.run<string[]>(`return [...document.querySelectorAll('${selector}')].map((node) => node.innerText.replace(/\\s+/g, ' '))`);

@@ -218,6 +218,7 @@ impl ScreenCardView {
                         CardMenuLine {
                             label: choice.name.clone(),
                             icon: None,
+                            project_icon: None,
                             on: false,
                             danger: false,
                             run: std::rc::Rc::new(move |window, cx| {

@@ -95,11 +95,10 @@ impl Shell {
         let look = look(cx);
         let hub = self.hub.read(cx);
         let icons = project_icon::all(&hub.index.state.projects);
-        let current_icon = icons.get(&id).cloned().unwrap_or(ProjectIcon::Monogram {
-            label: "?".to_owned(),
-            tint: 0,
-            image: None,
-        });
+        let current_icon = icons
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| ProjectIcon::fallback(""));
         let (label, tint, has_image) = match &current_icon {
             ProjectIcon::Monogram { label, tint, image } => (label.clone(), *tint, image.is_some()),
             ProjectIcon::Chat => ("?".to_owned(), 0, false),

@@ -42,16 +42,9 @@ pub struct SubthreadProfile {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SubthreadProject"))]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum SubthreadProject {
-    Monogram {
-        name: String,
-        label: String,
-        tint: u8,
-    },
-    Chat {
-        name: String,
-    },
+pub struct SubthreadProject {
+    pub name: String,
+    pub icon: ProjectIcon,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -226,18 +219,16 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
     let project_elsewhere = |id: ThreadId| {
         let target = target_elsewhere(index, id)?;
         let name = project_name(index, target);
-        match target {
-            ThreadTarget::Project(project_id) => {
-                let icons = project_icons.get_or_init(|| project_icon::all(&index.state.projects));
-                let (label, tint) = match icons.get(&project_id) {
-                    Some(ProjectIcon::Monogram { label, tint, .. }) => (label.clone(), *tint),
-                    _ => ("?".to_owned(), project_icon::tint_of(&name)),
-                };
-                Some(SubthreadProject::Monogram { name, label, tint })
-            }
-            ThreadTarget::Chat(_) => Some(SubthreadProject::Chat { name }),
-            ThreadTarget::Space(_) => None,
-        }
+        let icon = match target {
+            ThreadTarget::Project(project_id) => project_icons
+                .get_or_init(|| project_icon::all(&index.state.projects))
+                .get(&project_id)
+                .cloned()
+                .unwrap_or_else(|| ProjectIcon::fallback(&name)),
+            ThreadTarget::Chat(_) => ProjectIcon::Chat,
+            ThreadTarget::Space(_) => return None,
+        };
+        Some(SubthreadProject { name, icon })
     };
     index
         .threads
@@ -713,7 +704,7 @@ mod tests {
                 "asks": "Which certificate?",
                 "device": {"name": "mac-mini", "icon": "system-mac"},
                 "profile": {"name": "Codex", "icon": "agent-codex"},
-                "project": {"kind": "monogram", "name": "web", "label": "W", "tint": project_icon::tint_of("web")},
+                "project": {"name": "web", "icon": {"kind": "monogram", "label": "W", "tint": project_icon::tint_of("web")}},
                 "pr": null
             })
         );
@@ -724,6 +715,34 @@ mod tests {
         );
         assert_eq!(told(both)["asks"], "Sign in to Codex again");
         assert!(of(&bench.index, other).is_empty());
+
+        bench.index.state.projects.get_mut(&web).unwrap().icon =
+            Some(meh_link::shared::ProjectIconOverride {
+                label: Some("wb".into()),
+                tint: Some(2),
+                image: Some(meh_link::icons::Icon {
+                    sum: "abc123".into(),
+                    fades_on_dark: true,
+                    fades_on_light: false,
+                }),
+            });
+        let with_icon = of(&bench.index, parent);
+        assert_eq!(
+            serde_json::to_value(&with_icon[&there].project).unwrap(),
+            json!({
+                "name": "web",
+                "icon": {
+                    "kind": "monogram",
+                    "label": "WB",
+                    "tint": 2,
+                    "image": {
+                        "sum": "abc123",
+                        "fades_on_dark": true,
+                        "fades_on_light": false,
+                    },
+                },
+            })
+        );
     }
 
     #[test]

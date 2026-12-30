@@ -1416,6 +1416,7 @@ impl ViewHost for PanelViewHost<'_> {
                         CardMenuLine {
                             label: line.label,
                             icon: line.icon,
+                            project_icon: None,
                             on: line.is_on,
                             danger: false,
                             run: Rc::new(move |window, cx| {

@@ -396,6 +396,10 @@ export type Printed = {
 
 export type ProfileName = { agent: string, name: string, has_key: boolean };
 
+export type ProjectIcon = { "kind": "monogram", label: string, tint: number, image?: ProjectIconImage } | { "kind": "chat" };
+
+export type ProjectIconImage = { sum: string, fades_on_dark: boolean, fades_on_light: boolean };
+
 export type PullRequest = {
   node?: string;
   number: number;
@@ -539,7 +543,7 @@ export type SubthreadNow = {
 
 export type SubthreadProfile = { name: string, icon: string };
 
-export type SubthreadProject = { "kind": "monogram", name: string, label: string, tint: number } | { "kind": "chat", name: string };
+export type SubthreadProject = { name: string, icon: ProjectIcon };
 
 export type SubthreadState = "needs_you" | "failed" | "unread" | "working" | "later" | "quiet";
 

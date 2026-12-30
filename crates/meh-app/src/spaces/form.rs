@@ -11,7 +11,7 @@ use crate::{
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::*;
 use meh_client::{
-    project_icon::PROJECT_TINT_COUNT,
+    project_icon::{self, PROJECT_TINT_COUNT},
     space_icon::{Mark, SpaceIcon},
     spaces::{
         BRIEF_HINT, NewSpace, Owner, changes, group_of_device, groups, linkable, owners,
@@ -578,6 +578,7 @@ impl SpaceForm {
         CardMenuLine {
             label: label.into(),
             icon: None,
+            project_icon: None,
             on,
             danger: false,
             run,
@@ -623,14 +624,22 @@ impl SpaceForm {
 
     fn offers_projects(&mut self, cx: &mut Context<Self>) {
         let hub = self.hub.clone();
-        let projects = linkable(&hub.read(cx).index, self.its.group.as_ref());
+        let (projects, mut icons) = {
+            let index = &hub.read(cx).index;
+            (
+                linkable(index, self.its.group.as_ref()),
+                project_icon::all(&index.state.projects),
+            )
+        };
         let left = projects
             .into_iter()
             .filter(|(id, _)| !self.its.linked_projects.contains(id));
         let lines = left.map(|(id, name)| {
-            Self::line(name, false, cx, move |form, window, cx| {
+            let mut line = Self::line(name, false, cx, move |form, window, cx| {
                 form.toggles(id, window, cx)
-            })
+            });
+            line.project_icon = icons.remove(&id);
+            line
         });
         let lines = lines.collect();
         self.offers("projects", "space-projects", lines, cx);
@@ -797,11 +806,13 @@ impl SpaceForm {
 
     fn render_projects(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let look = look(cx);
-        let index = &self.hub.read(cx).index;
+        let hub = self.hub.read(cx);
+        let index = &hub.index;
         let projects = linkable(index, self.its.group.as_ref());
         if projects.is_empty() && self.its.linked_projects.is_empty() {
             return None;
         }
+        let icons = project_icon::all(&index.state.projects);
         let (linked, left): (Vec<_>, Vec<_>) = projects
             .into_iter()
             .partition(|(id, _)| self.its.linked_projects.contains(id));
@@ -809,7 +820,24 @@ impl SpaceForm {
             let off = SharedString::from(format!("unlink-{id}"));
             let off = ui::tag_off(off, format!("Unlink {name}"), cx)
                 .on_click(cx.listener(move |form, _, window, cx| form.toggles(id, window, cx)));
-            ui::tag(name, true, cx).child(off)
+            let tile = icons
+                .get(&id)
+                .map(|icon| icon_tiles::project_tile_sized(icon, px(14.), hub, cx));
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(5.))
+                .h(px(22.))
+                .pl(px(if tile.is_some() { 4. } else { 7. }))
+                .pr(px(4.))
+                .rounded(px(5.))
+                .bg(look.raise_3)
+                .text_color(look.text)
+                .text_size(px(12.))
+                .children(tile)
+                .child(div().min_w_0().truncate().child(name))
+                .child(off)
         });
         let tags: Vec<_> = tags.collect();
         let add = (!left.is_empty()).then(|| {

@@ -590,8 +590,8 @@ export function scenes(now: number): Record<string, Scene> {
       ], now),
       subthreads: {
         [INSTALLS.windows]: { title: "Install on Windows", began_ms: now - 10 * MINUTE, state: "quiet", is_working: false, is_away: false, asks: null, device: { name: "surface-07", icon: "system-windows" }, profile: { name: "Codex", icon: "agent-codex" }, project: null, pr: { icon: "git-pull-request", tone: "failed", words: "#491", says: "Pull request #491, checks failed", is_many: false, each: [{ number: 491, title: "Sign the Windows installer", is_open: true, url: "https://github.com/acme/api-server/pull/491", icon: "git-pull-request", tone: "failed", status: "Checks failed", says: "Pull request #491, checks failed" }] } },
-        [INSTALLS.linux]: { title: "Install on Linux", began_ms: now - 9.9 * MINUTE, state: "later", is_working: false, is_away: false, asks: null, device: null, profile: null, project: { kind: "monogram", name: "acme-installer", label: "AI", tint: 1 }, pr: null },
-        [INSTALLS.macos]: { title: "Install on macOS", began_ms: now - 9.8 * MINUTE, state: "needs_you", is_working: false, is_away: false, asks: "Which certificate should sign the installer?", device: { name: "mac-mini", icon: "system-mac" }, profile: { name: "Claude (Work)", icon: "agent-claude" }, project: { kind: "monogram", name: "acme-installer", label: "AI", tint: 1 }, pr: null },
+        [INSTALLS.linux]: { title: "Install on Linux", began_ms: now - 9.9 * MINUTE, state: "later", is_working: false, is_away: false, asks: null, device: null, profile: null, project: { name: "acme-installer", icon: { kind: "monogram", label: "AI", tint: 1 } }, pr: null },
+        [INSTALLS.macos]: { title: "Install on macOS", began_ms: now - 9.8 * MINUTE, state: "needs_you", is_working: false, is_away: false, asks: "Which certificate should sign the installer?", device: { name: "mac-mini", icon: "system-mac" }, profile: { name: "Claude (Work)", icon: "agent-claude" }, project: { name: "acme-installer", icon: { kind: "monogram", label: "AI", tint: 1 } }, pr: null },
       },
     },
 

@@ -444,6 +444,23 @@ impl Serves {
                 });
                 return;
             }
+            media::MediaRoute::Icon(sum) => {
+                if let Some(bytes) = self.copies.cached_icon(&sum) {
+                    return then(Ok(ServedMedia::ok("image/png".to_owned(), bytes)));
+                }
+                let Some(link) = self.lock().link.clone() else {
+                    return then(Err(NotShown::NotNow));
+                };
+                let asked = self.copies.icon(&link, sum);
+                link.spawn(async move {
+                    let served = asked
+                        .await
+                        .map(|bytes| ServedMedia::ok("image/png".to_owned(), bytes))
+                        .map_err(NotShown::from);
+                    then(served);
+                });
+                return;
+            }
             media::MediaRoute::Preview(which) => (which, true),
             media::MediaRoute::Light(which) | media::MediaRoute::Blob(which) => (which, false),
         };
