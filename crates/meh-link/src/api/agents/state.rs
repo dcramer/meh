@@ -1,5 +1,8 @@
 use crate::{
-    api::{AgentVersion, Index, WorkerInfo},
+    api::{
+        AgentVersion, Index, WorkerInfo,
+        agents::{AgentMissing, ProgramSource},
+    },
     release::Version,
 };
 use meh_proto::profile::Harness;
@@ -47,6 +50,10 @@ pub struct AgentState {
     pub problems: Vec<String>,
     pub why: Option<String>,
     pub is_given: bool,
+    #[serde(skip_serializing_if = "ProgramSource::is_unknown")]
+    pub source: ProgramSource,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing: Option<AgentMissing>,
     pub version: Option<String>,
     pub behind: Option<AgentUpdate>,
     pub can_update: bool,
@@ -72,7 +79,7 @@ impl Presence {
 impl AgentUpdate {
     fn of(info: &WorkerInfo, its: &AgentVersion, is_automatic: bool) -> Self {
         match &its.next {
-            _ if its.is_given => Self::IsGiven,
+            _ if its.is_given || its.source.is_user_owned() => Self::IsGiven,
             _ if info.is_away() && is_automatic => Self::WhenItsBack,
             _ if info.is_away() => Self::IsAway,
             Some(next) => match (&next.problem, next.by_ms) {
@@ -105,14 +112,25 @@ impl AgentState {
         let behind = its.filter(|its| is_behind(its));
         let failure = failed.and_then(|failed| failed.get(harness.reported_as()));
         let is_too_old = failure.is_some_and(|its| its.is_outdated && !its.is_given);
+        let missing = info
+            .agents
+            .is_missing(harness)
+            .then(|| info.agents.missing_info(harness).cloned())
+            .flatten();
+        let source = its.map_or(ProgramSource::Unknown, |its| its.source);
         Self {
             is,
             problems: info.agent_failure(harness).into_iter().collect(),
             why: failure.map(|failure| failure.why.clone()),
-            is_given: failure.is_some_and(|failure| failure.is_given),
+            is_given: failure.is_some_and(|failure| failure.is_given)
+                || its.is_some_and(|its| its.is_given || its.source.is_user_owned()),
+            source,
+            missing,
             version: its.map(|its| its.version.clone()),
             behind: behind.map(|its| AgentUpdate::of(info, its, !index.state.no_updates)),
-            can_update: info.online && (is_too_old || behind.is_some_and(|its| !its.is_given)),
+            can_update: info.online
+                && (is_too_old
+                    || behind.is_some_and(|its| !its.is_given && !its.source.is_user_owned())),
         }
     }
 

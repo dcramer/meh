@@ -110,6 +110,165 @@ fn large_catalogs_keep_their_order_and_device_availability() {
 }
 
 #[test]
+fn merged_models_intersect_efforts_across_workers() {
+    let [a, b] = [1, 2].map(device);
+    let newer_shared = Model {
+        efforts: vec!["low".into(), "medium".into(), "high".into(), "max".into()],
+        default_effort: Some("max".into()),
+        ..usual("shared")
+    };
+    let older_shared = Model {
+        efforts: vec!["low".into(), "medium".into(), "high".into()],
+        default_effort: Some("high".into()),
+        ..model("shared")
+    };
+    let newer_no_overlap = Model {
+        efforts: vec!["fast".into(), "deep".into()],
+        default_effort: Some("deep".into()),
+        ..model("no-overlap")
+    };
+    let older_no_overlap = Model {
+        efforts: vec![],
+        default_effort: None,
+        ..model("no-overlap")
+    };
+    let only_a_model = Model {
+        efforts: vec!["low".into(), "max".into()],
+        default_effort: Some("max".into()),
+        ..model("only-a")
+    };
+    let newer = list("2.0.0", [newer_shared, newer_no_overlap, only_a_model]);
+    let older = list("1.5.0", [older_shared, older_no_overlap]);
+    let models = merge([(a, 2, newer), (b, 1, older)]).unwrap();
+
+    let shared = &models.all[0];
+    assert_eq!(shared.model.id, "shared");
+    assert_eq!(shared.only_on, None);
+    assert_eq!(shared.model.efforts, ["low", "medium", "high"]);
+    assert_eq!(shared.model.default_effort.as_deref(), Some("high"));
+
+    let no_overlap = &models.all[1];
+    assert_eq!(no_overlap.model.id, "no-overlap");
+    assert_eq!(no_overlap.only_on, None);
+    assert!(no_overlap.model.efforts.is_empty());
+    assert_eq!(no_overlap.model.default_effort, None);
+
+    let only_a = &models.all[2];
+    assert_eq!(only_a.model.id, "only-a");
+    assert_eq!(only_a.only_on, Some([a].into()));
+    assert_eq!(only_a.model.efforts, ["low", "max"]);
+    assert_eq!(only_a.model.default_effort.as_deref(), Some("max"));
+
+    let mut online = BTreeSet::new();
+    online.insert(a);
+    let with_offline_b = merged_with_online(
+        &[
+            (
+                a,
+                Said {
+                    is: list(
+                        "2.0.0",
+                        [Model {
+                            efforts: vec!["low".into(), "high".into(), "max".into()],
+                            default_effort: Some("max".into()),
+                            ..usual("shared")
+                        }],
+                    ),
+                    as_of_ms: 2,
+                },
+            ),
+            (
+                b,
+                Said {
+                    is: list(
+                        "1.5.0",
+                        [Model {
+                            efforts: vec!["low".into(), "high".into()],
+                            default_effort: Some("high".into()),
+                            ..model("shared")
+                        }],
+                    ),
+                    as_of_ms: 1,
+                },
+            ),
+        ]
+        .into(),
+        Some(&online),
+    )
+    .unwrap();
+    assert_eq!(with_offline_b.all[0].model.efforts, ["low", "high", "max"]);
+    assert_eq!(
+        with_offline_b.all[0].model.default_effort.as_deref(),
+        Some("max")
+    );
+
+    let profile_id = ProfileId::made_at(1);
+    let mut index = Index::default();
+    index.state.profiles.insert(
+        profile_id,
+        meh_link::shared::Profile {
+            name: "Work".into(),
+            harness: Harness::Codex,
+            account: Account::Subscription {
+                email: None,
+                plan: None,
+                organization: None,
+            },
+            group: None,
+        },
+    );
+    let mut info_a = WorkerInfo {
+        online: true,
+        ..WorkerInfo::default()
+    };
+    info_a.agents.installed = vec![Harness::Codex.reported_as().to_owned()];
+    let mut info_b = WorkerInfo {
+        online: true,
+        ..WorkerInfo::default()
+    };
+    info_b.agents.missing.insert(
+        Harness::Codex.reported_as().to_owned(),
+        meh_link::api::agents::AgentMissing::default(),
+    );
+    index.workers.insert(a, info_a);
+    index.workers.insert(b, info_b);
+    let by: SaidBy = [
+        (
+            a,
+            Said {
+                is: list(
+                    "2.0.0",
+                    [Model {
+                        efforts: vec!["low".into(), "high".into(), "max".into()],
+                        default_effort: Some("max".into()),
+                        ..usual("shared")
+                    }],
+                ),
+                as_of_ms: 2,
+            },
+        ),
+        (
+            b,
+            Said {
+                is: list(
+                    "1.5.0",
+                    [Model {
+                        efforts: vec!["low".into()],
+                        default_effort: Some("low".into()),
+                        ..model("shared")
+                    }],
+                ),
+                as_of_ms: 1,
+            },
+        ),
+    ]
+    .into();
+    let offered_models = offered(&index, &index.state, profile_id, &by).unwrap();
+    assert_eq!(offered_models.said_by, [a].into());
+    assert_eq!(offered_models.all[0].model.efforts, ["low", "high", "max"]);
+}
+
+#[test]
 fn a_list_is_cut_and_cleaned_and_an_empty_one_is_none() {
     let effort = |n: usize| format!("effort-{n}");
     let long = Model {

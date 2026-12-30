@@ -571,6 +571,7 @@ impl Linking {
 async fn look_for_programs(local_device: LocalDevice) {
     search_path::first().await;
     local_device.lay_out_commands(None);
+    local_device.search_path_changed();
     local_device.show_agents();
     let mut shown = None;
     loop {
@@ -578,14 +579,18 @@ async fn look_for_programs(local_device: LocalDevice) {
             now = search_path::problem_other_than(shown.as_deref()) => {
                 shown = now;
                 local_device.set_trouble(doctor::problems().await);
+                local_device.search_path_changed();
                 local_device.show_agents();
             }
             () = tokio::time::sleep(ASK_THE_SHELL_AGAIN), if shown.is_some() => {
                 search_path::now().await;
+                local_device.search_path_changed();
             }
         }
     }
 }
+
+const DISCOVER_AGAIN: Duration = Duration::from_secs(30);
 
 async fn keep_agents(local_device: LocalDevice, installer: Arc<Installer>) {
     let mut wait = TRY_AGAIN;
@@ -595,11 +600,14 @@ async fn keep_agents(local_device: LocalDevice, installer: Arc<Installer>) {
         let used = local_device.used_agents();
         let signs = local_device.signs_of_sign_ins();
         installer.expect(&used);
+        installer.discover_all(&used).await;
         local_device.show_agents();
         let mut installing = JoinSet::new();
         for of in used.iter().copied() {
-            let installer = installer.clone();
-            installing.spawn(async move { (of, installer.need(of).await) });
+            if installer.should_auto_install(of) {
+                let installer = installer.clone();
+                installing.spawn(async move { (of, installer.need(of).await) });
+            }
         }
         let mut ready = true;
         for (of, done) in installing.join_all().await {
@@ -633,7 +641,12 @@ async fn keep_agents(local_device: LocalDevice, installer: Arc<Installer>) {
             log_error("couldn't update an agent", updated);
         }
         let now = installer.now();
-        let version = |of: &Harness| now.versions.get(of).map(|its| its.version.clone());
+        let version = |of: &Harness| {
+            (
+                now.versions.get(of).map(|its| its.version.clone()),
+                now.stamps.get(of).cloned(),
+            )
+        };
         let here: Vec<_> = now.installed.iter().map(|of| (*of, version(of))).collect();
         if looked
             .as_ref()
@@ -652,6 +665,11 @@ async fn keep_agents(local_device: LocalDevice, installer: Arc<Installer>) {
             retries.tried(local_device.without_current_models(), Instant::now());
         }
         let rest = if ready { ACCOUNTS } else { wait };
+        let rest = if used.iter().any(|of| now.not_installing.contains(of)) {
+            rest.min(DISCOVER_AGAIN)
+        } else {
+            rest
+        };
         let rest = rest.min(retries.rest(&local_device.without_current_models(), Instant::now()));
         wait = if ready {
             TRY_AGAIN

@@ -122,6 +122,7 @@ impl Bench {
                 DeviceAction::Open(_) => "(Open)",
                 DeviceAction::CheckAgain => "(Check)",
                 DeviceAction::Install(_) => "(Try again)",
+                DeviceAction::InstallNew(_) => "(Install)",
             };
             let all = [tick, &device.name, &drawn(&device.status), action];
             let all = all.into_iter().filter(|part| !part.is_empty());

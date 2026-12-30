@@ -33,7 +33,7 @@ mod settings;
 
 pub use account::{Account, Who, is_within, name_in, saved_with_a_sign_in};
 pub(crate) use agent::may_be_an_agents;
-pub use agent::{Acp, Agent, Installed, Local, PROTOCOL, SignIn};
+pub use agent::{Acp, Agent, Discover, Installed, Local, PROTOCOL, SignIn};
 pub use capabilities::{ExtensionCapabilities, ToolServer};
 pub use check::{Answer, Checked, Fix, Lack, Works};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
@@ -114,6 +114,7 @@ const SINCE_PAGE_PRIMITIVES: u32 = 20;
 pub const SINCE_ARTIFACT_FOLDERS: u32 = 21;
 pub const SINCE_ACP: u32 = 21;
 pub const SINCE_BROTLI: u32 = 21;
+pub const SINCE_DISCOVER: u32 = 21;
 pub const MAX_WIDGETS: usize = 32;
 pub const MAX_WIDGET_TOOL_NAME: usize = 128;
 pub const MAX_ARTIFACT_FOLDERS: usize = 16;
@@ -496,6 +497,7 @@ impl Ours {
             (agent(Agent::comes_from_npm), "npm", SINCE_NPM),
             (agent(Agent::is_acp), "acp", SINCE_ACP),
             (agent(Agent::uses_brotli), "brotli binaries", SINCE_BROTLI),
+            (agent(Agent::has_discover), "discover", SINCE_DISCOVER),
             (
                 agent(Agent::uses_adapter),
                 "an agent with an adapter",

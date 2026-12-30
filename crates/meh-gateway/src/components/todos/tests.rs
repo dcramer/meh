@@ -419,6 +419,7 @@ impl Home {
             version: version.into(),
             next,
             is_given: false,
+            ..AgentVersion::default()
         };
         info.agents.installed = vec![name.clone()];
         info.agents.versions = [(name, its)].into();

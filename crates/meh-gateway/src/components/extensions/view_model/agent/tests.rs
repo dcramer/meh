@@ -388,3 +388,73 @@ fn models_that_come_later_mark_it_too() {
     });
     assert_ne!(mark(), before);
 }
+
+#[test]
+fn missing_discovery_agent_shows_not_installed_instead_of_installing() {
+    let mut group = Group::new(&[
+        "user-box",
+        "missing-installable",
+        "missing-manual",
+        "too-old",
+    ]);
+    group.is_wanted();
+    group.at(1).agents.installed = vec![PI.to_owned()];
+    group.at(1).agents.installing = Some(vec![]);
+
+    group.at(2).agents.installing = Some(vec![]);
+    group.at(2).agents.missing.insert(
+        PI.to_owned(),
+        meh_link::api::agents::AgentMissing {
+            can_install: true,
+            found_version: None,
+            from: None,
+        },
+    );
+
+    group.at(3).agents.installing = Some(vec![]);
+    group.at(3).agents.missing.insert(
+        PI.to_owned(),
+        meh_link::api::agents::AgentMissing {
+            can_install: false,
+            found_version: None,
+            from: Some("https://acme.dev/".into()),
+        },
+    );
+
+    group.at(4).agents.installing = Some(vec![]);
+    group.at(4).agents.missing.insert(
+        PI.to_owned(),
+        meh_link::api::agents::AgentMissing {
+            can_install: true,
+            found_version: Some("0.9.0".into()),
+            from: None,
+        },
+    );
+
+    assert_eq!(
+        group.devices(),
+        [
+            "missing-installable: Not installed (Install)",
+            "missing-manual: Not installed",
+            "too-old: Version 0.9.0 is too old (Install)",
+            "user-box: Ready",
+        ]
+    );
+
+    let mut all_missing = Group::new(&["only-box"]);
+    all_missing.is_wanted();
+    let profile = all_missing.pays(1, pi(), "Work", 1);
+    all_missing.index.models.insert(profile, a_model());
+    all_missing.at(1).agents.profiles.insert(profile);
+    all_missing.at(1).agents.installing = Some(vec![]);
+    all_missing.at(1).agents.missing.insert(
+        PI.to_owned(),
+        meh_link::api::agents::AgentMissing {
+            can_install: true,
+            found_version: None,
+            from: None,
+        },
+    );
+    assert_eq!(all_missing.says().as_deref(), Some("Not installed"));
+    assert_eq!(all_missing.agent().starts_with, None);
+}

@@ -19,6 +19,11 @@ impl LocalDevice {
         version.map_or_else(String::new, |its| its.version.clone())
     }
 
+    pub(super) fn stamp_of(&self, harness: Harness) -> Option<String> {
+        let agents = self.0.catalog.agents()?;
+        agents.stamps.get(&harness).cloned()
+    }
+
     pub(super) fn say_models(&self, held: &mut Held) {
         if !held.settings.have_been_heard() {
             return;
@@ -53,7 +58,15 @@ impl LocalDevice {
                     .sign_in(held.settings.state(), &held.places, id, profile)
                     .is_some();
             let said = models_of(&held, profile);
-            may_ask && said.is_none_or(|said| said.agent != self.version_of(profile.harness))
+            let stamp = self.stamp_of(profile.harness);
+            let stamp_matches = held
+                .places
+                .iter()
+                .find(|place| place.is_for(profile))
+                .is_some_and(|place| stamp.is_none() || place.program_stamp == stamp);
+            may_ask
+                && (said.is_none_or(|said| said.agent != self.version_of(profile.harness))
+                    || !stamp_matches)
         };
         let all = self.signed_in_here(&held);
         all.filter(|(id, profile)| lacks(*id, profile))
@@ -154,5 +167,112 @@ mod tests {
         assert_eq!(retries.rest(&[a, b].into(), at(11)).as_secs(), 10);
         retries.tried([].into(), at(12));
         assert!(retries.due([].into(), at(5000)).is_empty());
+    }
+
+    #[test]
+    fn replacing_binary_with_same_version_invalidates_cached_models() {
+        use crate::{
+            adapter::{Catalog, Command, Inspected, Launch, NotStarted, Prepared, Reply},
+            install, test_worker,
+        };
+        use meh_link::{
+            api::AgentVersion,
+            shared::{Profile, State},
+        };
+        use meh_proto::profile::{Account, Model};
+        use std::{
+            path::Path,
+            sync::{Arc, Mutex},
+        };
+
+        struct StampedCatalog(Mutex<install::Agents>);
+
+        impl Catalog for StampedCatalog {
+            fn prepare(&self, _: Launch) -> Reply<'_, Prepared, NotStarted> {
+                unreachable!()
+            }
+            fn set_profile(&self, _: ProfileId, _: Harness, _: crate::runner::SignInSpec) {}
+            fn inspect<'a>(
+                &'a self,
+                _: Harness,
+                _: &'a crate::runner::SignInSpec,
+            ) -> Reply<'a, Inspected> {
+                unreachable!()
+            }
+            fn sign_in(&self, _: Harness, _: Option<&Path>) -> Result<Command, String> {
+                unreachable!()
+            }
+            fn agents(&self) -> Option<install::Agents> {
+                Some(self.0.lock().unwrap().clone())
+            }
+        }
+
+        let folder = meh_testing::TestDir::new();
+        let of = Harness::Codex;
+        let initial = install::Agents {
+            installed: [of].into(),
+            versions: [(
+                of,
+                AgentVersion {
+                    version: "1.2.0".into(),
+                    ..AgentVersion::default()
+                },
+            )]
+            .into(),
+            stamps: [(of, "1.2.0@/usr/local/bin/acme:100:50".into())].into(),
+            ..install::Agents::default()
+        };
+        let catalog = Arc::new(StampedCatalog(Mutex::new(initial)));
+        let local_device = test_worker::local_device_with_catalog(&folder, catalog.clone());
+        let id = ProfileId::made_at(1);
+        let account = Account::Subscription {
+            email: Some("dana@acme.dev".into()),
+            plan: None,
+            organization: None,
+        };
+        let profile = Profile {
+            name: "Acme".into(),
+            harness: of,
+            account: account.clone(),
+            group: None,
+        };
+        let mut state = State::default();
+        let key = meh_link::keys::DeviceKey::generate().public();
+        state.devices.insert(
+            local_device.own(),
+            meh_link::shared::Device::new(
+                "box".into(),
+                meh_link::pairing::DeviceKind::Computer,
+                key,
+            ),
+        );
+        state.profiles.insert(id, profile);
+        let place = Place {
+            account: Some(account),
+            models: vec![Model {
+                id: "m1".into(),
+                name: "M1".into(),
+                description: String::new(),
+                efforts: vec![],
+                default_effort: None,
+                is_default: true,
+                is_older: false,
+            }],
+            agent: "1.2.0".into(),
+            program_stamp: Some("1.2.0@/usr/local/bin/acme:100:50".into()),
+            ..Place::usual(of, &local_device.0.home.accounts())
+        };
+        local_device.0.held.lock().unwrap().places = vec![place].into();
+        local_device.set_state(state);
+
+        assert!(local_device.without_current_models().is_empty());
+
+        catalog
+            .0
+            .lock()
+            .unwrap()
+            .stamps
+            .insert(of, "1.2.0@/usr/local/bin/acme:200:55".into());
+        assert_eq!(local_device.without_current_models(), [id].into());
     }
 }

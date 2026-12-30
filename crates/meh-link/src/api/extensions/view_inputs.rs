@@ -319,6 +319,10 @@ impl Said<'_> {
                 let all = all.failed_agents.get_or_insert_default();
                 all.insert(agent.reported_as().to_owned(), failure.clone());
             }
+            if let Some(missing) = has.missing.get(agent.reported_as()) {
+                all.missing
+                    .insert(agent.reported_as().to_owned(), missing.clone());
+            }
         }
     }
 

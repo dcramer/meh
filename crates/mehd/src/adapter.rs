@@ -106,9 +106,18 @@ pub trait Catalog: Send + Sync {
     fn stop(&self) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
+    fn prepare_install(&self, _: Harness) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
     fn install(&self, _: Harness) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
+    fn set_managed(&self, _: Harness, _: bool) {}
+    fn set_managed_all(&self, _: BTreeSet<Harness>) {}
+    fn managed_agents(&self) -> BTreeSet<Harness> {
+        BTreeSet::new()
+    }
+    fn notify_search_path_changed(&self) {}
     fn tries_again(&self, _: Harness) {}
     fn hear_newest(&self, _: BTreeMap<String, String>) {}
     fn hears_of_agents(&self, _: Described) {}

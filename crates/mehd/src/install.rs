@@ -1,4 +1,5 @@
 pub(crate) mod agent_versions;
+pub mod discover;
 pub(crate) mod folders;
 mod google;
 mod npm_packages;
@@ -13,6 +14,8 @@ use crate::{
     search_path,
     timed_command::answer_within,
 };
+pub use discover::{AcpIdentityProbe, AgentInstallSpec};
+use discover::{BinaryStamp, Discovered};
 use folders::{InUse, NothingComes, Turns, comes_whole, is_coming};
 use meh_daemon_common::{
     agent_releases::{
@@ -29,7 +32,7 @@ use meh_harness::Setup;
 use meh_link::{
     api::{
         AgentVersion, NextAgent,
-        agents::{AgentFile, AskForAgent},
+        agents::{AgentFile, AgentMissing, AskForAgent, ProgramSource},
     },
     release::{FetchError, Version, download},
     shared::is_newer_than,
@@ -73,6 +76,14 @@ pub enum InstallError {
     NotGiven,
     #[error("MEH_AGENTS points at {has}, and meh needs {needs}")]
     GivenTooOld { has: Version, needs: Version },
+    #[error("this device uses its own installed copy")]
+    UserOwned,
+    #[error("it isn't installed on this device")]
+    Missing,
+    #[error("it isn't installed on this device; install it from {from}")]
+    MissingWithUrl { from: String },
+    #[error("the copy on this device is {has}, and meh needs {needs}")]
+    DiscoveredTooOld { has: Version, needs: Version },
     #[error("that isn't the program its extension says")]
     AnotherOne,
     #[error("this meh can't install programs")]
@@ -163,8 +174,13 @@ pub struct Agents {
     pub outdated: BTreeSet<Harness>,
     pub are_given: bool,
     pub failed: BTreeMap<Harness, String>,
+    pub missing: BTreeMap<Harness, AgentMissing>,
+    pub not_installing: BTreeSet<Harness>,
     pub versions: BTreeMap<Harness, AgentVersion>,
+    pub stamps: BTreeMap<Harness, String>,
 }
+
+type ProbeCacheKey = (Harness, BinaryStamp, Option<AcpIdentityProbe>);
 
 pub struct Installer {
     all: PathBuf,
@@ -175,7 +191,15 @@ pub struct Installer {
     now: watch::Sender<Agents>,
     in_use: Arc<InUse>,
     most: std::sync::Mutex<BTreeMap<Harness, Version>>,
-    said: std::sync::Mutex<BTreeMap<Harness, Installed>>,
+    specs: std::sync::Mutex<BTreeMap<Harness, AgentInstallSpec>>,
+    discovered: std::sync::Mutex<BTreeMap<Harness, Discovered>>,
+    probe_cache: std::sync::Mutex<BTreeMap<ProbeCacheKey, Version>>,
+    managed: std::sync::Mutex<BTreeSet<Harness>>,
+    seen_paths: std::sync::Mutex<BTreeMap<Harness, BTreeSet<PathBuf>>>,
+    #[cfg(test)]
+    search_path_override: std::sync::Mutex<Option<String>>,
+    #[cfg(test)]
+    home_override: std::sync::Mutex<Option<PathBuf>>,
     updating: std::sync::Mutex<BTreeMap<Harness, Updating>>,
     has_news: Notify,
     sidecar_turn: Mutex<()>,
@@ -205,7 +229,15 @@ impl Installer {
             now: watch::Sender::default(),
             in_use: Arc::default(),
             most: std::sync::Mutex::default(),
-            said: std::sync::Mutex::default(),
+            specs: std::sync::Mutex::default(),
+            discovered: std::sync::Mutex::default(),
+            probe_cache: std::sync::Mutex::default(),
+            managed: std::sync::Mutex::default(),
+            seen_paths: std::sync::Mutex::default(),
+            #[cfg(test)]
+            search_path_override: std::sync::Mutex::default(),
+            #[cfg(test)]
+            home_override: std::sync::Mutex::default(),
             updating: std::sync::Mutex::default(),
             has_news: Notify::new(),
             sidecar_turn: Mutex::default(),
@@ -307,23 +339,159 @@ impl Installer {
         if self.given {
             return self.own(of).map(|own| ProgramMatch::Exact(own.path));
         }
-        Some(ProgramMatch::Prefix(
-            self.all.join(format!("{}-", kept_as(of))),
-        ))
+        let managed = ProgramMatch::Prefix(self.all.join(format!("{}-", kept_as(of))));
+        let mut seen = self
+            .seen_paths
+            .lock()
+            .unwrap()
+            .get(&of)
+            .cloned()
+            .unwrap_or_default();
+        if let Some((program, ProgramSource::User)) = self.own_with_source(of) {
+            seen.insert(program.path);
+        }
+        if seen.is_empty() {
+            return Some(managed);
+        }
+        let mut all = Vec::with_capacity(1 + seen.len());
+        all.push(managed);
+        all.extend(seen.into_iter().map(ProgramMatch::Exact));
+        Some(ProgramMatch::Any(all))
     }
 
-    fn own(&self, of: Harness) -> Option<Program> {
-        if self.given {
-            given(&self.all, of)
-        } else {
-            self.copy(of)
+    fn has_discover(&self, of: Harness) -> bool {
+        self.specs
+            .lock()
+            .unwrap()
+            .get(&of)
+            .is_some_and(AgentInstallSpec::has_discover)
+    }
+
+    fn can_install(&self, of: Harness) -> bool {
+        let specs = self.specs.lock().unwrap();
+        match specs.get(&of) {
+            Some(spec) => spec.can_install(),
+            None => true,
         }
     }
 
+    pub fn is_managed(&self, of: Harness) -> bool {
+        self.managed.lock().unwrap().contains(&of)
+    }
+
+    fn effective_managed(&self, of: Harness) -> bool {
+        self.is_managed(of) && self.can_install(of)
+    }
+
+    pub fn set_managed(&self, of: Harness, is_managed: bool) {
+        let changed = {
+            let mut managed = self.managed.lock().unwrap();
+            match is_managed {
+                true => managed.insert(of),
+                false => managed.remove(&of),
+            }
+        };
+        if changed {
+            self.settle();
+            self.has_news.notify_one();
+        }
+    }
+
+    pub fn set_managed_all(&self, all: BTreeSet<Harness>) {
+        let mut managed = self.managed.lock().unwrap();
+        if *managed != all {
+            *managed = all;
+            drop(managed);
+            self.settle();
+        }
+    }
+
+    pub fn managed_agents(&self) -> BTreeSet<Harness> {
+        self.managed.lock().unwrap().clone()
+    }
+
+    pub fn should_auto_install(&self, of: Harness) -> bool {
+        if !self.has_discover(of) {
+            return true;
+        }
+        if !self.can_install(of) {
+            return false;
+        }
+        self.is_managed(of) || self.newest_copy(of).is_some()
+    }
+
+    pub fn notify_search_path_changed(&self) {
+        self.has_news.notify_one();
+    }
+
+    fn active_source(&self, of: Harness) -> Option<ProgramSource> {
+        self.ready_with_source(of).map(|(_, source, _)| source)
+    }
+
+    fn discovered_ready(&self, of: Harness) -> Option<(Program, BinaryStamp)> {
+        let discovered = self.discovered.lock().unwrap().get(&of).cloned()?;
+        let Discovered::Ready {
+            path,
+            stamp,
+            version,
+        } = discovered
+        else {
+            return None;
+        };
+        if discover::stamp_of(&path).as_ref() != Some(&stamp) {
+            self.discovered.lock().unwrap().remove(&of);
+            self.has_news.notify_one();
+            return None;
+        }
+        Some((
+            Program {
+                path,
+                version: Some(version),
+                in_use: Arc::default(),
+            },
+            stamp,
+        ))
+    }
+
+    fn own_with_source(&self, of: Harness) -> Option<(Program, ProgramSource)> {
+        if self.given {
+            return given(&self.all, of).map(|program| (program, ProgramSource::Given));
+        }
+        if self.has_discover(of)
+            && !self.effective_managed(of)
+            && let Some((program, _)) = self.discovered_ready(of)
+        {
+            return Some((program, ProgramSource::User));
+        }
+        self.copy(of)
+            .map(|program| (program, ProgramSource::Managed))
+    }
+
+    fn own(&self, of: Harness) -> Option<Program> {
+        self.own_with_source(of).map(|(program, _)| program)
+    }
+
+    fn ready_with_source(&self, of: Harness) -> Option<(Program, ProgramSource, String)> {
+        let (program, source) = self.own_with_source(of)?;
+        if self.is_too_old(of, &program).is_some() {
+            return None;
+        }
+        if on_device(of).needs_sidecar() && !self.sidecar().is_file() {
+            return None;
+        }
+        let stamp = match (source, program.version) {
+            (ProgramSource::User, Some(version)) => self
+                .discovered_ready(of)
+                .map(|(_, stamp)| stamp.key(version))
+                .unwrap_or_else(|| format!("{version}@{}", program.path.display())),
+            (_, Some(version)) => format!("{version}@{}", program.path.display()),
+            (_, None) => program.path.display().to_string(),
+        };
+        Some((program, source, stamp))
+    }
+
     pub fn ready(&self, of: Harness) -> Option<Program> {
-        self.own(of)
-            .filter(|program| self.is_too_old(of, program).is_none())
-            .filter(|_| !on_device(of).needs_sidecar() || self.sidecar().is_file())
+        self.ready_with_source(of).map(|(program, _, _)| program)
     }
 
     fn is_too_old(&self, of: Harness, program: &Program) -> Option<Version> {
@@ -333,18 +501,169 @@ impl Installer {
     }
 
     fn too_old(&self, of: Harness) -> Option<Version> {
-        self.is_too_old(of, &self.own(of)?)
+        if let Some(version) = self
+            .own(of)
+            .and_then(|program| self.is_too_old(of, &program))
+        {
+            return Some(version);
+        }
+        if !self.given && self.has_discover(of) && !self.effective_managed(of) {
+            let discovered = self.discovered.lock().unwrap().get(&of).cloned();
+            if let Some(Discovered::TooOld {
+                path,
+                stamp,
+                version,
+            }) = discovered
+                && discover::stamp_of(&path).as_ref() == Some(&stamp)
+            {
+                return Some(version);
+            }
+        }
+        None
     }
 
     fn oldest_supported(&self, of: Harness) -> Version {
-        let said = self.said.lock().unwrap();
-        let its = said.get(&of).and_then(|its| its.since.parse().ok());
+        let specs = self.specs.lock().unwrap();
+        let its = specs.get(&of).and_then(AgentInstallSpec::since);
         its.unwrap_or_else(|| oldest_supported(of))
     }
 
+    pub fn takes_specs(&self, said: BTreeMap<Harness, AgentInstallSpec>) {
+        let changed: Vec<Harness> = {
+            let mut specs = self.specs.lock().unwrap();
+            if *specs == said {
+                return;
+            }
+            let keys: BTreeSet<_> = specs.keys().chain(said.keys()).copied().collect();
+            let diff = keys
+                .into_iter()
+                .filter(|of| specs.get(of) != said.get(of))
+                .collect();
+            *specs = said;
+            diff
+        };
+        if !changed.is_empty() {
+            let mut discovered = self.discovered.lock().unwrap();
+            let mut cache = self.probe_cache.lock().unwrap();
+            for of in &changed {
+                discovered.remove(of);
+                cache.retain(|(harness, _, _), _| harness != of);
+            }
+        }
+        self.settle();
+        self.has_news.notify_one();
+    }
+
+    #[cfg(test)]
     pub fn takes_programs(&self, said: BTreeMap<Harness, Installed>) {
-        let before = std::mem::replace(&mut *self.said.lock().unwrap(), said);
-        if before != *self.said.lock().unwrap() {
+        let specs = said
+            .into_iter()
+            .map(|(of, program)| (of, AgentInstallSpec::from_installed(program)))
+            .collect();
+        self.takes_specs(specs);
+    }
+
+    fn search_path_value(&self) -> Option<String> {
+        #[cfg(test)]
+        if let Some(override_path) = self.search_path_override.lock().unwrap().clone() {
+            return Some(override_path);
+        }
+        search_path::latest()
+            .map(|(_, value)| value)
+            .or_else(|| std::env::var("PATH").ok())
+    }
+
+    fn home_dir(&self) -> PathBuf {
+        #[cfg(test)]
+        if let Some(override_home) = self.home_override.lock().unwrap().clone() {
+            return override_home;
+        }
+        meh_harness::home_folder()
+    }
+
+    pub async fn discover_all(self: &Arc<Self>, harnesses: &BTreeSet<Harness>) {
+        let mut tasks = tokio::task::JoinSet::new();
+        for &of in harnesses {
+            let installer = self.clone();
+            tasks.spawn(async move { installer.discover(of).await });
+        }
+        tasks.join_all().await;
+    }
+
+    pub async fn discover(&self, of: Harness) {
+        if self.given || self.effective_managed(of) {
+            return;
+        }
+        let spec = self.specs.lock().unwrap().get(&of).cloned();
+        let Some(spec) = spec else {
+            return;
+        };
+        let Some(discover) = &spec.discover else {
+            return;
+        };
+        self.turns.expects(of);
+        let path_env = self.search_path_value();
+        let home = self.home_dir();
+        let candidates = discover::candidates(discover, path_env.as_deref(), &home, &self.all);
+        let oldest = self.oldest_supported(of);
+        let mut found = Discovered::Missing;
+        let mut first_too_old: Option<Discovered> = None;
+        for (candidate, stamp) in candidates {
+            let cache_key = (of, stamp.clone(), spec.acp_probe.clone());
+            let cached = self.probe_cache.lock().unwrap().get(&cache_key).copied();
+            let version = if let Some(version) = cached.filter(|v| *v >= oldest) {
+                Some(version)
+            } else {
+                let version = agent_versions::version(&candidate).await;
+                match version {
+                    Some(v) if v >= oldest => {
+                        let matched = match &spec.acp_probe {
+                            Some(probe) => discover::probe_agent_info(&candidate, probe).await,
+                            None => true,
+                        };
+                        if matched {
+                            self.probe_cache.lock().unwrap().insert(cache_key, v);
+                            Some(v)
+                        } else {
+                            continue;
+                        }
+                    }
+                    other => other,
+                }
+            };
+            let Some(version) = version else {
+                continue;
+            };
+            if version < oldest {
+                if first_too_old.is_none() {
+                    first_too_old = Some(Discovered::TooOld {
+                        path: candidate,
+                        stamp,
+                        version,
+                    });
+                }
+                continue;
+            }
+            {
+                let mut seen = self.seen_paths.lock().unwrap();
+                let entry = seen.entry(of).or_default();
+                entry.insert(candidate.clone());
+                entry.insert(stamp.canonical.clone());
+            }
+            found = Discovered::Ready {
+                path: candidate,
+                stamp,
+                version,
+            };
+            break;
+        }
+        if matches!(found, Discovered::Missing)
+            && let Some(too_old) = first_too_old
+        {
+            found = too_old;
+        }
+        let changed = self.discovered.lock().unwrap().insert(of, found.clone()) != Some(found);
+        if changed {
             self.settle();
         }
     }
@@ -354,31 +673,77 @@ impl Installer {
             .turns
             .known()
             .into_iter()
-            .filter_map(|of| Some((of, self.ready(of)?)));
+            .filter_map(|of| Some((of, self.ready_with_source(of)?)));
         let ready: BTreeMap<_, _> = ready.collect();
         let is_pretend = meh_link::dev_overrides::newest_agent().is_some();
         let are_given = self.given && !is_pretend;
-        let versions = ready.iter().filter_map(|(of, program)| {
+        let versions = ready.iter().filter_map(|(of, (program, source, _))| {
             let version = program.version?;
+            let effective_source = match *source {
+                ProgramSource::Given if is_pretend => ProgramSource::Managed,
+                other => other,
+            };
+            let is_given = effective_source.is_user_owned();
             let about = AgentVersion {
                 version: version.to_string(),
-                next: self.next(*of, version),
-                is_given: are_given,
+                next: match effective_source {
+                    ProgramSource::Managed => self.next(*of, version),
+                    _ => None,
+                },
+                is_given,
+                source: effective_source,
             };
             Some((*of, about))
         });
         let versions: BTreeMap<_, _> = versions.collect();
+        let stamps: BTreeMap<_, _> = ready
+            .iter()
+            .map(|(of, (_, _, stamp))| (*of, stamp.clone()))
+            .collect();
         let outdated = self
             .turns
             .known()
             .into_iter()
             .filter(|of| self.too_old(*of).is_some());
         let outdated: BTreeSet<_> = outdated.collect();
+        let specs = self.specs.lock().unwrap().clone();
+        let discovered = self.discovered.lock().unwrap().clone();
+        let mut missing = BTreeMap::new();
+        let mut not_installing = BTreeSet::new();
+        for of in self.turns.known() {
+            if ready.contains_key(&of) || self.given {
+                continue;
+            }
+            let Some(spec) = specs.get(&of) else {
+                continue;
+            };
+            if !spec.has_discover() || self.should_auto_install(of) {
+                continue;
+            }
+            not_installing.insert(of);
+            if matches!(
+                discovered.get(&of),
+                Some(Discovered::Missing | Discovered::TooOld { .. })
+            ) {
+                let found_version = self.too_old(of).map(|v| v.to_string());
+                missing.insert(
+                    of,
+                    AgentMissing {
+                        can_install: spec.can_install(),
+                        found_version,
+                        from: spec.from_url(),
+                    },
+                );
+            }
+        }
         self.now.send_if_modified(|now| {
             let before = now.clone();
             now.installed = ready.keys().copied().collect();
             now.versions = versions;
+            now.stamps = stamps;
             now.outdated = outdated;
+            now.missing = missing;
+            now.not_installing = not_installing;
             now.are_given = are_given;
             *now != before
         });
@@ -440,6 +805,9 @@ impl Installer {
         if self.given {
             return Err(InstallError::Given);
         }
+        if self.active_source(of) == Some(ProgramSource::User) {
+            return Err(InstallError::UserOwned);
+        }
         self.note(of, |its| its.is_asked = true);
         self.has_news.notify_one();
         Ok(())
@@ -456,7 +824,9 @@ impl Installer {
     }
 
     pub fn waits_to_change_over(&self, of: Harness) -> bool {
-        !self.given && self.may_change_over_to(of).is_some()
+        !self.given
+            && self.active_source(of) != Some(ProgramSource::User)
+            && self.may_change_over_to(of).is_some()
     }
 
     fn may_change_over_to(&self, of: Harness) -> Option<(Version, String)> {
@@ -482,10 +852,37 @@ impl Installer {
         }
     }
 
+    pub async fn prepare_install(&self, of: Harness) -> Result<()> {
+        if !self.given && self.has_discover(of) && !self.effective_managed(of) {
+            self.discover(of).await;
+            if self.ready(of).is_some() {
+                return Ok(());
+            }
+            if !self.can_install(of) {
+                return Err(self.what_discovery_lacks(of));
+            }
+            self.set_managed(of, true);
+        }
+        Ok(())
+    }
+
+    pub async fn install(&self, of: Harness) -> Result<Program> {
+        self.prepare_install(of).await?;
+        self.need(of).await
+    }
+
     pub async fn need(&self, of: Harness) -> Result<Program> {
         let done = match self.ready(of) {
             Some(program) => Ok(program),
             None if self.given => Err(self.what_the_folder_lacks(of)),
+            None if self.has_discover(of) && !self.should_auto_install(of) => {
+                self.discover(of).await;
+                match self.ready(of) {
+                    Some(program) => Ok(program),
+                    None => Err(self.what_discovery_lacks(of)),
+                }
+            }
+            None if !self.can_install(of) => Err(self.what_discovery_lacks(of)),
             None => {
                 self.expect(&[of].into());
                 let _turn = self.turns.one(of).await;
@@ -494,7 +891,17 @@ impl Installer {
         };
         self.settle();
         self.now.send_if_modified(|now| {
-            let failed = done.as_ref().err().map(ToString::to_string);
+            let is_discovery_missing = matches!(
+                done,
+                Err(InstallError::Missing
+                    | InstallError::MissingWithUrl { .. }
+                    | InstallError::DiscoveredTooOld { .. })
+            );
+            let failed = match &done {
+                Err(_) if is_discovery_missing => None,
+                Err(error) => Some(error.to_string()),
+                Ok(_) => None,
+            };
             let before = match failed.clone() {
                 Some(why) => now.failed.insert(of, why),
                 None => now.failed.remove(&of),
@@ -502,6 +909,23 @@ impl Installer {
             before != failed
         });
         done
+    }
+
+    fn what_discovery_lacks(&self, of: Harness) -> InstallError {
+        let needs = self.oldest_supported(of);
+        if let Some(has) = self.too_old(of) {
+            return InstallError::DiscoveredTooOld { has, needs };
+        }
+        let from = self
+            .specs
+            .lock()
+            .unwrap()
+            .get(&of)
+            .and_then(AgentInstallSpec::from_url);
+        match from {
+            Some(from) => InstallError::MissingWithUrl { from },
+            None => InstallError::Missing,
+        }
     }
 
     fn what_the_folder_lacks(&self, of: Harness) -> InstallError {
@@ -597,7 +1021,12 @@ impl Installer {
         file: &AgentFile,
         folder: &Path,
     ) -> Result<()> {
-        let said = self.said.lock().unwrap().get(&of).cloned();
+        let said = self
+            .specs
+            .lock()
+            .unwrap()
+            .get(&of)
+            .and_then(|spec| spec.program.clone());
         let said = said.as_ref().or_else(|| declared_program(of));
         let comes = match on_device(of).source() {
             Source::Google { .. } => Comes::Packed {
@@ -737,6 +1166,9 @@ impl Installer {
         is_automatic: bool,
         is_idle: impl Fn() -> bool,
     ) -> Result<()> {
+        if self.active_source(of) != Some(ProgramSource::Managed) {
+            return Ok(());
+        }
         let _turn = self.turns.one(of).await;
         let has = self.newest_copy(of).map(|(version, _)| version);
         let Some(has) = has.filter(|has| !self.given && *has >= self.oldest_supported(of)) else {
@@ -1910,5 +2342,326 @@ pub(crate) mod tests {
                 .is_err()
         );
         assert_eq!(std::fs::read(bin_dir.join("existing")).unwrap(), b"keep me");
+    }
+
+    fn acme_discover_spec(
+        since: &str,
+        with_program: bool,
+        agent_info_name: Option<&str>,
+    ) -> AgentInstallSpec {
+        let discover: meh_proto::extension::Discover = serde_json::from_value(json!({
+            "programs": ["acme-cli"],
+            "extra_paths": ["~/.acme/bin"],
+            "from": "https://acme.dev/install",
+            "since": since,
+        }))
+        .unwrap();
+        let program = with_program.then(|| acme_from_npm(since));
+        let acp_probe = agent_info_name.map(|name| AcpIdentityProbe {
+            args: vec!["--acp".into()],
+            env: BTreeMap::new(),
+            clear_env: vec!["ACME_KEY".into()],
+            agent_info_name: name.into(),
+        });
+        AgentInstallSpec {
+            program,
+            discover: Some(discover),
+            acp_probe,
+        }
+    }
+
+    #[tokio::test]
+    async fn discover_prefers_compatible_user_copy_on_path_and_extra_paths_and_caches_probe() {
+        let acme = Acme::new().await;
+        let of = Acme::of();
+        let path_dir = acme.home.join("user-bin");
+        let extra_home = acme.home.join("user-home");
+        let extra_bin = extra_home.join(".acme/bin");
+        std::fs::create_dir_all(&path_dir).unwrap();
+        std::fs::create_dir_all(&extra_bin).unwrap();
+        *acme.installer.search_path_override.lock().unwrap() =
+            Some(path_dir.to_string_lossy().into_owned());
+        *acme.installer.home_override.lock().unwrap() = Some(extra_home.clone());
+
+        let count_file = acme.home.join("probe-count");
+        let write_cli = |dir: &Path, version: &str, agent_name: &str| {
+            let script = format!(
+                r#"if [ "$1" = "--version" ]; then
+  echo "acme-cli {version}"
+  exit 0
+fi
+echo x >> "{}"
+read line
+echo '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"{agent_name}","version":"{version}"}}}}}}'
+"#,
+                count_file.display()
+            );
+            write_stub_script(dir, "acme-cli", &script);
+        };
+
+        acme.installer
+            .takes_specs([(of, acme_discover_spec("1.2.0", true, Some("Acme")))].into());
+        acme.installer.discover(of).await;
+        assert!(acme.installer.ready(of).is_none());
+        assert!(!acme.installer.should_auto_install(of));
+        let missing = acme.installer.now().missing.get(&of).cloned().unwrap();
+        assert!(missing.can_install);
+        assert_eq!(missing.found_version, None);
+        assert_eq!(missing.from.as_deref(), Some("https://acme.dev/install"));
+        assert!(matches!(
+            acme.installer.need(of).await,
+            Err(InstallError::MissingWithUrl { .. })
+        ));
+        assert!(acme.installer.now().failed.is_empty());
+
+        write_cli(&path_dir, "1.1.0", "Acme");
+        acme.installer.discover(of).await;
+        assert!(acme.installer.ready(of).is_none());
+        assert_eq!(
+            acme.installer.now().missing[&of].found_version.as_deref(),
+            Some("1.1.0")
+        );
+        assert!(matches!(
+            acme.installer.need(of).await,
+            Err(InstallError::DiscoveredTooOld { .. })
+        ));
+
+        write_cli(&path_dir, "1.3.0", "Impostor");
+        write_cli(&extra_bin, "1.2.5", "Acme");
+        acme.installer.discover(of).await;
+        let ready = acme.installer.ready(of).unwrap();
+        assert_eq!(ready.path, extra_bin.join("acme-cli"));
+        assert_eq!(ready.version, Some(Version::new(1, 2, 5)));
+        let now = acme.installer.now();
+        assert!(now.installed.contains(&of));
+        assert!(!now.missing.contains_key(&of));
+        let ver = &now.versions[&of];
+        assert_eq!(ver.source, ProgramSource::User);
+        assert!(ver.is_given);
+
+        write_cli(&path_dir, "1.4.0", "Acme");
+        acme.installer.discover(of).await;
+        let ready = acme.installer.ready(of).unwrap();
+        assert_eq!(ready.path, path_dir.join("acme-cli"));
+        assert_eq!(ready.version, Some(Version::new(1, 4, 0)));
+
+        let probes_after_first = std::fs::read_to_string(&count_file)
+            .unwrap()
+            .lines()
+            .count();
+        acme.installer.discover(of).await;
+        let probes_after_second = std::fs::read_to_string(&count_file)
+            .unwrap()
+            .lines()
+            .count();
+        assert_eq!(probes_after_first, probes_after_second);
+    }
+
+    #[tokio::test]
+    async fn user_copy_is_read_only_and_handles_disappearance_and_managed_switch() {
+        let acme = Acme::new().await;
+        let of = Acme::of();
+        let path_dir = acme.home.join("user-bin");
+        std::fs::create_dir_all(&path_dir).unwrap();
+        *acme.installer.search_path_override.lock().unwrap() =
+            Some(path_dir.to_string_lossy().into_owned());
+        *acme.installer.home_override.lock().unwrap() = Some(acme.home.join("empty-home"));
+
+        write_stub_script(&path_dir, "acme-cli", "echo acme-cli v1.2.0");
+        let user_bin = path_dir.join("acme-cli");
+        acme.installer
+            .takes_specs([(of, acme_discover_spec("1.2.0", true, None))].into());
+        acme.installer.discover(of).await;
+        assert_eq!(acme.installer.ready(of).unwrap().path, user_bin);
+
+        acme.installer
+            .hear_newest(&[(of, Version::new(9, 0, 0))].into());
+        acme.installer.update(of, true, || true).await.unwrap();
+        assert_eq!(acme.installer.ready(of).unwrap().path, user_bin);
+        assert!(matches!(
+            acme.installer.ask_for_newest(of),
+            Err(InstallError::UserOwned)
+        ));
+        acme.installer.keep_only(&BTreeSet::new(), false, &[]).await;
+        assert!(user_bin.is_file());
+
+        acme.installer.set_managed(of, true);
+        assert!(acme.installer.should_auto_install(of));
+        let managed_program = acme.installer.need(of).await.unwrap();
+        assert!(managed_program.path.starts_with(&acme.installer.all));
+        assert_eq!(
+            acme.installer.now().versions[&of].source,
+            ProgramSource::Managed
+        );
+        assert!(!acme.installer.now().versions[&of].is_given);
+
+        let matcher = acme.installer.program_match(of).unwrap();
+        assert!(matcher.matches(&user_bin.to_string_lossy()));
+        assert!(matcher.matches(&managed_program.path.to_string_lossy()));
+
+        acme.installer.set_managed(of, false);
+        assert_eq!(acme.installer.ready(of).unwrap().path, user_bin);
+
+        std::fs::remove_file(&user_bin).unwrap();
+        assert_eq!(acme.installer.ready(of).unwrap().path, managed_program.path);
+
+        drop(managed_program);
+        acme.installer.keep_only(&BTreeSet::new(), false, &[]).await;
+        acme.installer.discover(of).await;
+        assert!(acme.installer.ready(of).is_none());
+        assert!(matches!(
+            acme.installer.need(of).await,
+            Err(InstallError::MissingWithUrl { .. })
+        ));
+        assert!(acme.installer.now().missing.contains_key(&of));
+
+        let installed = acme.installer.install(of).await.unwrap();
+        assert!(installed.path.starts_with(&acme.installer.all));
+        assert!(acme.installer.is_managed(of));
+        assert_eq!(
+            acme.installer.now().versions[&of].source,
+            ProgramSource::Managed
+        );
+    }
+
+    #[tokio::test]
+    async fn discovery_only_agent_without_program_cannot_be_auto_or_manually_installed() {
+        let acme = Acme::new().await;
+        let of = Acme::of();
+        let path_dir = acme.home.join("empty-bin");
+        std::fs::create_dir_all(&path_dir).unwrap();
+        *acme.installer.search_path_override.lock().unwrap() =
+            Some(path_dir.to_string_lossy().into_owned());
+        *acme.installer.home_override.lock().unwrap() = Some(acme.home.join("empty-home"));
+
+        acme.installer
+            .takes_specs([(of, acme_discover_spec("1.0.0", false, None))].into());
+        acme.installer.discover(of).await;
+        assert!(!acme.installer.should_auto_install(of));
+        let missing = &acme.installer.now().missing[&of];
+        assert!(!missing.can_install);
+        assert!(matches!(
+            acme.installer.install(of).await,
+            Err(InstallError::MissingWithUrl { .. })
+        ));
+        assert!(!acme.installer.is_managed(of));
+
+        write_stub_script(&path_dir, "acme-cli", "echo invalid-output");
+        acme.installer.discover(of).await;
+        assert!(acme.installer.ready(of).is_none());
+
+        write_stub_script(&path_dir, "acme-cli", "echo 1.5.0");
+        acme.installer.discover(of).await;
+        let ready = acme.installer.ready(of).unwrap();
+        assert_eq!(ready.version, Some(Version::new(1, 5, 0)));
+        assert_eq!(
+            acme.installer.now().versions[&of].source,
+            ProgramSource::User
+        );
+    }
+
+    #[tokio::test]
+    async fn discovery_never_caches_failures_invalidates_on_spec_change_and_handles_upgrades() {
+        let acme = Acme::new().await;
+        let of = Acme::of();
+        let path_dir = acme.home.join("user-bin");
+        std::fs::create_dir_all(&path_dir).unwrap();
+        *acme.installer.search_path_override.lock().unwrap() =
+            Some(path_dir.to_string_lossy().into_owned());
+        *acme.installer.home_override.lock().unwrap() = Some(acme.home.join("empty-home"));
+
+        acme.installer
+            .takes_specs([(of, acme_discover_spec("1.2.0", true, Some("Acme")))].into());
+        acme.installer.expect(&[of].into());
+        assert!(!acme.installer.now().missing.contains_key(&of));
+        assert!(acme.installer.now().not_installing.contains(&of));
+
+        let gate = acme.home.join("version-ok");
+        let name_file = acme.home.join("agent-name");
+        std::fs::write(&name_file, "Acme").unwrap();
+        let script = format!(
+            r#"if [ "$1" = "--version" ]; then
+  if [ ! -f "{}" ]; then exit 1; fi
+  echo "acme-cli 1.2.0"
+  exit 0
+fi
+read line
+NAME=$(cat "{}")
+echo '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentInfo":{{"name":"'"$NAME"'","version":"1.2.0"}}}}}}'
+"#,
+            gate.display(),
+            name_file.display()
+        );
+        write_stub_script(&path_dir, "acme-cli", &script);
+
+        acme.installer.discover(of).await;
+        assert!(acme.installer.ready(of).is_none());
+        assert!(acme.installer.now().missing.contains_key(&of));
+
+        std::fs::write(&gate, "ok").unwrap();
+        acme.installer.discover(of).await;
+        assert!(acme.installer.ready(of).is_some());
+
+        acme.installer
+            .takes_specs([(of, acme_discover_spec("1.2.0", true, Some("Other")))].into());
+        acme.installer.discover(of).await;
+        assert!(acme.installer.ready(of).is_none());
+
+        std::fs::write(&name_file, "Impostor").unwrap();
+        acme.installer
+            .takes_specs([(of, acme_discover_spec("1.5.0", true, Some("Acme")))].into());
+        acme.installer.discover(of).await;
+        assert_eq!(
+            acme.installer.now().missing[&of].found_version.as_deref(),
+            Some("1.2.0")
+        );
+        acme.installer
+            .takes_specs([(of, acme_discover_spec("1.0.0", true, Some("Acme")))].into());
+        acme.installer.discover(of).await;
+        assert!(acme.installer.ready(of).is_none());
+
+        acme.installer.set_managed(of, true);
+        std::fs::write(&name_file, "Acme").unwrap();
+        acme.installer
+            .takes_specs([(of, acme_discover_spec("1.0.0", false, Some("Acme")))].into());
+        acme.installer.discover(of).await;
+        assert!(acme.installer.ready(of).is_some());
+        assert_eq!(
+            acme.installer.now().versions[&of].source,
+            ProgramSource::User
+        );
+
+        let notified = acme.installer.has_news.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        write_stub_script(&path_dir, "acme-cli", "echo acme-cli 1.9.0 && true");
+        assert!(acme.installer.ready(of).is_none());
+        notified.await;
+    }
+
+    #[tokio::test]
+    async fn existing_managed_agent_gaining_discover_keeps_updating_automatically() {
+        let acme = Acme::new().await;
+        let of = Acme::of();
+        let path_dir = acme.home.join("empty-bin");
+        std::fs::create_dir_all(&path_dir).unwrap();
+        *acme.installer.search_path_override.lock().unwrap() =
+            Some(path_dir.to_string_lossy().into_owned());
+        *acme.installer.home_override.lock().unwrap() = Some(acme.home.join("empty-home"));
+
+        acme.is_described("1.2.0");
+        assert_eq!(
+            acme.installer.need(of).await.unwrap().version,
+            Some(Version::new(1, 2, 0))
+        );
+
+        *acme.gets.lock().unwrap() = Version::new(1, 3, 0);
+        acme.installer
+            .takes_specs([(of, acme_discover_spec("1.3.0", true, None))].into());
+        acme.installer.discover(of).await;
+        assert!(acme.installer.should_auto_install(of));
+        assert!(!acme.installer.now().missing.contains_key(&of));
+        let upgraded = acme.installer.need(of).await.unwrap();
+        assert_eq!(upgraded.version, Some(Version::new(1, 3, 0)));
     }
 }

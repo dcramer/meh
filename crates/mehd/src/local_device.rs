@@ -157,6 +157,7 @@ struct Held {
     asked: Option<BTreeSet<Harness>>,
     models: Option<models::Models>,
     chosen: PreserveUnknown<BTreeMap<Harness, bool>>,
+    managed: PreserveUnknown<Vec<Harness>>,
     keys: KeyStatus,
     signing_in: PreserveUnknown<Vec<signing_in::SigningIn>>,
     begun: signing_in::Begun,
@@ -199,6 +200,8 @@ impl LocalDevice {
                 places.push(place);
             }
         }
+        let managed: PreserveUnknown<Vec<Harness>> = worker.setting("managed_agents")?;
+        catalog.set_managed_all(managed.iter().copied().collect());
         let clones_to = clones::shown(&repos::clones_folder(&worker, &home)?, &user);
         let installed_extensions = InstalledExtensions::load(&worker)?;
         let (own_hardware, hardware) = OwnHardware::first_look();
@@ -218,6 +221,7 @@ impl LocalDevice {
             asked: None,
             models: None,
             chosen: worker.setting("agents")?,
+            managed,
             keys: KeyStatus::default(),
             signing_in: worker.setting(signing_in::KEPT)?,
             begun: signing_in::Begun::default(),

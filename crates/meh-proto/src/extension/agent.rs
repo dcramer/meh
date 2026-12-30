@@ -9,9 +9,11 @@ use std::collections::BTreeSet;
 
 mod accounts;
 mod acp;
+mod discover;
 
 pub use accounts::{Local, SignIn};
 pub use acp::Acp;
+pub use discover::Discover;
 
 pub const PROTOCOL: u32 = 2;
 const PROTOCOL_WITH_KEYS_ONLY: u32 = 1;
@@ -25,6 +27,8 @@ pub struct Agent {
     pub adapter: Option<Adapter>,
     #[serde(default, deserialize_with = "given")]
     pub acp: Option<Acp>,
+    #[serde(default, deserialize_with = "given")]
+    pub discover: Option<Discover>,
     #[serde(default, deserialize_with = "given")]
     pub program: Option<Installed>,
     #[serde(default)]
@@ -138,6 +142,10 @@ impl Agent {
         self.acp.is_some()
     }
 
+    pub fn has_discover(&self) -> bool {
+        self.discover.is_some()
+    }
+
     pub(super) fn uses_brotli(&self) -> bool {
         self.program
             .as_ref()
@@ -212,6 +220,9 @@ impl Agent {
                 Some(_) if self.speaks.is_empty() => speaks_nothing(),
                 Some(_) if self.adapter.is_some() || self.acp.is_some() => {
                     Err("one that's in meh brings no adapter".to_owned())
+                }
+                Some(_) if self.discover.is_some() => {
+                    Err("one that's in meh brings no discover".to_owned())
                 }
                 Some(_) => {
                     let program = self.program.as_ref().map_or(Ok(()), Installed::is_whole);
@@ -292,9 +303,16 @@ impl Agent {
         if self.speaks.is_empty() && !self.has_accounts() {
             return speaks_nothing();
         }
-        match &self.program {
-            Some(program) => program.is_whole(),
-            None => Err("program says where it comes from".to_owned()),
+        if let Some(discover) = &self.discover {
+            discover.is_whole()?;
+            if self.sandbox {
+                return Err("agents with discover must set sandbox to false".to_owned());
+            }
+        }
+        match (&self.program, &self.discover) {
+            (Some(program), _) => program.is_whole(),
+            (None, Some(_)) => Ok(()),
+            (None, None) => Err("program says where it comes from".to_owned()),
         }
     }
     fn are_artifact_folders_known(&self) -> Result<(), String> {
@@ -621,5 +639,116 @@ mod tests {
         let mut bad_seed = acp_agent.clone();
         bad_seed["acp"]["seed_files"] = json!({"../evil.json": "{}"});
         assert!(brings(&bad_seed).is_all_known().is_err());
+    }
+
+    #[test]
+    fn agent_discover_validates_and_gates_on_api_21() {
+        let discover_only = json!({
+            "acp": {"args": ["--acp"]},
+            "discover": {
+                "programs": ["acme-cli", "acme"],
+                "extra_paths": ["~/.acme/bin", "~/.local/share/acme/bin"],
+                "from": "https://acme.dev/install",
+                "since": "1.2.3",
+            },
+            "sandbox": false,
+            "sign_in": {
+                "at": {"name": "Acme", "hosts": ["acme.dev"], "code": "shown_there"},
+                "login_args": ["login"],
+                "home_env": "ACME_HOME",
+                "watched_files": ["auth.json"],
+                "single_account": true,
+            },
+        });
+        let pkg = brings(&discover_only);
+        assert_eq!(pkg.is_all_known(), Ok(()));
+        let kept = InstalledExtension::without_files(&pkg).with_files_of(&pkg);
+        let parsed = kept.agent_with_an_adapter().unwrap();
+        assert!(parsed.has_discover());
+        assert!(parsed.program.is_none());
+        assert!(kept.as_known_to(crate::extension::SINCE_DISCOVER).is_some());
+        assert!(
+            kept.as_known_to(crate::extension::SINCE_DISCOVER - 1)
+                .is_none()
+        );
+
+        let dual_adapter = json!({
+            "adapter": {"protocol": 2, "command": "node", "args": ["a.mjs"]},
+            "discover": {
+                "programs": ["acme"],
+                "extra_paths": ["~/.acme/bin"],
+                "from": "https://acme.dev/",
+            },
+            "program": {"npm": "@acme/cli", "since": "1.0.0"},
+            "sandbox": false,
+            "speaks": ["messages"],
+        });
+        let dual_pkg = brings(&dual_adapter);
+        assert_eq!(dual_pkg.is_all_known(), Ok(()));
+        let mut bad_sandbox_discover = dual_adapter.clone();
+        bad_sandbox_discover["sandbox"] = json!(true);
+        assert!(brings(&bad_sandbox_discover).is_all_known().is_err());
+
+        let native_with_discover = json!({
+            "extensions": {
+                "tools.meh": {
+                    "api": 21,
+                    "name": "Acme",
+                    "agent": {
+                        "in_meh": "claude",
+                        "speaks": ["messages"],
+                        "discover": {"programs": ["acme"]},
+                    }
+                }
+            }
+        });
+        assert!(
+            Package::new(native_with_discover.to_string(), "")
+                .is_all_known()
+                .is_err()
+        );
+        let dual_kept = InstalledExtension::without_files(&dual_pkg).with_files_of(&dual_pkg);
+        let downgraded = dual_kept
+            .as_known_to(crate::extension::SINCE_DISCOVER - 1)
+            .unwrap();
+        let downgraded_agent = downgraded.agent_with_an_adapter().unwrap();
+        assert!(!downgraded_agent.has_discover());
+        assert!(downgraded_agent.program.is_some());
+
+        let old_api = json!({
+            "extensions": {
+                "tools.meh": {
+                    "api": 20,
+                    "name": "Acme",
+                    "agent": dual_adapter,
+                }
+            }
+        });
+        assert!(
+            Package::new(old_api.to_string(), "")
+                .is_all_known()
+                .is_err()
+        );
+
+        for bad in [
+            json!({"programs": []}),
+            json!({"programs": ["/usr/bin/acme"]}),
+            json!({"programs": ["-acme"]}),
+            json!({"programs": ["acme", "acme"]}),
+            json!({"programs": ["acme"], "extra_paths": ["/usr/local/bin"]}),
+            json!({"programs": ["acme"], "extra_paths": ["~/../etc"]}),
+            json!({"programs": ["acme"], "extra_paths": ["~/.acme/"]}),
+            json!({"programs": ["acme"], "extra_paths": ["~/.acme/bin", "~/.acme/bin"]}),
+            json!({"programs": ["acme"], "from": "http://acme.dev/"}),
+            json!({"programs": ["acme"], "from": "https://"}),
+            json!({"programs": ["acme"], "since": "1.2"}),
+        ] {
+            let mut agent = discover_only.clone();
+            agent["discover"] = bad.clone();
+            assert!(
+                brings(&agent).is_all_known().is_err(),
+                "expected error for discover={bad}"
+            );
+        }
     }
 }

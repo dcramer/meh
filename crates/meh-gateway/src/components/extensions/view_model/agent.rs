@@ -79,10 +79,28 @@ impl ExtensionViewModel {
         };
         let failure = info.agents.failed_agents.as_ref();
         let failure = failure.and_then(|all| all.get(agent.reported_as()));
-        Some(match (Presence::of(info, agent), failure) {
-            (Presence::Here, _) => (status_text(Tone::Done, "Ready"), DeviceAction::None),
+        let missing = info
+            .agents
+            .is_missing(agent)
+            .then(|| info.agents.missing_info(agent))
+            .flatten();
+        Some(match (Presence::of(info, agent), failure, missing) {
+            (Presence::Here, _, _) => (status_text(Tone::Done, "Ready"), DeviceAction::None),
             _ if !index.device(device).is_there() => note("Installs when it's back"),
-            (Presence::Failed, Some(failure)) if info.agents.knows_wanted => {
+            (Presence::Absent, _, Some(missing)) => {
+                let status = match &missing.found_version {
+                    Some(version) => {
+                        status_text(Tone::NeedsYou, format!("Version {version} is too old"))
+                    }
+                    None => note("Not installed").0,
+                };
+                let action = match missing.can_install {
+                    true => DeviceAction::InstallNew(agent),
+                    false => DeviceAction::None,
+                };
+                (status, action)
+            }
+            (Presence::Failed, Some(failure), _) if info.agents.knows_wanted => {
                 let why = sentence(&failure.why);
                 let (why, action) = match failure.is_given {
                     true => (why.trim_end_matches('.').to_owned(), DeviceAction::None),
@@ -93,7 +111,7 @@ impl ExtensionViewModel {
                 };
                 (status_text(Tone::Failed, why), action)
             }
-            (Presence::Coming, _) => working(INSTALLING),
+            (Presence::Coming, _, _) => working(INSTALLING),
             _ if info.agents.knows_wanted => working(INSTALLING),
             _ if is_updating() => working("Updating meh first"),
             _ if !index.device(device).is_online() => note("Installs when it's back"),
@@ -147,7 +165,20 @@ impl ExtensionViewModel {
         };
         let format_devices = |n: usize| count(n as u64, "device");
         Some(match (count_tone(Tone::Working), count_tone(Tone::Done)) {
-            (0, 0) => return None,
+            (0, 0) => {
+                if active.iter().any(|device| {
+                    device.says.words == "Not installed"
+                        || device.says.words.ends_with("is too old")
+                }) {
+                    let tone = match count_tone(Tone::NeedsYou) > 0 {
+                        true => Tone::NeedsYou,
+                        false => Tone::Note,
+                    };
+                    status_text(tone, "Not installed")
+                } else {
+                    return None;
+                }
+            }
             (0, ready) if ready == active.len() => {
                 status_text(Tone::Done, format!("Ready on {}", format_devices(ready)))
             }
@@ -203,6 +234,7 @@ impl ExtensionViewModel {
             let mut workers = index.workers.iter();
             workers.any(|(device, info)| {
                 could_run(index, *device, *id)
+                    && !info.agents.is_missing(agent)
                     && (info.is_signed_in_any_habitat(*id) || gets_its_key(index, *device, *id))
             })
         });
@@ -219,6 +251,15 @@ impl ExtensionViewModel {
             starts_with: first.map(|(id, _)| id),
         })
     }
+}
+
+pub(super) fn install_button(agent: Harness, device: DeviceId, name: &str) -> Button {
+    let does = Pressed::Installs(InstallAgent {
+        device,
+        harness: agent,
+        again: false,
+    });
+    button("Install", format!("Install on {name}"), does)
 }
 
 pub(super) fn retry_install_button(agent: Harness, device: DeviceId, name: &str) -> Button {

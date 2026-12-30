@@ -1330,6 +1330,17 @@ impl Runners {
         (!runner.conn.is_closed() && !makes_way).then(|| runner.clone())
     }
 
+    fn session_is_on_older_runner(&self, run_id: &RunId) -> bool {
+        let state = self.state.lock().unwrap();
+        let Some(handle) = state.sessions.get(run_id) else {
+            return false;
+        };
+        state
+            .runners
+            .get(&handle.runner_id)
+            .is_some_and(|runner| runner.version < self.own_version)
+    }
+
     fn may_drain(&self, runner_id: &str) -> bool {
         !self.starts.is_for_one() && self.is_old(runner_id)
     }
@@ -1536,6 +1547,14 @@ impl Session for RemoteSession {
         stop_all: bool,
         program_match: Option<ProgramMatch>,
     ) -> Reply<'_, ()> {
+        let is_older = self
+            .runners
+            .upgrade()
+            .is_some_and(|runners| runners.session_is_on_older_runner(&self.run_id));
+        let program_match = match is_older {
+            true => program_match.map(ProgramMatch::for_older_runner),
+            false => program_match,
+        };
         let req = RunnerRequest::End {
             run_id: self.run_id.clone(),
             interrupt_if_read,
@@ -1591,6 +1610,10 @@ impl Runtime for Arc<Runners> {
             let runner = self.ensure_own_runner().await?;
             self.state.lock().unwrap().starting_sessions += 1;
             let _guard = StartSessionGuard(self);
+            let program_match = match runner.version < self.own_version {
+                true => program_match.map(ProgramMatch::for_older_runner),
+                false => program_match,
+            };
             let req = RunnerRequest::StartSession {
                 spec: Box::new(spec),
                 program_match,
@@ -1707,11 +1730,30 @@ impl Runtime for Arc<Runners> {
         program_match: Option<ProgramMatch>,
     ) -> Reply<'a, ()> {
         Box::pin(async move {
-            let order = RunnerRequest::StopProcesses {
-                threads: threads.to_vec(),
-                program_match: program_match.clone(),
-            };
-            if !self.each_does(order).await && !self.starts.is_for_one() {
+            let runners = self.state.lock().unwrap().runners.clone();
+            let had_runners = !runners.is_empty();
+            let mut asked = JoinSet::new();
+            for runner in runners.values() {
+                let matchers = match (runner.version < self.own_version, &program_match) {
+                    (true, Some(matcher @ ProgramMatch::Any(_))) => {
+                        matcher.flatten().into_iter().map(Some).collect()
+                    }
+                    _ => vec![program_match.clone()],
+                };
+                for matcher in matchers {
+                    let conn = runner.conn.clone();
+                    let order = RunnerRequest::StopProcesses {
+                        threads: threads.to_vec(),
+                        program_match: matcher,
+                    };
+                    asked.spawn(async move { conn.request::<_, RunnerReply>(&order).await });
+                }
+            }
+            asked.join_all().await;
+            for id in runners.keys() {
+                self.spawn_drain_check(id.clone());
+            }
+            if !had_runners && !self.starts.is_for_one() {
                 scripts::stop_processes(threads, program_match).await;
             }
             Ok(())

@@ -319,29 +319,105 @@ fn offered(
     profile: ProfileId,
     by: &SaidBy,
 ) -> Option<ModelsOf> {
-    merged(&shared_models::on_each_device(index, settings, profile, by))
+    let mut on_each = shared_models::on_each_device(index, settings, profile, by);
+    if let Some(harness) = settings.profiles.get(&profile).map(|its| its.harness) {
+        on_each.retain(|device, _| {
+            !index
+                .workers
+                .get(device)
+                .is_some_and(|info| info.agents.is_missing(harness))
+        });
+    }
+    let online: BTreeSet<_> = on_each
+        .keys()
+        .copied()
+        .filter(|device| {
+            index
+                .workers
+                .get(device)
+                .is_none_or(|info| info.takes_messages())
+        })
+        .collect();
+    merged_with_online(&on_each, Some(&online))
 }
 
+#[cfg(test)]
 fn merged(by: &SaidBy) -> Option<ModelsOf> {
+    merged_with_online(by, None)
+}
+
+struct WorkerEfforts<'a> {
+    is_online: bool,
+    efforts: &'a [String],
+    default_effort: Option<&'a str>,
+}
+
+fn merged_with_online(by: &SaidBy, online: Option<&BTreeSet<DeviceId>>) -> Option<ModelsOf> {
     let mut newest_first: Vec<_> = by.iter().collect();
     newest_first.sort_by_key(|(device, said)| {
         let version = said.is.agent.parse::<Version>().ok();
         Reverse((version, said.as_of_ms, **device))
     });
-    let mut all = vec![];
-    let mut devices = BTreeMap::new();
+    let mut all: Vec<Model> = vec![];
+    let mut by_id: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut devices: BTreeMap<&str, BTreeSet<DeviceId>> = BTreeMap::new();
+    let mut efforts_by_id: BTreeMap<&str, Vec<WorkerEfforts<'_>>> = BTreeMap::new();
     for (at, (device, said)) in newest_first.into_iter().enumerate() {
+        let is_online = online.is_none_or(|set| set.contains(device));
         for model in &said.is.models {
-            let on = devices.entry(model.id.as_str()).or_insert_with(|| {
-                let mut model = model.clone();
+            efforts_by_id
+                .entry(model.id.as_str())
+                .or_default()
+                .push(WorkerEfforts {
+                    is_online,
+                    efforts: &model.efforts,
+                    default_effort: model.default_effort.as_deref(),
+                });
+            if by_id.contains_key(model.id.as_str()) {
+                devices.get_mut(model.id.as_str()).unwrap().insert(*device);
+            } else {
+                let mut cloned = model.clone();
                 if at != 0 {
-                    model.is_default = false;
-                    model.is_older = true;
+                    cloned.is_default = false;
+                    cloned.is_older = true;
                 }
-                all.push(model);
-                BTreeSet::new()
-            });
-            on.insert(*device);
+                let idx = all.len();
+                all.push(cloned);
+                by_id.insert(model.id.as_str(), idx);
+                devices.insert(model.id.as_str(), BTreeSet::from([*device]));
+            }
+        }
+    }
+    for model in &mut all {
+        let Some(entries) = efforts_by_id.get(model.id.as_str()) else {
+            continue;
+        };
+        let has_online = entries.iter().any(|entry| entry.is_online);
+        let mut active = entries
+            .iter()
+            .filter(|entry| !has_online || entry.is_online);
+        if let Some(first) = active.next() {
+            let mut intersected: Vec<String> = first.efforts.to_vec();
+            let mut default = first.default_effort.map(str::to_owned);
+            for next in active {
+                intersected.retain(|effort| next.efforts.contains(effort));
+                if let Some(current) = &default
+                    && !intersected.contains(current)
+                {
+                    default = next
+                        .default_effort
+                        .filter(|effort| intersected.iter().any(|kept| kept == effort))
+                        .map(str::to_owned);
+                }
+            }
+            if default
+                .as_ref()
+                .is_some_and(|effort| !intersected.contains(effort))
+            {
+                default = None;
+            }
+            model.efforts = intersected;
+            model.default_effort = default;
         }
     }
     let said_by: BTreeSet<_> = by.keys().copied().collect();

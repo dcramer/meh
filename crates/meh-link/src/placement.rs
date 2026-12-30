@@ -629,7 +629,9 @@ pub(crate) fn sign_in_wanted(index: &Index, id: DeviceId, info: &WorkerInfo) -> 
         return None;
     }
     let profiles = index.state.profiles.iter();
-    let could = profiles.filter(|(profile, _)| could_sign_in(index, id, **profile));
+    let could = profiles.filter(|(profile, its)| {
+        !info.agents.is_missing(its.harness) && could_sign_in(index, id, **profile)
+    });
     let first = could.min_by_key(|(profile, its)| {
         let is_there = installed
             .iter()
@@ -944,6 +946,26 @@ fn choose_among(
         let why = habitat::validate_device_habitat(index, kind(first), first).err();
         let none = || format!("{} can run sandboxes yet", kind_of(on, "No"));
         return Err(why.filter(|_| one).unwrap_or_else(none).into());
+    }
+    let is_missing = |id: DeviceId| index.workers[&id].agents.is_missing(shared.harness);
+    let first = left[0];
+    left.retain(|id| !is_missing(*id));
+    if left.is_empty() {
+        let agent = shared.harness.name();
+        let words = if one {
+            let place = name(first);
+            match index.workers[&first]
+                .agents
+                .missing_info(shared.harness)
+                .and_then(|its| its.found_version.as_deref())
+            {
+                Some(version) => format!("{agent} on {place} is {version}, which is too old"),
+                None => format!("{agent} isn't installed on {place}"),
+            }
+        } else {
+            format!("{agent} isn't installed on {}", kind_of(on, "any"))
+        };
+        return Err(words.into());
     }
     let who = (profile, shared.harness, &shared.account);
     let signed_in = |id: &DeviceId| {
@@ -2700,5 +2722,112 @@ mod tests {
         let refused = "here doesn't run threads".to_owned();
         assert_eq!(can(&bench, own), Err(refused.clone()));
         assert_eq!(runs_space(&bench.index, here, space), Err(refused));
+    }
+
+    #[test]
+    fn three_worker_placement_hard_filters_missing_agents_and_keeps_legacy_workers() {
+        use crate::api::agents::{AgentMissing, AgentVersion, ProgramSource};
+
+        let mut bench = Bench::new();
+        let (a, b, c) = (
+            bench.computer("a", &["fleet"]),
+            bench.computer("b", &["fleet"]),
+            bench.computer("c", &["fleet"]),
+        );
+        let codex = bench.profile("Codex", None, &[a, b, c]);
+        let name = Harness::Codex.reported_as().to_owned();
+        let project = bench.project;
+
+        bench.info(a).agents.installed = vec![name.clone()];
+        bench.info(a).agents.installing = Some(vec![]);
+        bench.info(a).agents.versions.insert(
+            name.clone(),
+            AgentVersion {
+                version: "1.2.0".into(),
+                is_given: true,
+                source: ProgramSource::User,
+                ..AgentVersion::default()
+            },
+        );
+
+        bench.info(b).agents.installed = vec![name.clone()];
+        bench.info(b).agents.installing = Some(vec![]);
+        bench.info(b).agents.versions.insert(
+            name.clone(),
+            AgentVersion {
+                version: "1.2.0".into(),
+                is_given: false,
+                source: ProgramSource::Managed,
+                ..AgentVersion::default()
+            },
+        );
+
+        bench.info(c).projects.has.insert(project);
+        bench.info(c).agents.installed.clear();
+        bench.info(c).agents.installing = Some(vec![]);
+        bench.info(c).agents.missing.insert(
+            name.clone(),
+            AgentMissing {
+                can_install: true,
+                found_version: None,
+                from: Some("https://acme.dev/".into()),
+            },
+        );
+
+        assert_eq!(bench.pick(codex, "anywhere"), Ok(a));
+        assert_eq!(bench.pick(codex, "fleet"), Ok(a));
+        assert_eq!(
+            bench.pick(codex, "c"),
+            refused("Codex isn't installed on c")
+        );
+
+        bench
+            .info(c)
+            .agents
+            .missing
+            .get_mut(&name)
+            .unwrap()
+            .found_version = Some("0.5.0".into());
+        assert_eq!(
+            bench.pick(codex, "c"),
+            refused("Codex on c is 0.5.0, which is too old")
+        );
+
+        bench.info(a).online = false;
+        assert_eq!(bench.pick(codex, "anywhere"), Ok(b));
+        bench.info(b).online = false;
+        assert_eq!(
+            pick(&bench.index, project, codex, None, &Where::Anywhere)
+                .unwrap_err()
+                .why,
+            PlacementErrorKind::Offline
+        );
+
+        let d = bench.computer("d", &["fleet"]);
+        bench.info(d).agents.profiles.insert(codex);
+        assert_eq!(bench.pick(codex, "anywhere"), Ok(d));
+
+        bench.info(a).agents.installed.clear();
+        bench
+            .info(a)
+            .agents
+            .missing
+            .insert(name.clone(), AgentMissing::default());
+        bench.info(b).agents.installed.clear();
+        bench
+            .info(b)
+            .agents
+            .missing
+            .insert(name.clone(), AgentMissing::default());
+        bench.info(d).agents.installed.clear();
+        bench
+            .info(d)
+            .agents
+            .missing
+            .insert(name.clone(), AgentMissing::default());
+        assert_eq!(
+            bench.pick(codex, "anywhere"),
+            refused("Codex isn't installed on any device")
+        );
     }
 }

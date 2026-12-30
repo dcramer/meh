@@ -35,6 +35,8 @@ pub(super) struct Place {
     pub(super) models: Vec<Model>,
     #[serde(default)]
     pub(super) agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) program_stamp: Option<String>,
     #[serde(default)]
     pub(super) refused: bool,
     #[serde(default)]
@@ -49,6 +51,7 @@ impl Place {
             account: None,
             models: vec![],
             agent: String::new(),
+            program_stamp: None,
             refused: false,
             as_it_is: false,
         }
@@ -209,6 +212,7 @@ impl LocalDevice {
         let (account, models) = self.0.catalog.inspect(place.harness, &sign_in).await?;
         (place.account, place.models) = (account, models);
         place.agent = self.version_of(place.harness);
+        place.program_stamp = self.stamp_of(place.harness);
         Ok(())
     }
 
@@ -407,7 +411,24 @@ impl LocalDevice {
 
     pub fn lets_go_of(&self, harness: Harness) {
         if !self.is_signing_in(harness) {
+            self.set_managed_agent(harness, false);
             self.use_agent(harness, false);
+        }
+    }
+
+    pub fn set_managed_agent(&self, harness: Harness, managed: bool) {
+        self.0.catalog.set_managed(harness, managed);
+        self.save_managed_agents();
+    }
+
+    fn save_managed_agents(&self) {
+        let managed = self.0.catalog.managed_agents();
+        let mut held = self.0.held.lock().unwrap();
+        let next: Vec<_> = managed.into_iter().collect();
+        if *held.managed != next {
+            *held.managed = next;
+            let saved = self.0.worker.set_setting("managed_agents", &held.managed);
+            log_error("couldn't save which agents meh manages", saved);
         }
     }
 
@@ -430,7 +451,13 @@ impl LocalDevice {
 
     pub(super) async fn need_agent(&self, harness: Harness) -> Result<(), String> {
         self.use_agent(harness, true);
-        self.0.catalog.install(harness).await
+        self.0.catalog.prepare_install(harness).await?;
+        self.save_managed_agents();
+        self.show_agents();
+        let result = self.0.catalog.install(harness).await;
+        self.save_managed_agents();
+        self.show_agents();
+        result
     }
 
     pub async fn agents_changed(&self) {
@@ -453,6 +480,10 @@ impl LocalDevice {
 
     pub fn show_agents(&self) {
         self.match_up(&mut self.0.held.lock().unwrap());
+    }
+
+    pub fn search_path_changed(&self) {
+        self.0.catalog.notify_search_path_changed();
     }
 
     pub fn set_trouble(&self, trouble: Vec<String>) {
@@ -623,8 +654,16 @@ impl LocalDevice {
             info.agents.versions = versions
                 .map(|(of, version)| (of.reported_as().to_owned(), version.clone()))
                 .collect();
-            let coming = used.difference(&agents.installed).copied().collect();
+            let coming: BTreeSet<_> = used
+                .difference(&agents.installed)
+                .filter(|of| !agents.not_installing.contains(of))
+                .copied()
+                .collect();
             info.agents.installing = Some(names(&coming));
+            let missing = agents.missing.iter().filter(|(of, _)| used.contains(of));
+            info.agents.missing = missing
+                .map(|(of, its)| (of.reported_as().to_owned(), its.clone()))
+                .collect();
             let failed = agents.failed.iter().filter(|(of, _)| used.contains(of));
             let failed = failed.map(|(of, error)| {
                 let failure = AgentFailure {
@@ -717,6 +756,7 @@ impl LocalDevice {
             account: Some(account.clone()),
             models: models.clone(),
             agent: self.version_of(harness),
+            program_stamp: self.stamp_of(harness),
             ..Place::new(harness, sign_in.home)
         });
         let saved = self.0.worker.set_setting("places", &held.places);

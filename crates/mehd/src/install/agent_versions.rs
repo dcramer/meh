@@ -6,6 +6,11 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 pub fn read(said: &str) -> Option<Version> {
     said.split_whitespace().find_map(|word| {
+        let word = word.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+        let word = word
+            .strip_prefix('v')
+            .or_else(|| word.strip_prefix('V'))
+            .unwrap_or(word);
         let release = word.split(['-', '+']).next()?;
         release.parse().ok()
     })
@@ -33,6 +38,9 @@ mod tests {
             Some("0.180.0")
         );
         assert_eq!(read("1.5.32\n").as_deref(), Some("1.5.32"));
+        assert_eq!(read("acme v1.0.116\n").as_deref(), Some("1.0.116"));
+        assert_eq!(read("Acme CLI 1.0.129.\n").as_deref(), Some("1.0.129"));
+        assert_eq!(read("acme 1.2\n"), None);
         assert_eq!(read("Volta error: Node is not available"), None);
     }
 

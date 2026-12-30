@@ -1,4 +1,7 @@
-use super::{agent::retry_install_button, button, setup_button, status_text};
+use super::{
+    agent::{install_button, retry_install_button},
+    button, setup_button, status_text,
+};
 use meh_link::{
     api::{
         Index,
@@ -113,6 +116,7 @@ pub enum DeviceAction {
     Open(ThreadId),
     CheckAgain,
     Install(Harness),
+    InstallNew(Harness),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -210,6 +214,7 @@ impl DeviceRow {
                 button("Open", format!("Open the thread on {name}"), does)
             }
             DeviceAction::Install(agent) => retry_install_button(agent, self.id, name),
+            DeviceAction::InstallNew(agent) => install_button(agent, self.id, name),
             DeviceAction::CheckAgain => {
                 let (device, extension) = (self.id, id.to_string());
                 let does =

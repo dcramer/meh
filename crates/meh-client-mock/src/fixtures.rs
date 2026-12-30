@@ -1777,6 +1777,7 @@ fn worker_info(
                     version: "1.0.0".into(),
                     next: None,
                     is_given: true,
+                    ..AgentVersion::default()
                 },
             )
         })

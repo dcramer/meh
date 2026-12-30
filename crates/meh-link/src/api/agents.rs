@@ -68,12 +68,46 @@ impl AgentFailure {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgramSource {
+    Managed,
+    User,
+    Given,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl ProgramSource {
+    pub fn is_unknown(&self) -> bool {
+        matches!(self, Self::Unknown)
+    }
+
+    pub fn is_user_owned(self) -> bool {
+        matches!(self, Self::User | Self::Given)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentMissing {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_install: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub found_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentVersion {
     pub version: String,
     pub next: Option<NextAgent>,
     pub is_given: bool,
+    #[serde(skip_serializing_if = "ProgramSource::is_unknown")]
+    pub source: ProgramSource,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,11 +134,24 @@ pub struct AgentsThere {
     pub installed: Vec<String>,
     pub installing: Option<Vec<String>>,
     pub failed_agents: Option<BTreeMap<String, AgentFailure>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub missing: BTreeMap<String, AgentMissing>,
     pub versions: BTreeMap<String, AgentVersion>,
     pub sign_outs: BTreeMap<ProfileId, String>,
     pub own_sign_ins: Option<BTreeMap<String, OwnSignIn>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub organizations: BTreeMap<ProfileId, Organization>,
+}
+
+impl AgentsThere {
+    pub fn is_missing(&self, harness: Harness) -> bool {
+        let name = harness.reported_as();
+        !self.installed.iter().any(|it| it == name) && self.missing.contains_key(name)
+    }
+
+    pub fn missing_info(&self, harness: Harness) -> Option<&AgentMissing> {
+        self.missing.get(harness.reported_as())
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -559,5 +606,50 @@ mod tests {
             pick(&desk, a, "small", Some("low")),
             ("small".into(), Some("low".into()))
         );
+    }
+
+    #[test]
+    fn program_source_and_missing_fields_are_backward_compatible() {
+        let legacy: AgentVersion =
+            serde_json::from_str(r#"{"version":"1.2.3","next":null,"is_given":false}"#).unwrap();
+        assert_eq!(legacy.source, ProgramSource::Unknown);
+        let future: AgentVersion =
+            serde_json::from_str(r#"{"version":"1.2.3","source":"future_kind"}"#).unwrap();
+        assert_eq!(future.source, ProgramSource::Unknown);
+
+        let user = AgentVersion {
+            version: "1.2.0".into(),
+            next: None,
+            is_given: true,
+            source: ProgramSource::User,
+        };
+        let raw = serde_json::to_string(&user).unwrap();
+        assert!(raw.contains(r#""source":"user""#), "{raw}");
+        assert_eq!(serde_json::from_str::<AgentVersion>(&raw).unwrap(), user);
+
+        let mut index = Index::default();
+        let device = DeviceId::made_at(1);
+        let mut info = crate::api::WorkerInfo {
+            online: true,
+            ..Default::default()
+        };
+        info.agents.installed = vec![Harness::Codex.reported_as().to_owned()];
+        info.agents
+            .versions
+            .insert(Harness::Codex.reported_as().to_owned(), user);
+        index.workers.insert(device, info.clone());
+        index.newest_agents.insert(
+            Harness::Codex.reported_as().to_owned(),
+            crate::api::NewestAgent {
+                version: "2.0.0".into(),
+                ..Default::default()
+            },
+        );
+        let states = AgentState::all(&index, &info);
+        let state = &states[Harness::Codex.reported_as()];
+        assert_eq!(state.source, ProgramSource::User);
+        assert!(state.is_given);
+        assert!(!state.can_update);
+        assert_eq!(state.behind, Some(AgentUpdate::IsGiven));
     }
 }

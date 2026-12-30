@@ -364,7 +364,8 @@ impl Shell {
         let tone = agent.installs.as_ref().map(|its| its.tone);
         let title = match tone {
             Some(Tone::Done) => format!("{} is ready", page.name),
-            _ => format!("Installing {}", page.name),
+            Some(Tone::Working) => format!("Installing {}", page.name),
+            _ => page.name.clone(),
         };
         let its = page.runs_on.as_ref();
         let rows = its.map_or_else(Vec::new, |its| self.rows_that_run_it(its, cx));

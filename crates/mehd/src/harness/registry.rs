@@ -1,7 +1,8 @@
 use super::{Accounts, adapted, model_service::GetsToItsModels, on_device};
+use crate::install::AgentInstallSpec;
 use meh_daemon_common::native_agents::{NATIVE_AGENTS, native_agent};
 use meh_proto::{
-    extension::{Agent, Installed, Provider},
+    extension::{Agent, Provider},
     profile::{Account, Harness},
 };
 use std::{
@@ -65,9 +66,9 @@ impl Described {
         all.map(|of| self.accounts(of).settings_folder()).collect()
     }
 
-    pub fn programs(&self) -> BTreeMap<Harness, Installed> {
+    pub fn install_specs(&self) -> BTreeMap<Harness, AgentInstallSpec> {
         let all = self.0.iter();
-        all.filter_map(|(of, its)| Some((*of, its.program.clone()?)))
+        all.filter_map(|(of, its)| Some((*of, AgentInstallSpec::from_agent(its)?)))
             .collect()
     }
 }

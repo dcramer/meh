@@ -55,6 +55,7 @@ mod exact_version {
 pub enum ProgramMatch {
     Exact(PathBuf),
     Prefix(PathBuf),
+    Any(Vec<ProgramMatch>),
 }
 
 impl ProgramMatch {
@@ -62,6 +63,29 @@ impl ProgramMatch {
         match self {
             Self::Exact(own) => Path::new(program) == own,
             Self::Prefix(prefix) => program.starts_with(&*prefix.to_string_lossy()),
+            Self::Any(all) => all.iter().any(|one| one.matches(program)),
+        }
+    }
+
+    pub fn flatten(&self) -> Vec<Self> {
+        match self {
+            Self::Any(all) => all.iter().flat_map(Self::flatten).collect(),
+            leaf => vec![leaf.clone()],
+        }
+    }
+
+    pub fn for_older_runner(self) -> Self {
+        match self {
+            Self::Any(all) => {
+                let leaves: Vec<_> = all.into_iter().flat_map(|one| one.flatten()).collect();
+                leaves
+                    .iter()
+                    .find(|one| matches!(one, Self::Prefix(_)))
+                    .cloned()
+                    .or_else(|| leaves.into_iter().next())
+                    .unwrap_or_else(|| Self::Exact(PathBuf::new()))
+            }
+            leaf => leaf,
         }
     }
 }
@@ -824,6 +848,29 @@ mod tests {
         assert!(!ProgramMatch::Exact(PathBuf::from("/bin/a")).matches("/bin/ab"));
         assert!(ProgramMatch::Prefix(PathBuf::from("/opt/codex-")).matches("/opt/codex-1.0/bin"));
         assert!(!ProgramMatch::Prefix(PathBuf::from("/opt/codex-")).matches("/opt/other"));
+        let dual = ProgramMatch::Any(vec![
+            ProgramMatch::Prefix(PathBuf::from("/opt/acme-")),
+            ProgramMatch::Exact(PathBuf::from("/usr/local/bin/acme")),
+        ]);
+        assert!(dual.matches("/opt/acme-1.0.0/bin/acme"));
+        assert!(dual.matches("/usr/local/bin/acme"));
+        assert!(!dual.matches("/usr/bin/other"));
+        let encoded = serde_json::to_string(&dual).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ProgramMatch>(&encoded).unwrap(),
+            dual
+        );
+        assert_eq!(
+            dual.flatten(),
+            vec![
+                ProgramMatch::Prefix(PathBuf::from("/opt/acme-")),
+                ProgramMatch::Exact(PathBuf::from("/usr/local/bin/acme")),
+            ]
+        );
+        assert_eq!(
+            dual.for_older_runner(),
+            ProgramMatch::Prefix(PathBuf::from("/opt/acme-"))
+        );
 
         let minimal_script: StartScript = serde_json::from_value(json!({
             "thread": ThreadId::made_at(9),

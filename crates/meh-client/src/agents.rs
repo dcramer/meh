@@ -5,7 +5,7 @@ use crate::{
 use meh_link::{
     api::{
         Index, NewestAgent, NewestAgents,
-        agents::{AgentState, AgentUpdate},
+        agents::{AgentState, AgentUpdate, ProgramSource},
         settings::Change,
     },
     release::Version,
@@ -92,22 +92,28 @@ fn checked(newest: &NewestAgent, is_newest: bool, now: u64) -> String {
 
 fn behind_on(index: &Index, device: DeviceId, its: &AgentState, now: u64) -> Option<Behind> {
     let update = its.behind.as_ref()?;
-    let words = match update {
-        AgentUpdate::IsGiven => "Runs the one MEH_AGENTS points at".to_owned(),
-        AgentUpdate::WhenItsBack => "Updates when it's back".to_owned(),
-        AgentUpdate::IsAway => "Offline".to_owned(),
-        AgentUpdate::Failed {
-            why,
-            tries_again: true,
-        } => format!("{}. It keeps trying", capital(why)),
-        AgentUpdate::Failed { why, .. } => capital(why),
-        AgentUpdate::Waits { by_ms } => format!(
+    let words = match (update, its.source) {
+        (AgentUpdate::IsGiven, ProgramSource::User) => {
+            "Uses the copy installed on this device".to_owned()
+        }
+        (AgentUpdate::IsGiven, _) => "Runs the one MEH_AGENTS points at".to_owned(),
+        (AgentUpdate::WhenItsBack, _) => "Updates when it's back".to_owned(),
+        (AgentUpdate::IsAway, _) => "Offline".to_owned(),
+        (
+            AgentUpdate::Failed {
+                why,
+                tries_again: true,
+            },
+            _,
+        ) => format!("{}. It keeps trying", capital(why)),
+        (AgentUpdate::Failed { why, .. }, _) => capital(why),
+        (AgentUpdate::Waits { by_ms }, _) => format!(
             "Updates once no turn is running, or by {}",
             formatting::when(*by_ms, now)
         ),
-        AgentUpdate::Downloads => "Downloading".to_owned(),
-        AgentUpdate::Soon => "Updates soon".to_owned(),
-        AgentUpdate::Out | AgentUpdate::Unknown => String::new(),
+        (AgentUpdate::Downloads, _) => "Downloading".to_owned(),
+        (AgentUpdate::Soon, _) => "Updates soon".to_owned(),
+        (AgentUpdate::Out | AgentUpdate::Unknown, _) => String::new(),
     };
     Some(Behind {
         device,
@@ -340,6 +346,15 @@ mod tests {
         let its = bench.at(first).agents.versions.get_mut(OF.name()).unwrap();
         its.is_given = true;
         assert_eq!(bench.waits_for(), ["Runs the one MEH_AGENTS points at"]);
+        assert_eq!(bench.standing().act, Some(Act::Check));
+        assert_eq!(mark(&bench.index, OF, NOW), None);
+
+        let its = bench.at(first).agents.versions.get_mut(OF.name()).unwrap();
+        its.source = ProgramSource::User;
+        assert_eq!(
+            bench.waits_for(),
+            ["Uses the copy installed on this device"]
+        );
         assert_eq!(bench.standing().act, Some(Act::Check));
         assert_eq!(mark(&bench.index, OF, NOW), None);
     }

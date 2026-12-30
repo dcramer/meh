@@ -42,11 +42,39 @@ pub struct Programs {
 
 impl Programs {
     pub async fn need(&self, of: Harness) -> Result<Program, String> {
-        self.installer.need(of).await.map_err(|error| {
-            let is_outdated = self.installer.now().outdated.contains(&of);
-            let what = if is_outdated { "update" } else { "install" };
-            format!("couldn't {what} {}: {error}", of.name())
-        })
+        self.installer
+            .need(of)
+            .await
+            .map_err(|error| self.describe_error(of, error))
+    }
+
+    pub async fn prepare_install(&self, of: Harness) -> Result<(), String> {
+        self.installer
+            .prepare_install(of)
+            .await
+            .map_err(|error| self.describe_error(of, error))
+    }
+
+    pub async fn install(&self, of: Harness) -> Result<Program, String> {
+        self.installer
+            .install(of)
+            .await
+            .map_err(|error| self.describe_error(of, error))
+    }
+
+    fn describe_error(&self, of: Harness, error: install::InstallError) -> String {
+        match error {
+            install::InstallError::Missing
+            | install::InstallError::MissingWithUrl { .. }
+            | install::InstallError::DiscoveredTooOld { .. } => {
+                format!("{}: {error}", of.name())
+            }
+            other => {
+                let is_outdated = self.installer.now().outdated.contains(&of);
+                let what = if is_outdated { "update" } else { "install" };
+                format!("couldn't {what} {}: {other}", of.name())
+            }
+        }
     }
 
     pub fn ready(&self, of: Harness) -> Result<Program, String> {
@@ -578,8 +606,28 @@ impl Catalog for Agents {
         })
     }
 
+    fn prepare_install(&self, harness: Harness) -> Reply<'_, ()> {
+        Box::pin(async move { self.shop.programs.prepare_install(harness).await })
+    }
+
     fn install(&self, harness: Harness) -> Reply<'_, ()> {
-        Box::pin(async move { self.shop.programs.need(harness).await.map(drop) })
+        Box::pin(async move { self.shop.programs.install(harness).await.map(drop) })
+    }
+
+    fn set_managed(&self, harness: Harness, managed: bool) {
+        self.shop.programs.installer.set_managed(harness, managed);
+    }
+
+    fn set_managed_all(&self, managed: BTreeSet<Harness>) {
+        self.shop.programs.installer.set_managed_all(managed);
+    }
+
+    fn managed_agents(&self) -> BTreeSet<Harness> {
+        self.shop.programs.installer.managed_agents()
+    }
+
+    fn notify_search_path_changed(&self) {
+        self.shop.programs.installer.notify_search_path_changed();
     }
 
     fn tries_again(&self, harness: Harness) {
@@ -587,9 +635,9 @@ impl Catalog for Agents {
     }
 
     fn hears_of_agents(&self, described: Described) {
-        let programs = described.programs();
+        let specs = described.install_specs();
         *self.described.lock().unwrap() = described;
-        self.shop.programs.installer.takes_programs(programs);
+        self.shop.programs.installer.takes_specs(specs);
     }
 
     fn hear_newest(&self, newest: BTreeMap<String, String>) {
