@@ -588,6 +588,7 @@ impl Shell {
         self.prompt_enter_guard.arm(Instant::now());
         list.confirmation.starts_reading();
         self.over = Some(Overlay::Dialog(*list));
+        self.let_go_of_page(cx);
         self.list_focus.focus(window, cx);
         cx.notify();
         true

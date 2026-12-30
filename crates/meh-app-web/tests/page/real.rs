@@ -25,11 +25,15 @@ const NAMED_HOSTS: &str = "a_page_only_gets_to_a_host_its_connector_named";
 const CRASHES: &str = "a_page_that_crashed_says_so_and_loads_again";
 #[cfg(target_os = "macos")]
 const READ: &str = "a_screen_reader_finds_the_page";
+#[cfg(target_os = "macos")]
+const KEY_EQUIVALENTS: &str = "a_focused_page_receives_key_equivalents_before_its_host_view";
 const TESTS: &[&str] = &[
     NAMED_HOSTS,
     CRASHES,
     #[cfg(target_os = "macos")]
     READ,
+    #[cfg(target_os = "macos")]
+    KEY_EQUIVALENTS,
 ];
 
 pub fn runs() {
@@ -49,6 +53,10 @@ pub fn runs() {
         #[cfg(target_os = "macos")]
         if is_wanted(READ) {
             a_screen_reader_finds_the_page();
+        }
+        #[cfg(target_os = "macos")]
+        if is_wanted(KEY_EQUIVALENTS) {
+            a_focused_page_receives_key_equivalents_before_its_host_view();
         }
         if is_wanted(NAMED_HOSTS) {
             again_with_a_pretend_internet();
@@ -302,6 +310,88 @@ fn a_screen_reader_finds_the_page() {
         window::accessible_content(&view)
     });
     window::a_screen_reader_finds_the_page(&view, &shown, &reader);
+}
+
+#[cfg(target_os = "macos")]
+fn a_focused_page_receives_key_equivalents_before_its_host_view() {
+    use meh_app_web::web::hit_test_view::Holder;
+    use objc2_app_kit::NSEventModifierFlags;
+    use wry::WebViewExtMacOS as _;
+
+    let shown = never_shown();
+    let host = window::KeyEquivalentHost::in_window(&shown);
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let hears = told.clone();
+    let html = r#"<!doctype html>
+        <input id="secret" type="password" value="secret-value">
+        <script>
+            const field = document.getElementById("secret");
+            field.addEventListener("select", () => {
+                window.ipc.postMessage(`selected:${field.selectionStart}:${field.selectionEnd}`);
+            });
+            field.focus();
+            field.setSelectionRange(field.value.length, field.value.length);
+            window.ipc.postMessage("ready");
+        </script>"#;
+    let mut context = None;
+    let builder = finishes(webview_sandbox::inside(
+        Reaches::WhatACardNames,
+        &mut context,
+    ))
+    .builder
+    .with_ipc_handler(move |said| hears.borrow_mut().push(said.into_body()))
+    .with_html(html);
+    let view = builder.build_as_child(&window::HostedIn(&host)).unwrap();
+    let page = view.webview();
+    let _holder = Holder::around(&page).unwrap();
+    waits_for("the input page to load", || {
+        told.borrow().iter().any(|one| one == "ready").then_some(())
+    });
+
+    assert!(shown.window.makeFirstResponder(Some(&page)));
+    assert!(window::first_responder_handles_paste(&shown.window));
+    let cmd_v = window::cmd_key(&shown, "v", 9);
+    let cmd_a = window::cmd_key(&shown, "a", 0);
+    let cmd_v_caps = window::key_with_flags(
+        &shown,
+        "V",
+        9,
+        NSEventModifierFlags::Command | NSEventModifierFlags::CapsLock,
+    );
+    let cmd_i = window::cmd_key(&shown, "i", 34);
+    assert!(!shown.window.performKeyEquivalent(&cmd_v));
+    assert!(!shown.window.performKeyEquivalent(&cmd_a));
+    assert!(!shown.window.performKeyEquivalent(&cmd_v_caps));
+    assert_eq!(
+        host.taken(),
+        0,
+        "host view must not intercept Cmd+V or Cmd+A while the webview is first responder"
+    );
+    assert!(shown.window.performKeyEquivalent(&cmd_i));
+    assert_eq!(
+        host.taken(),
+        1,
+        "non-edit shortcuts like Cmd+I must still reach the host view"
+    );
+    window::send_select_all_to_first_responder(&shown.window);
+    waits_for(
+        "selectAll: to select all inside the focused webview input",
+        || {
+            told.borrow()
+                .iter()
+                .any(|one| one == "selected:0:12")
+                .then_some(())
+        },
+    );
+
+    page.setHidden(true);
+    assert!(shown.window.performKeyEquivalent(&cmd_v));
+    assert_eq!(host.taken(), 2);
+    page.setHidden(false);
+
+    assert!(shown.window.makeFirstResponder(Some(&host)));
+    assert!(shown.window.performKeyEquivalent(&cmd_v));
+    assert_eq!(host.taken(), 3);
 }
 
 fn a_page_only_gets_to_a_host_its_connector_named() {

@@ -226,6 +226,7 @@ pub enum CardEvent {
     },
     KeyUpInPage(String),
     CoverPressed,
+    PagePressed,
     PageUsed,
     RunPanelAction(Box<PanelAction>),
     RunArtifactAction(Box<ArtifactExtensionAction>),

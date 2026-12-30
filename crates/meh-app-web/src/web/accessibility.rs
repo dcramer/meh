@@ -66,19 +66,9 @@ fn access_kit() -> &'static AccessKit {
         .expect("it's kept before a method is replaced")
 }
 
-fn holders(view: &NSView) -> Vec<Retained<Holder>> {
-    let inside = view.subviews().to_vec().into_iter();
-    inside
-        .flat_map(|view| match view.downcast::<Holder>() {
-            Ok(holder) => vec![holder],
-            Err(view) => holders(&view),
-        })
-        .collect()
-}
-
 unsafe extern "C-unwind" fn children(content: &NSView, method: Sel) -> *mut NSArray {
     let own = unsafe { (access_kit().children)(content, method) };
-    let pages: Vec<Retained<AnyObject>> = holders(content)
+    let pages: Vec<Retained<AnyObject>> = Holder::all_in(content)
         .iter()
         .filter_map(|holder| holder.visible_page())
         .map(Into::into)
@@ -93,15 +83,7 @@ unsafe extern "C-unwind" fn children(content: &NSView, method: Sel) -> *mut NSAr
 }
 
 unsafe extern "C-unwind" fn focused(content: &NSView, method: Sel) -> *mut AnyObject {
-    let responder = content.window().and_then(|window| window.firstResponder());
-    let page = responder
-        .and_then(|responder| responder.downcast::<NSView>().ok())
-        .and_then(|view| {
-            let pages = holders(content);
-            let mut pages = pages.iter().filter_map(|holder| holder.visible_page());
-            pages.find(|page| view.isDescendantOf(page))
-        });
-    match page {
+    match Holder::focused_page_in(content) {
         Some(page) => unsafe { msg_send![&page, accessibilityFocusedUIElement] },
         None => unsafe { (access_kit().focused)(content, method) },
     }
@@ -114,7 +96,7 @@ unsafe extern "C-unwind" fn hit_test(
 ) -> *mut AnyObject {
     let page = content.window().and_then(|window| {
         let in_window = window.convertPointFromScreen(point);
-        let holders = holders(content);
+        let holders = Holder::all_in(content);
         let mut above_first = holders.iter().rev();
         above_first.find_map(|holder| holder.visible_page_at(in_window))
     });

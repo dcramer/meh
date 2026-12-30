@@ -68,6 +68,7 @@ impl Shell {
             })
             .detach();
             if self.is_the_last_used(window, cx) {
+                self.let_go_of_page(cx);
                 field.update(cx, |field, cx| field.focus(window, cx));
             }
             self.letting_in = Some(PairingApproval {
