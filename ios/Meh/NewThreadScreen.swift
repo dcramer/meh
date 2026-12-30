@@ -46,7 +46,11 @@ struct NewThreadScreen: View {
                 } else {
                     greeting
                     said
-                    composer.layoutPriority(1)
+                    if gateway.canOperate {
+                        composer.layoutPriority(1)
+                    } else {
+                        UnavailableBar(words: "This \(Platform.device) can only read threads.", icon: nil)
+                    }
                 }
             }
             .frame(maxWidth: Column.reading + column.margin * 2)

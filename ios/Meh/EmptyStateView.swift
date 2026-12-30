@@ -26,7 +26,9 @@ struct Empty: View {
                         .foregroundStyle(look.text)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
-                    PlainButton(words: "New thread", action: start)
+                    if gateway.canOperate {
+                        PlainButton(words: "New thread", action: start)
+                    }
                 }
             }
             Spacer()

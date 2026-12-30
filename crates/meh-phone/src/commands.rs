@@ -96,6 +96,10 @@ pub enum Ask {
     RemoveDevice {
         device: DeviceId,
     },
+    RenameDevice {
+        device: DeviceId,
+        name: String,
+    },
     LookAgain,
     Refresh,
     SeeNotifications,
@@ -751,7 +755,8 @@ impl Ask {
             | Self::SettleQuestion { .. }
             | Self::SuspendDevice { .. }
             | Self::ResumeDevice { .. }
-            | Self::RemoveDevice { .. } => WhileLocked::IsRefused,
+            | Self::RemoveDevice { .. }
+            | Self::RenameDevice { .. } => WhileLocked::IsRefused,
         }
     }
 }

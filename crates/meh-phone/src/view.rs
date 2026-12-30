@@ -478,18 +478,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     };
     let can_open: BTreeSet<_> = index.state.once_for_each_key().map(|(id, _)| *id).collect();
     let own_may = |scope: Scope| {
-        let scope = scope.effective();
-        index.state.devices.get(&own).map_or_else(
-            || {
-                meh_link::pairing::DeviceKind::Phone
-                    .default_scopes()
-                    .contains(&scope)
-                    || meh_link::pairing::DeviceKind::Phone
-                        .fixed_scopes()
-                        .contains(&scope)
-            },
-            |device| device.may(scope),
-        )
+        meh_client::devices::may(index, own, meh_link::pairing::DeviceKind::Phone, scope)
     };
     let can_operate = own_may(Scope::Operate);
     let can_create_space = can_operate && spaces::can_create(index);
@@ -537,8 +526,8 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                     "pinned": summary.pinned,
                     "archived": summary.archived.is_some(),
                     "expired": summary.has_expired(),
-                    "stoppable": listed.status.can_stop,
-                    "can_set_goal": compose::can_set_a_goal(index, listed),
+                    "stoppable": can_operate && listed.status.can_stop,
+                    "can_set_goal": can_operate && compose::can_set_a_goal(index, listed),
                     "can_promote": can_operate && spaces::can_promote_to_space(index, *id),
                     "marks": sidebar::Marks::of(listed).map(marks),
                     "asks_to_archive": asks_to_archive.get(id),
@@ -566,7 +555,8 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     let groups = placement::groups(&index.state);
     let agent_choices = profiles::agent_choices(&index.state);
     let todos = todos::view(index, own, in_browser, history, now);
-    let devices = crate::devices::list(index, own, now);
+    let gateway = board.link.as_ref().map(|link| link.paired().gateway);
+    let devices = crate::devices::list(index, own, gateway, now);
     let was_here = last.left().is_some() && board.knows_a_list();
     let last = was_here.then(|| {
         let thread = last.thread().filter(|its| {

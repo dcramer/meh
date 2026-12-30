@@ -151,11 +151,11 @@ struct Needs {
     all: Vec<Need>,
 }
 
-fn needs(index: &Index, id: DeviceId, own: DeviceId, now: u64) -> Needs {
+fn needs(index: &Index, id: DeviceId, own: DeviceId, gateway: Option<DeviceId>, now: u64) -> Needs {
     let its = index.device(id);
     if its.is == DeviceIs::Suspended {
         let mut all = vec![];
-        if id != own && index.may_answer.contains(&own) {
+        if devices::can_manage_device(index, own, gateway, id) {
             all.push(Need {
                 actions: vec![DeviceAction {
                     label: "Unblock",
@@ -180,15 +180,13 @@ fn needs(index: &Index, id: DeviceId, own: DeviceId, now: u64) -> Needs {
     Needs { first, all }
 }
 
-fn is_computer(device: &Device) -> bool {
-    device.kind == DeviceKind::Computer
-}
-
 fn state(index: &Index, id: DeviceId, device: &Device, now: u64) -> String {
     let its = index.device(id);
     let was_open = index.apps.contains_key(&id);
+    if devices::is_worker(index, id) {
+        return devices::since_when(&its, now);
+    }
     match device.kind {
-        DeviceKind::Computer => devices::since_when(&its, now),
         DeviceKind::Script if !was_open && its.is != DeviceIs::Suspended => "Script".to_owned(),
         _ => devices::seen(&its, now),
     }
@@ -196,7 +194,9 @@ fn state(index: &Index, id: DeviceId, device: &Device, now: u64) -> String {
 
 pub fn online(index: &Index) -> String {
     let all = index.state.devices.iter();
-    let computers: Vec<_> = all.filter(|(_, device)| is_computer(device)).collect();
+    let computers: Vec<_> = all
+        .filter(|(id, _)| devices::is_worker(index, **id))
+        .collect();
     let is_online = |(id, _): &&(&DeviceId, &Device)| index.device(**id).is_online();
     share_of(
         computers.iter().filter(is_online).count(),
@@ -226,13 +226,13 @@ fn activity(index: &Index, id: DeviceId, device: &Device) -> String {
     }
 }
 
-pub fn list(index: &Index, own: DeviceId, now: u64) -> Vec<Value> {
+pub fn list(index: &Index, own: DeviceId, gateway: Option<DeviceId>, now: u64) -> Vec<Value> {
     let mut all: Vec<_> = index
         .state
         .devices
         .iter()
         .map(|(id, device)| {
-            let value = one(index, *id, device, own, now);
+            let value = one(index, *id, device, own, gateway, now);
             let needs_you = value["mark"] == "needs_you";
             (
                 !needs_you,
@@ -246,12 +246,20 @@ pub fn list(index: &Index, own: DeviceId, now: u64) -> Vec<Value> {
     all.into_iter().map(|(.., value)| value).collect()
 }
 
-fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) -> Value {
+fn one(
+    index: &Index,
+    id: DeviceId,
+    device: &Device,
+    own: DeviceId,
+    gateway: Option<DeviceId>,
+    now: u64,
+) -> Value {
     let (worker, app) = (index.workers.get(&id), index.apps.get(&id));
+    let is_worker = devices::is_worker(index, id);
     let its = index.device(id);
-    let needs = needs(index, id, own, now);
+    let needs = needs(index, id, own, gateway, now);
     let needs_you = (its.needs_you && id != own).then_some(State::NeedsYou);
-    let is_away = is_computer(device) && its.is == DeviceIs::Offline;
+    let is_away = is_worker && its.is == DeviceIs::Offline;
     let reason = needs.first.as_ref().filter(|_| !is_away);
     let agents = |are: fn(Presence) -> bool| {
         let all = index.state.agents();
@@ -263,7 +271,7 @@ fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) ->
     let state = state(index, id, device, now);
     let says = match reason {
         Some(first) => first.words.clone(),
-        None if is_computer(device) && its.is_online() => activity(index, id, device),
+        None if is_worker && its.is_online() => activity(index, id, device),
         None => state.clone(),
     };
     let slugs = |of: &[Harness]| of.iter().map(|it| it.slug()).collect::<Vec<_>>();
@@ -279,22 +287,22 @@ fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) ->
     let release = release.or(app.map(|it| &it.release));
     let nothing_said = WorkerInfo::default();
     let graphics = || hardware::graphics(worker.unwrap_or(&nothing_said));
-    let graphics = is_computer(device).then(graphics);
-    let switches: Vec<Value> = its
-        .switches
-        .iter()
-        .filter_map(|(&scope, &on)| {
-            let (title, detail) = devices::scope_words(scope)?;
-            Some(json!({
-                "scope": scope.name(),
-                "title": title,
-                "detail": detail,
-                "on": on,
-            }))
+    let graphics = is_worker.then(graphics);
+    let switches: Vec<Value> = devices::client_switches(index, id)
+        .into_iter()
+        .map(|item| {
+            json!({
+                "scope": item.scope.name(),
+                "title": item.title,
+                "detail": item.detail,
+                "on": item.on,
+            })
         })
         .collect();
-    let can_change_scopes = id != own && index.may_answer.contains(&own);
-    let kind = (!is_computer(device)).then(|| devices::client_kind_label(device.kind));
+    let can_change_scopes = devices::can_change_scopes(index, own, id);
+    let can_rename = devices::may(index, own, DeviceKind::Phone, meh_link::api::Scope::Admin);
+    let can_manage = devices::can_manage_device(index, own, gateway, id);
+    let kind = (!is_worker).then(|| devices::client_kind_label(device.kind));
     json!({
         "id": id,
         "name": device.name,
@@ -303,7 +311,8 @@ fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) ->
         "gateway": device.gateway.is_some(),
         "you": id == own,
         "online": its.is_online() || id == own,
-        "worker": is_computer(device),
+        "suspended": its.is == DeviceIs::Suspended,
+        "worker": is_worker,
         "state": state,
         "says": says,
         "is_short": its.is_online() && !its.short_of.is_empty(),
@@ -311,6 +320,8 @@ fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) ->
         "needs": needs.all,
         "switches": switches,
         "can_change_scopes": can_change_scopes,
+        "can_rename": can_rename,
+        "can_manage": can_manage,
         "tags": index.tags_of(id),
         "agents": slugs(&here),
         "installing_agents": slugs(&coming),
@@ -384,7 +395,7 @@ mod tests {
     }
 
     fn its(bench: &Bench, id: DeviceId) -> Value {
-        let all = list(&bench.index, bench.phone, NOW);
+        let all = list(&bench.index, bench.phone, None, NOW);
         let its = all.into_iter().find(|it| it["id"] == json!(id));
         its.expect("it's listed")
     }
@@ -416,7 +427,7 @@ mod tests {
         let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
         let link = mock.link(tokio::runtime::Handle::current());
         let index = link.index().await.unwrap();
-        let all = list(&index, DeviceId::made_at(9), NOW);
+        let all = list(&index, DeviceId::made_at(9), None, NOW);
         let studio = all.iter().find(|its| its["name"] == "studio").unwrap();
         assert_eq!(studio["mark"], "needs_you");
         assert_eq!(studio["says"], "Work Claude is signed out");
@@ -575,7 +586,7 @@ mod tests {
             only_lead_out: vec![],
             certificate: meh_link::pairing::Bytes(vec![0; 32]),
         });
-        let all = list(&bench.index, bench.phone, NOW);
+        let all = list(&bench.index, bench.phone, None, NOW);
         let names: Vec<_> = all.iter().map(|its| its["name"].clone()).collect();
         assert_eq!(names, ["zeus", "ci", "iPhone", "MacBook"]);
     }
@@ -594,6 +605,8 @@ mod tests {
         });
         let app = its(&bench, bench.app);
         assert_eq!(app["can_change_scopes"], false);
+        assert_eq!(app["can_rename"], false);
+        assert_eq!(app["can_manage"], false);
         assert_eq!(app["switches"].as_array().unwrap().len(), 3);
         assert!(app["needs"][0].get("actions").is_none());
 
@@ -607,7 +620,12 @@ mod tests {
         bench.index.may_answer = bench.index.state.may_answer();
         let app = its(&bench, bench.app);
         assert_eq!(app["can_change_scopes"], true);
+        assert_eq!(app["can_rename"], true);
+        assert_eq!(app["can_manage"], true);
         assert_eq!(app["needs"][0]["actions"].as_array().unwrap().len(), 2);
-        assert_eq!(its(&bench, bench.phone)["can_change_scopes"], false);
+        let own = its(&bench, bench.phone);
+        assert_eq!(own["can_change_scopes"], false);
+        assert_eq!(own["can_rename"], true);
+        assert_eq!(own["can_manage"], false);
     }
 }

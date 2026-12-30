@@ -303,6 +303,9 @@ struct DeviceScreen: View {
     let id: String
     let back: () -> Void
     let openThread: (String) -> Void
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var removing = false
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -318,8 +321,58 @@ struct DeviceScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             if let device {
+                let canRename = (device.canRename ?? false) && !gateway.devicesAreOld
+                let canManage = (device.canManage ?? false) && !gateway.devicesAreOld
                 TopBar(title: device.name, note: note(of: device), back: back) {
-                    EmptyView()
+                    if canRename || canManage {
+                        Menu {
+                            if canRename {
+                                Button("Rename") {
+                                    newName = device.name
+                                    renaming = true
+                                }
+                            }
+                            if canManage {
+                                if device.suspended == true {
+                                    Button("Unblock") { gateway.resumeDevice(device.id) }
+                                } else {
+                                    Button("Block") { gateway.suspendDevice(device.id) }
+                                }
+                                Divider()
+                                Button("Remove…", role: .destructive) { removing = true }
+                            }
+                        } label: {
+                            Icon(name: "ellipsis", size: Size.iconAlone)
+                                .foregroundStyle(look.quiet)
+                                .frame(width: Size.row, height: Size.row)
+                                .contentShape(Rectangle())
+                        }
+                        .menuIndicator(.hidden)
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("More")
+                        .named("More")
+                    }
+                }
+                .alert("Rename device", isPresented: $renaming) {
+                    TextField("Name", text: $newName)
+                    Button("Cancel", role: .cancel) {}
+                    Button("Rename") {
+                        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            gateway.renameDevice(device.id, name: trimmed)
+                        }
+                    }
+                }
+                .confirmationDialog(
+                    "Remove \(device.name)? It's cut off right away. You can add it again later.",
+                    isPresented: $removing,
+                    titleVisibility: .visible
+                ) {
+                    Button("Remove device", role: .destructive) {
+                        gateway.removeDevice(device.id)
+                        back()
+                    }
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
@@ -342,7 +395,7 @@ struct DeviceScreen: View {
                                     }
                                 }
                                 if device.you {
-                                    Text("Change what this \(Platform.device) may do on another admin device.")
+                                    Text("Change this on another device.")
                                         .font(.note)
                                         .foregroundStyle(look.quiet)
                                         .padding(.horizontal, 4)

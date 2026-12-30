@@ -247,7 +247,10 @@ struct DeviceInfo: Codable, Identifiable, Equatable, Sendable {
     let needs: [DeviceNeed]
     let switches: [ClientSwitch]?
     let canChangeScopes: Bool?
+    let canRename: Bool?
+    let canManage: Bool?
     let online: Bool
+    let suspended: Bool?
     let worker: Bool
     let agents: [String]
     let agentNames: String
@@ -416,6 +419,7 @@ private struct ViewHeard: Codable {
     let devicesSay: String
     let devicesAreOld: Bool
     let manages: Bool
+    let canOperate: Bool?
     let canCreateSpace: Bool?
     let words: [SpeechWord]
     let profiles: [ProfileInfo]
@@ -553,6 +557,7 @@ final class Gateway {
     var devicesSay = ""
     var devicesAreOld = false
     var manages = false
+    var canOperate = true
     var canCreateSpace = false
     var spaceForm: SpaceFormState?
     var words: [SpeechWord] = []
@@ -1369,6 +1374,7 @@ final class Gateway {
         replyTo = [:]
         sections = []
         threads = [:]
+        canOperate = true
         canCreateSpace = false
         spaceForm = nil
         start = nil
@@ -1427,6 +1433,7 @@ final class Gateway {
         devicesSay = view.devicesSay
         devicesAreOld = view.devicesAreOld
         manages = view.manages
+        canOperate = view.canOperate ?? true
         canCreateSpace = view.canCreateSpace ?? false
         words = view.words
         profiles = view.profiles
@@ -1555,6 +1562,22 @@ final class Gateway {
 
     func turnScope(device: String, scope: String, on: Bool) {
         tell(["ask": "turn_scope", "device": device, "scope": scope, "on": on])
+    }
+
+    func renameDevice(_ device: String, name: String) {
+        tell(["ask": "rename_device", "device": device, "name": name])
+    }
+
+    func suspendDevice(_ device: String) {
+        tell(["ask": "suspend_device", "device": device])
+    }
+
+    func resumeDevice(_ device: String) {
+        tell(["ask": "resume_device", "device": device])
+    }
+
+    func removeDevice(_ device: String) {
+        tell(["ask": "remove_device", "device": device])
     }
 
     func deviceAction(_ action: DeviceAction) {

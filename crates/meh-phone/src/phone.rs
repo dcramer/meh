@@ -602,20 +602,17 @@ impl Actor {
     }
 
     fn own_may(&self, scope: Scope) -> bool {
-        let scope = scope.effective();
-        self.own()
-            .and_then(|own| self.board.index.state.devices.get(&own))
-            .map_or_else(
-                || {
-                    meh_link::pairing::DeviceKind::Phone
-                        .default_scopes()
-                        .contains(&scope)
-                        || meh_link::pairing::DeviceKind::Phone
-                            .fixed_scopes()
-                            .contains(&scope)
-                },
-                |device| device.may(scope),
-            )
+        self.own().map_or_else(
+            || meh_link::pairing::DeviceKind::Phone.default_may(scope),
+            |own| {
+                meh_client::devices::may(
+                    &self.board.index,
+                    own,
+                    meh_link::pairing::DeviceKind::Phone,
+                    scope,
+                )
+            },
+        )
     }
 
     fn manages(&self) -> bool {
@@ -1747,6 +1744,15 @@ impl Actor {
                 self.board
                     .change(meh_link::api::members::RemoveDevice { device });
             }
+            Ask::RenameDevice { device, name } => {
+                let name = name.trim().to_owned();
+                if !name.is_empty() {
+                    self.board.change(Change::Name {
+                        of: meh_link::api::settings::Named::Device(device),
+                        name,
+                    });
+                }
+            }
             Ask::LookAtKey { key } => {
                 self.keys.looks_at(&self.board, key);
                 self.dirty = true;
@@ -2160,7 +2166,7 @@ impl Actor {
         if !self.manages() {
             return self.reply(
                 id,
-                Err("That's turned off for this device. Turn it on in the desktop app, under Settings, then Devices.".into()),
+                Err("That's turned off for this device. Turn it on under Settings, then Devices, on another device.".into()),
             );
         }
         let mut state = self.board.index.state.clone();

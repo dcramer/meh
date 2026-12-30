@@ -69,6 +69,8 @@ fun ThreadScreen(gateway: Gateway, card: ThreadCard, thread: String, trail: Trai
                 }
                 if (unavailable.isNotEmpty()) {
                     UnavailableBar(unavailable, column)
+                } else if (!gateway.canOperate) {
+                    UnavailableBar("This ${deviceKind()} can only read threads.", column, icon = null)
                 } else if (info?.bool("expired") == true) {
                     Box(Modifier.padding(horizontal = column.margin, vertical = column.besideGround)) {
                         PlainButton("Continue in a new thread") {
@@ -394,9 +396,9 @@ private fun StartsWith(
 }
 
 @Composable
-private fun UnavailableBar(words: String, column: ReadingColumn) {
+internal fun UnavailableBar(words: String, column: ReadingColumn, icon: String? = Icons.offline) {
     ThreadBar(column) {
-        Icon(Icons.offline)
+        if (icon != null) Icon(icon)
         Text(words, Modifier.weight(1f), style = Type.control, color = LocalLook.current.text)
     }
     Spacer(Modifier.height(column.besideGround))

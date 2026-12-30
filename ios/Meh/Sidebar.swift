@@ -77,6 +77,7 @@ struct Sidebar: View {
         if case .page = form { true } else { false }
     }
     private var hasNewThread: Bool {
+        guard gateway.canOperate else { return false }
         switch form {
         case .drawer, .column: true
         case .beside, .page: false

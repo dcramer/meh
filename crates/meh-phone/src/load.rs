@@ -21,15 +21,7 @@ pub struct DeviceLoad {
 
 impl DeviceLoad {
     pub fn looks_at(&mut self, board: &ClientState, device: Option<DeviceId>) {
-        let device = device.filter(|id| {
-            board.index.workers.contains_key(id)
-                || board
-                    .index
-                    .state
-                    .devices
-                    .get(id)
-                    .is_none_or(|d| d.kind == meh_link::pairing::DeviceKind::Computer)
-        });
+        let device = device.filter(|&id| !meh_client::devices::is_client(&board.index, id));
         let shown = self.shown.as_ref();
         match shown.filter(|its| Some(its.of().device) == device) {
             Some(shown) => shown.is_old(),

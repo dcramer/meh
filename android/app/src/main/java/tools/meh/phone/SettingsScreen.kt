@@ -496,7 +496,38 @@ private fun DeviceScreen(
         status.isEmpty() -> asOf
         else -> "$asOf: ${status.replaceFirstChar { it.lowercase() }}"
     }
-    SettingsPage(one?.str("name") ?: "Device", back, note) {
+    val look = LocalLook.current
+    val name = one?.str("name") ?: "Device"
+    val canRename = one?.bool("can_rename") == true && !areOld
+    val canManage = one?.bool("can_manage") == true && !areOld
+    val isSuspended = one?.bool("suspended") == true
+    var menu by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf<String?>(null) }
+    SettingsPage(name, back, note, trailing = {
+        if (canRename || canManage) Box {
+            IconButton("ellipsis", "More") { menu = true }
+            Menu(menu, { menu = false }, 192.dp) {
+                if (canRename) {
+                    MenuChoice("Rename") {
+                        menu = false
+                        dialog = "rename"
+                    }
+                }
+                if (canManage) {
+                    MenuChoice(if (isSuspended) "Unblock" else "Block") {
+                        menu = false
+                        if (isSuspended) gateway.resumeDevice(id)
+                        else gateway.suspendDevice(id)
+                    }
+                    Spacer(Modifier.fillMaxWidth().height(1.dp).background(look.line))
+                    MenuChoice("Remove…") {
+                        menu = false
+                        dialog = "remove"
+                    }
+                }
+            }
+        }
+    }) {
         if (one == null) return@SettingsPage
         val needs = one.rows("needs")
         if (needs.isNotEmpty()) SettingsGroup {
@@ -548,7 +579,7 @@ private fun DeviceScreen(
                 }
                 if (one.bool("you")) {
                     Text(
-                        "Change what this $device may do on another admin device.",
+                        "Change this on another device.",
                         Modifier.padding(horizontal = 4.dp),
                         style = Type.note,
                         color = LocalLook.current.quiet
@@ -565,6 +596,21 @@ private fun DeviceScreen(
         }
         if (one.bool("worker")) {
             load?.obj("cleaned")?.let { DeviceCleanedSection(it, openThread) }
+        }
+    }
+    when (dialog) {
+        "rename" -> NameDialog("Rename device", "Rename", "Name", name, { dialog = null }) {
+            gateway.renameDevice(id, it)
+        }
+        "remove" -> ConfirmAction("Remove $name?", "Remove device", { dialog = null }, {
+            gateway.removeDevice(id)
+            back()
+        }) {
+            Text(
+                "It's cut off right away. You can add it again later.",
+                style = Type.reading,
+                color = look.quiet
+            )
         }
     }
 }

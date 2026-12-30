@@ -33,6 +33,7 @@ class Acts(private val gateway: Gateway) {
     var archiving by mutableStateOf<Pair<String, JSONObject>?>(null)
 
     fun on(thread: String, info: JSONObject): List<List<Act>> {
+        if (!gateway.canOperate) return emptyList()
         val pinned = info.bool("pinned")
         val asks = info.obj("asks_to_archive")
         val marks = info.obj("marks")

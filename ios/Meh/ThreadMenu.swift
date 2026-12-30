@@ -142,6 +142,7 @@ final class Acts {
     }
 
     func on(_ thread: String, _ its: About) -> [[Act]] {
+        guard gateway.canOperate else { return [] }
         var often: [Act] = []
         if its.canStop { often.append(Act(name: "Stop", icon: "stop") { self.stop(thread) }) }
         if !its.isSpace { often.append(Act(name: its.pinned ? "Unpin" : "Pin", icon: "pin") { self.pin(thread, !its.pinned) }) }

@@ -134,6 +134,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val hasReachabilityIssue get() = standing in listOf("offline", "suspended", "too_old")
     val canLookAgain get() = standing in listOf("connecting", "online", "offline", "suspended")
     val newNeedsProject get() = state.bool("new_needs_project")
+    val canOperate get() = !state.has("can_operate") || state.bool("can_operate")
     val canCreateSpace get() = state.bool("can_create_space")
     var spaceForm by mutableStateOf<JSONObject?>(null)
         private set
@@ -301,6 +302,15 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun turnScope(device: String, scope: String, on: Boolean) =
         ask("turn_scope", "device" to device, "scope" to scope, "on" to on)
+
+    fun renameDevice(device: String, name: String) =
+        ask("rename_device", "device" to device, "name" to name)
+
+    fun suspendDevice(device: String) = ask("suspend_device", "device" to device)
+
+    fun resumeDevice(device: String) = ask("resume_device", "device" to device)
+
+    fun removeDevice(device: String) = ask("remove_device", "device" to device)
 
     fun deviceAction(action: JSONObject) {
         val device = action.str("device")

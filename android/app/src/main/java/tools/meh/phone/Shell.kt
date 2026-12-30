@@ -433,9 +433,11 @@ private fun MainPane(
                 else -> gateway.state.str("all_quiet")
             }
             Text(words, color = look.text, style = Type.greeting.copy(fontSize = Size.title))
-            Spacer(Modifier.height(14.dp))
-            Text("New thread", Modifier.background(look.raise2, RoundedCornerShape(Rounded.control))
-                .press { trail.go(Place.New) }.padding(14.dp), color = look.text, style = Type.control)
+            if (gateway.canOperate) {
+                Spacer(Modifier.height(14.dp))
+                Text("New thread", Modifier.background(look.raise2, RoundedCornerShape(Rounded.control))
+                    .press { trail.go(Place.New) }.padding(14.dp), color = look.text, style = Type.control)
+            }
             Spacer(Modifier.weight(1f))
         }
     }

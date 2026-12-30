@@ -175,9 +175,13 @@ private fun NewThread(
                     }
                     trouble?.let { FailedLine(it) }
                 }
-                Composer(
-                    gateway, draft, "What should we work on?", column, canSend = id != null && !starting, project = id
-                ) { id?.let(::start) }
+                if (gateway.canOperate) {
+                    Composer(
+                        gateway, draft, "What should we work on?", column, canSend = id != null && !starting, project = id
+                    ) { id?.let(::start) }
+                } else {
+                    UnavailableBar("This ${deviceKind()} can only read threads.", column, icon = null)
+                }
             }
         }
     }

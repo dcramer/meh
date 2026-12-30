@@ -50,7 +50,7 @@ struct SideButtons: View {
         return (isList || isNewThreadAlone) && fits(top: isList ? (hasPages ? [1] : []) : [1], bottom: [2])
     }
     private var hasNewThread: Bool {
-        if isTyping || (!isList && trail.place == .newThread) { return false }
+        if !gateway.canOperate || isTyping || (!isList && trail.place == .newThread) { return false }
         if isList { return fits(top: hasPages ? [1] : [], bottom: [2, 1]) }
         let middle = 2 + (spaceView != nil ? 1 : 0) + (hasPullRequest ? 1 : 0)
         let top = thread != nil ? [1, middle] : openPage != nil ? [1, 1] : [1]

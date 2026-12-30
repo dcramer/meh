@@ -59,6 +59,8 @@ struct ThreadScreen: View {
                     }
                     if let why = space?.unavailable {
                         UnavailableBar(words: why)
+                    } else if !gateway.canOperate {
+                        UnavailableBar(words: "This \(Platform.device) can only read threads.", icon: nil)
                     } else {
                         if let space, let info, space.picksItsModel { startsWith(info, space) }
                         if info?.expired == true { goesOn } else { composer }
@@ -345,15 +347,16 @@ private struct StartsWithLine: View {
     }
 }
 
-private struct UnavailableBar: View {
+struct UnavailableBar: View {
     let words: String
+    var icon: String? = Icons.offline
     @Environment(\.column) private var column
     @Environment(\.bottomLine) private var bottomLine
     @Environment(\.look) private var look
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Icon(name: Icons.offline).foregroundStyle(look.quiet)
+            if let icon { Icon(name: icon).foregroundStyle(look.quiet) }
             Text(words)
                 .font(.control)
                 .foregroundStyle(look.text)
