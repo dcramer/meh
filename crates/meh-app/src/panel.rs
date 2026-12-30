@@ -1369,13 +1369,21 @@ impl Shell {
             return Some(right_toggle.into_any_element());
         }
         let dock_key = self.side.tabs.main_at.clone();
-        let dock = ui::icon_button("dock-tab", "columns-2", "Move beside chat", &self.holes, cx)
-            .occlude()
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                if let Some(key) = &dock_key {
-                    shell.move_main_tab_to_split(key, None, window, cx);
-                }
-            }));
+        let dock = ui::icon_button(
+            "dock-tab",
+            "minimize-2",
+            "Restore to split",
+            &self.holes,
+            cx,
+        )
+        .occlude()
+        .relative()
+        .child(self.spots.record("dock-tab".into()))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            if let Some(key) = &dock_key {
+                shell.move_main_tab_to_split(key, None, window, cx);
+            }
+        }));
         Some(
             div()
                 .flex()

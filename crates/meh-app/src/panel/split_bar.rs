@@ -206,13 +206,15 @@ impl Shell {
         let promote_button = active_key.cloned().map(|promote_key| {
             ui::icon_button(
                 "split-promote",
-                "panel-top",
-                "Move to its own tab",
+                "maximize-2",
+                "Expand to full tab",
                 &self.holes,
                 cx,
             )
             .size(px(26.))
             .occlude()
+            .relative()
+            .child(self.spots.record("split-promote".into()))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.move_split_to_tab(&promote_key, window, cx);
             }))

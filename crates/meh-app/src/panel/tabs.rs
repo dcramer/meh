@@ -290,14 +290,19 @@ impl Shell {
         });
     }
 
-    pub(crate) fn existing_sibling_tab(&self, key: &Key, cx: &App) -> Option<ExistingSiblingTab> {
+    fn existing_tab_in_family(
+        &self,
+        thread: ThreadId,
+        key: &Key,
+        skip: Option<ThreadId>,
+        cx: &App,
+    ) -> Option<ExistingSiblingTab> {
         if !is_cross_thread_shared_key(key) {
             return None;
         }
-        let current = self.side.thread?;
         let hub = self.hub.read(cx);
         let index = &hub.index;
-        let root = root_of(index, current);
+        let root = root_of(index, thread);
         let empty = Tabs::default();
         let root_tabs = self.tabs_of_thread(root, hub).unwrap_or(&empty);
         let mut threads = vec![root];
@@ -310,8 +315,15 @@ impl Shell {
                 threads.push(sub.thread);
             }
         }
+        if let Some(cur) = self.side.thread
+            && index.threads.contains_key(&cur)
+            && root_of(index, cur) == root
+            && !threads.contains(&cur)
+        {
+            threads.push(cur);
+        }
         for owner in threads {
-            if owner == current {
+            if skip == Some(owner) {
                 continue;
             }
             let Some(tabs) = self.tabs_of_thread(owner, hub) else {
@@ -331,6 +343,11 @@ impl Shell {
             }
         }
         None
+    }
+
+    pub(crate) fn existing_sibling_tab(&self, key: &Key, cx: &App) -> Option<ExistingSiblingTab> {
+        let current = self.side.thread?;
+        self.existing_tab_in_family(current, key, Some(current), cx)
     }
 
     pub(crate) fn activate_sibling_tab(
@@ -423,35 +440,30 @@ impl Shell {
             let index = &self.hub.read(cx).index;
             root_of(index, cur) == root_of(index, thread)
         });
-        if same_family && self.side.tabs.has_main(&key) {
-            self.move_main_tab_to_split(&key, None, window, cx);
-            return;
+        if !self.shows_trouble && same_family {
+            if self.side.tabs.has_main(&key) {
+                self.move_main_tab_to_split(&key, None, window, cx);
+                return;
+            }
+            if self.side.tabs.has_split_key(&key) {
+                self.open_split_tab(tab, SplitOpen::Pinned, window, cx);
+                return;
+            }
         }
-        if self.at != At::Thread(thread) {
-            self.go_to_conversation(thread, window, cx);
+        let target = match self.existing_tab_in_family(thread, &key, None, cx) {
+            Some(ExistingSiblingTab::Main(RowTab::Item { owner, .. }))
+            | Some(ExistingSiblingTab::Split { owner, .. }) => owner,
+            _ => thread,
+        };
+        if self.at != At::Thread(target) || self.shows_trouble {
+            self.go_to_conversation(target, window, cx);
         }
-        if self.side.thread != Some(thread) {
+        if self.side.thread != Some(target) {
             return;
         }
         if self.side.tabs.has_main(&key) {
             self.move_main_tab_to_split(&key, None, window, cx);
             return;
-        }
-        if let Some(existing) = self.existing_sibling_tab(&key, cx) {
-            match existing {
-                ExistingSiblingTab::Main(RowTab::Item { owner, key }) => {
-                    self.go_to_conversation(owner, window, cx);
-                    if self.side.thread == Some(owner) && self.side.tabs.has_main(&key) {
-                        self.move_main_tab_to_split(&key, None, window, cx);
-                        return;
-                    }
-                }
-                ExistingSiblingTab::Split { .. } => {
-                    self.activate_sibling_tab(existing, None, window, cx);
-                    return;
-                }
-                ExistingSiblingTab::Main(RowTab::Thread(_)) => {}
-            }
         }
         self.open_split_tab(tab, SplitOpen::Pinned, window, cx);
     }
@@ -561,6 +573,7 @@ impl Shell {
             self.activate_sibling_tab(existing, initial_at, window, cx);
             return;
         }
+        let was_on_main = self.is_on_main_tab();
         self.side.clicked = None;
         self.side.subthreads = AllSubthreads::default();
         let narrow = self.is_narrow_workspace(window);
@@ -599,6 +612,9 @@ impl Shell {
         self.follow_panels(window, cx);
         self.show_tab(window, cx);
         self.see_if_its_front(window, cx);
+        if was_on_main && !self.is_side_alone(window) {
+            self.read_open(window, cx);
+        }
     }
 
     pub(crate) fn open_tab_in(

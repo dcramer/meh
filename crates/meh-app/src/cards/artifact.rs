@@ -3451,6 +3451,8 @@ mod tests {
             "chevron-down",
             "chevron-right",
             "arrow-up-right",
+            "maximize-2",
+            "minimize-2",
         ] {
             assert!(ui::has_icon(name), "missing bundled icon '{name}'");
         }
