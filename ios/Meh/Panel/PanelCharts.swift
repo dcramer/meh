@@ -179,8 +179,8 @@ struct PanelShares: View {
 
     private func bar(_ its: PanelShare) -> some View {
         GeometryReader { space in
-            UnevenRoundedRectangle(bottomTrailingRadius: 4, topTrailingRadius: 4)
-                .fill(look.bar)
+            HatchBar(colour: look.bar)
+                .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 4, topTrailingRadius: 4))
                 .frame(width: max(space.size.width * (its.share ?? 0), 2))
         }
         .frame(height: 12)
@@ -487,23 +487,24 @@ struct PanelChartView: View {
                         let colour = chartSeriesColour(at, s.tone, look)
                         let width: CGFloat = at == 0 ? 1.8 : 1.5
                         var path = Path()
-                        var isOn = false
+                        var previous: CGPoint?
                         for (index, share) in s.points.enumerated() {
                             guard let share else {
-                                isOn = false
+                                previous = nil
                                 continue
                             }
                             let pt = CGPoint(
                                 x: step * (CGFloat(index) + 0.5),
                                 y: bottom - CGFloat(share) * (bottom - top)
                             )
-                            if !isOn {
+                            if let previous {
+                                if at == 0 { context.hatchBelow(from: previous, to: pt, bottom: bottom, colour: colour) }
+                                path.addLine(to: pt)
+                            } else {
                                 path.move(to: pt)
                                 path.addLine(to: CGPoint(x: pt.x + 0.01, y: pt.y))
-                            } else {
-                                path.addLine(to: pt)
                             }
-                            isOn = true
+                            previous = pt
                         }
                         context.stroke(path, with: .color(colour), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
                         if s.points.indices.contains(active), let share = s.points[active] {

@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -14,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size as DrawSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -171,22 +171,10 @@ private fun MeterSegment(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(5.dp)
-                .alpha(if (isOld) 0.6f else 1f)
-                .background(track, CircleShape)
-        ) {
-            if (animated > 0f) {
-                Spacer(
-                    Modifier
-                        .fillMaxWidth(animated.coerceAtLeast(0.04f))
-                        .fillMaxHeight()
-                        .background(fill, CircleShape)
-                )
-            }
-        }
+        HatchMeter(
+            if (animated > 0f) animated.coerceAtLeast(0.04f) else 0f,
+            fill, track, Modifier.height(5.dp).alpha(if (isOld) 0.6f else 1f)
+        )
         Text(
             meter.str("note").ifEmpty { " " },
             style = Type.note,
@@ -250,12 +238,12 @@ private fun DayPaneView(pane: JSONObject) {
                         var bottom = size.height
                         if (threadsH >= 1f) {
                             val h = threadsH.coerceAtMost(bottom)
-                            drawRect(look.quiet, Offset(x, bottom - h), DrawSize(barW, h))
+                            hatchBar(Rect(x, bottom - h, x + barW, bottom), look.quiet, vertical = true)
                             bottom -= h + gap
                         }
                         if (othersH >= 1f && bottom > 0f) {
                             val h = othersH.coerceAtMost(bottom)
-                            drawRect(look.bar, Offset(x, bottom - h), DrawSize(barW, h))
+                            hatchBar(Rect(x, bottom - h, x + barW, bottom), look.bar, vertical = true)
                         }
                     }
                 }
@@ -328,7 +316,7 @@ private fun DiskPaneView(pane: JSONObject) {
                                 Modifier
                                     .fillMaxWidth(share.coerceAtLeast(0.02f))
                                     .fillMaxHeight()
-                                    .background(look.quiet, RoundedCornerShape(2.dp))
+                                    .hatchBar(look.quiet, RoundedCornerShape(2.dp))
                             )
                         }
                     }
@@ -351,7 +339,7 @@ private fun DiskPaneView(pane: JSONObject) {
                                 Modifier
                                     .fillMaxWidth(share.coerceAtLeast(0.02f))
                                     .fillMaxHeight()
-                                    .background(look.quiet, RoundedCornerShape(2.dp))
+                                    .hatchBar(look.quiet, RoundedCornerShape(2.dp))
                             )
                         }
                         Text(

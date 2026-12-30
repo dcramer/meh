@@ -2,9 +2,7 @@ package tools.meh.phone
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -76,10 +74,7 @@ internal fun Meter(window: JSONObject, modifier: Modifier) {
                 (left / 100f).coerceIn(0f, 1f),
                 tween(if (LocalStill.current) 0 else Motion.usual, easing = Motion.curve)
             )
-            Box(Modifier.fillMaxWidth().height(6.dp).background(look.raise3, CircleShape)) {
-                val tint = if (window.bool("low")) look.text else look.quiet
-                Spacer(Modifier.fillMaxWidth(share).fillMaxHeight().background(tint, CircleShape))
-            }
+            HatchMeter(share, if (window.bool("low")) look.text else look.quiet, look.raise3, Modifier.height(6.dp))
         }
         if (resets.isNotEmpty()) Text(resets, style = Type.note, color = look.quiet)
     }
@@ -121,7 +116,7 @@ private fun Total(usage: JSONObject) {
                                 Text(day.str("said"), Modifier.wrapContentWidth(unbounded = true), style = Type.note, color = look.quiet)
                             }
                             Spacer(Modifier.fillMaxWidth().height(height)
-                                .background(look.bar, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))
+                                .hatchBar(look.bar, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp), vertical = true))
                         }
                     }
                 }

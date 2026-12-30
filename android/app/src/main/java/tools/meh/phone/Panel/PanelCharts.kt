@@ -166,7 +166,7 @@ fun PanelShares(node: JSONObject) {
                             second = { Text(says, style = Type.figures, color = look.text) }
                         )
                         Box(Modifier.fillMaxWidth().height(12.dp)) {
-                            Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(share).fillMaxHeight().background(look.bar, end))
+                            Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(share).fillMaxHeight().hatchBar(look.bar, end))
                         }
                     }
                 }
@@ -182,7 +182,7 @@ fun PanelShares(node: JSONObject) {
                     for (its in shares) Box(Modifier.height(high), contentAlignment = Alignment.CenterStart) {
                         val end = RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)
                         val share = its.optDouble("share", 0.0).toFloat()
-                        Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(share).height(12.dp).background(look.bar, end))
+                        Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(share).height(12.dp).hatchBar(look.bar, end))
                     }
                 }
                 Column(Modifier.widthIn(min = 46.dp).width(IntrinsicSize.Max)) {
@@ -500,18 +500,23 @@ fun PanelChart(node: JSONObject) {
                         val color = chartSeriesColor(index, s.tone, look)
                         val strokeWidth = (if (index == 0) 1.8f else 1.5f).dp.toPx()
                         val path = Path()
-                        var isOn = false
+                        var previous: Offset? = null
                         s.points.forEachIndexed { at, share ->
                             if (share != null) {
                                 val x = step * (at + 0.5f)
                                 val y = bottom - share * (bottom - top)
-                                if (isOn) path.lineTo(x, y) else {
+                                val point = Offset(x, y)
+                                val start = previous
+                                if (start != null) {
+                                    if (index == 0) hatchBelow(start, point, bottom, color)
+                                    path.lineTo(x, y)
+                                } else {
                                     path.moveTo(x, y)
                                     path.lineTo(x + 0.01f, y)
                                 }
-                                isOn = true
+                                previous = point
                             } else {
-                                isOn = false
+                                previous = null
                             }
                         }
                         drawPath(path, color, style = Stroke(strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))

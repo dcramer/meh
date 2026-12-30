@@ -1,12 +1,10 @@
 package tools.meh.phone
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -247,7 +245,7 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
                         ) {
                             for (value in values) {
                                 val height = maxOf(2.0, 48 * value / most).dp
-                                Spacer(Modifier.weight(1f).height(height).background(look.bar, RoundedCornerShape(2.dp)))
+                                Spacer(Modifier.weight(1f).height(height).hatchBar(look.bar, RoundedCornerShape(2.dp), vertical = true))
                             }
                         }
                         Row {
@@ -269,10 +267,8 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
                             "${percent.roundToInt()}%", style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text
                         )
                     }
-                    Box(Modifier.fillMaxWidth().height(6.dp).background(look.raise3, CircleShape)) {
-                        val fraction = (percent.toFloat() / 100).coerceIn(0f, 1f)
-                        Spacer(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(look.text, CircleShape))
-                    }
+                    val fraction = (percent.toFloat() / 100).coerceIn(0f, 1f)
+                    HatchMeter(fraction, look.text, look.raise3, Modifier.height(6.dp))
                 }
             }
         }

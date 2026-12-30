@@ -78,16 +78,9 @@ struct LimitMeter: View {
                 }
             }
             if let share = window.left {
-                GeometryReader { space in
-                    Capsule().fill(look.raise3)
-                        .overlay(alignment: .leading) {
-                            Capsule()
-                                .fill(window.low ? look.text : look.quiet)
-                                .frame(width: space.size.width * min(max(share / 100, 0), 1))
-                        }
-                }
-                .frame(height: 6)
-                .animation(Motion.usual, value: share)
+                HatchMeter(percent: share, colour: window.low ? look.text : look.quiet, track: look.raise3)
+                    .frame(height: 6)
+                    .animation(Motion.usual, value: share)
             }
             if !window.resets.isEmpty {
                 Text(window.resets)
@@ -156,8 +149,8 @@ private struct Total: View {
                         if at == peak {
                             Text(day.said).font(.note).foregroundStyle(look.quiet).fixedSize()
                         }
-                        UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3)
-                            .fill(look.bar)
+                        HatchBar(colour: look.bar, vertical: true)
+                            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3))
                             .frame(height: max(Self.tallest * day.tokens / most, 2))
                     }
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: Alignment(horizontal: edge, vertical: .center))

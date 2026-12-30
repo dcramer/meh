@@ -174,8 +174,8 @@ struct PanelNodeView: View {
                     if most > 0 {
                         HStack(alignment: .bottom, spacing: 3) {
                             ForEach(Array(values.enumerated()), id: \.offset) { _, val in
-                                RoundedRectangle(cornerRadius: 2)
-                                    .fill(look.bar)
+                                HatchBar(colour: look.bar, vertical: true)
+                                    .clipShape(RoundedRectangle(cornerRadius: 2))
                                     .frame(height: max(48 * val / most, 2))
                                     .frame(maxWidth: .infinity)
                             }
@@ -199,14 +199,8 @@ struct PanelNodeView: View {
                         Spacer()
                         Text("\(Int(percent.rounded()))%").font(.sans(Size.control, .semibold)).foregroundStyle(look.text)
                     }
-                    GeometryReader { space in
-                        Capsule().fill(look.raise3)
-                            .overlay(alignment: .leading) {
-                                Capsule().fill(look.text)
-                                    .frame(width: space.size.width * min(max(percent / 100, 0), 1))
-                            }
-                    }
-                    .frame(height: 6)
+                    HatchMeter(percent: percent, colour: look.text, track: look.raise3)
+                        .frame(height: 6)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))

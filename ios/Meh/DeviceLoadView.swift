@@ -253,21 +253,10 @@ private struct MeterSegment: View {
                     .foregroundStyle(isOld ? look.quiet : look.text)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                GeometryReader { space in
-                    let share = min(max(Double(meter.percent) / 100.0, 0), 1)
-                    Capsule()
-                        .fill(trackColour)
-                        .overlay(alignment: .leading) {
-                            if share > 0 {
-                                Capsule()
-                                    .fill(fillColour)
-                                    .frame(width: max(4, space.size.width * share))
-                            }
-                        }
-                }
-                .frame(height: 5)
-                .opacity(isOld ? 0.6 : 1)
-                .animation(Motion.usual, value: meter.percent)
+                HatchMeter(percent: Double(meter.percent), colour: fillColour, track: trackColour, minimum: 4)
+                    .frame(height: 5)
+                    .opacity(isOld ? 0.6 : 1)
+                    .animation(Motion.usual, value: meter.percent)
                 Text(meter.note.isEmpty ? " " : meter.note)
                     .font(.note)
                     .foregroundStyle(look.quiet)
@@ -347,13 +336,13 @@ private struct DayPaneView: View {
                                 var bottom = size.height
                                 if threadsH >= 1 {
                                     let rect = CGRect(x: x, y: max(0, bottom - threadsH), width: barWidth, height: min(threadsH, bottom))
-                                    context.fill(Path(rect), with: .color(look.quiet))
+                                    context.hatchBar(in: rect, colour: look.quiet, vertical: true)
                                     bottom -= threadsH + 1
                                 }
                                 if othersH >= 1, bottom > 0 {
                                     let height = min(othersH, bottom)
                                     let rect = CGRect(x: x, y: max(0, bottom - height), width: barWidth, height: height)
-                                    context.fill(Path(rect), with: .color(look.bar))
+                                    context.hatchBar(in: rect, colour: look.bar, vertical: true)
                                 }
                             }
                         }
@@ -462,8 +451,8 @@ private struct DiskPaneView: View {
     private func bar(of part: DeviceLoad.DiskPart) -> some View {
         GeometryReader { space in
             let width = max(3, space.size.width * part.share)
-            RoundedRectangle(cornerRadius: 2)
-                .fill(look.quiet)
+            HatchBar(colour: look.quiet)
+                .clipShape(RoundedRectangle(cornerRadius: 2))
                 .frame(width: width, height: 8)
                 .frame(maxHeight: .infinity, alignment: .center)
         }
