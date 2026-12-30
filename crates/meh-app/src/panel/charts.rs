@@ -1,5 +1,5 @@
 use crate::{
-    dot_matrix,
+    chart_marks,
     rows::CORNER,
     theme::{AppTheme, MONO, look},
     ui::{self, Holes},
@@ -174,8 +174,8 @@ pub fn shares(shares: &[Share], ground: Rgba, cx: &App) -> AnyElement {
                     div()
                         .h(px(BAR))
                         .w(relative(long.unwrap_or_default()))
-                        .min_w(px(NARROWEST.max(dot_matrix::STEP)))
-                        .child(dot_matrix::horizontal_bar(look.bar)),
+                        .min_w(px(NARROWEST.max(chart_marks::STEP)))
+                        .child(chart_marks::horizontal_bar(look.bar)),
                 ),
             )
             .child(number(it.says.clone()).flex_none().w(px(SAYS)))
@@ -375,6 +375,15 @@ pub fn chart(
 
             let step = width / count as f32;
             let x_of = |at: usize| step * (at as f32 + 0.5);
+
+            if let Some((points, colour, _)) = paint_series.first() {
+                let points: Vec<_> = points
+                    .iter()
+                    .enumerate()
+                    .map(|(i, value)| value.map(|v| [x_of(i), y_of(v)]))
+                    .collect();
+                chart_marks::shade(bounds.origin, &points, bottom, *colour, window);
+            }
 
             for &at in &marker_positions {
                 let x = x_of(at);
@@ -625,9 +634,9 @@ pub fn bars(
                     .relative()
                     .w_full()
                     .h(relative(share.unwrap_or_default().max(0.05)))
-                    .child(dot_matrix::vertical_bar(colour))
+                    .child(chart_marks::vertical_bar(colour))
                     .child(
-                        dot_matrix::vertical_bar(look.text)
+                        chart_marks::vertical_bar(look.text)
                             .absolute()
                             .inset_0()
                             .invisible()
@@ -670,7 +679,7 @@ pub fn meter(id: impl Into<SharedString>, label: &str, percent: f64, cx: &App) -
         .role(Role::Meter)
         .aria_label(label.to_owned())
         .child(div().text_size(ui::CONTROL).child(label.to_owned()))
-        .child(dot_matrix::meter(share, look.quiet, look.raise_3, 2, cx))
+        .child(chart_marks::meter(share, look.quiet, look.raise_3, 2, cx))
         .into_any_element()
 }
 

@@ -429,7 +429,7 @@ impl ActivityView {
             .collect();
         let columns = built.bars.into_iter().enumerate().map(|(at, bar)| {
             let height = if bar.share > 0. {
-                (bar.share * CHART).max(crate::dot_matrix::STEP)
+                (bar.share * CHART).max(crate::chart_marks::STEP)
             } else {
                 0.
             };
@@ -449,7 +449,7 @@ impl ActivityView {
                 look.bar
             };
             let rect = div().h(px(height)).when(bar.share > 0., |el| {
-                el.child(crate::dot_matrix::vertical_bar(bar_color))
+                el.child(crate::chart_marks::vertical_bar(bar_color))
             });
             let rect = if show_labels {
                 rect.w(relative(0.56)).max_w(px(50.))
@@ -780,10 +780,10 @@ impl ActivityView {
                         .relative()
                         .h(px(8.))
                         .w(relative(row.share.max(0.01)))
-                        .min_w(px(crate::dot_matrix::STEP))
-                        .child(crate::dot_matrix::horizontal_bar(look.bar))
+                        .min_w(px(crate::chart_marks::STEP))
+                        .child(crate::chart_marks::horizontal_bar(look.bar))
                         .child(
-                            crate::dot_matrix::horizontal_bar(look.text)
+                            crate::chart_marks::horizontal_bar(look.text)
                                 .absolute()
                                 .inset_0()
                                 .invisible()
@@ -841,7 +841,7 @@ impl ActivityView {
                 .map(|part| {
                     let tone = token_tone_color(part.tone, &look);
                     let share = part.amount as f32 / total as f32;
-                    timeline_slices.push(crate::dot_matrix::TimelineSlice {
+                    timeline_slices.push(crate::chart_marks::TimelineSlice {
                         share,
                         colour: tone,
                         priority: 1,
@@ -862,7 +862,7 @@ impl ActivityView {
                 .mt(px(8.))
                 .mb(px(8.))
                 .child(
-                    crate::dot_matrix::timeline(timeline_slices, look.raise_3)
+                    crate::chart_marks::timeline(timeline_slices, look.raise_3)
                         .absolute()
                         .inset_0(),
                 )

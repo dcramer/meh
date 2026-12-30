@@ -1,6 +1,6 @@
 use super::{super::charts::bars, note, tasks::Up};
 use crate::{
-    dot_matrix, icon_tiles,
+    chart_marks, icon_tiles,
     rows::chevron,
     shell::{At, Shell},
     theme::look,
@@ -345,14 +345,14 @@ fn render_place(
 }
 
 fn strip(
-    colours: Vec<dot_matrix::TimelineSlice>,
+    colours: Vec<chart_marks::TimelineSlice>,
     slices: impl IntoIterator<Item = impl IntoElement>,
     cx: &App,
 ) -> Div {
     div()
         .relative()
         .child(
-            dot_matrix::timeline(colours, look(cx).raise_3)
+            chart_marks::timeline(colours, look(cx).raise_3)
                 .absolute()
                 .inset_0(),
         )
@@ -360,7 +360,7 @@ fn strip(
 }
 
 struct TimelineSlices {
-    colours: Vec<dot_matrix::TimelineSlice>,
+    colours: Vec<chart_marks::TimelineSlice>,
     hits: Vec<(Div, String)>,
 }
 
@@ -375,7 +375,7 @@ fn timeline_slices(waited: &Waited, most: u64, cx: &App) -> TimelineSlices {
             SpentOn::Work => (look.quiet, 1),
             SpentOn::You | SpentOn::Waiting => (look.raise_3, 0),
         };
-        colours.push(dot_matrix::TimelineSlice {
+        colours.push(chart_marks::TimelineSlice {
             share: slice.share,
             colour,
             priority,

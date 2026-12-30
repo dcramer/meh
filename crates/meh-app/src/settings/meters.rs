@@ -1,4 +1,4 @@
-use crate::{dot_matrix, theme::look, ui};
+use crate::{chart_marks, theme::look, ui};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::limits::{LOW, Window as Limit};
@@ -66,5 +66,5 @@ pub fn bar(share: f32, level: Rgba, cx: &App) -> Div {
 }
 
 pub fn bar_on(track: Rgba, share: f32, level: Rgba, cx: &App) -> Div {
-    dot_matrix::meter(share, level, track, 2, cx)
+    chart_marks::meter(share, level, track, 2, cx)
 }

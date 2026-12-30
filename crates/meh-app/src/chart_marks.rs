@@ -2,7 +2,7 @@ use crate::motion;
 use gpui_kit::*;
 
 pub const STEP: f32 = 4.;
-pub const DOT: f32 = 2.6;
+const DOT: f32 = 2.6;
 
 #[derive(Clone, Copy, Debug)]
 pub struct TimelineSlice {
@@ -11,11 +11,7 @@ pub struct TimelineSlice {
     pub priority: u8,
 }
 
-fn dot_grid(
-    bounds: Bounds<Pixels>,
-    align_left: bool,
-    align_bottom: bool,
-) -> Option<(f32, f32, f32, usize, usize)> {
+fn dot_grid(bounds: Bounds<Pixels>) -> Option<(f32, f32, f32, usize, usize)> {
     let w = f32::from(bounds.size.width);
     let h = f32::from(bounds.size.height);
     let d = w.min(h).min(DOT);
@@ -32,47 +28,133 @@ fn dot_grid(
     } else {
         ((h + (STEP - d)) / STEP).floor().max(1.) as usize
     };
-    let grid_w = (cols as f32 - 1.) * STEP + d;
     let grid_h = (rows as f32 - 1.) * STEP + d;
-    let ox = if align_left {
-        f32::from(bounds.origin.x)
-    } else {
-        f32::from(bounds.origin.x) + ((w - grid_w) * 0.5).max(0.)
-    };
-    let oy = if align_bottom {
-        f32::from(bounds.origin.y) + (h - grid_h).max(0.)
-    } else {
-        f32::from(bounds.origin.y) + ((h - grid_h) * 0.5).max(0.)
-    };
+    let ox = f32::from(bounds.origin.x);
+    let oy = f32::from(bounds.origin.y) + ((h - grid_h) * 0.5).max(0.);
     Some((ox, oy, d, cols, rows))
 }
 
-fn paint_dots(
-    bounds: Bounds<Pixels>,
-    colour: Rgba,
-    align_left: bool,
-    align_bottom: bool,
-    window: &mut Window,
+fn hatch_strip(
+    [left, top]: [f32; 2],
+    [right, end]: [f32; 2],
+    bottom: f32,
+    mut segment: impl FnMut([f32; 2], [f32; 2]),
 ) {
-    let Some((ox, oy, d, cols, rows)) = dot_grid(bounds, align_left, align_bottom) else {
+    if right <= left {
         return;
-    };
-    let radius = px(d / 2.);
-    for row in 0..rows {
-        let y = oy + row as f32 * STEP;
-        for col in 0..cols {
-            let x = ox + col as f32 * STEP;
-            let dot = Bounds::new(point(px(x), px(y)), size(px(d), px(d)));
-            window.paint_quad(fill(dot, colour).corner_radii(radius));
+    }
+    let min = left - bottom * 0.5;
+    let max = right - top.min(end) * 0.5;
+    let slope = (end - top) / (right - left);
+    for index in (min / STEP).ceil() as i32..=(max / STEP).floor() as i32 {
+        let offset = index as f32 * STEP;
+        let mut from = ((left - offset) * 2.).max(top.min(end));
+        let mut to = ((right - offset) * 2.).min(bottom);
+        let intercept = top + (offset - left) * slope;
+        let factor = 1. - slope * 0.5;
+        if factor > 0. {
+            from = from.max(intercept / factor);
+        } else if factor < 0. {
+            to = to.min(intercept / factor);
+        } else if intercept > 0. {
+            continue;
+        }
+        if to > from {
+            segment([offset + from * 0.5, from], [offset + to * 0.5, to]);
         }
     }
+}
+
+fn stroke(
+    origin: Point<Pixels>,
+    lines: &[([f32; 2], [f32; 2])],
+    colour: Rgba,
+    window: &mut Window,
+) {
+    if lines.is_empty() {
+        return;
+    }
+    let mut path = PathBuilder::stroke(px(1.15));
+    for &([x, y], [u, v]) in lines {
+        path.move_to(origin + point(px(x), px(y)));
+        path.line_to(origin + point(px(u), px(v)));
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, colour);
+    }
+}
+
+pub fn shade(
+    origin: Point<Pixels>,
+    points: &[Option<[f32; 2]>],
+    bottom: f32,
+    colour: Rgba,
+    window: &mut Window,
+) {
+    const BANDS: usize = 10;
+    const BAND: f32 = 76. / BANDS as f32;
+    let mut bands: [Vec<_>; BANDS] = Default::default();
+    for pair in points.windows(2) {
+        let [Some(a), Some(b)] = pair else { continue };
+        let depth = |[x, y]: [f32; 2]| y - a[1] - (x - a[0]) * (b[1] - a[1]) / (b[0] - a[0]);
+        hatch_strip(*a, *b, bottom, |mut start, mut end| {
+            if depth(start) > depth(end) {
+                std::mem::swap(&mut start, &mut end);
+            }
+            let low = depth(start);
+            let high = depth(end);
+            let mut last = start;
+            for (i, lines) in bands.iter_mut().enumerate().skip((low / BAND) as usize) {
+                let limit = (i + 1) as f32 * BAND;
+                if high <= limit {
+                    lines.push((last, end));
+                    break;
+                }
+                let t = (limit - low) / (high - low);
+                let next = std::array::from_fn(|j| start[j] + (end[j] - start[j]) * t);
+                lines.push((last, next));
+                last = next;
+            }
+        });
+    }
+    for (i, lines) in bands.iter().enumerate() {
+        let alpha = 0.65 * (1. - (i as f32 + 0.5) / BANDS as f32);
+        stroke(
+            origin,
+            lines,
+            Rgba {
+                a: colour.a * alpha,
+                ..colour
+            },
+            window,
+        );
+    }
+}
+
+fn paint_bar(bounds: Bounds<Pixels>, colour: Rgba, vertical: bool, window: &mut Window) {
+    let w = f32::from(bounds.size.width);
+    let h = f32::from(bounds.size.height);
+    if w <= 0. || h <= 0. {
+        return;
+    }
+    let mut lines = Vec::new();
+    hatch_strip([0., 0.], [w, 0.], h, |a, b| lines.push((a, b)));
+    stroke(bounds.origin, &lines, colour, window);
+    let mut cap = bounds;
+    if vertical {
+        cap.size.height = px(h.min(2.));
+    } else {
+        cap.size.width = px(w.min(2.));
+        cap.origin.x += bounds.size.width - cap.size.width;
+    }
+    window.paint_quad(fill(cap, colour));
 }
 
 pub fn vertical_bar(colour: Rgba) -> Div {
     div().size_full().child(
         canvas(
             |_, _, _| (),
-            move |bounds, (), window, _| paint_dots(bounds, colour, false, true, window),
+            move |bounds, (), window, _| paint_bar(bounds, colour, true, window),
         )
         .size_full(),
     )
@@ -82,7 +164,7 @@ pub fn horizontal_bar(colour: Rgba) -> Div {
     div().size_full().child(
         canvas(
             |_, _, _| (),
-            move |bounds, (), window, _| paint_dots(bounds, colour, true, false, window),
+            move |bounds, (), window, _| paint_bar(bounds, colour, false, window),
         )
         .size_full(),
     )
@@ -93,24 +175,13 @@ fn meter_canvas(share: f32, filled: Rgba, track: Rgba) -> Canvas<()> {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
-            let Some((ox, oy, d, cols, grid_rows)) = dot_grid(bounds, true, false) else {
-                return;
-            };
-            let filled_cols = if share <= 0. {
-                0
-            } else {
-                (share * cols as f32).round().max(1.) as usize
-            };
-            let radius = px(d / 2.);
-            for row in 0..grid_rows {
-                let y = oy + row as f32 * STEP;
-                for col in 0..cols {
-                    let x = ox + col as f32 * STEP;
-                    let colour = if col < filled_cols { filled } else { track };
-                    let dot = Bounds::new(point(px(x), px(y)), size(px(d), px(d)));
-                    window.paint_quad(fill(dot, colour).corner_radii(radius));
-                }
-            }
+            let mut level = bounds;
+            level.size.width = bounds.size.width * share;
+            let mut rest = bounds;
+            rest.origin.x += level.size.width;
+            rest.size.width -= level.size.width;
+            window.paint_quad(fill(rest, track));
+            paint_bar(level, filled, false, window);
         },
     )
 }
@@ -241,7 +312,7 @@ pub fn timeline(slices: Vec<TimelineSlice>, track: Rgba) -> Div {
         canvas(
             |_, _, _| (),
             move |bounds, (), window, _| {
-                let Some((ox, oy, d, cols, rows)) = dot_grid(bounds, true, false) else {
+                let Some((ox, oy, d, cols, rows)) = dot_grid(bounds) else {
                     return;
                 };
                 let column_colours = assign_timeline_columns(&slices, cols, track);
@@ -264,6 +335,22 @@ pub fn timeline(slices: Vec<TimelineSlice>, track: Rgba) -> Div {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn hatching_stays_between_the_line_and_baseline() {
+        for end in [0., 20., 40., 56.] {
+            let mut count = 0;
+            hatch_strip([3., 20.], [13., end], 60., |a, b| {
+                count += 1;
+                for [x, y] in [a, b] {
+                    assert!((2.999..=13.001).contains(&x));
+                    assert!(y <= 60. && y >= 20. + (x - 3.) * (end - 20.) / 10. - 0.001);
+                }
+                assert!((b[1] - a[1] - 2. * (b[0] - a[0])).abs() < 0.001);
+            });
+            assert!(count > 0);
+        }
+    }
 
     fn colour(v: f32) -> Rgba {
         Rgba {
