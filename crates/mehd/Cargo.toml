@@ -81,6 +81,9 @@ tokio-rustls.workspace = true
 meh-telemetry = { workspace = true, features = ["test"] }
 proptest.workspace = true
 
+[target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
+tikv-jemallocator.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 meh-macos-sandbox.workspace = true
 

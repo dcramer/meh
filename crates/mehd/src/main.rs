@@ -1,3 +1,6 @@
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+mod allocator;
+
 use meh_daemon_common::{
     config::{self, Config},
     home::is_because_another_runs,
