@@ -169,16 +169,16 @@ pub(crate) fn promote_draft(thread: ThreadId, title: &str, can_adopt: bool) -> S
     let title = text_sanitize::on_one_line(title);
     match (can_adopt, title.is_empty()) {
         (true, true) => format!(
-            "Adopt {link} into this Space, read it with thread_read, and capture the key context, decisions, and open work in MEMORY.md."
+            "Adopt {link} into this Space with thread_adopt, read it with thread_read, set a concise Space brief with space_update, and capture the key context, decisions, and open work in MEMORY.md."
         ),
         (true, false) => format!(
-            "Adopt {link} (\"{title}\") into this Space, read it with thread_read, and capture the key context, decisions, and open work in MEMORY.md."
+            "Adopt {link} (\"{title}\") into this Space with thread_adopt, read it with thread_read, set a concise Space brief with space_update, and capture the key context, decisions, and open work in MEMORY.md."
         ),
         (false, true) => format!(
-            "Read {link} with thread_read and capture the key context, decisions, and open work in MEMORY.md."
+            "Read {link} with thread_read (its subthreads are too deep to adopt directly), set a concise Space brief with space_update, capture the key context, decisions, and open work in MEMORY.md, and confirm once everything is captured so I can archive the old thread."
         ),
         (false, false) => format!(
-            "Read {link} (\"{title}\") with thread_read and capture the key context, decisions, and open work in MEMORY.md."
+            "Read {link} (\"{title}\") with thread_read (its subthreads are too deep to adopt directly), set a concise Space brief with space_update, capture the key context, decisions, and open work in MEMORY.md, and confirm once everything is captured so I can archive the old thread."
         ),
     }
 }
@@ -197,11 +197,11 @@ pub(crate) fn promote_note(title: &str, same_group: bool, can_adopt: bool) -> St
     }
     if can_adopt {
         format!(
-            "Creating this Space prefills a prompt to adopt {subject}. You can edit it before sending."
+            "Creating this Space prefills a prompt to adopt {subject} and set up the brief and memory. You can edit it before sending."
         )
     } else {
         format!(
-            "Creating this Space prefills a prompt to read {subject} into memory. Its subthreads are too deep to adopt directly."
+            "Creating this Space prefills a prompt to read {subject} and set up the brief and memory. Its subthreads are too deep to adopt directly."
         )
     }
 }
@@ -237,7 +237,11 @@ impl Shell {
     ) {
         let hub = self.hub.clone();
         let (spots, holes) = (self.spots.clone(), self.holes.clone());
-        let form = cx.new(|cx| SpaceForm::to_create(new, (hub, spots, holes), window, cx));
+        let is_promoting = promoting.is_some();
+        let form = cx.new(|cx| match is_promoting {
+            true => SpaceForm::to_promote(new, (hub, spots, holes), window, cx),
+            false => SpaceForm::to_create(new, (hub, spots, holes), window, cx),
+        });
         let [events, changed] = cards::watch(&form, window, cx);
         let submitted = cx.subscribe_in(&form, window, |shell, _, _: &Submitted, window, cx| {
             shell.prompt_enter_guard.arm(std::time::Instant::now());

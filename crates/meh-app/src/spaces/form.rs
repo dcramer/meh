@@ -56,6 +56,7 @@ pub struct SpaceForm {
     holes: Holes,
     its: NewSpace,
     existing: Option<Existing>,
+    is_promoting: bool,
     name: Entity<InputState>,
     letters: Entity<InputState>,
     brief: Entity<TextareaState>,
@@ -90,7 +91,16 @@ impl SpaceForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new(its, None, around, window, cx)
+        Self::new(its, None, false, around, window, cx)
+    }
+
+    pub fn to_promote(
+        its: NewSpace,
+        around: (Entity<AppState>, Spots, Holes),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new(its, None, true, around, window, cx)
     }
 
     pub fn to_change(
@@ -109,12 +119,13 @@ impl SpaceForm {
             next_image: None,
         };
         let its = NewSpace::of(space, its);
-        Self::new(its, Some(existing), around, window, cx)
+        Self::new(its, Some(existing), false, around, window, cx)
     }
 
     fn new(
         its: NewSpace,
         existing: Option<Existing>,
+        is_promoting: bool,
         (hub, spots, holes): (Entity<AppState>, Spots, Holes),
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -164,6 +175,7 @@ impl SpaceForm {
             holes,
             its,
             existing,
+            is_promoting,
             name,
             letters,
             brief,
@@ -204,6 +216,14 @@ impl SpaceForm {
     #[cfg(all(test, target_os = "linux"))]
     pub fn linked_projects(&self) -> &std::collections::BTreeSet<ProjectId> {
         &self.its.linked_projects
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn shows_icon_and_brief(&self) -> (bool, bool) {
+        (
+            !self.is_promoting,
+            self.existing.is_none() && !self.is_promoting,
+        )
     }
 
     pub fn focus_name(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -645,7 +665,10 @@ impl SpaceForm {
         icon_tiles::space_tile(shown, PREVIEW, self.hub.read(cx), cx).into_any_element()
     }
 
-    fn render_icon(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_icon(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.is_promoting {
+            return None;
+        }
         let look = look(cx);
         let name = self.name.read(cx).value();
         let name = Some(name.trim()).filter(|name| !name.is_empty());
@@ -702,38 +725,40 @@ impl SpaceForm {
                     form.picks(|icon| *icon = SpaceIconOverride::default(), window, cx)
                 }))
         });
-        div()
-            .flex()
-            .items_start()
-            .gap(px(14.))
-            .child(preview)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(div().flex().gap(px(5.)).children(swatches))
-                            .child(letters),
-                    )
-                    .child(
-                        div()
-                            .ml(px(-6.))
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(2.))
-                            .children(glyphs),
-                    )
-                    .child(div().flex().gap(px(4.)).child(image).children(reset)),
-            )
-            .into_any_element()
+        Some(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(14.))
+                .child(preview)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(div().flex().gap(px(5.)).children(swatches))
+                                .child(letters),
+                        )
+                        .child(
+                            div()
+                                .ml(px(-6.))
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(2.))
+                                .children(glyphs),
+                        )
+                        .child(div().flex().gap(px(4.)).child(image).children(reset)),
+                )
+                .into_any_element(),
+        )
     }
 
     fn render_device(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -821,7 +846,7 @@ impl SpaceForm {
 
     fn render_brief(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let look = look(cx);
-        self.existing.is_none().then(|| {
+        (self.existing.is_none() && !self.is_promoting).then(|| {
             let field = Textarea::new(&self.brief)
                 .bordered(false)
                 .text_size(ui::CONTROL)
@@ -867,7 +892,7 @@ impl Render for SpaceForm {
             .gap(px(16.))
             .text_size(ui::CONTROL)
             .child(ui::field("Name", &self.name, cx))
-            .child(self.render_icon(cx))
+            .children(self.render_icon(cx))
             .children(self.render_device(cx))
             .children(self.render_group(cx))
             .children(self.render_projects(cx))

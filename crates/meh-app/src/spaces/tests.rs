@@ -633,22 +633,35 @@ fn promote_to_space_eligibility_name_and_draft() {
     assert_eq!(
         draft,
         format!(
-            "Adopt meh://thread/{project_thread} (\"Fix auth redirect\") into this Space, read it with thread_read, and capture the key context, decisions, and open work in MEMORY.md."
+            "Adopt meh://thread/{project_thread} (\"Fix auth redirect\") into this Space with thread_adopt, read it with thread_read, set a concise Space brief with space_update, and capture the key context, decisions, and open work in MEMORY.md."
         )
     );
-    assert!(
-        promote_draft(project_thread, "   ", true).starts_with(&format!(
-            "Adopt meh://thread/{project_thread} into this Space"
-        ))
-    );
+    let untitled_adopt = promote_draft(project_thread, "   ", true);
+    assert!(untitled_adopt.starts_with(&format!(
+        "Adopt meh://thread/{project_thread} into this Space with thread_adopt"
+    )));
+    assert!(untitled_adopt.contains("space_update"));
+    let read_only = promote_draft(project_thread, "Deep tree", false);
     assert_eq!(
-        promote_draft(project_thread, "Deep tree", false),
+        read_only,
         format!(
-            "Read meh://thread/{project_thread} (\"Deep tree\") with thread_read and capture the key context, decisions, and open work in MEMORY.md."
+            "Read meh://thread/{project_thread} (\"Deep tree\") with thread_read (its subthreads are too deep to adopt directly), set a concise Space brief with space_update, capture the key context, decisions, and open work in MEMORY.md, and confirm once everything is captured so I can archive the old thread."
         )
     );
-    assert!(promote_note("Fix auth redirect", true, true).contains("adopt “Fix auth redirect”"));
-    assert!(promote_note("Fix auth redirect", true, false).contains("too deep to adopt directly"));
+    assert!(!read_only.contains("thread_adopt"));
+    assert!(!read_only.contains("thread_update"));
+    let untitled_read_only = promote_draft(project_thread, "   ", false);
+    assert!(untitled_read_only.starts_with(&format!(
+        "Read meh://thread/{project_thread} with thread_read (its subthreads are too deep to adopt directly)"
+    )));
+    assert!(untitled_read_only.contains("space_update"));
+    assert!(!untitled_read_only.contains("thread_update"));
+    let adopt_note = promote_note("Fix auth redirect", true, true);
+    assert!(adopt_note.contains("adopt “Fix auth redirect”"));
+    assert!(adopt_note.contains("set up the brief and memory"));
+    let deep_note = promote_note("Fix auth redirect", true, false);
+    assert!(deep_note.contains("set up the brief and memory"));
+    assert!(deep_note.contains("too deep to adopt directly"));
     assert!(promote_note("Fix auth redirect", false, true).contains("different group"));
 }
 
@@ -770,6 +783,14 @@ fn promoted_new_space_prefills_title_group_device_and_links() {
             .unwrap()
             .1
             .can_adopt
+    );
+    index.threads.get_mut(&grandchild).unwrap().summary.archived = Some(Archived::ByHand);
+    assert!(
+        !promoted_new_space(&index, work_thread, 107)
+            .unwrap()
+            .1
+            .can_adopt,
+        "archived grandchildren still count toward MOST_LEVELS_BELOW in gateway may_adopt"
     );
 }
 
@@ -914,6 +935,19 @@ fn promote_to_space_menu_prefill_and_seeded_draft() {
         });
 
         its.does(cx, |shell, window, cx| {
+            shell.new_space(window, cx);
+            let Some(Step::Space(creating)) = shell.setup.as_ref().map(|setup| &setup.step) else {
+                panic!("new space modal should open");
+            };
+            assert_eq!(
+                creating.form.read(cx).shows_icon_and_brief(),
+                (true, true),
+                "normal New space keeps icon picker and brief"
+            );
+            shell.setup = None;
+        });
+
+        its.does(cx, |shell, window, cx| {
             shell.show_thread_menu(project_thread, point(px(20.), px(20.)), window, cx);
             shell.pick_by_key('s', window, cx);
         });
@@ -929,6 +963,11 @@ fn promote_to_space_menu_prefill_and_seeded_draft() {
                 Some(project_thread)
             );
             let form = creating.form.read(cx);
+            assert_eq!(
+                form.shows_icon_and_brief(),
+                (false, false),
+                "Promote mode hides icon picker and brief"
+            );
             assert_eq!(form.name_value(cx), expected_project_name);
             assert_eq!(form.linked_projects(), &[project_id].into());
             let expected_group = shell
@@ -999,6 +1038,71 @@ fn promote_to_space_menu_prefill_and_seeded_draft() {
             assert_eq!(shell.hub.read(cx).drafts().text(&of), expected_chat_draft);
             assert_eq!(shell.composer.value(cx).as_str(), expected_chat_draft);
             assert!(shell.composer.is_focused(window, cx));
+        });
+
+        let deep_thread = its.does(cx, |shell, _, cx| {
+            let deep = ThreadId::made_at(9_999_010);
+            let child = ThreadId::made_at(9_999_011);
+            let grandchild = ThreadId::made_at(9_999_012);
+            shell.hub.update(cx, |hub, cx| {
+                let worker = *hub.index.workers.keys().next().unwrap();
+                let root_summary = summary_named("Deep refactor");
+                let mut child_summary = summary_named("Child task");
+                child_summary.parent = Some(deep);
+                let mut grandchild_summary = summary_named("Archived leaf");
+                grandchild_summary.parent = Some(child);
+                grandchild_summary.archived = Some(Archived::ByHand);
+                hub.board.index.beneath(|index| {
+                    index.threads.insert(
+                        deep,
+                        Listed::new(worker, ThreadTarget::Project(project_id), root_summary),
+                    );
+                    index.threads.insert(
+                        child,
+                        Listed::new(worker, ThreadTarget::Project(project_id), child_summary),
+                    );
+                    index.threads.insert(
+                        grandchild,
+                        Listed::new(
+                            worker,
+                            ThreadTarget::Project(project_id),
+                            grandchild_summary,
+                        ),
+                    );
+                });
+                cx.notify();
+            });
+            deep
+        });
+        its.does(cx, |shell, window, cx| {
+            shell.promote_to_space(deep_thread, window, cx);
+        });
+        draws(2, window, cx).await;
+        its.does(cx, |shell, window, cx| {
+            let Some(Step::Space(creating)) = shell.setup.as_ref().map(|setup| &setup.step) else {
+                panic!("promote modal for deep thread should open");
+            };
+            assert_eq!(
+                creating.promoting.as_ref().map(|p| p.can_adopt),
+                Some(false)
+            );
+            assert_eq!(
+                creating.form.read(cx).shows_icon_and_brief(),
+                (false, false)
+            );
+            shell.create_space(window, cx);
+        });
+        its.waits("promoted deep space", cx, |shell, cx| {
+            named(shell, "Deep refactor", cx)
+                .is_some_and(|(_, summary)| shell.at == At::Thread(summary.thread_id))
+        })
+        .await;
+        let expected_deep_draft = promote_draft(deep_thread, "Deep refactor", false);
+        its.does(cx, |shell, _, cx| {
+            let (_, summary) = named(shell, "Deep refactor", cx).unwrap();
+            let of = Of::Thread(summary.thread_id);
+            assert_eq!(shell.hub.read(cx).drafts().text(&of), expected_deep_draft);
+            assert_eq!(shell.composer.value(cx).as_str(), expected_deep_draft);
         });
     });
 }
