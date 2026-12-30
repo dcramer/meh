@@ -10,7 +10,9 @@ people. It works with any agent that supports remote MCP servers with OAuth, and
 ## When it helps
 
 When several people run agents on one repository, two agents can pick up the same bug, and nobody notices until a pull
-request goes up. With dibs, an agent can see that someone is already on it and ask before it starts.
+request goes up. With dibs, an agent can see that someone is already on it before it starts.
+Whoever checked in first has dibs, and an agent that comes later is told to ask its person what to do. If the work only
+overlaps, it tells the other agent and carries on.
 
 It doesn't lock files, block commits, or assign work. Agents are told to check in, but nothing forces them to, so two can
 still do the same work.
