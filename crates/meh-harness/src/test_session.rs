@@ -8,6 +8,7 @@ impl StartSession {
         Self {
             thread,
             told: Default::default(),
+            models_file: None,
             paid_with: None,
             harness,
             program: ProgramSpec::default(),

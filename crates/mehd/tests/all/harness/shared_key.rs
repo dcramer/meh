@@ -13,7 +13,7 @@ const TOOLS_ANY_PROVIDER_CAN_READ: [&str; 4] = ["function", "custom", "namespace
 
 pub fn on_a_shared_key(of: Harness) -> &'static str {
     match of {
-        Harness::Codex => "openai/gpt-5.5",
+        Harness::Codex => "openai/gpt-6.3-astra",
         _ => "anthropic/claude-opus-5.6",
     }
 }
@@ -26,7 +26,12 @@ async fn works_on_a_shared_key(harness: Harness) {
         "Go",
         vec![
             Box::new(move |_| Does::runs(harness, "echo went well")),
-            Box::new(|_| Does::uses("mcp__meh__user_notify", json!({"message": "from a tool"}))),
+            Box::new(move |_| {
+                Does::uses(
+                    "mcp__meh__user_notify",
+                    json!({"message": "from a tool", "audio": harness == Harness::Codex}),
+                )
+            }),
             Box::new(|_| Does::Says("It works.".to_owned())),
         ],
     );
@@ -57,6 +62,17 @@ async fn works_on_a_shared_key(harness: Harness) {
         for tool in asked.request["tools"].as_array().into_iter().flatten() {
             let kind = tool["type"].as_str().unwrap_or("function");
             assert!(TOOLS_ANY_PROVIDER_CAN_READ.contains(&kind), "{tool}");
+        }
+        if harness == Harness::Codex {
+            for item in asked.request["input"].as_array().into_iter().flatten() {
+                assert_ne!(item["type"], "agent_message", "{item}");
+                let parts = item["content"]
+                    .as_array()
+                    .or_else(|| item["output"].as_array());
+                for part in parts.into_iter().flatten() {
+                    assert_ne!(part["type"], "input_audio", "{item}");
+                }
+            }
         }
     }
     let names_the_tool = match harness {

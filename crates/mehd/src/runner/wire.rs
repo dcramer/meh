@@ -917,6 +917,7 @@ mod tests {
                     adapter: None,
                     thread,
                     told: Default::default(),
+                    models_file: None,
                     paid_with: None,
                     harness: Harness::ClaudeCode,
                     program: ProgramSpec {

@@ -404,6 +404,7 @@ const IS_NOT_THERE: [&str; 3] = [
     "invalid thread id",
 ];
 const SAYS_WHAT_SKILLS_ARE_FOR: [&str; 2] = ["-c", "features.omit_skill_descriptions=false"];
+const NO_V2_HELPERS: [&str; 2] = ["-c", "features.multi_agent_v2=false"];
 
 pub fn spawn(
     program: &Path,
@@ -421,6 +422,9 @@ pub fn spawn(
     }
     settings.extend(SAYS_WHAT_SKILLS_ARE_FOR.map(str::to_owned));
     settings.extend_from_slice(more);
+    if sign_in.plan.is_some() || sign_in.provider.is_some() {
+        settings.extend(NO_V2_HELPERS.map(str::to_owned));
+    }
     if sign_in.api_key.is_some() {
         let forgets_the_key = ["-c", "cli_auth_credentials_store=\"ephemeral\""];
         settings.extend(forgets_the_key.map(str::to_owned));
@@ -1968,5 +1972,50 @@ mod tests {
                 .is_none()
         );
         assert!(servers["docs"].get("omit_tools_from").is_none());
+    }
+
+    #[tokio::test]
+    async fn spawn_disables_v2_helpers_locally_for_plans_and_providers() {
+        let folder = meh_testing::TestDir::new();
+        meh_testing::write_stub_script(&folder, "codex", "printf '%s\n' \"$@\"");
+        let codex = folder.join("codex");
+        let run = |sign_in: SignInSpec| {
+            let codex = codex.clone();
+            let folder = folder.to_path_buf();
+            async move {
+                let mut child = spawn(&codex, &sign_in, &folder, None, &[], None).unwrap();
+                let mut out = String::new();
+                tokio::io::AsyncReadExt::read_to_string(
+                    &mut child.stdout.take().unwrap(),
+                    &mut out,
+                )
+                .await
+                .unwrap();
+                let _ = child.wait().await;
+                out
+            }
+        };
+        let plan = SignInSpec {
+            plan: Some(meh_harness::PlanSpec {
+                name: "chatgpt".into(),
+                api: "https://api.openai.com/v1".into(),
+            }),
+            ..SignInSpec::default()
+        };
+        assert!(run(plan).await.contains("features.multi_agent_v2=false"));
+        let provider = SignInSpec {
+            provider: Some(meh_harness::ProviderSpec::default()),
+            ..SignInSpec::default()
+        };
+        assert!(
+            run(provider)
+                .await
+                .contains("features.multi_agent_v2=false")
+        );
+        let api_key = SignInSpec {
+            api_key: Some("sk-test".into()),
+            ..SignInSpec::default()
+        };
+        assert!(!run(api_key).await.contains("features.multi_agent_v2=false"));
     }
 }

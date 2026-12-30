@@ -206,6 +206,8 @@ pub struct StartSession {
     pub paid_with: Option<String>,
     #[serde(default, skip_serializing_if = "Told::is_nothing")]
     pub told: Told,
+    #[serde(skip)]
+    pub models_file: Option<PathBuf>,
     pub folder: PathBuf,
     #[serde(default)]
     pub title: Option<String>,

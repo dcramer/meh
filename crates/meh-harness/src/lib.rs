@@ -295,9 +295,6 @@ pub trait OnDevice: Send + Sync {
     fn gets_to_its_models(&self, _: &Account, _: Option<&Provider>) -> Option<GetsToItsModels> {
         None
     }
-    fn models_file(&self, _: &SignInSpec, _: Option<Version>) -> Option<PathBuf> {
-        None
-    }
 
     fn shows_plans_with(&self) -> Option<&'static str> {
         None
@@ -405,6 +402,14 @@ pub trait Probes: Send + Sync {
         _: &'a SignInSpec,
         _sessions: &'a [String],
     ) -> Reply<'a, Option<Vec<String>>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn prepare_models<'a>(
+        &'a self,
+        _shop: &'a dyn Shop,
+        _program: &'a ProgramSpec,
+        _sign_in: &'a SignInSpec,
+    ) -> Reply<'a, Option<PathBuf>> {
         Box::pin(async { Ok(None) })
     }
     fn key_check(&self, key: &str) -> Option<KeyCheck>;

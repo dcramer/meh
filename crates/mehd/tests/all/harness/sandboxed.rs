@@ -287,8 +287,9 @@ async fn works_in_a_sandbox(harness: Harness, pays: Pays) {
     let mut updates = first.worker.updates();
     let mut new = its.bench.new_thread("Fix it");
     let thread = new.id;
+    let layout = SandboxLayout::for_thread(&its.home.sandboxes(), thread);
     new.sandbox = Some(NewSandbox {
-        layout: SandboxLayout::for_thread(&its.home.sandboxes(), thread),
+        layout: layout.clone(),
         stores: its.home.stores(),
         git_proxy: None,
     });
@@ -296,6 +297,31 @@ async fn works_in_a_sandbox(harness: Harness, pays: Pays) {
     let end = ends(&mut updates).await;
     let log = first.worker.after(thread, 0, 100).unwrap();
     assert_eq!(end, TurnEnd::Finished, "{log:#?}");
+
+    if harness == Harness::Codex && matches!(pays, Pays::OnAPlan | Pays::AtAProvider) {
+        let staged = layout.models_file();
+        let catalog: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(&staged)
+                .expect("sandboxed Codex plan/provider launch stages a models catalog"),
+        )
+        .unwrap();
+        let models = catalog["models"].as_array().unwrap();
+        assert!(!models.is_empty());
+        for model in models {
+            assert_ne!(model.get("multi_agent_version"), Some(&json!("v2")));
+            if let Some(modalities) = model.get("input_modalities").and_then(|v| v.as_array()) {
+                assert!(!modalities.iter().any(|m| m == "audio"), "{model}");
+            }
+        }
+        if pays == Pays::AtAProvider {
+            assert!(
+                models
+                    .iter()
+                    .any(|m| m["slug"].as_str().is_some_and(|s| s.starts_with("openai/"))),
+                "provider catalog includes openai/ aliases"
+            );
+        }
+    }
 
     let heard = its.all_heard();
     let last = &heard.last().unwrap().1;

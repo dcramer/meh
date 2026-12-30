@@ -250,17 +250,13 @@ impl SandboxLauncher {
         Ok(all)
     }
 
-    fn stage_models_file(&self, spec: &StartSession) -> io::Result<Option<PathBuf>> {
-        let its = on_device(spec.harness);
-        let Some(known) = its.models_file(&spec.sign_in, spec.program.version) else {
+    fn stage_models_file(&self, models_file: Option<PathBuf>) -> io::Result<Option<PathBuf>> {
+        let Some(known) = models_file else {
             return Ok(None);
         };
         let to = self.layout.models_file();
-        match fs::copy(known, &to) {
-            Ok(_) => Ok(Some(to)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
-        }
+        fs::copy(known, &to)?;
+        Ok(Some(to))
     }
 
     fn configure_session(&self, mut spec: StartSession) -> Result<StartSession, String> {
@@ -268,7 +264,9 @@ impl SandboxLauncher {
         spec.path = spec.path.map(|path| self.rewrite_path(path));
         spec.commands = None;
         spec.skills = self.stage_skills(&spec.skills).map_err(err_string)?;
-        let models = self.stage_models_file(&spec).map_err(err_string)?;
+        let models = self
+            .stage_models_file(spec.models_file.take())
+            .map_err(err_string)?;
         let headers = spec.sign_in.provider.as_ref();
         let headers = headers.map(|its| its.headers.clone()).unwrap_or_default();
         spec.told = network.proxy.model_config(models.as_deref(), &headers);

@@ -126,18 +126,6 @@ impl meh_harness::OnDevice for OnDevice {
         })
     }
 
-    fn models_file(&self, sign_in: &SignInSpec, version: Option<Version>) -> Option<PathBuf> {
-        let has_a_file = sign_in.plan.is_some() || sign_in.provider.is_some();
-        let home = sign_in.home.as_ref().filter(|_| has_a_file)?;
-        let file = plan::models_file(home, &named(version));
-        if sign_in.plan.is_some()
-            && let Err(error) = plan::patch_saved_models(&file)
-        {
-            tracing::warn!("exception.message" = %error, "couldn't keep the models to what a plan takes");
-        }
-        Some(file)
-    }
-
     fn folder_of_mehs_own(&self, accounts: &Path) -> Option<PathBuf> {
         Some(accounts.join("codex"))
     }
@@ -261,7 +249,39 @@ fn has_another_way_in(config: &str) -> bool {
 type Spare = (Process, Peer, mpsc::UnboundedReceiver<Incoming>);
 
 fn named(version: Option<Version>) -> String {
-    version.map_or_else(|| "0.0.0".to_owned(), |version| version.to_string())
+    version.map_or_else(
+        || plan::UNKNOWN_VERSION.to_owned(),
+        |version| version.to_string(),
+    )
+}
+
+async fn prepare_models_file(
+    codex: &ProgramSpec,
+    sign_in: &SignInSpec,
+    program: &Path,
+    socket: &Path,
+    path: Option<&str>,
+    checking: bool,
+) -> Result<Option<PathBuf>, String> {
+    if sign_in.plan.is_none() && sign_in.provider.is_none() {
+        return Ok(None);
+    }
+    let home = sign_in
+        .home
+        .as_deref()
+        .ok_or_else(|| "Codex has no folder to keep its models in".to_owned())?;
+    let version = named(codex.version);
+    match (&sign_in.plan, &sign_in.provider) {
+        (Some(of), _) => {
+            let token = plan::token_command(program, socket, &of.name);
+            plan::prepare(&codex.path, &of.api, &token, home, &version, path, checking).await?;
+        }
+        (None, Some(_)) => {
+            plan::prepare_for_a_provider(&codex.path, home, &version, path).await?;
+        }
+        (None, None) => return Ok(None),
+    }
+    Ok(Some(plan::models_file(home, &version)))
 }
 
 async fn service_settings(
@@ -272,26 +292,25 @@ async fn service_settings(
     path: Option<&str>,
     checking: bool,
 ) -> Result<Vec<String>, String> {
-    let Some(home) = &sign_in.home else {
+    let Some(models) = prepare_models_file(codex, sign_in, program, socket, path, checking).await?
+    else {
         return Ok(vec![]);
     };
-    let version = named(codex.version);
     let none = BTreeMap::new();
     let headers = sign_in.provider.as_ref().map_or(&none, |its| &its.headers);
     let (whose, api, token) = match (&sign_in.plan, &sign_in.provider) {
-        (Some(of), _) => {
-            let token = plan::token_command(program, socket, &of.name);
-            plan::prepare(&codex.path, &of.api, &token, home, &version, path, checking).await?;
-            (Whose::ThePlans, &of.api, token)
-        }
-        (None, Some(of)) => {
-            plan::prepare_for_a_provider(&codex.path, home, &version, path).await?;
-            let token = plan::token_command(program, socket, &of.lent_as);
-            (Whose::AProviders, &of.api, token)
-        }
+        (Some(of), _) => (
+            Whose::ThePlans,
+            &of.api,
+            plan::token_command(program, socket, &of.name),
+        ),
+        (None, Some(of)) => (
+            Whose::AProviders,
+            &of.api,
+            plan::token_command(program, socket, &of.lent_as),
+        ),
         (None, None) => return Ok(vec![]),
     };
-    let models = plan::models_file(home, &version);
     Ok(plan::settings(
         &whose,
         api,
@@ -438,6 +457,27 @@ impl ProbesTrait for Probes {
             let gone = forgets.await.map_err(|error| error.to_string());
             process.end().await;
             Ok(Some(gone?))
+        })
+    }
+
+    fn prepare_models<'a>(
+        &'a self,
+        shop: &'a dyn Shop,
+        program: &'a ProgramSpec,
+        sign_in: &'a SignInSpec,
+    ) -> Reply<'a, Option<PathBuf>> {
+        Box::pin(async move {
+            let door = shop.door();
+            let path = shop.path();
+            prepare_models_file(
+                program,
+                sign_in,
+                door.program,
+                door.socket,
+                path.as_deref(),
+                false,
+            )
+            .await
         })
     }
 

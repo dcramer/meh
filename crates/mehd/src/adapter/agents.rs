@@ -279,6 +279,21 @@ impl Agents {
             None => path,
         };
         let shell = self.setup.shell(path.as_deref())?;
+        let program_spec = ProgramSpec {
+            path: program.path.clone(),
+            version: program.version,
+        };
+        let paid_with = sign_in.paid_with();
+        let sign_in = sign_in.for_thread(launch.thread);
+        let models_file = match self.runtime.has_sandbox(launch.thread)? {
+            true => {
+                self.probes
+                    .of(harness)
+                    .prepare_models(&self.shop, &program_spec, &sign_in)
+                    .await?
+            }
+            false => None,
+        };
         let program_match = installer.program_match(harness);
         if program_match.is_some() {
             self.runtime
@@ -297,15 +312,13 @@ impl Agents {
                 environment: shell,
                 ..Told::default()
             },
+            models_file,
             harness,
-            program: ProgramSpec {
-                path: program.path.clone(),
-                version: program.version,
-            },
+            program: program_spec,
             sidecar,
             adapter,
-            paid_with: sign_in.paid_with(),
-            sign_in: sign_in.for_thread(launch.thread),
+            paid_with,
+            sign_in,
             folder: launch.folder,
             title: launch.title,
             resume: launch.resume,
@@ -671,10 +684,14 @@ mod tests {
         old_record: PathBuf,
         tail: &'static str,
         fail_stop: Option<&'static str>,
+        sandboxed: bool,
         stopped: Mutex<Vec<(Vec<ThreadId>, Option<ProgramMatch>)>>,
     }
 
     impl Runtime for DyingAgentRuntime {
+        fn has_sandbox(&self, _: ThreadId) -> Result<bool, String> {
+            Ok(self.sandboxed)
+        }
         fn start_session(
             &self,
             _: StartSession,
@@ -769,6 +786,7 @@ mod tests {
             old_record: old_record.clone(),
             tail: "turn 1 tail\n",
             fail_stop: None,
+            sandboxed: false,
             stopped: Mutex::default(),
         });
         let agents = Agents::new(
@@ -836,6 +854,7 @@ mod tests {
             old_record: old_record.clone(),
             tail: "turn 1 tail\n",
             fail_stop: None,
+            sandboxed: false,
             stopped: Mutex::default(),
         });
         let agents = Agents::new(
@@ -860,6 +879,7 @@ mod tests {
             old_record: old_record.clone(),
             tail: "turn 1 tail\n",
             fail_stop: Some("stop failed"),
+            sandboxed: false,
             stopped: Mutex::default(),
         });
         let agents = Agents::new(
@@ -877,6 +897,88 @@ mod tests {
         assert_eq!(err.to_string(), "stop failed");
         assert_eq!(runtime.stopped.lock().unwrap().len(), 1);
         assert!(old_record.exists() && !new_record.exists());
+    }
+
+    #[tokio::test]
+    async fn sandboxed_prepare_prepares_codex_models_before_stopping_processes() {
+        let folder = meh_testing::TestDir::new();
+        let old_dir = folder.join("old");
+        let new_dir = folder.join("new");
+        let work_dir = folder.join("work");
+        std::fs::create_dir_all(&work_dir).unwrap();
+        let session = "d0fb1689-3cd8-416a-84e2-8985d3fab080";
+        let rel = format!("sessions/2026/01/01/rollout-{session}.jsonl");
+        let old_record = old_dir.join(&rel);
+        std::fs::create_dir_all(old_record.parent().unwrap()).unwrap();
+        std::fs::write(&old_record, "turn 1\n").unwrap();
+        unsafe { std::env::set_var("CODEX_HOME", &old_dir) };
+
+        let binary_dir = folder.join("codex-99.0.0").join(where_codex_is());
+        write_stub_script(&binary_dir, "codex", "exit 0");
+        let installer = Arc::new(Installer::new(folder.to_path_buf(), folder.join("node")));
+        let programs = Programs {
+            openai: String::new(),
+            installer,
+        };
+        let runtime = Arc::new(DyingAgentRuntime {
+            old_record: old_record.clone(),
+            tail: "turn 1 tail\n",
+            fail_stop: None,
+            sandboxed: true,
+            stopped: Mutex::default(),
+        });
+        let agents = Agents::new(
+            programs,
+            Arc::new(DummySetup { shell_error: None }),
+            AgentSocket::new(&folder, folder.join("mehd")),
+            runtime.clone(),
+        );
+        let profile = ProfileId::made_at(1);
+        let thread = ThreadId::made_at(2);
+        let sign_in = SignInSpec {
+            home: Some(new_dir.clone()),
+            plan: Some(agents.plan("codex-chatgpt-one")),
+            ..SignInSpec::default()
+        };
+        agents.set_profile(profile, Harness::Codex, sign_in);
+
+        let err = agents
+            .prepare(codex_launch(thread, profile, work_dir.clone(), session))
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            err.to_string().contains("Codex didn't say"),
+            "missing models catalog fails prepare: {err}"
+        );
+        assert!(
+            runtime.stopped.lock().unwrap().is_empty(),
+            "failed prepare_models must not stop existing processes"
+        );
+        assert!(old_record.exists());
+
+        let bundled = serde_json::json!({"models": [{
+            "slug": "gpt-6.3-astra",
+            "multi_agent_version": "v2",
+            "input_modalities": ["text", "image", "audio"],
+        }]});
+        write_stub_script(&binary_dir, "codex", &format!("printf '%s' '{bundled}'"));
+        let Prepared::Ready { spec, .. } = agents
+            .prepare(codex_launch(thread, profile, work_dir, session))
+            .await
+            .unwrap()
+        else {
+            panic!("expected ready");
+        };
+        let prepared_file = spec
+            .models_file
+            .expect("sandboxed Codex plan launch carries its prepared models file");
+        let kept: Value = serde_json::from_slice(&std::fs::read(&prepared_file).unwrap()).unwrap();
+        assert_eq!(kept["models"][0]["multi_agent_version"], "v1");
+        assert_eq!(
+            kept["models"][0]["input_modalities"],
+            serde_json::json!(["text", "image"])
+        );
     }
 
     #[tokio::test]

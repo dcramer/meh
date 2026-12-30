@@ -64,9 +64,10 @@ pub const RULES: Rules = &[
     ),
 ];
 
-pub const SETTINGS: [&str; 14] = [
+pub const SETTINGS: [&str; 15] = [
     "allow_login_shell",
     "features.goals",
+    "features.multi_agent_v2",
     "features.omit_skill_descriptions",
     "features.plugins",
     "features.shell_snapshot",
