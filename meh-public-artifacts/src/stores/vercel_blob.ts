@@ -1,4 +1,4 @@
-import { del, head, list, put } from "@vercel/blob";
+import { BlobNotFoundError, del, head, list, put } from "@vercel/blob";
 import type { BlobStore, ListPage, PutOptions, StoredBlob } from "../store.ts";
 
 export function createVercelBlobStore(): BlobStore {
@@ -29,10 +29,13 @@ export function createVercelBlobStore(): BlobStore {
           uploadedAt: result.uploadedAt,
         };
       } catch (err) {
+        if (err instanceof BlobNotFoundError) {
+          return null;
+        }
         if (err && typeof err === "object" && "name" in err && err.name === "BlobNotFoundError") {
           return null;
         }
-        if (err instanceof Error && /not found/i.test(err.message)) {
+        if (err instanceof Error && /(not found|does not exist)/i.test(err.message)) {
           return null;
         }
         throw err;

@@ -10,7 +10,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return;
   }
   const url = new URL(req.url ?? "/", "http://localhost");
-  const rawToken = url.pathname.split("/").pop()?.replace(/\.bin$/, "") ?? "";
+  const rawParam = url.searchParams.get("token") ?? url.pathname.split("/").pop() ?? "";
+  const rawToken = rawParam === "[token]" ? "" : rawParam.replace(/\.bin$/, "");
   if (!isValidToken(rawToken)) {
     res.statusCode = 404;
     res.end("Not found");

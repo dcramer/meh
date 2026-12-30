@@ -11,9 +11,12 @@ export const config = {
 
 function tokenFromUrl(url: string | undefined): string {
   if (!url) return "";
-  const pathname = new URL(url, "https://local.invalid").pathname;
-  const parts = pathname.split("/").filter(Boolean);
-  return parts[parts.length - 1] ?? "";
+  const parsed = new URL(url, "https://local.invalid");
+  const fromQuery = parsed.searchParams.get("token");
+  if (fromQuery) return fromQuery;
+  const parts = parsed.pathname.split("/").filter(Boolean);
+  const last = parts[parts.length - 1] ?? "";
+  return last === "[token]" ? "" : last;
 }
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
