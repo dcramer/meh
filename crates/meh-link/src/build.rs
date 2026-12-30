@@ -3,7 +3,10 @@ use crate::{
     release::{BuildNumber, Channel, ReleaseError, ReleaseKeys, Version, name},
     release_manifest::ReleaseManifest,
 };
-use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
+use flate2::{
+    Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status,
+    read::DeflateDecoder, write::DeflateEncoder,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -14,6 +17,7 @@ use std::{
 pub const MOST_REPEATS: u32 = 3;
 pub const PART: usize = 512 * 1024;
 pub const MOST: u64 = 1024 * 1024 * 1024;
+pub const STREAM_CHUNK: usize = 64 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -23,6 +27,7 @@ pub struct Running {
     pub unpacks: bool,
     pub follows_channels: bool,
     pub cant_be_replaced: bool,
+    pub pulls_builds: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,6 +152,165 @@ pub fn unpack_at_most(packed: &[u8], most: usize) -> io::Result<Vec<u8>> {
     }
 }
 
+pub struct StreamPacker {
+    compress: Compress,
+    output: Vec<u8>,
+}
+
+impl Default for StreamPacker {
+    fn default() -> Self {
+        Self {
+            compress: Compress::new(Compression::fast(), false),
+            output: Vec::with_capacity(STREAM_CHUNK),
+        }
+    }
+}
+
+impl StreamPacker {
+    pub fn push(&mut self, input: &[u8]) -> io::Result<Vec<u8>> {
+        self.pump(input, FlushCompress::None)
+    }
+
+    pub fn finish(&mut self) -> io::Result<Vec<u8>> {
+        self.pump(&[], FlushCompress::Finish)
+    }
+
+    fn pump(&mut self, mut input: &[u8], flush: FlushCompress) -> io::Result<Vec<u8>> {
+        let mut out = Vec::new();
+        loop {
+            self.output.clear();
+            let before_in = self.compress.total_in();
+            let status = self
+                .compress
+                .compress_vec(input, &mut self.output, flush)
+                .map_err(|error| io::Error::other(error.to_string()))?;
+            let consumed = (self.compress.total_in() - before_in) as usize;
+            input = &input[consumed..];
+            out.extend_from_slice(&self.output);
+            match (flush, status) {
+                (FlushCompress::Finish, Status::StreamEnd) => break,
+                (FlushCompress::Finish, _) if self.output.is_empty() && consumed == 0 => {
+                    return Err(io::Error::other("couldn't finish packing a build"));
+                }
+                (FlushCompress::None, _) if input.is_empty() && self.output.is_empty() => break,
+                (FlushCompress::None, _)
+                    if input.is_empty() && self.output.len() < self.output.capacity() =>
+                {
+                    break;
+                }
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+}
+
+pub struct StreamUnpacker {
+    decompress: Decompress,
+    expected_size: u64,
+    max_wire_bytes: u64,
+    wire_bytes: u64,
+    decompressed: u64,
+    finished: bool,
+    buffer: Vec<u8>,
+}
+
+impl StreamUnpacker {
+    pub fn new(expected_size: u64) -> Result<Self, String> {
+        if expected_size == 0 || expected_size > MOST {
+            return Err("it's too big to be meh".to_owned());
+        }
+        let max_wire_bytes = expected_size
+            .saturating_add(expected_size / 8)
+            .saturating_add(1024 * 1024);
+        Ok(Self {
+            decompress: Decompress::new(false),
+            expected_size,
+            max_wire_bytes,
+            wire_bytes: 0,
+            decompressed: 0,
+            finished: false,
+            buffer: vec![0; STREAM_CHUNK],
+        })
+    }
+
+    pub fn push(
+        &mut self,
+        mut input: &[u8],
+        mut on_bytes: impl FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.wire_bytes = self.wire_bytes.saturating_add(input.len() as u64);
+        if self.wire_bytes > self.max_wire_bytes {
+            return Err("it's bigger than it can be".to_owned());
+        }
+        if self.finished {
+            return match input.is_empty() {
+                true => Ok(()),
+                false => Err("it's bigger than it can be".to_owned()),
+            };
+        }
+        while !input.is_empty() {
+            let before_in = self.decompress.total_in();
+            let before_out = self.decompress.total_out();
+            let status = self
+                .decompress
+                .decompress(input, &mut self.buffer, FlushDecompress::None)
+                .map_err(|_| "it was damaged on the way. Send it again".to_owned())?;
+            let consumed = (self.decompress.total_in() - before_in) as usize;
+            let produced = (self.decompress.total_out() - before_out) as usize;
+            input = &input[consumed..];
+            if produced > 0 {
+                self.decompressed = self.decompressed.saturating_add(produced as u64);
+                if self.decompressed > self.expected_size {
+                    return Err("it's bigger than it can be".to_owned());
+                }
+                on_bytes(&self.buffer[..produced])?;
+            }
+            if status == Status::StreamEnd {
+                self.finished = true;
+                if !input.is_empty() {
+                    return Err("it's bigger than it can be".to_owned());
+                }
+                break;
+            }
+            if consumed == 0 && produced == 0 {
+                return Err("it was damaged on the way. Send it again".to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(
+        mut self,
+        mut on_bytes: impl FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        while !self.finished {
+            let before_out = self.decompress.total_out();
+            let status = self
+                .decompress
+                .decompress(&[], &mut self.buffer, FlushDecompress::Finish)
+                .map_err(|_| "it was damaged on the way. Send it again".to_owned())?;
+            let produced = (self.decompress.total_out() - before_out) as usize;
+            if produced > 0 {
+                self.decompressed = self.decompressed.saturating_add(produced as u64);
+                if self.decompressed > self.expected_size {
+                    return Err("it's bigger than it can be".to_owned());
+                }
+                on_bytes(&self.buffer[..produced])?;
+            }
+            if status == Status::StreamEnd {
+                self.finished = true;
+            } else if produced == 0 {
+                return Err("a part of it got lost. Send it again".to_owned());
+            }
+        }
+        match self.decompressed == self.expected_size {
+            true => Ok(()),
+            false => Err("a part of it got lost. Send it again".to_owned()),
+        }
+    }
+}
+
 pub fn hex(hash: Sha256) -> String {
     let bytes = hash.finalize();
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -177,6 +341,7 @@ mod tests {
             unpacks: true,
             follows_channels: true,
             cant_be_replaced: false,
+            pulls_builds: true,
         }
     }
 
@@ -198,6 +363,56 @@ mod tests {
         assert!(unpack(b"not packed").is_err());
         let bomb = pack(&vec![0; PART * 100]).unwrap();
         assert!(unpack(&bomb).is_err());
+    }
+
+    #[test]
+    fn streamed_packing_round_trips_and_refuses_bombs_and_truncation() {
+        let original: Vec<u8> = (0..(STREAM_CHUNK * 3 + 1234))
+            .map(|at| ((at * 31) ^ (at >> 7)) as u8)
+            .collect();
+        let mut packer = StreamPacker::default();
+        let mut wire = Vec::new();
+        for chunk in original.chunks(19_000) {
+            wire.extend(packer.push(chunk).unwrap());
+        }
+        wire.extend(packer.finish().unwrap());
+
+        let mut unpacked = Vec::new();
+        let mut unpacker = StreamUnpacker::new(original.len() as u64).unwrap();
+        for piece in wire.chunks(4096) {
+            unpacker
+                .push(piece, |bytes| {
+                    unpacked.extend_from_slice(bytes);
+                    Ok(())
+                })
+                .unwrap();
+        }
+        unpacker
+            .finish(|bytes| {
+                unpacked.extend_from_slice(bytes);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(unpacked, original);
+
+        let bomb = pack(&vec![0; STREAM_CHUNK * 20]).unwrap();
+        let mut capped = StreamUnpacker::new(1024).unwrap();
+        let mut seen = 0usize;
+        let overflowed = capped.push(&bomb, |bytes| {
+            seen += bytes.len();
+            Ok(())
+        });
+        assert!(overflowed.is_err());
+        assert!(seen <= 1024);
+
+        let mut truncated = StreamUnpacker::new(original.len() as u64).unwrap();
+        let _ = truncated.push(&wire[..wire.len() / 2], |_| Ok(()));
+        assert!(truncated.finish(|_| Ok(())).is_err());
+
+        let mut extra = wire.clone();
+        extra.push(0x42);
+        let mut with_trailing = StreamUnpacker::new(original.len() as u64).unwrap();
+        assert!(with_trailing.push(&extra, |_| Ok(())).is_err());
     }
 
     #[test]

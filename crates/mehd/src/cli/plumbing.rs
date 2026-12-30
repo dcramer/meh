@@ -60,7 +60,9 @@ pub enum Plumbing {
         word: String,
     },
     Steps,
-    WhatGatewayRuns,
+    WhatGatewayRuns {
+        fleet: bool,
+    },
 }
 
 pub fn read(args: &[OsString]) -> Option<Plumbing> {
@@ -84,7 +86,8 @@ pub fn read(args: &[OsString]) -> Option<Plumbing> {
         },
         ("path", 2) => Plumbing::AskForPath,
         ("steps", 2) => Plumbing::Steps,
-        ("gateway-runs", 2) => Plumbing::WhatGatewayRuns,
+        ("gateway-runs", 2) => Plumbing::WhatGatewayRuns { fleet: false },
+        ("gateway-runs", 3) if args[2] == "--fleet" => Plumbing::WhatGatewayRuns { fleet: true },
         ("path", 3) => Plumbing::SayPath { word: text(2)? },
         _ => return None,
     })
@@ -105,14 +108,38 @@ pub fn run(command: Plumbing) -> Result<()> {
             print!("{}", steps::list().map_err(|error| error.to_string())?);
             Ok(())
         }
-        Plumbing::WhatGatewayRuns => {
-            println!("{}", runtime()?.block_on(what_gateway_runs())?);
+        Plumbing::WhatGatewayRuns { fleet } => {
+            println!("{}", runtime()?.block_on(what_gateway_runs(fleet))?);
             Ok(())
         }
     }
 }
 
-async fn what_gateway_runs() -> Result<String> {
+fn fleet_kinds(index: &meh_link::api::Index) -> Option<Vec<&'static str>> {
+    let mut kinds = std::collections::BTreeSet::new();
+    for (id, device) in &index.state.devices {
+        if device.kind != meh_link::pairing::DeviceKind::Computer {
+            continue;
+        }
+        let system = index
+            .workers
+            .get(id)
+            .and_then(|worker| worker.update.build.as_ref())
+            .and_then(|running| System::that_runs(&running.file))?;
+        kinds.insert(system.name());
+    }
+    for worker in index.workers.values() {
+        let system = worker
+            .update
+            .build
+            .as_ref()
+            .and_then(|running| System::that_runs(&running.file))?;
+        kinds.insert(system.name());
+    }
+    (!kinds.is_empty()).then(|| kinds.into_iter().collect())
+}
+
+async fn what_gateway_runs(include_fleet: bool) -> Result<String> {
     let reach = gateway_client::connect().await?;
     let info = reach.index.workers.get(&reach.gateway());
     let runs = info.and_then(|info| {
@@ -122,7 +149,14 @@ async fn what_gateway_runs() -> Result<String> {
     let (kind, number) =
         runs.ok_or("your gateway doesn't say what it runs yet. Try again in a minute")?;
     let channel = reach.index.state.followed_channel();
-    Ok(format!("{kind} {channel} {number}"))
+    if !include_fleet {
+        return Ok(format!("{kind} {channel} {number}"));
+    }
+    let Some(kinds) = fleet_kinds(&reach.index) else {
+        return Ok(format!("{kind} {channel} {number}"));
+    };
+    let fleet = kinds.join(" ");
+    Ok(format!("{kind} {channel} {number} {fleet}"))
 }
 
 pub(super) fn outside() -> CliError {
@@ -285,5 +319,47 @@ mod tests {
             let fallback = initialize_result(json!("hello"), &invalid);
             assert_eq!(fallback["protocolVersion"], "2025-11-25", "{invalid}");
         }
+    }
+
+    #[test]
+    fn fleet_kinds_falls_back_when_a_paired_computer_has_not_reported_yet() {
+        use meh_link::{
+            api::{Index, WorkerInfo, updates::UpdateThere},
+            build::Running,
+            keys::DeviceKey,
+            pairing::DeviceKind,
+            shared::Device,
+        };
+        use meh_proto::id::DeviceId;
+
+        let gw = DeviceId::made_at(1);
+        let mac = DeviceId::made_at(2);
+        let app = DeviceId::made_at(3);
+        let device = |kind| Device::new("dev".into(), kind, DeviceKey::generate().public());
+        let worker = |file: &str| WorkerInfo {
+            update: UpdateThere {
+                build: Some(Running {
+                    file: file.into(),
+                    ..Running::default()
+                }),
+                ..UpdateThere::default()
+            },
+            ..WorkerInfo::default()
+        };
+
+        let mut index = Index::default();
+        index.state.devices.insert(gw, device(DeviceKind::Computer));
+        index.state.devices.insert(app, device(DeviceKind::App));
+        index.workers.insert(gw, worker("mehd-linux-x64"));
+        assert_eq!(fleet_kinds(&index), Some(vec!["linux-x64"]));
+
+        index
+            .state
+            .devices
+            .insert(mac, device(DeviceKind::Computer));
+        assert_eq!(fleet_kinds(&index), None);
+
+        index.workers.insert(mac, worker("mehd-darwin-arm64"));
+        assert_eq!(fleet_kinds(&index), Some(vec!["darwin-arm64", "linux-x64"]));
     }
 }

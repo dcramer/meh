@@ -15,6 +15,16 @@ pub struct ReceivedFile {
 }
 
 impl ReceivedFile {
+    pub fn stage_from(folder: &Path, sum: String, source: &Path) -> io::Result<Self> {
+        std::fs::create_dir_all(folder)?;
+        let path = folder.join(format!("{TEMP_FILE_PREFIX}{:x}", rand::random::<u64>()));
+        let staged = Self { path, sum };
+        if std::fs::hard_link(source, &staged.path).is_err() {
+            std::fs::copy(source, &staged.path)?;
+        }
+        Ok(staged)
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }

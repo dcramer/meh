@@ -13,11 +13,12 @@ use meh_link::{
         updates::{
             Act, Again, Blocked, CheckAgent, CheckForUpdates, Failing, GetBuildPart,
             GetBuildsToJoin, GiveBuildPart, OfferBuilds, Stage, UpdateAgent, UpdateAgents,
-            UpdateDevices, UpdateProgress, UpdateState, UpdateTarget, Updating, UseChannel,
+            UpdateDevices, UpdateProgress, UpdateState, UpdateTarget, Updating, UploadBuild,
+            UseChannel,
         },
         worker_commands,
     },
-    build::{Build, PART, Running as Runs, hex, pack, unpack},
+    build::{Build, PART, Running as Runs, StreamPacker, StreamUnpacker, hex, pack, unpack},
     release::{BuildNumber, Channel, Feed},
     release_manifest::ReleaseKeys,
     rpc::RpcResult,
@@ -170,6 +171,7 @@ impl Fake {
             unpacks: true,
             follows_channels: true,
             cant_be_replaced: false,
+            pulls_builds: false,
         };
         let info = WorkerInfo {
             update: UpdateThere {
@@ -1132,4 +1134,156 @@ async fn a_row_it_cant_read_doesnt_stop_the_gateway() {
     let own = Fake::new(&gateway, restarts.own, LINUX, OLD);
     own.is_on(How::Works);
     assert_eq!(offers(&app, &new(LINUX, NEW, 1000)).await, 1);
+}
+
+fn pack_stream(bytes: &[u8]) -> Vec<u8> {
+    let mut packer = StreamPacker::default();
+    let mut out = Vec::new();
+    for chunk in bytes.chunks(32 * 1024) {
+        out.extend(packer.push(chunk).unwrap());
+    }
+    out.extend(packer.finish().unwrap());
+    out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn streamed_upload_delivers_builds_and_rejects_corrupt_streams() {
+    let group = Handed::new().await;
+    let build = new(LINUX, NEW, PART + 50_000);
+    assert_eq!(
+        offer(&group.app, &[&build]).await,
+        std::slice::from_ref(&build.build.sum)
+    );
+
+    let upload = UploadBuild {
+        sum: build.build.sum.clone(),
+    };
+    let bad = group
+        .app
+        .upload(&upload, || Ok(reqwest::Body::from(b"not-deflate".to_vec())))
+        .await;
+    assert!(bad.is_err());
+
+    let packed = pack_stream(&build.bytes);
+    let taken = group
+        .app
+        .upload(&upload, || Ok(reqwest::Body::from(packed.clone())))
+        .await
+        .unwrap();
+    assert_eq!(taken.at, build.build.size);
+    group.own.gets(&[NEW]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parallel_hand_out_sends_to_multiple_workers_at_once() {
+    let group = Handed::new().await;
+    let attic = Fake::joins(&group.net, "attic", LINUX, OLD).await;
+    let desk = Fake::joins(&group.net, "desk", LINUX, OLD).await;
+    attic.is_on(How::GoesQuietAfterOnePart);
+    desk.is_on(How::Works);
+
+    let build = new(LINUX, NEW, PART + 1024);
+    give(&group.app, &[&build]).await;
+    group.own.gets(&[NEW]).await;
+    group.own.restarts_as_new();
+
+    desk.gets(&[NEW]).await;
+    attic.is_off();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn worker_pulls_build_over_http_and_unmatched_pull_is_refused() {
+    let group = Handed::new().await;
+    let client = group.net.join("puller", DeviceKind::Computer).await;
+    let id = client.paired().device;
+    let build = new(LINUX, NEW, PART + 33_000);
+    give(&group.app, &[&build]).await;
+    group.own.gets(&[NEW]).await;
+    group.own.restarts_as_new();
+
+    assert!(
+        client
+            .download(&format!("/link/builds/{}", build.build.sum))
+            .await
+            .is_err()
+    );
+
+    let (link, mut orders) = group.net.gateway.link(id);
+    let mut info = WorkerInfo {
+        update: UpdateThere {
+            release: OLD.into(),
+            number: Some(BuildNumber::new(number(OLD))),
+            build: Some(Runs {
+                file: LINUX.into(),
+                sum: "0".repeat(64),
+                unpacks: true,
+                follows_channels: true,
+                cant_be_replaced: false,
+                pulls_builds: true,
+            }),
+            ..UpdateThere::default()
+        },
+        ..WorkerInfo::default()
+    };
+    let hello = Report::Hello {
+        info: info.clone(),
+        threads: BTreeMap::new(),
+        projects: BTreeMap::new(),
+        profiles: Default::default(),
+        there: Default::default(),
+        parts: 0,
+    };
+    assert!(group.net.gateway.report(id, link, vec![hello]).unwrap());
+
+    let asked = loop {
+        let asked = orders.recv().await.unwrap();
+        if let GatewayRequest::Worker(gateway_rpc::Worker {
+            command: WorkerCommand::PullBuild(pull),
+        }) = asked.what
+        {
+            break (asked.id, pull.build);
+        }
+    };
+    assert_eq!(asked.1.sum, build.build.sum);
+
+    let mut response = client
+        .download(&format!("/link/builds/{}", asked.1.sum))
+        .await
+        .unwrap();
+    let mut unpacker = StreamUnpacker::new(asked.1.size).unwrap();
+    let mut received = Vec::new();
+    while let Some(chunk) = response.chunk().await.unwrap() {
+        unpacker
+            .push(&chunk, |bytes| {
+                received.extend_from_slice(bytes);
+                Ok(())
+            })
+            .unwrap();
+    }
+    unpacker
+        .finish(|bytes| {
+            received.extend_from_slice(bytes);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(received, build.bytes);
+
+    let answer = Report::Answer {
+        order: asked.0,
+        result: Ok(Value::Null),
+    };
+    info.update.next = Some(NewVersion {
+        version: build.build.version.clone(),
+        sum: build.build.sum.clone(),
+        ..NewVersion::default()
+    });
+    assert!(
+        group
+            .net
+            .gateway
+            .report(id, link, vec![answer, Report::Info { info }])
+            .unwrap()
+    );
+    group.is_done().await;
+    group.net.gateway.unlink(id, link);
 }

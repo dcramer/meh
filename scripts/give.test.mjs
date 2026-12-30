@@ -43,9 +43,12 @@ const isInWsl = async ({ role, isPaired }) => {
 
 test("the new mehd gives its set by itself, or only asks what the gateway runs", async () => {
   assert.equal(gives(), "meh update --from /set through its own");
+  assert.equal(gives("--no-wait"), "meh update --from /set --no-wait through its own");
   assert.equal(gives("--runs"), "mehd gateway-runs through its own");
+  assert.equal(gives("--fleet"), "mehd gateway-runs --fleet through its own");
   await program("home/.local/bin/mehd", 'echo "the installed one: $*"');
   assert.equal(speaks("--runs"), "the installed one: gateway-runs");
+  assert.equal(speaks("--fleet"), "the installed one: gateway-runs --fleet");
 });
 
 test("without an installed mehd it's the one that runs here, wherever that is", async () => {

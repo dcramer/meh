@@ -18,7 +18,7 @@ use crate::{
 };
 use build_sets::Sets;
 use fetching::Fetches;
-use meh_daemon_common::update::Updater;
+use meh_daemon_common::{home::Home, update::Updater};
 use meh_link::{
     api::{Index, News, WorkerInfo, gateway_rpc},
     release::{Channel, Version},
@@ -36,13 +36,14 @@ use tokio::sync::Notify;
 use version_lag::Ages;
 
 pub use requests::{look_for_release, routes};
-pub use transfer::{hand_out, handed_out};
+pub use transfer::{build_file, hand_out, handed_out};
 use version_lag::is_current;
 pub use version_lag::{is_outdated, who_is_outdated};
 
 const MOST_FINISHED: usize = 500;
 
 pub struct State {
+    home: Home,
     itself: Updater,
     starts_on: Channel,
     sets: Sets,
@@ -62,13 +63,21 @@ pub fn folder(home: &Path) -> PathBuf {
 }
 
 pub fn load(tx: &Tx, storage: &GatewayStorage) -> Result<State> {
+    let builds = storage.builds();
+    let home = Home(
+        builds
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| builds.clone()),
+    );
     Ok(State {
+        home,
         itself: Updater::default(),
         starts_on: match storage.takes_own_builds() {
             true => Channel::Dev,
             false => Channel::built_for(),
         },
-        sets: Sets::load(tx, storage.builds())?,
+        sets: Sets::load(tx, builds)?,
         handed: load_all(tx, ValueKind::Handed)?,
         ages: Ages::load(tx, &Version::own(), now_ms())?,
         is_proven: false,
@@ -97,7 +106,7 @@ impl State {
             running: self.sets.running.as_ref(),
             coming: self.sets.coming.as_ref(),
             handed: &self.handed,
-            sending: self.sets.sending,
+            sending: self.sets.sending_percents(),
             arriving: self.sets.arriving(),
             turned_down: self.sets.turned_down.as_ref(),
             now: now_ms(),

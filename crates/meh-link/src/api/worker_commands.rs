@@ -84,6 +84,7 @@ requests! {
             #[serde(default)]
             packed: bool,
         } => bool;
+        PullBuild { build: Build } => ();
         CouldHost {} => Moved;
         CanReach { addresses: Vec<String> } => bool;
         CheckExtension { extension: String } => Option<ExtensionThere>;
@@ -204,6 +205,7 @@ impl WorkerCommand {
             | Self::LookForUpdate(_)
             | Self::TakeBuild(_)
             | Self::TakePart(_)
+            | Self::PullBuild(_)
             | Self::CouldHost(_)
             | Self::CanReach(_)
             | Self::ReadSpaceMemory(_)

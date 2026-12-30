@@ -19,6 +19,7 @@ use std::{
 const REST: Duration = Duration::from_secs(10 * 60);
 const MOST_TRIES: usize = 8;
 const LONGEST_REST: Duration = Duration::from_secs(24 * 60 * 60);
+pub const CONCURRENT_HANDOUTS: usize = 4;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TurnedDown {
@@ -175,7 +176,7 @@ pub struct Fleet<'a> {
     pub running: Option<&'a Held>,
     pub coming: Option<&'a Held>,
     pub handed: &'a BTreeMap<DeviceId, Handed>,
-    pub sending: Option<(DeviceId, Percent)>,
+    pub sending: BTreeMap<DeviceId, Percent>,
     pub arriving: Option<(&'a str, &'a str, Percent)>,
     pub turned_down: Option<&'a TurnedDown>,
     pub now: u64,
@@ -401,6 +402,9 @@ impl<'a> Fleet<'a> {
         let workers = workers.filter(|id| *id != self.gateway);
         let mut later: Option<u64> = None;
         for id in [self.gateway].into_iter().chain(workers) {
+            if self.sending.contains_key(&id) {
+                continue;
+            }
             let Some((held, mut build)) = self.target(id).filter(|_| self.is_online(id)) else {
                 continue;
             };
@@ -449,7 +453,7 @@ impl<'a> Fleet<'a> {
             return self.on_its_way_here(id).or_else(|| self.list_waits(id));
         };
         let version = build.version.clone();
-        if let Some((_, percent)) = self.sending.filter(|(to, _)| *to == id) {
+        if let Some(&percent) = self.sending.get(&id) {
             return Some(Updating::Sending { version, percent });
         }
         if self.has_it(id, &build) {
@@ -473,7 +477,9 @@ impl<'a> Fleet<'a> {
         if let Some(why) = problem.filter(|_| again_ms.is_some()) {
             return Some(not_sent(version, why, again_ms));
         }
-        let in_line = self.sending.map(|(to, _)| to);
+        let in_line = (self.sending.len() >= CONCURRENT_HANDOUTS)
+            .then(|| self.sending.keys().next().copied())
+            .flatten();
         Some(Updating::Waits {
             version,
             after: in_line.filter(|_| again_ms.is_none()),

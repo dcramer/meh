@@ -114,6 +114,7 @@ impl Group {
             unpacks: true,
             follows_channels: true,
             cant_be_replaced: false,
+            pulls_builds: true,
         };
         let info = WorkerInfo {
             online: true,
@@ -193,7 +194,7 @@ impl Group {
             running: self.running.as_ref(),
             coming: self.coming.as_ref(),
             handed: &self.handed,
-            sending: None,
+            sending: BTreeMap::new(),
             arriving: self.arriving,
             turned_down: self.turned_down.as_ref(),
             now: self.now,

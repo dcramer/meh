@@ -84,7 +84,7 @@ test("a build takes the DSN and both apps from this clone or else GitHub, and th
   }
 });
 
-const didWith = async ([command, ...asked], { gateway = 'linux-x64', ...more } = {}) => {
+const didWith = async ([command, ...asked], { gateway = 'linux-x64', fleet, ...more } = {}) => {
   const folder = await realpath(await mkdtemp(join(tmpdir(), 'meh app-')));
   try {
     for (const at of ['programs', 'scripts']) await mkdir(join(folder, at));
@@ -103,7 +103,7 @@ for kind in \${*:-linux-x64 linux-arm64 darwin-x64 darwin-arm64}; do
 done`,
       'scripts/steps.sh': `${says('steps')}\nread -r step\n[ "$step" = 'a step' ]`,
       'scripts/set.sh': says('set'),
-      'scripts/give.sh': `${says('give')}\n[ "$1" != --runs ] || echo ${gateway} dev 7`,
+      'scripts/give.sh': `${says('give')}\ncase "$1" in --runs) echo ${gateway} dev 7 ;; --fleet) echo ${gateway} dev 7 ${fleet ?? ''} ;; esac`,
       'scripts/follow.sh': '',
       'scripts/package.sh': says('package'),
       'scripts/install-built.sh': says('install'),
@@ -145,9 +145,29 @@ test('one that devices follow goes to all of them, and the app opens also if it 
   const app = ['cargo build --locked -p meh-app', 'cargo build --locked -p meh-speech'];
   const all = await didWith(['run', 'linux'], follows);
   assert.equal(all.status, 0, all.said);
-  assert.deepEqual(all.did, ['mehd MADE', 'steps', `set MADE ${EVERY}`, 'give MADE', ...app]);
+  assert.deepEqual(all.did, ['give --fleet', 'mehd MADE', 'steps', `set MADE ${EVERY}`, 'give --no-wait MADE', ...app]);
   assert.match(all.said, /^your devices get build 8 of mehd too$/m);
   assert.deepEqual(all.left, []);
+  const scoped = await didWith(['run', 'linux'], { ...follows, fleet: 'darwin-arm64 linux-x64' });
+  assert.equal(scoped.status, 0, scoped.said);
+  assert.deepEqual(scoped.did, [
+    'give --fleet',
+    'mehd MADE darwin-arm64 linux-x64',
+    'steps',
+    'set MADE MADE/mehd-darwin-arm64 MADE/mehd-linux-x64',
+    'give --no-wait MADE',
+    ...app,
+  ]);
+  const remoteOnly = await didWith(['run', 'linux'], { ...follows, fleet: 'darwin-arm64' });
+  assert.equal(remoteOnly.status, 0, remoteOnly.said);
+  assert.deepEqual(remoteOnly.did, [
+    'give --fleet',
+    'mehd MADE darwin-arm64 linux-x64',
+    'steps',
+    'set MADE MADE/mehd-darwin-arm64',
+    'give --no-wait MADE',
+    ...app,
+  ]);
   const refused = await didWith(['run', 'linux'], { ...follows, 'scripts/give.sh': 'exit 4' });
   assert.equal(refused.status, 0, refused.said);
   assert.match(refused.said, /^so not every device has the new mehd$/m);

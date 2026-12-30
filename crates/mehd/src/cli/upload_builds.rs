@@ -8,10 +8,10 @@ use crate::cli_error::{CliError, Result};
 use meh_daemon_common::update::rollback;
 use meh_link::{
     api::{
-        Index, WorkerInfo,
-        updates::{Failing, GiveBuildPart, OfferBuilds, Updating},
+        ErrorCode, Index, WorkerInfo,
+        updates::{Failing, GiveBuildPart, OfferBuilds, Updating, UploadBuild},
     },
-    build::{Build, MOST_REPEATS, PART, pack, sum_of},
+    build::{Build, MOST_REPEATS, PART, STREAM_CHUNK, StreamPacker, pack, sum_of},
     client::ClientError,
     pairing::Bytes,
     release::{Channel, name as version_name},
@@ -20,14 +20,16 @@ use meh_link::{
 use meh_proto::id::DeviceId;
 use serde_json::json;
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
-    io::SeekFrom,
+    io::{self, Read as _, SeekFrom},
     path::Path,
     time::{Duration, Instant},
 };
 use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncSeekExt},
+    sync::mpsc,
 };
 
 const LONG_ENOUGH: Duration = Duration::from_secs(15 * 60);
@@ -42,6 +44,75 @@ async fn part(file: &mut File, at: u64, size: u64) -> Result<Bytes> {
     let mut bytes = vec![0; usize::try_from(left).unwrap_or(PART)];
     file.read_exact(&mut bytes).await?;
     Ok(Bytes(pack(&bytes)?))
+}
+
+struct ChannelStream(mpsc::Receiver<std::result::Result<Vec<u8>, io::Error>>);
+
+impl futures_core::Stream for ChannelStream {
+    type Item = std::result::Result<Vec<u8>, io::Error>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        self.0.poll_recv(cx)
+    }
+}
+
+fn streamed_body(path: &Path) -> std::result::Result<reqwest::Body, ClientError> {
+    let mut file = std::fs::File::open(path).map_err(|_| ClientError::Lost)?;
+    let (tx, rx) = mpsc::channel::<std::result::Result<Vec<u8>, io::Error>>(8);
+    drop(meh_telemetry::blocking(move || {
+        let mut packer = StreamPacker::default();
+        let mut buf = vec![0u8; STREAM_CHUNK];
+        loop {
+            match file.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => match packer.push(&buf[..n]) {
+                    Ok(packed) if !packed.is_empty() => {
+                        if tx.blocking_send(Ok(packed)).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        let _ = tx.blocking_send(Err(error));
+                        return;
+                    }
+                },
+                Err(error) => {
+                    let _ = tx.blocking_send(Err(error));
+                    return;
+                }
+            }
+        }
+        match packer.finish() {
+            Ok(packed) if !packed.is_empty() => {
+                let _ = tx.blocking_send(Ok(packed));
+            }
+            Ok(_) => {}
+            Err(error) => {
+                let _ = tx.blocking_send(Err(error));
+            }
+        }
+    }));
+    Ok(reqwest::Body::wrap_stream(ChannelStream(rx)))
+}
+
+async fn give_streamed(
+    reach: &Reach,
+    build: &Build,
+    from: &Path,
+) -> std::result::Result<(), ClientError> {
+    let path = from.join(&build.file);
+    let upload = UploadBuild {
+        sum: build.sum.clone(),
+    };
+    let taken = reach.upload_raw(&upload, || streamed_body(&path)).await?;
+    if taken.at < build.size {
+        return Err(ClientError::Lost);
+    }
+    Ok(())
 }
 
 async fn give(reach: &Reach, build: &Build, from: &Path) -> Result<()> {
@@ -231,10 +302,11 @@ struct Sending<'a> {
     reach: &'a Reach,
     from: &'a Path,
     brought: &'a Brought,
+    streaming_unsupported: Cell<bool>,
 }
 
 impl Sending<'_> {
-    async fn send(&self, builds: Vec<Build>, out: Out) -> Result<()> {
+    async fn send(&self, builds: Vec<Build>, out: Out) -> Result<bool> {
         let offer = OfferBuilds {
             builds,
             set: Some(self.brought.text.clone()),
@@ -247,14 +319,27 @@ impl Sending<'_> {
         };
         let offered = self.reach.ask_once_ready(&offer, READY_WITHIN, waits).await;
         let wants = offered?.wants;
+        let uploaded = !wants.is_empty();
         for build in offer.builds.iter().filter(|it| wants.contains(&it.sum)) {
+            if !self.streaming_unsupported.get() {
+                match give_streamed(self.reach, build, self.from).await {
+                    Ok(()) => continue,
+                    Err(ClientError::Refused {
+                        code: ErrorCode::UnknownRequest,
+                        ..
+                    }) => {
+                        self.streaming_unsupported.set(true);
+                    }
+                    Err(error) => return Err(self.reach.error(error)),
+                }
+            }
             give(self.reach, build, self.from).await?;
         }
-        Ok(())
+        Ok(uploaded)
     }
 }
 
-pub async fn send(from: &Path, out: Out) -> Result<()> {
+pub async fn send(from: &Path, no_wait: bool, out: Out) -> Result<()> {
     let brought = brought(from)?;
     let reach = gateway_thats_there().await?;
     let gateway = reach.gateway();
@@ -262,6 +347,7 @@ pub async fn send(from: &Path, out: Out) -> Result<()> {
         reach: &reach,
         from,
         brought: &brought,
+        streaming_unsupported: Cell::new(false),
     };
     if let Some(info) = reach.index.workers.get(&gateway) {
         let name = reach.device_name(gateway);
@@ -269,10 +355,23 @@ pub async fn send(from: &Path, out: Out) -> Result<()> {
             return Err(only_releases(&name, info).into());
         }
     }
-    sending.send(brought.builds.clone(), out).await?;
+    let uploaded = sending.send(brought.builds.clone(), out).await?;
     let set = &brought.set;
-    let following = follow(&reach, set, |line| out.say(line));
     let shown = version_name(&set.release);
+    if no_wait {
+        let line = match uploaded {
+            true => format!(
+                "Uploaded {shown} to your gateway; devices are updating in the background. See: meh update --all --check"
+            ),
+            false => format!(
+                "Your gateway already has {shown}; devices are updating in the background. See: meh update --all --check"
+            ),
+        };
+        out.say(line);
+        out.data(&json!({"version": set.release, "build": set.number}));
+        return Ok(());
+    }
+    let following = follow(&reach, set, |line| out.say(line));
     match tokio::time::timeout(LONG_ENOUGH, following).await {
         Ok(ended) => ended?,
         Err(_) => out.say(format!(

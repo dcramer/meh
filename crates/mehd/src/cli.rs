@@ -157,9 +157,10 @@ async fn perform(command: Option<Command>, out: Out) -> Result<()> {
             all,
             check,
             from,
+            no_wait,
         }) => {
             if let Some(from) = from {
-                return upload_builds::send(&from, out).await;
+                return upload_builds::send(&from, no_wait, out).await;
             }
             let wanted = match (device, all) {
                 (Some(device), _) => updates::Whose::Named(device),

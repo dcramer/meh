@@ -438,7 +438,7 @@ fn template(path: &str) -> String {
     for part in path.split('/').skip(1) {
         out.push('/');
         match above {
-            "skills" => out.push_str("{sum}"),
+            "skills" | "builds" => out.push_str("{sum}"),
             "screens" | "streams" => out.push_str("{to}"),
             "git" => out.push_str("{owner}"),
             _ if out.ends_with("/git/{owner}/") => out.push_str("{repository}"),
@@ -736,6 +736,58 @@ impl Client {
 
     pub async fn ask_once<E: Endpoint>(&self, asked: E) -> Result<E::Answer> {
         read(self.asks_as(&asked, false).await?.0).await
+    }
+
+    pub async fn upload<E: Endpoint>(
+        &self,
+        asked: &E,
+        make_body: impl Fn() -> Result<reqwest::Body>,
+    ) -> Result<E::Answer> {
+        const {
+            assert!(E::SENDS_A_FILE, "upload is for file-streaming endpoints");
+        }
+        const LONGEST_UPLOAD: Duration = Duration::from_secs(30 * 60);
+        let Written { path, .. } = written(asked)?;
+        let asks = Asks::for_one_of::<E>(&path);
+        let mut tried_again = false;
+        loop {
+            let way = self.0.ways.get().await?;
+            let address = &way.address;
+            let attempt = async {
+                let mut fresh = false;
+                loop {
+                    let token = self.token(&way, fresh).await?;
+                    let body = make_body()?;
+                    let request = self
+                        .0
+                        .patient
+                        .request(asks.method.clone(), format!("https://{address}{path}"))
+                        .bearer_auth(token)
+                        .header("content-type", "application/octet-stream")
+                        .body(body);
+                    let answer = send(request, &asks, address).await?;
+                    if answer.response.status() != StatusCode::UNAUTHORIZED || fresh {
+                        return read(answer).await;
+                    }
+                    fresh = true;
+                }
+            };
+            let result = match timeout(LONGEST_UPLOAD, attempt).await {
+                Ok(result) => result,
+                Err(_) => Err(ClientError::Lost),
+            };
+            match result {
+                Ok(answer) => return Ok(answer),
+                Err(error @ (ClientError::Unreachable { .. } | ClientError::Lost))
+                    if !tried_again =>
+                {
+                    self.0.ways.lost(&way);
+                    tried_again = true;
+                    let _ = error;
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     pub async fn ask_again<E: Endpoint + Clone>(&self, asked: &E) -> Result<E::Answer> {

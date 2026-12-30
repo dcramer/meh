@@ -114,6 +114,8 @@ pub enum Command {
         check: bool,
         #[arg(help = "Install a build you made on all your devices, from the folder that mise install-meh put it in", long, value_name = "FOLDER", conflicts_with_all = ["device", "all", "check"])]
         from: Option<std::path::PathBuf>,
+        #[arg(help = "Return once your gateway has the build, without waiting for devices to finish updating", long, requires = "from", conflicts_with_all = ["device", "all", "check"])]
+        no_wait: bool,
     },
     #[command(about = "Start mehd in the background, or restart it")]
     Start,

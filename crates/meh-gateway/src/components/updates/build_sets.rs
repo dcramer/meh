@@ -11,6 +11,8 @@ use crate::{
     },
     shared::access::Caller,
 };
+use axum::body::Body;
+use futures_core::Stream;
 use meh_daemon_common::{
     blocking_mutex::block_in_place,
     incoming_file::{self, IncomingBuild, ReceivedFile},
@@ -18,24 +20,27 @@ use meh_daemon_common::{
 use meh_link::{
     api::{
         WorkerInfo,
-        updates::{BuildTaken, GiveBuildPart, OfferBuilds, Offered, Percent},
+        updates::{BuildTaken, GiveBuildPart, OfferBuilds, Offered, Percent, UploadBuild},
     },
-    build::{Build, MOST, PART, unpack},
+    build::{Build, MOST, PART, StreamUnpacker, unpack},
     release::{Channel, name},
     release_manifest::{ReleaseManifest, SignedManifest},
     rpc::{RpcError, RpcErrorKind},
 };
-use meh_proto::system::System;
+use meh_proto::{id::DeviceId, system::System};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
+    pin::Pin,
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::Mutex;
+use tokio::{sync::Mutex, time::timeout};
 
 const STALLED: Duration = Duration::from_secs(60);
+const STREAM_STALLS_AFTER: Duration = Duration::from_secs(40);
+const LONGEST_UPLOAD: Duration = Duration::from_secs(30 * 60);
 const RUNNING: &str = "running";
 const COMING: &str = "coming";
 
@@ -140,6 +145,13 @@ struct Fetching {
     percent: Percent,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SendingBuild {
+    pub sum: String,
+    pub percent: Percent,
+    pub token: u64,
+}
+
 pub struct Sets {
     pub(super) folder: PathBuf,
     pub(super) running: Option<Held>,
@@ -148,7 +160,8 @@ pub struct Sets {
     fetching: Option<Fetching>,
     place: Place,
     pub(super) turned_down: Option<TurnedDown>,
-    pub(super) sending: Option<(meh_proto::id::DeviceId, Percent)>,
+    pub(super) sending: BTreeMap<DeviceId, SendingBuild>,
+    pub(super) next_send_token: u64,
     pub(super) asks: Vec<tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -185,11 +198,19 @@ impl Sets {
             fetching: None,
             place: Arc::default(),
             turned_down: None,
-            sending: None,
+            sending: BTreeMap::new(),
+            next_send_token: 0,
             asks: vec![],
         };
         sets.forget_the_rest();
         Ok(sets)
+    }
+
+    pub fn sending_percents(&self) -> BTreeMap<DeviceId, Percent> {
+        self.sending
+            .iter()
+            .map(|(id, it)| (*id, it.percent))
+            .collect()
     }
 
     fn forget_the_rest(&self) {
@@ -497,22 +518,155 @@ pub async fn take_part(
         show(&mut view);
     });
     if let Some((build, file)) = whole {
-        check_binary_here(&gateway, &build, &file).await?;
-        gateway.with(|core| {
-            let mut view = core.view();
-            let sets = &mut view.mine_mut::<State>().sets;
-            let to = sets.folder.join(on_disk(&build.file, &build.sum));
-            let bringing = sets.bringing.as_mut();
-            let it = bringing.filter(|it| it.held.set.has(&build));
-            let it = it.ok_or_else(|| say("the gateway doesn't need that one any more"))?;
-            block_in_place(|| std::fs::rename(file.path(), to))?;
-            it.held.kept.files.insert(build.file.clone());
-            (it.at, it.heard) = (0, Instant::now());
-            Ok::<_, GatewayError>(())
-        })?;
-        has_all(&gateway, &caller)?;
+        commit_brought(&gateway, &caller, &build, &file).await?;
     }
     Ok(BuildTaken { at })
+}
+
+struct ResetBringing<'a> {
+    gateway: &'a Gateway,
+    sum: String,
+    active: bool,
+}
+
+impl Drop for ResetBringing<'_> {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.gateway.with(|core| {
+            let mut view = core.view();
+            let sets = &mut view.mine_mut::<State>().sets;
+            if let Some(it) = &mut sets.bringing
+                && it.wanted.iter().any(|b| b.sum == self.sum)
+            {
+                it.at = 0;
+                show(&mut view);
+            }
+        });
+    }
+}
+
+pub async fn take_stream(
+    gateway: Gateway,
+    caller: Caller,
+    upload: UploadBuild,
+    body: Body,
+) -> Result<BuildTaken> {
+    let place = match look_for(&gateway, &upload.sum)? {
+        Look::Has(all) => return Ok(all),
+        Look::Takes { place, .. } => place,
+    };
+    let mut incoming_build = place.lock().await;
+    let (build, folder) = match look_for(&gateway, &upload.sum)? {
+        Look::Has(all) => return Ok(all),
+        Look::Takes { build, folder, .. } => (*build, folder),
+    };
+    *incoming_build = None;
+    let mut reset = ResetBringing {
+        gateway: &gateway,
+        sum: build.sum.clone(),
+        active: true,
+    };
+    let mut shown_percent = gateway.with(|core| {
+        let mut view = core.view();
+        let sets = &mut view.mine_mut::<State>().sets;
+        let percent = if let Some(it) = &mut sets.bringing {
+            (it.at, it.heard) = (0, Instant::now());
+            it.percent()
+        } else {
+            0
+        };
+        show(&mut view);
+        percent
+    });
+    let mut its = block_in_place(|| IncomingBuild::start(&folder, build.clone()))?;
+    let mut unpacker = StreamUnpacker::new(build.size).map_err(say)?;
+    let mut stream = body.into_data_stream();
+    let deadline = Instant::now() + LONGEST_UPLOAD;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(say("the upload took too long. Try again"));
+        }
+        let next = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx));
+        let Some(chunk) = timeout(STREAM_STALLS_AFTER.min(remaining), next)
+            .await
+            .map_err(|_| say("the upload stalled. Try again"))?
+        else {
+            break;
+        };
+        let chunk = chunk.map_err(|_| say("the upload broke off. Try again"))?;
+        let still_wanted = gateway.with(|core| {
+            let view = core.view();
+            view.still_works().is_ok()
+                && view
+                    .mine::<State>()
+                    .sets
+                    .bringing
+                    .as_ref()
+                    .is_some_and(|it| it.held.set.has(&build))
+        });
+        if !still_wanted {
+            return Err(say("the gateway doesn't need that one any more"));
+        }
+        let at = block_in_place(|| {
+            unpacker.push(&chunk, |bytes| {
+                let offset = its.offset();
+                its.write_chunk(offset, bytes).map(drop)
+            })?;
+            Ok::<_, String>(its.offset())
+        })
+        .map_err(say)?;
+        gateway.with(|core| {
+            let mut view = core.view();
+            if let Some(it) = &mut view.mine_mut::<State>().sets.bringing
+                && it.held.set.has(&build)
+            {
+                (it.at, it.heard) = (at, Instant::now());
+                let now_percent = it.percent();
+                if now_percent != shown_percent {
+                    shown_percent = now_percent;
+                    show(&mut view);
+                }
+            }
+        });
+    }
+    let (build, file, at) = block_in_place(|| {
+        unpacker.finish(|bytes| {
+            let offset = its.offset();
+            its.write_chunk(offset, bytes).map(drop)
+        })?;
+        let at = its.offset();
+        let (build, file) = its.finish()?;
+        Ok::<_, String>((build, file, at))
+    })
+    .map_err(say)?;
+    commit_brought(&gateway, &caller, &build, &file).await?;
+    reset.active = false;
+    Ok(BuildTaken { at })
+}
+
+async fn commit_brought(
+    gateway: &Gateway,
+    caller: &Caller,
+    build: &Build,
+    file: &ReceivedFile,
+) -> Result<()> {
+    check_binary_here(gateway, build, file).await?;
+    gateway.with(|core| {
+        let mut view = core.view();
+        let sets = &mut view.mine_mut::<State>().sets;
+        let to = sets.folder.join(on_disk(&build.file, &build.sum));
+        let bringing = sets.bringing.as_mut();
+        let it = bringing.filter(|it| it.held.set.has(build));
+        let it = it.ok_or_else(|| say("the gateway doesn't need that one any more"))?;
+        block_in_place(|| std::fs::rename(file.path(), to))?;
+        it.held.kept.files.insert(build.file.clone());
+        (it.at, it.heard) = (0, Instant::now());
+        Ok::<_, GatewayError>(())
+    })?;
+    has_all(gateway, caller)
 }
 
 async fn check_binary_here(gateway: &Gateway, build: &Build, file: &ReceivedFile) -> Result<()> {

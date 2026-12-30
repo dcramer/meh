@@ -3,14 +3,18 @@ use crate::{
     local_device::LocalDevice,
     runner::{Cloud, Replay},
 };
-use meh_daemon_common::formatting::error_string;
+use meh_daemon_common::{blocking_mutex::block_in_place, formatting::error_string};
 use meh_link::{
     api::{TerminalAction, TerminalChunk, WorkerCommand},
-    build::unpack,
+    build::{Build, StreamUnpacker, unpack},
     pairing::Bytes,
-    rpc::{RpcResult, answer, answer_now, fine},
+    rpc::{RpcError, RpcErrorKind, RpcResult, answer, answer_now, fine},
 };
+use std::time::Duration;
+use tokio::time::timeout;
 use tracing::Instrument;
+
+const PULL_STALLS_AFTER: Duration = Duration::from_secs(40);
 
 impl LocalDevice {
     pub(super) async fn handle_device_command(&self, command: WorkerCommand) -> RpcResult {
@@ -158,6 +162,9 @@ impl LocalDevice {
                 })
                 .await
             }
+            WorkerCommand::PullBuild(pull) => {
+                answer(pull, async |its| self.pull_build(its.build).await).await
+            }
             WorkerCommand::DebugReport(report) => {
                 answer(report, async |_| {
                     fine(doctor::diagnose(self.home()).await.report)
@@ -189,6 +196,87 @@ impl LocalDevice {
                 answer(terminal, |its| self.terminal(its.terminal, its.action)).await
             }
         }
+    }
+
+    async fn pull_build(&self, build: Build) -> Result<(), RpcError> {
+        let updates = &self.0.updates;
+        let (generation, mut incoming) = updates
+            .prepare_pull(self.home(), build.clone())
+            .map_err(RpcError::from)?;
+        let client = self
+            .gateway_client()
+            .ok_or_else(|| RpcError::new(RpcErrorKind::Unreachable, "not connected to gateway"))?;
+        let mut response = client
+            .download_build(&build.sum)
+            .await
+            .map_err(|error| match error.retryable {
+                true => RpcError::new(RpcErrorKind::Unreachable, error.message),
+                false => RpcError::from(error.message),
+            })?;
+        let mut unpacker = StreamUnpacker::new(build.size).map_err(RpcError::from)?;
+        enum PullChunkError {
+            Stream(String),
+            Local(String),
+        }
+        loop {
+            if !updates.is_current_pull(generation) {
+                return Err(RpcError::new(
+                    RpcErrorKind::Unreachable,
+                    "another update started",
+                ));
+            }
+            let chunk = timeout(PULL_STALLS_AFTER, response.chunk())
+                .await
+                .map_err(|_| RpcError::new(RpcErrorKind::Unreachable, "build download stalled"))?
+                .map_err(|error| RpcError::new(RpcErrorKind::Unreachable, error.to_string()))?;
+            let Some(chunk) = chunk else { break };
+            block_in_place(|| {
+                let mut local_error = None;
+                let pushed = unpacker.push(&chunk, |bytes| {
+                    let offset = incoming.offset();
+                    incoming
+                        .write_chunk(offset, bytes)
+                        .map(drop)
+                        .inspect_err(|e| {
+                            local_error = Some(e.clone());
+                        })
+                });
+                match (pushed, local_error) {
+                    (Ok(()), _) => Ok(()),
+                    (Err(_), Some(e)) => Err(PullChunkError::Local(e)),
+                    (Err(e), None) => Err(PullChunkError::Stream(e)),
+                }
+            })
+            .map_err(|error| match error {
+                PullChunkError::Stream(e) => RpcError::new(RpcErrorKind::Unreachable, e),
+                PullChunkError::Local(e) => RpcError::from(e),
+            })?;
+        }
+        let (build, file) = block_in_place(|| {
+            let mut local_error = None;
+            let ended = unpacker.finish(|bytes| {
+                let offset = incoming.offset();
+                incoming
+                    .write_chunk(offset, bytes)
+                    .map(drop)
+                    .inspect_err(|e| {
+                        local_error = Some(e.clone());
+                    })
+            });
+            match (ended, local_error) {
+                (Ok(()), _) => incoming.finish().map_err(PullChunkError::Local),
+                (Err(_), Some(e)) => Err(PullChunkError::Local(e)),
+                (Err(e), None) => Err(PullChunkError::Stream(e)),
+            }
+        })
+        .map_err(|error| match error {
+            PullChunkError::Stream(e) => RpcError::new(RpcErrorKind::Unreachable, e),
+            PullChunkError::Local(e) => RpcError::from(e),
+        })?;
+        updates
+            .finish_pull(generation, build, file)
+            .await
+            .map_err(RpcError::from)
     }
 
     pub(in crate::local_device) async fn terminal(

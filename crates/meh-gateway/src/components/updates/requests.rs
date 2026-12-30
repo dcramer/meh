@@ -1,5 +1,5 @@
 use super::{
-    build_sets::{drops_what_comes, offer, take_part},
+    build_sets::{drops_what_comes, offer, take_part, take_stream},
     changed, fetching, fleet,
     join_builds::{build_part, builds_to_join},
     put_handed, remember,
@@ -32,6 +32,7 @@ pub fn routes() -> Routes {
         .on(use_channel)
         .on(offer)
         .on(take_part)
+        .takes_device_file(take_stream)
         .on(builds_to_join)
         .on(build_part)
         .on(update_devices)

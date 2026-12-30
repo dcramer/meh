@@ -135,6 +135,15 @@ endpoint!(GiveBuildPart: POST "/v2/builds/{sum}" (sum), Install => BuildTaken {
     const MOST: usize = 2 * PART;
 });
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadBuild {
+    pub sum: String,
+}
+
+endpoint!(UploadBuild: PUT "/v2/builds/{sum}" (sum), Install => BuildTaken {
+    const SENDS_A_FILE: bool = true;
+});
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetBuildsToJoin {}
 

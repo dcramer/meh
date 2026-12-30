@@ -13,7 +13,7 @@ use crate::{
 use binary_check::check_version;
 use meh_link::{
     api::{NewVersion, updates::OfferBuilds},
-    build::{Build, Running, Unfit, sum_of},
+    build::{Build, MOST, Running, Unfit, sum_of},
     client::Client,
     notice::{Notice, Notices, newest_nightly},
     pairing::Bytes,
@@ -31,7 +31,10 @@ use std::{
     net::TcpListener,
     os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tokio::{sync::watch, time::Instant};
@@ -41,6 +44,12 @@ const KEEPS_BACK: Duration = Duration::from_secs(60 * 60);
 const GOES_BACK: &str = "MEH_GOES_BACK";
 
 pub const CANT_REPLACE: &str = "this meh can't replace its own file, so update it there";
+
+#[derive(Debug)]
+pub enum LocalBuildError {
+    Damaged,
+    Other(String),
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
@@ -133,6 +142,8 @@ pub struct Updater {
     keys: Option<ReleaseKeys>,
     running: watch::Sender<Option<Running>>,
     incoming_build: Arc<Mutex<Option<IncomingBuild>>>,
+    local_install_ready: Arc<AtomicBool>,
+    pull_generation: Arc<AtomicU64>,
 }
 
 impl Default for Updater {
@@ -152,6 +163,8 @@ impl Default for Updater {
             keys: ReleaseKeys::BUILT_IN,
             running: watch::Sender::new(None),
             incoming_build: Arc::default(),
+            local_install_ready: Arc::default(),
+            pull_generation: Arc::default(),
         }
     }
 }
@@ -277,22 +290,100 @@ impl Updater {
             unpacks: true,
             follows_channels: true,
             cant_be_replaced: !can_replace(&own),
+            pulls_builds: true,
         };
         self.running.send_replace(Some(running.clone()));
         Some(running)
     }
 
-    pub fn take_build(&self, home: &Home, build: Build) -> Result<(), String> {
+    pub fn mark_local_install_ready(&self) {
+        self.local_install_ready.store(true, Ordering::Release);
+    }
+
+    pub fn is_local_install_ready(&self) -> bool {
+        self.local_install_ready.load(Ordering::Acquire)
+    }
+
+    fn validate_build(&self, build: &Build) -> Result<(), String> {
         let running = self.running.borrow().clone();
         let running = running.filter(|it| !it.cant_be_replaced);
         let running = running.ok_or(CANT_REPLACE)?;
         let say = |error: Unfit| error.to_string();
         build.fits(&running, BuildNumber::own()).map_err(say)?;
-        self.allows(&build).map_err(say)?;
+        self.allows(build).map_err(say)?;
+        if build.size == 0 {
+            return Err("it's empty".to_owned());
+        }
+        if build.size > MOST {
+            return Err(Unfit::TooBig.to_string());
+        }
+        Ok(())
+    }
+
+    pub fn take_build(&self, home: &Home, build: Build) -> Result<(), String> {
+        self.validate_build(&build)?;
+        self.pull_generation.fetch_add(1, Ordering::AcqRel);
         let incoming_build = IncomingBuild::start(&home.0.join("updates"), build);
         *self.incoming_build.lock().unwrap() =
             Some(incoming_build.map_err(|error| describe_write_error(&error))?);
         Ok(())
+    }
+
+    pub fn prepare_pull(&self, home: &Home, build: Build) -> Result<(u64, IncomingBuild), String> {
+        self.validate_build(&build)?;
+        *self.incoming_build.lock().unwrap() = None;
+        let generation = self.pull_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let incoming = IncomingBuild::start(&home.0.join("updates"), build)
+            .map_err(|error| describe_write_error(&error))?;
+        Ok((generation, incoming))
+    }
+
+    pub fn is_current_pull(&self, generation: u64) -> bool {
+        self.pull_generation.load(Ordering::Acquire) == generation
+    }
+
+    pub async fn finish_pull(
+        &self,
+        generation: u64,
+        build: Build,
+        file: ReceivedFile,
+    ) -> Result<(), String> {
+        if !self.is_current_pull(generation) {
+            return Err("another update started".to_owned());
+        }
+        self.finish_received(build, file, Some(generation)).await
+    }
+
+    pub async fn take_local_build(
+        &self,
+        home: &Home,
+        build: Build,
+        source: &Path,
+    ) -> Result<(), LocalBuildError> {
+        self.validate_build(&build)
+            .map_err(LocalBuildError::Other)?;
+        *self.incoming_build.lock().unwrap() = None;
+        let generation = self.pull_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let folder = home.0.join("updates");
+        let source = source.to_owned();
+        let expected_sum = build.sum.clone();
+        let staged = meh_telemetry::blocking(move || {
+            let staged = ReceivedFile::stage_from(&folder, expected_sum.clone(), &source)
+                .map_err(|error| LocalBuildError::Other(describe_write_error(&error)))?;
+            let actual = sum_of(staged.path()).map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => LocalBuildError::Damaged,
+                _ => LocalBuildError::Other(describe_write_error(&error)),
+            })?;
+            if actual != expected_sum {
+                return Err(LocalBuildError::Damaged);
+            }
+            Ok(staged)
+        })
+        .await
+        .map_err(|error| LocalBuildError::Other(error.to_string()))??;
+        self.finish_received(build, staged, Some(generation))
+            .await
+            .map_err(LocalBuildError::Other)
     }
 
     fn allows(&self, build: &Build) -> Result<(), Unfit> {
@@ -344,11 +435,26 @@ impl Updater {
             incoming_build.finish()?
         };
         let (build, file) = whole;
+        self.finish_received(build, file, None).await?;
+        Ok(true)
+    }
+
+    async fn finish_received(
+        &self,
+        build: Build,
+        file: ReceivedFile,
+        generation: Option<u64>,
+    ) -> Result<(), String> {
         let version = build
             .version()
             .ok_or("it doesn't say which version it is")?;
         let started = check_version(file.path(), version).await;
         started.map_err(|broken| UpdateError::from(broken).to_string())?;
+        if let Some(generation) = generation
+            && !self.is_current_pull(generation)
+        {
+            return Err("another update started".to_owned());
+        }
         let wanted = Wanted {
             version,
             is_for: match &build.proof {
@@ -367,7 +473,7 @@ impl Updater {
             self.now.send_replace(true);
         }
         self.wanted.send_replace(Some(wanted));
-        Ok(true)
+        Ok(())
     }
 
     fn apply_notice(&self, notice: Notice) {
@@ -833,6 +939,7 @@ mod tests {
             unpacks: true,
             follows_channels: true,
             cant_be_replaced: false,
+            pulls_builds: true,
         }
     }
 
@@ -1099,5 +1206,30 @@ mod tests {
             reports.send(())
         });
         meh_testing::next_from(&answered);
+    }
+
+    #[tokio::test]
+    async fn take_local_build_stages_without_disturbing_source_and_reports_damaged_file() {
+        let home = meh_testing::TestDir::new().holds(Home);
+        let updates = Updater::default();
+        updates.running.send_replace(Some(running()));
+        let version = format!("0.1.0-dev.{}", BuildNumber::own().get() + 1);
+        let source = home.0.join("builds-mehd");
+        let content = format!("#!/bin/sh\necho mehd {version}\n");
+        std::fs::write(&source, &content).unwrap();
+
+        let mut build = sent(&source, &version);
+        build.goes = true;
+        updates
+            .take_local_build(&home, build.clone(), &source)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&source).unwrap(), content);
+        assert!(updates.version().is_some());
+        assert!(*updates.now.borrow());
+
+        std::fs::write(&source, "corrupted bytes").unwrap();
+        let damaged = updates.take_local_build(&home, build, &source).await;
+        assert!(matches!(damaged, Err(LocalBuildError::Damaged)));
     }
 }

@@ -89,10 +89,39 @@ fi
 if [ -n "$with_mehd$newer" ]; then
   if [ -n "$newer" ]; then
     echo "your devices get build $newer of mehd too"
-    scripts/mehd.sh $release "$made"
-    "$made/mehd-$here" steps | scripts/steps.sh
-    scripts/set.sh "$made" "$made"/mehd-*
-    scripts/give.sh "$made" || echo "so not every device has the new mehd" >&2
+    fleet=''
+    runs=$(scripts/give.sh --fleet 2> /dev/null || true)
+    if [ -n "$runs" ]; then
+      set -- $runs
+      if [ $# -ge 4 ]; then
+        shift 3
+        valid=yes
+        for k in "$@"; do
+          case "$k" in
+            linux-x64 | linux-arm64 | darwin-x64 | darwin-arm64) ;;
+            *) valid='' ; break ;;
+          esac
+        done
+        [ -z "$valid" ] || fleet="$*"
+      fi
+    fi
+    if [ -n "$fleet" ]; then
+      build_kinds=$fleet
+      case " $build_kinds " in
+        *" $here "*) ;;
+        *) build_kinds="$build_kinds $here" ;;
+      esac
+      scripts/mehd.sh $release "$made" $build_kinds
+      "$made/mehd-$here" steps | scripts/steps.sh
+      set --
+      for k in $fleet; do set -- "$@" "$made/mehd-$k"; done
+      scripts/set.sh "$made" "$@"
+    else
+      scripts/mehd.sh $release "$made"
+      "$made/mehd-$here" steps | scripts/steps.sh
+      scripts/set.sh "$made" "$made"/mehd-*
+    fi
+    scripts/give.sh --no-wait "$made" || echo "so not every device has the new mehd" >&2
   else
     scripts/mehd.sh $release "$made" "$here"
     "$made/mehd-$here" steps | scripts/steps.sh

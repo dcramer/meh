@@ -437,10 +437,10 @@ impl Daemon {
     }
 
     pub async fn updated(&self, own: &Path) -> Version {
+        let updates = self.local_device.updates();
+        updates.mark_local_install_ready();
         let report = |next| self.local_device.set_info(|info| info.update.next = next);
-        let version = self
-            .local_device
-            .updates()
+        let version = updates
             .install_when_ready(self.local_device.home(), own, report)
             .await;
         self.local_device
