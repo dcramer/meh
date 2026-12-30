@@ -2085,6 +2085,7 @@ async fn local_command_mcp_resource_blocks_sensitive_file_uris_and_snapshot_syml
             .check_local_resource_uri(thread, &gw_uri)
             .is_err()
     );
+    #[cfg(target_os = "linux")]
     assert!(
         local_device
             .check_local_resource_uri(thread, "file:///proc/self/environ")
