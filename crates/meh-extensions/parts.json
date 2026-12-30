@@ -31,7 +31,7 @@
     {"state": "empty", "sees": [], "view": {"view": "markdown", "text": ""}}
   ]},
   {"page": "Facts", "has": [
-    {"state": "usual", "sees": ["Branch", "faster-cart"], "view": {"view": "facts", "rows": [["Branch", "faster-cart"], ["Tests", "12 passed"]]}},
+    {"state": "usual", "sees": ["Branch", "faster-cart"], "view": {"view": "facts", "rows": [["Branch", "faster-cart"], ["Tests", "12 passed"]], "code": ["Branch"]}},
     {"state": "long", "sees": ["File"], "view": {"view": "facts", "rows": [["A title that goes on for much longer than any list, panel or phone has room for, because somebody wrote a whole sentence into it", "A title that goes on for much longer than any list, panel or phone has room for, because somebody wrote a whole sentence into it"], ["File", "src/components/checkout/payment/methods/bank-transfer/confirmation/BankTransferConfirmationDialog.stories.tsx"], ["Word", "PneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosis"]]}},
     {"state": "empty", "sees": ["Branch"], "view": {"view": "facts", "rows": [["Branch", ""], ["", ""]]}},
     {"state": "empty", "sees": [], "view": {"view": "facts", "rows": []}}

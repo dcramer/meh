@@ -19,11 +19,14 @@
 
   const onlyShown = ({ number, url, state }) => ({ number, url, state });
 
-  const threadOf = ({ kept, chosen, github, pull_request, ...known }) => ({
+  const frozenOptions = (options) => Object.freeze({ ...(options ?? {}) });
+
+  const threadOf = ({ kept, chosen, github, pull_request, options, ...known }) => ({
     ...known,
     ...looksOf,
     github: github ?? undefined,
     pull_request: pull_request ? onlyShown(pull_request) : undefined,
+    options: frozenOptions(options),
     saved: kept ?? undefined,
     saved_for_project: chosen ?? undefined,
     start: (it) => starts(it, it.save),
@@ -37,10 +40,11 @@
     },
   });
 
-  const olderThreadOf = ({ kept, chosen, github, ...known }) => ({
+  const olderThreadOf = ({ kept, chosen, github, options, ...known }) => ({
     ...known,
     ...looksOf,
     github: github ?? undefined,
+    options: frozenOptions(options),
     kept: kept ?? undefined,
     chosen: chosen ?? undefined,
     start: (it) => starts(it, it.keep),
@@ -56,7 +60,7 @@
 
   const hostOf = (url) => /^https:\/\/([^/?#]*)/.exec(url)?.[1] ?? "It";
 
-  const knownTo = ({ account, sends_to }) => ({ account, sends_to: sends_to ?? undefined });
+  const knownTo = ({ account, sends_to, options }) => ({ account, sends_to: sends_to ?? undefined, options: frozenOptions(options) });
 
   const answered = (url, { status, json }) => {
     if (status >= 200 && status < 300) return json;
@@ -163,7 +167,7 @@
     return view;
   };
 
-  const projectOf = (known) => ({ ...known, threads: () => wants("threads") });
+  const projectOf = ({ options, ...known }) => ({ ...known, options: frozenOptions(options), threads: () => wants("threads") });
 
   const httpOf = () => {
     const request = (url, options = {}) => {

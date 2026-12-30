@@ -27,7 +27,9 @@ use meh_proto::{
     ui::{Button, PageDestination, Step, View},
 };
 use serde_json::Value;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+
+const FRESHNESS_TICK: Duration = Duration::from_secs(30);
 
 const PAGE_SIDES: f32 = 24.;
 pub const WIDEST_TEXT: Pixels = px(748.);
@@ -58,6 +60,7 @@ pub struct InProjects {
     last_good_uses: u64,
     look: Option<LiveQuery<LookAtPage>>,
     picked: Option<PickedProject>,
+    freshness_tick: Option<Task<()>>,
     pub(super) project_history: PageHistory<f32>,
 }
 
@@ -1186,6 +1189,35 @@ impl Shell {
             .children(actions)
     }
 
+    fn sync_freshness_tick(&mut self, active: bool, cx: &mut Context<Self>) {
+        if !active {
+            self.in_projects.freshness_tick = None;
+            return;
+        }
+        if self.in_projects.freshness_tick.is_some() {
+            return;
+        }
+        self.in_projects.freshness_tick = Some(cx.spawn(async move |shell, cx| {
+            loop {
+                cx.background_executor().timer(FRESHNESS_TICK).await;
+                let keep = shell
+                    .update(cx, |shell, cx| {
+                        let on_page = matches!(shell.at, At::Extension(..) | At::PageOfAccount(..));
+                        if on_page {
+                            cx.notify();
+                        } else {
+                            shell.in_projects.freshness_tick = None;
+                        }
+                        on_page
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
+    }
+
     fn render_native_extension_page(
         &mut self,
         page: NativePage<'_>,
@@ -1198,6 +1230,7 @@ impl Shell {
             .filter(|view| uses_wide_layout(view))
             .map_or(WIDEST_TEXT, |_| WIDEST_DATA);
         let is_cold_open = page.view.is_none() && page.says.is_none() && page.row.is_none();
+        self.sync_freshness_tick(!is_cold_open && page.updated_ms.is_some(), cx);
         let spinning = page.is_reloading || page.is_slow_loading;
         let show_loading_badge = page.is_slow_loading && !page.is_reloading && is_cold_open;
         let mut status = self.page_status(show_loading_badge, page.dim_body, page.why_old, cx);

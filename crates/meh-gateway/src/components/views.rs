@@ -186,20 +186,16 @@ pub struct KeptInTrial {
 
 #[derive(Default)]
 struct WidgetCache {
-    entries: HashMap<(String, String), std::result::Result<Arc<Extension>, String>>,
+    entries: HashMap<(String, String), Arc<Extension>>,
     order: VecDeque<(String, String)>,
 }
 
 impl WidgetCache {
-    fn get(&self, key: &(String, String)) -> Option<std::result::Result<Arc<Extension>, String>> {
+    fn get(&self, key: &(String, String)) -> Option<Arc<Extension>> {
         self.entries.get(key).cloned()
     }
 
-    fn insert(
-        &mut self,
-        key: (String, String),
-        value: std::result::Result<Arc<Extension>, String>,
-    ) {
+    fn insert(&mut self, key: (String, String), value: Arc<Extension>) {
         if let Some(existing) = self.entries.get_mut(&key) {
             *existing = value;
             return;
@@ -229,11 +225,11 @@ impl WidgetRuntime {
     ) -> std::result::Result<Arc<Extension>, String> {
         let key = (id.to_owned(), mark.to_owned());
         if let Some(cached) = self.cache.lock().unwrap().get(&key) {
-            return cached;
+            return Ok(cached);
         }
-        let loaded = Extension::kept(id, package).map(Arc::new);
+        let loaded = Extension::kept(id, package).map(Arc::new)?;
         self.cache.lock().unwrap().insert(key, loaded.clone());
-        loaded
+        Ok(loaded)
     }
 }
 

@@ -46,7 +46,6 @@ pub enum View {
     },
     Facts {
         rows: Vec<(String, String)>,
-        #[cfg_attr(feature = "schema", schemars(skip))]
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         code: Vec<String>,
     },
@@ -536,7 +535,9 @@ impl View {
             Self::Page { .. }
             | Self::Terminal { .. }
             | Self::PullRequest(_)
-            | Self::PullRequests { .. } => true,
+            | Self::PullRequests { .. }
+            | Self::Input { .. }
+            | Self::Bars { .. } => true,
             Self::Column { children } => children.iter().any(Self::is_only_for_meh),
             _ => false,
         }
@@ -831,6 +832,7 @@ impl View {
             }
             Self::Rows { rows, .. } => {
                 for row in rows {
+                    row.destination = None;
                     row.buttons.retain(keep);
                 }
             }
@@ -848,6 +850,7 @@ impl View {
             }
             Self::Rows { rows, .. } => {
                 for row in rows {
+                    row.destination = None;
                     row.buttons.retain(keep);
                 }
             }
@@ -1616,7 +1619,7 @@ mod tests {
         assert_eq!(view.mistake(), None);
         assert_eq!(view.destinations().len(), 3);
         view.strip_destinations();
-        assert_eq!(view.destinations().len(), 1);
+        assert_eq!(view.destinations().len(), 0);
 
         let good_waterfall = View::Rows {
             rows: vec![

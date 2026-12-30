@@ -76,7 +76,7 @@ const words = (typed = ""): View => {
         typed !== "" && ui.quiet(`Looking for ${typed}`),
         ui.markdown("**Bold** <!-- unseen --> words"),
         ui.text(visible("Only <b>what's</b> shown")),
-        ui.facts({ Branch: "main", Tests: "12" }),
+        ui.facts({ Branch: "main", Tests: "12" }, { code: ["Branch"] }),
         ui.pick("Days", choices, { chosen: 7 }),
         ui.pick("Keep for", choices, { does: "picks", none: "Off", create: { label: "New one", value: 0 }, detail: "For how long" }),
         ui.buttons(...buttons, false),

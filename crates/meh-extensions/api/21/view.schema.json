@@ -70,6 +70,11 @@
         },
         {
           "required": [
+            "copy"
+          ]
+        },
+        {
+          "required": [
             "prompt"
           ]
         },
@@ -108,6 +113,9 @@
             "string",
             "null"
           ]
+        },
+        "copy": {
+          "type": "string"
         },
         "destination": {
           "$ref": "#/definitions/PageDestination"
@@ -290,7 +298,8 @@
         "failed",
         "running",
         "skipped",
-        "person"
+        "person",
+        "project"
       ],
       "type": "string"
     },
@@ -774,6 +783,12 @@
         },
         {
           "properties": {
+            "code": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "rows": {
               "items": {
                 "items": [

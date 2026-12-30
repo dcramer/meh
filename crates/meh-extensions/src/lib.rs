@@ -437,6 +437,8 @@ pub struct Thread {
     pub is_chat: bool,
     pub pull_request: Option<PullRequest>,
     pub github: Option<GitHub>,
+    #[serde(default)]
+    pub options: BTreeMap<String, bool>,
     #[serde(skip)]
     pub notes: ExtensionMetadata,
     #[serde(skip)]
@@ -456,6 +458,8 @@ pub enum ResourceRead {
 pub struct Project {
     pub id: ProjectId,
     pub name: String,
+    #[serde(default)]
+    pub options: BTreeMap<String, bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -519,6 +523,8 @@ pub struct InAccount {
     pub sign_in: String,
     pub account: Account,
     pub sends_to: Option<SendsTo>,
+    #[serde(default)]
+    pub options: BTreeMap<String, bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -1584,6 +1590,9 @@ impl Extension {
                 "{} didn't say in plugin.json that it does that: {named}",
                 self.id
             ));
+        }
+        if matches!(ask, Ask::Cache(_)) && self.is.api < SINCE_PAGES {
+            return Err(format!("cache needs \"api\": {SINCE_PAGES}"));
         }
         if !ask.is_for(call) {
             return Err(match ask {

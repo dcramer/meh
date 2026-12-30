@@ -174,7 +174,6 @@ struct Said {
     #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, String>"))]
     #[serde(default)]
     resources: Resources,
-    #[cfg_attr(feature = "schema", schemars(skip))]
     #[serde(default)]
     options: Options,
     #[cfg_attr(feature = "schema", schemars(skip))]
@@ -195,7 +194,7 @@ struct Said {
     #[cfg_attr(feature = "schema", schemars(skip))]
     provider: Option<Provider>,
     #[serde(default, rename = "display")]
-    #[cfg_attr(feature = "schema", schemars(skip))]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<display::Said>"))]
     _display: Value,
     #[serde(flatten)]
     #[cfg_attr(feature = "schema", schemars(skip))]

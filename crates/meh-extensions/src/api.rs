@@ -104,15 +104,15 @@ async fn gives(it: &Extension, once: &Once) -> Value {
     let about = once.about.clone();
     match (&*once.call, host.given()) {
         ("glance", MockFixture::Thread(its)) => {
-            let its = its.known_to(&it.id).unwrap();
+            let its = its.known_to(it).unwrap();
             let glance = it.glance(&its, asks).await;
             glance.map_or_else(Value::from, |its| serde_json::to_value(its).unwrap())
         }
         ("draws", MockFixture::Thread(its)) => {
-            as_drawn(it.panel(&its.known_to(&it.id).unwrap(), at, asks).await)
+            as_drawn(it.panel(&its.known_to(it).unwrap(), at, asks).await)
         }
         ("draws", MockFixture::Project(its)) => {
-            as_drawn(it.page(&its.known(), once.page, at, false, asks).await)
+            as_drawn(it.page(&its.known(it), once.page, at, false, asks).await)
         }
         ("draws", MockFixture::Account(its)) => as_drawn(
             it.page_of_account(&its.known(it), once.page, at, false, asks)
@@ -127,7 +127,7 @@ async fn gives(it: &Extension, once: &Once) -> Value {
             }))
         }
         ("clicks", MockFixture::Thread(its)) => {
-            let thread = its.known_to(&it.id).unwrap();
+            let thread = its.known_to(it).unwrap();
             let ran = it.click(&thread, (does_it, about), asks).await;
             does(ran, host.effects())
         }

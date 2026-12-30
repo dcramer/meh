@@ -270,6 +270,9 @@ pub fn identity_in_step(
 ) -> Option<(Option<String>, Option<String>, Vec<String>)> {
     let secret = step.secrets().get(&SecretId::SignIn { whose })?;
     let session = Session::read(secret.reveal())?;
+    if session.is_over() && !session.can_be_renewed() {
+        return None;
+    }
     let scopes = session.scopes();
     let user_id = is_its(step.settings(), whose, &session)
         .then_some(session.user_id)

@@ -72,6 +72,37 @@
       ],
       "type": "object"
     },
+    "Artifact": {
+      "additionalProperties": false,
+      "properties": {
+        "icon": {
+          "default": "",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Choice": {
+      "additionalProperties": false,
+      "properties": {
+        "about": {
+          "default": "",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "Command": {
       "additionalProperties": false,
       "oneOf": [
@@ -262,6 +293,17 @@
       },
       "type": "object"
     },
+    "Display": {
+      "properties": {
+        "experimental": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "Download": {
       "additionalProperties": false,
       "properties": {
@@ -288,6 +330,12 @@
         "sha256"
       ],
       "type": "object"
+    },
+    "Exports": {
+      "enum": [
+        "sentry"
+      ],
+      "type": "string"
     },
     "FileInside": {
       "anyOf": [
@@ -653,6 +701,53 @@
               "api"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "resources": {
+                "minProperties": 1,
+                "type": "object"
+              }
+            },
+            "required": [
+              "resources"
+            ]
+          },
+          "then": {
+            "allOf": [
+              {
+                "properties": {
+                  "panel": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "panel"
+                ]
+              },
+              {
+                "properties": {
+                  "account": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "account"
+                ]
+              },
+              {
+                "properties": {
+                  "api": {
+                    "minimum": 21
+                  }
+                },
+                "required": [
+                  "api"
+                ]
+              }
+            ]
+          }
         }
       ],
       "properties": {
@@ -672,6 +767,34 @@
           "minimum": 16,
           "type": "integer"
         },
+        "artifact": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Artifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "display": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Display"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "hosts": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "icon": {
           "default": null,
           "type": [
@@ -685,6 +808,16 @@
             "string",
             "null"
           ]
+        },
+        "options": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Choice"
+          },
+          "maxProperties": 8,
+          "propertyNames": {
+            "pattern": "^[a-z_]{1,40}$"
+          },
+          "type": "object"
         },
         "page": {
           "anyOf": [
@@ -729,6 +862,18 @@
               "type": "null"
             }
           ]
+        },
+        "resources": {
+          "additionalProperties": {
+            "maxLength": 200,
+            "pattern": "^[a-z][a-z0-9+-]*://[!-z|~]*\\{repository\\}[!-z|~]*$",
+            "type": "string"
+          },
+          "maxProperties": 4,
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          },
+          "type": "object"
         },
         "scopes": {
           "$ref": "#/definitions/Scopes"
@@ -836,6 +981,10 @@
     "Scopes": {
       "additionalProperties": false,
       "properties": {
+        "artifacts": {
+          "default": false,
+          "type": "boolean"
+        },
         "changes": {
           "default": false,
           "type": "boolean"
@@ -903,6 +1052,16 @@
     "Settings": {
       "additionalProperties": false,
       "properties": {
+        "exports": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Exports"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "writes": {
           "default": false,
           "type": "boolean"
@@ -948,6 +1107,9 @@
         "tools.meh"
       ],
       "type": "object"
+    },
+    "homepage": {
+      "type": "string"
     },
     "name": {
       "pattern": "^[a-z0-9-]{1,40}$",

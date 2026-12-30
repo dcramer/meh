@@ -120,11 +120,9 @@ struct Looking: Hashable, Sendable {
     mutating func push(_ next: String, from step: LookStep) {
         guard isStill(on: step) else { return }
         let place = step.on ?? on
-        if steps.count > 1,
-            (steps[steps.count - 2].on ?? on) == place,
-            steps[steps.count - 2].at == LookStep.plain(next)
-        {
-            steps.removeLast()
+        let plain = LookStep.plain(next)
+        if let index = steps.dropLast().lastIndex(where: { ($0.on ?? on) == place && $0.at == plain }) {
+            steps = Array(steps.prefix(index + 1))
         } else {
             appendBounded(LookStep(at: next, on: step.on))
         }

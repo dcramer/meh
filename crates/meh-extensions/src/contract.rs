@@ -342,6 +342,7 @@ fn in_account() -> InAccount {
             user_id: Some("7".into()),
         },
         sends_to: None,
+        options: BTreeMap::new(),
     }
 }
 

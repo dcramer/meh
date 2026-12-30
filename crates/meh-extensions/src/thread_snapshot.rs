@@ -19,6 +19,7 @@ impl Thread {
             is_chat: listed.target.is_chat(),
             pull_request: listed.summary.pr.clone(),
             github: repository.map(|repository| GitHub { repository }),
+            options: std::collections::BTreeMap::new(),
             notes: listed.summary.notes.clone(),
             choices: state.choices_of(listed.target).cloned().unwrap_or_default(),
             resources: BTreeMap::new(),

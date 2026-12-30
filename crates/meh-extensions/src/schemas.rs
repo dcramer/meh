@@ -245,7 +245,9 @@ fn whole() -> Value {
             "traces": {"name": "Traces", "icon": "activity", "of": "account"},
             "board": {"name": "Board", "icon": "layout-grid", "of": "project"},
         },
-        "settings": {"writes": true},
+        "settings": {"writes": true, "exports": "sentry"},
+        "options": {"careful": {"name": "Be careful", "about": "Checks twice"}},
+        "display": {"experimental": true},
         "widgets": ["get_issue_details"],
         "resources": {"board": "acme://board/{repository}"},
         "server": {
@@ -461,10 +463,7 @@ fn what_the_schema_cant_say_or_leaves_out_is_only_this() {
     ];
     let only_the_schema_refuses = [
         json!({"api": 11, "panel": panel}),
-        json!({"api": API, "panel": panel, "display": {"experimental": true}}),
-        json!({"api": API, "panel": panel, "options": {"careful": {"name": "Be careful"}}}),
         json!({"api": API, "panel": {"name": "Toy", "draws": ["graph"]}}),
-        changed(&whole, "/settings/exports", json!("sentry")),
     ];
     for one in only_the_gateway_refuses {
         assert!(gateway_takes(&one).is_err(), "the gateway takes {one}");

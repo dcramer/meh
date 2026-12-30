@@ -115,6 +115,17 @@ data class Looking(val where: Where, val steps: List<Step> = listOf(Step.at()), 
         (steps[steps.lastIndex - 1].where ?: where) == currentPlace &&
         Step.plain(next) == steps[steps.lastIndex - 1].at
 
+    fun ancestorIndex(next: String): Int? {
+        val plain = Step.plain(next)
+        val place = currentPlace
+        for (i in steps.lastIndex - 1 downTo 0) {
+            if ((steps[i].where ?: where) == place && steps[i].at == plain) return i
+        }
+        return null
+    }
+
+    fun popTo(index: Int) = copy(steps = steps.take(index + 1))
+
     fun back() = if (steps.size == 1) null else copy(steps = steps.dropLast(1))
 
     fun startsOver() = Looking(where)

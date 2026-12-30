@@ -289,10 +289,12 @@ impl Given {
     fn that(view: &View, (id, manifest, from): (&str, &str, String), of: Of) -> Result<Self> {
         let index = view.index();
         let state = &index.state;
+        let options = options_for(state, id, manifest);
         let (about, listed) = match of {
             Of::Thread(thread) => {
                 where_it_runs(view, thread)?;
-                let its = Thread::from_listed(thread, &index.threads[&thread], state);
+                let mut its = Thread::from_listed(thread, &index.threads[&thread], state);
+                its.options = options;
                 (About::Thread(Box::new(its)), threads_of(index, of))
             }
             Of::Artifact(artifact) => {
@@ -325,10 +327,16 @@ impl Given {
             Of::Project(project, _) => {
                 let name = state.target_name(state.resolve_target(project));
                 let name = name.ok_or_else(|| isnt_there(id))?.into_owned();
-                let its = Project { id: project, name };
+                let its = Project {
+                    id: project,
+                    name,
+                    options,
+                };
                 (About::Project(its), threads_of(index, of))
             }
-            Of::Account(_) | Of::Settings => (About::Account(in_account(view, id, of)?), vec![]),
+            Of::Account(_) | Of::Settings => {
+                (About::Account(in_account(view, id, of, options)?), vec![])
+            }
         };
         let signed_in = match &about {
             About::Account(its) if its.account.signed_in => Some(SignedIn {
@@ -532,7 +540,17 @@ fn named(id: &str) -> Result<ExtensionId> {
     Ok(id.map_err(|_| RpcError::from("that isn't an extension"))?)
 }
 
-fn in_account(view: &View, id: &str, of: Of) -> Result<InAccount> {
+fn options_for(state: &Settings, id: &str, manifest: &str) -> BTreeMap<String, bool> {
+    let Ok(ours) = ours_in(manifest) else {
+        return BTreeMap::new();
+    };
+    ours.options
+        .keys()
+        .map(|key| (key.clone(), state.has_option_on(id, key)))
+        .collect()
+}
+
+fn in_account(view: &View, id: &str, of: Of, options: BTreeMap<String, bool>) -> Result<InAccount> {
     let state = &view.index().state;
     let extension = named(id)?;
     let sign_in = state.drawn_for(extension);
@@ -561,5 +579,6 @@ fn in_account(view: &View, id: &str, of: Of) -> Result<InAccount> {
         },
         sign_in: sign_in.unwrap_or_default(),
         sends_to,
+        options,
     })
 }

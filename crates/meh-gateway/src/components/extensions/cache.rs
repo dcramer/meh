@@ -571,8 +571,8 @@ fn write_entry(
     let conn = inner.conn.as_mut().unwrap();
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute(
-        "DELETE FROM entries WHERE namespace = ?1 AND expires_ms IS NOT NULL AND expires_ms <= ?2",
-        params![namespace, now],
+        "DELETE FROM entries WHERE expires_ms IS NOT NULL AND expires_ms <= ?1",
+        params![now],
     )?;
     tx.execute(
         "INSERT INTO entries (namespace, key, value, updated_ms, expires_ms, accessed_ms, access_seq, bytes)

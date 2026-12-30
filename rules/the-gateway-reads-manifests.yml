@@ -13,6 +13,7 @@ files:
 ignores:
   - 'crates/**/tests.rs'
   - 'crates/**/tests/**'
+  - 'crates/meh-app/src/logos.rs'
 rule:
   any:
     - kind: use_declaration
@@ -22,7 +23,7 @@ rule:
     - kind: scoped_identifier
       regex: '^meh_bundle::'
     - kind: macro_invocation
-      regex: '^include_(str|bytes)!.*plugin\.json'
+      regex: '^include_(str|bytes)!.*(plugin\.json|extensions/)'
     - kind: field_expression
       regex: '\bstate\.extensions$'
   not:

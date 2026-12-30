@@ -37,6 +37,7 @@ fn thread() -> Thread {
         is_chat: false,
         pull_request: serde_json::from_value(pull_request).unwrap(),
         github: None,
+        options: BTreeMap::new(),
         notes: [("toy".to_owned(), json!("before"))].into(),
         choices: [("toy".to_owned(), json!("chosen"))].into(),
         resources: std::collections::BTreeMap::new(),

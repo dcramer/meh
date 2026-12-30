@@ -351,6 +351,9 @@ fun PanelStats(node: JSONObject) {
                         }
                     }
                 }
+                repeat(cols - row.size) {
+                    Spacer(Modifier.weight(1f).fillMaxHeight())
+                }
             }
         }
     }

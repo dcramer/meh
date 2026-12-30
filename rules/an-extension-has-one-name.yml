@@ -5,6 +5,8 @@ message: >-
   An extension is called the same everywhere. Ask State::extension_name, or InstalledExtension::name and InstalledExtension::icon if it needs its own
   answer when there's none, and don't read them from its manifest.
 files:
+  - 'crates/meh-app/src/**'
+  - 'crates/meh-app-web/src/**'
   - 'crates/meh-link/src/**'
   - 'crates/meh-client/src/**'
   - 'crates/meh-client-mock/src/**'

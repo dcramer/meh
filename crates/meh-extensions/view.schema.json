@@ -783,6 +783,12 @@
         },
         {
           "properties": {
+            "code": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "rows": {
               "items": {
                 "items": [

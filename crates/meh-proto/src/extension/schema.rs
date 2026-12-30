@@ -7,6 +7,7 @@ use crate::schema::{also, written};
 use serde_json::{Value, json};
 
 const SINCE_A_SCHEMA: u32 = 16;
+const OPTION_NAME: &str = "^[a-z_]{1,40}$";
 const NOT_BLANK: &str = r"\S";
 const NAME: &str = "^[a-z0-9-]{1,40}$";
 const WIDGET_TOOL: &str = "^[A-Za-z0-9_][A-Za-z0-9._:/-]{0,127}$";
@@ -127,6 +128,14 @@ pub fn schema() -> Value {
                 }
             }),
         ),
+        (
+            "Ours/properties/options",
+            json!({
+                "propertyNames": {"pattern": OPTION_NAME},
+                "maxProperties": 8
+            }),
+        ),
+        ("Choice/properties/name", json!({"pattern": NOT_BLANK})),
         (
             "Ours/properties/widgets",
             json!({
@@ -253,6 +262,7 @@ pub fn schema() -> Value {
                 "$schema": {"type": "string"},
                 "name": {"type": "string", "pattern": NAME},
                 "description": {"type": "string"},
+                "homepage": {"type": "string"},
                 "extensions": {"type": "object", "required": ["tools.meh"], "properties": {"tools.meh": ours}},
             },
         }),

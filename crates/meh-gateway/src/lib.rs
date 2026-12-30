@@ -364,7 +364,12 @@ impl Gateway {
             (out, prune)
         };
         if let Some(cache) = prune {
-            cache.prune_orphans();
+            match tokio::runtime::Handle::try_current() {
+                Ok(handle) => {
+                    handle.spawn_blocking(move || cache.prune_orphans());
+                }
+                Err(_) => cache.prune_orphans(),
+            }
         }
         out
     }

@@ -86,6 +86,23 @@
       },
       "type": "object"
     },
+    "Choice": {
+      "additionalProperties": false,
+      "properties": {
+        "about": {
+          "default": "",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "Command": {
       "additionalProperties": false,
       "oneOf": [
@@ -276,6 +293,17 @@
       },
       "type": "object"
     },
+    "Display": {
+      "properties": {
+        "experimental": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "Download": {
       "additionalProperties": false,
       "properties": {
@@ -302,6 +330,12 @@
         "sha256"
       ],
       "type": "object"
+    },
+    "Exports": {
+      "enum": [
+        "sentry"
+      ],
+      "type": "string"
     },
     "FileInside": {
       "anyOf": [
@@ -743,6 +777,17 @@
             }
           ]
         },
+        "display": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Display"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "hosts": {
           "default": [],
           "items": {
@@ -763,6 +808,16 @@
             "string",
             "null"
           ]
+        },
+        "options": {
+          "additionalProperties": {
+            "$ref": "#/definitions/Choice"
+          },
+          "maxProperties": 8,
+          "propertyNames": {
+            "pattern": "^[a-z_]{1,40}$"
+          },
+          "type": "object"
         },
         "page": {
           "anyOf": [
@@ -997,6 +1052,16 @@
     "Settings": {
       "additionalProperties": false,
       "properties": {
+        "exports": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Exports"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "writes": {
           "default": false,
           "type": "boolean"
@@ -1042,6 +1107,9 @@
         "tools.meh"
       ],
       "type": "object"
+    },
+    "homepage": {
+      "type": "string"
     },
     "name": {
       "pattern": "^[a-z0-9-]{1,40}$",

@@ -15,6 +15,7 @@ pub(super) fn thread() -> Thread {
         is_chat: false,
         pull_request: None,
         github: None,
+        options: BTreeMap::new(),
         notes: ExtensionMetadata::new(),
         choices: ExtensionMetadata::new(),
         resources: std::collections::BTreeMap::new(),
@@ -414,6 +415,7 @@ pub(super) fn project() -> Project {
     Project {
         id: ProjectId::made_at(1),
         name: "calc".into(),
+        options: BTreeMap::new(),
     }
 }
 
@@ -609,7 +611,12 @@ fn first_in_spec(language: &str) -> &'static str {
 fn members<'a>(types: &'a str, of: &str) -> Vec<&'a str> {
     let (_, after) = types.split_once(of).unwrap();
     let (inside, _) = after.split_once("\n  }").unwrap();
-    let lines = inside.lines().filter_map(|line| line.strip_prefix("    "));
+    let lines = inside
+        .lines()
+        .filter_map(|line| line.strip_prefix("    "))
+        .filter(|line| {
+            !line.starts_with("/**") && !line.starts_with('*') && !line.starts_with("//")
+        });
     lines
         .map(|line| line.trim_start_matches("readonly "))
         .filter_map(|line| line.split(['(', '<', '?', ':']).next())
@@ -657,7 +664,7 @@ fn the_spec_has_all_that_an_extension_can_use() {
     let ui = members(types, "export const ui: {\n");
     assert!(thread.len() > 10 && ui.len() > 12, "{thread:?} {ui:?}");
     let project = members(types, "export interface Project {\n");
-    assert_eq!(project, ["id", "name", "threads"]);
+    assert_eq!(project, ["id", "name", "options", "threads"]);
     let project = project.iter().map(|name| format!("`project.{name}"));
     let thread = thread.iter().map(|name| format!("`thread.{name}"));
     let of = [
@@ -668,7 +675,14 @@ fn the_spec_has_all_that_an_extension_can_use() {
     let settings = of.map(|of| members(types, of)).concat();
     assert_eq!(
         settings,
-        ["account", "sends_to", "get", "post", "send_threads_to"]
+        [
+            "account",
+            "sends_to",
+            "options",
+            "get",
+            "post",
+            "send_threads_to"
+        ]
     );
     let settings = settings.iter().map(|name| format!("`its.{name}"));
     let thread = thread.chain(project).chain(settings);
@@ -756,6 +770,7 @@ pub(super) fn signed_in() -> InAccount {
             user_id: None,
         },
         sends_to: None,
+        options: BTreeMap::new(),
     }
 }
 
@@ -1158,7 +1173,7 @@ async fn settings_and_its_other_views_know_nothing_of_each_other() {
     }
     for was in ["nothing", "an account"] {
         let drawn = it.settings(&signed_in(), None, nothing).await;
-        let expected = text(&format!("{was}, account,sends_to,get"));
+        let expected = text(&format!("{was}, account,sends_to,options,get"));
         assert_eq!(drawn, Ok(expected));
     }
     let is_refused = |ask: &Ask| {
@@ -1250,13 +1265,17 @@ async fn a_page_of_an_account_reads_it_and_knows_no_project() {
             user_id: Some("7".to_owned()),
         },
         sends_to: None,
+        options: BTreeMap::new(),
     };
     let host = |_| async { answers(200, json!({"name": "Dana"})) };
     let drawn = it
         .page_of_account(&who, None, json!("a"), false, host)
         .await
         .unwrap();
-    assert_eq!(drawn.view, text("account,sends_to,get,cache,7,a,Dana"));
+    assert_eq!(
+        drawn.view,
+        text("account,sends_to,options,get,cache,7,a,Dana")
+    );
     assert_eq!(drawn.around.up, Some(json!(1)));
     let why = it
         .page(&project(), None, Value::Null, false, host)
@@ -2218,4 +2237,70 @@ export default extension({
             "{name} on api 20 must succeed"
         );
     }
+}
+
+#[tokio::test]
+async fn options_are_exposed_read_only_and_cache_requires_api_19() {
+    let manifest = json!({
+        "name": "opts",
+        "description": "Opts",
+        "extensions": {"tools.meh": {
+            "api": API,
+            "name": "Opts",
+            "icon": "box",
+            "options": {"careful": {"name": "Careful"}},
+            "panel": {"name": "Opts"},
+            "page": {"name": "Opts", "of": "project"},
+        }}
+    })
+    .to_string();
+    let code = "import { extension, ui } from \"meh\";
+export default extension({
+  panel: { render: (t) => ui.text(JSON.stringify([t.options, Object.isFrozen(t.options)])) },
+  page: { render: (p) => ui.text(JSON.stringify([p.options, Object.isFrozen(p.options)])) },
+});";
+    let ext = Extension::own(&Package::new(manifest, code)).unwrap();
+    let mut t = thread();
+    t.options.insert("careful".to_owned(), true);
+    let mut p = project();
+    p.options.insert("careful".to_owned(), false);
+    assert_eq!(
+        ext.panel(&t, Value::Null, nothing).await.unwrap().view,
+        text("[{\"careful\":true},true]")
+    );
+    assert_eq!(
+        ext.page(&p, None, Value::Null, false, nothing)
+            .await
+            .unwrap()
+            .view,
+        text("[{\"careful\":false},true]")
+    );
+
+    let old_cache = json!({
+        "name": "old",
+        "description": "Old",
+        "extensions": {"tools.meh": {
+            "api": 18,
+            "name": "Old",
+            "icon": "box",
+            "page": {"name": "Old", "of": "account"},
+            "account": {
+                "authorize": "https://acme.dev/authorize",
+                "token": "https://acme.dev/token",
+                "client": "c1",
+                "hosts": {"acme.dev": "Bearer"},
+            },
+        }}
+    })
+    .to_string();
+    let cache_code = "import { extension, ui } from \"meh\";
+export default extension({
+  page: { render: async (its) => { await its.cache.get(\"k\"); return ui.text(\"ok\"); } },
+});";
+    let old_ext = Extension::own(&Package::new(old_cache, cache_code)).unwrap();
+    let err = old_ext
+        .page_of_account(&signed_in(), None, Value::Null, false, nothing)
+        .await
+        .unwrap_err();
+    assert!(err.contains("cache needs \"api\": 19"), "{err}");
 }

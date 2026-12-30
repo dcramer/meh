@@ -1,5 +1,13 @@
 use super::manifest_compat::display;
 
+#[cfg(feature = "schema")]
+#[derive(schemars::JsonSchema)]
+#[schemars(rename = "Display")]
+pub(super) struct Said {
+    #[allow(dead_code)]
+    experimental: Option<bool>,
+}
+
 pub fn is_experimental(manifest: &str) -> bool {
     display(manifest)["experimental"] == true
 }

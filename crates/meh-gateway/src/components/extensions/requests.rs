@@ -252,15 +252,26 @@ pub(super) async fn install_approved(
 pub async fn get_package(gateway: Gateway, _: Caller, asked: GetExtensionPackage) -> Result<File> {
     gateway.with(|core| {
         let view = core.view();
-        let marks: Vec<String> = view.mine::<State>().packages.keys().cloned().collect();
-        let older = || {
-            marks.iter().find_map(|mark| {
+        let whole = view.read(|db| store::package(db, &asked.mark))?;
+        let package = whole.or_else(|| {
+            let candidates: Vec<String> = view
+                .mine::<State>()
+                .packages
+                .iter()
+                .filter(|(_, loaded)| {
+                    !loaded
+                        .kept
+                        .is_known_to(meh_link::api::devices::BEFORE_CLIENTS_SAID)
+                        && !(!loaded.package.code.is_empty()
+                            && loaded.package.is_in_the_old_shape())
+                })
+                .map(|(mark, _)| mark.clone())
+                .collect();
+            candidates.iter().find_map(|mark| {
                 let package = full_package(&view, mark)?;
                 as_older_ones_know_it(&package).find(|older| asked.mark == older.mark())
             })
-        };
-        let whole = view.read(|db| store::package(db, &asked.mark))?;
-        let package = whole.or_else(older);
+        });
         let package = package.ok_or(CantSet::Gone("extension"))?;
         Ok(File {
             mime: "application/json".to_owned(),
@@ -272,24 +283,31 @@ pub async fn get_package(gateway: Gateway, _: Caller, asked: GetExtensionPackage
 pub async fn files_for_device(gateway: Gateway, _: WorkerCaller, mark: String) -> Result<Vec<u8>> {
     gateway.with(|core| {
         let view = core.view();
-        let kept_marks: Vec<String> = view
+        let kept_marks: Vec<(String, bool)> = view
             .index()
             .state
             .extensions
             .values()
-            .map(|kept| kept.mark.clone())
+            .map(|kept| {
+                let may_downgrade = !kept.is_known_to(meh_link::api::devices::BEFORE_CLIENTS_SAID);
+                (kept.mark.clone(), may_downgrade)
+            })
             .collect();
         let exact = kept_marks
-            .contains(&mark)
+            .iter()
+            .any(|(kept, _)| *kept == mark)
             .then(|| view.read(|db| store::package(db, &mark)))
             .transpose()?
             .flatten();
         let package = match exact {
             Some(package) => Some(package),
-            None => kept_marks.iter().find_map(|kept| {
-                let full = full_package(&view, kept)?;
-                as_older_ones_know_it(&full).find(|older| older.mark() == mark)
-            }),
+            None => kept_marks
+                .iter()
+                .filter(|(_, may_downgrade)| *may_downgrade)
+                .find_map(|(kept, _)| {
+                    let full = full_package(&view, kept)?;
+                    as_older_ones_know_it(&full).find(|older| older.mark() == mark)
+                }),
         };
         let package = package.ok_or(CantSet::Gone("extension"))?;
         Ok(json(&package).into_bytes())

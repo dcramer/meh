@@ -247,7 +247,11 @@ internal fun LooksAt(
         val isHtml = shown?.bool("html") == true
         fun push(next: String) {
             focus.clearFocus()
-            if (back != null && looking.isBehind(next)) back() else goes {
+            val ancestor = looking.ancestorIndex(next)
+            if (ancestor != null) {
+                if (back != null && ancestor == looking.steps.lastIndex - 1) back()
+                else goes { it.popTo(ancestor) }
+            } else goes {
                 it.pushes(next).also { its -> if (isHtml) gateway.stays(step, its.now) }
             }
         }

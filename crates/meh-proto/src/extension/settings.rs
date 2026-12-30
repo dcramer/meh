@@ -5,12 +5,12 @@ use serde::Deserialize;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Settings {
     pub writes: bool,
-    #[cfg_attr(feature = "schema", schemars(skip))]
     pub exports: Option<Exports>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Exports {
     Sentry,
 }

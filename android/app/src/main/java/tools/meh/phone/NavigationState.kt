@@ -42,9 +42,12 @@ sealed interface Place {
                 "notifications" -> return Notifications
                 "page" -> {
                     val page = gateway.shotPanel.orEmpty()
-                    if (page != "graph") return Page(Where(page = page))
-                    val project = gateway.state.rows("projects").firstOrNull() ?: return Empty
-                    return Page(Where(page = page, project = project.str("id")))
+                    val matched = gateway.pageGroups.asSequence()
+                        .flatMap { it.rows("pages").asSequence() }
+                        .firstOrNull { it.str("extension") == page || it.str("id") == page }
+                    val place = matched?.obj("place")?.let(Place::found)
+                    if (place != null) return place
+                    return Page(Where(page = page))
                 }
             }
             val rows = gateway.state.rows("sections").flatMap { it.rows("rows") }

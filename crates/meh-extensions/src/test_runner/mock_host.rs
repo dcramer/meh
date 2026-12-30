@@ -84,8 +84,8 @@ impl MockFixture {
 
     pub fn known_to(&self, extension: &Extension) -> Result<ResolvedFixture, String> {
         Ok(match self {
-            Self::Thread(its) => ResolvedFixture::Thread(Box::new(its.known_to(&extension.id)?)),
-            Self::Project(its) => ResolvedFixture::Project(its.known()),
+            Self::Thread(its) => ResolvedFixture::Thread(Box::new(its.known_to(extension)?)),
+            Self::Project(its) => ResolvedFixture::Project(its.known(extension)),
             Self::Account(its) => ResolvedFixture::Account(its.known(extension)),
             Self::Artifact(its) => ResolvedFixture::Artifact(Box::new(its.known(extension))),
         })
@@ -165,6 +165,7 @@ pub struct MockThread {
     pub is_chat: bool,
     pub pull_request: Option<MockPullRequest>,
     pub github: Option<MockGitHub>,
+    pub options: BTreeMap<String, bool>,
     pub saved: Option<Value>,
     pub saved_for_project: Option<Value>,
     pub resources: BTreeMap<String, ResourceRead>,
@@ -213,6 +214,7 @@ pub enum MockFile {
 pub struct MockProject {
     pub id: Option<ProjectId>,
     pub name: Option<String>,
+    pub options: BTreeMap<String, bool>,
     pub threads: Option<Vec<ThreadInList>>,
     pub activity: Vec<MockActivity>,
 }
@@ -223,6 +225,7 @@ pub struct MockAccount {
     pub signed_in: bool,
     pub user_id: Option<String>,
     pub sends_to: Option<MockChoice>,
+    pub options: BTreeMap<String, bool>,
     pub responses: BTreeMap<String, MockResponse>,
 }
 
@@ -232,6 +235,7 @@ impl Default for MockAccount {
             signed_in: true,
             user_id: None,
             sends_to: None,
+            options: BTreeMap::new(),
             responses: BTreeMap::new(),
         }
     }
@@ -300,8 +304,24 @@ pub struct Posted {
     pub body: Value,
 }
 
+fn resolved_options(
+    extension: &Extension,
+    given: &BTreeMap<String, bool>,
+) -> BTreeMap<String, bool> {
+    let mut out: BTreeMap<String, bool> = extension
+        .is
+        .options
+        .keys()
+        .map(|key| (key.clone(), given.get(key).copied().unwrap_or(false)))
+        .collect();
+    for (key, value) in given {
+        out.entry(key.clone()).or_insert(*value);
+    }
+    out
+}
+
 impl MockThread {
-    pub fn known_to(&self, extension: &str) -> Result<Thread, String> {
+    pub fn known_to(&self, extension: &Extension) -> Result<Thread, String> {
         let pull_request = self.pull_request.as_ref().map(|its| {
             let its = json!({"number": its.number, "url": its.url, "state": its.state,
                 "checks": "none", "changes_requested": false});
@@ -309,7 +329,7 @@ impl MockThread {
         });
         let saved = |its: &Option<Value>| -> ExtensionMetadata {
             let its = its.iter().filter(|its| !its.is_null());
-            its.map(|its| (extension.to_owned(), its.clone())).collect()
+            its.map(|its| (extension.id.clone(), its.clone())).collect()
         };
         let github = self.github.as_ref().map(|its| GitHub {
             repository: its.repository.clone(),
@@ -321,6 +341,7 @@ impl MockThread {
             is_chat: self.is_chat,
             pull_request: pull_request.transpose()?,
             github,
+            options: resolved_options(extension, &self.options),
             notes: saved(&self.saved),
             choices: saved(&self.saved_for_project),
             resources: self.resources.clone(),
@@ -386,10 +407,11 @@ impl MockThread {
 }
 
 impl MockProject {
-    pub fn known(&self) -> Project {
+    pub fn known(&self, extension: &Extension) -> Project {
         Project {
             id: self.id.unwrap_or_else(|| ProjectId::made_at(1)),
             name: self.name.clone().unwrap_or_else(|| "shop".to_owned()),
+            options: resolved_options(extension, &self.options),
         }
     }
 }
@@ -409,6 +431,7 @@ impl MockAccount {
                 label: its.label,
                 value: its.value,
             }),
+            options: resolved_options(extension, &self.options),
         }
     }
 }

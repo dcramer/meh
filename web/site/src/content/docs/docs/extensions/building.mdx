@@ -183,9 +183,9 @@ Renders Markdown and strips hidden content such as HTML comments. Pictures becom
 </Part>
 
 <Part is="facts">
-`ui.facts({ Branch: "main" })`
+`ui.facts({ Branch: "main" }, { code: ["Branch"] })`
 
-Names and values.
+Names and values. Keys listed in `code` render in the monospace font.
 </Part>
 
 <Part is="rows">
@@ -318,6 +318,7 @@ What `render`, `glance` and an action of a panel can do with the `thread` they g
 | `thread.pull_request` | `number`, `url` and `state`, if it has one |
 | `thread.github` | `repository`, such as `acme/api`, if the project is on GitHub |
 | `thread.resources` | What [your server](#a-panel-of-your-server) said about the project. Only in `render` |
+| `thread.options` | Read-only map of this extension's `options` from `plugin.json` (`true` when turned on in Settings) |
 | `thread.saved` | What this extension saved about the thread |
 | `thread.saved_for_project` | What it saved for the whole project |
 
@@ -402,12 +403,16 @@ export default extension({
 | | |
 | --- | --- |
 | `page.render` | Gets the project (or account), `at`, and an optional third argument `{ reload }` (`true` on an explicit reload, rate-limited to at most once every 2 seconds per page), and returns [what to draw](#drawing). `at` is the same as for a panel; in `meh/test`, pass `render.page({ ..., reload: true })` to test forced reloads |
+| `page.glance` | Optional (`"api": 19`). Returns `{ latest, unread, tone }` to surface unread state and a short status line for the page |
 | `project.id`, `project.name` | |
+| `project.options` | Read-only map of this extension's `options` from `plugin.json` |
 | `project.threads()` | A promise of its open threads, each with `id`, `title`, `state`, and `parent` if it's a subthread. Needs the scope `threads` |
 | `state` | What a thread's mark says: `needs_you`, `failed`, `unread`, `working`, `later` or `quiet` |
 
 When a thread starts, ends or gets another state, the page is drawn again. A page can't send, start or save anything, so its buttons can
-only be links. If you try an extension that has both, you see its panel, and the agent hears what both drew.
+only be `ui.link`, `ui.prompt`, or `ui.destination`. An extension on `"api": 19` or newer can also declare additional named pages in `pages`
+(up to 8, keyed by lowercase slug) with matching `pages.<name>` handlers in `main.ts`. If you try an extension that has both a panel and a
+page, you see its panel, and the agent hears what both drew.
 
 ### A page of an account
 
@@ -438,8 +443,10 @@ const page: Page<number, Account> = {
 export default extension({ page });
 ```
 
-An account page receives only the read-only fields of [a settings view](#settings): `account`, `sends_to`, and `get`, with no
-project, threads, or saved notes. A row can still open a [thread](#rows) if the service knows its ID.
+An account page receives the read-only fields of [a settings view](#settings) — `account`, `sends_to`, `options`, and `get(url, { pages })` —
+plus a per-account `cache` (`get`, `set(key, value, { ttl_ms })`, `delete`, `clear(prefix?)`, requires `"api": 19`), with no project, threads,
+or saved notes. Cache data is isolated to this extension, installation, and sign-in session (cleared on sign-out or uninstall), and bounded
+per namespace (1,000 entries / 5 MB) and globally (20 MB). A row can still open a [thread](#rows) if the service knows its ID.
 
 meh renders the page when you open it, when you change a picker, and when the sign-in or `sends_to` changes. The previous output
 stays visible while a picker update loads, and clears immediately when the sign-in or `sends_to` changes. Account pages aren't shown
@@ -561,7 +568,7 @@ It can import only types, and `meh` is there already. Put what comes from a thre
 | --- | --- |
 | `meh.on_render(fn)` | Calls `fn` when the page is ready, and again whenever something is different, with `at`, `data`, `theme`, `platform` (`"desktop"` or `"mobile"`) and `threads` |
 | `meh.open({ at })` | Draws `main.ts` again with this `at`, and `null` goes back to the start. **Back** leads here again, unless `replace` is `true`: use that for a filter or while someone types |
-| `meh.open({ thread })`, `meh.open({ link })` | Opens a thread, or a web page in the browser |
+| `meh.open({ thread })`, `meh.open({ link })`, `meh.open({ prompt })` | Opens a thread, a web page in the browser, or the New thread composer prefilled with a prompt (`prompt` can be a string or `{ text, source }`). Needs a click or a key first |
 | `meh.run_action(name, { about, confirm })` | Runs one of the `actions` of the panel. With `confirm`, meh asks that question first. The `status` of what it gives back is `done`, `changed`, `refused` or `unknown`. A page has no actions |
 | `meh.thread_details(thread)` | The plan, steps, files and answer of one of its `threads` |
 | `meh.copy(text)` | Copies `text` to the clipboard. Needs a click or a key first |
@@ -632,6 +639,7 @@ It gets these as environment variables:
 | `MEH_SCREEN` | Where it can show [a live screen](#live-screens) |
 | `MEH_PROGRAMS` | Where the [programs it needs](#programs-it-needs) are there, such as `{"blender": "/usr/bin/blender"}` |
 | `MEH_FOR` | `run`, or `check` when meh only asks [if it works there](#checking-a-device) |
+| `MEH_WORKTREE_NAME` | The thread's worktree folder name, when running in a thread |
 | `MEH_CLEAN_UP` | Set when meh only wants it to [clean up](#cleaning-up) |
 
 ### A server at an address
@@ -683,11 +691,11 @@ without an error:
 | --- | --- |
 | `ready` | The device gets a tag, such as `ios-simulator:ready`. Agents can start a subthread on any that has it |
 | `but` | With `ready`: what could be better, in a few words of its own. Agents get the tools anyway. 80 characters at most |
-| `reads` | With `ready`: full paths of programs and folders it needs from the device. In a [sandbox](/docs/sandbox/) it can read those too, and little else of yours. 16 at most |
+| `reads` | With `ready`: full paths of programs and folders it needs from the device. In a [sandbox](/docs/sandbox/) it can read those too, scoped to threads where this extension is active. Dot-entries under `$HOME` (other than `.local`), `~/.meh`, ancestors of `$HOME`/`~/.meh`, and system roots (`/etc`, `/proc`, `/sys`, `/dev`, `/boot`) are refused. 16 at most |
 | `missing` | Agents there don't get the tools, and its page says "Needs an iOS runtime" beside the device. So it has to fit after "needs". 80 characters at most |
 | `setup` | What the agent that **Set up** starts should know to get it. 2,000 characters at most |
 | `command` | One line that needs a password, so the agent asks the person to run it. 200 characters at most |
-| `locked` | The full path of something this user may not open, such as a device. meh starts yours through the group that may, if they're in it, or finds the command that lets them |
+| `locked` | The full `/dev/` path of a device node this user may not open. For bundled extensions, meh starts it through the group that may, if they're in it, or finds the command that lets them |
 
 If a program notices later that this changed, it sends the same line to `MEH_SCREEN`.
 
@@ -1037,7 +1045,8 @@ export default extension({ settings });
 | `its.account.signed_in` | Whether somebody is signed in, and `false` once that expired. Who it is, and the buttons for it, are drawn by meh |
 | `its.account.site` | The host that signs you in, such as `acme.dev` |
 | `its.account.user_id` | The service's own ID of who signed in, if it ever said one. Each span that meh sends has it as `user.id` |
-| `its.get(url)` | A promise of the JSON at an address on one of the account's `hosts`. The gateway asks, and adds the sign-in |
+| `its.options` | Read-only map of this extension's `options` from `plugin.json` (`true` when turned on in Settings) |
+| `its.get(url, { pages })` | A promise of the JSON at an address on one of the account's `hosts`. The gateway asks, and adds the sign-in. Pass `{ pages }` to cap pagination |
 | `its.sends_to` | The `label` and `value` of where threads go, if this extension chose it |
 | `at` | What was picked in a `ui.pick` without `does`, and `undefined` at first. Its type is the one in `Settings<At>` |
 
@@ -1169,46 +1178,53 @@ the extension while a command is running, meh refuses further requests without k
 
 ## plugin.json
 
-These two are at the top:
+These are at the top:
 
 | | |
 | --- | --- |
 | `name` | Lowercase letters, digits and hyphens, 40 at most. Keeping one with the same name replaces it |
 | `description` | One line |
+| `homepage` | Optional URL for the extension |
 
 The rest is under `extensions`, in `tools.meh`. Each part of the extension is one field there, with all that's about it inside:
 
 ```json
 "tools.meh": {
-  "api": 18, "name": "Acme", "icon": "box",
+  "api": 21, "name": "Acme", "icon": "box",
   "display": { "experimental": true },
   "scopes": { "changes": true },
+  "options": { "careful": { "name": "Check twice", "about": "Shows extra warnings" } },
   "panel": { "name": "Checks", "opens": "change" },
   "page": { "name": "Errors", "icon": "bug", "of": "account" },
+  "pages": { "traces": { "name": "Traces", "icon": "activity", "of": "account" } },
   "settings": { "writes": true, "exports": "sentry" },
+  "widgets": ["get_issue_details"],
   "server": { "platform": "mac", "check": true },
   "account": { "authorize": "https://acme.dev/oauth/authorize", … }
 }
 ```
 
-It needs at least a `panel`, a `page`, `settings`, `server.screens` or a server in `mcp.json`. A field that isn't here is refused.
+It needs at least a `panel`, a `page`, `pages`, `settings`, `server.screens` or a server in `mcp.json`. A field that isn't here is refused.
 
 <div class="stacks">
 
 | | |
 | --- | --- |
-| `api` | `18`. A meh that's older than the number says so, and doesn't load it |
+| `api` | `21`. A meh that's older than the number says so, and doesn't load it |
 | `name`, `icon` | What it's called in Settings, with an icon from [Lucide](https://lucide.dev/icons/). A panel, a page and screens are called that too, unless they say another |
 | `display.experimental` | `true`, if yours isn't done. meh says so next to its name |
 | `scopes` | Its [scopes](#scopes). Leave it out if it needs none |
+| `options` | Up to 8 boolean toggles shown on the extension's Settings page, keyed by lowercase letters and underscores (40 chars max), each with `name` and optional `about`. Exposed as a read-only `options` map in `main.ts` |
 | `panel` | The `name` and `icon` of its [panel](#panels) |
 | `panel.opens` | `"file"` or `"change"`, if its panel should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. A link to a line also gives its `line`: `{ file: "src/a.ts", line: 41 }`. Files and Changes come first while they're on |
 | `resources` | What its panel [reads from its server](#a-panel-of-your-server). Needs a `panel` and an `account` |
 | `page` | The `name` and `icon` of its [page](#pages) |
 | `page.of` | `"account"`, for [a page of an account](#a-page-of-an-account). Otherwise it's of a project |
+| `pages` | Up to 8 additional named pages (`"api": 19`), each with `name`, optional `icon`, and optional `of` (`"project"` or `"account"`) |
 | `settings` | `{}`, for [a view in Settings](#settings). Needs an `account` |
 | `settings.writes` | `true`, if a click in that view [changes something](#settings) at the service |
 | `settings.exports` | `"sentry"`, if that view chooses [where your threads are sent](#sending-threads), as a Sentry DSN |
+| `widgets` | Up to 32 MCP tool names (`"api": 20`) whose results `main.ts` renders as inline conversation cards via `widgets.<tool>(step)`. Pure renderers with no host asks; requires a server in `mcp.json` |
 | `server.platform` | `"mac"`, if its program only works there. It then never starts on another system |
 | `server.requires` | The [programs it needs](#programs-it-needs) on a device |
 | `server.check` | `true`, if [a device can lack](#checking-a-device) something else that its program depends on |

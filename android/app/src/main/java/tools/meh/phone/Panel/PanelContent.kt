@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -226,10 +227,14 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val key = pair.getString(0)
                         Text(key, style = Type.control, color = look.quiet)
-                        Spacer(Modifier.weight(1f))
                         Text(
-                            pair.getString(1), style = if (key in keys) Type.code else Type.control,
-                            color = look.text, maxLines = 1, overflow = TextOverflow.MiddleEllipsis
+                            pair.getString(1),
+                            style = if (key in keys) Type.code else Type.control,
+                            color = look.text,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }

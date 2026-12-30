@@ -14,6 +14,7 @@ declare module "meh" {
     readonly is_chat: boolean;
     readonly pull_request?: PullRequest;
     readonly github?: { readonly repository: string };
+    readonly options?: Readonly<Record<string, boolean>>;
     readonly saved?: Json;
     readonly saved_for_project?: Json;
     branch(): Promise<string | null>;
@@ -24,8 +25,14 @@ declare module "meh" {
     search(words: string): Promise<string[]>;
   }
 
+  export type Resource = { readonly data: Json; readonly failed?: undefined } | { readonly failed: string; readonly data?: undefined };
+
   export interface PanelThread extends Thread {
     subthreads(): Promise<Listed[]>;
+  }
+
+  export interface DrawnThread extends PanelThread {
+    readonly resources?: { readonly [name: string]: Resource | undefined };
   }
 
   export interface ClickedThread extends PanelThread {
@@ -41,6 +48,7 @@ declare module "meh" {
   export interface Project {
     readonly id: string;
     readonly name: string;
+    readonly options?: Readonly<Record<string, boolean>>;
     threads(): Promise<Listed[]>;
   }
 
@@ -48,7 +56,7 @@ declare module "meh" {
   type Around = View & ({ readonly up: Plain } | { readonly search: Search });
   export type Button = { readonly label: string };
   type AskingButton = Button & { readonly ask: Asks | undefined };
-  export type Icon = "folder" | "file" | "passed" | "failed" | "running" | "skipped" | "person";
+  export type Icon = "folder" | "file" | "passed" | "failed" | "running" | "skipped" | "person" | "project";
   export type Tone = "good" | "warn" | "bad";
   export type Stat = { label: string; value: string; detail?: string; tone?: Tone };
   export type ChartUnit = "ms" | "percent" | "count" | "usd";
@@ -86,14 +94,63 @@ declare module "meh" {
   export type Typed<T extends Json = Json> = { text: string; about?: T };
   export type Refused = Error & { status?: number; json?: Json };
   type MayBe<T> = Promise<T> | T;
-  export type Glance = { says?: string; more?: string; counts?: [added: number, removed: number]; badge?: number; failed?: boolean };
+  export type Glance = { says?: string; more?: string; counts?: [added: number, removed: number]; badge?: number; tone?: Tone; failed?: boolean };
   export type PageGlance = { latest?: string; unread?: boolean; tone?: Tone };
 
-  type Action<Its> = { does(its: Its, about?: Json): Promise<void> | void }["does"];
+  export type ActionFeedback = { copy?: string; toast?: string };
+  type Action<Its> = { does(its: Its, about?: Json): Promise<ActionFeedback | void> | ActionFeedback | void }["does"];
+
+  export type ArtifactFile = { readonly path: string; readonly mime: string; readonly bytes: number };
+  export type ArtifactBundle = { readonly handle: string; readonly bytes: number; readonly sha256: string; readonly warnings: readonly string[] };
+  export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  export type HttpOptions = {
+    method?: HttpMethod;
+    headers?: Record<string, string>;
+    body?: Plain;
+    body_handle?: string;
+    compress?: "gzip";
+  };
+  export type HttpResponse<T = Json> = { readonly status: number; readonly json?: T; readonly text?: string };
+  export interface HttpClient {
+    request<T = Json>(url: string, options?: HttpOptions): Promise<HttpResponse<T>>;
+    get<T = Json>(url: string, options?: Omit<HttpOptions, "method" | "body" | "body_handle">): Promise<HttpResponse<T>>;
+    post<T = Json>(url: string, body?: Plain, options?: Omit<HttpOptions, "method" | "body">): Promise<HttpResponse<T>>;
+    put<T = Json>(url: string, body?: Plain, options?: Omit<HttpOptions, "method" | "body">): Promise<HttpResponse<T>>;
+    delete<T = Json>(url: string, options?: Omit<HttpOptions, "method" | "body" | "body_handle">): Promise<HttpResponse<T>>;
+  }
+
+  export interface Artifact {
+    readonly id: string;
+    readonly name: string;
+    readonly icon?: string;
+    readonly version: number;
+    readonly state_rev: number;
+    readonly updated_at_ms: number;
+    readonly scope: "thread" | "space" | "project" | "global";
+    readonly archived: boolean;
+    readonly is_sandboxed: boolean;
+    readonly hosts: readonly string[];
+    readonly saved?: Json;
+    files(): Promise<ArtifactFile[]>;
+    read(path: string): Promise<File>;
+    state(): Promise<Json>;
+    bundle(options?: { include_state?: boolean }): Promise<ArtifactBundle>;
+  }
+
+  export interface ClickedArtifact extends Artifact {
+    save(what: Plain | undefined): Promise<void>;
+    readonly http: HttpClient;
+  }
+
+  export interface ArtifactPanel<At = Json> {
+    glance?(artifact: Artifact): MayBe<Glance | void>;
+    render(artifact: Artifact, at?: At): MayBe<ViewOfSettings>;
+    actions?: Record<string, Action<ClickedArtifact>>;
+  }
 
   export interface Panel<At = Json> {
     glance?(thread: Thread): Promise<Glance | undefined> | Glance | undefined;
-    render(thread: PanelThread, at?: At): Promise<ViewOfThreads> | ViewOfThreads;
+    render(thread: DrawnThread, at?: At): Promise<ViewOfThreads> | ViewOfThreads;
     actions?: Record<string, Action<ClickedThread>>;
   }
 
@@ -115,6 +172,7 @@ declare module "meh" {
   interface AccountKnows {
     readonly account: { readonly signed_in: boolean; readonly site?: string; readonly user_id?: string };
     readonly sends_to?: Readonly<Choice>;
+    readonly options?: Readonly<Record<string, boolean>>;
   }
   export interface Account extends AccountKnows {
     get<T = Json>(url: string, options?: { pages?: number }): Promise<T>;
@@ -151,6 +209,7 @@ declare module "meh" {
 
   interface Parts<Of extends Project | Account, Pages extends Record<string, Project | Account> = Record<string, Of>> {
     panel: Panel;
+    artifact: ArtifactPanel;
     page: Page<Json, Of>;
     pages: { [Name in keyof Pages]: Page<Json, Pages[Name]> };
     settings: Settings;
@@ -207,6 +266,7 @@ declare module "meh" {
     button(label: string, does: string, more?: { about?: Plain; primary?: boolean; confirm?: string; ask?: undefined }): Button;
     button(label: string, does: string, more?: { about?: Plain; primary?: boolean; confirm?: string; ask?: Asks }): AskingButton;
     link(label: string, url: string): Button;
+    copy(label: string, text: string, more?: { primary?: boolean }): Button;
     prompt(label: string, text: string, more?: { source?: string; primary?: boolean }): Button;
     destination(label: string, target: PageDestination, more?: { primary?: boolean }): Button;
   };
@@ -281,6 +341,8 @@ declare module "meh/test" {
     is_chat?: boolean;
     pull_request?: PullRequest;
     github?: { repository: string };
+    resources?: Record<string, { data: unknown } | { failed: string }>;
+    options?: Record<string, boolean>;
     saved?: Json;
     saved_for_project?: Json;
     branch?: string | null;
@@ -290,12 +352,13 @@ declare module "meh/test" {
     subthreads?: Listed[];
     activity?: MockActivity[];
   };
-  export type MockProject = { id?: string; name?: string; threads?: Listed[]; activity?: MockActivity[] };
+  export type MockProject = { id?: string; name?: string; options?: Record<string, boolean>; threads?: Listed[]; activity?: MockActivity[] };
   export type MockResponse = { status?: number; json?: unknown };
   export type MockAccount = {
     signed_in?: boolean;
     user_id?: string;
     sends_to?: Choice;
+    options?: Record<string, boolean>;
     responses?: Record<string, MockResponse> | ((url: string, request: { method: "GET" | "POST"; body?: Json; pages?: number }) => MockResponse | undefined);
   };
 
@@ -305,6 +368,23 @@ declare module "meh/test" {
     open(): Promise<TestCache>;
   };
 
+  export type MockArtifact = {
+    id?: string;
+    name?: string;
+    icon?: string;
+    version?: number;
+    state_rev?: number;
+    updated_at_ms?: number;
+    scope?: "thread" | "space" | "project" | "global";
+    archived?: boolean;
+    is_sandboxed?: boolean;
+    hosts?: string[];
+    saved?: Json;
+    files?: Record<string, string>;
+    state?: Json;
+    responses?: Record<string, MockResponse> | ((url: string, request: { method: string; body?: Json; headers?: Record<string, string>; compress?: string }) => MockResponse | undefined);
+  };
+  type ArtifactInput = { artifact: MockArtifact };
   type ThreadInput = { thread: MockThread };
   type ProjectInput = { project: MockProject };
   type AccountInput = { account: MockAccount };
@@ -320,6 +400,9 @@ declare module "meh/test" {
     saved_for_project: Json[];
     posted: { url: string; body: Json }[];
     sends_threads_to: (Destination | null)[];
+    http?: { method: string; url: string; headers?: Record<string, string>; body?: Json; compress?: string }[];
+    copied?: string[];
+    toasted?: string[];
   };
 
   export interface Rendered {
@@ -362,9 +445,11 @@ declare module "meh/test" {
 
   export const render: {
     panel(input: ThreadInput & AtStep): Promise<Rendered>;
+    artifact(input: ArtifactInput & AtStep): Promise<Rendered>;
     page(input: (ProjectInput | AccountPageInput) & NamedPage & AtStep & ReloadStep): Promise<Rendered>;
     settings(input: AccountInput): Promise<Rendered>;
     glance(input: ThreadInput): Promise<Glance | undefined>;
+    glance(input: ArtifactInput): Promise<Glance | undefined>;
     glance(input: (ProjectInput | AccountPageInput) & NamedPage): Promise<PageGlance | undefined>;
     widget(step: ToolStep): Promise<Widget | undefined>;
   };

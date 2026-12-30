@@ -14,6 +14,7 @@ declare module "meh" {
     readonly is_chat: boolean;
     readonly pull_request?: PullRequest;
     readonly github?: { readonly repository: string };
+    readonly options?: Readonly<Record<string, boolean>>;
     readonly saved?: Json;
     readonly saved_for_project?: Json;
     branch(): Promise<string | null>;
@@ -47,6 +48,7 @@ declare module "meh" {
   export interface Project {
     readonly id: string;
     readonly name: string;
+    readonly options?: Readonly<Record<string, boolean>>;
     threads(): Promise<Listed[]>;
   }
 
@@ -170,6 +172,7 @@ declare module "meh" {
   interface AccountKnows {
     readonly account: { readonly signed_in: boolean; readonly site?: string; readonly user_id?: string };
     readonly sends_to?: Readonly<Choice>;
+    readonly options?: Readonly<Record<string, boolean>>;
   }
   export interface Account extends AccountKnows {
     get<T = Json>(url: string, options?: { pages?: number }): Promise<T>;
@@ -339,6 +342,7 @@ declare module "meh/test" {
     pull_request?: PullRequest;
     github?: { repository: string };
     resources?: Record<string, { data: unknown } | { failed: string }>;
+    options?: Record<string, boolean>;
     saved?: Json;
     saved_for_project?: Json;
     branch?: string | null;
@@ -348,12 +352,13 @@ declare module "meh/test" {
     subthreads?: Listed[];
     activity?: MockActivity[];
   };
-  export type MockProject = { id?: string; name?: string; threads?: Listed[]; activity?: MockActivity[] };
+  export type MockProject = { id?: string; name?: string; options?: Record<string, boolean>; threads?: Listed[]; activity?: MockActivity[] };
   export type MockResponse = { status?: number; json?: unknown };
   export type MockAccount = {
     signed_in?: boolean;
     user_id?: string;
     sends_to?: Choice;
+    options?: Record<string, boolean>;
     responses?: Record<string, MockResponse> | ((url: string, request: { method: "GET" | "POST"; body?: Json; pages?: number }) => MockResponse | undefined);
   };
 
