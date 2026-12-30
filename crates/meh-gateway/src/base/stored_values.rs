@@ -66,6 +66,7 @@ kinds! {
     ReceiptKey "receipt-key" Delete,
     Replaced "replaced" Keep,
     Repository "repository" Delete,
+    Rings "rings" Delete,
     SignedOut "signed_out_connector" Delete,
     SignedOutAccount "signed_out_account" Delete,
     SkillSource "skill source" Delete,

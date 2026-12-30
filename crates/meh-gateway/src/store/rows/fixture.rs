@@ -690,6 +690,11 @@ fn seed_stored_values(db: &Connection, its: &Those) {
         ),
         (ValueKind::ReadUpto, thread.to_string(), json!(5)),
         (ValueKind::Receipt, device.to_string(), receipt),
+        (
+            ValueKind::Rings,
+            device.to_string(),
+            json!({"needs_you": true, "finished": true}),
+        ),
         (ValueKind::Replaced, before.to_string(), json!(device)),
         (ValueKind::SignedOut, connector.to_string(), json!(1)),
         (ValueKind::SignedOutAccount, is_on(its), json!(1)),
