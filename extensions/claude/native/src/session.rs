@@ -149,6 +149,48 @@ impl Sidecar {
         Ok((account, models.collect()))
     }
 
+    pub async fn ask(
+        &self,
+        claude: &Path,
+        sign_in: &SignInSpec,
+        model: &str,
+        prompt: &str,
+        session: &str,
+        path: Option<&str>,
+    ) -> Result<String, String> {
+        let ask_id = self.runs.fetch_add(1, Ordering::Relaxed);
+        let mut cancel_on_drop = CancelAskOnDrop(Some((self.peer.clone(), ask_id)));
+        let params = json!({
+            "ask_id": ask_id,
+            "claude_code": claude,
+            "config_dir": sign_in.home,
+            "settings_from": sign_in.settings_from,
+            "as_it_is": sign_in.as_it_is,
+            "on_plan": sign_in.on_plan,
+            "api_key": sign_in.api_key,
+            "provider": provider::variables(sign_in, Some(model)),
+            "model": meh_harness::models::chosen(model),
+            "session": session,
+            "prompt": prompt,
+            "expected_pay": expected_pay(sign_in),
+            "env": path.map(|path| ("PATH", path)).into_iter().collect::<BTreeMap<_, _>>(),
+        });
+        let reply = self
+            .peer
+            .request("ask", params)
+            .await
+            .map_err(|error| error.to_string())?;
+        cancel_on_drop.0 = None;
+        if let Some(way) = reply["paid_by"].as_str() {
+            return Err(paid_by_another(way));
+        }
+        let text = reply["text"].as_str().unwrap_or_default().trim();
+        if text.is_empty() {
+            return Err("Claude Code didn't answer".to_owned());
+        }
+        Ok(text.to_owned())
+    }
+
     pub async fn what_it_heard(
         &self,
         sign_in: &SignInSpec,
@@ -249,6 +291,16 @@ impl Drop for StopsIfGivenUp<'_> {
             let mut routes = routes.unwrap_or_else(PoisonError::into_inner);
             routes.remove(&run);
             let _ = sidecar.peer.notify("stop", json!({"run": run}));
+        }
+    }
+}
+
+struct CancelAskOnDrop(Option<(Peer, u64)>);
+
+impl Drop for CancelAskOnDrop {
+    fn drop(&mut self) {
+        if let Some((peer, ask_id)) = self.0.take() {
+            let _ = peer.notify("cancel_ask", json!({"ask_id": ask_id}));
         }
     }
 }
@@ -453,8 +505,8 @@ fn is_anthropics_own(sign_in: &SignInSpec) -> bool {
     sign_in.provider.is_none() && (sign_in.on_plan || !sign_in.as_it_is)
 }
 
-fn pays_instead(account: &Value, sign_in: &SignInSpec) -> Option<String> {
-    let expected = match sign_in {
+fn expected_pay(sign_in: &SignInSpec) -> &'static str {
+    match sign_in {
         SignInSpec {
             api_key: Some(_), ..
         } => KEY,
@@ -463,7 +515,11 @@ fn pays_instead(account: &Value, sign_in: &SignInSpec) -> Option<String> {
         } => provider::KEY,
         SignInSpec { as_it_is: true, .. } => PLAN_TOKEN,
         _ => "",
-    };
+    }
+}
+
+fn pays_instead(account: &Value, sign_in: &SignInSpec) -> Option<String> {
+    let expected = expected_pay(sign_in);
     let is_plan = account["subscriptionType"].is_string();
     let way = way_it_pays(account).filter(|way| !is_plan && *way != expected);
     way.map(str::to_owned)
@@ -1272,5 +1328,75 @@ mod tests {
         assert!(
             before.any(|output| matches!(output, Output::Event(EventKind::AgentMessage { .. })))
         );
+    }
+
+    #[tokio::test]
+    async fn sidecar_ask_returns_answer_and_refuses_wrong_payer() {
+        let (mut node, sidecar) = sidecar();
+        let sign_in = SignInSpec {
+            on_plan: true,
+            ..SignInSpec::default()
+        };
+        let asking = sidecar.ask(
+            Path::new("/bin/claude"),
+            &sign_in,
+            "claude-sonnet-4-6",
+            "Name this thread",
+            "sess-1",
+            None,
+        );
+        let server = async {
+            let asked = node.hears("ask").await;
+            assert_eq!(asked["params"]["model"], "claude-sonnet-4-6");
+            assert_eq!(asked["params"]["session"], "sess-1");
+            assert_eq!(asked["params"]["on_plan"], true);
+            assert_eq!(asked["params"]["expected_pay"], "");
+            node.says(json!({"id": asked["id"], "result": {"text": "  Fix token refresh  "}}))
+                .await;
+        };
+        let (said, ()) = tokio::join!(asking, server);
+        assert_eq!(said.unwrap(), "Fix token refresh");
+
+        let asking_wrong_payer = sidecar.ask(
+            Path::new("/bin/claude"),
+            &sign_in,
+            "default",
+            "Name this thread",
+            "sess-2",
+            None,
+        );
+        let server_wrong = async {
+            let asked = node.hears("ask").await;
+            assert!(asked["params"]["model"].is_null());
+            node.says(json!({"id": asked["id"], "result": {"paid_by": "ANTHROPIC_API_KEY"}}))
+                .await;
+        };
+        let (refused, ()) = tokio::join!(asking_wrong_payer, server_wrong);
+        let why = refused.unwrap_err();
+        assert!(why.contains("not the account you picked"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn dropping_sidecar_ask_notifies_cancel_ask() {
+        let (mut node, sidecar) = sidecar();
+        let sign_in = SignInSpec::default();
+        let ask_id = {
+            let asking = sidecar.ask(
+                Path::new("/bin/claude"),
+                &sign_in,
+                "default",
+                "Name this thread",
+                "sess-cancel",
+                None,
+            );
+            let mut asking = std::pin::pin!(asking);
+            let asked = tokio::select! {
+                _ = &mut asking => panic!("ask should wait for reply"),
+                asked = node.hears("ask") => asked,
+            };
+            asked["params"]["ask_id"].as_u64().unwrap()
+        };
+        let cancelled = node.hears("cancel_ask").await;
+        assert_eq!(cancelled["params"]["ask_id"], ask_id);
     }
 }

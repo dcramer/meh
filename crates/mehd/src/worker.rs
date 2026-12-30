@@ -1047,6 +1047,12 @@ impl Worker {
             .look_up(|reads| reads.after(thread, after, limit))?)
     }
 
+    pub fn user_message_events(&self, thread: ThreadId) -> Result<Vec<Event>> {
+        Ok(self
+            .shared
+            .look_up(|reads| reads.user_message_events(thread))?)
+    }
+
     pub fn opened_after(&self, thread: ThreadId, after: u64, limit: usize) -> Result<Vec<Event>> {
         let store = &self.shared.store;
         Ok(store.with(|store| store.opened_after(thread, after, limit))?)

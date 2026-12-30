@@ -4,17 +4,22 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 fun Gateway.act(thread: String, action: String, vararg pairs: Pair<String, Any?>) {
@@ -114,11 +119,65 @@ fun Asking(gateway: Gateway, acts: Acts) {
     acts.renaming?.let { thread ->
         val old = gateway.info(thread)?.str("title").orEmpty()
         var title by remember(thread) { mutableStateOf(old) }
+        var suggesting by remember(thread) { mutableStateOf(false) }
+        var trouble by remember(thread) { mutableStateOf<String?>(null) }
+        var generation by remember(thread) { mutableIntStateOf(0) }
+        val scope = rememberCoroutineScope()
         ConfirmAction(
-            "Rename this thread", "Rename", { acts.renaming = null }, {
+            "Rename this thread",
+            "Rename",
+            { acts.renaming = null },
+            {
                 val next = title.trim()
                 if (next.isNotEmpty() && next != old) gateway.act(thread, "rename", "title" to next)
                 acts.renaming = null
+            },
+            leading = {
+                Row(
+                    Modifier.heightIn(min = Size.row)
+                        .alpha(if (suggesting) 0.5f else 1f)
+                        .background(look.raise2, RoundedCornerShape(Rounded.control))
+                        .press(enabled = !suggesting) {
+                            if (suggesting) return@press
+                            val before = title
+                            val current = before.trim().ifEmpty { null }
+                            val expected = ++generation
+                            suggesting = true
+                            trouble = null
+                            scope.launch {
+                                try {
+                                    val reply = gateway.request(
+                                        json("ask" to "suggest_title", "thread" to thread, "current" to current)
+                                    ) as? JSONObject
+                                    if (generation == expected) {
+                                        val suggested = reply?.str("title").orEmpty()
+                                        if (suggested.isNotEmpty() && title == before) title = suggested
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    if (generation == expected) trouble = e.message ?: "Couldn't suggest a title."
+                                } finally {
+                                    if (generation == expected) suggesting = false
+                                }
+                            }
+                        }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (suggesting) {
+                        CircularProgressIndicator(
+                            Modifier.size(Size.icon), look.quiet, 2.dp, trackColor = Color.Transparent
+                        )
+                    }
+                    Text(
+                        if (suggesting) "Suggesting" else "Suggest",
+                        style = Type.control,
+                        color = look.text,
+                        maxLines = 1
+                    )
+                }
             }
         ) {
             val focus = remember { FocusRequester() }
@@ -129,6 +188,7 @@ fun Asking(gateway: Gateway, acts: Acts) {
                 textStyle = Type.control.copy(color = look.text),
                 singleLine = true, cursorBrush = SolidColor(look.text)
             )
+            trouble?.let { Text(it, style = Type.note, color = look.failed) }
             LaunchedEffect(Unit) { focus.requestFocus() }
         }
     }
@@ -146,7 +206,12 @@ fun Asking(gateway: Gateway, acts: Acts) {
 
 @Composable
 fun ConfirmAction(
-    title: String, button: String, dismiss: () -> Unit, confirm: () -> Unit, content: @Composable () -> Unit
+    title: String,
+    button: String,
+    dismiss: () -> Unit,
+    confirm: () -> Unit,
+    leading: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit
 ) {
     val look = LocalLook.current
     Dialog(onDismissRequest = dismiss) {
@@ -156,18 +221,22 @@ fun ConfirmAction(
         ) {
             Text(title, style = Type.barTitle, color = look.text)
             content()
-            Row(
-                Modifier.align(Alignment.End),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = if (leading != null) Arrangement.SpaceBetween else Arrangement.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(Modifier.height(Size.row).press(action = dismiss).padding(horizontal = 12.dp), Alignment.Center) {
-                    Text("Cancel", style = Type.control, color = look.quiet)
-                }
-                Box(
-                    Modifier.height(Size.row).background(look.text, RoundedCornerShape(Rounded.control))
-                        .press(action = confirm).padding(horizontal = 14.dp), Alignment.Center
-                ) {
-                    Text(button, style = Type.control, color = look.ink)
+                leading?.invoke()
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.heightIn(min = Size.row).press(action = dismiss).padding(horizontal = 12.dp), Alignment.Center) {
+                        Text("Cancel", style = Type.control, color = look.quiet, maxLines = 1)
+                    }
+                    Box(
+                        Modifier.heightIn(min = Size.row).background(look.text, RoundedCornerShape(Rounded.control))
+                            .press(action = confirm).padding(horizontal = 14.dp), Alignment.Center
+                    ) {
+                        Text(button, style = Type.control, color = look.ink, maxLines = 1)
+                    }
                 }
             }
         }

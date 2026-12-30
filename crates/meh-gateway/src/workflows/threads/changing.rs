@@ -9,7 +9,7 @@ use crate::{
     now_ms,
     shared::{
         access::Caller,
-        api::{isnt_expired, tells, where_it_runs},
+        api::{isnt_expired, may_go_on, tells, where_it_runs},
     },
 };
 use meh_daemon_common::thread_validation::{ThreadValidationError, validate_goal};
@@ -17,14 +17,15 @@ use meh_link::{
     api::{
         ThreadCommand, agents,
         background_jobs::JobKind,
-        gateway_rpc,
+        gateway_rpc, thread_rpc,
         threads::{
             AsksAThread as _, CancelWait, ChooseModel, ClearGoal, DismissQuestion, DontResume,
-            EditGoal, KeepNote, MarkUnread, PinThread, RenameThread, ResumeGoal,
+            EditGoal, KeepNote, MarkUnread, PinThread, RenameThread, ResumeGoal, SuggestTitle,
+            SuggestedTitle,
         },
     },
     placement,
-    rpc::RpcError,
+    rpc::{RpcError, read},
 };
 use meh_proto::{
     excerpt,
@@ -70,6 +71,24 @@ pub async fn rename_thread(gateway: Gateway, caller: Caller, asked: RenameThread
         })
     })?;
     changes(gateway, caller, asked.thread, asked.command()).await
+}
+
+pub async fn suggest_title(
+    gateway: Gateway,
+    caller: Caller,
+    asked: SuggestTitle,
+) -> Result<SuggestedTitle> {
+    let device = gateway.with(|core| {
+        let view = core.view();
+        if archiving::is_a_space(&view.index().threads, asked.thread) {
+            return Err(RpcError::from("rename the space instead").into());
+        }
+        may_go_on(&view, asked.thread)?;
+        where_it_runs(&view, asked.thread)
+    })?;
+    let what = gateway_rpc::Thread::new(asked.thread, asked.command()).into();
+    let told = tells(&gateway, &caller, device, what, CHANGES_WITHIN).await?;
+    Ok(read::<thread_rpc::SuggestTitle>(told)?)
 }
 
 pub async fn choose_model(gateway: Gateway, caller: Caller, asked: ChooseModel) -> Result<()> {

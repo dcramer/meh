@@ -121,6 +121,8 @@ fn thread_commands() -> Vec<Value> {
         json!({"do": "permission_over", "permission": T, "call": "c", "outcome": {
             "end": "done", "note": "Added Toy", "for_the_agent": "It's on", "renews_agent": true}}),
         json!({"do": "say_tried", "tried": {"read": [{"look": {"look": "changes"}, "stamp": "0f"}], "problem": "a"}}),
+        json!({"do": "suggest_title"}),
+        json!({"do": "suggest_title", "current": "Old title"}),
     ]
 }
 

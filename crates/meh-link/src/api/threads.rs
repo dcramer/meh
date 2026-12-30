@@ -915,6 +915,23 @@ asks_a_thread!(
     ThreadCommand: |it| ThreadCommand::Rename { title: it.title }
 );
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestTitle {
+    pub thread: ThreadId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestedTitle {
+    pub title: String,
+}
+
+asks_a_thread!(
+    SuggestTitle: POST "/v2/threads/{thread}/title/suggest" (thread), Operate => SuggestedTitle,
+    thread_rpc::SuggestTitle: |it| thread_rpc::SuggestTitle { current: it.current }
+);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DetachThread {
     pub thread: ThreadId,

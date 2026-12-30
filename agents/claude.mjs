@@ -1,8 +1,8 @@
 import { getSessionInfo, getSessionMessages, query } from '@anthropic-ai/claude-agent-sdk';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +12,7 @@ const NOT_FOUND = -32002;
 const NOT_RUNNING = -32001;
 
 const runs = new Map();
+const asks = new Map();
 const aboutToStart = new Set();
 
 const write = process.stdout.write.bind(process.stdout);
@@ -345,6 +346,8 @@ const hasSkillsOfTheProject = (path) => existsSync(join(path, '.claude/skills'))
 function open(params) {
   const inbox = new Inbox();
   const packs = Map.groupBy(params.skills ?? [], hasSkillsOfTheProject);
+  const permissionMode = params.permission_mode ?? 'bypassPermissions';
+  const bypass = permissionMode === 'bypassPermissions';
   const claude = claudeCode({
     prompt: inbox,
     options: {
@@ -363,8 +366,8 @@ function open(params) {
       strictMcpConfig: true,
       additionalDirectories: packs.get(true) ?? [],
       plugins: (packs.get(false) ?? []).map((path) => ({ type: 'local', path, skipMcpDiscovery: true })),
-      permissionMode: 'bypassPermissions',
-      allowDangerouslySkipPermissions: true,
+      permissionMode,
+      ...(bypass ? { allowDangerouslySkipPermissions: true } : {}),
       disallowedTools: ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree'],
       includePartialMessages: true,
       mcpServers: params.tools
@@ -523,6 +526,62 @@ const find = (run) => {
   return session;
 };
 
+function wayItPays(account) {
+  const text = (key, usual) =>
+    typeof account?.[key] === 'string' && account[key] !== 'none' && account[key] !== usual ? account[key] : null;
+  const key = text('apiKeySource', 'none');
+  return text('apiProvider', 'firstParty') ?? (key === 'ANTHROPIC_API_KEY' ? key : null) ?? text('tokenSource', 'claude.ai') ?? key;
+}
+
+function assistantText(message) {
+  if (message?.type !== 'assistant' || !Array.isArray(message.message?.content)) return '';
+  return message.message.content
+    .filter((block) => block?.type === 'text' && typeof block.text === 'string')
+    .map((block) => block.text)
+    .join('');
+}
+
+async function askOnce(params) {
+  const folder = mkdtempSync(join(tmpdir(), 'meh-claude-ask-'));
+  let session = null;
+  try {
+    session = open({ ...params, folder, permission_mode: 'dontAsk' });
+    if (params.ask_id !== undefined) asks.set(params.ask_id, session);
+    const { inbox, claude } = session;
+    if (keepsToOneAccount(params)) {
+      const account = await claude.accountInfo();
+      const isPlan = typeof account?.subscriptionType === 'string';
+      const way = isPlan ? null : wayItPays(account);
+      if (way && way !== (params.expected_pay ?? '')) return { paid_by: way };
+    }
+    inbox.push({
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'text', text: params.prompt }] },
+      parent_tool_use_id: null,
+    });
+    let text = '';
+    for await (const message of claude) {
+      const chunk = assistantText(message);
+      if (chunk) text = text ? `${text}\n${chunk}` : chunk;
+      if (message.type === 'result') {
+        if (message.is_error) {
+          const why = Array.isArray(message.errors) && message.errors.length ? message.errors.join('; ') : message.result;
+          throw new Error(why || 'Claude Code refused');
+        }
+        const said = typeof message.result === 'string' && message.result.trim() ? message.result : text;
+        return { text: said.trim() };
+      }
+    }
+    if (text.trim()) return { text: text.trim() };
+    throw new Error("Claude Code didn't answer");
+  } finally {
+    if (params.ask_id !== undefined) asks.delete(params.ask_id);
+    session?.inbox.close();
+    session?.claude.close();
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 async function inspect(params, read) {
   const { inbox, claude } = open({ folder: import.meta.dirname, ...params });
   try {
@@ -649,6 +708,20 @@ const methods = {
       account: await claude.accountInfo(),
       models: await claude.supportedModels(),
     }));
+  },
+
+  async ask(params) {
+    return askOnce(params);
+  },
+
+  cancel_ask({ ask_id }) {
+    const session = asks.get(ask_id);
+    if (session) {
+      asks.delete(ask_id);
+      session.inbox.close();
+      session.claude.close();
+    }
+    return {};
   },
 };
 

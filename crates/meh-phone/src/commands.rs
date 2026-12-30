@@ -323,6 +323,11 @@ pub enum Ask {
         profile: ProfileId,
         name: String,
     },
+    SuggestTitle {
+        thread: ThreadId,
+        #[serde(default)]
+        current: Option<String>,
+    },
     GroupProfile {
         profile: ProfileId,
         #[serde(default)]
@@ -628,6 +633,7 @@ impl Ask {
             | Self::TurnSkillOn { .. }
             | Self::LeaveSkillOff { .. }
             | Self::RenameProfile { .. }
+            | Self::SuggestTitle { .. }
             | Self::GroupProfile { .. }
             | Self::RemoveProfile { .. }
             | Self::InstallAgent { .. }

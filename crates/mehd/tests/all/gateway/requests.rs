@@ -4,7 +4,7 @@ use meh_link::{
     api::{
         Endpoint as _, Problem, Scope,
         members::Leave,
-        threads::{ChooseModel, PinThread, RenameThread},
+        threads::{ChooseModel, PinThread, RenameThread, SuggestTitle, SuggestedTitle},
         usage::{GetThreadUsage, GetUsage, Periods, UsageKept},
     },
     trust_alert::TrustAlert,
@@ -147,4 +147,33 @@ async fn the_gateway_hears_what_a_threads_branch_is_called_now() {
         .await
         .unwrap();
     meh_testing::until(branch, is("-fix-the-race")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn suggest_title_asks_the_threads_agent_with_the_conversation() {
+    let remote = remote().await;
+    remote.ready().await;
+    *remote.net.echoes.name.lock().unwrap() = Some("Fix token refresh race");
+    let thread = remote.start("Debug the token refresh race").await;
+    let suggested = remote
+        .app
+        .ask(SuggestTitle {
+            thread,
+            current: Some("Old name".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        suggested,
+        SuggestedTitle {
+            title: "Fix token refresh race".into()
+        }
+    );
+    let asked = remote.net.echoes.asked_for_names.lock().unwrap().clone();
+    assert!(
+        asked
+            .iter()
+            .any(|text| text.contains("User: Debug the token refresh race")),
+        "{asked:?}"
+    );
 }

@@ -225,6 +225,7 @@ A thread's own
   StopTask
   StopThread
   StopTrial
+  SuggestTitle
   UpdateArtifactFrame
   UsePanel
   UseScreen

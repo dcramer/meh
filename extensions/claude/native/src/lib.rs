@@ -456,12 +456,33 @@ impl ProbesTrait for Probes {
 
     fn answer_once<'a>(
         &'a self,
-        _: &'a dyn Shop,
-        _: &'a SignInSpec,
-        _: &'a str,
-        _: &'a str,
+        shop: &'a dyn Shop,
+        sign_in: &'a SignInSpec,
+        model: &'a str,
+        asked: &'a str,
     ) -> Reply<'a, String> {
-        Box::pin(async { Err("Claude Code names its own threads".to_owned()) })
+        Box::pin(async move {
+            let lease = self.lease(shop).await?;
+            let claude = shop.ready(Harness::ClaudeCode)?;
+            let session = meh_harness::new_uuid();
+            let mut cleanup = ForgetAskSession {
+                folder: sign_in.folder(&Accounts),
+                session: Some(session.clone()),
+            };
+            let said = lease
+                .sidecar
+                .ask(
+                    &claude.path,
+                    sign_in,
+                    model,
+                    asked,
+                    &session,
+                    shop.path().as_deref(),
+                )
+                .await;
+            cleanup.clean_now();
+            said
+        })
     }
 
     fn what_it_heard<'a>(
@@ -503,6 +524,47 @@ impl ProbesTrait for Probes {
             ],
             refused_with: &[401],
         })
+    }
+}
+
+struct ForgetAskSession {
+    folder: PathBuf,
+    session: Option<String>,
+}
+
+impl ForgetAskSession {
+    fn clean_now(&mut self) {
+        if let Some(session) = self.session.take() {
+            forget_ask_session(&self.folder, &session);
+        }
+    }
+}
+
+impl Drop for ForgetAskSession {
+    fn drop(&mut self) {
+        let Some(session) = self.session.take() else {
+            return;
+        };
+        let folder = self.folder.clone();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                forget_ask_session(&folder, &session);
+            });
+        } else {
+            forget_ask_session(&folder, &session);
+        }
+    }
+}
+
+fn forget_ask_session(folder: &Path, session: &str) {
+    let parents: Vec<PathBuf> =
+        meh_harness::OnDevice::records(&OnDevice, &Search::default(), folder, session)
+            .into_iter()
+            .filter_map(|path| path.parent().map(Path::to_path_buf))
+            .collect();
+    let _ = meh_harness::sessions::forget(&OnDevice, folder, session);
+    for parent in parents {
+        let _ = std::fs::remove_dir(parent);
     }
 }
 
@@ -655,5 +717,19 @@ mod tests {
         assert!(claude("", Some(("CLAUDE_CODE_USE_VERTEX", "1"))));
         assert!(!claude("", Some(("CLAUDE_CODE_USE_VERTEX", "0"))));
         assert!(!claude(r#"{"env": {"EDITOR": "vim"}}"#, None));
+    }
+
+    #[test]
+    fn forget_ask_session_removes_session_and_empty_project_dir() {
+        let folder = meh_testing::TestDir::new();
+        let session = "11111111-2222-3333-4444-555555555555";
+        let project = folder.join("projects/-tmp-meh-claude-ask-abc");
+        std::fs::create_dir_all(&project).unwrap();
+        let record = project.join(format!("{session}.jsonl"));
+        std::fs::write(&record, "{}\n").unwrap();
+
+        super::forget_ask_session(&folder, session);
+        assert!(!record.exists());
+        assert!(!project.exists());
     }
 }

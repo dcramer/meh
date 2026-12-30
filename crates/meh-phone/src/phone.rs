@@ -85,7 +85,7 @@ use meh_link::{
         profiles::{AddProfile, GetAccounts, GroupProfile, RemoveProfile, RenameProfile},
         settings::{Change, SetHeardAs, SetWord},
         sign_ins::SignInTo,
-        threads::ThreadsFound,
+        threads::{SuggestTitle, ThreadsFound},
         updates::{CheckAgent, UpdateAgent},
         views::Clicked,
     },
@@ -1592,6 +1592,9 @@ impl Actor {
             }
             Ask::RenameProfile { profile, name } => {
                 self.board.change(RenameProfile { profile, name })
+            }
+            Ask::SuggestTitle { thread, current } => {
+                return self.asking(id, |link| link.tell(SuggestTitle { thread, current }));
             }
             Ask::GroupProfile { profile, group } => {
                 self.board.change(GroupProfile { profile, group })

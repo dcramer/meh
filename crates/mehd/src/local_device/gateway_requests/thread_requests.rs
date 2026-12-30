@@ -125,6 +125,12 @@ impl LocalDevice {
                 })
                 .await
             }
+            ThreadRequest::SuggestTitle(its) => {
+                answer(its, async |its| {
+                    self.suggest_title(thread, its.current.as_deref()).await
+                })
+                .await
+            }
         }
     }
 

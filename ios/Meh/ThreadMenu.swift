@@ -125,9 +125,13 @@ final class Acts {
         let asks: Question
     }
 
+    struct Renaming: Identifiable {
+        let id: String
+        let initialTitle: String
+    }
+
     var archiving: Archiving?
-    var renaming: String?
-    var title = ""
+    var renaming: Renaming?
     @ObservationIgnored private let gateway: Gateway
 
     init(gateway: Gateway) {
@@ -192,14 +196,20 @@ final class Acts {
     }
 
     func askToRename(_ thread: String) {
-        title = gateway.threads[thread]?.title ?? ""
-        renaming = thread
+        renaming = Renaming(id: thread, initialTitle: gateway.threads[thread]?.title ?? "")
     }
 
-    func rename(_ thread: String) {
+    func rename(_ thread: String, title: String) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, title != gateway.threads[thread]?.title else { return }
         tell(thread, ["do": "rename", "title": title])
+    }
+
+    func suggestTitle(_ thread: String, current: String?) async throws -> String {
+        var what: [String: Any] = ["ask": "suggest_title", "thread": thread]
+        if let current, !current.isEmpty { what["current"] = current }
+        let reply = try await gateway.askObject(what)
+        return reply["title"] as? String ?? ""
     }
 
     func askToArchive(_ thread: String) {
@@ -218,6 +228,7 @@ final class Acts {
 
 struct Asking: ViewModifier {
     @Bindable var acts: Acts
+    @Environment(\.look) private var look
 
     func body(content: Content) -> some View {
         content
@@ -227,14 +238,137 @@ struct Asking: ViewModifier {
             } message: { one in
                 Text(one.asks.text)
             }
-            .alert("Rename this thread", isPresented: isThere($acts.renaming), presenting: acts.renaming) { thread in
-                TextField("Title", text: $acts.title).named("Title")
-                Button("Rename") { acts.rename(thread) }
-                Button("Cancel", role: .cancel) {}
+            .sheet(item: $acts.renaming) { item in
+                RenameThreadSheet(acts: acts, thread: item.id, initialTitle: item.initialTitle)
+                    .coversToasts()
+                    .environment(\.look, look)
             }
     }
 
     private func isThere<T>(_ what: Binding<T?>) -> Binding<Bool> {
         Binding(get: { what.wrappedValue != nil }, set: { if !$0 { what.wrappedValue = nil } })
+    }
+}
+
+private struct RenameThreadSheet: View {
+    @Bindable var acts: Acts
+    let thread: String
+    @Environment(\.look) private var look
+    @Environment(\.textScale) private var scale
+    @FocusState private var focused: Bool
+    @State private var title: String
+    @State private var suggesting = false
+    @State private var trouble: String?
+    @State private var generation = 0
+    @State private var suggestTask: Task<Void, Never>?
+
+    init(acts: Acts, thread: String, initialTitle: String) {
+        self.acts = acts
+        self.thread = thread
+        _title = State(initialValue: initialTitle)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Rename this thread")
+                .font(.barTitle)
+                .foregroundStyle(look.text)
+            TextField("Title", text: $title)
+                .named("Title")
+                .font(.control)
+                .foregroundStyle(look.text)
+                .padding(12)
+                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .focused($focused)
+                .submitLabel(.done)
+                .onSubmit { save() }
+            if let trouble {
+                Text(trouble)
+                    .font(.note)
+                    .foregroundStyle(look.failed)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            BesideOrBelow(spacing: 12) {
+                Button { suggest() } label: {
+                    HStack(spacing: 6) {
+                        if suggesting { ProgressView().controlSize(.small) }
+                        Text(suggesting ? "Suggesting" : "Suggest").lineLimit(1)
+                    }
+                    .font(.control)
+                    .foregroundStyle(look.text)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: Size.row)
+                    .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+                    .opacity(suggesting ? 0.5 : 1)
+                }
+                .buttonStyle(.plain)
+                .disabled(suggesting)
+                .named("Suggest")
+            } second: {
+                HStack(spacing: 12) {
+                    Button { acts.renaming = nil } label: {
+                        Text("Cancel")
+                            .lineLimit(1)
+                            .font(.control)
+                            .foregroundStyle(look.quiet)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: Size.row)
+                    }
+                    .buttonStyle(.plain)
+                    .named("Cancel")
+                    Button { save() } label: {
+                        Text("Rename")
+                            .lineLimit(1)
+                            .font(.control)
+                            .foregroundStyle(look.ink)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: Size.row)
+                            .background(look.text, in: RoundedRectangle(cornerRadius: Rounded.control))
+                    }
+                    .buttonStyle(.plain)
+                    .named("Rename")
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(look.pop)
+        .presentationDetents([.height(scale.holds(260)), .medium])
+        .presentationDragIndicator(.visible)
+        .onAppear { focused = true }
+        .onDisappear { suggestTask?.cancel() }
+    }
+
+    private func save() {
+        suggestTask?.cancel()
+        acts.rename(thread, title: title)
+        acts.renaming = nil
+    }
+
+    private func suggest() {
+        guard !suggesting else { return }
+        let before = title
+        let current = before.trimmingCharacters(in: .whitespacesAndNewlines)
+        generation += 1
+        let expected = generation
+        suggesting = true
+        trouble = nil
+        suggestTask?.cancel()
+        suggestTask = Task {
+            defer { if !Task.isCancelled, generation == expected { suggesting = false } }
+            do {
+                let suggested = try await acts.suggestTitle(thread, current: current.isEmpty ? nil : current)
+                if !Task.isCancelled, acts.renaming?.id == thread, generation == expected,
+                   !suggested.isEmpty, title == before {
+                    title = suggested
+                }
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled, acts.renaming?.id == thread, generation == expected {
+                    trouble = error.localizedDescription
+                }
+            }
+        }
     }
 }

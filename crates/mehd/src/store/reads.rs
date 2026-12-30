@@ -62,6 +62,20 @@ impl Reads<'_> {
         Ok(summarize_steps(events))
     }
 
+    pub fn user_message_events(&self, thread: ThreadId) -> Result<Vec<Event>> {
+        let _at_one_moment = self.db.unchecked_transaction()?;
+        if !exists(self.db, thread)? {
+            return Err(StoreError::NoThread);
+        }
+        self.each(
+            "SELECT body FROM events
+             WHERE thread = ?1 AND body ->> '$.kind' IN ('user_message', 'message_edited', 'message_removed')
+             ORDER BY seq",
+            params![thread.to_string()],
+            |row| json(row, 0),
+        )
+    }
+
     pub fn turns_that_finished(&self, thread: ThreadId) -> Result<usize> {
         let mut query = self.db.prepare_cached(
             "SELECT count(*) FROM turns
