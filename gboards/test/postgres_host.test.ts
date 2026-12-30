@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import { createPostgresListener } from "../src/hosts/postgres/listener.ts";
 import { PostgresObjects } from "../src/hosts/postgres/objects.ts";
 import { createTables, type Query } from "../src/hosts/postgres/query.ts";
 import { PostgresRateLimits } from "../src/hosts/postgres/rate_limits.ts";
+import { openEmptyPostgres } from "./empty_postgres.ts";
 import { PRIVATE_KEY } from "./fake_github.ts";
 
 let database: PGlite;
@@ -17,7 +18,7 @@ const query: Query = async (text, values) => {
   return (await database.query(text, values)).rows as any[];
 };
 beforeAll(async () => {
-  database = await PGlite.create();
+  database = await openEmptyPostgres();
   await Promise.all([createTables(query), createTables(query)]);
 });
 beforeEach(async () => {

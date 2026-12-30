@@ -1,9 +1,9 @@
-import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { expect, it, vi } from "vitest";
+import { openEmptyPostgres } from "./empty_postgres.ts";
 import { PRIVATE_KEY } from "./fake_github.ts";
 import { freePort } from "./harness.ts";
 
@@ -33,7 +33,7 @@ it("lets a function run longer than an agent may wait for an answer", () => {
 
 it("runs what it gives Vercel, on a Postgres database it connects to", async () => {
   const [port, databasePort] = [await freePort(), await freePort()];
-  const database = await PGlite.create();
+  const database = await openEmptyPostgres();
   const socket = new PGLiteSocketServer({ db: database, port: databasePort, host: "127.0.0.1", maxConnections: 5 });
   await socket.start();
   const url = `http://localhost:${port}`;
