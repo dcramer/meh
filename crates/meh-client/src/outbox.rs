@@ -1198,11 +1198,9 @@ impl Outbox {
         its.map(|unsent| unsent.id).collect()
     }
 
-    pub fn stopped(&mut self, thread: ThreadId) {
-        for unsent in &mut self.all {
-            if unsent.thread() == thread && unsent.now.queued {
-                unsent.now.queued = false;
-            }
+    pub fn unqueue(&mut self, id: MessageId) {
+        if let Some(unsent) = self.all.iter_mut().find(|unsent| unsent.id == id) {
+            unsent.now.queued = false;
         }
     }
 

@@ -293,7 +293,6 @@ pub enum WebviewMessage<'a> {
         file: &'a str,
         comes: &'a Comes,
     },
-    SendNow,
     Latest,
     CopyMessage,
     ReplyToMessage,

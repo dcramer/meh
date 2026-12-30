@@ -57,15 +57,23 @@ async fn a_thread_goes_on_with_what_waits_before_the_threads_in_line() {
 }
 
 #[tokio::test]
-async fn an_interrupt_with_something_waiting_keeps_the_place_and_stop_alone_gives_it_up() {
-    for sends in [true, false] {
+async fn an_interrupt_with_something_waiting_keeps_the_place_and_stop_gives_it_up() {
+    for (interrupts, has_waiting) in [(true, true), (false, true), (false, false)] {
         let mut bench = Bench::with_room_for(1);
         let (one, _) = bench.one_works_and_two_is_in_line().await;
-        if sends {
+        if has_waiting {
             bench.say_as_a_person(one, "one again").await;
         }
-        bench.worker.stop_turn(one).await.unwrap();
-        let next = if sends { "send one again" } else { "send two" };
+        if interrupts {
+            bench.worker.interrupt(one, vec![], false).await.unwrap();
+        } else {
+            bench.worker.stop_turn(one).await.unwrap();
+        }
+        let next = if interrupts {
+            "send one again"
+        } else {
+            "send two"
+        };
         assert_eq!(bench.hears_next().await, next);
     }
 }

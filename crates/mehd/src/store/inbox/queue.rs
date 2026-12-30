@@ -115,6 +115,14 @@ impl Store {
         Ok(self.db.query_row(held, its, |row| row.get(0))?)
     }
 
+    pub fn waits(&self, thread: ThreadId, id: MessageId) -> Result<bool> {
+        let waiting = "SELECT EXISTS (
+             SELECT 1 FROM inbox WHERE thread = ?1 AND id = ?2 AND state = 'waiting'
+         )";
+        let its = [thread.to_string(), message(id)];
+        Ok(self.db.query_row(waiting, its, |row| row.get(0))?)
+    }
+
     pub fn handover_of(&self, thread: ThreadId, id: MessageId) -> Result<Option<String>> {
         let handover = "SELECT handover FROM inbox
              WHERE thread = ?1 AND id = ?2 AND state = 'handed'";

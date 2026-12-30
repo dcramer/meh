@@ -246,8 +246,8 @@ const going = new GoingBox(context);
 const tray = new Tray(
   send,
   opensOrCloses,
-  (on, goes) => {
-    send({ call: "queues", on, goes });
+  (on) => {
+    send({ call: "queues", on });
     if (inStrip) syncStrip();
   },
   sendNow,
@@ -1201,9 +1201,6 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   },
   media({ file, comes }) {
     mediaComes(file, comes);
-  },
-  sendNow() {
-    tray.sendAllNow(false);
   },
   latest() {
     scroll.toBottom();

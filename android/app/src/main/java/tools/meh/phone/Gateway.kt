@@ -140,8 +140,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var skillsHeard by mutableIntStateOf(0)
         private set
     var found by mutableStateOf<JSONObject?>(null)
-    var hasQueue by mutableStateOf(false)
-        private set
     var canDismiss by mutableStateOf(false)
         private set
     var startError by mutableStateOf<String?>(null)
@@ -724,11 +722,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     else -> pageReloads[of] = (pageReloads[of] ?: 0) + 1
                 }
             }
-            "waiting" -> {
-                pageWaiting[thread] = event.str("waiting")
-                if (pageWaiting[thread] == "loading") hasQueue = false
-            }
-            "queues" -> hasQueue = event.bool("on")
+            "waiting" -> pageWaiting[thread] = event.str("waiting")
             "can_dismiss" -> canDismiss = event.bool("on")
             "reply" -> {
                 val reply = replies[event.optLong("id")]
@@ -894,7 +888,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         subthreads = null
         things = null
         thing = null
-        hasQueue = false
         html.openPrompt = null
         artifact.disconnect()
         artifactOrigin.clear()

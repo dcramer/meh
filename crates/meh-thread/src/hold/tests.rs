@@ -40,25 +40,27 @@ fn what_goes_next_once_a_stopped_turn_is_over() {
     let (yours, more) = (|| item("yours", YOURS), || item("more", YOURS));
     let (answer, threads) = (|| item("answer", ItemKind::Answer { from_a_person: true }), || item("a thread's", A_THREADS));
     let none = || vec![];
-    for (case, before, had_begun, waited, came_back, waits, goes) in [
-        ("nothing waits", None, true, none(), "", none(), false),
-        ("what you wrote before the stop", None, true, vec![yours()], "", vec![yours()], true),
-        ("what you wrote after it", None, true, none(), "", vec![yours()], true),
-        ("your answer", None, true, none(), "", vec![answer()], true),
-        ("what you took back", None, true, vec![yours()], "", none(), false),
-        ("a thread's message", None, true, none(), "", vec![threads()], false),
-        ("a wait that ended", None, true, none(), "", vec![item("ended wait", ItemKind::News)], false),
-        ("what the turn was for", None, true, none(), "yours", vec![yours()], false),
-        ("and something after it", None, true, none(), "yours", vec![yours(), more()], true),
-        ("what was held before", Some(Failed), true, vec![yours()], "", vec![yours()], false),
-        ("and something after it", Some(Failed), true, vec![yours()], "", vec![yours(), more()], true),
-        ("something after it was out of turns", Some(OutOfTurns), true, vec![threads()], "", vec![threads(), yours()], true),
-        ("what was about to start", None, false, vec![yours()], "", vec![yours()], false),
-        ("what you wrote after it was", None, false, vec![yours()], "", vec![yours(), more()], true),
+    for (case, before, waited, came_back, waits, goes) in [
+        ("nothing waits", None, none(), "", none(), false),
+        ("what you wrote before the stop", None, vec![yours()], "", vec![yours()], false),
+        ("what you wrote before and after the stop", None, vec![yours()], "", vec![yours(), more()], true),
+        ("what you wrote after it", None, none(), "", vec![yours()], true),
+        ("your answer after it", None, none(), "", vec![answer()], true),
+        ("your answer before it", None, vec![answer()], "", vec![answer()], false),
+        ("what you took back", None, vec![yours()], "", none(), false),
+        ("a thread's message", None, none(), "", vec![threads()], false),
+        ("a wait that ended", None, none(), "", vec![item("ended wait", ItemKind::News)], false),
+        ("what the turn was for", None, none(), "yours", vec![yours()], false),
+        ("and something after it", None, none(), "yours", vec![yours(), more()], true),
+        ("what was held before", Some(Failed), vec![yours()], "", vec![yours()], false),
+        ("and something after it", Some(Failed), vec![yours()], "", vec![yours(), more()], true),
+        ("something after it was out of turns", Some(OutOfTurns), vec![threads()], "", vec![threads(), yours()], true),
     ] {
         let mut hold = held(before);
-        hold.stop(YouStoppedIt, had_begun, &waited);
-        hold.stays([came_back.to_owned()]);
+        hold.stop(YouStoppedIt, &waited);
+        if !came_back.is_empty() {
+            hold.stays([came_back.to_owned()]);
+        }
         assert!(hold.is_stopping() && hold.why().is_some(), "{case}");
         let mut saved: Hold = serde_json::from_str(&serde_json::to_string(&hold).unwrap()).unwrap();
         saved.is_over(&waits);
@@ -68,18 +70,19 @@ fn what_goes_next_once_a_stopped_turn_is_over() {
 }
 
 #[test]
-fn stopping_twice_doesnt_hold_what_you_wrote_in_between() {
+fn stopping_twice_holds_what_you_wrote_in_between_and_keeps_earlier_stays() {
     let mut hold = Hold::default();
-    hold.stop(YouStoppedIt, true, &[]);
-    hold.stop(YouStoppedIt, true, &[item("yours", YOURS)]);
-    hold.is_over(&[item("yours", YOURS)]);
-    assert_eq!(hold.why(), None);
+    hold.stop(YouStoppedIt, &[]);
+    hold.stays(["handed".to_owned()]);
+    hold.stop(YouStoppedIt, &[item("yours", YOURS)]);
+    hold.is_over(&[item("handed", YOURS), item("yours", YOURS)]);
+    assert_eq!(hold.why(), Some(YouStoppedIt));
 }
 
 #[test]
 fn an_archive_lets_nothing_go_and_keeps_its_reason_until_its_over() {
     let mut hold = Hold::default();
-    hold.stop(YouStoppedIt, true, &[]);
+    hold.stop(YouStoppedIt, &[]);
     assert_eq!(hold.archives(), None);
     hold = Hold::default();
     hold.archive(Archived::Merged);
@@ -103,7 +106,7 @@ fn who_ends_a_hold() {
         ] {
             let mut hold = held(Some(why));
             if is_stopping {
-                hold.stop(why, true, &[]);
+                hold.stop(why, &[]);
                 hold.stays(["began it".to_owned()]);
             }
             hold.hears(from_a_person);

@@ -30,7 +30,6 @@ impl Holds {
 struct Message {
     word: String,
     id: MessageId,
-    is_from_a_person: bool,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -354,13 +353,6 @@ impl Story {
         heard.iter().any(|told| words(told).any(|it| it == word))
     }
 
-    fn began_unheard_with(&self, word: &str) -> bool {
-        let script = self.history.fake.0.lock().unwrap();
-        let mut unread = script.unread.iter();
-        let begins = |read: &Read| read.text.starts_with("send ");
-        unread.any(|read| begins(read) && words(&read.text).any(|it| it == word))
-    }
-
     fn may_be_in_a_lost_session(&mut self, word: &str) {
         let is_lost = {
             let script = self.history.fake.0.lock().unwrap();
@@ -382,11 +374,7 @@ impl Story {
         };
         let sent = worker.hear(thread, said).await;
         if sent.is_ok() {
-            self.told.messages.push(Message {
-                word,
-                id,
-                is_from_a_person,
-            });
+            self.told.messages.push(Message { word, id });
             if is_from_a_person || self.told.holds == Some(Holds::ForAnyone) {
                 self.told.holds = None;
             }
@@ -512,17 +500,11 @@ impl Story {
                 }
             }
             "stop" => {
-                let starts_the_rest = self.may_run() && {
-                    let messages = self.told.messages.iter();
-                    let from_a_person = messages.filter(|it| it.is_from_a_person);
-                    let mut said = from_a_person.map(|it| &it.word).chain(&self.told.answers);
-                    said.any(|word| !self.has_heard(word) && !self.began_unheard_with(word))
-                };
                 let refused = self.faults.lock().unwrap().refused;
                 let stopped = worker.stop_turn(thread).await;
                 ends_it &= stopped.is_ok();
                 worker.settled().await;
-                if stopped.is_ok() && !starts_the_rest {
+                if stopped.is_ok() {
                     let is_saved = self.faults.lock().unwrap().refused == refused;
                     self.told.holds = Some(Holds::ForAPerson { is_saved });
                 }
@@ -711,7 +693,6 @@ async fn after_a_stop(
         told.messages.push(Message {
             word: last.to_owned(),
             id: MessageId::made_at(1),
-            is_from_a_person: true,
         });
         told.check(&fake, true)
     };

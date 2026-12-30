@@ -659,27 +659,29 @@ test("sending now puts what waits in the conversation at once, and back if it ca
   assert.deepEqual(await where(), isInTheTray);
 });
 
-test("the square sends what waits as Send now does, but cuts off what runs", async () => {
-  const { tab } = await host.open("queue");
-  const asked = async () => (await calls(tab)).flatMap((call) => (call.call === "interrupt" ? [{ messages: call.messages, keepsWhatRuns: call.keepsWhatRuns }] : []));
-  await tab.run(`meh.hear({ tell: "sendNow" }); ${frame}`);
-  assert.equal(await tab.run("return document.querySelector('.tray').hidden"), true);
-  assert.match(await tab.run<string>("return document.querySelector('main').innerText"), /on a phone/);
-  await tab.run(`meh.hear({ tell: "sendNow" }); ${frame}`);
-  assert.deepEqual(await asked(), [{ messages: ["q1", "q2", "q3"], keepsWhatRuns: false }]);
-});
-
-test("the square only says it sends when something will go", async () => {
+test("the page reports when the tray opens and closes", async () => {
   const { tab, scene } = await host.open("queue");
   const tell = teller(tab, scene);
-  const told = async () => (await calls(tab)).flatMap((call) => (call.call === "queues" ? [[call.on, call.goes]] : [])).at(-1);
-  assert.deepEqual(await told(), [true, true]);
-  for (const id of ["q1", "q2", "q3"]) await tell({ kind: "message_held", id, held: true });
-  assert.deepEqual(await told(), [true, false]);
-  await tell({ kind: "user_message", id: "q5", content: [{ type: "text", text: "It's done." }], device: null, queued: true });
-  assert.deepEqual(await told(), [true, false]);
-  await tell({ kind: "message_held", id: "q1", held: false });
-  assert.deepEqual(await told(), [true, true]);
+  const told = async () => (await calls(tab)).flatMap((call) => (call.call === "queues" ? [call.on] : [])).at(-1);
+  assert.equal(await told(), true);
+  for (const id of ["q1", "q2", "q3"]) await tell({ kind: "message_removed", id });
+  assert.equal(await told(), false);
+});
+
+test("queued messages left after a stop show a Send button and explain when they go", async () => {
+  const { tab, scene } = await host.open("queue");
+  const tell = teller(tab, scene);
+  await tell({ kind: "turn_finished", outcome: "interrupted", usage }, { is_about_to_start: false });
+  assert.deepEqual(
+    await tab.run("return [...document.querySelectorAll('.tray li > .mark')].map((mark) => mark.title)"),
+    Array(3).fill("Claude gets this when you send again"),
+  );
+  assert.equal(await tab.run("return [...document.querySelectorAll('.tray li:first-child button')].filter((b) => !b.hidden).map((b) => b.title).join(',')"), "Drag to move. Or press ↑ or ↓,Send,Edit,Delete");
+  await tab.run(`${button("Send")}.click()`);
+  assert.deepEqual(
+    (await calls(tab)).flatMap((call) => (call.call === "sendNow" ? [call.message] : [])),
+    ["q1"],
+  );
 });
 
 test("queued messages from other threads stay out of the tray", async () => {

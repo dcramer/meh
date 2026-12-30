@@ -7,7 +7,6 @@ struct Composer: View {
     }
 
     struct Stop {
-        let hasQueue: Bool
         let isOff: Bool
         let act: () -> Void
     }
@@ -100,14 +99,14 @@ struct Composer: View {
         if !gateway.isEmpty(draft) {
             SendButton(isOff: isOff, action: sendAll)
         } else if let stop {
-            StopButton(hasQueue: stop.hasQueue, isOff: stop.isOff, action: stop.act)
+            StopButton(isOff: stop.isOff, action: stop.act)
         }
     }
 
     @ViewBuilder
     private var sendOrStop: some View {
         if let stop, gateway.isEmpty(draft) {
-            StopButton(isWithin: true, hasQueue: stop.hasQueue, isOff: stop.isOff, action: stop.act)
+            StopButton(isWithin: true, isOff: stop.isOff, action: stop.act)
         } else {
             SendButton(isWithin: true, isOff: isOff, action: sendAll)
         }

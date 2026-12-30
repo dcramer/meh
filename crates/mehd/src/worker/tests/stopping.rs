@@ -153,10 +153,86 @@ async fn a_dev_server_runs_on_when_what_you_wrote_goes_next() {
     let mut bench = Bench::new();
     let thread = bench.works_on_one_with_two_unread(ItsAgent::MustEnd).await;
     let mut server = bench.dev_server(thread);
-    bench.worker.stop_turn(thread).await.unwrap();
+    bench.worker.interrupt(thread, vec![], false).await.unwrap();
     bench.is_settled().await;
     assert!(server.is_running());
     assert_eq!(bench.how_often_it_heard("two"), 1);
+}
+
+#[tokio::test]
+async fn stop_doesnt_send_queued_messages() {
+    for steerable in [false, true] {
+        for agent in [ItsAgent::GivesItBack, ItsAgent::DropsIt, ItsAgent::MustEnd] {
+            if !steerable && agent != ItsAgent::GivesItBack {
+                continue;
+            }
+            let case = format!("steerable={steerable}, agent={agent:?}");
+            let mut bench = Bench::new();
+            let thread = if steerable {
+                bench.works_on_one_with_two_unread(agent).await
+            } else {
+                let thread = bench.thread("one").await;
+                bench.started().await;
+                bench.say_as_a_person(thread, "two").await;
+                bench.is_settled().await;
+                thread
+            };
+            let mut server = bench.dev_server(thread);
+            bench.worker.stop_turn(thread).await.unwrap();
+            server.ends().await;
+            bench.is_settled().await;
+            let summary = bench.worker.summary(thread).unwrap();
+            assert!(!summary.as_stored().running, "{case}");
+            assert_eq!(summary.waits_for_you, Some(YouStoppedIt), "{case}");
+            assert_eq!(bench.how_turns_ended(thread), [false], "{case}");
+            assert_eq!(bench.how_often_it_heard("two"), 0, "{case}");
+            let launches = bench.fake.0.lock().unwrap().launches.len();
+            assert_eq!(launches, 1, "{case}");
+
+            bench.say_as_a_person(thread, "three").await;
+            bench.started().await;
+            assert_eq!(bench.how_often_it_heard("two"), 1, "{case}");
+            assert_eq!(bench.how_often_it_heard("three"), 1, "{case}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_queued_message_left_by_stop_can_be_sent_on_its_own() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.say_as_a_person(thread, "two").await;
+    let log = bench.worker.after(thread, 0, 100).unwrap();
+    let two = queued(&log)[0];
+    bench.worker.stop_turn(thread).await.unwrap();
+    bench.is_settled().await;
+    assert_eq!(bench.how_often_it_heard("two"), 0);
+    assert_eq!(
+        bench.worker.summary(thread).unwrap().waits_for_you,
+        Some(YouStoppedIt)
+    );
+
+    bench.worker.send_paused(thread, two).await.unwrap();
+    bench.started().await;
+    assert_eq!(bench.how_often_it_heard("two"), 1);
+    assert_eq!(bench.worker.summary(thread).unwrap().waits_for_you, None);
+
+    bench.say_as_a_person(thread, "three").await;
+    bench.worker.stop_turn(thread).await.unwrap();
+    bench.is_settled().await;
+    assert_eq!(bench.how_often_it_heard("three"), 0);
+    bench.worker.send_paused(thread, two).await.unwrap();
+    bench.is_settled().await;
+    assert_eq!(
+        bench.how_often_it_heard("three"),
+        0,
+        "a late send for a delivered message doesn't unhold a later stop"
+    );
+    assert_eq!(
+        bench.worker.summary(thread).unwrap().waits_for_you,
+        Some(YouStoppedIt)
+    );
 }
 
 #[tokio::test]
@@ -164,7 +240,7 @@ async fn what_you_wrote_goes_next_though_mehd_is_killed_before_the_session_answe
     let mut bench = Bench::new();
     let thread = bench.works_on_one_with_two_unread(ItsAgent::MustEnd).await;
     bench.fake.0.lock().unwrap().answers_after = Some(Arc::default());
-    bench.worker.stop_turn(thread).await.unwrap();
+    bench.worker.interrupt(thread, vec![], false).await.unwrap();
     bench.restart();
     bench.fake.0.lock().unwrap().answers_after = None;
     bench.restart();
@@ -299,7 +375,7 @@ async fn a_thread_stays_in_its_turn_when_you_interrupt_it_with_a_message() {
         bench.say_as_a_person(thread, "two").await;
         bench.is_settled().await;
         while bench.updates.try_recv().is_ok() {}
-        bench.worker.stop_turn(thread).await.unwrap();
+        bench.worker.interrupt(thread, vec![], false).await.unwrap();
         bench.is_settled().await;
         let mut said = vec![];
         let mut ends = vec![];
@@ -348,7 +424,7 @@ async fn while_the_session_is_asked_a_second_interrupt_changes_nothing_and_a_sto
         let thread = bench.works_on_one_with_two_unread(ItsAgent::MustEnd).await;
         let answers = Arc::new(tokio::sync::Notify::new());
         bench.fake.0.lock().unwrap().answers_after = Some(answers.clone());
-        bench.worker.stop_turn(thread).await.unwrap();
+        bench.worker.interrupt(thread, vec![], false).await.unwrap();
         let is_asked = async || !bench.fake.0.lock().unwrap().asked.is_empty();
         meh_testing::until(is_asked, |asked| *asked).await;
         let doing = || bench.worker.summary(thread).unwrap().now().doing;
@@ -379,7 +455,7 @@ async fn an_interrupted_turn_is_stopped_once_what_you_wrote_wont_go() {
     let log = bench.worker.after(thread, 0, 100).unwrap();
     let sent = queued(&log)[0];
     bench.fake.0.lock().unwrap().wont_stop = true;
-    bench.worker.stop_turn(thread).await.unwrap();
+    bench.worker.interrupt(thread, vec![], false).await.unwrap();
     bench.is_settled().await;
     let does = || {
         let summary = bench.worker.summary(thread).unwrap();
@@ -398,7 +474,7 @@ async fn an_interrupted_turn_ends_before_its_thread_is_archived() {
     let mut bench = Bench::new();
     let thread = bench.works_on_one_with_two_unread(ItsAgent::MustEnd).await;
     bench.fake.0.lock().unwrap().answers_after = Some(Arc::default());
-    bench.worker.stop_turn(thread).await.unwrap();
+    bench.worker.interrupt(thread, vec![], false).await.unwrap();
     let why = Archived::ByHand;
     bench.worker.archive(thread, why).await.unwrap();
     assert_eq!(bench.how_turns_ended(thread), [true, false]);

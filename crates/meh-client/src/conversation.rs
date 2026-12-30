@@ -41,7 +41,6 @@ use meh_link::{
         ErrorCode, Index, Listed, ScreenRef, StartThread, ThreadNews, TurnPage,
         threads::{
             AnswerQuestion, CallInlineApp, EventList, GiveSecret, ListEvents, ListTurns, ReadTurn,
-            StopThread,
         },
     },
     client::ClientError,
@@ -213,9 +212,7 @@ pub enum Wants {
     },
     Released(String),
     Closable,
-    Queues {
-        goes: bool,
-    },
+    Queues,
     System {
         less_motion: bool,
     },
@@ -723,7 +720,6 @@ pub struct Conversation<V> {
     number: Option<usize>,
     closable: bool,
     queues: bool,
-    sends_when_stopped: bool,
     computer: Option<Computer>,
     made: Option<(ThreadId, Vec<PrCardView>)>,
     screens: Option<(ThreadId, Vec<ScreenRef>)>,
@@ -844,7 +840,6 @@ impl<V: View> Conversation<V> {
             number: None,
             closable: false,
             queues: false,
-            sends_when_stopped: false,
             computer: None,
             made: None,
             screens: None,
@@ -939,10 +934,6 @@ impl<V: View> Conversation<V> {
         self.is_shown() && self.queues
     }
 
-    pub fn sends_when_stopped(&self) -> bool {
-        self.is_shown() && self.sends_when_stopped
-    }
-
     pub fn strip_height(&self) -> f32 {
         if self.is_shown() && self.strip {
             self.strip_height
@@ -996,14 +987,6 @@ impl<V: View> Conversation<V> {
                 self.tell(&WebviewMessage::ViewMode { view: next });
             }
         }
-    }
-
-    pub fn stops(&self, thread: ThreadId) -> Option<StopThread> {
-        if self.sends_when_stopped() && self.thread() == Some(thread) {
-            self.tell(&WebviewMessage::SendNow);
-            return None;
-        }
-        Some(StopThread { thread })
     }
 
     fn tell(&self, tells: &WebviewMessage) {
@@ -2086,7 +2069,6 @@ impl<V: View> Conversation<V> {
         self.opened_artifact = None;
         self.awaited_threads.clear();
         (self.closable, self.queues, self.starts) = (false, false, false);
-        self.sends_when_stopped = false;
         self.strip_height = 0.;
         self.conversation_view = ConversationView::Transcript;
         let copy = {
@@ -2704,7 +2686,6 @@ impl<V: View> Conversation<V> {
         self.brings_media.clear();
         self.lock().addresses.clear();
         (self.closable, self.queues) = (false, false);
-        self.sends_when_stopped = false;
         self.strip_height = 0.;
     }
 
@@ -2957,9 +2938,9 @@ impl<V: View> Conversation<V> {
                 self.closable = on;
                 Wants::Closable
             }
-            WebviewCall::Queues { on, goes } => {
-                (self.queues, self.sends_when_stopped) = (on, goes);
-                Wants::Queues { goes }
+            WebviewCall::Queues { on } => {
+                self.queues = on;
+                Wants::Queues
             }
             WebviewCall::Strip { height } => {
                 if self.thread() == Some(thread) {

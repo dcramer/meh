@@ -1254,26 +1254,6 @@ fn the_phone_hears_when_back_closes_something_in_the_conversation() {
 }
 
 #[test]
-fn a_page_that_crashed_has_no_queue_until_it_says_so_again() {
-    let mut bench = bench();
-    let thread = showing(&mut bench, &json!([]));
-    bench.heard();
-    let queues = |bench: &Bench| {
-        let heard = bench.heard().into_iter();
-        let told = heard.filter(|said| said["heard"] == "queues");
-        told.map(|said| said["on"] == true).collect::<Vec<_>>()
-    };
-    says(
-        &mut bench,
-        thread,
-        json!({"call": "queues", "on": true, "goes": true}),
-    );
-    assert_eq!(queues(&bench), [true]);
-    bench.ask(json!({"ask": "page_crashed"}));
-    assert_eq!(queues(&bench), [false]);
-}
-
-#[test]
 fn what_a_page_said_before_it_crashed_is_heard_first_also_after_a_lock() {
     let mut bench = bench();
     showing(&mut bench, &json!([]));

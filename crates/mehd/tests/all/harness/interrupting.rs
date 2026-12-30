@@ -3,6 +3,7 @@ use meh_proto::{
     event::{EventKind, StepStatus, TurnEnd},
     id::ThreadId,
     profile::Harness,
+    thread::WaitsForYou,
 };
 use meh_testing::{TestDir, soon_or_say, until};
 use mehd::worker::{Update, Worker};
@@ -16,7 +17,7 @@ const SECONDS_UNTIL_CLAUDE_CAN_MOVE_IT: u64 = 4;
 enum Press {
     SendNow,
     SendNowLater,
-    Square,
+    Interrupt,
     Stop,
     Nothing,
 }
@@ -67,11 +68,43 @@ async fn goes_on_with_the_message(harness: Harness, press: Press) {
         Press::SendNow | Press::SendNowLater => {
             worker.interrupt(thread, vec![], true).await.unwrap();
         }
-        Press::Square => worker.interrupt(thread, vec![], false).await.unwrap(),
+        Press::Interrupt => worker.interrupt(thread, vec![], false).await.unwrap(),
         Press::Stop => worker.stop_turn(thread).await.unwrap(),
         Press::Nothing => {}
     }
     let log = || worker.after(thread, 0, 1000).unwrap();
+    if press == Press::Stop {
+        let is_stopped = async || {
+            let log = log();
+            let ended = log.iter().any(|event| {
+                matches!(
+                    event.kind,
+                    EventKind::TurnFinished {
+                        end: TurnEnd::Interrupted,
+                        goes_on: false,
+                        ..
+                    }
+                )
+            });
+            match ended {
+                true => Ok(()),
+                false => Err(format!("{case}: {log:#?}")),
+            }
+        };
+        until(is_stopped, Result::is_ok).await.unwrap();
+        worker.settled().await;
+        assert_eq!(
+            worker.summary(thread).unwrap().waits_for_you,
+            Some(WaitsForYou::YouStoppedIt),
+            "{case}"
+        );
+        assert!(
+            bench.last_conversation_with(THE_MESSAGE).is_none(),
+            "{case}"
+        );
+        worker.delete(thread).await.unwrap();
+        return;
+    }
     let is_answered = async || {
         let log = log();
         let told = log.iter().position(|event| {
@@ -128,7 +161,7 @@ pub async fn goes_on_whatever_was_pressed(harness: Harness) {
     tokio::join!(
         goes_on_with_the_message(harness, Press::SendNow),
         goes_on_with_the_message(harness, Press::SendNowLater),
-        goes_on_with_the_message(harness, Press::Square),
+        goes_on_with_the_message(harness, Press::Interrupt),
         goes_on_with_the_message(harness, Press::Stop),
         goes_on_with_the_message(harness, Press::Nothing),
     );

@@ -937,11 +937,16 @@ impl Actor {
         edit: Option<EditId>,
     ) -> Result<()> {
         let store = &self.shared.store;
-        let is_held = store.with(|store| store.holds(self.thread, id))?;
+        let (is_held, is_waiting) = store.with(|store| {
+            Ok::<_, StoreError>((store.holds(self.thread, id)?, store.waits(self.thread, id)?))
+        })?;
         let mut local = self.next_local();
         local.edits.send(id, edit);
-        let resumes = is_held && self.hears_a_person(&mut local, false);
-        let restored = self.summary.archived.filter(|_| is_held);
+        let is_on_hold =
+            is_waiting && (local.hold.why().is_some() || self.summary.archived.is_some());
+        let releases = is_held || is_on_hold;
+        let resumes = releases && self.hears_a_person(&mut local, false);
+        let restored = self.summary.archived.filter(|_| releases);
         let restored = restored.map(|_| EventKind::Restored);
         let resumed = resumes.then_some(EventKind::Resumed);
         let sent = is_held.then_some(EventKind::MessageHeld { id, held: false });

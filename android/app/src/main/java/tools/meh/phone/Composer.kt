@@ -132,7 +132,7 @@ fun Composer(
                     if (types) {
                         TypeBox(gateway, draft, project, prompt, most, box, focus) {
                             if (stop != null && !hasSomething) {
-                                StopButton(gateway.hasQueue, stop.isOff, isWithin = true, stop.act)
+                                StopButton(stop.isOff, isWithin = true, stop.act)
                             } else {
                                 SendButton(isOff, isWithin = true, ::sendAll)
                             }
@@ -161,7 +161,7 @@ fun Composer(
                 ) {
                     Box(Modifier.padding(start = besideTalk)) {
                         if (hasSomething || stop == null) SendButton(isOff, action = ::sendAll)
-                        else StopButton(gateway.hasQueue, stop.isOff, action = stop.act)
+                        else StopButton(stop.isOff, action = stop.act)
                     }
                 }
             }

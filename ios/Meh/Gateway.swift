@@ -561,7 +561,6 @@ final class Gateway {
     var isSynced = false
     private(set) var newNeedsProject = false
     var pageWaiting: [String: String] = [:]
-    var hasQueue = false
     var toasts: [Toast] = []
     var coveringSheets = 0
     var isToastsVisible = false
@@ -1115,10 +1114,8 @@ final class Gateway {
         case "waiting":
             if let thread = said["thread"] as? String, let waiting = said["waiting"] as? String {
                 pageWaiting[thread] = waiting
-                if waiting == "loading" { hasQueue = false }
             }
         case "reply": hearReply(said)
-        case "queues": hasQueue = said["on"] as? Bool ?? false
         case "open_link", "copy":
             if let ask = PageAsk(said) { pageAsked?(ask) }
         case "savings": savings = Self.read(SavingsHeard.self, from: data)?.savings ?? []

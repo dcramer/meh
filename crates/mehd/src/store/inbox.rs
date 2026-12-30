@@ -339,19 +339,14 @@ fn hold_after_the_stop(
     local: Local,
     items: &[meh_thread::QueuedItem],
 ) -> Result<Hold> {
-    let Local {
-        mut hold,
-        began_with,
-        ..
-    } = local;
+    let Local { mut hold, .. } = local;
     if !hold.is_stopping() {
         return Ok(hold);
     }
-    let mut query = db.prepare_cached(
-        "SELECT id FROM inbox WHERE thread = ?1 AND state = 'handed' AND handover = ?2",
-    )?;
-    let began_it = query.query_map(params![thread.to_string(), began_with], |row| row.get(0))?;
-    hold.stays(began_it.collect::<rusqlite::Result<Vec<String>>>()?);
+    let mut query =
+        db.prepare_cached("SELECT id FROM inbox WHERE thread = ?1 AND state = 'handed'")?;
+    let handed = query.query_map([thread.to_string()], |row| row.get(0))?;
+    hold.stays(handed.collect::<rusqlite::Result<Vec<String>>>()?);
     hold.is_over(items);
     Ok(hold)
 }

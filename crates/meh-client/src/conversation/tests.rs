@@ -1533,23 +1533,6 @@ async fn an_attachment_thats_open_goes_when_its_thread_expires_unless_it_was_pas
 }
 
 #[tokio::test]
-async fn a_stop_sends_whats_waiting_only_in_the_thread_whose_messages_wait() {
-    let mut threads = Threads::new();
-    let [here, elsewhere] = ["a", "b"].map(|title| threads.thread(title, |_| {}));
-    let mut bench = bench(threads);
-    bench.ready();
-    bench.shows(here, vec![skips(1, 1)]);
-    for goes in [false, true, false] {
-        bench.says(json!({"call": "queues", "on": true, "goes": goes}));
-        let stops = bench.page.stops(here);
-        assert_eq!(stops, (!goes).then_some(StopThread { thread: here }));
-        assert_eq!(bench.told("sendNow").len(), usize::from(goes));
-        let stops = bench.page.stops(elsewhere);
-        assert_eq!(stops, Some(StopThread { thread: elsewhere }));
-    }
-}
-
-#[tokio::test]
 async fn the_page_hears_who_is_out_of_reach_and_nothing_once_its_back() {
     let mut threads = Threads::new();
     let worker = threads.worker;

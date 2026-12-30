@@ -1311,10 +1311,7 @@ impl Actor {
                 };
             }
             Ask::PageCrashed { of } => match of {
-                None => {
-                    self.page.crashed();
-                    self.tell(json!({"heard": "queues", "on": false}));
-                }
+                None => self.page.crashed(),
                 Some(PageOf::Html) => {
                     self.html.crashed();
                     self.dirty = true;

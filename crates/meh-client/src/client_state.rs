@@ -486,7 +486,6 @@ impl ClientState {
         let thread = told.thread();
         if matches!(&told, ToThread::StopThread(_)) {
             self.stopping.insert(thread);
-            self.outbox.stopped(thread);
         }
         if self.outbox.put_away(&told, &self.index, now_ms()) {
             return self.send_what_waits();
@@ -1252,7 +1251,7 @@ impl ClientState {
         };
         self.takes_the_draft_of(id, origin);
         if self.stopping.contains(&thread) {
-            self.outbox.stopped(thread);
+            self.outbox.unqueue(id);
         }
         self.has_changed = true;
         Some(id)
@@ -1272,7 +1271,7 @@ impl ClientState {
                 .say_from_artifact(gateway, artifact, thread, listed, text.into(), now_ms());
         self.takes_the_draft_of(id, origin);
         if self.stopping.contains(&thread) {
-            self.outbox.stopped(thread);
+            self.outbox.unqueue(id);
         }
         self.has_changed = true;
         Some(id)
@@ -2073,5 +2072,37 @@ pub(crate) mod tests {
         assert_eq!(its.waits, Some(format!("Waiting for {name}")));
         board.hears(news(vec![]));
         assert_eq!(board.answering(thread), None);
+    }
+
+    #[tokio::test]
+    async fn stop_keeps_earlier_outbox_messages_queued_and_unqueues_what_comes_after() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |summary| {
+            let seq = summary.seq + 1;
+            summary
+                .apply(&meh_proto::event::Event {
+                    seq,
+                    at_ms: 1,
+                    kind: meh_proto::event::EventKind::TurnStarted,
+                })
+                .unwrap();
+        });
+        let (mut board, _happened) = board(bench);
+        let before = board.write(thread, vec![Block::text("before")]).unwrap();
+        let is_queued = |board: &ClientState, id| {
+            board
+                .outbox()
+                .rows(thread, &board.index, "atlas", true)
+                .into_iter()
+                .find(|row| row.id == id)
+                .unwrap()
+                .queued
+        };
+        assert!(is_queued(&board, before));
+        board.tell(meh_link::api::threads::StopThread { thread });
+        assert!(is_queued(&board, before), "written before Stop");
+        let after = board.write(thread, vec![Block::text("after")]).unwrap();
+        assert!(is_queued(&board, before), "still queued");
+        assert!(!is_queued(&board, after), "written after Stop");
     }
 }

@@ -14,7 +14,7 @@ import { type Reason, asks, waitingFor } from "./formatters.ts";
 
 export type Does = "running" | "paused" | "starting" | "idle";
 
-const WHEN: Record<Does, string> = { running: "after its current step", paused: "when it picks up again", starting: "next", idle: "next" };
+const WHEN: Record<Does, string> = { running: "after its current step", paused: "when it picks up again", starting: "next", idle: "when you send again" };
 
 type Settled = Extract<Tell, { tell: "settled" }>;
 
@@ -32,14 +32,14 @@ export class Tray {
   #does: Does = "idle";
   #drag: Drag;
   #changed: () => void;
-  #shown: (on: boolean, goes: boolean) => void;
+  #shown: (on: boolean) => void;
   #sendNow: (ids: Id[], shown: Id[], keepsWhatRuns: boolean) => void;
-  #told = "";
+  #told = false;
   #reason = new ReasonLine();
   #explained: string | null = null;
   #enterSends: () => boolean;
 
-  constructor(send: Send, changed: () => void, shown: (on: boolean, goes: boolean) => void, sendNow: (ids: Id[], shown: Id[], keepsWhatRuns: boolean) => void, enterSends: () => boolean) {
+  constructor(send: Send, changed: () => void, shown: (on: boolean) => void, sendNow: (ids: Id[], shown: Id[], keepsWhatRuns: boolean) => void, enterSends: () => boolean) {
     this.#sendNow = sendNow;
     this.#enterSends = enterSends;
     this.#send = send;
@@ -207,13 +207,12 @@ export class Tray {
     this.#card.classList.toggle("has-both", visible.length > 0 && !!this.#goal?.isShown);
     this.#sheet.show(visible.length ? summaryOf(visible) : null);
     if (this.#isOneLine && visible.some((row) => row.isEditing)) this.#sheet.drawer.open();
-    const goes = visible.length > 0 && this.#going.length > 0;
     this.el.hidden = isEmpty && this.#reason.el.hidden;
     this.el.classList.toggle("alone", isEmpty);
-    const told = `${isEmpty} ${goes}`;
-    if (this.#told === told) return;
-    this.#told = told;
-    this.#shown(!isEmpty, goes);
+    const on = !isEmpty;
+    if (this.#told === on) return;
+    this.#told = on;
+    this.#shown(on);
   }
 
   get #going(): Queued[] {
@@ -233,7 +232,8 @@ export class Tray {
     const isOffered = this.#does === "running" || this.#does === "starting";
     const isReady = this.#does === "running" && !this.#isSendingNow;
     this.#sheet.offerToSend(this.#going.length > 0 && isOffered && label, isReady);
-    for (const row of this.#rows.values()) row.offerToSend(isOffered && !this.#isOneLine && label, isReady);
+    const isIdle = this.#does === "idle";
+    for (const row of this.#rows.values()) row.offerToSend(isOffered && !this.#isOneLine && label, isReady, isIdle);
   }
 
   #drop(node: HTMLElement, next: Element | null) {
@@ -311,6 +311,7 @@ class TrayRow {
   #more = "";
   #shown = "";
   #isHeld = false;
+  #isIdle = false;
   #asks = false;
   #sent: string | null = null;
   #now: HTMLButtonElement;
@@ -396,10 +397,12 @@ class TrayRow {
     this.#waits.classList.toggle("explained", by !== null && by === this.#unsent?.waits_for);
   }
 
-  offerToSend(label: string | false, isReady: boolean) {
+  offerToSend(label: string | false, isReady: boolean, isIdle: boolean) {
+    this.#isIdle = isIdle;
     this.#now.hidden = !label || this.#unsent !== undefined || this.#isHeld;
     this.#now.disabled = !isReady;
     if (label) name(this.#now, label);
+    this.#again.hidden = this.#unsent?.not_sent == null && !this.#isHeld && !(isIdle && this.#unsent === undefined);
   }
 
   show({ content, seq, unsent, held = false, replyTo }: Queued) {
@@ -440,7 +443,7 @@ class TrayRow {
     const more = [state, pictures && count(pictures, "image"), files && count(files, "file")].filter(Boolean).join(" · ");
     this.#more = more;
     if (!this.#isAnswer) this.#note.textContent = more;
-    this.#again.hidden = unsent?.not_sent == null && !held;
+    this.#again.hidden = unsent?.not_sent == null && !held && !(this.#isIdle && unsent === undefined);
     this.#paused.hidden = !held;
     this.el.classList.toggle("held", held);
     this.el.classList.toggle("unsent", unsent?.not_sent != null);

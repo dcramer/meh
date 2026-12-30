@@ -610,7 +610,6 @@ struct SendButton: View {
 
 struct StopButton: View {
     var isWithin = false
-    let hasQueue: Bool
     let isOff: Bool
     let action: () -> Void
 
@@ -620,7 +619,7 @@ struct StopButton: View {
         }
         .buttonStyle(RoundStyle(isMain: isWithin, isWithin: isWithin))
         .disabled(isOff)
-        .accessibilityLabel(hasQueue ? "Send what's waiting now" : "Stop")
+        .accessibilityLabel("Stop")
         .named("Stop")
     }
 }

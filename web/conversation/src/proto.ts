@@ -129,7 +129,7 @@ export type Call =
   | { "call": "key", key: string, ctrl: boolean, meta: boolean, alt: boolean, shift: boolean }
   | { "call": "released", key: string }
   | { "call": "closable", on: boolean }
-  | { "call": "queues", on: boolean, goes: boolean }
+  | { "call": "queues", on: boolean }
   | { "call": "strip", height: number }
   | { "call": "system", lessMotion: boolean }
   | { "call": "pressed" }
@@ -601,7 +601,6 @@ export type Tell =
   | { "tell": "find", seq: number, words: Array<string> }
   | { "tell": "settled", about: About, message: Id | null, ended: Ended }
   | { "tell": "media", file: string, comes: Comes }
-  | { "tell": "sendNow" }
   | { "tell": "latest" }
   | { "tell": "copyMessage" }
   | { "tell": "replyToMessage" }

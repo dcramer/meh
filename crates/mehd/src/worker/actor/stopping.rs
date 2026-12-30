@@ -24,11 +24,6 @@ impl Actor {
         if self.is_running() && self.first_unread_handover().is_some() {
             self.catch_up().await;
         }
-        let is_by_you = why == WaitsForYou::YouStoppedIt;
-        let was_interrupting = self.next_local().interrupt.is_some();
-        if is_by_you && !was_interrupting && self.has_a_person_to_go_on_for() {
-            return self.interrupt(vec![], false).await;
-        }
         let (is_running, is_in_use) = (self.is_running(), self.process.is_in_use());
         let is_starting = self.process.is_starting();
         let is_stopped_already = self.summary.as_stored().due && self.local.hold.is_stopping();
@@ -48,8 +43,7 @@ impl Actor {
         let mut read = vec![];
         if is_running {
             let mut local = before.clone();
-            let had_begun = is_in_use || self.was_told();
-            read = self.stops_for(why, had_begun, &mut local);
+            read = self.stops_for(why, &mut local);
             self.keep(local);
         }
         if is_running && is_in_use {
@@ -91,7 +85,7 @@ impl Actor {
         let mut local = self.next_local();
         let mut change = self.clear_background_work(Some("Stopped this in the background"));
         if !is_running {
-            read = self.stops_for(why, self.was_told(), &mut local);
+            read = self.stops_for(why, &mut local);
         }
         change.items.extend(read);
         if is_about_to {
@@ -104,19 +98,15 @@ impl Actor {
         Ok(())
     }
 
-    fn stops_for(
-        &mut self,
-        why: WaitsForYou,
-        had_begun: bool,
-        local: &mut Local,
-    ) -> Vec<ItemChange> {
-        let holds_all = why == WaitsForYou::YouStoppedIt && local.interrupt.is_some();
+    fn stops_for(&mut self, why: WaitsForYou, local: &mut Local) -> Vec<ItemChange> {
         let waiting = self.thread_inbox_items();
-        local.hold.stop(why, had_begun && !holds_all, &waiting);
-        if holds_all {
-            let handed = self.handed.iter().flat_map(|it| self.told_in(it));
-            local.hold.stays(handed.map(|item| item.id));
-        }
+        local.hold.stop(why, &waiting);
+        let handed = self
+            .handed
+            .iter()
+            .chain(&local.just_heard)
+            .flat_map(|it| self.told_in(it));
+        local.hold.stays(handed.map(|item| item.id));
         self.drops_its_interrupt(local)
     }
 
@@ -310,10 +300,7 @@ impl Actor {
             in_doubt.retain(|it| *it != handover);
             if matches!(item, ItemChange::ComeBack { .. }) {
                 let told = self.told_in(handover);
-                let began_it = local.began_with.as_ref() == Some(handover);
-                if began_it || self.first_unread_handover() != Some(handover) {
-                    local.hold.stays(told.iter().map(|item| item.id.clone()));
-                }
+                local.hold.stays(told.iter().map(|item| item.id.clone()));
                 waiting.extend(told);
             }
         }

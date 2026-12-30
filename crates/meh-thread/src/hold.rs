@@ -71,14 +71,11 @@ impl Hold {
         self.next_turn_is_free = false;
     }
 
-    pub fn stop(&mut self, why: WaitsForYou, had_begun: bool, waiting: &[QueuedItem]) {
-        let goes_after_it = had_begun && (self.waits_for_you.is_none() || self.is_stopping());
+    pub fn stop(&mut self, why: WaitsForYou, waiting: &[QueuedItem]) {
         self.set(why);
         let stop = self.stop.get_or_insert_default();
         stop.why = self.waits_for_you;
-        if !goes_after_it {
-            stop.stays = waiting.iter().map(|item| item.id.clone()).collect();
-        }
+        self.stays(waiting.iter().map(|item| item.id.clone()));
     }
 
     pub fn archive(&mut self, why: Archived) {
@@ -92,7 +89,11 @@ impl Hold {
 
     pub fn stays(&mut self, came_back: impl IntoIterator<Item = String>) {
         if let Some(stop) = &mut self.stop {
-            stop.stays.extend(came_back);
+            for id in came_back {
+                if !stop.stays.contains(&id) {
+                    stop.stays.push(id);
+                }
+            }
         }
     }
 

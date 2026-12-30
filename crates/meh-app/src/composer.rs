@@ -23,7 +23,7 @@ use meh_client::{
     spaces,
     speech::{TranscriptBuffer, Vocabulary},
 };
-use meh_link::shared::Where;
+use meh_link::{api::threads::StopThread, shared::Where};
 use meh_proto::{
     event::ModelChoice,
     id::{DeviceId, FileId, ProfileId, SpaceId, ThreadId},
@@ -555,14 +555,8 @@ impl Shell {
             .filter(|_| showing_chat && self.is_composer_empty(cx) && (here || !is_typing))
     }
 
-    fn sends_when_stopped(&self, cx: &App) -> bool {
-        matches!(self.at, At::Thread(_)) && self.page.read(cx).sends_when_stopped()
-    }
-
     pub fn stop(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        if let Some(stops) = self.page.read(cx).stops(thread) {
-            self.tell(stops, cx);
-        }
+        self.tell(StopThread { thread }, cx);
     }
 
     fn has_a_queue(&self, cx: &App) -> bool {

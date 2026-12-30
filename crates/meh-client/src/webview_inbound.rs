@@ -316,7 +316,6 @@ pub enum WebviewCall {
     },
     Queues {
         on: bool,
-        goes: bool,
     },
     Strip {
         height: f32,

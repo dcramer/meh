@@ -46,11 +46,6 @@ impl Shell {
 
     fn render_stop(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let tip = if self.sends_when_stopped(cx) {
-            "Send what's waiting now. Or press Esc twice"
-        } else {
-            "Stop. Or press Esc twice"
-        };
         div()
             .id("stop")
             .role(Role::Button)
@@ -65,7 +60,7 @@ impl Shell {
             .bg(look.text)
             .ring_outside(&look)
             .cursor_pointer()
-            .tooltip(ui::tip(tip, &self.holes))
+            .tooltip(ui::tip("Stop. Or press Esc twice", &self.holes))
             .child(ui::stop_mark(look.ink))
             .on_click(cx.listener(move |shell, click: &ClickEvent, window, cx| {
                 shell.composer.focus(window, cx);
@@ -188,11 +183,11 @@ impl Shell {
         let (beside, main) = match running {
             Some(thread) if empty => {
                 let asks = asks_to_stop.then(|| {
-                    let what = match self.sends_when_stopped(cx) {
-                        true => "Esc again to send now",
-                        false => "Esc again to stop",
-                    };
-                    div().flex_none().px(px(6.)).child(what).into_any_element()
+                    div()
+                        .flex_none()
+                        .px(px(6.))
+                        .child("Esc again to stop")
+                        .into_any_element()
                 });
                 (asks, self.render_stop(thread, cx))
             }

@@ -25,7 +25,7 @@ use meh_link::{
         automations::DismissAutomationFindings,
         threads::{
             ArchiveThread, ChooseModel, DetachThread, MarkUnread, PinThread, RenameThread,
-            RestoreThread,
+            RestoreThread, StopThread,
         },
     },
     habitat::HabitatRequirement,
@@ -294,7 +294,7 @@ impl Actor {
                     self.toast_cant(&why);
                 }
             }
-            Wants::Queues { goes } => self.tell(json!({"heard": "queues", "on": goes})),
+            Wants::Queues => {}
             Wants::Place(_) => self.you.scrolls(Instant::now()),
             Wants::Pressed | Wants::Key { .. } => self.you.uses(),
             Wants::DiscussAutomationFinding(run) => {
@@ -405,10 +405,7 @@ impl Actor {
             }
             Does::Restore => RestoreThread { thread }.into(),
             Does::Detach => DetachThread { thread, was: None }.into(),
-            Does::Stop => match self.page.stops(thread) {
-                Some(stops) => stops.into(),
-                None => return,
-            },
+            Does::Stop => StopThread { thread }.into(),
             Does::Pin { pinned } => PinThread { thread, pinned }.into(),
             Does::Rename { title } => RenameThread {
                 thread,

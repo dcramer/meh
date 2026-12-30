@@ -172,7 +172,7 @@ struct ThreadScreen: View {
         Composer(
             draft: thread, prompt: info?.prompt ?? "Reply", most: 6, skills: skills, canSend: !sending,
             stop: info?.stoppable == true && !sending
-                ? .init(hasQueue: gateway.hasQueue, isOff: justSent || stopping, act: stop) : nil,
+                ? .init(isOff: justSent || stopping, act: stop) : nil,
             send: send)
     }
 

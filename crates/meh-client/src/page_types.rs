@@ -973,7 +973,6 @@ fn tells() -> String {
             message: Some(id(1)),
             ended: Ended::Taken,
         },
-        WebviewMessage::SendNow,
         WebviewMessage::Latest,
         WebviewMessage::CopyMessage,
         WebviewMessage::ReplyToMessage,

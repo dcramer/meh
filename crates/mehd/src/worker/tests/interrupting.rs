@@ -436,7 +436,9 @@ async fn a_thread_that_stops_another_stops_it() {
     bench.worker.stop_turn_for_a_thread(thread).await.unwrap();
     bench.is_settled().await;
     assert_eq!(bench.how_turns_ended(thread), [false]);
-    assert_eq!(bench.how_often_it_heard("two"), 1, "a person's still goes");
+    assert_eq!(bench.how_often_it_heard("two"), 0);
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.waits_for_you, Some(WaitsForYou::AThreadStoppedIt));
 }
 
 #[tokio::test(start_paused = true)]

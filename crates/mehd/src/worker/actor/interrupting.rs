@@ -56,17 +56,6 @@ impl Actor {
         unread.any(|item| item.is_one_of(messages))
     }
 
-    pub(super) fn has_a_person_to_go_on_for(&self) -> bool {
-        let local = self.next_local();
-        if !self.is_at_work() || local.hold.why().is_some() || local.hold.is_stopping() {
-            return false;
-        }
-        let handed = self.unread_since_it_began();
-        let handed = handed.iter().flat_map(|handover| self.told_in(handover));
-        let mut all = self.waiting_items().into_iter().chain(handed);
-        all.any(|item| item.starts && item.what(&[]).is_from_a_person())
-    }
-
     pub(super) fn told_in(&self, handover: &str) -> Vec<Item> {
         let store = &self.shared.store;
         let told = store.with(|store| store.told_in(self.thread, handover));

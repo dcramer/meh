@@ -20,8 +20,7 @@ Because a thread runs one turn at a time, anything you send while the agent is b
 step. You can edit, reorder, or remove queued messages before the agent receives them.
 
 **Send now** interrupts the agent and delivers your queued message right away, moving a running command to the background when
-the agent supports that. **Stop**, or pressing Esc twice, cuts off the current turn instead. If you have queued messages
-waiting, **Stop** cuts off what's running and hands those messages to the agent rather than leaving the thread idle.
+the agent supports that. **Stop**, or pressing Esc twice, cuts off the current turn instead, leaving any queued messages waiting.
 
 If the agent left a background process running, such as a dev server, it stays listed at the bottom of the conversation where
 you can stop it on its own. Type `$` or `/` to [ask for a skill by name](/docs/skills/#asking-for-a-skill-by-name).
