@@ -1,5 +1,6 @@
 package tools.meh.phone
 
+import android.view.WindowManager.LayoutParams
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -117,6 +119,9 @@ fun drawn(words: String): DrawnWords {
     return remember(words, quiet) { DrawnWords(words, markers(words), quiet) }
 }
 
+private const val BEHIND_THE_KEYBOARD =
+    LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_ALT_FOCUSABLE_IM
+
 private class Reviewing(val skill: JSONObject, val words: String, val at: JSONObject, val written: String)
 
 @Composable
@@ -147,6 +152,7 @@ fun MessageField(
     val choices = menu?.rows("choices").orEmpty()
     val usage = menu?.obj("usage")
     var chosen by remember(menu) { mutableIntStateOf(menu?.optInt("likely", -1) ?: -1) }
+    var dismissedStart by remember(draft) { mutableStateOf<Int?>(null) }
     var reviewing by remember(draft) { mutableStateOf<Reviewing?>(null) }
 
     val scroll = rememberScrollState()
@@ -195,6 +201,11 @@ fun MessageField(
         if (next.text != words) gateway.type(draft, next.text)
     }
 
+    fun dismiss() {
+        dismissedStart = menu?.optInt("start")
+        menu = null
+    }
+
     fun pick(choice: JSONObject) {
         val at = menu ?: return
         menu = null
@@ -210,16 +221,21 @@ fun MessageField(
     }
 
     LaunchedEffect(cursor, words, project, gateway.skillsHeard, gateway.standing, gateway.start) {
-        if (cursor == null) return@LaunchedEffect
+        if (cursor == null) {
+            dismissedStart = null
+            return@LaunchedEffect
+        }
         val ask = json("ask" to "skills", "text" to words, "cursor" to words.byteOffset(cursor))
         if (project == null) ask.put("thread", draft) else ask.put("project", project)
-        menu = try {
+        val read = try {
             gateway.request(ask) as? JSONObject
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
             null
         }
+        if (dismissedStart != read?.optInt("start")) dismissedStart = null
+        menu = read.takeIf { dismissedStart == null }
     }
 
     Box {
@@ -234,7 +250,7 @@ fun MessageField(
                     when (event.key) {
                         Key.DirectionUp -> chosen = (if (chosen <= 0) count else chosen) - 1
                         Key.DirectionDown -> chosen = (chosen + 1) % count
-                        Key.Escape -> menu = null
+                        Key.Escape -> dismiss()
                         Key.Enter, Key.Tab -> {
                             if (choice == null || event.key == Key.Enter && choice.bool("is_typed")) {
                                 return@onPreviewKeyEvent false
@@ -258,7 +274,7 @@ fun MessageField(
             }
         )
         if (choices.isNotEmpty() || usage != null) {
-            SkillList(usage, choices, chosen, skillsAbove, { menu = null }, ::pick)
+            SkillList(usage, choices, chosen, skillsAbove, ::dismiss, ::pick)
         }
         reviewing?.let { SkillReview(gateway, it.skill, { reviewing = null }) { isOn(it) } }
     }
@@ -283,7 +299,7 @@ private fun SkillList(
         }
     }
     val hasMarks = choices.any { it.obj("review") != null }
-    Popup(above, onDismissRequest = dismiss) {
+    Popup(above, onDismissRequest = dismiss, properties = PopupProperties(flags = BEHIND_THE_KEYBOARD)) {
         val rows = rememberLazyListState()
         LaunchedEffect(chosen) { if (chosen >= 0) rows.scrollToItem(if (usage != null && chosen > 0) chosen + 1 else chosen) }
         LazyColumn(
