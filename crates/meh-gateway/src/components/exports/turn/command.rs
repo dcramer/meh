@@ -94,9 +94,11 @@ const WRAPPERS: [Wrapper; 16] = [
     ),
 ];
 
-const RUNS_ANOTHER: [(&str, &str); 9] = [
+const RUNS_ANOTHER: [(&str, &str); 11] = [
     ("bun", "x"),
     ("bundle", "exec"),
+    ("mise", "exec"),
+    ("mise", "x"),
     ("npm", "exec"),
     ("pdm", "run"),
     ("pnpm", "dlx"),
@@ -261,11 +263,13 @@ const OF_UV: Options = &[
     "--quiet",
 ];
 const FOR_ANOTHER: Options = &[
+    "--cd",
     "--extra",
     "--group",
     "--package",
     "--python",
     "--with",
+    "-C",
     "-p",
 ];
 
