@@ -1735,6 +1735,7 @@ impl Shell {
                         hub.types(&of, &next, cx);
                     });
                     self.follow_draft(window, cx);
+                    self.let_go_of_page(cx);
                     self.composer.focus(window, cx);
                 }
             }
@@ -1938,6 +1939,7 @@ impl Shell {
                 cx,
             );
         });
+        self.let_go_of_page(cx);
         self.composer.focus(window, cx);
         cx.notify();
     }
@@ -1958,6 +1960,14 @@ impl Shell {
             return;
         }
         if !self.has_just_opened_over() && self.leave_over(window, cx) {
+            cx.notify();
+        }
+        self.page_took_focus(window, cx);
+    }
+
+    pub fn page_took_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.covers_pages(KeySource::ExtensionPage, cx) && !self.focus.is_focused(window) {
+            self.focus.focus(window, cx);
             cx.notify();
         }
     }

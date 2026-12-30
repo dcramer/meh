@@ -662,6 +662,13 @@ impl Shell {
             }
             CardEvent::KeyUpInPage(key) => self.talk_key_was_released(key, cx),
             CardEvent::CoverPressed => self.a_page_was_pressed(window, cx),
+            CardEvent::PagePressed => {
+                if !self.is_on_main_tab() {
+                    self.pin_active_preview(cx);
+                }
+                self.is_used_in_a_page(cx);
+                self.page_took_focus(window, cx);
+            }
             CardEvent::PageUsed => {
                 if !self.is_on_main_tab() {
                     self.pin_active_preview(cx);

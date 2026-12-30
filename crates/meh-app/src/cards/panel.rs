@@ -826,7 +826,7 @@ impl PanelView {
                 });
             }
             PageAction::KeyUp(key) => cx.emit(CardEvent::KeyUpInPage(key.to_lowercase())),
-            PageAction::PointerDown => cx.emit(CardEvent::PageUsed),
+            PageAction::PointerDown => cx.emit(CardEvent::PagePressed),
             PageAction::CoverPressed => {
                 cx.emit(CardEvent::PageUsed);
                 cx.emit(CardEvent::CoverPressed);

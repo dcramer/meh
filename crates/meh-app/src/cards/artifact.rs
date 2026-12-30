@@ -1831,7 +1831,7 @@ impl ArtifactCardView {
                 cx.emit(CardEvent::CoverPressed);
             }
             ArtifactAction::PointerDown => {
-                cx.emit(CardEvent::PageUsed);
+                cx.emit(CardEvent::PagePressed);
             }
         }
     }

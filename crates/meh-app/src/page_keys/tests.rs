@@ -17,6 +17,7 @@ const STOPS: &str = "page_keys::tests::an_extension_cannot_stop_an_agent";
 const OTHER_THREAD: &str = "page_keys::tests::an_edit_is_only_for_the_thread_it_was_for";
 const KEYBOARD: &str = "page_keys::tests::a_key_that_does_nothing_leaves_the_keyboard";
 const PRESS: &str = "page_keys::tests::only_a_press_beside_what_is_open_closes_it";
+const PAGE_FOCUS: &str = "page_keys::tests::pressing_a_page_blurs_the_composer";
 const TALK: &str = "page_keys::tests::a_page_can_stop_you_talking_but_not_start_it";
 const FORWARDED_ENTER: &str =
     "page_keys::tests::forwarded_enter_does_not_replace_selected_text_with_newline";
@@ -312,6 +313,38 @@ fn a_key_that_does_nothing_leaves_the_keyboard() {
         assert!(its.is_in_the_composer(cx));
         assert_eq!(its.typed(cx), "a");
     });
+}
+
+#[test]
+fn pressing_a_page_blurs_the_composer() {
+    runs_in_a_window(
+        PAGE_FOCUS,
+        Scenario::default(),
+        async |shell, window, cx| {
+            let its = Its { shell, window };
+            draws(2, window, cx).await;
+            assert!(its.is_in_the_composer(cx));
+
+            its.does(cx, |shell, window, cx| shell.a_page_was_pressed(window, cx));
+            draws(2, window, cx).await;
+            assert!(
+                !its.is_in_the_composer(cx),
+                "clicking inside the conversation page must blur the composer"
+            );
+
+            its.conversation_sends("a", false, cx).await;
+            assert!(its.is_in_the_composer(cx));
+            assert_eq!(its.typed(cx), "a");
+
+            its.extension_sends(PageAction::PointerDown, cx).await;
+            assert!(!its.is_in_the_composer(cx));
+
+            its.asks(cx).await;
+            its.extension_sends(PageAction::PointerDown, cx).await;
+            assert!(its.is_asking(cx));
+            assert!(its.does(cx, |shell, window, _| shell.list_focus.is_focused(window)));
+        },
+    );
 }
 
 #[test]

@@ -286,7 +286,10 @@ impl Shell {
                 self.key_from_page(KeySource::ExtensionPage, key, modifiers, window, cx);
             }
             PageAction::KeyUp(key) => self.talk_key_was_released(&key.to_lowercase(), cx),
-            PageAction::PointerDown => self.is_used_in_a_page(cx),
+            PageAction::PointerDown => {
+                self.is_used_in_a_page(cx);
+                self.page_took_focus(window, cx);
+            }
             PageAction::CoverPressed => {
                 self.is_used_in_a_page(cx);
                 self.a_page_was_pressed(window, cx);
