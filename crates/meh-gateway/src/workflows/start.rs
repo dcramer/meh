@@ -1,7 +1,7 @@
 use super::{cleanup, connectors_skills, install_telemetry, permissions, sync};
 use crate::{
     Components, Core, Keep, Result, View, While,
-    base::Tx,
+    base::{GatewayStorage, Tx},
     components::{
         agents::{self, OpenAi},
         automations, connectors, exports, extensions, github, living_artifacts, members,
@@ -14,7 +14,6 @@ use crate::{
 };
 use meh_daemon_common::{agent_releases::ReleaseSources, internet::Internet};
 use meh_link::keys::DeviceKey;
-use std::path::Path;
 
 pub struct From {
     pub internet: Internet,
@@ -24,7 +23,12 @@ pub struct From {
     pub key: DeviceKey,
 }
 
-pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Components> {
+pub fn load(
+    tx: &Tx,
+    usage: usage::Book,
+    storage: &GatewayStorage,
+    from: From,
+) -> Result<Components> {
     let From {
         internet,
         openai,
@@ -38,21 +42,21 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
         automations: automations::State::load(),
         connectors: connectors::load(tx, internet.clone())?,
         exports: exports::load()?,
-        extensions: extensions::load(tx, &apps, home)?,
+        extensions: extensions::load(tx, &apps, storage)?,
         github: github::load(tx)?,
-        living_artifacts: living_artifacts::State::load(tx, home)?,
+        living_artifacts: living_artifacts::State::load(tx, storage)?,
         members: members::load(tx)?,
         flags: flags::load(tx)?,
         notifications: notifications::load(tx, key)?,
         programs: programs::load(tx, newest)?,
         projects: projects::load(tx)?,
         sign_ins: sign_ins::State::load(tx, internet, apps.with_a_secret())?,
-        skills: skills::load(tx, home, connectors_skills::PROVIDER)?,
+        skills: skills::load(tx, storage, connectors_skills::PROVIDER)?,
         spaces: spaces::load(tx)?,
         space_clients: space_clients::State::default(),
         streams: streams::State::default(),
         threads: threads::load(tx)?,
-        updates: updates::load(tx, home)?,
+        updates: updates::load(tx, storage)?,
         usage,
         todos: todos::load(tx)?,
         views: views::load(tx)?,

@@ -4,9 +4,12 @@ use super::{
     model::{AS_IT_WAS, Entry, Failed, InUse, Source, WITH_ITS_ACCOUNT},
     store,
 };
-use crate::{Result, base::Tx, log_error};
+use crate::{
+    Result,
+    base::{GatewayStorage, Tx},
+    log_error,
+};
 use meh_daemon_common::{
-    home::Home,
     mcp::skills::{Resources, Served},
     packs::{
         LARGEST_WRITTEN, Pack, Packed, Saved,
@@ -14,7 +17,6 @@ use meh_daemon_common::{
         listed::Version,
         sum_of,
     },
-    update::rollback,
 };
 use meh_link::{
     build::unpack_at_most,
@@ -229,13 +231,13 @@ fn of_a_connector(root: &Path, whose: ToolOwner, its: Agreed, mark: &str) -> io:
     approved(root, &SkillOrigin::Connector(whose), &copy, mark, is)
 }
 
-pub(super) fn take_over(tx: &Tx, home: &Path) -> Result<()> {
+pub(super) fn take_over(tx: &Tx, storage: &GatewayStorage) -> Result<()> {
     let before = Before(store::from_before(tx)?);
     if before.0.is_empty() {
-        forget_files(home);
+        forget_files(storage);
         return Ok(());
     }
-    let root = home.join("skills");
+    let root = storage.skills_root();
     let mut all = Sources::new();
     let mut in_use = before.all::<String, Repository>("in_use");
     for (repository, Picks { picked }) in before.all("skills") {
@@ -264,12 +266,13 @@ pub(super) fn take_over(tx: &Tx, home: &Path) -> Result<()> {
     Ok(store::forgets_before(tx)?)
 }
 
-fn forget_files(home: &Path) {
-    if rollback::is_on_trial(&Home(home.to_owned())) {
+fn forget_files(storage: &GatewayStorage) {
+    if storage.is_on_trial() {
         return;
     }
+    let root = storage.skills_root();
     for folder in [PACKS, CONNECTORS] {
-        match fs::remove_dir_all(home.join("skills").join(folder)) {
+        match fs::remove_dir_all(root.join(folder)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             gone => drop(log_error("couldn't remove old copies of skills", gone)),
         }
@@ -354,7 +357,7 @@ mod tests {
 
         fn starts(&self) -> Sources {
             let tx = begin(&self.db).unwrap();
-            take_over(&tx, &self.home).unwrap();
+            take_over(&tx, &GatewayStorage::new(&self.home)).unwrap();
             let all = store::sources(&tx).unwrap();
             tx.commit().unwrap();
             all
@@ -508,11 +511,12 @@ mod tests {
             "starts": 1, "agents": []});
         fs::create_dir(&updates).unwrap();
         fs::write(updates.join("trial.json"), trial.to_string()).unwrap();
-        forget_files(&before.home);
+        let storage = GatewayStorage::new(&before.home);
+        forget_files(&storage);
         assert!(packs.exists(), "the one before may still need them");
         fs::remove_dir_all(updates).unwrap();
         for _ in 0..2 {
-            forget_files(&before.home);
+            forget_files(&storage);
             assert!(!packs.exists());
         }
         assert_eq!(before.starts(), all);

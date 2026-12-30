@@ -22,7 +22,11 @@ use self::{
     cache::{Copies, Place},
     model::Source,
 };
-use crate::{GatewayError, Result, Step, View, base::Tx, shared::sign_ins};
+use crate::{
+    GatewayError, Result, Step, View,
+    base::{GatewayStorage, Tx},
+    shared::sign_ins,
+};
 use meh_link::{
     api::{News, gateway_rpc::GivenSkill, github::GitHub, skill_sources::SkillSource},
     shared::{self, SkillOrigin, ToolOwner},
@@ -30,7 +34,6 @@ use meh_link::{
 use meh_proto::id::DeviceId;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
     sync::Arc,
 };
 
@@ -62,12 +65,12 @@ pub struct State {
     brought: reported::Brought,
 }
 
-pub fn load(tx: &Tx, home: &Path, provider: Provider) -> Result<State> {
-    legacy_migration::take_over(tx, home)?;
+pub fn load(tx: &Tx, storage: &GatewayStorage, provider: Provider) -> Result<State> {
+    legacy_migration::take_over(tx, storage)?;
     Ok(State {
         sources: store::sources(tx)?,
         requested: adding::requested(tx)?,
-        copies: Copies::load(home)?,
+        copies: Copies::load(&storage.skills_root())?,
         brought: reported::Brought::load(tx)?,
         provider,
         ..State::default()

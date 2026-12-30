@@ -10,6 +10,7 @@ pub mod test_harness;
 mod transfer;
 mod workflows;
 
+pub use base::GatewayStorage;
 #[cfg(any(test, feature = "test"))]
 pub use components::extensions::{DbKey, DbPool};
 #[cfg(any(test, feature = "test"))]
@@ -222,8 +223,9 @@ impl Gateway {
             internet,
             apps,
         } = elsewhere;
-        let store = Store::open(&dir.join("gateway.db"))?;
-        let book = components::usage::Book::open(&dir.join("gateway.db"))?;
+        let storage = GatewayStorage::new(dir);
+        let store = Store::open(&storage.database())?;
+        let book = components::usage::Book::open(&storage.database())?;
         let (mut settings, secrets) = (store.settings()?, store.secrets()?);
         let spaces = store.read(components::spaces::all)?;
         let living_artifacts = store.read(components::living_artifacts::all)?;
@@ -231,7 +233,7 @@ impl Gateway {
         let this = Device::new(name.to_owned(), DeviceKind::Computer, key.public());
         let is_known = settings.knows_this_device(own, || this.clone());
         let certificate = GatewayCertificate::load_or_create(dir)?;
-        let github = GitHub::new(github, dir.join("clones"));
+        let github = GitHub::new(github, storage.clones());
         let openai = OpenAi::new(openai, key.public().thumbprint());
         let (parts, known) = {
             let tx = store.begin(Keep::Soon)?;
@@ -242,7 +244,7 @@ impl Gateway {
                 apps,
                 key: key.clone(),
             };
-            let parts = workflows::start::load(&tx, book, dir, from)?;
+            let parts = workflows::start::load(&tx, book, &storage, from)?;
             let known = devices::load(&tx, now_ms())?;
             tx.commit().map_err(StoreError::from)?;
             (parts, known)

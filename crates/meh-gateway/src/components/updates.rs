@@ -10,7 +10,7 @@ mod version_lag;
 use crate::{
     Gateway, Keep, Result, Step, View, While,
     base::{
-        Tx,
+        GatewayStorage, Tx,
         stored_values::{ValueKind, load_all, set},
     },
     now_ms,
@@ -18,7 +18,7 @@ use crate::{
 };
 use build_sets::Sets;
 use fetching::Fetches;
-use meh_daemon_common::update::{Updater, takes_own};
+use meh_daemon_common::update::Updater;
 use meh_link::{
     api::{Index, News, WorkerInfo, gateway_rpc},
     release::{Channel, Version},
@@ -58,17 +58,17 @@ pub struct State {
 }
 
 pub fn folder(home: &Path) -> PathBuf {
-    home.join("builds")
+    GatewayStorage::new(home).builds()
 }
 
-pub fn load(tx: &Tx, home: &Path) -> Result<State> {
+pub fn load(tx: &Tx, storage: &GatewayStorage) -> Result<State> {
     Ok(State {
         itself: Updater::default(),
-        starts_on: match takes_own(home).exists() {
+        starts_on: match storage.takes_own_builds() {
             true => Channel::Dev,
             false => Channel::built_for(),
         },
-        sets: Sets::load(tx, folder(home))?,
+        sets: Sets::load(tx, storage.builds())?,
         handed: load_all(tx, ValueKind::Handed)?,
         ages: Ages::load(tx, &Version::own(), now_ms())?,
         is_proven: false,

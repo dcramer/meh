@@ -184,7 +184,9 @@ impl GitHub {
             renamed: Mutex::default(),
             http: http.expect("the client's settings are fixed"),
             places,
-            visits: Visits::new(clones.with_file_name("visited-repositories")),
+            visits: Visits::new(
+                clones.with_file_name(crate::base::GatewayStorage::VISITED_REPOSITORIES),
+            ),
             clones: Clones::new(clones),
             token: Mutex::new(Err(SIGNED_OUT)),
             points: Mutex::default(),

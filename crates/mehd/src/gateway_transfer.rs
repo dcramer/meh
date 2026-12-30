@@ -17,9 +17,7 @@ use meh_daemon_common::{
     private::{self, remove_or_report},
     update::{self, rollback},
 };
-use meh_gateway::{
-    Gateway, GatewayError, delete_extension_databases, delete_unfinished_copies, empty_secrets,
-};
+use meh_gateway::{Gateway, GatewayError, GatewayStorage, delete_unfinished_copies, empty_secrets};
 use meh_link::{
     api::{ErrorCode, Index, Moved, devices::GetIndex, gateway_rpc::TakeOver, worker_commands},
     client::{Client, ClientError, Paired, can_reach},
@@ -463,7 +461,7 @@ pub(crate) fn save_as_worker(
     }
     rollback::delete_gateway_backups(home);
     delete_secrets(home);
-    delete_extension_databases(&home.0);
+    GatewayStorage::new(&home.0).delete_owned_dirs();
     Ok(())
 }
 
@@ -604,17 +602,15 @@ pub fn leave_gateway(config: &mut Config, home: &Home) -> io::Result<()> {
 
 pub fn delete_gateway_data(home: &Home, points: bool) {
     let is_empty = delete_secrets(home);
-    delete_extension_databases(&home.0);
+    GatewayStorage::new(&home.0).delete_owned_dirs();
     rollback::delete_gateway_backups_with_secrets(home);
     if !points || !is_empty {
-        let database = home.0.join("gateway.db");
+        let database = home.0.join(GatewayStorage::DATABASE);
         private::beside(&database).for_each(|file| remove_or_report(&file));
         remove_or_report(&database);
     }
     if !points {
         rollback::delete_gateway_backups(home);
-        let _ = std::fs::remove_dir_all(meh_gateway::updates::folder(&home.0));
-        let _ = std::fs::remove_dir_all(home.0.join("artifacts"));
     }
 }
 
@@ -855,5 +851,70 @@ mod tests {
         std::fs::write(db_dir.join("def.db"), b"data").unwrap();
         delete_gateway_data(&home, true);
         assert!(!db_dir.exists());
+    }
+
+    #[test]
+    fn gateway_cleanup_deletes_all_owned_dirs_and_keeps_worker_and_redirect_files() {
+        let home = home();
+        let config = save(&home, |_| Role::Gateway {
+            listen: vec![],
+            port: PORTS.start,
+            from: None,
+            to: None,
+        });
+        let key = DeviceKey::generate();
+        let gateway = Gateway::open(&home.0, config.device, key, "gw").unwrap();
+        let seed_owned = || {
+            for dir in GatewayStorage::OWNED_DIRS {
+                let target = home.0.join(dir);
+                std::fs::create_dir_all(&target).unwrap();
+                std::fs::write(target.join("entry"), b"data").unwrap();
+            }
+        };
+        let kept_files = [
+            home.0.join("skills/ready/skill.md"),
+            home.0.join("skills/served/archive"),
+            home.0.join("repositories/repo"),
+            home.0.join("threads.db"),
+            home.0.join("gateway.crt"),
+            home.0.join("gateway.key"),
+        ];
+        for file in &kept_files {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            if !file.exists() {
+                std::fs::write(file, b"keep").unwrap();
+            }
+        }
+        let assert_owned_gone = || {
+            for dir in GatewayStorage::OWNED_DIRS {
+                assert!(
+                    !home.0.join(dir).exists(),
+                    "gateway-owned dir {dir} should have been removed"
+                );
+            }
+        };
+        let assert_kept_intact = || {
+            for file in &kept_files {
+                assert!(file.exists(), "{} must not be deleted", file.display());
+            }
+        };
+
+        seed_owned();
+        save_as_worker(&home, paired(config.device, "other"), Some(&gateway)).unwrap();
+        assert_owned_gone();
+        assert_kept_intact();
+        assert!(home.0.join(GatewayStorage::DATABASE).exists());
+
+        seed_owned();
+        delete_gateway_data(&home, true);
+        assert_owned_gone();
+        assert_kept_intact();
+        assert!(home.0.join(GatewayStorage::DATABASE).exists());
+
+        seed_owned();
+        delete_gateway_data(&home, false);
+        assert_owned_gone();
+        assert_kept_intact();
+        assert!(!home.0.join(GatewayStorage::DATABASE).exists());
     }
 }

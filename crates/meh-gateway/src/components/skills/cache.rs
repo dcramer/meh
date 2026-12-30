@@ -185,8 +185,8 @@ fn each_in(folder: &Path) -> io::Result<Vec<(String, fs::Metadata)>> {
 }
 
 impl Copies {
-    pub fn load(home: &Path) -> io::Result<Self> {
-        let folder = home.join("skills");
+    pub fn load(folder: &Path) -> io::Result<Self> {
+        let folder = folder.to_owned();
         let mut there = BTreeMap::new();
         for (name, _) in each_in(&folder)? {
             if is_partial_file(&name) {
@@ -319,14 +319,15 @@ mod tests {
     #[test]
     fn whats_kept_is_there_after_a_restart_and_only_whats_wanted_stays() {
         let home = meh_testing::TestDir::new();
-        let mut copies = Copies::load(&home).unwrap();
+        let skills = home.join("skills");
+        let mut copies = Copies::load(&skills).unwrap();
         let its = approved(&mut copies, "acme/skills", "one");
         let danas = newest(&mut copies, "dana");
         let sams = newest(&mut copies, "sam");
         let others = approved(&mut copies, "dana/skills", "one");
         let folders = [copies.root().to_owned(), its.folder(copies.root())];
         let unfinished = folders.map(|folder| left_by_a_crash(&folder));
-        assert_eq!(Copies::load(&home).unwrap(), copies);
+        assert_eq!(Copies::load(&skills).unwrap(), copies);
         assert_eq!(unfinished.map(|file| file.exists()), [false, false]);
         assert_ne!(its, others, "a copy is its own source's only");
         assert_ne!(danas, sams, "and only of the account it came with");
@@ -335,7 +336,7 @@ mod tests {
         assert!([&danas, &sams, &others].iter().all(|its| !copies.has(its)));
         gone.iter()
             .for_each(|its| copies.deletes_file_of(its).unwrap());
-        assert_eq!(Copies::load(&home).unwrap(), copies);
+        assert_eq!(Copies::load(&skills).unwrap(), copies);
         assert!(matches!(its.read(copies.root()), Saved::AsItWas(_)));
         assert_eq!(others.read(copies.root()), Saved::Lacks);
         assert!(!others.folder(copies.root()).exists());
@@ -344,7 +345,7 @@ mod tests {
     #[test]
     fn a_copy_thats_kept_again_before_its_file_is_deleted_stays() {
         let home = meh_testing::TestDir::new();
-        let mut copies = Copies::load(&home).unwrap();
+        let mut copies = Copies::load(&home.join("skills")).unwrap();
         let place = approved(&mut copies, "acme/skills", "one");
         let gone = copies.leaves(&BTreeSet::new());
         assert_eq!(gone, std::slice::from_ref(&place));
@@ -356,7 +357,7 @@ mod tests {
     #[test]
     fn a_copy_that_was_changed_isnt_given() {
         let home = meh_testing::TestDir::new();
-        let mut copies = Copies::load(&home).unwrap();
+        let mut copies = Copies::load(&home.join("skills")).unwrap();
         let place = approved(&mut copies, "acme/skills", "one");
         let other = approved(&mut copies, "acme/skills", "two");
         let at = |place: &Place| place.folder(copies.root()).join(&place.sum);

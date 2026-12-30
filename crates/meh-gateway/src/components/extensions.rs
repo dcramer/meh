@@ -40,7 +40,7 @@ pub use view_model::{ApprovalOutcome, has_it_there, trial_prompts};
 
 use crate::{
     Result, View,
-    base::{Tx, work::Asking},
+    base::{GatewayStorage, Tx, work::Asking},
     shared::permissions::Readable,
 };
 use catalog::Offer;
@@ -53,7 +53,7 @@ use meh_proto::{
     id::DeviceId,
 };
 use repositories::Catalogs;
-use std::{collections::BTreeMap, path::Path};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
@@ -105,13 +105,13 @@ impl State {
     }
 }
 
-pub fn load(tx: &Tx, apps: &Apps, home: &Path) -> Result<State> {
+pub fn load(tx: &Tx, apps: &Apps, storage: &GatewayStorage) -> Result<State> {
     Ok(State {
         packages: store::packages(tx)?,
         catalogs: store::catalogs(tx)?,
         offered: catalog::all(),
         shipped: bundled::all(apps),
-        databases: DbPool::new(home),
+        databases: DbPool::in_dir(storage.extension_dbs()),
     })
 }
 

@@ -177,7 +177,7 @@ impl Gateway {
     }
 
     pub fn check_is_known_in(&self, folder: &Path) -> Result<()> {
-        let settings = store::look(&folder.join("gateway.db"))?;
+        let settings = store::look(&crate::base::GatewayStorage::new(folder).database())?;
         let this = settings.state().devices.get(&self.0.own);
         match this {
             Some(this) if this.key == self.0.key.public() => Ok(()),

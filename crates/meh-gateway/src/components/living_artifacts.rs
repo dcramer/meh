@@ -11,7 +11,7 @@ pub use store::{
 
 use crate::{
     Gateway, Keep, Result, While,
-    base::Tx,
+    base::{GatewayStorage, Tx},
     shared::{
         access::Caller,
         api::{Goes, Listener, Routes},
@@ -40,10 +40,7 @@ use meh_proto::{
         LivingArtifactScope, LivingArtifactSummary, StateMutationOutcome, validate_rel_path,
     },
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::collections::{BTreeMap, BTreeSet};
 use tokio::sync::broadcast;
 
 const EVENT_CHANNEL_CAPACITY: usize = 64;
@@ -59,8 +56,8 @@ pub struct State {
 }
 
 impl State {
-    pub fn load(tx: &Tx, home: &Path) -> Result<Self> {
-        let blobs = BlobStore::new(home.join("artifacts"));
+    pub fn load(tx: &Tx, storage: &GatewayStorage) -> Result<Self> {
+        let blobs = BlobStore::new(storage.artifacts());
         store::unpack_transfer_blobs(tx, &blobs)?;
         Ok(Self {
             blobs,

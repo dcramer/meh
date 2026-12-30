@@ -1,11 +1,11 @@
 use crate::{
     Result, Step, View,
+    base::GatewayStorage,
     shared::{
         account::{changed_meanwhile, refused},
         sign_ins,
     },
 };
-use meh_daemon_common::private;
 use meh_extension_db::{
     Cancellation, DbError, ExtensionDb, MigrationStep, RenderBudget, remove_db_files,
 };
@@ -22,24 +22,14 @@ use std::{
     sync::{Arc, Condvar, Mutex},
 };
 
-const FOLDER: &str = "extension-dbs";
 const MAX_OPEN_DBS: usize = 32;
 
 pub fn folder(home: &Path) -> PathBuf {
-    home.join(FOLDER)
+    GatewayStorage::new(home).extension_dbs()
 }
 
 pub fn delete_all(home: &Path) {
-    let dir = folder(home);
-    if let Ok(entries) = fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                let _ = remove_db_files(&path);
-            }
-        }
-    }
-    let _ = private::remove_if_there(&dir);
+    GatewayStorage::new(home).delete_extension_dbs();
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -297,7 +287,7 @@ impl PoolState {
 
 #[derive(Clone)]
 pub struct DbPool {
-    home: PathBuf,
+    dir: PathBuf,
     inner: Arc<Mutex<PoolState>>,
     unlink_done: Arc<Condvar>,
     prune_lock: Arc<Mutex<()>>,
@@ -305,7 +295,7 @@ pub struct DbPool {
 
 impl std::fmt::Debug for DbPool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DbPool").field("home", &self.home).finish()
+        f.debug_struct("DbPool").field("dir", &self.dir).finish()
     }
 }
 
@@ -317,8 +307,12 @@ impl PartialEq for DbPool {
 
 impl DbPool {
     pub fn new(home: &Path) -> Self {
+        Self::in_dir(folder(home))
+    }
+
+    pub fn in_dir(dir: PathBuf) -> Self {
         Self {
-            home: home.to_path_buf(),
+            dir,
             inner: Arc::new(Mutex::new(PoolState {
                 clock: 0,
                 revision_counter: 0,
@@ -393,7 +387,7 @@ impl DbPool {
                 continue;
             };
             if allow_disk_prune {
-                let path = key.path_in(&self.home);
+                let path = self.dir.join(key.filename());
                 if Arc::strong_count(&entry.cell) == 1 {
                     *entry.cell.lock().unwrap() = SlotCell::Retired;
                     state.pending_unlink.push(path);
@@ -457,7 +451,7 @@ impl DbPool {
             };
             self.unlink_paths(&to_unlink);
 
-            let dir = folder(&self.home);
+            let dir = self.dir.clone();
             let mut candidates = Vec::new();
             if let Ok(entries) = fs::read_dir(&dir) {
                 for entry in entries.flatten() {
@@ -574,7 +568,7 @@ impl DbPool {
                         let steps = migration_steps(migrations);
                         if let Err(err) = slot.db.migrate(&steps, true, cancel) {
                             *guard = SlotCell::Unopened {
-                                path: key.path_in(&self.home),
+                                path: self.dir.join(key.filename()),
                             };
                             break Err(PoolError::Db(err));
                         }
@@ -625,7 +619,7 @@ impl DbPool {
             return Ok((Arc::clone(&entry.cell), expected_seq));
         }
         evict_lru(&mut state.entries, MAX_OPEN_DBS);
-        let path = key.path_in(&self.home);
+        let path = self.dir.join(key.filename());
         let cell = Arc::new(Mutex::new(SlotCell::Unopened { path }));
         state.entries.insert(
             key.clone(),
