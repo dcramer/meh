@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 const SCRIPT = join(import.meta.dirname, 'room-for-tests.sh');
-const ALL = `${realpathSync(process.platform === 'linux' ? '/dev/shm' : '/tmp')}/meh-tests-${process.getuid()}`;
+const ALL = `${realpathSync(process.platform === 'linux' ? '/dev/shm' : '/tmp')}/mt-${process.getuid()}`;
 
 function roomOf(pid, minutesOld = 0) {
   const room = join(ALL, String(pid));
@@ -35,6 +35,10 @@ test('a run gets an empty room, and only the rooms of runs that ended over an ho
   const justEnded = roomOf(spawnSync('true').pid, 5);
   const inUse = roomOf(goesOn.pid, 90);
   const own = roomOf(process.pid);
+  if (process.platform === 'darwin') {
+    const socket = join(own, 'meh-12345678/sandboxes/0000000001PKM3ZCWQMZVYGKFM/host/run/r-acdf314a.sock');
+    assert.ok(Buffer.byteLength(socket) < 104);
+  }
   const said = join(folder, 'env');
   t.after(() => rmSync(justEnded, { recursive: true, force: true }));
 
