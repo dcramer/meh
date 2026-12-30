@@ -48,8 +48,16 @@ class ArtifactPageController(private val gateway: Gateway) {
         }
     }
 
-    fun open(thread: String, artifactId: String) {
-        gateway.ask("open_artifact", "thread" to thread, "artifact" to artifactId)
+    fun open(thread: String?, artifactId: String) {
+        if (thread != null) {
+            gateway.ask("open_artifact", "thread" to thread, "artifact" to artifactId)
+        } else {
+            gateway.ask("open_artifact", "artifact" to artifactId)
+        }
+    }
+
+    fun pin(artifactId: String, pinned: Boolean) {
+        gateway.ask("pin_artifact", "artifact" to artifactId, "pinned" to pinned)
     }
 
     fun closePanel() {
@@ -152,7 +160,7 @@ fun ArtifactWebView(gateway: Gateway, isSeen: Boolean) {
 @Composable
 fun ArtifactPage(
     gateway: Gateway,
-    thread: String,
+    thread: String?,
     artifactId: String,
     initialName: String,
     header: AroundPanel
@@ -168,6 +176,7 @@ fun ArtifactPage(
     val current = gateway.artifact.state?.takeIf { it.str("artifact") == artifactId }
     val title = current?.str("name")?.ifEmpty { null } ?: initialName.ifEmpty { "Artifact" }
     val subtitle = current?.str("scope_label").orEmpty()
+    val pinned = current?.bool("pinned") == true
     val archived = current?.bool("archived") == true
     val deleted = current?.bool("deleted") == true
     val loading = current == null || current.bool("loading")
@@ -207,6 +216,19 @@ fun ArtifactPage(
                                 }
                             )
                         }
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (pinned) "Unpin from sidebar" else "Pin to sidebar",
+                                    style = Type.control,
+                                    color = look.text
+                                )
+                            },
+                            onClick = {
+                                menuOpen = false
+                                gateway.artifact.pin(artifactId, !pinned)
+                            }
+                        )
                         DropdownMenuItem(
                             text = { Text("Reload", style = Type.control, color = look.text) },
                             onClick = {

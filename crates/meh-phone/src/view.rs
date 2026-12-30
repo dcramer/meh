@@ -503,6 +503,34 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         .into_iter()
         .map(|(word, of)| json!({"word": word, "heard_as": of.heard_as}))
         .collect();
+    let mut pinned_artifacts: Vec<_> = index
+        .state
+        .artifacts_pinned
+        .iter()
+        .filter(|(_, pinned)| **pinned)
+        .filter_map(|(id, _)| index.living_artifacts.get(id))
+        .filter(|summary| summary.archived_at_ms.is_none())
+        .collect();
+    pinned_artifacts.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+    let pinned_artifacts: Vec<Value> = pinned_artifacts
+        .into_iter()
+        .map(|summary| {
+            let thread = match summary.scope {
+                meh_proto::living_artifact::LivingArtifactScope::Thread(t)
+                    if index.threads.contains_key(&t) =>
+                {
+                    Some(t)
+                }
+                _ => None,
+            };
+            json!({
+                "id": summary.id,
+                "name": summary.name,
+                "icon": summary.icon.as_deref().unwrap_or("layout-grid"),
+                "thread": thread,
+            })
+        })
+        .collect();
     json!({
         "heard": "view",
         "synced": synced,
@@ -510,6 +538,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         "all_quiet": say(Moment::AllQuiet, now_ms()),
         "workers": index.workers.len(),
         "pages": pages,
+        "pinned_artifacts": pinned_artifacts,
         "page_groups": page_groups,
         "unpinned_pages_unread": unpinned_pages_unread,
         "sections": sections,

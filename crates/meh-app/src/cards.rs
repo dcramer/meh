@@ -126,9 +126,13 @@ pub enum CardEvent {
         screen: Entity<Screen>,
     },
     PrefillArtifactMessage {
-        thread: ThreadId,
+        thread: Option<ThreadId>,
         origin: meh_proto::living_artifact::ArtifactMessageOrigin,
         text: String,
+    },
+    PinArtifact {
+        artifact: meh_proto::id::LivingArtifactId,
+        pinned: bool,
     },
     SayBelow(String),
     DraftNote {

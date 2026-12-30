@@ -224,6 +224,7 @@ impl Shell {
                 self.go(At::Extension(project, id, page), window, cx)
             }
             Place::PageOfAccount(id, page) => self.go(At::PageOfAccount(id, page), window, cx),
+            Place::Artifact(id) => self.open_artifact_from_place(id, window, cx),
         }
     }
 

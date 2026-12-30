@@ -26,6 +26,7 @@ struct ArtifactState: Decodable, Equatable, Sendable {
     let icon: String?
     let version: Int?
     let scopeLabel: String?
+    let pinned: Bool?
     let archived: Bool?
     let deleted: Bool?
     let loading: Bool?
@@ -56,8 +57,14 @@ final class ArtifactPageController {
         }
     }
 
-    func open(thread: String, artifact: String) {
-        gateway?.tell(["ask": "open_artifact", "thread": thread, "artifact": artifact])
+    func open(thread: String?, artifact: String) {
+        var payload: [String: Any] = ["ask": "open_artifact", "artifact": artifact]
+        if let thread { payload["thread"] = thread }
+        gateway?.tell(payload)
+    }
+
+    func pin(artifact: String, pinned: Bool) {
+        gateway?.tell(["ask": "pin_artifact", "artifact": artifact, "pinned": pinned])
     }
 
     func closePanel() {
@@ -193,7 +200,7 @@ final class ArtifactPageContainer: UIView {
 }
 
 struct ArtifactPage: View {
-    let thread: String
+    let thread: String?
     let artifactId: String
     let initialName: String
     let buttons: PanelButtons
@@ -224,6 +231,9 @@ struct ArtifactPage: View {
                             Button(promote.label) {
                                 gateway.artifact.manage(action: "promote", scopeKind: promote.scopeKind, scopeId: promote.scopeId)
                             }
+                        }
+                        Button(current.pinned == true ? "Unpin from sidebar" : "Pin to sidebar") {
+                            gateway.artifact.pin(artifact: artifactId, pinned: current.pinned != true)
                         }
                         Button("Reload") { gateway.artifact.reload() }
                         if current.archived == true {

@@ -101,6 +101,23 @@ impl Typed {
             Place::Project(project)
             | Place::ProjectSettings(project)
             | Place::Extension(project, ..) => only.is_in(project),
+            Place::Artifact(artifact) => {
+                let Some(summary) = index.living_artifacts.get(&artifact) else {
+                    return false;
+                };
+                match summary.scope {
+                    meh_proto::living_artifact::LivingArtifactScope::Project(project) => {
+                        only.is_in(project)
+                    }
+                    meh_proto::living_artifact::LivingArtifactScope::Space(space) => {
+                        only == ThreadTarget::Space(space)
+                    }
+                    meh_proto::living_artifact::LivingArtifactScope::Thread(thread) => index
+                        .threads
+                        .get(&thread)
+                        .is_some_and(|listed| listed.target == only),
+                }
+            }
             _ => false,
         })
     }

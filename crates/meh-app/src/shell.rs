@@ -69,7 +69,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     extension::ExtensionId,
-    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, KeyId, LivingArtifactId, ProfileId, ProjectId, ThreadId},
     thread::ThreadTarget,
 };
 use pending_thread::{By, Coming, returning_to};
@@ -103,6 +103,7 @@ pub enum At {
     ExtensionSettings(ExtensionId),
     ExtensionRepositories,
     PageOfAccount(ExtensionId, Option<meh_proto::extension::PageId>),
+    Artifact(LivingArtifactId),
     Notifications,
     Automations,
     Activity,
@@ -190,6 +191,7 @@ impl At {
                 .whose()
                 .is_some_and(|its| connectors::row_of(index, its).is_some()),
             Self::PageOfAccount(id, _) => state.has_on(id.as_str()),
+            Self::Artifact(id) => index.living_artifacts.contains_key(&id),
             Self::Skills(mark) => skills::marked(index, mark).is_some(),
             Self::Device(id) | Self::ThreadsOn(id) => state.devices.contains_key(&id),
             _ => true,
@@ -274,6 +276,10 @@ pub struct Shell {
         std::collections::HashSet<(ThreadId, meh_proto::event::ReplyTarget)>,
     pub talk: Option<Talk>,
     pub talk_key: TalkKey,
+    pub(crate) standalone_artifact: Option<(
+        LivingArtifactId,
+        crate::cards::living_artifact::LivingArtifactCard,
+    )>,
     launching: Option<StartupTrace>,
 }
 
@@ -625,6 +631,7 @@ impl Shell {
             suppressed_ambient: std::collections::HashSet::new(),
             talk: None,
             talk_key: TalkKey::default(),
+            standalone_artifact: None,
             launching: None,
         };
         if role == Role::Main {
@@ -861,6 +868,13 @@ impl Shell {
                     meh_client::path(&self.hub.read(cx).index, thread).map(|(_, title)| title)
                 }
                 At::Extension(..) | At::PageOfAccount(..) => self.name_of_page(cx),
+                At::Artifact(id) => self
+                    .hub
+                    .read(cx)
+                    .index
+                    .living_artifacts
+                    .get(&id)
+                    .map(|its| its.name.clone()),
                 _ => None,
             };
             window.set_window_title(&title.unwrap_or_else(|| "meh".into()));
@@ -1298,6 +1312,7 @@ impl Shell {
             At::New(target) => target.is_none_or(|its| hub.index.state.has_target(its)),
             At::Extension(project, id, page) => exists(*project) && pages.get(*id, *page).is_some(),
             At::PageOfAccount(id, page) => pages.of_account(*id, *page).is_some(),
+            At::Artifact(id) => hub.index.living_artifacts.contains_key(id),
             _ => false,
         });
         match there {
@@ -1338,6 +1353,9 @@ impl Shell {
         self.showing.folded_groups.clear();
         self.kept.folded.clear();
         self.kept.folded_groups.clear();
+        if let Some((_, mut card)) = self.standalone_artifact.take() {
+            crate::cards::OpenCard::hidden(&mut card, window, cx);
+        }
         self.kept.other_threads_open = false;
         self.fields = Fields::default();
         self.activity.update(cx, |view, cx| view.reset(cx));
@@ -1477,6 +1495,7 @@ impl Shell {
             self.open_tab_in(thread, tab, in_tab, window, cx);
         }
         self.side.covers_main = self.is_side_alone(window);
+        self.sync_standalone_artifact(window, cx);
         self.see_if_its_front(window, cx);
         self.read_shown(cx);
         self.tell_whats_open(window, cx);
@@ -1492,6 +1511,13 @@ impl Shell {
                 meh_client::path(&self.hub.read(cx).index, thread).map(|(_, title)| title)
             }
             At::Extension(..) | At::PageOfAccount(..) => self.name_of_page(cx),
+            At::Artifact(id) => self
+                .hub
+                .read(cx)
+                .index
+                .living_artifacts
+                .get(&id)
+                .map(|its| its.name.clone()),
             _ => None,
         };
         window.set_window_title(&title.unwrap_or_else(|| "meh".into()));
@@ -1555,7 +1581,7 @@ impl Shell {
     pub fn point_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = match &self.over {
             None => return self.point_main(window, cx),
-            Some(Overlay::List(list)) if matches!(list.kind, Kind::Skills) => {
+            Some(Overlay::List(list)) if matches!(list.kind, Kind::Skills | Kind::Mentions) => {
                 return self.point_main(window, cx);
             }
             Some(Overlay::List(list)) if matches!(list.kind, Kind::Servers) => {
@@ -2476,6 +2502,7 @@ impl Shell {
             At::PageOfAccount(id, page) => {
                 (self.render_page_of_account(id, page, window, cx), false)
             }
+            At::Artifact(id) => (self.render_standalone_artifact(id, window, cx), false),
             _ if self.at.page().is_some() => (self.render_settings(window, cx), false),
             _ => (self.render_nothing(cx), false),
         };

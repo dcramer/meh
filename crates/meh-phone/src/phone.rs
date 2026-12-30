@@ -79,6 +79,7 @@ use meh_link::{
         InTurn, Said, Scope, ScreenRef, Whose,
         agents::InstallAgent,
         extensions::PinPage,
+        living_artifacts::PinLivingArtifact,
         notifications::SayHere,
         profiles::{AddProfile, GetAccounts, GroupProfile, RemoveProfile, RenameProfile},
         settings::{Change, SetHeardAs, SetWord},
@@ -1547,6 +1548,10 @@ impl Actor {
                 page,
                 pinned,
             }),
+            Ask::PinArtifact { artifact, pinned } => {
+                self.board.change(PinLivingArtifact { artifact, pinned });
+                self.tell_artifact();
+            }
             Ask::GetAccounts { device } => {
                 let device_name = compose::name(&self.board.index, device);
                 let state = self.board.index.state.clone();

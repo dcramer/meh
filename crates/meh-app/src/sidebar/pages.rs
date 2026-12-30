@@ -13,8 +13,11 @@ use meh_client::{
     project_name,
     sidebar::Place,
 };
-use meh_link::api::extensions::PinPage;
-use meh_proto::extension::{ExtensionId, PageId};
+use meh_link::api::{extensions::PinPage, living_artifacts::PinLivingArtifact};
+use meh_proto::{
+    extension::{ExtensionId, PageId},
+    id::LivingArtifactId,
+};
 
 const UNPIN: Pixels = px(22.);
 
@@ -52,6 +55,15 @@ impl Shell {
             },
             cx,
         );
+    }
+
+    pub fn pin_artifact(
+        &mut self,
+        artifact: LivingArtifactId,
+        pinned: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.change(PinLivingArtifact { artifact, pinned }, cx);
     }
 
     pub(crate) fn render_pages_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -111,10 +123,27 @@ impl Shell {
 
     pub(super) fn render_pages_of_extensions(&self, cx: &mut Context<Self>) -> Option<Div> {
         let all = self.in_sidebar(cx);
-        let pinned: Vec<_> = all
+        let mut pinned: Vec<Stateful<Div>> = all
             .pinned()
             .map(|its| self.render_pinned_page(its, cx))
             .collect();
+        let artifacts: Vec<_> = {
+            let index = &self.hub.read(cx).index;
+            let mut items: Vec<_> = index
+                .state
+                .artifacts_pinned
+                .iter()
+                .filter(|(_, is_pinned)| **is_pinned)
+                .filter_map(|(id, _)| index.living_artifacts.get(id))
+                .filter(|summary| summary.archived_at_ms.is_none())
+                .cloned()
+                .collect();
+            items.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+            items
+        };
+        for summary in artifacts {
+            pinned.push(self.render_pinned_artifact(&summary, cx));
+        }
         if pinned.is_empty() {
             return None;
         }
@@ -126,6 +155,40 @@ impl Shell {
                 .pt(BETWEEN)
                 .children(pinned),
         )
+    }
+
+    fn render_pinned_artifact(
+        &self,
+        summary: &meh_proto::living_artifact::LivingArtifactSummary,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let artifact = summary.id;
+        let group = SharedString::from(format!("artifact-{artifact}"));
+        let id = SharedString::from(format!("unpin-artifact-{artifact}"));
+        let says = format!("Unpin {}", summary.name);
+        let unpin = ui::icon_button(id, "pin-off", says, &self.holes, cx)
+            .size(UNPIN)
+            .hide_until_focused(look(cx).focus)
+            .group_hover(group.clone(), |style| style.opacity(1.))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
+                shell.pin_artifact(artifact, false, cx);
+            }));
+        let on = self.at == At::Artifact(artifact) && !self.shows_trouble;
+        let icon = ui::known_icon(summary.icon.as_deref().unwrap_or("layout-grid"));
+        line_with_unread(
+            group.clone(),
+            (icon, None),
+            summary.name.clone(),
+            "",
+            on,
+            Some(group),
+            cx,
+        )
+        .child(div().ml_auto().mr(px(-3.)).flex_none().child(unpin))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.open_artifact_from_place(artifact, window, cx);
+        }))
     }
 
     fn render_pinned_page(&self, its: &Listed, cx: &mut Context<Self>) -> Stateful<Div> {

@@ -27,7 +27,7 @@ use std::rc::Rc;
 const MENU_SPOT: &str = "artifact-menu";
 
 struct LivingArtifactView {
-    thread: ThreadId,
+    thread: Option<ThreadId>,
     artifact: LivingArtifactId,
     hub: Entity<AppState>,
     view: Entity<ArtifactView>,
@@ -49,7 +49,7 @@ impl EventEmitter<CardEvent> for LivingArtifactView {}
 
 impl LivingArtifactView {
     fn new(
-        thread: ThreadId,
+        thread: Option<ThreadId>,
         artifact: LivingArtifactId,
         args: OpenCardArgs<'_>,
         window: &mut Window,
@@ -740,13 +740,13 @@ impl LivingArtifactView {
                         }),
                     });
                 }
-                if matches!(summary.scope, LivingArtifactScope::Thread(_)) {
+                if let LivingArtifactScope::Thread(scope_thread) = summary.scope {
                     let target =
                         this.hub
                             .read(cx)
                             .index
                             .threads
-                            .get(&this.thread)
+                            .get(&scope_thread)
                             .and_then(|listed| {
                                 listed
                                     .target
@@ -775,6 +775,35 @@ impl LivingArtifactView {
                             }),
                         });
                     }
+                }
+                {
+                    let entity = entity.clone();
+                    let is_pinned = this
+                        .hub
+                        .read(cx)
+                        .index
+                        .state
+                        .artifacts_pinned
+                        .get(&this.artifact)
+                        == Some(&true);
+                    let artifact = this.artifact;
+                    lines.push(CardMenuLine {
+                        label: if is_pinned {
+                            "Unpin from sidebar".to_owned()
+                        } else {
+                            "Pin to sidebar".to_owned()
+                        },
+                        icon: Some(if is_pinned { "pin-off" } else { "pin" }),
+                        on: is_pinned,
+                        run: Rc::new(move |_, cx| {
+                            entity.update(cx, |_, cx| {
+                                cx.emit(CardEvent::PinArtifact {
+                                    artifact,
+                                    pinned: !is_pinned,
+                                });
+                            });
+                        }),
+                    });
                 }
                 {
                     let entity = entity.clone();
@@ -1039,7 +1068,21 @@ impl LivingArtifactCard {
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) -> Self {
-        let entity = cx.new(|cx| LivingArtifactView::new(thread, artifact, args, window, cx));
+        let entity = cx.new(|cx| LivingArtifactView::new(Some(thread), artifact, args, window, cx));
+        let watching = watch(&entity, window, cx);
+        Self {
+            entity,
+            _watching: watching,
+        }
+    }
+
+    pub(crate) fn open_standalone(
+        artifact: LivingArtifactId,
+        args: OpenCardArgs<'_>,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) -> Self {
+        let entity = cx.new(|cx| LivingArtifactView::new(None, artifact, args, window, cx));
         let watching = watch(&entity, window, cx);
         Self {
             entity,

@@ -1,9 +1,13 @@
 use crate::{
     overlays::{Kind, Line, NOTHING, Overlay, Tail, then},
     shell::{At, Shell},
+    ui,
 };
 use gpui_kit::*;
-use meh_client::skills::{Choice, Menu, Offers, Usage, details::Which};
+use meh_client::{
+    artifact_mentions::{self, MentionContext, MentionMenu},
+    skills::{Choice, Menu, Offers, Usage, details::Which},
+};
 use meh_link::api::{SkillsThere, Whose};
 use meh_proto::skills::{being_named, short};
 use std::{ops::Range, sync::Arc};
@@ -12,13 +16,77 @@ use std::{ops::Range, sync::Arc};
 pub struct Skills {
     offers: Offers,
     left: Option<Left>,
+    left_mention: Option<usize>,
 }
 
 type Left = (Whose, usize);
 
 impl Shell {
     pub fn is_offering_skills(&self) -> bool {
+        matches!(
+            &self.over,
+            Some(Overlay::List(list)) if matches!(list.kind, Kind::Skills | Kind::Mentions)
+        )
+    }
+
+    fn is_offering_only_skills(&self) -> bool {
         matches!(&self.over, Some(Overlay::List(list)) if matches!(list.kind, Kind::Skills))
+    }
+
+    fn is_offering_mentions(&self) -> bool {
+        matches!(&self.over, Some(Overlay::List(list)) if matches!(list.kind, Kind::Mentions))
+    }
+
+    fn mention_context(&self) -> Option<MentionContext> {
+        match self.at {
+            At::Thread(thread) => Some(MentionContext::Thread(thread)),
+            At::New(Some(target)) => Some(MentionContext::Target(target)),
+            _ => None,
+        }
+    }
+
+    fn mention_menu(&self, cx: &App) -> Option<MentionMenu> {
+        let context = self.mention_context()?;
+        let field = self.composer.field().read(cx);
+        let index = &self.hub.read(cx).index;
+        artifact_mentions::menu(index, context, &field.value(), field.cursor())
+    }
+
+    pub fn mention_lines(&self, cx: &App) -> Vec<Line> {
+        let Some(menu) = self.mention_menu(cx) else {
+            return vec![];
+        };
+        let place = menu.place;
+        menu.choices
+            .into_iter()
+            .map(|choice| {
+                let place = place.clone();
+                let written = choice.written;
+                Line {
+                    icon: Some(ui::known_icon(&choice.icon)),
+                    right: choice.scope_label,
+                    ..Line::new(choice.name, move |shell, window, cx| {
+                        shell.write_mention(place.clone(), &written, window, cx);
+                    })
+                }
+            })
+            .collect()
+    }
+
+    fn write_mention(
+        &mut self,
+        place: Range<usize>,
+        written: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer.skills.left_mention = None;
+        self.composer.field().update(cx, |field, cx| {
+            field.set_selected_range(place, cx);
+            field.replace(written.to_owned(), window, cx);
+        });
+        self.over = None;
+        cx.notify();
     }
 
     fn whose_skills(&self) -> Option<Whose> {
@@ -119,7 +187,13 @@ impl Shell {
     }
 
     pub fn is_enter_for_sending(&self, cx: &App) -> bool {
-        let Some(Overlay::List(list)) = self.over.as_ref().filter(|_| self.is_offering_skills())
+        if self.is_offering_mentions() {
+            return false;
+        }
+        let Some(Overlay::List(list)) = self
+            .over
+            .as_ref()
+            .filter(|_| self.is_offering_only_skills())
         else {
             return false;
         };
@@ -130,8 +204,13 @@ impl Shell {
     }
 
     pub fn leave_skills(&mut self, cx: &App) {
-        if self.is_offering_skills() {
+        if self.is_offering_only_skills() {
             self.composer.skills.left = self.being_typed(cx);
+        } else if self.is_offering_mentions() {
+            let field = self.composer.field().read(cx);
+            self.composer.skills.left_mention =
+                artifact_mentions::active_range(&field.value(), field.cursor())
+                    .map(|(range, _)| range.start);
         }
     }
 
@@ -149,7 +228,16 @@ impl Shell {
             let left = &mut self.composer.skills.left;
             left.take_if(|left| Some(&*left) != typed.as_ref());
         }
-        if self.is_offering_skills() && !self.has_a_skill_menu(cx) {
+        if self.composer.skills.left_mention.is_some() {
+            let field = self.composer.field().read(cx);
+            let active = artifact_mentions::active_range(&field.value(), field.cursor())
+                .map(|(range, _)| range.start);
+            let left = &mut self.composer.skills.left_mention;
+            left.take_if(|left| Some(*left) != active);
+        }
+        if (self.is_offering_only_skills() && !self.has_a_skill_menu(cx))
+            || (self.is_offering_mentions() && self.mention_menu(cx).is_none())
+        {
             self.over = None;
             cx.notify();
         }
@@ -173,7 +261,7 @@ impl Shell {
     }
 
     fn says_why_no_skills(&self, cx: &App) -> bool {
-        self.is_offering_skills() && self.skill_menu(cx).is_none()
+        self.is_offering_only_skills() && self.skill_menu(cx).is_none()
     }
 
     fn likely_skill(&self, cx: &App) -> usize {
@@ -181,22 +269,28 @@ impl Shell {
         menu.and_then(|menu| menu.likely()).unwrap_or(NOTHING)
     }
 
-    fn choose_a_likely_skill(&mut self, cx: &App) {
-        if self.is_offering_skills() {
+    fn choose_a_likely_skill(&mut self, cx: &mut Context<Self>) {
+        if self.is_offering_only_skills() {
             self.choose(self.likely_skill(cx));
+        } else if self.is_offering_mentions() {
+            self.choose(0);
         }
     }
 
     fn show_skills(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.follow_what_you_type(cx);
         let is_typing = self.composer.is_focused(window, cx);
-        let may_open = self.over.is_none()
-            && self.setup.is_none()
-            && self.composer.skills.left.is_none()
-            && is_typing;
-        if may_open && self.has_a_skill_menu(cx) {
+        let may_open = self.over.is_none() && self.setup.is_none() && is_typing;
+        if may_open && self.composer.skills.left.is_none() && self.has_a_skill_menu(cx) {
             self.opener = None;
             self.put_over(Kind::Skills, None);
+            cx.notify();
+        } else if may_open
+            && self.composer.skills.left_mention.is_none()
+            && self.mention_menu(cx).is_some()
+        {
+            self.opener = None;
+            self.put_over(Kind::Mentions, None);
             cx.notify();
         }
     }
@@ -204,7 +298,9 @@ impl Shell {
     fn know_skills(&mut self, there: Arc<SkillsThere>, window: &Window, cx: &mut Context<Self>) {
         let likely = self.likely_skill(cx);
         let picked = match &self.over {
-            Some(Overlay::List(list)) if self.is_offering_skills() && list.chosen != likely => {
+            Some(Overlay::List(list))
+                if self.is_offering_only_skills() && list.chosen != likely =>
+            {
                 self.lines(cx).into_iter().nth(list.chosen)
             }
             _ => None,
@@ -212,7 +308,7 @@ impl Shell {
         self.composer.skills.offers.knows(there);
         self.show_skills(window, cx);
         self.choose_a_likely_skill(cx);
-        if let Some(picked) = picked.filter(|_| self.is_offering_skills()) {
+        if let Some(picked) = picked.filter(|_| self.is_offering_only_skills()) {
             let is_it = |line: &Line| line.title == picked.title && line.right == picked.right;
             if let Some(at) = self.lines(cx).iter().position(is_it) {
                 self.choose(at);

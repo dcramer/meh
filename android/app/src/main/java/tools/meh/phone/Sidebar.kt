@@ -158,12 +158,43 @@ fun Sidebar(
             contentPadding = PaddingValues(bottom = Edge.icon)
         ) {
             if (typed.isEmpty()) {
-                if (pages.isNotEmpty()) {
+                val pinnedArtifacts = gateway.state.rows("pinned_artifacts")
+                if (pages.isNotEmpty() || pinnedArtifacts.isNotEmpty()) {
                     item(key = "pages-top") { Spacer(Modifier.height(4.dp)) }
                     items(pages, key = { "page:" + it.str("id") }) { page ->
                         val target = page.obj("place")?.let(Place::found)
                         PageRow(gateway, page, target != null && trail.place == target) {
                             target?.let(::go)
+                        }
+                    }
+                    items(pinnedArtifacts, key = { "artifact:" + it.str("id") }) { item ->
+                        val id = item.str("id")
+                        val name = item.str("name").ifEmpty { "Artifact" }
+                        val icon = item.str("icon").ifEmpty { "layout-grid" }
+                        val thread = item.str("thread")
+                        val target = if (thread.isNotEmpty()) Place.Thread(thread) else Place.Artifact(id, name)
+                        val active = (trail.place as? Place.Artifact)?.id == id
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = Size.thread.grown)
+                                .padding(top = Size.betweenThreads)
+                                .pick(active, look, Rounded.control)
+                                .press { go(target) }
+                                .padding(horizontal = Edge.icon),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(Modifier.size(Size.projectTile), contentAlignment = Alignment.Center) {
+                                Icon(icon, Size.markColumn, if (active) look.text else look.quiet)
+                            }
+                            Text(
+                                name,
+                                color = if (active) look.text else look.thread,
+                                style = Type.threadTitle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -175,7 +206,7 @@ fun Sidebar(
                     val group = section.str("group")
                     val isPinned = group == "pinned"
                     val previous = threadSections.getOrNull(index - 1)?.str("group")
-                    if (index > 0 || pages.isNotEmpty()) {
+                    if (index > 0 || pages.isNotEmpty() || pinnedArtifacts.isNotEmpty()) {
                         val isClose = isPinned || previous == "pinned" || previous == "spaces"
                         val gap = if (isClose) 12.dp else Size.aboveBlock
                         item(key = "gap:$sid") { Spacer(Modifier.height(gap)) }

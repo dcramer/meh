@@ -214,8 +214,13 @@ pub enum Ask {
         is_doc_nav: bool,
     },
     OpenArtifact {
-        thread: ThreadId,
+        #[serde(default)]
+        thread: Option<ThreadId>,
         artifact: LivingArtifactId,
+    },
+    PinArtifact {
+        artifact: LivingArtifactId,
+        pinned: bool,
     },
     CloseArtifact,
     ArtifactVisible {
@@ -586,6 +591,7 @@ impl Ask {
             | Self::Click(_)
             | Self::OpenPrompt { .. }
             | Self::PinPage { .. }
+            | Self::PinArtifact { .. }
             | Self::AnswerHtmlConfirmation { .. }
             | Self::ClearNotifications { .. }
             | Self::CopyMessage

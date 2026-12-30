@@ -16,7 +16,7 @@ use tokio::task::AbortHandle;
 
 pub struct ArtifactView {
     host: ArtifactHost<ToApp>,
-    active: Option<(ThreadId, LivingArtifactId)>,
+    active: Option<(Option<ThreadId>, LivingArtifactId)>,
     visible: bool,
     loading: bool,
     deleted: bool,
@@ -72,7 +72,7 @@ impl ArtifactView {
         self.host.server()
     }
 
-    pub fn active(&self) -> Option<(ThreadId, LivingArtifactId)> {
+    pub fn active(&self) -> Option<(Option<ThreadId>, LivingArtifactId)> {
         self.active
     }
 
@@ -110,7 +110,7 @@ impl ArtifactView {
         }
     }
 
-    pub fn open(&mut self, thread: ThreadId, artifact: LivingArtifactId) -> u64 {
+    pub fn open(&mut self, thread: Option<ThreadId>, artifact: LivingArtifactId) -> u64 {
         self.abort_tasks();
         self.generation = self.generation.wrapping_add(1);
         self.active = Some((thread, artifact));
@@ -275,7 +275,10 @@ impl ArtifactView {
         });
         let promote = summary
             .filter(|s| matches!(s.scope, LivingArtifactScope::Thread(_)))
-            .and_then(|_| board.index.threads.get(&thread))
+            .and_then(|s| match s.scope {
+                LivingArtifactScope::Thread(t) => board.index.threads.get(&t),
+                _ => None,
+            })
             .and_then(|listed| {
                 listed
                     .target
@@ -288,6 +291,7 @@ impl ArtifactView {
                             .map(|id| ("Keep in project", "project", id.to_string()))
                     })
             });
+        let pinned = board.index.state.artifacts_pinned.get(&artifact) == Some(&true);
         json!({
             "heard": "artifact",
             "open": true,
@@ -297,6 +301,7 @@ impl ArtifactView {
             "icon": summary.and_then(|s| s.icon.as_deref()).unwrap_or("layout-grid"),
             "version": summary.map(|s| s.latest_version).unwrap_or(0),
             "scope_label": scope_label.unwrap_or(""),
+            "pinned": pinned,
             "archived": summary.is_some_and(|s| s.archived_at_ms.is_some()),
             "deleted": self.deleted,
             "loading": self.loading && !self.host.is_visible(),

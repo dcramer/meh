@@ -13,7 +13,7 @@ use meh_link::{
 };
 use meh_proto::{
     extension::ExtensionId,
-    id::{ConnectorId, DeviceId, ProfileId, ProjectId, SpaceId, ThreadId},
+    id::{ConnectorId, DeviceId, LivingArtifactId, ProfileId, ProjectId, SpaceId, ThreadId},
     thread::{Does, State, Status, ThreadTarget, Went},
 };
 use std::{
@@ -667,12 +667,15 @@ pub enum Place {
     ProjectSettings(ProjectId),
     Extension(ProjectId, ExtensionId, Option<meh_proto::extension::PageId>),
     PageOfAccount(ExtensionId, Option<meh_proto::extension::PageId>),
+    Artifact(LivingArtifactId),
 }
 
 impl Place {
     pub fn icon(self, index: &Index) -> Option<&'static str> {
         Some(match self {
-            Self::Thread(_) | Self::Extension(..) | Self::PageOfAccount(..) => return None,
+            Self::Thread(_) | Self::Extension(..) | Self::PageOfAccount(..) | Self::Artifact(_) => {
+                return None;
+            }
             Self::Project(_) => "folder",
             Self::NewThread => "square-pen",
             Self::NewChat => "message-circle",

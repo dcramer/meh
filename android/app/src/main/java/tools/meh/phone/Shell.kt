@@ -387,6 +387,18 @@ private fun MainPane(
         is Place.Page -> trail.page?.let { page ->
             kept.SaveableStateProvider(page.id) { PageScreen(gateway, trail, showSidebar) }
         }
+        is Place.Artifact -> ArtifactPage(
+            gateway = gateway,
+            thread = null,
+            artifactId = place.id,
+            initialName = place.name,
+            header = AroundPanel(
+                isExpanded = true,
+                expand = null,
+                back = showSidebar,
+                close = { showSidebar?.invoke() }
+            )
+        )
         Place.Empty -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             if (showSidebar != null) {
                 Box(Modifier.align(Alignment.Start)) { ShowSidebarButton(backToThreads = false, showSidebar) }

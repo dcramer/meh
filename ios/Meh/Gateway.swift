@@ -347,12 +347,20 @@ struct WentOn: Equatable, Sendable {
     let from: String?
 }
 
+struct PinnedArtifact: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let icon: String
+    let thread: String?
+}
+
 private struct ViewHeard: Codable {
     let synced: Bool
     let greeting: String
     let allQuiet: String
     let workers: Int
     let pages: [SidebarPage]?
+    let pinnedArtifacts: [PinnedArtifact]?
     let pageGroups: [SidebarPageGroup]?
     let unpinnedPagesUnread: String?
     let sections: [SidebarSection]
@@ -481,6 +489,7 @@ final class Gateway {
     private(set) var allQuiet = ""
     private(set) var workers = 0
     var pinnedPages: [SidebarPage] = []
+    var pinnedArtifacts: [PinnedArtifact] = []
     var pageGroups: [SidebarPageGroup] = []
     var unpinnedPagesUnread: String?
     var sections: [SidebarSection] = []
@@ -1192,6 +1201,7 @@ final class Gateway {
         hasView = false
         isSynced = false
         pinnedPages = []
+        pinnedArtifacts = []
         pageGroups = []
         unpinnedPagesUnread = nil
         newNeedsProject = false
@@ -1237,6 +1247,7 @@ final class Gateway {
         allQuiet = view.allQuiet
         workers = view.workers
         pinnedPages = view.pages ?? []
+        pinnedArtifacts = view.pinnedArtifacts ?? []
         pageGroups = view.pageGroups ?? []
         unpinnedPagesUnread = view.unpinnedPagesUnread
         sections = view.sections

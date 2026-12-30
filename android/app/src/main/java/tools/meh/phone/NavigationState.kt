@@ -14,6 +14,7 @@ sealed interface Place {
     data class Settings(val route: String = "settings") : Place
     data object Notifications : Place
     data class Page(val of: Where) : Place
+    data class Artifact(val id: String, val name: String) : Place
     data object Empty : Place
 
     companion object {
@@ -265,6 +266,7 @@ class Trail(initial: Place, drawer: Boolean) {
                     is Place.Settings -> "settings:" + place.route
                     Place.Notifications -> "notifications"
                     is Place.Page -> "page"
+                    is Place.Artifact -> "artifact:" + place.id + ":" + place.name
                     Place.Empty -> ""
                 }
                 val panel = it.panel?.saved().orEmpty()
@@ -280,7 +282,14 @@ class Trail(initial: Place, drawer: Boolean) {
                     "notifications" -> Place.Notifications
                     "page" -> page?.let { its -> Place.Page(its.where) } ?: Place.New
                     "" -> Place.Empty
-                    else -> if (name.startsWith("settings:")) Place.Settings(name.substringAfter(':')) else Place.Thread(name)
+                    else -> when {
+                        name.startsWith("settings:") -> Place.Settings(name.substringAfter(':'))
+                        name.startsWith("artifact:") -> {
+                            val rest = name.substringAfter("artifact:")
+                            Place.Artifact(rest.substringBefore(':'), rest.substringAfter(':', "Artifact"))
+                        }
+                        else -> Place.Thread(name)
+                    }
                 }
                 Trail(place, it[1] as Boolean).apply {
                     listHidden = it[2] as Boolean

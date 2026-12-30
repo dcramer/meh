@@ -84,6 +84,9 @@ pub fn groups_of(
     let mut places = places_named(index, &read, pages);
     places.retain(|its| opens(its.found.place));
     let places = best(places, MOST_PLACES);
+    let mut artifacts = artifacts_named(index, &read);
+    artifacts.retain(|its| opens(its.found.place));
+    let artifacts = best(artifacts, MOST_PLACES);
     let listed: BTreeSet<_> = threads
         .iter()
         .filter_map(|its| thread(&its.found))
@@ -98,11 +101,15 @@ pub fn groups_of(
         name,
         found: matches.into_iter().map(|its| its.found).collect(),
     });
+    let artifacts = Group {
+        name: "Artifacts",
+        found: artifacts.into_iter().map(|its| its.found).collect(),
+    };
     let said = Group {
         name: "In the conversation",
         found: said,
     };
-    let all = named.into_iter().chain([said]);
+    let all = named.into_iter().chain([artifacts, said]);
     all.filter(|group| !group.found.is_empty()).collect()
 }
 
@@ -336,6 +343,50 @@ fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
     matches.chain(pages_named(index, read, pages)).collect()
 }
 
+fn artifacts_named(index: &Index, read: &Typed) -> Vec<Match> {
+    index
+        .living_artifacts
+        .values()
+        .filter(|summary| summary.archived_at_ms.is_none())
+        .filter(|summary| match summary.scope {
+            meh_proto::living_artifact::LivingArtifactScope::Space(space) => {
+                spaces::is_shown(index, meh_proto::thread::ThreadTarget::Space(space))
+                    && index.spaces.get(&space).is_some_and(|s| !s.deleting)
+            }
+            meh_proto::living_artifact::LivingArtifactScope::Thread(thread) => index
+                .threads
+                .get(&thread)
+                .is_some_and(|listed| spaces::is_shown(index, listed.target)),
+            meh_proto::living_artifact::LivingArtifactScope::Project(project) => {
+                index.state.projects.contains_key(&project)
+            }
+        })
+        .filter_map(|summary| {
+            let place = Place::Artifact(summary.id);
+            if !read.can_list(index, place) {
+                return None;
+            }
+            let kind = crate::artifact_mentions::scope_label(index, summary.scope);
+            let matched = score(&read.words, &summary.name, &format!("{kind} artifact"))?;
+            Some(Match {
+                score: matched,
+                recent: (true, summary.updated_at_ms),
+                found: Found {
+                    place,
+                    title: summary.name.clone(),
+                    icon: Some(
+                        summary
+                            .icon
+                            .clone()
+                            .unwrap_or_else(|| "layout-grid".to_owned()),
+                    ),
+                    is: Is::Elsewhere { kind },
+                },
+            })
+        })
+        .collect()
+}
+
 pub(super) fn name(index: &Index, place: Place) -> String {
     let state = &index.state;
     match place {
@@ -362,6 +413,7 @@ pub(super) fn name(index: &Index, place: Place) -> String {
             named(page.map(|page| &page.name))
         }
         Place::Skills(mark) => named(skills::marked(index, mark).map(|its| its.is.name).as_ref()),
+        Place::Artifact(id) => named(index.living_artifacts.get(&id).map(|its| &its.name)),
     }
 }
 

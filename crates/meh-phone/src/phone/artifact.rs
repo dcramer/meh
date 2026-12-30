@@ -25,7 +25,7 @@ impl Actor {
         self.tell(self.artifact.snapshot_json(&self.board));
     }
 
-    pub(super) fn open_artifact(&mut self, thread: ThreadId, artifact: LivingArtifactId) {
+    pub(super) fn open_artifact(&mut self, thread: Option<ThreadId>, artifact: LivingArtifactId) {
         self.artifact.open(thread, artifact);
         self.artifact.set_look(&self.look);
         self.tell_artifact();
@@ -437,7 +437,20 @@ impl Actor {
                 name,
                 text,
             } => {
-                let of = Of::Thread(thread);
+                let target_thread = thread.or_else(|| {
+                    let scope = self.board.index.living_artifacts.get(&artifact)?.scope;
+                    match scope {
+                        LivingArtifactScope::Thread(t) => Some(t),
+                        LivingArtifactScope::Space(s) => {
+                            self.board.index.spaces.get(&s).map(|sp| sp.thread_id)
+                        }
+                        LivingArtifactScope::Project(_) => None,
+                    }
+                });
+                let of = match target_thread {
+                    Some(t) => Of::Thread(t),
+                    None => Of::New,
+                };
                 let origin = ArtifactMessageOrigin { artifact, name };
                 self.board.prefill_artifact_message(&of, origin, &text);
                 let full_text = self.board.drafts().text(&of).to_owned();

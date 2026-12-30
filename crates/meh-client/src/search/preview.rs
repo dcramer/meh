@@ -98,6 +98,21 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
         Place::NewSpace => says("A thread with its own brief, memory and files."),
         Place::AddProject => says("One you already have."),
         Place::NewProject => says("An empty one, from just a name."),
+        Place::Artifact(id) => {
+            let facts = index.living_artifacts.get(&id).map(|summary| {
+                vec![
+                    (
+                        "Scope",
+                        crate::artifact_mentions::scope_label(index, summary.scope),
+                    ),
+                    ("Version", format!("v{}", summary.latest_version)),
+                ]
+            });
+            Preview {
+                facts: facts.unwrap_or_default(),
+                ..Preview::default()
+            }
+        }
         Place::PageOfAccount(..)
         | Place::NewThread
         | Place::Notifications

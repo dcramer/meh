@@ -222,13 +222,23 @@ impl Side {
 
 impl Shell {
     pub fn card_webs(&self, cx: &App) -> Vec<(Rc<Web>, Region)> {
-        self.cards
+        let mut webs: Vec<_> = self
+            .cards
             .iter()
             .filter_map(|(_, card)| {
                 let surface = card.surface(cx)?;
                 Some((surface.web, surface.bounds))
             })
-            .collect()
+            .collect();
+        if let At::Artifact(active_id) = self.at
+            && !self.shows_trouble
+            && let Some((id, card)) = &self.standalone_artifact
+            && *id == active_id
+            && let Some(surface) = crate::cards::OpenCard::surface(card, cx)
+        {
+            webs.push((surface.web, surface.bounds));
+        }
+        webs
     }
 
     pub fn card_names(&self, cx: &App) -> Vec<(InPage, Region, Option<String>)> {
@@ -271,6 +281,9 @@ impl Shell {
             .update(cx, |html, cx| html.set_covered(is_covered, cx));
         for (_, card) in self.cards.iter_mut() {
             card.set_covered(is_covered, cx);
+        }
+        if let Some((_, card)) = &mut self.standalone_artifact {
+            crate::cards::OpenCard::set_covered(card, is_covered, cx);
         }
     }
 
@@ -500,8 +513,21 @@ impl Shell {
                 thread,
                 origin,
                 text,
-            } => {
-                self.prefill_artifact_message(*thread, origin.clone(), text.clone(), window, cx);
+            } => match thread {
+                Some(tid) => {
+                    self.prefill_artifact_message(*tid, origin.clone(), text.clone(), window, cx);
+                }
+                None => {
+                    self.prefill_standalone_artifact_message(
+                        origin.clone(),
+                        text.clone(),
+                        window,
+                        cx,
+                    );
+                }
+            },
+            CardEvent::PinArtifact { artifact, pinned } => {
+                self.pin_artifact(*artifact, *pinned, cx);
             }
             CardEvent::SayBelow(say) => {
                 self.say_below(say, window, cx);
@@ -1613,6 +1639,295 @@ pub(crate) fn confirm_card(
         }
     });
     shell.confirm(question, "", &button, run, window, cx);
+}
+
+impl Shell {
+    pub fn open_artifact_from_place(
+        &mut self,
+        artifact: meh_proto::id::LivingArtifactId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let summary = self
+            .hub
+            .read(cx)
+            .index
+            .living_artifacts
+            .get(&artifact)
+            .cloned();
+        let Some(summary) = summary else {
+            return;
+        };
+        if let meh_proto::living_artifact::LivingArtifactScope::Thread(thread) = summary.scope
+            && self.hub.read(cx).index.threads.contains_key(&thread)
+        {
+            let tab = meh_client::tabs::Tab::artifact(&summary);
+            if self.at == At::Thread(thread) {
+                self.open_tab_in(thread, tab, false, window, cx);
+            } else {
+                self.go_and_open(thread, tab, false, window, cx);
+            }
+            return;
+        }
+        self.go(At::Artifact(artifact), window, cx);
+    }
+
+    pub fn sync_standalone_artifact(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let At::Artifact(artifact) = self.at {
+            let matches_existing = self
+                .standalone_artifact
+                .as_ref()
+                .is_some_and(|(id, _)| *id == artifact);
+            if !matches_existing {
+                if let Some((_, mut prev)) = self.standalone_artifact.take() {
+                    crate::cards::OpenCard::hidden(&mut prev, window, cx);
+                }
+                let args = OpenCardArgs {
+                    hub: self.hub.clone(),
+                    main_page: self.page.clone(),
+                    holes: self.holes.clone(),
+                    spots: self.spots.clone(),
+                    tab: None,
+                    file_meta: None,
+                    on_screen: &[],
+                    total_things: 0,
+                    saved: None,
+                    initial_at: None,
+                    quiet: false,
+                    in_tab: true,
+                };
+                let card = crate::cards::living_artifact::LivingArtifactCard::open_standalone(
+                    artifact, args, window, cx,
+                );
+                self.standalone_artifact = Some((artifact, card));
+            }
+            if let Some((_, card)) = &mut self.standalone_artifact {
+                crate::cards::OpenCard::shown(card, window, cx);
+            }
+        } else if let Some((_, card)) = &mut self.standalone_artifact {
+            crate::cards::OpenCard::hidden(card, window, cx);
+        }
+    }
+
+    pub fn start_thread_for_artifact(
+        &mut self,
+        artifact: meh_proto::id::LivingArtifactId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(summary) = self
+            .hub
+            .read(cx)
+            .index
+            .living_artifacts
+            .get(&artifact)
+            .cloned()
+        else {
+            return;
+        };
+        let mention = meh_client::artifact_mentions::format_mention(&summary);
+        match summary.scope {
+            meh_proto::living_artifact::LivingArtifactScope::Thread(thread) => {
+                if self.hub.read(cx).index.threads.contains_key(&thread) {
+                    let tab = meh_client::tabs::Tab::artifact(&summary);
+                    self.go_and_open(thread, tab, false, window, cx);
+                }
+            }
+            meh_proto::living_artifact::LivingArtifactScope::Space(space) => {
+                let space_thread = self
+                    .hub
+                    .read(cx)
+                    .index
+                    .spaces
+                    .get(&space)
+                    .map(|s| s.thread_id);
+                if let Some(thread) = space_thread
+                    && self.hub.read(cx).index.threads.contains_key(&thread)
+                {
+                    let tab = meh_client::tabs::Tab::artifact(&summary);
+                    self.go_and_open(thread, tab, false, window, cx);
+                }
+            }
+            meh_proto::living_artifact::LivingArtifactScope::Project(project) => {
+                self.go(At::New(Some(project.into())), window, cx);
+                self.hub.update(cx, |hub, cx| {
+                    let current = hub
+                        .board
+                        .drafts()
+                        .text(&meh_client::drafts::Of::New)
+                        .to_owned();
+                    if current.trim().is_empty() {
+                        hub.types(&meh_client::drafts::Of::New, &mention, cx);
+                    }
+                });
+                self.follow_draft(window, cx);
+                self.composer.focus(window, cx);
+            }
+        }
+    }
+
+    pub fn prefill_standalone_artifact_message(
+        &mut self,
+        origin: meh_proto::living_artifact::ArtifactMessageOrigin,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let scope = self
+            .hub
+            .read(cx)
+            .index
+            .living_artifacts
+            .get(&origin.artifact)
+            .map(|s| s.scope);
+        match scope {
+            Some(meh_proto::living_artifact::LivingArtifactScope::Thread(thread)) => {
+                self.prefill_artifact_message(thread, origin, text, window, cx);
+            }
+            Some(meh_proto::living_artifact::LivingArtifactScope::Space(space)) => {
+                let thread = self
+                    .hub
+                    .read(cx)
+                    .index
+                    .spaces
+                    .get(&space)
+                    .map(|s| s.thread_id);
+                if let Some(thread) = thread {
+                    self.prefill_artifact_message(thread, origin, text, window, cx);
+                }
+            }
+            Some(meh_proto::living_artifact::LivingArtifactScope::Project(project)) => {
+                self.go(At::New(Some(project.into())), window, cx);
+                self.hub.update(cx, |hub, cx| {
+                    if hub.board.prefill_artifact_message(
+                        &meh_client::drafts::Of::New,
+                        origin,
+                        &text,
+                    ) {
+                        cx.notify();
+                    }
+                });
+                self.follow_draft(window, cx);
+                self.composer.focus(window, cx);
+                cx.notify();
+            }
+            None => {}
+        }
+    }
+
+    pub fn render_standalone_artifact(
+        &mut self,
+        artifact: meh_proto::id::LivingArtifactId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let summary = self
+            .hub
+            .read(cx)
+            .index
+            .living_artifacts
+            .get(&artifact)
+            .cloned();
+        let look = look(cx);
+        let title = summary
+            .as_ref()
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| "Artifact".to_owned());
+        let icon = summary
+            .as_ref()
+            .and_then(|s| s.icon.as_deref())
+            .unwrap_or("layout-grid");
+        let scope_label = summary
+            .as_ref()
+            .map(|s| meh_client::artifact_mentions::scope_label(&self.hub.read(cx).index, s.scope));
+        let icon_of_screens = |_: &str, _: &App| "monitor".to_owned();
+        let ctx = RenderCardCtx {
+            width: f32::from(self.room.get()),
+            in_tab: true,
+            holes: &self.holes,
+            spots: &self.spots,
+            title: &title,
+            has_trial_trouble: false,
+            gateway_trouble: None,
+            news: &[],
+            on_screen: &[],
+            total_things: 0,
+            icon_of_screens: &icon_of_screens,
+        };
+        let actions = self
+            .standalone_artifact
+            .as_ref()
+            .filter(|(id, _)| *id == artifact)
+            .and_then(|(_, card)| crate::cards::OpenCard::header_action(card, &ctx, cx));
+        let body = self
+            .standalone_artifact
+            .as_mut()
+            .filter(|(id, _)| *id == artifact)
+            .map(|(_, card)| crate::cards::OpenCard::render(card, &ctx, window, cx))
+            .unwrap_or_else(|| {
+                ui::quiet("Artifact not found.", cx)
+                    .p(px(24.))
+                    .into_any_element()
+            });
+        let start_label = match summary.as_ref().map(|s| s.scope) {
+            Some(meh_proto::living_artifact::LivingArtifactScope::Space(_)) => "Open space thread",
+            Some(meh_proto::living_artifact::LivingArtifactScope::Thread(_)) => "Open thread",
+            _ => "Start a thread",
+        };
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(14.))
+            .py(px(10.))
+            .border_b_1()
+            .border_color(look.line)
+            .child(
+                ui::icon(ui::known_icon(icon))
+                    .size(px(16.))
+                    .text_color(look.quiet),
+            )
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(14.))
+                    .text_color(look.text)
+                    .truncate()
+                    .child(title),
+            )
+            .when_some(scope_label, |row, label| {
+                row.child(
+                    div()
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded(px(99.))
+                        .bg(look.raise_2)
+                        .text_size(px(11.))
+                        .text_color(look.quiet)
+                        .child(label),
+                )
+            })
+            .child(div().flex_1())
+            .child(
+                ui::button(
+                    "standalone-start-thread",
+                    start_label,
+                    ui::Weight::Quiet,
+                    cx,
+                )
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.start_thread_for_artifact(artifact, window, cx);
+                })),
+            )
+            .children(actions);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(div().flex_1().min_h_0().w_full().child(body))
+            .into_any_element()
+    }
 }
 
 #[cfg(test)]

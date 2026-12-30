@@ -320,6 +320,7 @@ pub enum Kind {
     Channels,
     Themes,
     Skills,
+    Mentions,
     Servers,
     Pages(Point<Pixels>),
     Panels(Point<Pixels>),
@@ -1053,6 +1054,7 @@ impl Shell {
             Kind::Channels => self.channel_lines(cx),
             Kind::Themes => self.theme_lines(cx),
             Kind::Skills => self.skill_lines(cx),
+            Kind::Mentions => self.mention_lines(cx),
             Kind::Servers => self.server_lines(cx),
             Kind::Pages(_) => self.page_lines(cx),
             Kind::Panels(_) => self.panel_lines(cx),
@@ -1312,7 +1314,7 @@ impl Shell {
             Kind::Listeners => (px(380.), px(420.)),
             Kind::Habitats(_) | Kind::Channels => (px(310.), px(420.)),
             Kind::Themes => (themes::WIDTH, px(420.)),
-            Kind::Skills => {
+            Kind::Skills | Kind::Mentions => {
                 let room = self.spots.over_first(&["composer"]).y - AROUND_ROWS;
                 let widest = self.spots.width_of("composer");
                 (px(520.).min(widest), px(292.).min(room).max(FEWEST_ROWS))
@@ -1516,7 +1518,7 @@ impl Shell {
                     Kind::Devices => "devices",
                     Kind::Profiles => "profile",
                     Kind::Models => "model",
-                    Kind::Skills => "composer",
+                    Kind::Skills | Kind::Mentions => "composer",
                     _ => "choices",
                 };
                 let at = self.spots.over_first(&[chip, "choices"]);
@@ -2246,6 +2248,7 @@ impl Kind {
             | Self::Habitats(_)
             | Self::Channels
             | Self::Skills
+            | Self::Mentions
             | Self::Servers => {
                 return None;
             }

@@ -118,11 +118,45 @@ struct Sidebar: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if !hasTyped {
-                        if !gateway.pinnedPages.isEmpty {
+                        if !gateway.pinnedPages.isEmpty || !gateway.pinnedArtifacts.isEmpty {
                             VStack(alignment: .leading, spacing: Size.betweenThreads) {
                                 ForEach(gateway.pinnedPages) { page in
                                     PageRow(page: page, isOpen: place == .page(page.place)) {
                                         go(.page(page.place))
+                                    }
+                                }
+                                ForEach(gateway.pinnedArtifacts) { item in
+                                    let isOpen = place == .artifact(item.id, item.name)
+                                    Button {
+                                        if let thread = item.thread {
+                                            go(.thread(thread))
+                                        } else {
+                                            go(.artifact(item.id, item.name))
+                                        }
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Icon(name: item.icon, size: Size.markColumn)
+                                                .foregroundStyle(isOpen ? look.text : look.quiet)
+                                                .frame(width: Size.projectTile, height: Size.projectTile)
+                                            Text(item.name)
+                                                .font(.threadTitle)
+                                                .foregroundStyle(isOpen ? look.text : look.thread)
+                                                .lineLimit(1)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                        .padding(.horizontal, Self.toIcon)
+                                        .holdsText(Size.thread)
+                                        .background {
+                                            RoundedRectangle(cornerRadius: Rounded.control)
+                                                .fill(isOpen ? look.pick : .clear)
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .contextMenu {
+                                        Button("Unpin") {
+                                            gateway.artifact.pin(artifact: item.id, pinned: false)
+                                        }
                                     }
                                 }
                             }
@@ -131,7 +165,7 @@ struct Sidebar: View {
                         ForEach(Array(gateway.sections.enumerated()), id: \.element.id) { index, section in
                             let previous = index > 0 ? gateway.sections[index - 1].group : ""
                             let isPinned = section.group == "pinned"
-                            if index > 0 || !gateway.pinnedPages.isEmpty {
+                            if index > 0 || !gateway.pinnedPages.isEmpty || !gateway.pinnedArtifacts.isEmpty {
                                 let isClose = isPinned || previous == "pinned" || previous == "spaces"
                                 Color.clear.frame(height: isClose ? 12 : Size.aboveBlock)
                             } else if isPinned {
@@ -139,7 +173,7 @@ struct Sidebar: View {
                             }
                             rows(of: section)
                         }
-                        if gateway.hasView && gateway.sections.isEmpty && gateway.pinnedPages.isEmpty {
+                        if gateway.hasView && gateway.sections.isEmpty && gateway.pinnedPages.isEmpty && gateway.pinnedArtifacts.isEmpty {
                             emptyState
                         }
                     } else {

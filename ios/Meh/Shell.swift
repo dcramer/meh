@@ -445,6 +445,15 @@ struct Shell: View {
                     SettingsScreen { navPath.append($0) }
                 case .notifications:
                     NotificationsScreen { trail.go(to: .thread($0)) }
+                case .artifact(let id, let name):
+                    ArtifactPage(
+                        thread: nil,
+                        artifactId: id,
+                        initialName: name,
+                        buttons: PanelButtons(expand: nil, close: nil),
+                        back: { trail.goToThreads() }
+                    )
+                    .id(id)
                 case .nothing, .page:
                     Empty { trail.go(to: .newThread) }
                 }

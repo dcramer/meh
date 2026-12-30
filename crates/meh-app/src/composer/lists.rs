@@ -10,6 +10,7 @@ const BULLET_ID: &str = "bullet";
 const ORDERED_PREFIX: &str = "ordered:";
 const TASK_OPEN_ID: &str = "task:open";
 const TASK_DONE_ID: &str = "task:done";
+const MENTION_PREFIX: &str = "artifact:";
 
 pub fn content(text: String) -> InputContent {
     build_content(&text, &[])
@@ -91,6 +92,19 @@ pub fn render(token: &InlineTokenContext, _window: &mut Window, cx: &mut App) ->
             )
             .into_any_element();
     }
+    if let Some(label) = id.strip_prefix(MENTION_PREFIX) {
+        return div()
+            .flex()
+            .items_center()
+            .h(height)
+            .px(px(5.))
+            .rounded(px(5.))
+            .bg(look.pick)
+            .text_size(px(14.))
+            .text_color(look.text)
+            .child(label.to_owned())
+            .into_any_element();
+    }
     div()
         .child(token.token().label().clone())
         .into_any_element()
@@ -111,6 +125,20 @@ fn build_content(text: &str, selections: &[(Range<usize>, bool)]) -> InputConten
         content = content
             .with_token(item.marker, token)
             .expect("list_markers produces valid non-overlapping ranges");
+    }
+    for mention in meh_client::artifact_mentions::mention_tokens(text) {
+        let splits_selection = selections.iter().any(|(selected, _)| {
+            (mention.range.start < selected.start && selected.start < mention.range.end)
+                || (mention.range.start < selected.end && selected.end < mention.range.end)
+        });
+        if splits_selection {
+            continue;
+        }
+        let raw = &text[mention.range.clone()];
+        let token = InlineToken::new(format!("{MENTION_PREFIX}{}", mention.label), raw.to_owned());
+        if let Ok(next) = content.clone().with_token(mention.range, token) {
+            content = next;
+        }
     }
     content
 }

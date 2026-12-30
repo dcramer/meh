@@ -15,6 +15,7 @@ enum Place: Hashable {
     case licenses
     case notifications
     case page(Where)
+    case artifact(String, String)
     case nothing
 
     var thread: String? {
