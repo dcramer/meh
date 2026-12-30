@@ -166,7 +166,7 @@ struct AttachButton: View {
 
     var body: some View {
         Menu {
-            if Camera.canTakePhoto { Button("Take photo", action: takePhoto) }
+            if Camera.canTakePhoto { Button("Camera", action: takePhoto) }
             Button("Photos") { picksPhotos = true }
             Button("Files") { picksFiles = true }
             if UIPasteboard.general.hasImages { Button("Paste picture", action: paste) }

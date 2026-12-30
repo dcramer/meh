@@ -247,7 +247,7 @@ fun AttachButton(gateway: Gateway, draft: String) {
         IconButton("paperclip", "Attach files") { expanded = true }
         Menu(expanded, { expanded = false }, 180.dp) {
             if (hasCamera) {
-                MenuChoice("Take photo") {
+                MenuChoice("Camera") {
                     expanded = false
                     if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                         launchCamera()
