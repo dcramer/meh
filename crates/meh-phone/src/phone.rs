@@ -38,6 +38,7 @@ use crate::{
     skills,
     spaces::SpaceForm,
     speech::{Speech, YourWords},
+    sync_status::SyncStatus,
     temp_files::AllHanded,
     toasts::PhoneToasts,
     todos,
@@ -424,6 +425,7 @@ struct Actor {
     writing: Writing,
     told_outbox: usize,
     has_synced: bool,
+    sync: SyncStatus,
     news: Option<Following<Told>>,
     page: Conversation<ToApp>,
     waiting: Option<(ThreadId, &'static str)>,
@@ -548,6 +550,7 @@ impl Actor {
             writing: Writing::default(),
             told_outbox: 0,
             has_synced: false,
+            sync: SyncStatus::default(),
             news: None,
             page,
             waiting: None,
@@ -703,7 +706,11 @@ impl Actor {
     fn wakes(&mut self) {
         if let Some(link) = &self.board.link {
             link.look_again();
-            self.news.get_or_insert_with(|| link.follow());
+            if self.news.is_none() {
+                self.news = Some(link.follow());
+                self.sync.set_list_outdated(true);
+                self.page.resubscribe();
+            }
         }
     }
 
@@ -748,6 +755,7 @@ impl Actor {
         loop {
             let locks = after(self.lock.locks_in(Moment::now()));
             let settles = after(self.you.says_in(Instant::now()));
+            let sync_changes = after(self.sync.next_change_in(Instant::now()));
             let toast_expires = after(self.toasts.next_in(Instant::now()));
             let can_refresh = self.is_looked_at() && self.has_synced && !self.is_disconnected();
             let file_refreshes = after(
@@ -780,6 +788,7 @@ impl Actor {
                 _ = used.tick(), if self.you.is_in_front() => self.a_minute_passes(),
                 () = locks => {}
                 () = settles => {}
+                () = sync_changes => {}
                 () = toast_expires => {}
                 () = file_refreshes => {}
             }
@@ -789,6 +798,7 @@ impl Actor {
 
     fn settle(&mut self) {
         self.settle_toasts_at(Instant::now());
+        self.settle_sync_at(Instant::now());
         if let Some(said) = self.sign_ins.follows_the_browser(&self.board) {
             self.dirty = true;
             self.tell(said);
@@ -1431,6 +1441,16 @@ impl Actor {
                     self.news = None;
                     self.board.local().flush();
                 }
+            }
+            Ask::Refresh => {
+                self.news = None;
+                self.wakes();
+                self.board.send_what_waits();
+                self.drain_artifact_mutations();
+                if let Some(request) = id {
+                    self.sync.start_refresh(request, Instant::now());
+                }
+                return;
             }
             Ask::LookAgain => {
                 self.wakes();
@@ -2201,6 +2221,20 @@ impl Actor {
 
     fn toasts_active(&self) -> bool {
         self.is_looked_at() && !self.shut_out.is_shut_out()
+    }
+
+    fn settle_sync_at(&mut self, now: Instant) {
+        let is_thread_outdated = self.page.is_shown() && self.page.waiting() == Waiting::Loading;
+        let is_catching_up =
+            (self.sync.is_list_outdated() || is_thread_outdated) && !self.is_disconnected();
+        for request in self.sync.take_finished_refreshes(is_catching_up, now) {
+            self.reply(Some(request), Ok(Value::Null));
+        }
+        let shows_a_copy = self.has_synced || self.board.knows_a_list();
+        let is_visible = is_catching_up && shows_a_copy && self.you.is_in_front();
+        if let Some(on) = self.sync.report(is_visible, now) {
+            self.tell(json!({"heard": "catching_up", "on": on}));
+        }
     }
 
     fn settle_toasts_at(&mut self, now: Instant) {
