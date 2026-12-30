@@ -23,6 +23,7 @@ fun SkillReview(gateway: Gateway, skill: JSONObject, dismiss: () -> Unit, isOn: 
     var read by remember { mutableStateOf<JSONObject?>(null) }
     var trouble by remember { mutableStateOf<String?>(null) }
     var isTurning by remember { mutableStateOf(false) }
+    var confirmingLeave by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     suspend fun trying(does: suspend () -> Unit) = try {
@@ -50,10 +51,14 @@ fun SkillReview(gateway: Gateway, skill: JSONObject, dismiss: () -> Unit, isOn: 
             }
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val approves = skill.bool("has_changed")
-                if (approves) {
+                if (approves && !skill.bool("is_on")) {
                     PlainButton("Leave it off") {
-                        gateway.ask("leave_skill_off", "skill" to skill)
-                        dismiss()
+                        if (skill.bool("takes_all")) {
+                            confirmingLeave = true
+                        } else {
+                            gateway.ask("leave_skill_off", "skill" to skill)
+                            dismiss()
+                        }
                     }
                 } else {
                     PlainButton("Cancel", action = dismiss)
@@ -72,6 +77,24 @@ fun SkillReview(gateway: Gateway, skill: JSONObject, dismiss: () -> Unit, isOn: 
                     }
                 }
             }
+        }
+    }
+
+    if (confirmingLeave) {
+        ConfirmAction(
+            title = "Leave ${skill.str("name")} off?",
+            button = "Leave it off",
+            dismiss = { confirmingLeave = false },
+            confirm = {
+                confirmingLeave = false
+                gateway.ask("leave_skill_off", "skill" to skill)
+                dismiss()
+            }
+        ) {
+            Text(
+                "New skills from ${skill.str("source")} won't turn on automatically either.",
+                style = Type.reading, color = LocalLook.current.quiet
+            )
         }
     }
 }

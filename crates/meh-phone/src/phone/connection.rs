@@ -7,6 +7,7 @@ use crate::{
     notifications, paired,
     panel::Panel,
     session_state::{self, Last},
+    settings::{self, Prefs},
     sign_ins::SignIns,
 };
 use meh_client::{
@@ -151,6 +152,8 @@ impl Actor {
         self.leaves_its_gateway();
         self.shut_out = AccessRevokedStore::memory();
         self.lock.turns_into(Lock::memory());
+        self.prefs = Prefs::memory();
+        self.notifications.finishes_quietly(false);
         self.you.remembers(Last::default());
         self.page.set_space_transcript(false);
         self.board.swap_stores(Stores::memory());
@@ -175,6 +178,9 @@ impl Actor {
         self.copies.moves_to(self.board.local());
         self.shut_out = AccessRevokedStore::open(&self.home);
         self.lock.turns_into(Lock::load(lock::file(&self.home)));
+        self.prefs = Prefs::load(settings::prefs_file(&self.home));
+        self.notifications
+            .finishes_quietly(self.prefs.finishes_quietly());
         self.you
             .remembers(Last::load(session_state::file(&self.home)));
         self.page
@@ -354,6 +360,7 @@ impl Actor {
                 }
                 if is_back {
                     self.notifications.is_back(&self.board);
+                    self.sync_rings();
                     self.copies.is_back();
                     self.project_icons.reset_in_flight();
                     self.panel.tries_pictures_again();

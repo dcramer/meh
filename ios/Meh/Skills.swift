@@ -18,15 +18,25 @@ struct SkillChoice: Codable, Sendable {
     }
 }
 
-struct SkillToReview: Codable, Sendable {
+struct SkillToReview: Codable, Equatable, Sendable {
     let from: String
     let id: String
     let name: String
     let source: String
     let hasChanged: Bool
+    let isOn: Bool?
+    let takesAll: Bool?
 
     var asked: [String: Any] {
-        ["from": from, "id": id, "name": name, "source": source, "has_changed": hasChanged]
+        [
+            "from": from,
+            "id": id,
+            "name": name,
+            "source": source,
+            "has_changed": hasChanged,
+            "is_on": isOn ?? false,
+            "takes_all": takesAll ?? false,
+        ]
     }
 }
 

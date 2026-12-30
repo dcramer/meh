@@ -288,6 +288,12 @@ struct Shell: View {
             case .profile(let id): show([.profiles, .profile(id)])
             case .devices: show([.devices])
             case .device(let id): show([.devices, .device(id)])
+            case .connectors: show([.connectors])
+            case .connector(let id): show([.connectors, .connector(id)])
+            case .skills: show([.skills])
+            case .skillSource(let id): show([.skills, .skillSource(id)])
+            case .extensions: show([.extensions])
+            case .extensionDetail(let id): show([.extensions, .extensionDetail(id)])
             case .speech: show([.speech])
             case .words: show([.speech, .words])
             case .about: show([.about])
@@ -300,7 +306,9 @@ struct Shell: View {
         .onChange(of: navPath.count) { _, count in
             guard count == 0 else { return }
             switch trail.place {
-            case .profiles, .profile, .devices, .device, .speech, .words, .about, .credits, .licenses: trail.place = .settings
+            case .profiles, .profile, .devices, .device, .connectors, .connector, .skills, .skillSource, .extensions,
+                .extensionDetail, .speech, .words, .about, .credits, .licenses:
+                trail.place = .settings
             default: break
             }
         }
@@ -474,7 +482,8 @@ struct Shell: View {
                     screen(of: thread, back: toPanel)
                 case .newThread:
                     NewThreadScreen { trail.go(to: .thread($0)) }
-                case .settings, .profiles, .profile, .devices, .device, .speech, .words, .about, .credits, .licenses:
+                case .settings, .profiles, .profile, .devices, .device, .connectors, .connector, .skills, .skillSource,
+                    .extensions, .extensionDetail, .speech, .words, .about, .credits, .licenses:
                     SettingsScreen { navPath.append($0) }
                 case .notifications:
                     NotificationsScreen { trail.go(to: .thread($0)) }
@@ -517,6 +526,40 @@ struct Shell: View {
                             navPath = NavigationPath()
                             trail.go(to: .thread(thread))
                         }
+                    case .connectors:
+                        ConnectorsScreen(back: popNav) { id in
+                            navPath.append(SettingsRoute.connector(id))
+                        }
+                    case .connector(let id):
+                        ConnectorScreen(id: id, back: popNav) { sourceId in
+                            navPath.append(SettingsRoute.skillSource(sourceId))
+                        }
+                    case .skills:
+                        SkillsScreen(back: popNav) { id in
+                            navPath.append(SettingsRoute.skillSource(id))
+                        }
+                    case .skillSource(let id):
+                        SkillSourceScreen(
+                            id: id,
+                            back: popNav,
+                            openConnector: { navPath.append(SettingsRoute.connector($0)) },
+                            openExtension: { navPath.append(SettingsRoute.extensionDetail($0)) }
+                        )
+                    case .extensions:
+                        ExtensionsScreen(back: popNav) { id in
+                            navPath.append(SettingsRoute.extensionDetail(id))
+                        }
+                    case .extensionDetail(let id):
+                        ExtensionScreen(
+                            id: id,
+                            back: popNav,
+                            openProfile: { navPath.append(SettingsRoute.profile($0)) },
+                            openSkills: { navPath.append(SettingsRoute.skillSource($0)) },
+                            openPage: { whereTo in
+                                navPath = NavigationPath()
+                                trail.go(to: .page(whereTo))
+                            }
+                        )
                     case .speech:
                         SpeechScreen(back: popNav) { navPath.append(SettingsRoute.words) }
                     case .words:

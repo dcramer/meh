@@ -220,6 +220,16 @@ struct Root: View {
         case .profiles: trail.place = .profiles
         case .settings, .profile: trail.place = .settings
         case .devices: trail.place = .devices
+        case .connectors: trail.place = .connectors
+        case .connector:
+            trail.place = gateway.connectors.first.map { .connector($0.id) } ?? .connectors
+        case .skills: trail.place = .skills
+        case .skillSource:
+            trail.place = gateway.skillSources.first.map { .skillSource($0.id) } ?? .skills
+        case .extensions: trail.place = .extensions
+        case .extensionDetail:
+            let rich = gateway.extensions.first { $0.account != nil || !$0.pages.isEmpty || !$0.profiles.isEmpty }
+            trail.place = (rich ?? gateway.extensions.first).map { .extensionDetail($0.id) } ?? .extensions
         case .speech: trail.place = .speech
         case .words: trail.place = .words
         case .about: trail.place = .about
@@ -278,7 +288,7 @@ struct Root: View {
                     && gateway.deviceLoad?.hasReport == true
             }
             return false
-        case .settings, .devices:
+        case .settings, .devices, .connectors, .connector, .skills, .skillSource, .extensions, .extensionDetail:
             return (gateway.standing == .online || gateway.devicesAreOld) && placed
         case .licenses:
             return ShotMarks.showsLicenses

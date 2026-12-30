@@ -163,11 +163,23 @@ fn activity(index: &Index, id: DeviceId, device: &Device) -> String {
 }
 
 pub fn list(index: &Index, own: DeviceId, now: u64) -> Vec<Value> {
-    let mut all: Vec<_> = index.state.devices.iter().collect();
-    all.sort_by_key(|(_, device)| (device.gateway.is_none(), device.name.to_lowercase()));
-    let all = all.into_iter();
-    all.map(|(id, device)| one(index, *id, device, own, now))
-        .collect()
+    let mut all: Vec<_> = index
+        .state
+        .devices
+        .iter()
+        .map(|(id, device)| {
+            let value = one(index, *id, device, own, now);
+            let needs_you = value["mark"] == "needs_you";
+            (
+                !needs_you,
+                device.gateway.is_none(),
+                device.name.to_lowercase(),
+                value,
+            )
+        })
+        .collect();
+    all.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+    all.into_iter().map(|(.., value)| value).collect()
 }
 
 fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) -> Value {

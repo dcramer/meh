@@ -183,7 +183,13 @@ private fun FileHeading(file: ChangedFile, unfolded: Boolean, toggle: () -> Unit
 }
 
 @Composable
-fun FilterField(words: String, typed: String, go: (() -> Unit)? = null, type: (String) -> Unit) {
+fun FilterField(
+    words: String,
+    typed: String,
+    go: (() -> Unit)? = null,
+    hasIcon: Boolean = false,
+    type: (String) -> Unit
+) {
     val look = LocalLook.current
     BasicTextField(
         typed, type, Modifier.fillMaxWidth().heightIn(min = Size.row.grown)
@@ -195,11 +201,17 @@ fun FilterField(words: String, typed: String, go: (() -> Unit)? = null, type: (S
         ),
         keyboardActions = KeyboardActions(onGo = { go?.invoke() }), singleLine = true
     ) { field ->
-        Box(contentAlignment = Alignment.CenterStart) {
-            if (typed.isEmpty()) {
-                Text(words, style = Type.control, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (hasIcon) Icon("search", 15.dp, look.quiet)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (typed.isEmpty()) {
+                    Text(words, style = Type.control, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                field()
             }
-            field()
         }
     }
 }

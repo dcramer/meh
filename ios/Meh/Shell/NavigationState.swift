@@ -8,6 +8,12 @@ enum Place: Hashable {
     case profile(String)
     case devices
     case device(String)
+    case connectors
+    case connector(String)
+    case skills
+    case skillSource(String)
+    case extensions
+    case extensionDetail(String)
     case speech
     case words
     case about

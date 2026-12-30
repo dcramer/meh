@@ -17,6 +17,12 @@ enum Screen: String, CaseIterable, Sendable {
     case profile
     case devices
     case device
+    case connectors
+    case connector
+    case skills
+    case skillSource = "skill-source"
+    case extensions
+    case extensionDetail = "extension"
     case speech
     case words
     case about

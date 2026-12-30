@@ -8,6 +8,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     static let shared = Notifications()
     var wanted: Place?
     var wantedSignIn: String?
+    var isDenied = false
     @ObservationIgnored private weak var gateway: Gateway?
     @ObservationIgnored private var asked = false
     @ObservationIgnored private var kinds: [String: (at: Date, choices: [String])] = [:]
@@ -67,7 +68,9 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     func sayIfAllowed() {
         UNUserNotificationCenter.current().getNotificationSettings { @Sendable [weak self] settings in
             let isAllowed = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
+            let isDenied = settings.authorizationStatus == .denied
             Task { @MainActor [weak self] in
+                self?.isDenied = isDenied
                 self?.gateway?.tell(["ask": "may_notify", "on": isAllowed])
                 PushRegistration.shared.authorizationChanged(isAllowed)
             }

@@ -5,6 +5,12 @@ enum SettingsRoute: Hashable {
     case profile(String)
     case devices
     case device(String)
+    case connectors
+    case connector(String)
+    case skills
+    case skillSource(String)
+    case extensions
+    case extensionDetail(String)
     case speech
     case words
     case about
@@ -24,8 +30,12 @@ struct SettingsScreen: View {
         gateway.profiles.isEmpty ? "" : "\(gateway.profiles.count)"
     }
 
-    private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    private var connectorSummary: String {
+        gateway.connectors.isEmpty ? "" : "\(gateway.connectors.count)"
+    }
+
+    private var extensionSummary: String {
+        gateway.extensions.isEmpty ? "" : "\(gateway.extensions.count)"
     }
 
     private var whatUnpairingDoes: String {
@@ -45,21 +55,59 @@ struct SettingsScreen: View {
             TopBar(title: "Settings", backToThreads: true) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
+                    let summary = gateway.settingsSummary
                     RowGroup(title: "Gateway") {
-                        HubRow(icon: "plug", title: "Profiles", value: profileSummary) { open(.profiles) }
-                        HubRow(icon: "laptop", title: "Devices", value: gateway.devicesSay) {
+                        HubRow(
+                            icon: "laptop",
+                            title: "Devices",
+                            value: gateway.devicesSay,
+                            needsYou: summary.devicesNeedsYou
+                        ) {
                             open(.devices)
+                        }
+                        HubRow(
+                            icon: "circle-user",
+                            title: "Profiles",
+                            value: profileSummary,
+                            needsYou: summary.profilesNeedsYou
+                        ) {
+                            open(.profiles)
+                        }
+                        HubRow(
+                            icon: "plug",
+                            title: "Connectors",
+                            value: connectorSummary,
+                            needsYou: summary.connectorsNeedsYou
+                        ) {
+                            open(.connectors)
+                        }
+                        HubRow(
+                            icon: "book-open",
+                            title: "Skills",
+                            value: summary.skillsSay,
+                            needsYou: summary.skillsNeedsYou
+                        ) {
+                            open(.skills)
+                        }
+                        HubRow(
+                            icon: "puzzle",
+                            title: "Extensions",
+                            value: extensionSummary,
+                            needsYou: summary.extensionsNeedsYou
+                        ) {
+                            open(.extensions)
                         }
                     }
                     RowGroup(title: "This \(Platform.device)") {
                         ThemeRow()
+                        NotifyRow()
                         HubRow(icon: "mic", title: "Speech to text", value: gateway.speech.summary) {
                             open(.speech)
                         }
                         if gateway.lock.canChange { LockRow() }
                     }
                     VStack(spacing: 2) {
-                        HubRow(icon: "meh-face", title: "About meh", value: version) {
+                        HubRow(icon: "meh-face", title: "About meh") {
                             open(.about)
                         }
                     }
@@ -111,12 +159,24 @@ struct ProfilesScreen: View {
     let back: () -> Void
     let openProfile: (String) -> Void
     @State private var addingProfile = false
+    @State private var typed = ""
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     private var canAdd: Bool {
         gateway.devices.contains { $0.worker && $0.online }
+    }
+
+    private var shown: [ProfileInfo] {
+        let query = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return gateway.profiles }
+        return gateway.profiles.filter { profile in
+            profile.name.localizedStandardContains(query)
+                || profile.account.localizedStandardContains(query)
+                || profile.agent.localizedStandardContains(query)
+                || (profile.group?.localizedStandardContains(query) ?? false)
+        }
     }
 
     var body: some View {
@@ -129,6 +189,9 @@ struct ProfilesScreen: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
+                    if gateway.settingsSummary.searchProfiles || !typed.isEmpty {
+                        FilterField(words: "Search profiles", typed: $typed, hasIcon: true)
+                    }
                     if gateway.profiles.isEmpty {
                         VStack(alignment: .leading, spacing: 14) {
                             Text("A profile is a plan or a key, and the agents that use it.")
@@ -144,20 +207,25 @@ struct ProfilesScreen: View {
                                     .foregroundStyle(look.quiet)
                             }
                         }
+                    } else if shown.isEmpty {
+                        Text("No matches.")
+                            .font(.control)
+                            .foregroundStyle(look.quiet)
                     } else {
                         VStack(spacing: 2) {
-                            ForEach(gateway.profiles) { profile in
+                            ForEach(shown) { profile in
                                 ProfileRow(profile: profile) { openProfile(profile.id) }
                             }
                         }
                         .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-                        if let usage = gateway.usage {
+                        if typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let usage = gateway.usage {
                             UsedByDay(period: usage.period, says: usage.says, days: usage.days)
                         }
                     }
                 }
                 .settingsPage(in: column)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .background(look.ink)
         .modifier(FollowsUsage(by: "page"))
@@ -170,16 +238,28 @@ struct ProfilesScreen: View {
 struct DevicesScreen: View {
     let back: () -> Void
     let openDevice: (String) -> Void
+    @State private var typed = ""
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
+    private var shown: [DeviceInfo] {
+        let query = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return gateway.devices }
+        return gateway.devices.filter { device in
+            device.name.localizedStandardContains(query)
+                || device.system.localizedStandardContains(query)
+                || device.agentNames.localizedStandardContains(query)
+                || device.tags.contains { $0.localizedStandardContains(query) }
+        }
+    }
+
     private var computers: [DeviceInfo] {
-        gateway.devices.filter { $0.worker || $0.gateway }
+        shown.filter { $0.worker || $0.gateway }
     }
 
     private var clients: [DeviceInfo] {
-        gateway.devices.filter { !$0.worker && !$0.gateway }
+        shown.filter { !$0.worker && !$0.gateway }
     }
 
     var body: some View {
@@ -187,6 +267,9 @@ struct DevicesScreen: View {
             TopBar(title: "Devices", note: gateway.devicesAreOld ? gateway.devicesSay : nil, back: back) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
+                    if gateway.settingsSummary.searchDevices || !typed.isEmpty {
+                        FilterField(words: "Search devices", typed: $typed, hasIcon: true)
+                    }
                     if !computers.isEmpty {
                         VStack(spacing: 2) {
                             ForEach(computers) { device in
@@ -202,9 +285,15 @@ struct DevicesScreen: View {
                             }
                         }
                     }
+                    if shown.isEmpty, !gateway.devices.isEmpty {
+                        Text("No matches.")
+                            .font(.control)
+                            .foregroundStyle(look.quiet)
+                    }
                 }
                 .settingsPage(in: column)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .background(look.ink)
     }
@@ -340,12 +429,90 @@ extension View {
     }
 }
 
+private struct NotifyRow: View {
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.openURL) private var openURL
+    @Environment(\.look) private var look
+
+    private var summary: SettingsSummary { gateway.settingsSummary }
+
+    var body: some View {
+        if Notifications.shared.isDenied {
+            Panel {
+                HStack(spacing: 14) {
+                    Icon(name: "bell")
+                        .foregroundStyle(look.quiet)
+                        .frame(width: 24)
+                    BesideOrBelow(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Notifications are off")
+                                .font(.sans(Size.control, .semibold))
+                                .foregroundStyle(look.text)
+                            Text("Turn them on in system settings to hear from meh.")
+                                .font(.control)
+                                .foregroundStyle(look.quiet)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .multilineTextAlignment(.leading)
+                    } second: {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                            PlainButton(words: "Settings") { openURL(url) }
+                        }
+                    }
+                }
+            }
+        } else {
+            let isOn = summary.notifyFinished
+            Button {
+                gateway.setNotifyFinished(!isOn)
+            } label: {
+                Panel {
+                    HStack(spacing: 14) {
+                        Icon(name: "bell")
+                            .foregroundStyle(look.quiet)
+                            .frame(width: 24)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Notify me when a thread finishes")
+                                .font(.sans(Size.control, .semibold))
+                                .foregroundStyle(look.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("You'll always hear when one needs you.")
+                                .font(.control)
+                                .foregroundStyle(look.quiet)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Switch(isOn: isOn)
+                    }
+                }
+            }
+            .buttonStyle(Press())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Notify me when a thread finishes")
+            .accessibilityValue(isOn ? "On" : "Off")
+            .accessibilityAddTraits([.isButton, .isToggle])
+            .named("Notify me when a thread finishes")
+        }
+    }
+}
+
 struct HubRow: View {
     let icon: String
     let title: String
     var value: String = ""
+    var needsYou: Bool = false
     let action: () -> Void
     @Environment(\.look) private var look
+
+    private var spokenValue: String {
+        switch (value.isEmpty, needsYou) {
+        case (true, false): ""
+        case (true, true): "Needs you"
+        case (false, false): value
+        case (false, true): "\(value), needs you"
+        }
+    }
 
     var body: some View {
         Button(action: action) {
@@ -368,6 +535,9 @@ struct HubRow: View {
                         }
                     }
                     .multilineTextAlignment(.leading)
+                    if needsYou {
+                        StateMark(state: .needsYou)
+                    }
                     Icon(name: "chevron-right", size: 14)
                         .foregroundStyle(look.quiet)
                 }
@@ -376,7 +546,7 @@ struct HubRow: View {
         .buttonStyle(Press())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(title)
-        .accessibilityValue(value)
+        .accessibilityValue(spokenValue)
         .named(title)
     }
 }
@@ -405,12 +575,13 @@ struct FactRow: View {
     }
 }
 
-private struct NameAndDetail: View {
+struct NameAndDetail: View {
     let name: String
     var tag: String?
     let detail: String
     var isEmphasized = false
     var isFaint = false
+    var truncatesHead = false
     @Environment(\.look) private var look
 
     var body: some View {
@@ -430,11 +601,14 @@ private struct NameAndDetail: View {
                         .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
                 }
             }
-            Text(detail)
-                .font(.control)
-                .foregroundStyle(isEmphasized ? look.text : look.quiet)
-                .lineLimitIfUsual()
-                .opacity(isFaint ? 0.6 : 1)
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(.control)
+                    .foregroundStyle(isEmphasized ? look.text : look.quiet)
+                    .truncationMode(truncatesHead ? .head : .tail)
+                    .lineLimitIfUsual()
+                    .opacity(isFaint ? 0.6 : 1)
+            }
         }
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)

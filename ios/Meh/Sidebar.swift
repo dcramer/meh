@@ -85,7 +85,9 @@ struct Sidebar: View {
     private var hasTyped: Bool { !looking.trimmingCharacters(in: .whitespaces).isEmpty }
     private var isInSettings: Bool {
         switch place {
-        case .settings, .profiles, .profile, .devices, .device, .speech, .words, .about, .credits, .licenses: true
+        case .settings, .profiles, .profile, .devices, .device, .connectors, .connector, .skills, .skillSource,
+            .extensions, .extensionDetail, .speech, .words, .about, .credits, .licenses:
+            true
         default: false
         }
     }
@@ -510,10 +512,16 @@ struct Sidebar: View {
             else if let thread = place["thread"] as? String { .thread(thread) }
             else if place["new_thread"] != nil || place["project"] != nil { .newThread }
             else if let profile = place["profile"] as? String { .profile(profile) }
+            else if let device = place["device"] as? String { .device(device) }
+            else if let connector = place["connector"] as? String { .connector(connector) }
+            else if let source = place["skill_source"] as? String { .skillSource(source) }
             else if let settings = place["settings"] as? String {
                 switch settings {
                 case "Devices": .devices
                 case "Profiles": .profiles
+                case "Connectors": .connectors
+                case "Skills": .skills
+                case "Extensions": .extensions
                 default: .settings
                 }
             }

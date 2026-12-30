@@ -1,4 +1,6 @@
-use crate::{panel::space::shown_space, profiles, session_state::Last, sign_ins, todos, usage};
+use crate::{
+    panel::space::shown_space, profiles, session_state::Last, settings, sign_ins, todos, usage,
+};
 use meh_client::{
     active_updates::{self, Mark, Row},
     automations,
@@ -97,10 +99,22 @@ fn place(index: Option<&Index>, of: sidebar::Place, can_operate: bool) -> Option
         sidebar::Place::NewThread => json!({"new_thread": true}),
         sidebar::Place::NewSpace if can_operate => json!({"new_space": true}),
         sidebar::Place::Settings(Page::General) => json!({"settings": "Settings"}),
-        sidebar::Place::Settings(page @ (Page::Devices | Page::Profiles)) => {
+        sidebar::Place::Settings(
+            page @ (Page::Devices
+            | Page::Profiles
+            | Page::Connectors
+            | Page::Skills
+            | Page::Extensions),
+        ) => {
             json!({"settings": page.name()})
         }
         sidebar::Place::Profile(id) => json!({"profile": id}),
+        sidebar::Place::Device(id) => json!({"device": id}),
+        sidebar::Place::Connector(id) => json!({"connector": id}),
+        sidebar::Place::Skills(mark) => {
+            let source = meh_client::skills::marked(index?, mark)?;
+            json!({"skill_source": source.is.from.to_string()})
+        }
         sidebar::Place::Notifications => json!({"notifications": true}),
         sidebar::Place::Extension(project, id, None) => json!({"page": id, "project": project}),
         sidebar::Place::Extension(project, id, Some(named)) => {
@@ -320,6 +334,7 @@ pub struct Context<'a> {
     pub in_browser: Option<ToolOwner>,
     pub synced: bool,
     pub disconnected: bool,
+    pub notify_finished: bool,
     pub last: &'a Last,
 }
 
@@ -360,6 +375,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         in_browser,
         synced,
         disconnected,
+        notify_finished,
         last,
     } = *ctx;
     let (index, now) = (&*board.index, now_ms());
@@ -585,6 +601,20 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         .collect();
     let [profiles, todos, devices] = [json!(profiles), todos, json!(devices)]
         .map(|all| if manages { all } else { only_to_read(all) });
+    let stale = as_of.is_some() || !board.is_up_to_date();
+    let connectors = settings::connectors(index, in_browser, manages, stale);
+    let skill_sources = settings::skill_sources(index, manages, stale, now);
+    let extensions = settings::extensions(index, in_browser, manages, stale);
+    let settings_summary = settings::summary(settings::SummaryInputs {
+        devices: devices.as_array().map_or(&[], Vec::as_slice),
+        profiles: profiles.as_array().map_or(&[], Vec::as_slice),
+        connectors: &connectors,
+        skill_sources: &skill_sources,
+        extensions: &extensions,
+        manages,
+        stale,
+        notify_finished,
+    });
     let mut words: Vec<_> = index.state.words.iter().collect();
     words.sort_by_key(|(word, _)| word.to_lowercase());
     let words: Vec<Value> = words
@@ -629,7 +659,28 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
             })
         })
         .collect();
-    json!({
+    let history_json = history.map(|all| {
+        let days = all.days(index, now);
+        let can_clear = days
+            .iter()
+            .any(|day| notifications::can_be_cleared(&day.lines));
+        let has_todos = todos.as_array().is_some_and(|rows| !rows.is_empty());
+        let has_findings = !all.is_security() && !automation_findings.is_empty();
+        let is_empty = days.is_empty() && !has_todos && !has_findings;
+        let not_yet = board.has_no_list_yet().filter(|_| is_empty);
+        let ends_with = not_yet.or_else(|| all.ends_with(is_empty));
+        let days = days.into_iter();
+        let days = days.map(|day| json!({"name": day.name, "lines": lines(index, day.lines)}));
+        let days: Vec<_> = days.collect();
+        json!({
+            "is_security": all.is_security(),
+            "days": days,
+            "complete": all.is_complete(),
+            "can_clear": can_clear && !all.is_security(),
+            "ends_with": ends_with,
+        })
+    });
+    let mut view = json!({
         "heard": "view",
         "synced": synced,
         "greeting": say(Moment::NewThread, now_ms()),
@@ -667,20 +718,15 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         "automation_findings": automation_findings,
         "push_relay": !index.state.no_push_relay,
         "new_needs_project": board.drafts().needs_project(),
-        "history": history.map(|all| {
-            let days = all.days(index, now);
-            let can_clear = days.iter().any(|day| notifications::can_be_cleared(&day.lines));
-            let has_todos = todos.as_array().is_some_and(|rows| !rows.is_empty());
-            let has_findings = !all.is_security() && !automation_findings.is_empty();
-            let is_empty = days.is_empty() && !has_todos && !has_findings;
-            let not_yet = board.has_no_list_yet().filter(|_| is_empty);
-            let ends_with = not_yet.or_else(|| all.ends_with(is_empty));
-            let days = days.into_iter();
-            let days = days.map(|day| json!({"name": day.name, "lines": lines(index, day.lines)}));
-            let days: Vec<_> = days.collect();
-            json!({"is_security": all.is_security(), "days": days, "complete": all.is_complete(), "can_clear": can_clear && !all.is_security(), "ends_with": ends_with})
-        }),
-    })
+        "history": history_json,
+    });
+    if let Some(map) = view.as_object_mut() {
+        map.insert("connectors".into(), json!(connectors));
+        map.insert("skill_sources".into(), json!(skill_sources));
+        map.insert("extensions".into(), json!(extensions));
+        map.insert("settings".into(), settings_summary);
+    }
+    view
 }
 
 #[cfg(test)]
@@ -717,10 +763,17 @@ mod tests {
         assert_eq!(titles("activity"), [""; 0]);
         assert_eq!(titles(""), ["New thread", "Inbox"]);
         assert_eq!(titles("add a device"), [""; 0]);
-        let settings = ["Devices settings", "General settings", "Profiles settings"];
+        let settings = [
+            "Connectors settings",
+            "Devices settings",
+            "General settings",
+            "Profiles settings",
+            "Skills settings",
+        ];
         let mut found = titles("settings");
         found.sort();
         assert_eq!(found, settings);
+        assert_eq!(titles("extensions"), ["Extensions settings"]);
     }
 
     fn thread(project: ProjectId, title: &str, parent: Option<ThreadId>, running: bool) -> Listed {
@@ -783,6 +836,7 @@ mod tests {
                 in_browser: None,
                 synced: true,
                 disconnected: false,
+                notify_finished: true,
                 last: &last,
             },
         );
@@ -837,6 +891,7 @@ mod tests {
                     in_browser: None,
                     synced: true,
                     disconnected: false,
+                    notify_finished: true,
                     last: &last,
                 },
             );
@@ -870,6 +925,7 @@ mod tests {
                     in_browser: None,
                     synced: true,
                     disconnected: false,
+                    notify_finished: true,
                     last: &last,
                 },
             );
@@ -905,6 +961,7 @@ mod tests {
                     in_browser: None,
                     synced: true,
                     disconnected: false,
+                    notify_finished: true,
                     last: &last,
                 },
             );
@@ -1090,6 +1147,7 @@ mod tests {
                     in_browser: None,
                     synced: true,
                     disconnected: false,
+                    notify_finished: true,
                     last: &last,
                 },
             );
@@ -1141,6 +1199,7 @@ mod tests {
                 in_browser: None,
                 synced: true,
                 disconnected: false,
+                notify_finished: true,
                 last: &last,
             },
         );
@@ -1175,6 +1234,7 @@ mod tests {
                 in_browser: None,
                 synced: true,
                 disconnected: false,
+                notify_finished: true,
                 last: &last,
             },
         );
@@ -1196,6 +1256,7 @@ mod tests {
                 in_browser: None,
                 synced: true,
                 disconnected: false,
+                notify_finished: true,
                 last: &last,
             },
         );
@@ -1304,6 +1365,7 @@ mod tests {
                 in_browser: None,
                 synced: true,
                 disconnected: false,
+                notify_finished: true,
                 last: &last,
             },
         );
@@ -1346,6 +1408,7 @@ mod tests {
                 in_browser: None,
                 synced: true,
                 disconnected: false,
+                notify_finished: true,
                 last: &last,
             },
         );
@@ -1406,6 +1469,7 @@ mod tests {
                     in_browser: None,
                     synced: true,
                     disconnected: false,
+                    notify_finished: true,
                     last,
                 },
             )

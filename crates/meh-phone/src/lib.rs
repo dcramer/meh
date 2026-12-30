@@ -20,6 +20,7 @@ mod phone;
 mod profiles;
 mod screens;
 mod session_state;
+mod settings;
 mod sign_ins;
 mod skills;
 mod spaces;
