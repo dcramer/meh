@@ -4,7 +4,19 @@
   #open { margin-left: auto; }
   #hours { display: grid; grid-template-columns: 36px repeat(24, 1fr); gap: 2px; align-items: center; }
   #hours span { color: var(--meh-quiet); font-size: var(--meh-size-note); }
-  #hours button { min-width: 0; min-height: 0; height: 26px; padding: 0; border-radius: 4px; transition: none; background: color-mix(in srgb, var(--meh-raised), var(--meh-blue) calc(var(--busy) * 100%)); }
+  #hours button {
+    --ink: var(--meh-blue);
+    --sparse: repeating-linear-gradient(63.43deg, color-mix(in srgb, transparent, var(--ink) calc(var(--busy) * 200%)) 0 0.7px, transparent 0.7px 3.58px);
+    --between: repeating-linear-gradient(63.43deg, transparent 0 1.79px, color-mix(in srgb, transparent, var(--ink) calc(var(--busy) * 200% - 100%)) 1.79px 2.49px, transparent 2.49px 3.58px);
+    min-width: 0;
+    min-height: 0;
+    height: 26px;
+    padding: 0;
+    border-radius: 0;
+    transition: none;
+    background: var(--sparse), var(--between) color-mix(in srgb, var(--meh-raised), var(--ink) calc(var(--busy) * 45%));
+    box-shadow: inset -1px 1px color-mix(in srgb, transparent, var(--ink) calc(var(--busy) * 100%));
+  }
   #status { color: var(--meh-quiet); }
 </style>
 <header></header>
