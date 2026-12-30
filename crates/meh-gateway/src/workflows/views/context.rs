@@ -28,6 +28,7 @@ use meh_proto::{
     },
     folder::Watched,
     id::{ArtifactId, ProjectId, ThreadId},
+    thread::ThreadTarget,
     ui::{MEHS_PANELS, PageKey},
 };
 use serde_json::json;
@@ -97,6 +98,7 @@ pub struct Given {
     pub signed_in: Option<SignedIn>,
     pub cache_access: Option<AccountCacheAccess>,
     pub page_identity: Option<PageIdentity>,
+    pub resources: BTreeMap<String, String>,
 }
 
 pub fn page_key(id: &str, of: Of) -> Option<PageKey> {
@@ -110,6 +112,21 @@ pub fn page_key(id: &str, of: Of) -> Option<PageKey> {
         }),
         Of::Thread(_) | Of::Artifact(_) | Of::Settings => None,
     }
+}
+
+pub fn target_of(view: &View, of: Of) -> Option<ThreadTarget> {
+    match of {
+        Of::Thread(thread) => index_of(view, thread).map(|its| its.target),
+        Of::Artifact(_) | Of::Project(..) | Of::Account(_) | Of::Settings => None,
+    }
+}
+
+pub fn resources_of(view: &View, id: &str, of: Of) -> Option<BTreeMap<String, String>> {
+    let state = &view.index().state;
+    target_of(view, of).map_or_else(
+        || Some(BTreeMap::new()),
+        |target| state.panel_resources(id, target),
+    )
 }
 
 fn isnt_there(id: &str) -> RpcError {
@@ -160,7 +177,11 @@ impl Given {
         }
         let from = state.who_answers(id, of.inside(), of.page());
         let from = from.ok_or_else(|| isnt_there(id))?;
-        Self::that(view, (id, manifest, from), of)
+        let resources = resources_of(view, id, of).ok_or_else(|| isnt_there(id))?;
+        Ok(Self {
+            resources,
+            ..Self::that(view, (id, manifest, from), of)?
+        })
     }
 
     pub fn tried(view: &View, (thread, trial): (ThreadId, &Trial), of: Of) -> Result<Self> {
@@ -235,7 +256,9 @@ impl Given {
                     .index()
                     .state
                     .who_answers(&self.id, of.inside(), of.page());
-                if from.as_ref() != Some(&self.from) {
+                let resources = resources_of(view, &self.id, of);
+                if from.as_ref() != Some(&self.from) || resources.as_ref() != Some(&self.resources)
+                {
                     return false;
                 }
                 if let Some(expected) = &self.cache_access {
@@ -333,6 +356,7 @@ impl Given {
             signed_in,
             cache_access,
             page_identity,
+            resources: BTreeMap::new(),
         })
     }
 
@@ -349,7 +373,7 @@ impl Given {
             .cache_access
             .as_ref()
             .map(|its| (&its.installation, &its.generation));
-        mark_of(&(&self.who, about, &self.listed, cache))
+        mark_of(&(&self.who, about, &self.listed, cache, &self.resources))
     }
 }
 
@@ -418,12 +442,13 @@ pub fn tabs(view: &View, asker: &Asker, asked: &GetPanels) -> Result<Tabs> {
     let has_mehs = asker.may(view, Scope::Admin) && MEHS_PANELS.into_iter().any(is_wanted);
     let all = state.views(&BTreeMap::new()).into_iter();
     let trial = trial_for(view, asker, thread);
+    let is_shown = |id: &str| resources_of(view, id, Of::Thread(thread)).is_some();
     let is_a_space = index_of(view, thread).is_some_and(|its| its.target.space().is_some());
     let is_tried = |id: &str| trial.as_ref().is_some_and(|its| its.extension == id);
     let all = all.filter(|its| {
         let id = &its.extension;
         let fits = !is_a_space || !shows_only_changes(state, id);
-        its.inside == Inside::Thread && is_wanted(id) && !is_tried(id) && fits
+        its.inside == Inside::Thread && is_wanted(id) && !is_tried(id) && fits && is_shown(id)
     });
     let given = all.map(|its| Given::now(view, &its.extension, Of::Thread(thread)));
     let mut given: Vec<_> = given.collect::<Result<_>>()?;

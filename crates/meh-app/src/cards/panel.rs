@@ -42,6 +42,7 @@ use meh_client::{
     },
     load_trace::LoadTrace,
     outbox::is_starting,
+    project_icon::{self, ProjectIcon},
     query::{Fresh, LiveQueries, LiveQuery, Shows},
     views::{Clicks, FILE, SelectAction, SelectControl, To, needs_a_newer_gateway, what_opens},
 };
@@ -1278,6 +1279,12 @@ impl ViewHost for PanelViewHost<'_> {
 
     fn view_now(&self) -> Clicked {
         self.panel.seen()
+    }
+
+    fn project_icon(&self, cx: &App) -> Option<ProjectIcon> {
+        let index = &self.panel.hub.read(cx).index;
+        let target = index.threads.get(&self.panel.thread)?.target;
+        project_icon::of_target(&index.state.projects, target)
     }
 
     fn waits_in_view(&self, cx: &App) -> bool {

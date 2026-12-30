@@ -1,7 +1,9 @@
 mod opened;
+mod resources;
 mod unread;
 
 pub use opened::{note_opened, show};
+pub use resources::{LOOKED_AT_AGAIN_AFTER, ResourceCache};
 pub use unread::{
     PAGE_SEEN, PageIdentity, backoff_until, cancel_page_glances, clear_absent_glance,
     clear_pending_open_refresh, finish_opened, fit, has_pending_open_refresh, lacks_glance,
@@ -39,6 +41,7 @@ use std::{
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore, watch},
     task::JoinSet,
+    time::Instant,
 };
 use tracing::Instrument as _;
 
@@ -67,6 +70,7 @@ pub struct RestsOn {
     pub watched: Vec<Watched>,
     pub tried_as: Option<Arc<str>>,
     pub threads: Option<Arc<[ThreadId]>>,
+    pub until: Option<Instant>,
 }
 
 pub struct Watch {
@@ -236,6 +240,7 @@ impl WidgetRuntime {
 pub struct State {
     pub turns: Turns,
     pub widget_turns: Turns,
+    pub resources: ResourceCache,
     pub clicking: KeyedLock<ClickId>,
     widgets: Arc<Mutex<WidgetCache>>,
     receipts: BTreeMap<ClickId, Receipt>,
@@ -263,6 +268,7 @@ impl Default for State {
         Self {
             turns: Turns::default(),
             widget_turns: Turns::default(),
+            resources: ResourceCache::default(),
             clicking: KeyedLock::default(),
             widgets: Arc::default(),
             receipts: BTreeMap::new(),

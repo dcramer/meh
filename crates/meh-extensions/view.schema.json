@@ -298,7 +298,8 @@
         "failed",
         "running",
         "skipped",
-        "person"
+        "person",
+        "project"
       ],
       "type": "string"
     },

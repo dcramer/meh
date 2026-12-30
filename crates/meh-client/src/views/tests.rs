@@ -4,7 +4,7 @@ use crate::{
     drafts::Of,
     link::stub_gateway::Says,
     local::LocalStore,
-    query::{Fresh, LiveQuery, Shows},
+    query::{Fresh, LiveQuery, Query as _, Shows, Who},
     sidebar::tests::Bench as Threads,
 };
 use meh_link::{
@@ -18,6 +18,7 @@ use meh_link::{
     client::ClientError,
 };
 use meh_proto::{
+    extension::{InstalledExtension, Package},
     id::{ClickId, ProjectId},
     thread::Trying,
     ui::{Around, Tab, View},
@@ -66,6 +67,37 @@ fn title(shown: Shows<Looked>) -> Option<(String, Fresh)> {
     let answer = shown.here()?.clone();
     let title = answer.as_of.split(" by ").next()?.to_owned();
     Some((title, is))
+}
+
+#[tokio::test]
+async fn a_panel_of_a_server_is_only_asked_for_in_threads_that_have_it() {
+    let mut bench = Bench::new();
+    let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t", "client": "1", "hosts": {"acme.dev": "Bearer"}});
+    let toy = |resources: Value| {
+        let ours = json!({"api": 21, "name": "Toy", "account": account, "panel": {}, "resources": resources});
+        let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
+        InstalledExtension::without_files(&Package::new(manifest.to_string(), ""))
+    };
+    let asked = LookAtPanel {
+        thread: bench.thread,
+        panel: "own:toy".to_owned(),
+        at: None,
+        page_hash: None,
+        supports_prompt: false,
+        supports_copy: false,
+    };
+    for (resources, answers) in [
+        (json!({}), Who::Is("a".to_owned())),
+        (json!({"board": "acme://{repository}"}), Who::Nobody),
+    ] {
+        let kept = toy(resources);
+        bench
+            .index
+            .state
+            .extensions
+            .insert("own:toy".to_owned(), kept);
+        assert_eq!(asked.who_answers(&bench.index), answers);
+    }
 }
 
 impl Bench {

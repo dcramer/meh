@@ -2,6 +2,7 @@ use super::{
     context::{About, Given, Of, artifact_views, is_mehs, now_of_mehs, tabs},
     host::{Clicks, Host, Trail, is_lost},
     html_page::{self, LoadedFiles, RenderedPage, Viewer, update_required},
+    resources,
     trials::{Found, Rehearsed, rehearse, turned_out},
 };
 use crate::{
@@ -41,7 +42,12 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{runtime::Handle, sync::oneshot, task::JoinSet, time::timeout};
+use tokio::{
+    runtime::Handle,
+    sync::oneshot,
+    task::JoinSet,
+    time::{Instant, timeout},
+};
 use tracing::Instrument as _;
 
 pub const LONGEST: Duration = Duration::from_secs(30);
@@ -175,7 +181,8 @@ impl Runs {
             _ => Err("that page doesn't match".to_owned()),
         };
         let trail = self.left()?;
-        let said = match trail.is_gone {
+        let draws_without_it = said.is_ok() && !self.given.resources.is_empty();
+        let said = match trail.is_gone && !draws_without_it {
             true => Ok(Drawn {
                 view: View::no_folder(),
                 around: Around::default(),
@@ -321,6 +328,8 @@ async fn looks_at(
     requested_reload: bool,
     viewer: &Viewer,
 ) -> Result<Looked> {
+    let read = Box::pin(resources::read(&gateway, &given, of)).await;
+    let until = (!read.is_empty()).then(|| Instant::now() + views::LOOKED_AT_AGAIN_AFTER);
     let turn = turns(&gateway).for_a_look(&given.id).await;
     let reload_permit = requested_reload.then_some(()).and_then(|()| {
         turn.as_ref()?;
@@ -337,7 +346,11 @@ async fn looks_at(
         })
     });
     let reload = reload_permit.is_some();
-    let its = (gateway.clone(), given.clone());
+    let mut its = (gateway.clone(), given.clone());
+    let read_mark = mark_of(&read);
+    if let About::Thread(thread) = &mut its.1.about {
+        thread.resources = read;
+    }
     let is_for_an_app = matches!(viewer, Viewer::App { .. });
     let work = move || async move {
         let given = its.1.mark();
@@ -363,12 +376,13 @@ async fn looks_at(
                 }
             };
         trail.watched.extend(files);
-        let as_of = mark_of(&(asked, &given, &trail.watched, trail.read));
+        let as_of = mark_of(&(asked, &given, &trail.watched, trail.read, read_mark));
         let rests_on = RestsOn {
             now: Now { given, seq: None },
             watched: trail.watched,
             tried_as,
             threads: None,
+            until,
         };
         let said = said.and_then(|drawn| Ok((drawn, page_files?)));
         Ok((said, rests_on, as_of))

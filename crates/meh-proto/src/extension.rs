@@ -25,6 +25,7 @@ mod page;
 mod panel;
 mod program;
 mod provider;
+mod resources;
 #[cfg(feature = "schema")]
 mod schema;
 mod scopes;
@@ -58,6 +59,7 @@ pub use page::{MAX_PAGES, Page, PageOf};
 pub use panel::Panel;
 pub use program::{Program, Runs, Server, Service, in_root};
 pub use provider::{Api, Credit, Limits, Place, Provider};
+pub use resources::Resources;
 pub use scopes::{Reads, Scopes, scopes_in};
 pub use server::{AroundServer, FoundPrograms, Needs, PROGRAMS, RequiredProgram, RunsOn, lacking};
 pub use settings::{Exports, Settings};
@@ -112,6 +114,7 @@ pub const SINCE_BROTLI: u32 = 21;
 pub const SINCE_DISCOVER: u32 = 21;
 const SINCE_SELF_HOSTABLE: u32 = 21;
 pub const SINCE_ARTIFACTS: u32 = 21;
+const SINCE_RESOURCES: u32 = 21;
 pub const MAX_WIDGETS: usize = 32;
 pub const MAX_WIDGET_TOOL_NAME: usize = 128;
 pub const MAX_ARTIFACT_FOLDERS: usize = 16;
@@ -129,6 +132,7 @@ pub struct Ours {
     pub settings: Option<Settings>,
     pub widgets: Vec<String>,
     pub hosts: Vec<String>,
+    pub resources: Resources,
     pub options: Options,
     pub self_hostable: bool,
     pub opt_in: bool,
@@ -167,6 +171,9 @@ struct Said {
     widgets: Vec<String>,
     #[serde(default)]
     hosts: Vec<String>,
+    #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, String>"))]
+    #[serde(default)]
+    resources: Resources,
     #[cfg_attr(feature = "schema", schemars(skip))]
     #[serde(default)]
     options: Options,
@@ -231,6 +238,7 @@ impl TryFrom<NormalizedManifest> for Ours {
             settings,
             widgets,
             hosts,
+            resources,
             options,
             self_hostable,
             opt_in,
@@ -281,6 +289,7 @@ impl TryFrom<NormalizedManifest> for Ours {
             settings,
             widgets,
             hosts,
+            resources,
             options,
             self_hostable,
             opt_in,
@@ -483,6 +492,7 @@ impl Ours {
             ),
             (!self.pages.is_empty(), "pages", SINCE_PAGES),
             (!self.widgets.is_empty(), "widgets", SINCE_WIDGETS),
+            (!self.resources.is_empty(), "resources", SINCE_RESOURCES),
             (
                 self.has_any_account_page(),
                 "a page of an account",
@@ -564,6 +574,9 @@ impl Ours {
         if self.has_any_account_page() && !has_an_account {
             return Err(format!("{MANIFEST}: a page of an account needs an account"));
         }
+        if !self.resources.is_empty() && (self.panel.is_none() || !has_an_account) {
+            return Err(format!("{MANIFEST}: resources need a panel and an account"));
+        }
         if self.pages.len() > MAX_PAGES {
             return Err(format!(
                 "{MANIFEST}: pages can have at most {MAX_PAGES} entries"
@@ -609,6 +622,7 @@ impl Ours {
         }
         let parts = [
             self.panel.as_ref().map_or(Ok(()), Panel::is_all_known),
+            self.resources.is_all_known(),
             self.scopes.is_all_known(),
             self.server.is_all_known(),
             command::are_named(&self.commands),

@@ -1,8 +1,8 @@
 use super::{Part, edge_cases::FallbackHost, id_aliases::IdAliases};
 use crate::{
     Account, ActionFeedback, Artifact, Ask, CacheAsk, CacheBudget, Destination, Extension, GitHub,
-    HttpAsk, InAccount, List, MemoryCache, OfAccount, OfArtifact, Project, Say, SendsTo, Thread,
-    ThreadInList, cache::now_ms,
+    HttpAsk, InAccount, List, MemoryCache, OfAccount, OfArtifact, Project, ResourceRead, Say,
+    SendsTo, Thread, ThreadInList, cache::now_ms,
 };
 use meh_artifact_bundle::{BundleOptions, BundleTarget, bundle_standalone};
 use meh_link::{
@@ -167,6 +167,7 @@ pub struct MockThread {
     pub github: Option<MockGitHub>,
     pub saved: Option<Value>,
     pub saved_for_project: Option<Value>,
+    pub resources: BTreeMap<String, ResourceRead>,
     #[serde(deserialize_with = "that_is_there")]
     pub branch: Option<Value>,
     pub changes: Option<Vec<FileChange>>,
@@ -322,6 +323,7 @@ impl MockThread {
             github,
             notes: saved(&self.saved),
             choices: saved(&self.saved_for_project),
+            resources: self.resources.clone(),
         })
     }
 

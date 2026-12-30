@@ -28,6 +28,9 @@ keeps an extension's **account**, calls its **server at an address**, passes on 
   and to nothing else. Only a settings view and a page of an account can have it read there, and those see no thread, so no
   view can carry one to a service. An `artifact` action (after a user click only) may call the extension's declared `hosts`
   without sign-in tokens, and an artifact view sees no thread. A row there with a thread's ID never tells the extension whether that thread is here.
+- **A panel gets `resources` of its server, and never chooses the request.** The gateway fills in the project's GitHub
+  repository and reads them itself before `render`, only when an app or an agent looks at the panel, signed in and used in that project. The
+  view can't say what's sent, so what it read of a thread stays there.
 - **A view says where the account has the address for threads,** and the gateway reads it there, not the view. That's no wall
   against an extension that lies: it could point at what somebody else wrote there, or read a project's keys itself. Whoever
   adds it trusts it with that.

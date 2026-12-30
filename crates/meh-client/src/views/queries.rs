@@ -1,4 +1,6 @@
-use super::{is_being_tried, is_still_there, needs_a_newer_gateway, page_cache::CachedPage};
+use super::{
+    is_being_tried, is_in_thread, is_still_there, needs_a_newer_gateway, page_cache::CachedPage,
+};
 use crate::{
     link::BoxFuture,
     query::{Gets, Query, Reads, Version, Who},
@@ -141,6 +143,7 @@ macro_rules! looks {
 looks! {
     LookAtPanel: |it, index| match is_being_tried(index, it.thread, &it.panel) {
         true => Who::CantSay,
+        false if index.views.is_some() && !is_in_thread(index, it.thread, &it.panel) => Who::Nobody,
         false => who(index, &it.panel, None, Inside::Thread),
     },
         with it.thread, typed as is_typed(it.at.as_ref()), waits as Some(What::Panel(it.clone())),

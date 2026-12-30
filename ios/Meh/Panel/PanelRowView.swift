@@ -42,6 +42,8 @@ struct PanelRowView: View {
             HStack(spacing: 12) {
                 if let state = row.state {
                     StateMark(state: state, working: row.working)
+                } else if let project = row.projectIcon {
+                    ProjectIconView(icon: project, size: 18).accessibilityHidden(true)
                 } else if let icon = row.icon {
                     Icon(name: icon.asset, size: 15)
                         .foregroundStyle(colour(of: icon))

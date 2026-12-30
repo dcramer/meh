@@ -7,6 +7,7 @@ use super::{
     select,
 };
 use crate::{
+    icon_tiles,
     rows::{self, group, panel},
     shell::Shell,
     theme::{AppTheme, look},
@@ -586,7 +587,7 @@ fn render_waterfall_row<H: ViewHost>(
     } = leads_to(&hub.read(cx).index, row);
     let mark = mark.map(|mark| render_mark(mark, cx));
     let icon = row.icon.filter(|_| row.thread.is_none());
-    let icon = mark.or_else(|| icon.map(|icon| icon_of(icon, &look)));
+    let icon = mark.or_else(|| icon.map(|icon| icon_of(host, icon, cx)));
     let dot = tone_dot(row.tone, &look);
     let title = if row.mono {
         mono(name.clone())
@@ -803,7 +804,7 @@ fn render_told_row<H: ViewHost>(
     let Leads { title, mark, to } = leads_to(&hub.read(cx).index, row);
     let state = mark.map(|mark| render_mark(mark, cx));
     let icon = row.icon.filter(|_| row.thread.is_none());
-    let icon = icon.map(|icon| icon_of(icon, &look));
+    let icon = icon.map(|icon| icon_of(host, icon, cx));
     let dot = tone_dot(row.tone, &look);
     let buttons =
         (!row.buttons.is_empty()).then(|| {
@@ -894,7 +895,7 @@ fn render_view_row<H: ViewHost>(host: &H, row: &Row, key: String, cx: &App) -> A
     } = leads_to(&hub.read(cx).index, row);
     let mark = mark.map(|mark| render_mark(mark, cx));
     let icon = row.icon.filter(|_| row.thread.is_none());
-    let icon = mark.or_else(|| icon.map(|icon| icon_of(icon, &look)));
+    let icon = mark.or_else(|| icon.map(|icon| icon_of(host, icon, cx)));
     let dot = tone_dot(row.tone, &look);
     let title = if row.mono {
         mono(name.clone())
@@ -1016,9 +1017,16 @@ fn render_view_in_rows<H: ViewHost>(
     vec![row_of(its, &key, ground, cx)]
 }
 
-fn icon_of(icon: Icon, look: &AppTheme) -> AnyElement {
+fn icon_of(host: &impl ViewHost, icon: Icon, cx: &App) -> AnyElement {
+    if icon == Icon::Project
+        && let Some(its) = host.project_icon(cx)
+    {
+        let tile = icon_tiles::project_tile_sized(&its, px(16.), host.hub().read(cx), cx);
+        return tile.into_any_element();
+    }
+    let look = look(cx);
     let (name, colour) = match icon {
-        Icon::Folder => ("folder", look.quiet),
+        Icon::Folder | Icon::Project => ("folder", look.quiet),
         Icon::File => ("file", look.faint),
         Icon::Passed => ("check", look.quiet),
         Icon::Failed => ("x", look.failed),

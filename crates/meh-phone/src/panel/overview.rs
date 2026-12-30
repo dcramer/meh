@@ -12,7 +12,7 @@ use meh_client::{
     subthreads,
     tabs::{Key, Tab, not_on},
     thread_artifacts::ThreadArtifacts,
-    views::{needs_a_newer_gateway, places},
+    views::{is_in_thread, needs_a_newer_gateway, places},
 };
 use meh_link::{
     api::{
@@ -388,7 +388,13 @@ impl Overview {
         let tabs = said.answer().map_or(&[][..], |panels| &panels.tabs);
         let is_heard = !matches!(said, Shows::NotYet { .. } | Shows::Before { .. });
         let mut has_said = false;
-        let there = places(index, Inside::Thread);
+        let is_shown = |id: &str| match said.answer().filter(|its| !its.is_away) {
+            Some(_) => tabs.iter().any(|tab| tab.id == id),
+            None => true,
+        };
+        let there = places(index, Inside::Thread).filter(|its| {
+            is_shown(&its.extension) && is_in_thread(index, on.thread, &its.extension)
+        });
         let rows = there.map(|its| {
             let tab = tabs.iter().find(|tab| tab.id == its.extension);
             let glance = tab.and_then(|tab| tab.glance.clone());

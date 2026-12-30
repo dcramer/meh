@@ -47,7 +47,7 @@ fun PanelRow(on: OnPanel, row: JSONObject) {
             ) {
                 val hasTrend = row.rows("trend").isNotEmpty()
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (!row.isNull("state")) StateMark(row.str("state"), row.bool("working")) else RowIcon(row.str("icon"))
+                    if (!row.isNull("state")) StateMark(row.str("state"), row.bool("working")) else RowIcon(row)
                     Words(row, Modifier.weight(1f))
                     row.counts()?.let { LineCounts(it) }
                     if (hasTrend && opens != null) SmallTrend(row)
@@ -104,11 +104,14 @@ private fun Words(row: JSONObject, modifier: Modifier) {
 }
 
 @Composable
-private fun RowIcon(icon: String) {
+private fun RowIcon(row: JSONObject) {
+    val icon = row.str("icon")
     if (icon.isEmpty()) return
+    val project = row.obj("project_icon")
+    if (project != null) return ProjectIconView(project, 18.dp)
     val look = LocalLook.current
     val asset = when (icon) {
-        "folder" -> "folder"
+        "folder", "project" -> "folder"
         "passed" -> "circle-check"
         "failed" -> "circle-alert"
         "running" -> "ring"

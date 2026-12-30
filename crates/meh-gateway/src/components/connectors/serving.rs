@@ -41,6 +41,7 @@ use meh_link::{
     shared::{McpServer, State as Settings, ToolOwner},
 };
 use meh_proto::{
+    extension::ExtensionId,
     id::{ConnectorId, DeviceId, ThreadId},
     thread::ThreadTarget,
 };
@@ -67,6 +68,7 @@ const LONGEST_LOOK: Duration = Duration::from_secs(2 * 60);
 const MOST_LOOKS: usize = 2;
 const LOOKING_AGAIN: Duration = Duration::from_secs(5);
 const ELICIT_WITHIN: Duration = Duration::from_secs(60 * 60);
+const RESOURCE_READ_WITHIN: Duration = Duration::from_secs(10);
 const LISTED_WITHIN: Duration = Duration::from_secs(10);
 const ANOTHER_SIGN_IN: &str = "somebody signed in to it again. Try again";
 pub(super) const NOBODY_LOOKED: &str = "nobody has looked at its tools yet";
@@ -940,6 +942,28 @@ pub async fn ask(
         answers(gateway, &finds, method, params, elicitation),
     )
     .await
+}
+
+pub async fn read_resource(
+    gateway: &Gateway,
+    (id, target): (ExtensionId, ThreadTarget),
+    still: &(dyn Fn(&View) -> bool + Send + Sync),
+    uri: &str,
+) -> Answer {
+    let finds = |view: &View| {
+        let mut all = services_for(&view.index().state, target).filter(|_| still(view));
+        let its = all.find(|its| its.whose() == Some(id.into()));
+        its.ok_or_else(|| NOT_THERE.to_owned())
+    };
+    let params = json!({ "uri": uri });
+    let elicitation = mcp::Elicitation::default();
+    let reads = answers(gateway, &finds, "resources/read", params, elicitation);
+    let read = timeout(
+        RESOURCE_READ_WITHIN,
+        unless_its_over(gateway, &finds, reads),
+    );
+    read.await
+        .unwrap_or_else(|_| Err(Refusal::took_too_long(String::new())))
 }
 
 fn live(gateway: &Gateway, finds: Finds) -> std::result::Result<Arc<Service>, String> {

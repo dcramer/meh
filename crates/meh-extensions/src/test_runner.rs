@@ -482,7 +482,12 @@ impl TestRunner {
                 reload,
             },
         };
-        let of = self.whose(&known);
+        let of = match (part, &known) {
+            (Part::Panel, mock_host::ResolvedFixture::Thread(its)) => {
+                Of::Thread(self.it.its_with_resources(its))
+            }
+            _ => self.whose(&known),
+        };
         let Drew { said, drawn } = self.it.draw(of, &call, |ask| host.answer(ask)).await?;
         Ok(Said::Drew {
             text: format_drawn(part, &its_at, &drawn),

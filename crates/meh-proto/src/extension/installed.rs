@@ -2,8 +2,8 @@ use super::{
     API, Account, Agent, Api, Commands, Options, Ours, Package, PageSource, Provider, Runs,
     SINCE_ACCOUNTS, SINCE_ARTIFACT_FOLDERS, SINCE_ARTIFACTS, SINCE_DISCOVER, SINCE_FILES,
     SINCE_HTML, SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PAGES,
-    SINCE_PROGRAMS_OF_OURS, SINCE_SELF_HOSTABLE, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, Service,
-    ToFetch,
+    SINCE_PROGRAMS_OF_OURS, SINCE_RESOURCES, SINCE_SELF_HOSTABLE, SINCE_WHOLE_FOLDERS,
+    SINCE_WIDGETS, Service, ToFetch,
     manifest_compat::{
         Manifest, NormalizedManifest, ONE_SHAPE, as_an_older_engine_loads_it, as_written,
         first_that_says, its_provider_says,
@@ -140,6 +140,9 @@ fn leaves_out_what_is_newer(
     if api < SINCE_ARTIFACTS {
         all.remove("artifact");
         all.remove("hosts");
+    }
+    if api < SINCE_RESOURCES {
+        all.remove("resources");
     }
     if api < SINCE_PAGES {
         all.remove("pages");

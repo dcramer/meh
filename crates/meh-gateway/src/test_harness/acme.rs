@@ -27,6 +27,7 @@ use std::{
 use tokio::sync::Semaphore;
 
 const ID: &str = "own:acme";
+pub const SERVER: &str = "https://acme.dev/mcp";
 const REDIRECT: &str = "http://127.0.0.1:9/auth/callback";
 
 #[derive(Clone, Debug)]
@@ -53,6 +54,7 @@ struct Known {
     user_name: Option<String>,
     lasts_s: u64,
     renews: bool,
+    board: Value,
 }
 
 #[derive(Clone)]
@@ -79,19 +81,24 @@ impl Service {
                 "refresh_token": refresh, "user": {"id": known.user_id, "email": known.who, "name": known.user_name}});
             return Json(granted).into_response();
         }
+        let sent_by = sent(request.headers(), "authorization");
         let asked = Asked {
             url: url.clone(),
-            authorization: sent(request.headers(), "authorization"),
+            authorization: sent_by.clone(),
             sentry: sent(request.headers(), "x-sentry-auth"),
         };
         self.known.lock().unwrap().asked.push(asked);
         let is_a_post = request.method() == Method::POST;
         let body = to_bytes(request.into_body(), usize::MAX).await;
         let body = body.ok().filter(|_| is_a_post);
-        if let Some(body) = body.and_then(|body| serde_json::from_slice(&body).ok()) {
+        let wrote: Option<Value> = body.and_then(|body| serde_json::from_slice(&body).ok());
+        if let Some(body) = wrote.clone() {
             self.known.lock().unwrap().wrote.push((url.clone(), body));
         }
         drop(self.lets.acquire().await.unwrap());
+        if url == SERVER {
+            return self.answers_as_mcp(sent_by, wrote);
+        }
         let says = self.known.lock().unwrap().says.get(&url).cloned();
         let Some(Says {
             status,
@@ -106,6 +113,25 @@ impl Service {
             answer.headers_mut().insert(name, value.parse().unwrap());
         }
         answer
+    }
+
+    fn answers_as_mcp(&self, sent_by: Option<String>, asked: Option<Value>) -> Response {
+        let asked = asked.unwrap_or_default();
+        let result = match asked["method"].as_str().unwrap_or_default() {
+            "initialize" => json!({"protocolVersion": "2025-06-18",
+                "capabilities": {"tools": {}, "resources": {}},
+                "serverInfo": {"name": "acme", "version": "1"}}),
+            "tools/list" => json!({"tools": []}),
+            "resources/read" => {
+                let uri = &asked["params"]["uri"];
+                let board = &self.known.lock().unwrap().board;
+                let read = json!({"uri": uri, "sent_by": sent_by, "board": board});
+                json!({"contents": [{"uri": uri, "mimeType": "application/json",
+                    "text": read.to_string()}]})
+            }
+            _ => return StatusCode::ACCEPTED.into_response(),
+        };
+        Json(json!({"jsonrpc": "2.0", "id": asked["id"], "result": result})).into_response()
     }
 }
 
@@ -143,6 +169,7 @@ impl Acme {
             user_name: None,
             lasts_s: 9999,
             renews: false,
+            board: Value::Null,
         };
         let service = Service {
             known: Arc::new(Mutex::new(known)),
@@ -284,6 +311,18 @@ impl Acme {
         };
         let mut known = self.service.known.lock().unwrap();
         known.says.insert(url.to_owned(), says);
+    }
+
+    pub fn has_board(&self, board: Value) {
+        self.service.known.lock().unwrap().board = board;
+    }
+
+    pub fn resources_read(&self) -> usize {
+        let known = self.service.known.lock().unwrap();
+        let reads = known.wrote.iter();
+        reads
+            .filter(|(_, body)| body["method"] == "resources/read")
+            .count()
     }
 
     pub fn asked(&self) -> Vec<Asked> {

@@ -14,6 +14,7 @@ use meh_proto::{
     },
     id::{ArtifactId, ClickId, ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
+    thread::ThreadTarget,
     ui::{Around, MEHS_PANELS, TERMINAL_PANEL, Tab, Tone, View, that_is_there},
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -80,7 +81,7 @@ impl State {
     fn answers_in(
         &self,
         id: &str,
-        kept: &InstalledExtension,
+        (kept, ours): (&InstalledExtension, &Ours),
         inside: Inside,
         page: Option<PageId>,
     ) -> String {
@@ -90,6 +91,7 @@ impl State {
         let to = to.map(|to| (to.since_ms, &to.label, &to.value));
         let it = (id, &kept.installation, kept.on_since_ms, &kept.mark);
         match (inside, page) {
+            (Inside::Thread, None) if !ours.resources.is_empty() => mark_of(&(it, sign_in)),
             (Inside::Thread | Inside::Artifact | Inside::Project, None) => mark_of(&it),
             (Inside::Account | Inside::Settings, None) => mark_of(&(it, sign_in, to)),
             (Inside::Thread | Inside::Artifact | Inside::Project, Some(page)) => {
@@ -103,6 +105,22 @@ impl State {
         let mut all = self.views(&BTreeMap::new()).into_iter();
         let its = all.find(|its| its.extension == id && its.inside == inside && its.page == page);
         its.map(|its| its.from)
+    }
+
+    pub fn panel_resources(
+        &self,
+        id: &str,
+        target: ThreadTarget,
+    ) -> Option<BTreeMap<String, String>> {
+        let kept = self.extensions.get(id);
+        let ours = kept.and_then(|kept| ours_in(&kept.manifest).ok());
+        let Some(ours) = ours.filter(|ours| !ours.resources.is_empty()) else {
+            return Some(BTreeMap::new());
+        };
+        let is_signed_in = self.drawn_for(id.parse().ok()?).is_some();
+        let project = self.project_of(target);
+        let project = project.filter(|_| is_signed_in && self.uses(target, id));
+        ours.resources.for_repository(&project?.on_github()?)
     }
 
     pub fn views(&self, drawings: &BTreeMap<String, String>) -> Vec<Place> {
@@ -126,7 +144,7 @@ impl State {
                 picture: drawings.get(&icon).cloned(),
                 name,
                 icon,
-                from: self.answers_in(id, kept, inside, page),
+                from: self.answers_in(id, (kept, ours), inside, page),
                 opens: match (inside, &ours.panel) {
                     (Inside::Thread, Some(panel)) => panel.opens.iter().cloned().collect(),
                     _ => vec![],

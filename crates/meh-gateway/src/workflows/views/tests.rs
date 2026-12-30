@@ -2,6 +2,7 @@ mod artifact;
 mod cache;
 mod clicking;
 mod html_page;
+mod resources;
 mod settings;
 mod trying;
 mod unread;
