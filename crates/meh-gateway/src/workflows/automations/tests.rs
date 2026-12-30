@@ -1156,3 +1156,92 @@ fn review_fixes_dismiss_inflight_hidden_spaces_adopt_guard_and_promoted_completi
     assert_eq!(status, RunStatus::Quiet);
     assert_eq!(err, None);
 }
+
+#[test]
+fn dismiss_findings_clears_skipped_drift_runs_by_id_and_by_automation() {
+    let (bench, _worker, _desktop, project, profile, space, _space_thread) = setup_gateway();
+    let gw = &bench.gateway;
+    let aid = AutomationId::made_at(600);
+    let drift_run_1 = AutomationRunId::made_at(601);
+    let drift_run_2 = AutomationRunId::made_at(602);
+    let detail = AutomationDetail {
+        id: aid,
+        owner: ThreadTarget::Space(space),
+        definition_rev: 1,
+        next_run_ms: None,
+        active_run: None,
+        definition: AutomationDefinition {
+            name: "Drift Check".into(),
+            prompt: "Check".into(),
+            schedule: AutomationSchedule::Interval {
+                every_ms: 3_600_000,
+            },
+            active_hours: None,
+            envelope: ApprovedEnvelope {
+                min_interval_ms: 3_600_000,
+                active_hours: None,
+                timezone: "UTC".into(),
+                profile: Some(profile),
+                model: None,
+                effort: None,
+                on: Where::Anywhere,
+                target_project: Some(project),
+                allow_pay_per_use: false,
+                report_mode: ReportMode::QuietUnlessFindings,
+            },
+            created_by: CreatedBy::User,
+            enabled: false,
+            paused_reason: Some(PausedReason::Drift),
+            paused_error: Some("Pinned profile signed out".into()),
+        },
+        progress: AutomationProgress::default(),
+    };
+    let make_drift = |id| AutomationRun {
+        id,
+        automation_id: aid,
+        thread_id: None,
+        worker_device_id: None,
+        scheduled_for_ms: 1_000,
+        started_at_ms: None,
+        finished_at_ms: Some(1_001),
+        lifecycle: RunLifecycle::Finished,
+        status: RunStatus::SkippedDrift,
+        summary: None,
+        error: Some("Pinned profile signed out".into()),
+        reviewed_at_ms: None,
+        promoted_at_ms: None,
+    };
+
+    gw.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            automations::insert_automation(step, &detail)?;
+            automations::insert_finished_skip_run(step, &make_drift(drift_run_1), &detail)?;
+            automations::insert_finished_skip_run(step, &make_drift(drift_run_2), &detail)?;
+            Ok(())
+        })
+    })
+    .unwrap();
+    assert!(gw.index().automation_findings.contains_key(&drift_run_1));
+    assert!(gw.index().automation_findings.contains_key(&drift_run_2));
+
+    let dismissed_one = gw
+        .with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                automations::dismiss_findings(step, &[drift_run_1], None, 2_000)
+            })
+        })
+        .unwrap();
+    assert_eq!(dismissed_one, vec![drift_run_1]);
+    assert!(!gw.index().automation_findings.contains_key(&drift_run_1));
+    assert!(gw.index().automation_findings.contains_key(&drift_run_2));
+
+    let dismissed_all = gw
+        .with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                automations::dismiss_findings(step, &[], Some(aid), 3_000)
+            })
+        })
+        .unwrap();
+    assert_eq!(dismissed_all, vec![drift_run_2]);
+    assert!(!gw.index().automation_findings.contains_key(&drift_run_2));
+}

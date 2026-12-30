@@ -759,7 +759,7 @@ pub fn dismiss_findings(
                 "UPDATE automation_runs SET reviewed_at_ms = ?2
                  WHERE id = ?1 AND reviewed_at_ms IS NULL
                    AND lifecycle = 'finished'
-                   AND status IN ('reported', 'failed', 'timed_out', 'no_report')",
+                   AND status IN ('reported', 'failed', 'timed_out', 'no_report', 'skipped_drift')",
                 params![rid.to_string(), reviewed_at_ms as i64],
             )
             .map_err(StoreError::from)?;
@@ -774,7 +774,7 @@ pub fn dismiss_findings(
                 "SELECT id FROM automation_runs
                  WHERE automation_id = ?1 AND reviewed_at_ms IS NULL
                    AND lifecycle = 'finished'
-                   AND status IN ('reported', 'failed', 'timed_out', 'no_report')",
+                   AND status IN ('reported', 'failed', 'timed_out', 'no_report', 'skipped_drift')",
             )
             .map_err(StoreError::from)?;
         let mut rows = stmt.query([aid.to_string()]).map_err(StoreError::from)?;
@@ -791,7 +791,7 @@ pub fn dismiss_findings(
                 "UPDATE automation_runs SET reviewed_at_ms = ?2
                  WHERE automation_id = ?1 AND reviewed_at_ms IS NULL
                    AND lifecycle = 'finished'
-                   AND status IN ('reported', 'failed', 'timed_out', 'no_report')",
+                   AND status IN ('reported', 'failed', 'timed_out', 'no_report', 'skipped_drift')",
                 params![aid.to_string(), reviewed_at_ms as i64],
             )
             .map_err(StoreError::from)?;
