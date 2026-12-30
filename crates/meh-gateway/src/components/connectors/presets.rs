@@ -25,7 +25,7 @@ pub struct Popular {
     pub needs: Needs,
 }
 
-pub const ALL: [Popular; 11] = [
+pub const ALL: [Popular; 12] = [
     Popular {
         name: "Linear",
         about: "Issues and projects",
@@ -94,6 +94,13 @@ pub const ALL: [Popular; 11] = [
         about: "Sending and receiving email",
         site: "resend.com",
         reach: Reach::Address("https://mcp.resend.com/mcp"),
+        needs: Needs::SignIn,
+    },
+    Popular {
+        name: "Fal",
+        about: "Image, video and audio generation",
+        site: "fal.ai",
+        reach: Reach::Address("https://mcp.fal.ai/mcp-relay"),
         needs: Needs::SignIn,
     },
     Popular {
