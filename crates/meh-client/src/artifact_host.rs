@@ -11,12 +11,13 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_link::api::living_artifacts::ClientEvalReply;
 use meh_proto::{
-    id::{DeviceId, LivingArtifactId},
+    id::{DeviceId, LivingArtifactId, ThreadId},
     living_artifact::{LivingArtifactSummary, StateOp},
     ui::{
         artifact::{
-            ArtifactEvent, ArtifactRequest, MAX_ARTIFACT_DOWNLOAD_BYTES,
-            MAX_ARTIFACT_EVAL_RESULT_BYTES, MAX_ARTIFACT_PENDING_REQUESTS,
+            ArtifactEvent, ArtifactQuery, ArtifactQueryTopic, ArtifactRequest, ArtifactTopicData,
+            MAX_ARTIFACT_DOWNLOAD_BYTES, MAX_ARTIFACT_EVAL_RESULT_BYTES,
+            MAX_ARTIFACT_PENDING_REQUESTS,
         },
         html_page::{NO_USER_ACTIVATION, Platform, sanitize_prompt},
     },
@@ -80,6 +81,30 @@ pub enum ArtifactAction {
         mime: String,
         bytes: Vec<u8>,
     },
+    Query {
+        request: ArtifactRequestRef,
+        query: ArtifactQuery,
+    },
+    Subscribed {
+        topics: BTreeSet<ArtifactQueryTopic>,
+    },
+    OpenThread {
+        request: ArtifactRequestRef,
+        thread: ThreadId,
+    },
+    OpenArtifact {
+        request: ArtifactRequestRef,
+        artifact: LivingArtifactId,
+    },
+    OpenFile {
+        request: ArtifactRequestRef,
+        path: String,
+        line: Option<u32>,
+    },
+    Toast {
+        request: ArtifactRequestRef,
+        message: String,
+    },
     ReportDiagnostic {
         artifact: LivingArtifactId,
         version: u64,
@@ -131,6 +156,8 @@ struct LoadedArtifact {
     pending_requests: BTreeSet<u64>,
     last_send: Option<Instant>,
     reported_diagnostics: BTreeSet<String>,
+    subscribed_topics: BTreeSet<ArtifactQueryTopic>,
+    topic_snapshots: BTreeMap<ArtifactQueryTopic, ArtifactTopicData>,
 }
 
 #[derive(Clone, Default)]
@@ -354,6 +381,8 @@ impl<V: View> ArtifactHost<V> {
             pending_requests: BTreeSet::new(),
             last_send: None,
             reported_diagnostics: BTreeSet::new(),
+            subscribed_topics: BTreeSet::new(),
+            topic_snapshots: BTreeMap::new(),
         });
         self.load();
     }
@@ -364,8 +393,36 @@ impl<V: View> ArtifactHost<V> {
         if let Some(loaded) = &mut self.loaded {
             loaded.loads = 0;
             loaded.reported_diagnostics.clear();
+            loaded.subscribed_topics.clear();
+            loaded.topic_snapshots.clear();
         }
         self.load();
+    }
+
+    pub fn subscribed_topics(&self) -> Vec<ArtifactQueryTopic> {
+        self.loaded
+            .as_ref()
+            .map(|l| l.subscribed_topics.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn resolve_topic(&mut self, request: ArtifactRequestRef, data: ArtifactTopicData) {
+        let value = serde_json::to_value(data).ok();
+        self.resolve(request, value);
+    }
+
+    pub fn push_topic(&mut self, topic: ArtifactQueryTopic, data: ArtifactTopicData) {
+        let Some(loaded) = &mut self.loaded else {
+            return;
+        };
+        if !loaded.has_loaded || self.paused || !loaded.subscribed_topics.contains(&topic) {
+            return;
+        }
+        if loaded.topic_snapshots.get(&topic) == Some(&data) {
+            return;
+        }
+        loaded.topic_snapshots.insert(topic, data.clone());
+        self.post_now(&ArtifactEvent::TopicChanged { topic, data });
     }
 
     pub fn crashed(&mut self) {
@@ -565,7 +622,11 @@ impl<V: View> ArtifactHost<V> {
             match request {
                 ArtifactRequest::Send { id, .. }
                 | ArtifactRequest::Copy { id, .. }
-                | ArtifactRequest::Download { id, .. } => {
+                | ArtifactRequest::Download { id, .. }
+                | ArtifactRequest::OpenThread { id, .. }
+                | ArtifactRequest::OpenArtifact { id, .. }
+                | ArtifactRequest::OpenFile { id, .. }
+                | ArtifactRequest::Toast { id, .. } => {
                     self.post_now(&ArtifactEvent::Rejected {
                         id,
                         reason: BLOCKED_DURING_EVAL.to_owned(),
@@ -580,6 +641,10 @@ impl<V: View> ArtifactHost<V> {
         if self.paused {
             return match request {
                 ArtifactRequest::StateMutate { id, ops } => self.accept_state_mutate(id, ops),
+                ArtifactRequest::Query { id, topic, filter } => {
+                    self.accept_query(id, topic, filter)
+                }
+                ArtifactRequest::Subscribe { topics } => self.accept_subscribe(topics),
                 other => {
                     if let Some(id) = other.id() {
                         self.post_now(&ArtifactEvent::Rejected {
@@ -597,6 +662,12 @@ impl<V: View> ArtifactHost<V> {
                 ArtifactRequest::StateMutate { id, ops } => {
                     return self.accept_state_mutate(id, ops);
                 }
+                ArtifactRequest::Query { id, topic, filter } => {
+                    return self.accept_query(id, topic, filter);
+                }
+                ArtifactRequest::Subscribe { topics } => {
+                    return self.accept_subscribe(topics);
+                }
                 ArtifactRequest::Diagnostic { .. } => {}
                 other => {
                     if let Some(id) = other.id() {
@@ -612,6 +683,111 @@ impl<V: View> ArtifactHost<V> {
 
         match request {
             ArtifactRequest::StateMutate { id, ops } => self.accept_state_mutate(id, ops),
+            ArtifactRequest::Query { id, topic, filter } => self.accept_query(id, topic, filter),
+            ArtifactRequest::Subscribe { topics } => self.accept_subscribe(topics),
+            ArtifactRequest::OpenThread { id, thread } => {
+                if !has_activation {
+                    self.post_now(&ArtifactEvent::Rejected {
+                        id,
+                        reason: NO_USER_ACTIVATION.to_owned(),
+                    });
+                    return None;
+                }
+                let loaded = self.loaded.as_mut()?;
+                if loaded.pending_requests.len() >= MAX_ARTIFACT_PENDING_REQUESTS {
+                    self.post_now(&ArtifactEvent::Rejected {
+                        id,
+                        reason: TOO_MANY_PENDING.to_owned(),
+                    });
+                    return None;
+                }
+                loaded.pending_requests.insert(id);
+                Some(ArtifactAction::OpenThread {
+                    request: ArtifactRequestRef {
+                        document: loaded.document,
+                        id,
+                    },
+                    thread,
+                })
+            }
+            ArtifactRequest::OpenArtifact { id, artifact } => {
+                if !has_activation {
+                    self.post_now(&ArtifactEvent::Rejected {
+                        id,
+                        reason: NO_USER_ACTIVATION.to_owned(),
+                    });
+                    return None;
+                }
+                let loaded = self.loaded.as_mut()?;
+                if loaded.pending_requests.len() >= MAX_ARTIFACT_PENDING_REQUESTS {
+                    self.post_now(&ArtifactEvent::Rejected {
+                        id,
+                        reason: TOO_MANY_PENDING.to_owned(),
+                    });
+                    return None;
+                }
+                loaded.pending_requests.insert(id);
+                Some(ArtifactAction::OpenArtifact {
+                    request: ArtifactRequestRef {
+                        document: loaded.document,
+                        id,
+                    },
+                    artifact,
+                })
+            }
+            ArtifactRequest::OpenFile { id, path, line } => {
+                if !has_activation {
+                    self.post_now(&ArtifactEvent::Rejected {
+                        id,
+                        reason: NO_USER_ACTIVATION.to_owned(),
+                    });
+                    return None;
+                }
+                let cleaned = path.trim().to_owned();
+                let loaded = self.loaded.as_mut()?;
+                if loaded.pending_requests.len() >= MAX_ARTIFACT_PENDING_REQUESTS {
+                    self.post_now(&ArtifactEvent::Rejected {
+                        id,
+                        reason: TOO_MANY_PENDING.to_owned(),
+                    });
+                    return None;
+                }
+                loaded.pending_requests.insert(id);
+                Some(ArtifactAction::OpenFile {
+                    request: ArtifactRequestRef {
+                        document: loaded.document,
+                        id,
+                    },
+                    path: cleaned,
+                    line,
+                })
+            }
+            ArtifactRequest::Toast { id, message } => {
+                if !has_activation {
+                    self.post_now(&ArtifactEvent::Rejected {
+                        id,
+                        reason: NO_USER_ACTIVATION.to_owned(),
+                    });
+                    return None;
+                }
+                let cleaned = sanitize_prompt(&message).trim().to_owned();
+                let loaded = self.loaded.as_mut()?;
+                if loaded.pending_requests.len() >= MAX_ARTIFACT_PENDING_REQUESTS {
+                    self.post_now(&ArtifactEvent::Rejected {
+                        id,
+                        reason: TOO_MANY_PENDING.to_owned(),
+                    });
+                    return None;
+                }
+                loaded.pending_requests.insert(id);
+                Some(ArtifactAction::Toast {
+                    request: ArtifactRequestRef {
+                        document: loaded.document,
+                        id,
+                    },
+                    message: cleaned,
+                })
+            }
             ArtifactRequest::Send { id, text } => {
                 if !has_activation {
                     self.post_now(&ArtifactEvent::Rejected {
@@ -763,6 +939,47 @@ impl<V: View> ArtifactHost<V> {
             ArtifactRequest::PointerDown => has_activation.then_some(ArtifactAction::PointerDown),
             ArtifactRequest::EvalResult { .. } => None,
         }
+    }
+
+    fn accept_query(
+        &mut self,
+        id: u64,
+        topic: ArtifactQueryTopic,
+        filter: Value,
+    ) -> Option<ArtifactAction> {
+        let query = match ArtifactQuery::from_parts(topic, filter) {
+            Ok(query) => query,
+            Err(reason) => {
+                self.post_now(&ArtifactEvent::Rejected { id, reason });
+                return None;
+            }
+        };
+        let loaded = self.loaded.as_mut()?;
+        if loaded.pending_requests.len() >= MAX_ARTIFACT_PENDING_REQUESTS {
+            self.post_now(&ArtifactEvent::Rejected {
+                id,
+                reason: TOO_MANY_PENDING.to_owned(),
+            });
+            return None;
+        }
+        loaded.pending_requests.insert(id);
+        Some(ArtifactAction::Query {
+            request: ArtifactRequestRef {
+                document: loaded.document,
+                id,
+            },
+            query,
+        })
+    }
+
+    fn accept_subscribe(&mut self, topics: Vec<ArtifactQueryTopic>) -> Option<ArtifactAction> {
+        let loaded = self.loaded.as_mut()?;
+        let valid: BTreeSet<ArtifactQueryTopic> = topics.into_iter().collect();
+        loaded.subscribed_topics = valid.clone();
+        loaded
+            .topic_snapshots
+            .retain(|k, _| loaded.subscribed_topics.contains(k));
+        Some(ArtifactAction::Subscribed { topics: valid })
     }
 
     fn accept_state_mutate(&mut self, id: u64, ops: Vec<StateOp>) -> Option<ArtifactAction> {
@@ -1061,5 +1278,121 @@ mod tests {
             })
         );
         assert_eq!(host.active_eval_id(), None);
+    }
+
+    #[test]
+    fn queries_subscriptions_and_click_gated_workspace_actions() {
+        let mut host = ArtifactHost::new(
+            MockView::default(),
+            "meh-app://frame/".into(),
+            Platform::Desktop,
+        );
+        host.set_look(&ThemePalette::of(crate::theme::Theme::MehDark, true));
+        host.show(input(1, json!({"count": 1})));
+        host.handle_message(&json!({"type": "ready"}));
+        let token = host.token.clone();
+        let doc = host.loaded.as_ref().unwrap().document;
+        assert_eq!(
+            host.handle_message(&json!({"token": token, "type": "loaded", "document": doc})),
+            Some(ArtifactAction::Loaded)
+        );
+
+        let query = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc,
+            "message": json!({"type": "query", "id": 10, "topic": "devices"}).to_string(),
+            "user_activation": false
+        }));
+        assert!(matches!(
+            query,
+            Some(ArtifactAction::Query {
+                query: ArtifactQuery::Devices,
+                ..
+            })
+        ));
+
+        let bad_topic = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc,
+            "message": json!({"type": "query", "id": 11, "topic": "secrets"}).to_string(),
+            "user_activation": false
+        }));
+        assert!(bad_topic.is_none());
+
+        let sub = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc,
+            "message": json!({"type": "subscribe", "topics": ["devices"]}).to_string(),
+            "user_activation": false
+        }));
+        assert!(matches!(
+            sub,
+            Some(ArtifactAction::Subscribed { ref topics })
+                if topics.len() == 1 && topics.contains(&ArtifactQueryTopic::Devices)
+        ));
+        assert_eq!(host.subscribed_topics(), vec![ArtifactQueryTopic::Devices]);
+
+        let dev = DeviceId::made_at(1);
+        let sample = |is_online: bool| {
+            ArtifactTopicData::Devices(vec![meh_proto::ui::artifact::ArtifactDeviceView {
+                id: dev,
+                name: "Truckee".into(),
+                status: if is_online {
+                    meh_proto::ui::artifact::ArtifactDeviceStatus::Online
+                } else {
+                    meh_proto::ui::artifact::ArtifactDeviceStatus::Offline
+                },
+                is_online,
+                seen_ms: None,
+                system: "linux".into(),
+                machine: None,
+                tags: vec![],
+                problems_count: 0,
+                load: None,
+            }])
+        };
+        let before = host.view().ran.borrow().len();
+        host.push_topic(ArtifactQueryTopic::Devices, sample(false));
+        assert_eq!(host.view().ran.borrow().len(), before + 1);
+        host.push_topic(ArtifactQueryTopic::Devices, sample(false));
+        assert_eq!(host.view().ran.borrow().len(), before + 1);
+        host.push_topic(ArtifactQueryTopic::Devices, sample(true));
+        assert_eq!(host.view().ran.borrow().len(), before + 2);
+
+        let unclicked_open = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc,
+            "message": json!({"type": "open_file", "id": 12, "path": "README.md"}).to_string(),
+            "user_activation": false
+        }));
+        assert!(unclicked_open.is_none());
+
+        let clicked_open = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc,
+            "message": json!({"type": "open_file", "id": 13, "path": "README.md", "line": 42}).to_string(),
+            "user_activation": true
+        }));
+        assert!(matches!(
+            clicked_open,
+            Some(ArtifactAction::OpenFile { ref path, line: Some(42), .. }) if path == "README.md"
+        ));
+
+        let clicked_toast = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc,
+            "message": json!({"type": "toast", "id": 14, "message": "Saved"}).to_string(),
+            "user_activation": true
+        }));
+        assert!(matches!(
+            clicked_toast,
+            Some(ArtifactAction::Toast { ref message, .. }) if message == "Saved"
+        ));
     }
 }

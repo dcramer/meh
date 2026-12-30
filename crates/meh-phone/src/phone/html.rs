@@ -115,7 +115,7 @@ impl Actor {
         }
     }
 
-    fn open_thread_from_html(&self, thread: ThreadId) {
+    pub(super) fn open_thread_from_html(&self, thread: ThreadId) {
         self.tell(json!({"heard": "open_thread_from_html", "thread": thread}));
     }
 

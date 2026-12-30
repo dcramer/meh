@@ -47,6 +47,15 @@ on live updates (returning an unsubscribe function), `meh.state.mutate(ops)` and
 prefills a user-initiated message back to the thread, `meh.copy(text)` copies text, \
 `meh.download(data, name)` saves a file, and `meh.theme` (`'dark' | 'light'`), `meh.platform`, \
 and `meh.on_context(fn)` expose theme and platform.\n\n\
+Read-only live `meh` queries & workspace actions on `window.meh`: `await meh.context()`, \
+`await meh.devices()` (online status, OS, CPU/memory/disk load), `await meh.profiles()` (harness \
+and live quota readings), `await meh.projects()`, `await meh.spaces()`, \
+`await meh.threads(filter?)` (filter by `project`, `space`, `device`, `state`, `include_archived`, \
+`limit`), `await meh.prs(filter?)`, `await meh.artifacts(filter?)`, `await meh.automations()`, \
+and `meh.subscribe(topic, fn)` (live push on gateway updates; returns unsubscribe fn). User-click \
+workspace actions: `meh.openThread(id)`, `meh.openArtifact(id)`, `meh.openFile(path, { line? })`, \
+and `meh.toast(message)`. Use these to build live dashboards, fleet monitors, quota trackers, and \
+project/space views directly on top of meh.\n\n\
 Multi-file bundles support co-located relative imports (`./app.js`, `./styles.css`) inside the \
 artifact without accessing local files. Workflow: build with `artifact_create` (from `html`, \
 inline `files`, or a workspace `source_path`), verify layout and console output with \

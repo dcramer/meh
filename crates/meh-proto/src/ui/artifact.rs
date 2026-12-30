@@ -1,4 +1,9 @@
+mod queries;
+
+pub use queries::*;
+
 use crate::{
+    id::{LivingArtifactId, ThreadId},
     living_artifact::{
         MAX_ARTIFACT_MESSAGE_BYTES, MAX_DIAGNOSTIC_MESSAGE_BYTES, MAX_DIAGNOSTIC_SOURCE_BYTES,
         StateOp, sanitize_diagnostic_text,
@@ -15,6 +20,9 @@ pub const MAX_ARTIFACT_PENDING_REQUESTS: usize = 16;
 pub const MAX_ARTIFACT_OPS_PER_MUTATION: usize = 64;
 pub const MAX_ARTIFACT_COPY_BYTES: usize = 256 * 1024;
 pub const MAX_ARTIFACT_EVAL_RESULT_BYTES: usize = 64 * 1024;
+pub const MAX_ARTIFACT_TOAST_BYTES: usize = 240;
+pub const MAX_ARTIFACT_PATH_BYTES: usize = 1024;
+pub const MAX_ARTIFACT_TOPICS: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -42,6 +50,40 @@ pub enum ArtifactRequest {
         name: String,
         mime: String,
         data_base64: String,
+    },
+    Query {
+        #[cfg_attr(feature = "typescript", ts(type = "number"))]
+        id: u64,
+        topic: ArtifactQueryTopic,
+        #[serde(default)]
+        #[cfg_attr(feature = "typescript", ts(optional, type = "unknown"))]
+        filter: Value,
+    },
+    Subscribe {
+        topics: Vec<ArtifactQueryTopic>,
+    },
+    OpenThread {
+        #[cfg_attr(feature = "typescript", ts(type = "number"))]
+        id: u64,
+        thread: ThreadId,
+    },
+    OpenArtifact {
+        #[cfg_attr(feature = "typescript", ts(type = "number"))]
+        id: u64,
+        artifact: LivingArtifactId,
+    },
+    OpenFile {
+        #[cfg_attr(feature = "typescript", ts(type = "number"))]
+        id: u64,
+        path: String,
+        #[serde(default)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        line: Option<u32>,
+    },
+    Toast {
+        #[cfg_attr(feature = "typescript", ts(type = "number"))]
+        id: u64,
+        message: String,
     },
     Diagnostic {
         message: String,
@@ -99,8 +141,14 @@ impl ArtifactRequest {
             Self::StateMutate { id, .. }
             | Self::Send { id, .. }
             | Self::Copy { id, .. }
-            | Self::Download { id, .. } => Some(*id),
-            Self::Diagnostic { .. }
+            | Self::Download { id, .. }
+            | Self::Query { id, .. }
+            | Self::OpenThread { id, .. }
+            | Self::OpenArtifact { id, .. }
+            | Self::OpenFile { id, .. }
+            | Self::Toast { id, .. } => Some(*id),
+            Self::Subscribe { .. }
+            | Self::Diagnostic { .. }
             | Self::EvalResult { .. }
             | Self::KeyDown { .. }
             | Self::KeyUp { .. }
@@ -149,6 +197,40 @@ impl ArtifactRequest {
                 if estimated > MAX_ARTIFACT_DOWNLOAD_BYTES {
                     return Err(format!(
                         "download exceeds {MAX_ARTIFACT_DOWNLOAD_BYTES} bytes"
+                    ));
+                }
+                Ok(())
+            }
+            Self::Query { topic, filter, .. } => {
+                ArtifactQuery::from_parts(*topic, filter.clone()).map(|_| ())
+            }
+            Self::Subscribe { topics } => {
+                if topics.len() > MAX_ARTIFACT_TOPICS {
+                    return Err(format!(
+                        "cannot subscribe to more than {MAX_ARTIFACT_TOPICS} topics"
+                    ));
+                }
+                Ok(())
+            }
+            Self::OpenThread { .. } | Self::OpenArtifact { .. } => Ok(()),
+            Self::OpenFile { path, .. } => {
+                let trimmed = path.trim();
+                if trimmed.is_empty()
+                    || trimmed.len() > MAX_ARTIFACT_PATH_BYTES
+                    || trimmed.contains('\0')
+                {
+                    return Err("invalid file path".to_owned());
+                }
+                Ok(())
+            }
+            Self::Toast { message, .. } => {
+                let cleaned = sanitize_prompt(message);
+                if cleaned.trim().is_empty() {
+                    return Err("toast message cannot be empty".to_owned());
+                }
+                if cleaned.len() > MAX_ARTIFACT_TOAST_BYTES {
+                    return Err(format!(
+                        "toast message exceeds {MAX_ARTIFACT_TOAST_BYTES} bytes"
                     ));
                 }
                 Ok(())
@@ -223,6 +305,10 @@ pub enum ArtifactEvent {
     Eval {
         eval_id: String,
         script: String,
+    },
+    TopicChanged {
+        topic: ArtifactQueryTopic,
+        data: ArtifactTopicData,
     },
 }
 

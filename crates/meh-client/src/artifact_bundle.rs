@@ -401,7 +401,19 @@ port.onmessage = ({ data }) => {
     if (call) call.reject(new Error(ev.reason || "rejected"));
   } else if (ev.type === "eval" && typeof ev.eval_id === "string" && typeof ev.script === "string") {
     runEval(ev.eval_id, ev.script);
+  } else if (ev.type === "topic_changed" && typeof ev.topic === "string") {
+    const watchers = topicWatchers.get(ev.topic);
+    if (watchers) {
+      for (const fn of [...watchers]) {
+        try { fn(cloneObj(ev.data)); } catch (_) {}
+      }
+    }
   }
+};
+
+const topicWatchers = new Map();
+const syncSubscriptions = () => {
+  postRaw({ type: "subscribe", topics: [...topicWatchers.keys()] });
 };
 
 const runEval = (evalId, script) => {
@@ -572,6 +584,54 @@ const meh = {
     contextWatchers.add(fn);
     try { fn({ theme: curTheme, platform: curPlatform }); } catch (_) {}
     return () => contextWatchers.delete(fn);
+  },
+  query(topic, filter) {
+    return callHost("query", (id) => ({ type: "query", id, topic: String(topic || ""), filter: filter ?? null }), false);
+  },
+  context() { return meh.query("context"); },
+  devices() { return meh.query("devices"); },
+  profiles() { return meh.query("profiles"); },
+  projects() { return meh.query("projects"); },
+  spaces() { return meh.query("spaces"); },
+  threads(filter) { return meh.query("threads", filter); },
+  prs(filter) { return meh.query("prs", filter); },
+  artifacts(filter) { return meh.query("artifacts", filter); },
+  automations() { return meh.query("automations"); },
+  subscribe(topic, fn) {
+    const key = String(topic || "");
+    if (!key || typeof fn !== "function") return () => {};
+    let set = topicWatchers.get(key);
+    if (!set) {
+      set = new Set();
+      topicWatchers.set(key, set);
+    }
+    set.add(fn);
+    syncSubscriptions();
+    meh.query(key).then((data) => {
+      if (set.has(fn)) {
+        try { fn(cloneObj(data)); } catch (_) {}
+      }
+    }).catch(() => {});
+    return () => {
+      const cur = topicWatchers.get(key);
+      if (!cur) return;
+      cur.delete(fn);
+      if (cur.size === 0) topicWatchers.delete(key);
+      syncSubscriptions();
+    };
+  },
+  openThread(threadId) {
+    return callHost("openThread", (id) => ({ type: "open_thread", id, thread: String(threadId || "") }), true);
+  },
+  openArtifact(artifactId) {
+    return callHost("openArtifact", (id) => ({ type: "open_artifact", id, artifact: String(artifactId || "") }), true);
+  },
+  openFile(path, options) {
+    const line = options && typeof options.line === "number" && Number.isFinite(options.line) && options.line >= 1 ? Math.floor(options.line) : null;
+    return callHost("openFile", (id) => ({ type: "open_file", id, path: String(path || ""), ...(line ? { line } : {}) }), true);
+  },
+  toast(message) {
+    return callHost("toast", (id) => ({ type: "toast", id, message: String(message || "") }), true);
   },
 };
 Object.defineProperty(window, "meh", { value: Object.freeze(meh), configurable: false, writable: false });

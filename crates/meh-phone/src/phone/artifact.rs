@@ -898,6 +898,114 @@ impl Actor {
                 self.tell(json!({"heard": "copy", "text": text}));
                 self.artifact.resolve_ok(req);
             }
+            ArtifactAction::Query {
+                request: req,
+                query,
+            } => {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                let result = self
+                    .board
+                    .index
+                    .living_artifacts
+                    .get(&artifact)
+                    .cloned()
+                    .map(|summary| {
+                        let ctx = meh_client::artifact_queries::context_from_index(
+                            &self.board.index,
+                            summary,
+                            thread,
+                        );
+                        meh_client::artifact_queries::run_query(
+                            &self.board.index,
+                            &ctx,
+                            &query,
+                            now_ms,
+                        )
+                    });
+                match result {
+                    Some(data) => self.artifact.resolve_topic(req, data),
+                    None => self
+                        .artifact
+                        .reject_request(req, "Artifact metadata is not loaded"),
+                }
+            }
+            ArtifactAction::Subscribed { .. } => {
+                self.push_artifact_subscriptions();
+            }
+            ArtifactAction::OpenThread {
+                request: req,
+                thread: target,
+            } => {
+                if self.board.index.threads.contains_key(&target) {
+                    self.open_thread_from_html(target);
+                    self.artifact.resolve_ok(req);
+                } else {
+                    self.artifact.reject_request(req, "Thread not found");
+                }
+            }
+            ArtifactAction::OpenArtifact {
+                request: req,
+                artifact: target,
+            } => {
+                if let Some(summary) = self.board.index.living_artifacts.get(&target).cloned() {
+                    let icon = summary
+                        .icon
+                        .clone()
+                        .unwrap_or_else(|| "layout-grid".to_owned());
+                    if let Some(t) = thread {
+                        self.tell(json!({
+                            "heard": "open_panel",
+                            "thread": t,
+                            "artifact": target,
+                            "name": summary.name,
+                            "icon": icon,
+                        }));
+                    } else {
+                        self.open_artifact(None, target);
+                    }
+                    self.artifact.resolve_ok(req);
+                } else {
+                    self.artifact.reject_request(req, "Artifact not found");
+                }
+            }
+            ArtifactAction::OpenFile {
+                request: req, path, ..
+            } => {
+                let target_thread = thread.or_else(|| {
+                    match self.board.index.living_artifacts.get(&artifact)?.scope {
+                        LivingArtifactScope::Thread(t) => Some(t),
+                        LivingArtifactScope::Space(s) => {
+                            self.board.index.spaces.get(&s).map(|sp| sp.thread_id)
+                        }
+                        LivingArtifactScope::Project(_) => None,
+                    }
+                });
+                match (self.board.link.clone(), target_thread) {
+                    (Some(link), Some(t)) => {
+                        self.opens_file(&link, meh_client::files::Linked { thread: t, path });
+                        self.artifact.resolve_ok(req);
+                    }
+                    _ => self
+                        .artifact
+                        .reject_request(req, "No thread context to open file"),
+                }
+            }
+            ArtifactAction::Toast {
+                request: req,
+                message,
+            } => {
+                self.toast_words(
+                    meh_client::toasts::Kind::Done,
+                    meh_client::toasts::Words {
+                        what: message,
+                        more: None,
+                    },
+                );
+                self.artifact.resolve_ok(req);
+            }
             ArtifactAction::Download {
                 request: req,
                 name,
@@ -947,6 +1055,34 @@ impl Actor {
             | ArtifactAction::KeyUp(_)
             | ArtifactAction::CoverPressed
             | ArtifactAction::PointerDown => {}
+        }
+    }
+
+    pub(super) fn push_artifact_subscriptions(&mut self) {
+        let Some((thread, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let topics = self.artifact.subscribed_topics();
+        if topics.is_empty() {
+            return;
+        }
+        let Some(summary) = self.board.index.living_artifacts.get(&artifact).cloned() else {
+            return;
+        };
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let ctx =
+            meh_client::artifact_queries::context_from_index(&self.board.index, summary, thread);
+        for topic in topics {
+            let data = meh_client::artifact_queries::query_topic_default(
+                &self.board.index,
+                &ctx,
+                topic,
+                now_ms,
+            );
+            self.artifact.push_topic(topic, data);
         }
     }
 

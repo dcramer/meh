@@ -11,8 +11,10 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     artifact_host::{ArtifactAction, ArtifactRequestRef, ArtifactViewInput},
+    artifact_queries::{context_from_index, query_topic_default, run_query},
     artifact_store::ApplyEventResult,
     link::{ArtifactInspectState, new_artifact_frame_id},
+    tabs::Tab,
 };
 use meh_link::api::living_artifacts::{
     ArtifactInspectEvent, ClaimArtifactEval, ClientEvalReply, LivingArtifactEvent,
@@ -113,6 +115,7 @@ impl LivingArtifactView {
             } else {
                 this.push_state_to_host(cx);
             }
+            this.push_subscribed_topics(cx);
         })
         .detach();
         let eval_allowed = !args.hub.read(cx).board.artifacts().is_eval_paused(artifact);
@@ -745,6 +748,41 @@ impl LivingArtifactView {
         });
     }
 
+    fn push_subscribed_topics(&self, cx: &mut Context<Self>) {
+        let topics = self
+            .view
+            .update(cx, |view, cx| view.with_host(cx, |h| h.subscribed_topics()))
+            .unwrap_or_default();
+        if topics.is_empty() {
+            return;
+        }
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let results: Vec<(
+            meh_proto::ui::artifact::ArtifactQueryTopic,
+            meh_proto::ui::artifact::ArtifactTopicData,
+        )> = {
+            let hub = self.hub.read(cx);
+            let Some(summary) = hub.index.living_artifacts.get(&self.artifact).cloned() else {
+                return;
+            };
+            let ctx = context_from_index(&hub.index, summary, self.thread);
+            topics
+                .into_iter()
+                .map(|topic| (topic, query_topic_default(&hub.index, &ctx, topic, now_ms)))
+                .collect()
+        };
+        self.view.update(cx, |view, cx| {
+            view.with_host(cx, |host| {
+                for (topic, data) in results {
+                    host.push_topic(topic, data);
+                }
+            });
+        });
+    }
+
     fn drain_mutations(&mut self, cx: &mut Context<Self>) {
         if self.draining {
             return;
@@ -986,6 +1024,83 @@ impl LivingArtifactView {
                     thread: self.thread,
                     origin: ArtifactMessageOrigin { artifact, name },
                     text,
+                });
+                Self::reply_ok(&frame, req, cx);
+            }
+            ArtifactAction::Query {
+                request: req,
+                query,
+            } => {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                let result = {
+                    let hub = self.hub.read(cx);
+                    hub.index
+                        .living_artifacts
+                        .get(&self.artifact)
+                        .cloned()
+                        .map(|summary| {
+                            let ctx = context_from_index(&hub.index, summary, self.thread);
+                            run_query(&hub.index, &ctx, &query, now_ms)
+                        })
+                };
+                match result {
+                    Some(data) => {
+                        let _ = frame.update(cx, |frame, _| frame.resolve_topic(req, data));
+                    }
+                    None => Self::reply_err(&frame, req, "Artifact metadata is not loaded", cx),
+                }
+            }
+            ArtifactAction::Subscribed { .. } => {
+                self.push_subscribed_topics(cx);
+            }
+            ArtifactAction::OpenThread {
+                request: req,
+                thread,
+            } => {
+                if self.hub.read(cx).index.threads.contains_key(&thread) {
+                    cx.emit(CardEvent::OpenThread(thread));
+                    Self::reply_ok(&frame, req, cx);
+                } else {
+                    Self::reply_err(&frame, req, "Thread not found", cx);
+                }
+            }
+            ArtifactAction::OpenArtifact {
+                request: req,
+                artifact,
+            } => {
+                let summary = self
+                    .hub
+                    .read(cx)
+                    .index
+                    .living_artifacts
+                    .get(&artifact)
+                    .cloned();
+                if let Some(summary) = summary {
+                    cx.emit(CardEvent::OpenTab {
+                        tab: Tab::artifact(&summary),
+                        in_tab: false,
+                    });
+                    Self::reply_ok(&frame, req, cx);
+                } else {
+                    Self::reply_err(&frame, req, "Artifact not found", cx);
+                }
+            }
+            ArtifactAction::OpenFile {
+                request: req, path, ..
+            } => {
+                cx.emit(CardEvent::OpenFile(path));
+                Self::reply_ok(&frame, req, cx);
+            }
+            ArtifactAction::Toast {
+                request: req,
+                message,
+            } => {
+                cx.emit(CardEvent::Toast {
+                    title: message,
+                    body: String::new(),
                 });
                 Self::reply_ok(&frame, req, cx);
             }

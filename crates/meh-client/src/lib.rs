@@ -10,6 +10,7 @@ pub mod archived;
 pub mod artifact_bundle;
 pub mod artifact_host;
 pub mod artifact_mentions;
+pub mod artifact_queries;
 pub mod artifact_store;
 pub mod attachments;
 pub mod automations;

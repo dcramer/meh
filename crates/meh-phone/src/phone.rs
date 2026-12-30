@@ -756,6 +756,7 @@ impl Actor {
             large.follow_thread(&self.board, can_refresh, Instant::now());
         }
         self.sync_html();
+        self.push_artifact_subscriptions();
         self.tell_lock();
         let can_dismiss = self.page.has_something_open();
         if self.can_dismiss != can_dismiss {
