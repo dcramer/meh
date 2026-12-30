@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { Row, Rows, Sql, SqlValue } from "../../host.ts";
-import { runQuery, runTransaction } from "../node/database.ts";
+import { runQuery, runTransaction } from "../sqlite.ts";
 
 export class MemoryDatabase implements Sql {
   private connection = openEmpty();

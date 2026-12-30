@@ -4,7 +4,7 @@ const GITHUB = new Set(["github.com", "api.github.com"]);
 const real = globalThis.fetch;
 
 registerHooks({
-  resolve: (name, context, next) => next(name === "cloudflare:workers" ? new URL("../src/hosts/node/cloudflare_workers.ts", import.meta.url).href : name, context),
+  resolve: (name, context, next) => next(name === "cloudflare:workers" ? new URL("../src/hosts/cloudflare_workers.ts", import.meta.url).href : name, context),
 });
 
 globalThis.fetch = async (url, init = {}) => {

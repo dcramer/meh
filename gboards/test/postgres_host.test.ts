@@ -101,11 +101,16 @@ it("cleans up the others when one can't be read, and tries that one later", asyn
   expect(Number(left[0]!.alarm_at)).toBeGreaterThan(Date.now());
 });
 
-it("writes nothing for a call that only reads, and keeps nothing for an ID that isn't there", async () => {
+it("writes nothing for a call that only reads, and remembers only so many", async () => {
   const one = server();
   expect(await one.get(7).total()).toBe(0);
   expect(asked.filter((text) => !text.startsWith("SELECT"))).toEqual([]);
-  expect((one as any).kept.size).toBe(0);
+  const [first, second] = [(one as any).kept.get(7), one.get(1_000)];
+  for (let id = 1_000; id < 1_199; id++) await one.get(id).total();
+  expect(await one.get(7).total()).toBe(0);
+  expect((one as any).kept.get(7)).toBe(first);
+  for (let id = 2_000; id < 2_100; id++) await one.get(id).total();
+  expect([(one as any).kept.size, (one as any).kept.has(7), (one as any).kept.has(1_000), await second.total()]).toEqual([200, true, false, 0]);
   await expect(one.get(-1).total()).rejects.toThrow("whole number");
 });
 

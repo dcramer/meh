@@ -15,7 +15,7 @@
     "deploy": "wrangler deploy",
     "build": "npm run build:cloudflare && npm run build:node && npm run build:vercel",
     "build:cloudflare": "wrangler deploy --dry-run --outdir dist",
-    "build:node": "esbuild src/hosts/node.ts --bundle --platform=node --target=node24 --format=esm --alias:cloudflare:workers=./src/hosts/node/cloudflare_workers.ts --outfile=dist/node.js --log-level=warning",
+    "build:node": "esbuild src/hosts/node.ts --bundle --platform=node --target=node24 --format=esm --alias:cloudflare:workers=./src/hosts/cloudflare_workers.ts --outfile=dist/node.js --log-level=warning",
     "build:vercel": "node scripts/build_vercel.mjs"
   },
   "dependencies": {

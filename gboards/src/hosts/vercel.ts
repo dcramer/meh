@@ -1,5 +1,5 @@
 import pg from "pg";
-import { readSettings } from "./node/settings.ts";
+import { readSettings } from "./settings.ts";
 import { createPostgresListener } from "./postgres/listener.ts";
 import type { Query } from "./postgres/query.ts";
 

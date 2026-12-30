@@ -7,11 +7,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Account } from "../src/account.ts";
 import { Database } from "../src/hosts/node/database.ts";
-import { asRequest, visitorOf } from "../src/hosts/node/http.ts";
+import { asRequest, visitorOf } from "../src/hosts/http.ts";
 import { KeyValues } from "../src/hosts/node/key_values.ts";
 import { Objects } from "../src/hosts/node/objects.ts";
 import { RateLimits } from "../src/hosts/node/rate_limits.ts";
-import { readSettings } from "../src/hosts/node/settings.ts";
+import { readSettings } from "../src/hosts/settings.ts";
 import type { Storage } from "../src/host.ts";
 import { PRIVATE_KEY } from "./fake_github.ts";
 import { freePort } from "./harness.ts";
@@ -27,6 +27,7 @@ afterEach(() => {
 
 class Counter {
   constructor(private readonly storage: Storage) {}
+  reload() {}
 
   async add(by: { amount: number }): Promise<{ total: number }> {
     this.storage.sql.exec("CREATE TABLE IF NOT EXISTS counts (amount INTEGER NOT NULL)");
@@ -91,6 +92,7 @@ it("runs an alarm again that a crash interrupted, and keeps one that was set mea
   const seen: (number | null)[] = [];
   class Sleeper {
     constructor(private readonly storage: Storage) {}
+    reload() {}
     async wakeAt(at: number) {
       await this.storage.setAlarm(at);
       return this.storage.alarm();

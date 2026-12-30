@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Remote, Storage } from "../../host.ts";
+import type { Core, Remote, Storage } from "../../host.ts";
 import { MemoryDatabase } from "./memory_database.ts";
 import type { Query } from "./query.ts";
 
@@ -8,7 +8,6 @@ const MOST_TRIES = 10;
 const RETRY_MS = 60_000;
 const MOST_ALARMS_AT_ONCE = 100;
 
-type Core = { alarm(): Promise<void>; reload(): void };
 type Kind<Of> = { name: string; type: { prototype: Of }; create(storage: Storage): Of };
 type Kept<Of> = { core: Of; database: MemoryDatabase; version: string | null; alarmAt: number | null; savedAlarmAt: number | null; isLoaded: boolean; calls: number; last: Promise<unknown> };
 type Saved = { version: string; data: Uint8Array | null; alarm_at: string | number | null };
@@ -53,13 +52,14 @@ export class PostgresObjects<Of extends Core> {
     if (!Number.isSafeInteger(id) || id < 0) throw new Error("An ID has to be a whole number");
     const kept = this.kept.get(id) ?? this.start(id);
     kept.calls += 1;
+    this.kept.delete(id);
+    this.kept.set(id, kept);
     const turn = kept.last.then(() => act(kept));
     kept.last = turn.catch(() => undefined);
     try {
       return await turn;
     } finally {
       kept.calls -= 1;
-      if (!kept.calls && kept.version === null) this.kept.delete(id);
       this.forgetSome();
     }
   }
@@ -151,7 +151,6 @@ export class PostgresObjects<Of extends Core> {
       setAlarm: async (at) => void (kept.alarmAt = at),
       clear: async () => database.clear(),
     });
-    this.kept.set(id, kept);
     return kept;
   }
 

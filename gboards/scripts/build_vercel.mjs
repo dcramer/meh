@@ -19,7 +19,7 @@ await build({
   platform: "node",
   target: "node24",
   format: "esm",
-  alias: { "cloudflare:workers": "./src/hosts/node/cloudflare_workers.ts" },
+  alias: { "cloudflare:workers": "./src/hosts/cloudflare_workers.ts" },
   external: ["pg-native"],
   banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
   logLevel: "warning",

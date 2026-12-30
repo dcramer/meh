@@ -1,12 +1,11 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Remote, Storage } from "../../host.ts";
+import type { Core, Remote, Storage } from "../../host.ts";
 import { Database } from "./database.ts";
 
 const IDLE_MS = 5 * 60_000;
 const RETRY_MS = 60_000;
 
-type Core = { alarm(): Promise<void> };
 type Open<Of> = { core: Of; database: Database; calls: number; usedAt: number };
 type Kind<Of> = { name: string; type: { prototype: Of }; create(storage: Storage): Of };
 

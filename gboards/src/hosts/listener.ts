@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Env, Settings } from "../../env.ts";
-import { createServer } from "../../server.ts";
+import type { Env, Settings } from "../env.ts";
+import { createServer } from "../server.ts";
 import type { PublicFiles } from "./files.ts";
 import { asRequest, send, visitorOf } from "./http.ts";
 

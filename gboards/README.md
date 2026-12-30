@@ -30,11 +30,11 @@ Then choose where it runs. Anyone with a GitHub account can sign in and add thei
 ### On Vercel
 
 1. Make a project from this repository, with `gboards` as its **Root Directory**. `vercel.json` has the rest.
-2. Under **Storage**, connect a Postgres database, such as Neon. It has to set `DATABASE_URL`.
+2. Under **Storage**, connect a Postgres database, such as Neon. It has to set `DATABASE_URL`. **Untick Preview:** it's on by default, and then any branch of the repository could read your boards.
 3. Add these for **Production**: `PUBLIC_URL`, the five from `.dev.vars`, and `CRON_SECRET`, which you make up: `openssl rand -hex 32`. Mark all but `PUBLIC_URL` as sensitive.
 4. Add your domain and deploy. The tables are made at the first request.
 
-Give previews no database and no keys, or a branch of the repository could read your boards.
+Give previews no keys either. While GitHub is slow, calls to one board wait for each other, and an unused board is cleaned up once a day, so its messages can stay up to a day longer.
 
 ### On any computer, with Docker
 
