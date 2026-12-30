@@ -79,6 +79,40 @@ it("shows strangers nothing of a project, signed in or not", async () => {
     expect((await fetch(`${board.url}${BOARD}/board.json`, { headers: { Cookie: `__Host-gboards=${made}` } })).status).toBe(401);
 });
 
+it("shows the landing page at / when signed out, with this server's address", async () => {
+  const response = await fetch(`${board.url}/`);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Content-Security-Policy")).toBe(
+    "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+  );
+  const page = await response.text();
+  const address = `${board.url}/mcp`;
+  expect(page).not.toContain("<script");
+  expect(page).not.toMatch(/\sstyle=/i);
+  expect(page).not.toContain("workers.dev");
+  expect(page).toContain('href="/sign-in"');
+  expect(page).toContain("Sign in with GitHub");
+  expect(page).toContain('href="https://meh.tools/docs/gboards/"');
+  expect(page).toContain('href="https://github.com/dcramer/meh/tree/main/gboards"');
+  expect(page).toContain("Example board");
+  expect(page).toContain(`claude mcp add --transport http gboards ${address}`);
+  expect(page).toContain(`codex mcp add gboards --url ${address}`);
+  expect(page).toContain("Settings &gt; Connectors");
+});
+
+it("shows the plain sign-in page for /owner/name when signed out, alike whether it exists or not", async () => {
+  const existing = await fetch(`${board.url}${BOARD}`);
+  const missing = await fetch(`${board.url}/acme/nowhere`);
+  expect([existing.status, missing.status]).toEqual([200, 200]);
+  const existingHtml = await existing.text();
+  const missingHtml = await missing.text();
+  expect(existingHtml).toContain('<main class="wrap plain">');
+  expect(existingHtml).not.toContain("Example board");
+  expect(existingHtml).toContain('href="/sign-in?to=%2Facme%2Frocket"');
+  expect(existingHtml).toContain(`${board.url}/mcp`);
+  expect(missingHtml.replaceAll("nowhere", "rocket")).toBe(existingHtml);
+});
+
 it("lets guests read, but not invite", async () => {
   await invite(stranger);
   const { browser } = await opened(stranger);

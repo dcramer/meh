@@ -6,11 +6,11 @@ const BOARD_POLICY = `${POLICY}; script-src 'self'; connect-src 'self'; form-act
 const MARK =
   '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M0 4h7v7H0zM9 4h7v7H9zM0 13h7v7H0zM9 13h7v7H9zM18 4h6v13l-6 5z"/></svg>';
 
-const escape = (value: string) => value.replace(/[&<>"']/g, (letter) => `&#${letter.charCodeAt(0)};`);
+export const escape = (value: string) => value.replace(/[&<>"']/g, (letter) => `&#${letter.charCodeAt(0)};`);
 
-const brand = `<a class="brand" href="/">${MARK}gboards</a>`;
+export const brand = `<a class="brand" href="/">${MARK}gboards</a>`;
 
-function html(title: string, body: string, status: number, headers: Headers, policy = POLICY): Response {
+export function html(title: string, body: string, status: number, headers: Headers, policy = POLICY): Response {
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set("Content-Security-Policy", policy);
   headers.set("X-Frame-Options", "DENY");
@@ -28,7 +28,7 @@ export type Project = { name: string; people?: string[]; agents?: number };
 const account = (login: string, links = "") =>
   `<nav aria-label="Account"><span class="signed" id="you">${escape(login)}</span>${links}<form method="post" action="/leave"><button>Sign out</button></form></nav>`;
 
-const nameOf = (repository: string) => {
+export const nameOf = (repository: string) => {
   const [owner = "", name = ""] = repository.split("/");
   return `${escape(owner)}<span>/</span><strong>${escape(name)}</strong>`;
 };

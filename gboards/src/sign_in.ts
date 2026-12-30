@@ -8,6 +8,7 @@ import type { Refusal } from "./access.ts";
 import { type Session, SESSION_MS } from "./account.ts";
 import { accountOf, boardOf, credentials, type Env, installUrl, type Person } from "./env.ts";
 import { authorizeUrl, base64url, GitHubUnavailable, identify, type Repository, SignInExpired } from "./github.ts";
+import { landingPage } from "./landing.ts";
 import { askToSignOut, boardPage, consentPage, guestsPage, homePage, invitationPage, message, missingPage, type Project, welcomePage } from "./pages.ts";
 import { sha256 } from "./text.ts";
 
@@ -198,7 +199,7 @@ function refuse(env: Env, login: string, name: string, reason: Refusal | "too_of
 
 function welcome(request: Request, env: Env, to?: string): Response {
   const headers = cookie(request, SESSION_COOKIE) ? new Headers({ "Set-Cookie": setCookie(SESSION_COOKIE, "", 0) }) : new Headers();
-  return welcomePage(toolsUrl(env), to, headers);
+  return to ? welcomePage(toolsUrl(env), to, headers) : landingPage(toolsUrl(env), headers);
 }
 
 async function sessionOf(request: Request, env: Env): Promise<Session | undefined> {
