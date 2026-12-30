@@ -35,7 +35,7 @@ test('the lock has the version of every tool, so each is checked against its che
 const tasks = [...read('mise.toml').matchAll(/^\[tasks\.(.+)\]$/gm)].map(([, name]) => name);
 
 test('every task that something tells people to run is there', () => {
-  const MISES_OWN = ['install', 'lock', 'run', 'tasks', 'trust', 'x'];
+  const MISES_OWN = ['exec', 'install', 'lock', 'run', 'tasks', 'trust', 'x'];
   const told = execFileSync('git', ['grep', '-ohE', '(^|[`"\']|[Rr]un: |with )mise [a-z-]+', '--', '*.md', '*.sh', '*.mjs', '*.rs', '*.swift', ':!release-notes', ':!scripts/mise.test.mjs'], { cwd: root, encoding: 'utf8' });
   const named = new Set([...told.matchAll(/mise ([a-z-]+)$/gm)].map(([, name]) => name));
   assert.ok(named.has('test'));

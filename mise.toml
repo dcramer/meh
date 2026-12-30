@@ -21,6 +21,10 @@ java = { version = "temurin-17", lazy = true }
 command = "mbx"
 env = { MBX_CARGO_SHIM_MODE = "1" }
 
+[env]
+NEXTEST_USER_CONFIG_FILE = "{{config_root}}/.config/nextest-user.toml"
+RUSTC_WRAPPER = false
+
 [tasks.setup]
 description = "Install what else working on meh takes: system packages, npm packages and the commit hook"
 usage = 'flag "--check" help="Only say what is missing"'
