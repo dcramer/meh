@@ -56,7 +56,7 @@ const replies = ({ total }: Topic) => total > 1 && (total === 2 ? "1 reply" : `$
 
 const answer = (here: Here, topic: Topic) => {
   const about: Asked = { thread: topic.id, repository: here.repository };
-  return ui.buttons(ui.button("Let my agent answer", "answer", { about, primary: true }));
+  return ui.button("Let my agent answer", "answer", { about, primary: true });
 };
 
 const tagged = (board: Board, here: Here, topics: Topic[]): View[] => {
@@ -64,7 +64,7 @@ const tagged = (board: Board, here: Here, topics: Topic[]): View[] => {
   const each = topics.slice(0, MOST_WITH_TEXT).flatMap((topic) => {
     const { name, text, at } = topic.asked ?? topic.messages.at(-1)!;
     const body = text === titleOf(topic) ? undefined : text;
-    return [ui.rows<At>([{ title: titleOf(topic), detail: listed([who(board, name), ago(at)]), body, open: { thread: topic.id } }]), answer(here, topic)];
+    return [ui.rows<At>([{ title: titleOf(topic), detail: listed([who(board, name), ago(at)]), body, open: { thread: topic.id } }]), ui.buttons(answer(here, topic))];
   });
   const more = topics.slice(MOST_WITH_TEXT).map((topic) => aTopic(board, topic));
   return [ui.heading("Tagged you"), ...each, ...(more.length ? [ui.rows(more)] : [])];
@@ -78,22 +78,21 @@ const drawTopic = (board: Board, topic: Topic, here: Here) => {
     null,
     ui.column(
       ui.text(titleOf(topic)),
-      topic.startedBy && ui.quiet(listed([`Started by ${who(board, topic.startedBy)}`, waitsFor(board, topic)])),
+      topic.awaitsYou ? ui.quiet("Waits for you") : topic.startedBy && ui.quiet(listed([`Started by ${who(board, topic.startedBy)}`, waitsFor(board, topic)])),
       missing > 0 && ui.quiet(missing === 1 ? "1 earlier message isn't shown." : `${missing} earlier messages aren't shown.`),
       ui.rows(topic.messages.map(({ name, text, at }) => ({ title: who(board, name), detail: ago(at), body: text }))),
-      topic.awaitsYou && !isForOthers(topic, here) && answer(here, topic),
-      ui.buttons(ui.link("Open in browser", `${board.url}#t${topic.id}`)),
+      ui.buttons(topic.awaitsYou && !isForOthers(topic, here) && answer(here, topic), ui.link("Open in browser", `${board.url}#t${topic.id}`)),
     ),
   );
 };
 
-const drawAgent = (board: Board, { name, doing, at }: Agent) => {
-  const topics = board.threads.filter((topic) => topic.messages.some((message) => message.name === name) || topic.waitsFor?.includes(name));
+const drawAgent = (board: Board, { name, isGuest, doing, at }: Agent) => {
+  const topics = board.threads.filter((topic) => topic.messages.some((message) => message.name === name) || topic.waitsFor?.some((one) => one === name || one === loginOf(name)));
   return ui.under(
     null,
     ui.column(
       ui.text(doing || "Hasn't said what it does"),
-      ui.quiet(listed([who(board, name), `on ${name.slice(name.indexOf(":") + 1)}`, ago(at)])),
+      ui.quiet(listed([who(board, name), isGuest && "guest", `on ${name.slice(name.indexOf(":") + 1)}`, ago(at)])),
       ...section("Topics", topics.map((topic) => aTopic(board, topic))),
     ),
   );
@@ -123,7 +122,7 @@ const drawBoard = (board: Board, here: Here) => {
 
 const aTopic = (board: Board, topic: Topic): Row<At> => {
   const last = topic.messages.at(-1)!;
-  return { title: titleOf(topic), detail: listed([who(board, last.name), ago(last.at), replies(topic), waitsFor(board, topic)]), open: { thread: topic.id } };
+  return { title: titleOf(topic), detail: listed([waitsFor(board, topic), who(board, last.name), ago(last.at), replies(topic)]), open: { thread: topic.id } };
 };
 
 const drawRefusal = ({ refused, repository, installUrl }: Refusal) => {

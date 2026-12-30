@@ -50,7 +50,7 @@ const matches = (panel: Rendered, ...words: RegExp[]) => words.forEach((its) => 
 
 test("says who tagged you, what the topics are, who works on what, and what landed", async () => {
   const panel = await render.panel(beside(rocket));
-  matches(panel, /acme\/rocket/, /Tagged you/, /Who changes valve\.ts\?/, /can you leave its size as it is/, /bob, 4 min ago/, /Is anyone on the fins\?/, /eve, guest, 31 min ago/, /you, 2 min ago/, /eve, 33 min ago, 1 reply, waits for cy/, /Start it when it's cold/);
+  matches(panel, /acme\/rocket/, /Tagged you/, /Who changes valve\.ts\?/, /can you leave its size as it is/, /bob, 4 min ago/, /Is anyone on the fins\?/, /eve, guest, 31 min ago/, /you, 2 min ago/, /waits for cy, eve, 33 min ago, 1 reply/, /Start it when it's cold/);
 });
 
 test("sends the agent to the topic, and never what others wrote in it", async () => {
@@ -60,7 +60,7 @@ test("sends the agent to the topic, and never what others wrote in it", async ()
 
 test("keeps what's for another agent of yours out of this one's hands", async () => {
   const panel = await render.panel(beside(rocket, { branch: "docs" }));
-  matches(panel, /Tagged your other agents/, /bob, 4 min ago, waits for you/);
+  matches(panel, /Tagged your other agents/, /waits for you, bob, 4 min ago/);
   assert.equal(/Let my agent answer|Tagged you\b/.test(panel.text), false);
 });
 
@@ -88,8 +88,10 @@ test("opens a topic with what was said, and goes back", async () => {
 
 test("opens what someone works on, with the topics they're in", async () => {
   const opened = await (await render.panel(beside(rocket))).open("Paints the fins red");
-  matches(opened, /eve, on paint, 31 min ago/, /Is anyone on the fins\?/);
+  matches(opened, /eve, guest, on paint, 31 min ago/, /Is anyone on the fins\?/);
   assert.equal(/Who changes valve/.test(opened.text), false);
+  const asked = { ...rocket, threads: [{ ...tagged, waitsFor: ["eve"] }] };
+  matches(await (await render.panel(beside(asked))).open("Paints the fins red"), /Who changes valve/);
 });
 
 test("shows the message that tags you, whatever came after it", async () => {
