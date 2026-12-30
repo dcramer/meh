@@ -263,9 +263,11 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     val pageGroups get() = state.rows("page_groups")
 
-    val hasPages get() = pageGroups.isNotEmpty()
+    val globalArtifacts get() = state.rows("global_artifacts")
 
-    val allPagesCount get() = pageGroups.sumOf { it.rows("pages").size }
+    val hasPages get() = pageGroups.isNotEmpty() || globalArtifacts.isNotEmpty()
+
+    val allPagesCount get() = pageGroups.sumOf { it.rows("pages").size } + globalArtifacts.size
 
     fun pageFor(where: Where): JSONObject? {
         if (where.page.isEmpty()) return null
@@ -669,7 +671,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "looks_are_old" -> if (looking == Where.of(event)) old = event
             "clicking" -> clicking = Where.of(event).takeIf { event.bool("on") }
             "open_html_step", "open_thread_from_html", "open_prompt_from_html", "confirm_html_action" -> html.handle(event)
-            "artifact", "recreate_artifact_web", "snapshot_artifact", "confirm_artifact_action" -> artifact.handle(event)
+            "artifact", "artifact_source", "recreate_artifact_web", "snapshot_artifact", "confirm_artifact_action" -> artifact.handle(event)
             "artifact_origin" -> {
                 val originObj = event.optJSONObject("artifact_origin")
                 val id = originObj?.str("artifact").orEmpty()

@@ -362,7 +362,7 @@ impl Shell {
         of.map_or(&[], |of| self.hub.read(cx).drafts().attached(&of))
     }
 
-    fn remember_project(&self, target: ThreadTarget, cx: &mut Context<Self>) {
+    pub(crate) fn remember_project(&self, target: ThreadTarget, cx: &mut Context<Self>) {
         let Some(id) = meh_client::id_across_versions(target) else {
             return;
         };

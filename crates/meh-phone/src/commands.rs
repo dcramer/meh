@@ -255,15 +255,31 @@ pub enum Ask {
         #[serde(default)]
         expected_version: Option<u64>,
         #[serde(default)]
+        expected_state_rev: Option<u64>,
+        #[serde(default)]
         scope_kind: Option<String>,
         #[serde(default)]
         scope_id: Option<String>,
     },
+    ArtifactListVersions,
+    ArtifactPreviewVersion {
+        #[serde(default)]
+        version: Option<u64>,
+    },
+    ArtifactReadSource,
+    ArtifactExportHtml {
+        #[serde(default)]
+        include_state: bool,
+    },
+    ArtifactDelete,
     SendArtifactMessage {
-        thread: ThreadId,
+        #[serde(default)]
+        thread: Option<ThreadId>,
         artifact: ArtifactId,
         name: String,
         text: String,
+        #[serde(default)]
+        from_prompt: bool,
     },
     AnswerHtmlConfirmation {
         number: u64,
@@ -577,6 +593,11 @@ impl Ask {
             | Self::ArtifactResumeEval
             | Self::ArtifactSnapshot { .. }
             | Self::ArtifactManage { .. }
+            | Self::ArtifactListVersions
+            | Self::ArtifactPreviewVersion { .. }
+            | Self::ArtifactReadSource
+            | Self::ArtifactExportHtml { .. }
+            | Self::ArtifactDelete
             | Self::SendArtifactMessage { .. }
             | Self::Open { .. }
             | Self::OpenLink { .. }

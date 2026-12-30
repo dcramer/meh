@@ -1405,6 +1405,7 @@ impl ViewHost for PanelViewHost<'_> {
                             label: line.label,
                             icon: line.icon,
                             on: line.is_on,
+                            danger: false,
                             run: Rc::new(move |window, cx| {
                                 let (then, clicked) = (then.clone(), clicked.clone());
                                 entity.update(cx, |this, cx| match then {

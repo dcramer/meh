@@ -284,6 +284,7 @@ pub(crate) fn menu_lines(
         label: "Reply".to_owned(),
         icon: Some("reply"),
         on: false,
+        danger: false,
         run: Rc::new(move |window, cx| {
             TextSelection::clear(window, cx);
             on_reply(reply_to.clone(), window, cx);
@@ -294,6 +295,7 @@ pub(crate) fn menu_lines(
             label,
             icon: Some("copy"),
             on: false,
+            danger: false,
             run: Rc::new(move |window, cx| on_copy(text.clone(), window, cx)),
         });
     }

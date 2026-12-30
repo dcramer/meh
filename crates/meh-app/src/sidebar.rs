@@ -21,7 +21,8 @@ use meh_client::{
     skills, spaces,
 };
 use meh_link::api::threads::{
-    ArchiveThread, DeleteThread, DetachThread, PinThread, RenameThread, RestoreThread,
+    ArchiveThread, DeleteThread, DeleteThreadKeepingArtifacts, DetachThread, PinThread,
+    RenameThread, RestoreThread,
 };
 use meh_proto::{id::ThreadId, thread::State};
 
@@ -1117,27 +1118,60 @@ impl Shell {
         if !has_expired {
             lines.push(Line::default());
         }
+        let (owned_artifacts, unkeepable_artifacts) =
+            meh_client::artifact_store::thread_owned_artifacts(&hub.index, thread);
         lines.push(Line {
             danger: true,
             key: Some('d'),
             ..Line::new("Delete…", move |shell, window, cx| {
+                let mut body = if is_chat {
+                    format!("{what} and its files are gone for good{when}.")
+                } else {
+                    format!("{what} and anything not committed are gone for good{when}. {commits}")
+                };
+                if unkeepable_artifacts > 0 {
+                    body.push_str(&format!(
+                        " Its {} sandboxed or grouped thread {} will also be deleted.",
+                        unkeepable_artifacts,
+                        if unkeepable_artifacts == 1 {
+                            "artifact"
+                        } else {
+                            "artifacts"
+                        }
+                    ));
+                }
+                let delete_artifacts =
+                    (owned_artifacts > 0 && unkeepable_artifacts == 0).then(|| {
+                        crate::overlays::DialogOption::on(format!(
+                            "Also delete {} thread {}",
+                            owned_artifacts,
+                            if owned_artifacts == 1 {
+                                "artifact"
+                            } else {
+                                "artifacts"
+                            }
+                        ))
+                    });
+                let opt = delete_artifacts.clone();
                 shell.confirm_removal(
                     format!("Delete “{title}”?"),
-                    if is_chat {
-                        format!("{what} and its files are gone for good{when}.")
-                    } else {
-                        format!(
-                            "{what} and anything not committed are gone for good{when}. {commits}"
-                        )
-                    },
+                    body,
                     vec![],
                     "Delete thread",
                     then(move |shell, window, cx| {
-                        shell.put_away(DeleteThread { thread }, window, cx);
+                        let keep = opt.as_ref().is_some_and(|o| !o.is_on());
+                        if keep {
+                            shell.put_away(DeleteThreadKeepingArtifacts { thread }, window, cx);
+                        } else {
+                            shell.put_away(DeleteThread { thread }, window, cx);
+                        }
                     }),
                     window,
                     cx,
                 );
+                if let Some(opt) = delete_artifacts {
+                    shell.offer_option(opt);
+                }
             })
         });
         let mut every = self.pull_request_lines(thread, cx);

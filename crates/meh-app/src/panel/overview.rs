@@ -854,21 +854,33 @@ impl Shell {
 
     fn render_artifacts(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let thread = self.side.thread?;
-        let summaries: Vec<(meh_proto::artifact::ArtifactSummary, bool)> = {
+        let show_archived = self.side.show_archived_artifacts;
+        let (summaries, archived_count): (
+            Vec<(meh_proto::artifact::ArtifactSummary, bool)>,
+            usize,
+        ) = {
             let hub = self.hub.read(cx);
             if hub.index.artifacts.is_empty() {
                 return None;
             }
-            meh_client::artifact_store::thread_artifacts(&hub.index, thread)
+            let all =
+                meh_client::artifact_store::thread_artifacts_filtered(&hub.index, thread, true);
+            let archived_count = all
+                .iter()
+                .filter(|summary| summary.archived_at_ms.is_some())
+                .count();
+            let visible = all
                 .into_iter()
+                .filter(|summary| show_archived || summary.archived_at_ms.is_none())
                 .map(|summary| {
                     let is_pinned =
                         hub.index.state.artifacts_pinned.get(&summary.id) == Some(&true);
                     (summary.clone(), is_pinned)
                 })
-                .collect()
+                .collect();
+            (visible, archived_count)
         };
-        if summaries.is_empty() {
+        if summaries.is_empty() && archived_count == 0 {
             return None;
         }
         let total = summaries.len();
@@ -878,6 +890,7 @@ impl Shell {
             .enumerate()
             .map(|(at, (summary, is_pinned))| {
                 let artifact_id = summary.id;
+                let is_archived = summary.archived_at_ms.is_some();
                 let name = summary.name.clone();
                 let icon_name = ui::known_icon(summary.icon.as_deref().unwrap_or("layout-grid"));
                 let scope_tag = match summary.scope {
@@ -888,6 +901,9 @@ impl Shell {
                 };
                 let when = formatting::ago(summary.updated_at_ms, now_ms());
                 let mut meta_parts: Vec<String> = Vec::new();
+                if is_archived {
+                    meta_parts.push("Archived".to_owned());
+                }
                 if let Some(scope) = scope_tag {
                     meta_parts.push(scope.to_owned());
                 }
@@ -900,35 +916,41 @@ impl Shell {
                 let open_tab = tab.clone();
                 let menu_tab = tab.clone();
                 let group = SharedString::from(format!("overview-artifact-{at}"));
-                let pin_btn = ui::icon_button(
-                    ("overview-artifact-pin", at),
-                    if is_pinned { "pin-off" } else { "pin" },
-                    if is_pinned {
-                        "Unpin from sidebar"
-                    } else {
-                        "Pin to sidebar"
-                    },
-                    &self.holes,
-                    cx,
-                )
-                .size(px(24.))
-                .when(!is_pinned, |btn| {
-                    btn.opacity(0.)
-                        .group_hover(group.clone(), |s| s.opacity(1.))
-                })
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    cx.stop_propagation();
-                    shell.pin_artifact(artifact_id, !is_pinned, window, cx);
-                }));
-                let drag = self.make_dragged_tab(
-                    open_tab.clone(),
-                    DragFrom::Overview,
-                    None,
-                    None,
-                    window,
-                    cx,
-                );
+                let pin_btn = (!is_archived).then(|| {
+                    ui::icon_button(
+                        ("overview-artifact-pin", at),
+                        if is_pinned { "pin-off" } else { "pin" },
+                        if is_pinned {
+                            "Unpin from sidebar"
+                        } else {
+                            "Pin to sidebar"
+                        },
+                        &self.holes,
+                        cx,
+                    )
+                    .size(px(24.))
+                    .when(!is_pinned, |btn| {
+                        btn.opacity(0.)
+                            .group_hover(group.clone(), |s| s.opacity(1.))
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        cx.stop_propagation();
+                        shell.pin_artifact(artifact_id, !is_pinned, window, cx);
+                    }))
+                });
+                let drag = (!is_archived)
+                    .then(|| {
+                        self.make_dragged_tab(
+                            open_tab.clone(),
+                            DragFrom::Overview,
+                            None,
+                            None,
+                            window,
+                            cx,
+                        )
+                    })
+                    .flatten();
                 div()
                     .id(("artifact-card", at))
                     .group(group)
@@ -941,6 +963,7 @@ impl Shell {
                     .bg(look.raise)
                     .border_1()
                     .border_color(look.line)
+                    .when(is_archived, |el| el.opacity(0.65))
                     .cursor_pointer()
                     .hover(move |s| s.bg(look.raise_2))
                     .flex()
@@ -979,7 +1002,7 @@ impl Shell {
                                             .text_color(look.text)
                                             .child(name),
                                     )
-                                    .when(summary.has_errors, |row| {
+                                    .when(summary.has_errors && !is_archived, |row| {
                                         row.child(ui::dot(look.failed).size(px(6.)).flex_none())
                                     }),
                             )
@@ -987,19 +1010,19 @@ impl Shell {
                                 div()
                                     .truncate()
                                     .text_size(px(11.5))
-                                    .text_color(if summary.has_errors {
+                                    .text_color(if summary.has_errors && !is_archived {
                                         look.failed
                                     } else {
                                         look.quiet
                                     })
-                                    .child(if summary.has_errors {
+                                    .child(if summary.has_errors && !is_archived {
                                         format!("Error · {subtitle}")
                                     } else {
                                         subtitle
                                     }),
                             ),
                     )
-                    .child(pin_btn)
+                    .children(pin_btn)
                     .when_some(drag, |el, drag| {
                         el.on_drag(drag, self.tab_drag_constructor(cx))
                     })
@@ -1070,13 +1093,41 @@ impl Shell {
             }
             div().flex().flex_col().gap(px(6.)).children(rows)
         };
+        let toggle_archived = (archived_count > 0).then(|| {
+            let label = if show_archived {
+                "Hide archived".to_owned()
+            } else {
+                format!("Show archived ({archived_count})")
+            };
+            div()
+                .id("overview-toggle-archived-artifacts")
+                .named(label.clone())
+                .px(px(6.))
+                .py(px(2.))
+                .rounded(px(5.))
+                .cursor_pointer()
+                .text_size(px(11.5))
+                .text_color(look.quiet)
+                .hover(move |s| s.bg(look.raise_2).text_color(look.text))
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.side.show_archived_artifacts = !shell.side.show_archived_artifacts;
+                    cx.notify();
+                }))
+                .child(label)
+                .into_any_element()
+        });
         Some(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(section_header("Artifacts", Some(total), None, cx))
-                .child(grid)
+                .child(section_header(
+                    "Artifacts",
+                    (total > 0).then_some(total),
+                    toggle_archived,
+                    cx,
+                ))
+                .when(total > 0, |el| el.child(grid))
                 .into_any_element(),
         )
     }

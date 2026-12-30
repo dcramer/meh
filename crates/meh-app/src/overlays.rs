@@ -24,7 +24,10 @@ use gpui_kit::component::{
     scroll::{Scrollbar, ScrollbarMode},
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{component::input::InputState, *};
+use gpui_kit::{
+    component::input::{InputState, Textarea, TextareaState},
+    *,
+};
 use meh_client::actions::{Act, NotDone};
 use meh_client::empty_states::{Moment, say};
 use meh_client::filter_threshold::is_many;
@@ -391,6 +394,8 @@ pub struct Dialog {
     pub commands: Vec<(String, String)>,
     scroll: ScrollHandle,
     pub field: Option<Entity<InputState>>,
+    pub textarea: Option<Entity<TextareaState>>,
+    pub choice: Option<DialogChoice>,
     pub suggest: Option<Suggest>,
     other: Other,
     extra_action: Option<(String, Then)>,
@@ -412,6 +417,8 @@ impl Dialog {
             commands: vec![],
             scroll: ScrollHandle::new(),
             field: None,
+            textarea: None,
+            choice: None,
             suggest: None,
             other: Other::Cancel,
             extra_action: None,
@@ -431,7 +438,12 @@ pub struct DialogOption {
 
 impl DialogOption {
     pub fn off(label: String) -> Self {
-        let is_on = Rc::default();
+        let is_on = Rc::new(Cell::new(false));
+        Self { label, is_on }
+    }
+
+    pub fn on(label: String) -> Self {
+        let is_on = Rc::new(Cell::new(true));
         Self { label, is_on }
     }
 
@@ -466,6 +478,61 @@ impl DialogOption {
             )
             .child(div().min_w_0().child(self.label.clone()))
             .on_click(move |event, window, cx| flip(event, window, cx))
+            .into_any_element()
+    }
+}
+
+#[derive(Clone)]
+pub struct DialogChoice {
+    options: Vec<String>,
+    selected: Rc<Cell<usize>>,
+}
+
+impl DialogChoice {
+    pub fn new(options: Vec<String>, initial: usize) -> Self {
+        let selected = Rc::new(Cell::new(initial.min(options.len().saturating_sub(1))));
+        Self { options, selected }
+    }
+
+    pub fn selected(&self) -> usize {
+        self.selected.get()
+    }
+
+    fn render(&self, cx: &mut Context<Shell>) -> AnyElement {
+        let look = look(cx);
+        let current = self.selected.get();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .p(px(3.))
+            .rounded(px(8.))
+            .bg(look.raise)
+            .children(self.options.iter().enumerate().map(|(idx, label)| {
+                let selected = self.selected.clone();
+                let active = idx == current;
+                div()
+                    .id(("dialog-choice", idx))
+                    .named(label.clone())
+                    .flex_1()
+                    .px(px(10.))
+                    .py(px(5.))
+                    .rounded(px(6.))
+                    .text_size(px(12.))
+                    .font_weight(if active {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if active { look.text } else { look.quiet })
+                    .when(active, |el| el.bg(look.pop))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        selected.set(idx);
+                        cx.notify();
+                    }))
+                    .child(label.clone())
+            }))
             .into_any_element()
     }
 }
@@ -1063,6 +1130,48 @@ impl Shell {
         });
     }
 
+    #[expect(clippy::too_many_arguments, reason = "prompt dialog needs all fields")]
+    pub fn ask_prompt<A: Into<Answer>>(
+        &mut self,
+        title: impl Into<String>,
+        subtitle: impl Into<String>,
+        placeholder: impl Into<SharedString>,
+        value: &str,
+        button: &str,
+        choice: Option<DialogChoice>,
+        run: impl Fn(&mut Self, String, &mut Window, &mut Context<Self>) -> A + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.make_way(window, cx);
+        let initial = value.to_owned();
+        let placeholder = placeholder.into();
+        let textarea = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(placeholder)
+                .auto_grow(3, 8)
+                .default_value(initial)
+        });
+        cx.subscribe_in(&textarea, window, |shell, _, event, _, cx| {
+            if matches!(event, component::input::InputEvent::Change) {
+                shell.typed(cx);
+            }
+        })
+        .detach();
+        textarea.update(cx, |field, cx| {
+            field.focus(window, cx);
+        });
+        self.over = Some(Overlay::Dialog(Dialog {
+            text: subtitle.into(),
+            textarea: Some(textarea),
+            choice,
+            button: button.into(),
+            then: Rc::new(move |shell, typed, window, cx| run(shell, typed, window, cx).into()),
+            ..Dialog::new(Confirmation::new(self.next_opened()), title)
+        }));
+        cx.notify();
+    }
+
     pub fn ask_for<A: Into<Answer>>(
         &mut self,
         title: impl Into<String>,
@@ -1223,6 +1332,14 @@ impl Shell {
                 }
             }
             Some(Overlay::Dialog(dialog)) => {
+                if dialog
+                    .textarea
+                    .as_ref()
+                    .is_some_and(|field| field.focus_handle(cx).is_focused(window))
+                {
+                    cx.propagate();
+                    return;
+                }
                 let typing = dialog
                     .field
                     .as_ref()
@@ -1272,7 +1389,13 @@ impl Shell {
         let typed = dialog
             .field
             .as_ref()
-            .map(|field| field.read(cx).value().trim().to_owned());
+            .map(|field| field.read(cx).value().trim().to_owned())
+            .or_else(|| {
+                dialog
+                    .textarea
+                    .as_ref()
+                    .map(|field| field.read(cx).value().trim().to_owned())
+            });
         let is_ready = dialog.confirmation.is_ready()
             && dialog
                 .confirmation
@@ -2007,13 +2130,19 @@ impl Shell {
         let look = look(cx);
         let connect_step = its.review.as_ref().and_then(|review| review.connect_step());
         let is_automation = dialog.automation_form.is_some();
-        let width = if is_automation {
-            px(460.)
-        } else if connect_step.is_some() || dialog.question.is_some() || its.is_review() {
+        let max_width = (window.viewport_size().width - px(32.)).max(px(280.));
+        let width = if is_automation || dialog.extra_action.is_some() {
+            px(480.)
+        } else if connect_step.is_some()
+            || dialog.question.is_some()
+            || dialog.textarea.is_some()
+            || its.is_review()
+        {
             px(440.)
         } else {
             px(400.)
-        };
+        }
+        .min(max_width);
         let height = window.viewport_size().height;
         let top = if is_automation {
             px(120.).min((height - px(460.)).max(AROUND_A_DIALOG))
@@ -2157,10 +2286,16 @@ impl Shell {
             && its
                 .review
                 .as_ref()
-                .is_none_or(|review| review.connect_is_ready(self, cx));
+                .is_none_or(|review| review.connect_is_ready(self, cx))
+            && dialog
+                .textarea
+                .as_ref()
+                .is_none_or(|field| !field.read(cx).value().trim().is_empty());
         let is_automation_review = is_automation && its.is_review();
         let has_middle = !body.is_empty()
             || dialog.field.is_some()
+            || dialog.textarea.is_some()
+            || dialog.choice.is_some()
             || dialog.option.is_some()
             || its.trouble.is_some()
             || its.review.as_ref().and_then(|it| it.says(cx)).is_some();
@@ -2203,10 +2338,27 @@ impl Shell {
                         .when(!body.is_empty(), |section| {
                             section.child(dialog_body("details", body, &dialog.scroll, cx))
                         })
+                        .children(dialog.choice.as_ref().map(|choice| choice.render(cx)))
                         .when_some(dialog.field.as_ref(), |section, field| {
                             let input = ui::input(field).disabled(its.waits);
                             let field = ui_inspector::field(dialog.title.clone(), input);
                             section.child(field.flex_none())
+                        })
+                        .when_some(dialog.textarea.as_ref(), |section, textarea| {
+                            let input = Textarea::new(textarea)
+                                .bordered(false)
+                                .text_size(px(13.))
+                                .bg(look.raise_2)
+                                .disabled(its.waits);
+                            let field = ui_inspector::field(dialog.title.clone(), input);
+                            section.child(
+                                div()
+                                    .rounded(px(8.))
+                                    .overflow_hidden()
+                                    .border_1()
+                                    .border_color(look.line)
+                                    .child(field),
+                            )
                         })
                         .children(dialog.option.as_ref().map(|option| option.render(cx)))
                         .children(confirmation_says(its, cx)),
@@ -2303,6 +2455,7 @@ impl Shell {
                 let has_suggest = suggest.is_some();
                 let row = div()
                     .flex()
+                    .flex_wrap()
                     .flex_none()
                     .when(is_automation_review || has_suggest, |row| {
                         row.justify_between()

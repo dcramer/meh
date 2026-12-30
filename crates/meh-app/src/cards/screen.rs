@@ -219,6 +219,7 @@ impl ScreenCardView {
                             label: choice.name.clone(),
                             icon: None,
                             on: false,
+                            danger: false,
                             run: std::rc::Rc::new(move |window, cx| {
                                 entity.update(cx, |this, cx| {
                                     this.does_button(

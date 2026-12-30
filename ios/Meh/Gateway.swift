@@ -354,6 +354,14 @@ struct PinnedArtifact: Codable, Equatable, Identifiable, Sendable {
     let thread: String?
 }
 
+struct GlobalArtifact: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let icon: String
+    let version: Int?
+    let pinned: Bool?
+}
+
 private struct ViewHeard: Codable {
     let synced: Bool
     let greeting: String
@@ -361,6 +369,7 @@ private struct ViewHeard: Codable {
     let workers: Int
     let pages: [SidebarPage]?
     let pinnedArtifacts: [PinnedArtifact]?
+    let globalArtifacts: [GlobalArtifact]?
     let pageGroups: [SidebarPageGroup]?
     let unpinnedPagesUnread: String?
     let sections: [SidebarSection]
@@ -491,6 +500,7 @@ final class Gateway {
     private(set) var workers = 0
     var pinnedPages: [SidebarPage] = []
     var pinnedArtifacts: [PinnedArtifact] = []
+    var globalArtifacts: [GlobalArtifact] = []
     var pageGroups: [SidebarPageGroup] = []
     var unpinnedPagesUnread: String?
     var sections: [SidebarSection] = []
@@ -655,8 +665,10 @@ final class Gateway {
         tell(["ask": "look_again"])
     }
 
-    var hasPages: Bool { !pageGroups.isEmpty }
-    var allPagesCount: Int { pageGroups.reduce(0) { $0 + $1.pages.count } }
+    var hasPages: Bool { !pageGroups.isEmpty || !globalArtifacts.isEmpty }
+    var allPagesCount: Int {
+        pageGroups.reduce(0) { $0 + $1.pages.count } + globalArtifacts.count
+    }
     var pagesLabel: String {
         switch unpinnedPagesUnread {
         case "bad", "warn": "Pages, needs you"
@@ -1075,6 +1087,7 @@ final class Gateway {
         case "open_prompt_from_html": html.handle(openPrompt: said)
         case "confirm_html_action": html.handle(confirm: said)
         case "artifact": artifact.handle(data: data)
+        case "artifact_source": artifact.handle(source: data)
         case "confirm_artifact_action": artifact.handle(confirm: said)
         case "recreate_artifact_web": artifact.recreateWeb()
         case "snapshot_artifact":
@@ -1225,6 +1238,7 @@ final class Gateway {
         isSynced = false
         pinnedPages = []
         pinnedArtifacts = []
+        globalArtifacts = []
         pageGroups = []
         unpinnedPagesUnread = nil
         newNeedsProject = false
@@ -1272,6 +1286,7 @@ final class Gateway {
         workers = view.workers
         pinnedPages = view.pages ?? []
         pinnedArtifacts = view.pinnedArtifacts ?? []
+        globalArtifacts = view.globalArtifacts ?? []
         pageGroups = view.pageGroups ?? []
         unpinnedPagesUnread = view.unpinnedPagesUnread
         sections = view.sections

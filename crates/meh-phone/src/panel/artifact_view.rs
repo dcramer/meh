@@ -8,11 +8,14 @@ use meh_client::{
     theme::ThemePalette,
 };
 use meh_proto::{
-    artifact::{ArtifactScope, ArtifactSummary},
+    artifact::{ArtifactScope, ArtifactSummary, ArtifactVersion},
     id::{ArtifactId, DeviceId, ThreadId},
 };
 use serde_json::{Value, json};
-use std::ops::{Deref, DerefMut};
+use std::{
+    collections::BTreeMap,
+    ops::{Deref, DerefMut},
+};
 use tokio::{sync::watch, task::AbortHandle};
 
 pub struct ActiveArtifactEval {
@@ -21,6 +24,12 @@ pub struct ActiveArtifactEval {
     pub wants_screenshot: bool,
     pub ran_script: bool,
     pub pending_value: Option<Value>,
+}
+
+pub struct MobileArtifactPreview {
+    pub version: ArtifactVersion,
+    pub files: BTreeMap<String, Vec<u8>>,
+    pub state: Value,
 }
 
 pub struct ArtifactView {
@@ -39,6 +48,11 @@ pub struct ArtifactView {
     inspect_seq: u64,
     inspect_state: watch::Sender<ArtifactInspectState>,
     active_eval: Option<ActiveArtifactEval>,
+    versions: Vec<ArtifactVersion>,
+    versions_loading: bool,
+    versions_error: Option<String>,
+    preview: Option<MobileArtifactPreview>,
+    preview_loading: Option<u64>,
     confirm_seq: u64,
     pending_link: Option<(u64, ArtifactRequestRef, String)>,
     fetch_abort: Option<AbortHandle>,
@@ -46,6 +60,8 @@ pub struct ArtifactView {
     inspect_abort: Option<AbortHandle>,
     eval_timeout_abort: Option<AbortHandle>,
     drain_abort: Option<AbortHandle>,
+    versions_abort: Option<AbortHandle>,
+    preview_abort: Option<AbortHandle>,
 }
 
 impl Deref for ArtifactView {
@@ -91,6 +107,11 @@ impl ArtifactView {
             inspect_seq: 0,
             inspect_state,
             active_eval: None,
+            versions: Vec::new(),
+            versions_loading: false,
+            versions_error: None,
+            preview: None,
+            preview_loading: None,
             confirm_seq: 0,
             pending_link: None,
             fetch_abort: None,
@@ -98,6 +119,8 @@ impl ArtifactView {
             inspect_abort: None,
             eval_timeout_abort: None,
             drain_abort: None,
+            versions_abort: None,
+            preview_abort: None,
         }
     }
 
@@ -155,6 +178,82 @@ impl ArtifactView {
         }
     }
 
+    pub fn set_versions_abort(&mut self, handle: Option<AbortHandle>) {
+        if let Some(old) = self.versions_abort.replace_opt(handle) {
+            old.abort();
+        }
+    }
+
+    pub fn set_preview_abort(&mut self, handle: Option<AbortHandle>) {
+        if let Some(old) = self.preview_abort.replace_opt(handle) {
+            old.abort();
+        }
+    }
+
+    pub fn is_previewing(&self) -> bool {
+        self.preview.is_some()
+    }
+
+    pub fn preview(&self) -> Option<&MobileArtifactPreview> {
+        self.preview.as_ref()
+    }
+
+    pub fn set_preview(&mut self, preview: Option<MobileArtifactPreview>) {
+        self.preview = preview;
+        self.preview_loading = None;
+    }
+
+    pub fn set_preview_loading(&mut self, version: Option<u64>) {
+        self.preview_loading = version;
+    }
+
+    pub fn preview_loading(&self) -> Option<u64> {
+        self.preview_loading
+    }
+
+    pub fn set_versions_loading(&mut self, loading: bool) {
+        self.versions_loading = loading;
+        if loading {
+            self.versions_error = None;
+        }
+    }
+
+    pub fn set_versions(&mut self, versions: Vec<ArtifactVersion>) {
+        self.versions = versions;
+        self.versions_loading = false;
+        self.versions_error = None;
+    }
+
+    pub fn set_versions_error(&mut self, err: String) {
+        self.versions_loading = false;
+        self.versions_error = Some(err);
+    }
+
+    pub fn mount_preview(
+        &mut self,
+        gateway: DeviceId,
+        summary: ArtifactSummary,
+        look: &ThemePalette,
+    ) {
+        let Some(preview) = &self.preview else {
+            return;
+        };
+        let mut preview_summary = summary;
+        preview_summary.latest_version = preview.version.version;
+        preview_summary.state_schema_version = preview.version.state_schema_version;
+        self.host.set_look(look);
+        self.host.show(ArtifactViewInput {
+            gateway,
+            summary: preview_summary,
+            files: preview.files.clone(),
+            state: preview.state.clone(),
+            state_rev: 0,
+            state_schema_version: preview.version.state_schema_version,
+            pending: 0,
+            has_conflict: false,
+        });
+    }
+
     pub fn frame_id(&self) -> &str {
         &self.frame_id
     }
@@ -197,8 +296,9 @@ impl ArtifactView {
             visible: self.active.is_some()
                 && self.visible
                 && !self.deleted
+                && self.preview.is_none()
                 && self.host.is_visible(),
-            eval_allowed: self.eval_allowed,
+            eval_allowed: self.eval_allowed && self.preview.is_none(),
             seq: self.inspect_seq,
         }
     }
@@ -272,6 +372,11 @@ impl ArtifactView {
         self.eval_allowed = eval_allowed;
         self.inspect_seq = 0;
         self.active_eval = None;
+        self.versions.clear();
+        self.versions_loading = false;
+        self.versions_error = None;
+        self.preview = None;
+        self.preview_loading = None;
         self.pending_link = None;
         self.frame_id = new_artifact_frame_id("mob");
         self.sync_inspect_watch();
@@ -290,6 +395,11 @@ impl ArtifactView {
         self.draining = false;
         self.loaded_version = None;
         self.active_eval = None;
+        self.versions.clear();
+        self.versions_loading = false;
+        self.versions_error = None;
+        self.preview = None;
+        self.preview_loading = None;
         self.pending_link = None;
         self.host.end_capture();
         self.sync_inspect_watch();
@@ -407,6 +517,9 @@ impl ArtifactView {
     }
 
     pub fn sync_host(&mut self, gateway: DeviceId, board: &mut ClientState, look: &ThemePalette) {
+        if self.preview.is_some() {
+            return;
+        }
         let Some((_, artifact)) = self.active else {
             return;
         };
@@ -434,6 +547,9 @@ impl ArtifactView {
     }
 
     pub fn push_state(&mut self, gateway: DeviceId, board: &ClientState) {
+        if self.preview.is_some() {
+            return;
+        }
         let Some((_, artifact)) = self.active else {
             return;
         };
@@ -510,6 +626,68 @@ impl ArtifactView {
                     .collect()
             })
             .unwrap_or_default();
+        let can_keep_globally =
+            summary.is_some_and(|s| meh_client::artifact_store::can_keep_globally(&board.index, s));
+        let latest_ver = summary
+            .map(|s| s.latest_version)
+            .or(self.loaded_version)
+            .unwrap_or(0);
+        let latest_diags: Vec<_> = entry
+            .map(|e| {
+                e.diagnostics
+                    .iter()
+                    .filter(|d| d.version == latest_ver)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let fix_prompt = (!latest_diags.is_empty()).then(|| {
+            meh_client::artifact_store::format_diagnostics_prompt(
+                summary.map(|s| s.name.as_str()).unwrap_or("Artifact"),
+                latest_ver,
+                &latest_diags,
+            )
+        });
+        let diagnostics_json: Vec<Value> = latest_diags
+            .iter()
+            .take(10)
+            .map(|d| {
+                json!({
+                    "message": d.message,
+                    "source": d.source,
+                    "line": d.line,
+                })
+            })
+            .collect();
+        let now = meh_client::now_ms();
+        let versions_json: Vec<Value> = self
+            .versions
+            .iter()
+            .map(|v| {
+                json!({
+                    "version": v.version,
+                    "note": v.note,
+                    "state_schema_version": v.state_schema_version,
+                    "has_checkpoint": v.state_checkpoint_hash.is_some(),
+                    "when": meh_client::formatting::ago(v.created_at_ms, now),
+                })
+            })
+            .collect();
+        let preview_json = self.preview.as_ref().map(|p| {
+            json!({
+                "version": p.version.version,
+                "state_schema_version": p.version.state_schema_version,
+                "has_checkpoint": p.version.state_checkpoint_hash.is_some(),
+            })
+        });
+        let state_schema_version = entry
+            .map(|e| e.confirmed_schema_version)
+            .or_else(|| summary.map(|s| s.state_schema_version))
+            .unwrap_or(1);
+        let state_rev = entry
+            .map(|e| e.confirmed_rev)
+            .or_else(|| summary.map(|s| s.state_rev))
+            .unwrap_or(0);
         json!({
             "heard": "artifact",
             "open": true,
@@ -518,14 +696,20 @@ impl ArtifactView {
             "project": project_id,
             "name": summary.map(|s| s.name.as_str()).unwrap_or("Artifact"),
             "icon": summary.and_then(|s| s.icon.as_deref()).unwrap_or("layout-grid"),
-            "version": summary.map(|s| s.latest_version).unwrap_or(0),
+            "version": latest_ver,
+            "state_schema_version": state_schema_version,
+            "state_rev": state_rev,
             "scope_label": scope_label.unwrap_or(""),
             "is_thread_scoped": is_thread_scoped,
+            "can_keep_globally": can_keep_globally,
             "pinned": pinned,
             "archived": summary.is_some_and(|s| s.archived_at_ms.is_some()),
             "deleted": self.deleted,
             "loading": self.loading && !self.host.is_visible(),
+            "updating": self.loading && self.loaded_version.is_some() && self.preview.is_none(),
             "error": self.error.as_deref().or_else(|| self.host.problem()),
+            "diagnostics": diagnostics_json,
+            "fix_prompt": fix_prompt,
             "inspecting": self.active_eval.is_some(),
             "inspecting_agent": self.active_eval.as_ref().and_then(|a| a.agent_name.as_deref()),
             "eval_paused": !self.eval_allowed,
@@ -536,6 +720,11 @@ impl ArtifactView {
                 "scope_id": id,
             })),
             "pin_promote_options": pin_promote_options,
+            "versions": versions_json,
+            "versions_loading": self.versions_loading,
+            "versions_error": self.versions_error,
+            "preview": preview_json,
+            "preview_loading": self.preview_loading,
         })
     }
 
@@ -553,6 +742,12 @@ impl ArtifactView {
             h.abort();
         }
         if let Some(h) = self.drain_abort.take() {
+            h.abort();
+        }
+        if let Some(h) = self.versions_abort.take() {
+            h.abort();
+        }
+        if let Some(h) = self.preview_abort.take() {
             h.abort();
         }
     }

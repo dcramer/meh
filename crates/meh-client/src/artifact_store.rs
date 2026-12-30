@@ -275,7 +275,14 @@ pub fn can_keep_globally(index: &Index, summary: &ArtifactSummary) -> bool {
 }
 
 pub fn thread_owned_artifacts(index: &Index, root: ThreadId) -> (usize, usize) {
-    let mut family = BTreeSet::from([root]);
+    threads_owned_artifacts(index, [root])
+}
+
+pub fn threads_owned_artifacts(
+    index: &Index,
+    roots: impl IntoIterator<Item = ThreadId>,
+) -> (usize, usize) {
+    let mut family: BTreeSet<ThreadId> = roots.into_iter().collect();
     let mut changed = true;
     while changed {
         changed = false;
@@ -385,6 +392,29 @@ pub fn export_artifact_html(
         out = format!("{shim}{out}");
     }
     out
+}
+
+pub fn format_diagnostics_prompt(
+    artifact_name: &str,
+    version: u64,
+    diagnostics: &[ArtifactDiagnostic],
+) -> String {
+    let mut lines = vec![format!(
+        "Fix the runtime error in “{artifact_name}” (v{version}):"
+    )];
+    for diag in diagnostics.iter().take(5) {
+        let loc = match (diag.source.as_deref(), diag.line) {
+            (Some(src), Some(line)) if !src.is_empty() => format!(" ({src}:{line})"),
+            (Some(src), None) if !src.is_empty() => format!(" ({src})"),
+            (None, Some(line)) => format!(" (line {line})"),
+            _ => String::new(),
+        };
+        lines.push(format!("- {}{loc}", diag.message));
+    }
+    if diagnostics.len() > 5 {
+        lines.push(format!("- …and {} more", diagnostics.len() - 5));
+    }
+    lines.join("\n")
 }
 
 pub struct ArtifactStore {
@@ -551,6 +581,21 @@ impl ArtifactStore {
         Some(out)
     }
 
+    pub fn preview_files_from_reply(
+        &mut self,
+        reply: &ReadArtifactReply,
+    ) -> Option<BTreeMap<String, Vec<u8>>> {
+        for (hash, bytes) in &reply.blobs {
+            self.put_blob(hash, bytes.0.clone());
+        }
+        let mut out = BTreeMap::new();
+        for (path, meta) in &reply.version.files {
+            let bytes = self.get_blob(&meta.hash)?;
+            out.insert(path.clone(), bytes);
+        }
+        Some(out)
+    }
+
     pub fn apply_read_reply(
         &mut self,
         gateway: DeviceId,
@@ -676,7 +721,7 @@ impl ArtifactStore {
                 })
             }
             ArtifactEvent::Diagnostic { diagnostic } => {
-                entry.diagnostics.push(diagnostic);
+                entry.diagnostics.insert(0, diagnostic);
                 if let Some(summary) = &mut entry.summary {
                     summary.has_errors = true;
                 }
@@ -1567,5 +1612,188 @@ mod tests {
         let with_state = export_artifact_html(&summary, &files, Some(&state));
         assert!(!with_state.contains("</script><b>"));
         assert!(with_state.contains("\\u003c/script>"));
+    }
+
+    #[test]
+    fn preview_files_from_reply_does_not_overwrite_live_entry() {
+        let mut store = ArtifactStore::memory();
+        let gw = DeviceId::made_at(1);
+        let art = ArtifactId::made_at(2);
+        let sub = store.subscribe(gw, art);
+        let live_html = b"<html>v2</html>".to_vec();
+        let live_hash = sha256_hex(&live_html);
+        let mut live_files = BTreeMap::new();
+        live_files.insert(
+            meh_proto::artifact::INDEX_HTML.to_owned(),
+            meh_proto::artifact::ArtifactFileMeta {
+                hash: live_hash.clone(),
+                mime: "text/html".into(),
+                bytes: live_html.len() as u64,
+            },
+        );
+        let mut live_blobs = BTreeMap::new();
+        live_blobs.insert(live_hash, meh_link::pairing::Bytes(live_html.clone()));
+        store.apply_read_reply(
+            gw,
+            art,
+            ReadArtifactReply {
+                summary: sample_summary(art, 5, 2),
+                version: ArtifactVersion {
+                    version: 2,
+                    files: live_files,
+                    state_schema_version: 2,
+                    state_checkpoint_hash: None,
+                    note: None,
+                    created_at_ms: 20,
+                },
+                state: Some(json!({"live": true})),
+                checkpoint_state: None,
+                blobs: live_blobs,
+                diagnostics: vec![],
+            },
+        );
+
+        let old_html = b"<html>v1</html>".to_vec();
+        let old_hash = sha256_hex(&old_html);
+        let mut old_files = BTreeMap::new();
+        old_files.insert(
+            meh_proto::artifact::INDEX_HTML.to_owned(),
+            meh_proto::artifact::ArtifactFileMeta {
+                hash: old_hash.clone(),
+                mime: "text/html".into(),
+                bytes: old_html.len() as u64,
+            },
+        );
+        let mut old_blobs = BTreeMap::new();
+        old_blobs.insert(old_hash, meh_link::pairing::Bytes(old_html.clone()));
+        let historical = ReadArtifactReply {
+            summary: sample_summary(art, 5, 2),
+            version: ArtifactVersion {
+                version: 1,
+                files: old_files,
+                state_schema_version: 1,
+                state_checkpoint_hash: Some("a".repeat(64)),
+                note: Some("initial".into()),
+                created_at_ms: 10,
+            },
+            state: None,
+            checkpoint_state: Some(json!({"live": false})),
+            blobs: old_blobs,
+            diagnostics: vec![],
+        };
+
+        let preview = store.preview_files_from_reply(&historical).unwrap();
+        assert_eq!(
+            preview.get(meh_proto::artifact::INDEX_HTML),
+            Some(&old_html)
+        );
+        let entry = store.entry(gw, art).unwrap();
+        assert_eq!(entry.confirmed_version, 2);
+        assert_eq!(entry.confirmed_rev, 5);
+        assert_eq!(entry.confirmed_state, json!({"live": true}));
+        assert_eq!(
+            store
+                .bundle_files(gw, art)
+                .unwrap()
+                .get(meh_proto::artifact::INDEX_HTML),
+            Some(&live_html)
+        );
+        store.unsubscribe(gw, art, sub);
+    }
+
+    #[test]
+    fn format_diagnostics_prompt_lists_errors_cleanly() {
+        let text = format_diagnostics_prompt(
+            "Map",
+            3,
+            &[ArtifactDiagnostic {
+                version: 3,
+                message: "TypeError: Cannot read properties of undefined".into(),
+                source: Some("artifact:/app.js".into()),
+                line: Some(42),
+                at_ms: 1,
+            }],
+        );
+        assert!(text.contains("“Map” (v3)"));
+        assert!(text.contains("artifact:/app.js:42"));
+    }
+
+    #[test]
+    fn live_diagnostics_prepend_newest_first_and_bulk_owned_deduplicates_subthreads() {
+        let mut store = ArtifactStore::memory();
+        let gw = DeviceId::made_at(1);
+        let art = ArtifactId::made_at(2);
+        let sub = store.subscribe(gw, art);
+        store.apply_event(
+            gw,
+            art,
+            sub,
+            ArtifactEvent::Snapshot {
+                summary: sample_summary(art, 1, 1),
+                state: json!({}),
+                diagnostics: vec![ArtifactDiagnostic {
+                    version: 1,
+                    message: "older".into(),
+                    source: None,
+                    line: None,
+                    at_ms: 10,
+                }],
+            },
+        );
+        store.apply_event(
+            gw,
+            art,
+            sub,
+            ArtifactEvent::Diagnostic {
+                diagnostic: ArtifactDiagnostic {
+                    version: 1,
+                    message: "newest".into(),
+                    source: None,
+                    line: None,
+                    at_ms: 20,
+                },
+            },
+        );
+        let diags = &store.entry(gw, art).unwrap().diagnostics;
+        assert_eq!(diags[0].message, "newest");
+        assert_eq!(diags[1].message, "older");
+        store.unsubscribe(gw, art, sub);
+
+        let mut index = Index::default();
+        let proj = meh_proto::id::ProjectId::made_at(1);
+        index.state.projects.insert(
+            proj,
+            meh_link::shared::Project {
+                name: "P".into(),
+                ..meh_link::shared::Project::default()
+            },
+        );
+        let worker = DeviceId::made_at(10);
+        let profile = meh_proto::id::ProfileId::made_at(11);
+        let parent = ThreadId::made_at(30);
+        let child = ThreadId::made_at(31);
+        let parent_sum = meh_testing::thread_summary("Parent", profile, 1);
+        let mut child_sum = meh_testing::thread_summary("Child", profile, 2);
+        child_sum.parent = Some(parent);
+        index.threads.insert(
+            parent,
+            meh_link::api::Listed::new(
+                worker,
+                meh_proto::thread::ThreadTarget::Project(proj),
+                parent_sum,
+            ),
+        );
+        index.threads.insert(
+            child,
+            meh_link::api::Listed::new(
+                worker,
+                meh_proto::thread::ThreadTarget::Project(proj),
+                child_sum,
+            ),
+        );
+        let mut child_art = sample_summary(ArtifactId::made_at(50), 1, 1);
+        child_art.scope = ArtifactScope::Thread(child);
+        index.artifacts.insert(child_art.id, child_art);
+        assert_eq!(threads_owned_artifacts(&index, [parent, child]), (1, 0));
     }
 }

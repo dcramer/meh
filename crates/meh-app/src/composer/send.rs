@@ -22,7 +22,6 @@ use meh_link::{
     shared::PromptSource,
 };
 use meh_proto::{
-    artifact::ArtifactMessageOrigin,
     extension::ExtensionMetadata,
     goal,
     id::{DeviceId, MessageId, ProjectId, QuestionId, ThreadId},
@@ -148,30 +147,6 @@ impl Shell {
         self.remember_project(target, cx);
         self.composer.focus(window, cx);
         self.follow_draft(window, cx);
-    }
-
-    pub fn prefill_artifact_message(
-        &mut self,
-        thread: ThreadId,
-        origin: ArtifactMessageOrigin,
-        text: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.at != At::Thread(thread) {
-            self.go(At::Thread(thread), window, cx);
-        }
-        self.hub.update(cx, |hub, cx| {
-            if hub
-                .board
-                .prefill_artifact_message(&Of::Thread(thread), origin, &text)
-            {
-                cx.notify();
-            }
-        });
-        self.follow_draft(window, cx);
-        self.composer.focus(window, cx);
-        cx.notify();
     }
 
     pub fn says_from_a_screen(

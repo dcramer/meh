@@ -122,6 +122,7 @@ pub struct Side {
     pub(crate) is_brief: bool,
     pub(crate) temp_right_open: bool,
     pub(crate) narrow_pane_open: bool,
+    pub(crate) show_archived_artifacts: bool,
     pub(crate) last_kept_tabs: Option<Tabs>,
     known_thread_artifacts: Option<(ThreadId, u64, u64, BTreeSet<ArtifactId>)>,
     overview_scroll: ScrollHandle,
@@ -203,6 +204,7 @@ impl Side {
         self.is_brief = false;
         self.temp_right_open = false;
         self.narrow_pane_open = false;
+        self.show_archived_artifacts = false;
         self.overview_scroll = restored.overview_scroll;
         self.details_scroll = restored.details_scroll;
         self.prints = restored.prints;
@@ -544,25 +546,90 @@ impl Shell {
                     }
                 }
             }
-            CardEvent::PrefillArtifactMessage {
+            CardEvent::PinArtifact { artifact, pinned } => {
+                self.pin_artifact(*artifact, *pinned, window, cx);
+            }
+            CardEvent::ArtifactArchived { artifact, name } => {
+                let artifact = *artifact;
+                let restore = then(move |shell, window, cx| {
+                    let Some(link) = shell.link(cx) else {
+                        shell.cant("Not connected to gateway.", cx);
+                        return;
+                    };
+                    cx.spawn_in(window, async move |this, cx| {
+                        let res = link
+                            .tell(meh_link::api::artifacts::ManageArtifact {
+                                artifact,
+                                action:
+                                    meh_link::api::artifacts::ManageArtifactAction::RestoreArchived,
+                            })
+                            .await;
+                        let _ = this.update(cx, |shell, cx| match res {
+                            Ok(_) => shell.done_unseen("Restored artifact", cx),
+                            Err(err) => shell.cant(err.to_string(), cx),
+                        });
+                    })
+                    .detach();
+                });
+                self.done_with_action(format!("Archived {name}"), None, "Undo", restore, cx);
+            }
+            CardEvent::DeleteArtifact { artifact, name } => {
+                let artifact = *artifact;
+                self.confirm_removal(
+                    format!("Delete “{name}”?"),
+                    "This artifact, its version history, and saved data are gone for good.",
+                    vec![],
+                    "Delete artifact",
+                    then(move |shell, window, cx| {
+                        let Some(link) = shell.link(cx) else {
+                            shell.cant("Not connected to gateway.", cx);
+                            return;
+                        };
+                        cx.spawn_in(window, async move |this, cx| {
+                            let res = link
+                                .tell(meh_link::api::artifacts::DeleteArtifact { artifact })
+                                .await;
+                            let _ = this.update(cx, |shell, cx| match res {
+                                Ok(()) => shell.done_unseen("Deleted artifact", cx),
+                                Err(err) => shell.cant(err.to_string(), cx),
+                            });
+                        })
+                        .detach();
+                    }),
+                    window,
+                    cx,
+                );
+            }
+            CardEvent::ExportArtifactHtml {
+                summary,
+                files,
+                state,
+            } => {
+                self.open_export_artifact_dialog(
+                    summary.clone(),
+                    files.clone(),
+                    state.clone(),
+                    window,
+                    cx,
+                );
+            }
+            CardEvent::OpenArtifactPrompt {
                 thread,
                 origin,
                 text,
-            } => match thread {
-                Some(tid) => {
-                    self.prefill_artifact_message(*tid, origin.clone(), text.clone(), window, cx);
-                }
-                None => {
-                    self.prefill_standalone_artifact_message(
-                        origin.clone(),
-                        text.clone(),
-                        window,
-                        cx,
-                    );
-                }
-            },
-            CardEvent::PinArtifact { artifact, pinned } => {
-                self.pin_artifact(*artifact, *pinned, window, cx);
+                title,
+            } => {
+                self.open_artifact_prompt_dialog(
+                    *thread,
+                    origin.clone(),
+                    text.clone(),
+                    title.clone(),
+                    window,
+                    cx,
+                );
+            }
+            CardEvent::ConfirmArtifactRestore(req) => {
+                self.open_artifact_restore_dialog(req, window, cx);
             }
             CardEvent::SayBelow(say) => {
                 self.say_below(say, window, cx);
@@ -1685,6 +1752,7 @@ fn menu_lines_from(lines: &[crate::cards::CardMenuLine]) -> Vec<MenuLine> {
             let run = line.run.clone();
             MenuLine {
                 on: line.on,
+                danger: line.danger,
                 icon: line.icon,
                 sits: match line.icon {
                     Some(_) => Sits::First,
@@ -1716,6 +1784,360 @@ pub(crate) fn confirm_card(
 }
 
 impl Shell {
+    fn open_export_artifact_dialog(
+        &mut self,
+        summary: meh_proto::artifact::ArtifactSummary,
+        files: std::collections::BTreeMap<String, Vec<u8>>,
+        state: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let include_state =
+            crate::overlays::DialogOption::off("Include current saved data".to_owned());
+        let opt = include_state.clone();
+        let name = summary.name.clone();
+        let filename = format!(
+            "{}.html",
+            name.chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' ') {
+                        c
+                    } else {
+                        '-'
+                    }
+                })
+                .collect::<String>()
+                .trim()
+        );
+        let filename = if filename == ".html" {
+            "artifact.html".to_owned()
+        } else {
+            filename
+        };
+        self.confirm_with(
+            format!("Export “{name}” as HTML?"),
+            "Saves a standalone HTML file with local assets inlined.",
+            vec![],
+            "Export…",
+            then(move |shell, window, cx| {
+                let html = meh_client::artifact_store::export_artifact_html(
+                    &summary,
+                    &files,
+                    opt.is_on().then_some(&state),
+                );
+                let home = std::env::home_dir().unwrap_or_default();
+                let downloads = home.join("Downloads");
+                let starts_in = if downloads.is_dir() { downloads } else { home };
+                let asked = cx.prompt_for_new_path(&starts_in, Some(&filename));
+                let saved_name = filename.clone();
+                let bytes = html.into_bytes();
+                cx.spawn_in(window, async move |this, cx| {
+                    let chosen = match asked.await {
+                        Ok(Ok(path)) => path,
+                        _ => None,
+                    };
+                    let Some(path) = chosen else {
+                        return;
+                    };
+                    let written = cx
+                        .background_executor()
+                        .spawn(async move { std::fs::write(&path, &bytes) })
+                        .await;
+                    let _ = this.update(cx, |shell, cx| match written {
+                        Ok(()) => shell.done_unseen(format!("Saved {saved_name}"), cx),
+                        Err(err) => shell.cant(format!("Couldn't save {saved_name}: {err}"), cx),
+                    });
+                })
+                .detach();
+                let _ = shell;
+            }),
+            window,
+            cx,
+        );
+        self.offer_option(include_state);
+    }
+
+    fn open_artifact_restore_dialog(
+        &mut self,
+        req: &crate::cards::ArtifactRestoreRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let artifact = req.artifact;
+        let version = &req.version;
+        let latest_version = req.latest_version;
+        let current_schema_version = req.current_schema_version;
+        let current_state_rev = req.current_state_rev;
+        let on_restored = req.on_restored.clone();
+        let schema_differs = version.state_schema_version != current_schema_version;
+        let has_checkpoint = version.state_checkpoint_hash.is_some();
+        let target_ver = version.version;
+        if schema_differs && !has_checkpoint {
+            self.cant(
+                format!(
+                    "Version {target_ver} uses schema v{} (current is v{current_schema_version}) and has no saved data checkpoint to restore.",
+                    version.state_schema_version
+                ),
+                cx,
+            );
+            return;
+        }
+        let run_restore = |action: meh_link::api::artifacts::ManageArtifactAction,
+                           on_restored: crate::cards::MenuRun| {
+            then(move |shell, window, cx| {
+                let Some(link) = shell.link(cx) else {
+                    shell.cant("Not connected to gateway.", cx);
+                    return;
+                };
+                let action = action.clone();
+                let on_restored = on_restored.clone();
+                cx.spawn_in(window, async move |this, cx| {
+                    let res = link
+                        .tell(meh_link::api::artifacts::ManageArtifact { artifact, action })
+                        .await;
+                    let _ = this.update_in(cx, |shell, window, cx| match res {
+                        Ok(_) => {
+                            on_restored(window, cx);
+                            shell.done_unseen(format!("Restored version {target_ver}"), cx);
+                        }
+                        Err(err) => shell.cant(err.to_string(), cx),
+                    });
+                })
+                .detach();
+            })
+        };
+        let restore_code = meh_link::api::artifacts::ManageArtifactAction::RestoreVersion {
+            version: target_ver,
+            expected_version: Some(latest_version),
+        };
+        let restore_checkpoint =
+            meh_link::api::artifacts::ManageArtifactAction::RestoreCheckpoint {
+                version: target_ver,
+                expected_version: Some(latest_version),
+                expected_state_rev: Some(current_state_rev),
+            };
+        if schema_differs {
+            self.confirm(
+                format!("Restore version {target_ver}?"),
+                format!(
+                    "Saved data schema changed (v{} → v{current_schema_version}), so code-only restore isn't safe. Restore both code and saved data from the v{target_ver} checkpoint?",
+                    version.state_schema_version
+                ),
+                "Restore code & saved data",
+                run_restore(restore_checkpoint, on_restored),
+                window,
+                cx,
+            );
+        } else {
+            let body = if has_checkpoint {
+                format!(
+                    "Restore code from v{target_ver} (keeping your current saved data), or restore both code and saved data from the v{target_ver} checkpoint."
+                )
+            } else {
+                format!("Restore code from v{target_ver}. Your current saved data stays as is.")
+            };
+            self.confirm(
+                format!("Restore version {target_ver}?"),
+                body,
+                "Restore code only",
+                run_restore(restore_code, on_restored.clone()),
+                window,
+                cx,
+            );
+            if has_checkpoint {
+                self.offer_extra_action(
+                    "Restore code & data",
+                    run_restore(restore_checkpoint, on_restored),
+                );
+            }
+        }
+    }
+
+    fn open_artifact_prompt_dialog(
+        &mut self,
+        active_thread: Option<ThreadId>,
+        origin: meh_proto::artifact::ArtifactMessageOrigin,
+        text: String,
+        title: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        enum Dest {
+            Thread(ThreadId),
+            New(Option<meh_proto::thread::ThreadTarget>),
+        }
+        let (labels, dests, subtitle): (Vec<String>, Vec<Dest>, String) = {
+            let hub = self.hub.read(cx);
+            let scope = hub.index.artifacts.get(&origin.artifact).map(|s| s.scope);
+            let new_for_space = |space_id| {
+                hub.index.spaces.get(&space_id).and_then(|sp| {
+                    (sp.linked_projects.len() == 1)
+                        .then(|| sp.linked_projects.iter().next().copied())
+                        .flatten()
+                })
+            };
+            match scope {
+                Some(meh_proto::artifact::ArtifactScope::Space(space_id)) => {
+                    let space_thread = hub.index.spaces.get(&space_id).map(|s| s.thread_id);
+                    let mut labels = Vec::new();
+                    let mut dests = Vec::new();
+                    if let Some(tid) = space_thread {
+                        labels.push("Space thread".to_owned());
+                        dests.push(Dest::Thread(tid));
+                    }
+                    let linked_project = new_for_space(space_id);
+                    let new_label = match linked_project {
+                        Some(pid) => format!(
+                            "New thread in {}",
+                            meh_client::project_name(&hub.index, pid)
+                        ),
+                        None => "New thread".to_owned(),
+                    };
+                    labels.push(new_label);
+                    dests.push(Dest::New(linked_project.map(Into::into)));
+                    (labels, dests, format!("About “{}”", origin.name))
+                }
+                Some(meh_proto::artifact::ArtifactScope::Thread(thread_id)) => {
+                    let target_thread = active_thread.unwrap_or(thread_id);
+                    let listed = hub.index.threads.get(&target_thread);
+                    let space_id = listed.and_then(|l| l.target.space());
+                    let (new_target, new_label) = match listed.map(|l| l.target) {
+                        Some(meh_proto::thread::ThreadTarget::Space(sid)) => {
+                            let pid = new_for_space(sid);
+                            let label = match pid {
+                                Some(pid) => format!(
+                                    "New thread in {}",
+                                    meh_client::project_name(&hub.index, pid)
+                                ),
+                                None => "New thread".to_owned(),
+                            };
+                            (pid.map(Into::into), label)
+                        }
+                        other => (other, "New thread".to_owned()),
+                    };
+                    let existing_label = if space_id.is_some() {
+                        "Space thread".to_owned()
+                    } else {
+                        "This thread".to_owned()
+                    };
+                    (
+                        vec![existing_label, new_label],
+                        vec![Dest::Thread(target_thread), Dest::New(new_target)],
+                        format!("About “{}”", origin.name),
+                    )
+                }
+                Some(meh_proto::artifact::ArtifactScope::Project(project_id)) => {
+                    let pname = meh_client::project_name(&hub.index, project_id);
+                    let mut labels = Vec::new();
+                    let mut dests = Vec::new();
+                    if let Some(tid) = active_thread {
+                        labels.push("This thread".to_owned());
+                        dests.push(Dest::Thread(tid));
+                    }
+                    labels.push(format!("New thread in {pname}"));
+                    dests.push(Dest::New(Some(project_id.into())));
+                    (labels, dests, format!("About “{}”", origin.name))
+                }
+                Some(meh_proto::artifact::ArtifactScope::Global) | None => {
+                    let mut labels = Vec::new();
+                    let mut dests = Vec::new();
+                    if let Some(tid) = active_thread {
+                        labels.push("This thread".to_owned());
+                        dests.push(Dest::Thread(tid));
+                    }
+                    labels.push("New thread".to_owned());
+                    dests.push(Dest::New(None));
+                    (labels, dests, format!("About “{}”", origin.name))
+                }
+            }
+        };
+        let choice = (labels.len() > 1).then(|| crate::overlays::DialogChoice::new(labels, 0));
+        let chosen = choice.clone();
+        self.ask_prompt(
+            title,
+            subtitle,
+            "What should the agent do?",
+            &text,
+            "Send",
+            choice,
+            move |shell, typed, window, cx| {
+                let idx = chosen.as_ref().map_or(0, |c| c.selected());
+                match dests.get(idx) {
+                    Some(Dest::Thread(tid)) => {
+                        let thread = *tid;
+                        let on_tab = shell.has_active_tab();
+                        if shell.at != At::Thread(thread) {
+                            shell.go(At::Thread(thread), window, cx);
+                        }
+                        let sent = shell.page.update(cx, |page, cx| {
+                            page.with_board(cx, |conversation, board| {
+                                conversation.write_artifact_message(
+                                    board,
+                                    thread,
+                                    origin.clone(),
+                                    typed.clone(),
+                                    None,
+                                    !on_tab,
+                                )
+                            })
+                        });
+                        if sent.is_some() {
+                            if let Some(target) = shell
+                                .hub
+                                .read(cx)
+                                .index
+                                .threads
+                                .get(&thread)
+                                .map(|l| l.target)
+                            {
+                                shell.remember_project(target, cx);
+                            }
+                            shell.done_unseen("Sent", cx);
+                            crate::overlays::Answer::Done
+                        } else {
+                            crate::overlays::Answer::Not(
+                                "Couldn't send to this thread right now.".to_owned(),
+                            )
+                        }
+                    }
+                    Some(Dest::New(target)) => {
+                        let has_unrelated_draft = {
+                            let hub = shell.hub.read(cx);
+                            let existing = hub.board.drafts().text(&meh_client::drafts::Of::New);
+                            let existing_origin = hub
+                                .board
+                                .drafts()
+                                .artifact_origin(&meh_client::drafts::Of::New);
+                            !existing.trim().is_empty()
+                                && existing_origin
+                                    .is_none_or(|prev| prev.artifact != origin.artifact)
+                        };
+                        if has_unrelated_draft {
+                            return crate::overlays::Answer::Not(
+                                "Clear or send your existing new-thread draft first.".to_owned(),
+                            );
+                        }
+                        shell.go(At::New(*target), window, cx);
+                        shell.hub.update(cx, |hub, cx| {
+                            hub.board.prefill_artifact_message(
+                                &meh_client::drafts::Of::New,
+                                origin.clone(),
+                                &typed,
+                            );
+                            cx.notify();
+                        });
+                        shell.follow_draft(window, cx);
+                        shell.composer.focus(window, cx);
+                        crate::overlays::Answer::Done
+                    }
+                    None => crate::overlays::Answer::Done,
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
     pub fn open_artifact_from_tool(
         &mut self,
         thread: ThreadId,
@@ -1859,98 +2281,6 @@ impl Shell {
                 self.follow_draft(window, cx);
                 self.composer.focus(window, cx);
             }
-        }
-    }
-
-    pub fn prefill_standalone_artifact_message(
-        &mut self,
-        origin: meh_proto::artifact::ArtifactMessageOrigin,
-        text: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let scope = self
-            .hub
-            .read(cx)
-            .index
-            .artifacts
-            .get(&origin.artifact)
-            .map(|s| s.scope);
-        match scope {
-            Some(meh_proto::artifact::ArtifactScope::Thread(thread)) => {
-                self.prefill_artifact_message(thread, origin, text, window, cx);
-            }
-            Some(meh_proto::artifact::ArtifactScope::Space(space)) => {
-                let thread = self
-                    .hub
-                    .read(cx)
-                    .index
-                    .spaces
-                    .get(&space)
-                    .map(|s| s.thread_id);
-                if let Some(thread) = thread {
-                    self.prefill_artifact_message(thread, origin, text, window, cx);
-                }
-            }
-            Some(meh_proto::artifact::ArtifactScope::Project(project)) => {
-                let target_changed_with_draft = {
-                    let hub = self.hub.read(cx);
-                    let existing = hub.board.drafts().text(&meh_client::drafts::Of::New);
-                    let existing_origin = hub
-                        .board
-                        .drafts()
-                        .artifact_origin(&meh_client::drafts::Of::New);
-                    !existing.trim().is_empty()
-                        && existing_origin.is_none_or(|prev| prev.artifact != origin.artifact)
-                };
-                if target_changed_with_draft {
-                    self.cant("Clear or send your existing new-thread draft first", cx);
-                    return;
-                }
-                self.go(At::New(Some(project.into())), window, cx);
-                self.hub.update(cx, |hub, cx| {
-                    if hub.board.prefill_artifact_message(
-                        &meh_client::drafts::Of::New,
-                        origin,
-                        &text,
-                    ) {
-                        cx.notify();
-                    }
-                });
-                self.follow_draft(window, cx);
-                self.composer.focus(window, cx);
-                cx.notify();
-            }
-            Some(meh_proto::artifact::ArtifactScope::Global) => {
-                let target_changed_with_draft = {
-                    let hub = self.hub.read(cx);
-                    let existing = hub.board.drafts().text(&meh_client::drafts::Of::New);
-                    let existing_origin = hub
-                        .board
-                        .drafts()
-                        .artifact_origin(&meh_client::drafts::Of::New);
-                    !existing.trim().is_empty()
-                        && existing_origin.is_none_or(|prev| prev.artifact != origin.artifact)
-                };
-                if target_changed_with_draft {
-                    self.cant("Clear or send your existing new-thread draft first", cx);
-                    return;
-                }
-                self.go(At::New(None), window, cx);
-                self.hub.update(cx, |hub, cx| {
-                    if hub.board.prefill_artifact_message(
-                        &meh_client::drafts::Of::New,
-                        origin,
-                        &text,
-                    ) {
-                        cx.notify();
-                    }
-                });
-                self.follow_draft(window, cx);
-                self.composer.focus(window, cx);
-                cx.notify();
-            }
-            None => {}
         }
     }
 

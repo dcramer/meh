@@ -3,7 +3,7 @@ use crate::{
     app_state::AppState,
     artifact_view::{ArtifactFrame, ArtifactView, ArtifactViewEvent},
     shell::Shell,
-    theme::{button_ground, button_pointed_at, look},
+    theme::{MONO, button_ground, button_pointed_at, look},
     ui,
     ui_inspector::Named as _,
 };
@@ -12,19 +12,24 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     artifact_host::{ArtifactAction, ArtifactRequestRef, ArtifactViewInput},
     artifact_queries::{context_from_index, query_topic_default, run_query},
-    artifact_store::ApplyEventResult,
+    artifact_store::{ApplyEventResult, can_keep_globally, format_diagnostics_prompt},
+    formatting,
     link::{ArtifactInspectState, new_artifact_frame_id},
+    now_ms,
 };
 use meh_link::api::artifacts::{
-    ArtifactEvent, ArtifactInspectEvent, ClaimArtifactEval, ClientEvalReply, MAX_EVAL_TIMEOUT_MS,
-    ManageArtifact, ManageArtifactAction, MutateArtifactState, ReadArtifact, ReplyArtifactEval,
-    ReportArtifactDiagnostic, UpdateArtifactFrame,
+    ArtifactEvent, ArtifactInspectEvent, ClaimArtifactEval, ClientEvalReply, ListArtifactVersions,
+    MAX_EVAL_TIMEOUT_MS, ManageArtifact, ManageArtifactAction, MutateArtifactState, ReadArtifact,
+    ReplyArtifactEval, ReportArtifactDiagnostic, UpdateArtifactFrame,
 };
 use meh_proto::{
-    artifact::{ArtifactMessageOrigin, ArtifactScope, ArtifactSummary, StateMutationOutcome},
+    artifact::{
+        ArtifactDiagnostic, ArtifactMessageOrigin, ArtifactScope, ArtifactSummary, ArtifactVersion,
+        StateMutationOutcome,
+    },
     id::{ArtifactId, DeviceId, ThreadId},
 };
-use std::{rc::Rc, time::Duration};
+use std::{collections::BTreeMap, rc::Rc, time::Duration};
 use tokio::sync::watch;
 
 const MENU_SPOT: &str = "artifact-menu";
@@ -36,6 +41,12 @@ struct ActiveEval {
     ran_script: bool,
 }
 
+struct ArtifactPreview {
+    version: ArtifactVersion,
+    files: BTreeMap<String, Vec<u8>>,
+    state: serde_json::Value,
+}
+
 struct ArtifactCardView {
     thread: Option<ThreadId>,
     artifact: ArtifactId,
@@ -43,10 +54,12 @@ struct ArtifactCardView {
     view: Entity<ArtifactView>,
     _view_sub: [Subscription; 2],
     is_shown: bool,
+    shell_covered: bool,
     in_tab: bool,
     loading: bool,
     deleted: bool,
     error: Option<String>,
+    error_details_open: bool,
     draining: bool,
     loaded_version: Option<u64>,
     fetch_seq: u64,
@@ -61,6 +74,16 @@ struct ArtifactCardView {
     inspect_seq: u64,
     inspect_state: watch::Sender<ArtifactInspectState>,
     active_eval: Option<ActiveEval>,
+    history_open: bool,
+    versions_loading: bool,
+    versions: Vec<ArtifactVersion>,
+    versions_error: Option<String>,
+    preview: Option<ArtifactPreview>,
+    preview_loading: Option<u64>,
+    source_open: bool,
+    source_file: Option<String>,
+    history_scroll: ScrollHandle,
+    source_scroll: ScrollHandle,
     _fetch_task: Option<Task<()>>,
     _follow_task: Option<Task<()>>,
     _inspect_task: Option<Task<()>>,
@@ -68,6 +91,8 @@ struct ArtifactCardView {
     _eval_snapshot_task: Option<Task<()>>,
     _drain_task: Option<Task<()>>,
     _drain_retry_task: Option<Task<()>>,
+    _versions_task: Option<Task<()>>,
+    _preview_task: Option<Task<()>>,
 }
 
 impl EventEmitter<CardEvent> for ArtifactCardView {}
@@ -147,10 +172,12 @@ impl ArtifactCardView {
             view,
             _view_sub: [view_events, view_changed],
             is_shown: false,
+            shell_covered: false,
             in_tab: args.in_tab,
             loading: false,
             deleted: false,
             error: None,
+            error_details_open: false,
             draining: false,
             loaded_version: None,
             fetch_seq: 0,
@@ -165,6 +192,16 @@ impl ArtifactCardView {
             inspect_seq: 0,
             inspect_state,
             active_eval: None,
+            history_open: false,
+            versions_loading: false,
+            versions: Vec::new(),
+            versions_error: None,
+            preview: None,
+            preview_loading: None,
+            source_open: false,
+            source_file: None,
+            history_scroll: ScrollHandle::new(),
+            source_scroll: ScrollHandle::new(),
             _fetch_task: None,
             _follow_task: None,
             _inspect_task: None,
@@ -172,7 +209,307 @@ impl ArtifactCardView {
             _eval_snapshot_task: None,
             _drain_task: None,
             _drain_retry_task: None,
+            _versions_task: None,
+            _preview_task: None,
         }
+    }
+
+    fn sync_covered(&mut self, cx: &mut Context<Self>) {
+        let covered = self.shell_covered || self.history_open || self.source_open;
+        self.view.update(cx, |v, cx| v.set_covered(covered, cx));
+    }
+
+    fn diagnostics_for_latest(&self, cx: &App) -> Vec<ArtifactDiagnostic> {
+        let Some(gateway) = self.gateway_id(cx) else {
+            return Vec::new();
+        };
+        let hub = self.hub.read(cx);
+        let Some(entry) = hub.board.artifacts().entry(gateway, self.artifact) else {
+            return Vec::new();
+        };
+        let latest = entry
+            .summary
+            .as_ref()
+            .map(|s| s.latest_version)
+            .or(self.loaded_version)
+            .unwrap_or(entry.confirmed_version);
+        entry
+            .diagnostics
+            .iter()
+            .filter(|d| d.version == latest)
+            .cloned()
+            .collect()
+    }
+
+    fn open_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.source_open = false;
+        self.history_open = true;
+        self.sync_covered(cx);
+        self.push_inspect_state(cx);
+        self.fetch_versions(window, cx);
+        cx.notify();
+    }
+
+    fn close_history(&mut self, cx: &mut Context<Self>) {
+        self.history_open = false;
+        self.sync_covered(cx);
+        self.push_inspect_state(cx);
+        cx.notify();
+    }
+
+    fn open_source(&mut self, cx: &mut Context<Self>) {
+        self.history_open = false;
+        self.source_open = true;
+        if self.source_file.is_none() {
+            self.source_file = Some(meh_proto::artifact::INDEX_HTML.to_owned());
+        }
+        self.sync_covered(cx);
+        self.push_inspect_state(cx);
+        cx.notify();
+    }
+
+    fn close_source(&mut self, cx: &mut Context<Self>) {
+        self.source_open = false;
+        self.sync_covered(cx);
+        self.push_inspect_state(cx);
+        cx.notify();
+    }
+
+    fn fetch_versions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(link) = self.hub.read(cx).board.link.clone() else {
+            self.versions_error = Some("Not connected to gateway".to_owned());
+            cx.notify();
+            return;
+        };
+        let artifact = self.artifact;
+        self.versions_loading = true;
+        self.versions_error = None;
+        cx.notify();
+        self._versions_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let res = link.tell(ListArtifactVersions { artifact }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.versions_loading = false;
+                match res {
+                    Ok(reply) => {
+                        this.versions = reply.versions;
+                        this.versions_error = None;
+                    }
+                    Err(err) => {
+                        this.versions_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn start_preview(&mut self, version: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(link) = self.hub.read(cx).board.link.clone() else {
+            cx.emit(CardEvent::Cant("Not connected to gateway.".to_owned()));
+            return;
+        };
+        let gateway = link.paired().gateway;
+        let known_hashes = self
+            .hub
+            .read(cx)
+            .board
+            .artifacts()
+            .known_hashes_for(gateway, self.artifact);
+        let artifact = self.artifact;
+        self.clear_active_eval_for_reload("user opened version preview", cx);
+        self.preview_loading = Some(version);
+        cx.notify();
+        self._preview_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let res = link
+                .tell(ReadArtifact {
+                    artifact,
+                    version: Some(version),
+                    known_state_rev: None,
+                    known_hashes,
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.preview_loading != Some(version) {
+                    return;
+                }
+                this.preview_loading = None;
+                match res {
+                    Ok(reply) => {
+                        let assembled = this.hub.update(cx, |hub, _| {
+                            let store = hub.board.artifacts_mut();
+                            let files = store.preview_files_from_reply(&reply)?;
+                            let live_entry = store.entry(gateway, artifact);
+                            let state = if let Some(checkpoint) = &reply.checkpoint_state {
+                                checkpoint.clone()
+                            } else if let Some(entry) = live_entry
+                                && entry.confirmed_schema_version
+                                    == reply.version.state_schema_version
+                            {
+                                entry.confirmed_state.clone()
+                            } else {
+                                serde_json::json!({})
+                            };
+                            Some((files, state))
+                        });
+                        let Some((files, state)) = assembled else {
+                            cx.emit(CardEvent::Cant(
+                                "Couldn't load files for that version.".to_owned(),
+                            ));
+                            cx.notify();
+                            return;
+                        };
+                        this.preview = Some(ArtifactPreview {
+                            version: reply.version,
+                            files,
+                            state,
+                        });
+                        this.history_open = false;
+                        this.source_open = false;
+                        this.sync_covered(cx);
+                        this.mount_preview(window, cx);
+                        this.push_inspect_state(cx);
+                    }
+                    Err(err) => {
+                        cx.emit(CardEvent::Cant(err.to_string()));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn mount_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_shown {
+            return;
+        }
+        let Some(gateway) = self.gateway_id(cx) else {
+            return;
+        };
+        let Some(preview) = &self.preview else {
+            return;
+        };
+        let Some(mut summary) = self.summary(cx) else {
+            return;
+        };
+        summary.latest_version = preview.version.version;
+        summary.state_schema_version = preview.version.state_schema_version;
+        let input = ArtifactViewInput {
+            gateway,
+            summary,
+            files: preview.files.clone(),
+            state: preview.state.clone(),
+            state_rev: 0,
+            state_schema_version: preview.version.state_schema_version,
+            pending: 0,
+            has_conflict: false,
+        };
+        let palette = self.palette(cx);
+        self.last_palette = Some(palette);
+        self.view
+            .update(cx, |view, cx| view.show(input, &palette, window, cx));
+    }
+
+    fn exit_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.preview = None;
+        self.preview_loading = None;
+        self._preview_task = None;
+        self.sync_host_from_store(window, cx);
+        self.push_inspect_state(cx);
+        cx.notify();
+    }
+
+    fn ask_restore(&self, version: ArtifactVersion, cx: &mut Context<Self>) {
+        let Some(gateway) = self.gateway_id(cx) else {
+            return;
+        };
+        let (latest_version, current_schema_version, current_state_rev) = {
+            let hub = self.hub.read(cx);
+            let entry = hub.board.artifacts().entry(gateway, self.artifact);
+            let summary = entry
+                .and_then(|e| e.summary.as_ref())
+                .or_else(|| hub.index.artifacts.get(&self.artifact));
+            (
+                summary.map(|s| s.latest_version).unwrap_or(0),
+                entry
+                    .map(|e| e.confirmed_schema_version)
+                    .or_else(|| summary.map(|s| s.state_schema_version))
+                    .unwrap_or(1),
+                entry
+                    .map(|e| e.confirmed_rev)
+                    .or_else(|| summary.map(|s| s.state_rev))
+                    .unwrap_or(0),
+            )
+        };
+        let entity = cx.entity();
+        cx.emit(CardEvent::ConfirmArtifactRestore(Box::new(
+            super::ArtifactRestoreRequest {
+                artifact: self.artifact,
+                version,
+                latest_version,
+                current_schema_version,
+                current_state_rev,
+                on_restored: Rc::new(move |window, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.preview = None;
+                        this.history_open = false;
+                        this.sync_covered(cx);
+                        this.fetch(window, cx);
+                    });
+                }),
+            },
+        )));
+    }
+
+    fn open_ask_prompt(&self, title: String, text: String, cx: &mut Context<Self>) {
+        let name = self
+            .summary(cx)
+            .map(|s| s.name)
+            .unwrap_or_else(|| "Artifact".to_owned());
+        cx.emit(CardEvent::OpenArtifactPrompt {
+            thread: self.thread,
+            origin: ArtifactMessageOrigin {
+                artifact: self.artifact,
+                name,
+            },
+            text,
+            title,
+        });
+    }
+
+    fn export_html(&self, cx: &mut Context<Self>) {
+        let Some(gateway) = self.gateway_id(cx) else {
+            cx.emit(CardEvent::Cant("Not connected to gateway.".to_owned()));
+            return;
+        };
+        let Some(summary) = self.summary(cx) else {
+            cx.emit(CardEvent::Cant("Artifact is still loading.".to_owned()));
+            return;
+        };
+        let (files, state) = if let Some(preview) = &self.preview {
+            (preview.files.clone(), preview.state.clone())
+        } else {
+            let loaded = self.hub.update(cx, |hub, _| {
+                let store = hub.board.artifacts_mut();
+                let files = store.bundle_files(gateway, self.artifact)?;
+                let state = store
+                    .entry(gateway, self.artifact)
+                    .map(|e| e.optimistic_state())
+                    .unwrap_or_else(|| serde_json::json!({}));
+                Some((files, state))
+            });
+            let Some((files, state)) = loaded else {
+                cx.emit(CardEvent::Cant(
+                    "Artifact files are not loaded yet.".to_owned(),
+                ));
+                return;
+            };
+            (files, state)
+        };
+        cx.emit(CardEvent::ExportArtifactHtml {
+            summary,
+            files,
+            state,
+        });
     }
 
     fn gateway_id(&self, cx: &App) -> Option<DeviceId> {
@@ -234,7 +571,9 @@ impl ArtifactCardView {
         self.sync_theme(cx);
         self.start_follow(window, cx);
         self.start_inspect(window, cx);
-        if self.loaded_version.is_none() && !self.deleted {
+        if self.preview.is_some() {
+            self.mount_preview(window, cx);
+        } else if self.loaded_version.is_none() && !self.deleted {
             self.fetch(window, cx);
         } else {
             self.sync_host_from_store(window, cx);
@@ -326,8 +665,13 @@ impl ArtifactCardView {
                 .displayed_version(cx)
                 .or(self.loaded_version)
                 .unwrap_or(0),
-            visible: self.is_shown && !self.deleted && self.view.read(cx).is_visible(cx),
-            eval_allowed: self.eval_allowed,
+            visible: self.is_shown
+                && !self.deleted
+                && self.preview.is_none()
+                && !self.history_open
+                && !self.source_open
+                && self.view.read(cx).is_visible(cx),
+            eval_allowed: self.eval_allowed && self.preview.is_none(),
             seq: self.inspect_seq,
         }
     }
@@ -408,6 +752,9 @@ impl ArtifactCardView {
         if !self.eval_allowed
             || !self.is_shown
             || self.deleted
+            || self.preview.is_some()
+            || self.history_open
+            || self.source_open
             || !self.view.read(cx).is_visible(cx)
             || self.active_eval.is_some()
         {
@@ -438,11 +785,17 @@ impl ArtifactCardView {
                     this.send_eval_reply(eval_id, ClientEvalReply::StoppedByUser, cx);
                     return;
                 }
-                if this.loaded_version != Some(version) || !this.view.read(cx).is_visible(cx) {
+                if this.preview.is_some()
+                    || this.history_open
+                    || this.source_open
+                    || this.loaded_version != Some(version)
+                    || !this.view.read(cx).is_visible(cx)
+                {
                     this.send_eval_reply(
                         eval_id,
                         ClientEvalReply::Indeterminate {
-                            reason: "frame reloaded or closed before script ran".to_owned(),
+                            reason: "frame reloaded, previewed, or closed before script ran"
+                                .to_owned(),
                         },
                         cx,
                     );
@@ -789,7 +1142,7 @@ impl ArtifactCardView {
     }
 
     fn sync_host_from_store(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_shown {
+        if !self.is_shown || self.preview.is_some() {
             return;
         }
         let Some(gateway) = self.gateway_id(cx) else {
@@ -826,6 +1179,9 @@ impl ArtifactCardView {
     }
 
     fn push_state_to_host(&mut self, cx: &mut Context<Self>) {
+        if self.preview.is_some() {
+            return;
+        }
         let Some(gateway) = self.gateway_id(cx) else {
             return;
         };
@@ -1038,6 +1394,11 @@ impl ArtifactCardView {
             return;
         };
         let artifact = self.artifact;
+        let is_archive = matches!(action, ManageArtifactAction::Archive);
+        let archived_name = self
+            .summary(cx)
+            .map(|s| s.name)
+            .unwrap_or_else(|| "Artifact".to_owned());
         let reload_after = matches!(
             action,
             ManageArtifactAction::RestoreVersion { .. }
@@ -1048,6 +1409,12 @@ impl ArtifactCardView {
             let res = link.tell(ManageArtifact { artifact, action }).await;
             let _ = this.update_in(cx, |this, window, cx| match res {
                 Ok(_) => {
+                    if is_archive {
+                        cx.emit(CardEvent::ArtifactArchived {
+                            artifact,
+                            name: archived_name,
+                        });
+                    }
                     if reload_after {
                         this.fetch(window, cx);
                     }
@@ -1115,6 +1482,10 @@ impl ArtifactCardView {
                 artifact,
                 ops,
             } => {
+                if self.preview.is_some() {
+                    Self::reply_err(&frame, req, "Previewing an older version (read-only)", cx);
+                    return;
+                }
                 if artifact != self.artifact {
                     Self::reply_err(&frame, req, "Artifact mismatch", cx);
                     return;
@@ -1160,10 +1531,12 @@ impl ArtifactCardView {
                 name,
                 text,
             } => {
-                cx.emit(CardEvent::PrefillArtifactMessage {
+                let title = format!("Message from {name}");
+                cx.emit(CardEvent::OpenArtifactPrompt {
                     thread: self.thread,
                     origin: ArtifactMessageOrigin { artifact, name },
                     text,
+                    title,
                 });
                 Self::reply_ok(&frame, req, cx);
             }
@@ -1326,6 +1699,9 @@ impl ArtifactCardView {
                 source,
                 line,
             } => {
+                if self.preview.is_some() {
+                    return;
+                }
                 let Some(link) = self.hub.read(cx).board.link.clone() else {
                     return;
                 };
@@ -1377,8 +1753,35 @@ impl ArtifactCardView {
         let summary = self.summary(cx)?;
         let spots = ctx.spots.clone();
         let entity = cx.entity();
-        let colours = look(cx).its.colours;
-        let button = div()
+        let look_now = look(cx);
+        let colours = look_now.its.colours;
+        let updating = self.loading && self.loaded_version.is_some() && self.preview.is_none();
+        let ask_btn = div()
+            .id("artifact-header-ask")
+            .named("Ask about artifact")
+            .h(px(26.))
+            .px(px(8.))
+            .rounded(px(6.))
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgb(colours.raise_2.0)))
+            .child(
+                ui::icon("message-square")
+                    .size(px(13.))
+                    .text_color(rgb(colours.quiet.0)),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(colours.quiet.0))
+                    .child("Ask"),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.open_ask_prompt("Ask about artifact".to_owned(), String::new(), cx);
+            }));
+        let menu_btn = div()
             .id("artifact-header-menu")
             .named("Artifact actions")
             .relative()
@@ -1399,24 +1802,44 @@ impl ArtifactCardView {
             .on_click(cx.listener(move |this, _, _window, cx| {
                 let at = spots.menu_from_the_left(MENU_SPOT);
                 let mut lines = Vec::new();
-                if summary.latest_version > 1 {
-                    let prev = summary.latest_version - 1;
-                    let expected = Some(summary.latest_version);
+                {
                     let entity = entity.clone();
                     lines.push(CardMenuLine {
-                        label: format!("Restore version {prev}"),
+                        label: "Version history…".to_owned(),
                         icon: Some("rotate-ccw-clock"),
-                        on: false,
+                        on: this.history_open,
+                        danger: false,
                         run: Rc::new(move |window, cx| {
                             entity.update(cx, |this, cx| {
-                                this.run_manage(
-                                    ManageArtifactAction::RestoreVersion {
-                                        version: prev,
-                                        expected_version: expected,
-                                    },
-                                    window,
-                                    cx,
-                                );
+                                this.open_history(window, cx);
+                            });
+                        }),
+                    });
+                }
+                {
+                    let entity = entity.clone();
+                    lines.push(CardMenuLine {
+                        label: "View source".to_owned(),
+                        icon: Some("code"),
+                        on: this.source_open,
+                        danger: false,
+                        run: Rc::new(move |_, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.open_source(cx);
+                            });
+                        }),
+                    });
+                }
+                {
+                    let entity = entity.clone();
+                    lines.push(CardMenuLine {
+                        label: "Export HTML…".to_owned(),
+                        icon: Some("download"),
+                        on: false,
+                        danger: false,
+                        run: Rc::new(move |_, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.export_html(cx);
                             });
                         }),
                     });
@@ -1445,6 +1868,7 @@ impl ArtifactCardView {
                             label: label.to_owned(),
                             icon: Some("bookmark"),
                             on: false,
+                            danger: false,
                             run: Rc::new(move |window, cx| {
                                 entity.update(cx, |this, cx| {
                                     this.run_manage(
@@ -1456,6 +1880,26 @@ impl ArtifactCardView {
                             }),
                         });
                     }
+                }
+                if can_keep_globally(&this.hub.read(cx).index, &summary) {
+                    let entity = entity.clone();
+                    lines.push(CardMenuLine {
+                        label: "Keep globally".to_owned(),
+                        icon: Some("globe"),
+                        on: false,
+                        danger: false,
+                        run: Rc::new(move |window, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.run_manage(
+                                    ManageArtifactAction::Promote {
+                                        target: ArtifactScope::Global,
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }),
+                    });
                 }
                 {
                     let entity = entity.clone();
@@ -1476,6 +1920,7 @@ impl ArtifactCardView {
                         },
                         icon: Some(if is_pinned { "pin-off" } else { "pin" }),
                         on: is_pinned,
+                        danger: false,
                         run: Rc::new(move |_, cx| {
                             entity.update(cx, |_, cx| {
                                 cx.emit(CardEvent::PinArtifact {
@@ -1492,6 +1937,7 @@ impl ArtifactCardView {
                         label: "Reload".to_owned(),
                         icon: Some("refresh-cw"),
                         on: false,
+                        danger: false,
                         run: Rc::new(move |window, cx| {
                             entity.update(cx, |this, cx| {
                                 this.clear_active_eval_for_reload("artifact reloaded by user", cx);
@@ -1512,6 +1958,7 @@ impl ArtifactCardView {
                         },
                         icon: Some(if eval_allowed { "eye-off" } else { "eye" }),
                         on: !eval_allowed,
+                        danger: false,
                         run: Rc::new(move |window, cx| {
                             entity.update(cx, |this, cx| {
                                 if eval_allowed {
@@ -1534,6 +1981,7 @@ impl ArtifactCardView {
                         },
                         icon: Some(if is_archived { "undo-2" } else { "archive" }),
                         on: false,
+                        danger: false,
                         run: Rc::new(move |window, cx| {
                             entity.update(cx, |this, cx| {
                                 let action = if is_archived {
@@ -1546,14 +1994,695 @@ impl ArtifactCardView {
                         }),
                     });
                 }
+                {
+                    let entity = entity.clone();
+                    let artifact = this.artifact;
+                    let name = summary.name.clone();
+                    lines.push(CardMenuLine {
+                        label: "Delete…".to_owned(),
+                        icon: Some("trash"),
+                        on: false,
+                        danger: true,
+                        run: Rc::new(move |_, cx| {
+                            let name = name.clone();
+                            entity.update(cx, |_, cx| {
+                                cx.emit(CardEvent::DeleteArtifact { artifact, name });
+                            });
+                        }),
+                    });
+                }
                 cx.emit(CardEvent::ShowMenu {
                     title: "",
                     at,
                     lines,
                 });
-            }))
-            .into_any_element();
-        Some(button)
+            }));
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .when(updating, |row| {
+                    row.child(
+                        div()
+                            .px(px(7.))
+                            .py(px(2.))
+                            .rounded(px(999.))
+                            .bg(rgb(colours.raise.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(div().size(px(5.)).rounded(px(999.)).bg(rgb(colours.ring.0)))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(colours.quiet.0))
+                                    .child("Updating"),
+                            ),
+                    )
+                })
+                .child(ask_btn)
+                .child(menu_btn)
+                .into_any_element(),
+        )
+    }
+
+    fn render_preview_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let preview = self.preview.as_ref()?;
+        let version = preview.version.clone();
+        let ver_num = version.version;
+        let look_now = look(cx);
+        let colours = look_now.its.colours;
+        Some(
+            div()
+                .w_full()
+                .px(px(14.))
+                .py(px(8.))
+                .bg(rgb(colours.raise.0))
+                .border_b_1()
+                .border_color(look_now.line)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(colours.text.0))
+                        .child(format!("Previewing v{ver_num} · Read-only")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .id("artifact-preview-back")
+                                .named("Back to latest")
+                                .px(px(10.))
+                                .py(px(4.))
+                                .rounded(px(6.))
+                                .bg(button_ground(&look_now))
+                                .hover(move |s| s.bg(button_pointed_at(&look_now)))
+                                .cursor_pointer()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(colours.text.0))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.exit_preview(window, cx);
+                                }))
+                                .child("Back to latest"),
+                        )
+                        .child(
+                            div()
+                                .id("artifact-preview-restore")
+                                .named(format!("Restore v{ver_num}…"))
+                                .px(px(10.))
+                                .py(px(4.))
+                                .rounded(px(6.))
+                                .bg(button_ground(&look_now))
+                                .hover(move |s| s.bg(button_pointed_at(&look_now)))
+                                .cursor_pointer()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(colours.text.0))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.ask_restore(version.clone(), cx);
+                                }))
+                                .child(format!("Restore v{ver_num}…")),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn render_error_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.preview.is_some() || self.deleted {
+            return None;
+        }
+        let diagnostics = self.diagnostics_for_latest(cx);
+        if diagnostics.is_empty() {
+            return None;
+        }
+        let look_now = look(cx);
+        let colours = look_now.its.colours;
+        let latest_diag = &diagnostics[0];
+        let summary_text = if diagnostics.len() > 1 {
+            format!("{} (+{} more)", latest_diag.message, diagnostics.len() - 1)
+        } else {
+            latest_diag.message.clone()
+        };
+        let fix_diags = diagnostics.clone();
+        let details_open = self.error_details_open;
+        let details_panel = details_open.then(|| {
+            div()
+                .w_full()
+                .px(px(14.))
+                .pb(px(10.))
+                .pt(px(2.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .children(diagnostics.iter().take(10).map(|d| {
+                    let loc = match (d.source.as_deref(), d.line) {
+                        (Some(src), Some(line)) if !src.is_empty() => format!("{src}:{line}"),
+                        (Some(src), None) if !src.is_empty() => src.to_owned(),
+                        (None, Some(line)) => format!("line {line}"),
+                        _ => String::new(),
+                    };
+                    div()
+                        .rounded(px(6.))
+                        .bg(rgb(colours.ink.0))
+                        .px(px(8.))
+                        .py(px(5.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .font_family(MONO)
+                                .text_size(px(11.))
+                                .text_color(rgb(colours.text.0))
+                                .child(d.message.clone()),
+                        )
+                        .when(!loc.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .font_family(MONO)
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(colours.quiet.0))
+                                    .child(loc),
+                            )
+                        })
+                }))
+        });
+        Some(
+            div()
+                .w_full()
+                .bg(rgb(colours.raise.0))
+                .border_b_1()
+                .border_color(look_now.line)
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .w_full()
+                        .px(px(14.))
+                        .py(px(7.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(ui::dot(look_now.failed).size(px(7.)).flex_none())
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(colours.text.0))
+                                        .child(summary_text),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .id("artifact-error-details")
+                                        .named("Details")
+                                        .px(px(8.))
+                                        .py(px(3.))
+                                        .rounded(px(6.))
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(rgb(colours.raise_2.0)))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .text_size(px(12.))
+                                        .text_color(rgb(colours.quiet.0))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.error_details_open = !this.error_details_open;
+                                            cx.notify();
+                                        }))
+                                        .child("Details")
+                                        .child(
+                                            ui::icon(if details_open {
+                                                "chevron-down"
+                                            } else {
+                                                "chevron-right"
+                                            })
+                                            .size(px(12.))
+                                            .text_color(rgb(colours.quiet.0)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id("artifact-error-fix")
+                                        .named("Fix")
+                                        .px(px(10.))
+                                        .py(px(3.))
+                                        .rounded(px(6.))
+                                        .bg(button_ground(&look_now))
+                                        .hover(move |s| s.bg(button_pointed_at(&look_now)))
+                                        .cursor_pointer()
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(colours.text.0))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let summary = this.summary(cx);
+                                            let name = summary
+                                                .as_ref()
+                                                .map(|s| s.name.as_str())
+                                                .unwrap_or("Artifact");
+                                            let version = summary
+                                                .as_ref()
+                                                .map(|s| s.latest_version)
+                                                .or(this.loaded_version)
+                                                .unwrap_or(1);
+                                            let text = format_diagnostics_prompt(
+                                                name, version, &fix_diags,
+                                            );
+                                            this.open_ask_prompt(
+                                                "Fix artifact".to_owned(),
+                                                text,
+                                                cx,
+                                            );
+                                        }))
+                                        .child("Fix"),
+                                ),
+                        ),
+                )
+                .children(details_panel)
+                .into_any_element(),
+        )
+    }
+
+    fn render_history_drawer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look_now = look(cx);
+        let colours = look_now.its.colours;
+        let latest = self.summary(cx).map(|s| s.latest_version).unwrap_or(0);
+        let now = now_ms();
+        let header = div()
+            .w_full()
+            .px(px(14.))
+            .py(px(10.))
+            .border_b_1()
+            .border_color(look_now.line)
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(colours.text.0))
+                    .child("Version history"),
+            )
+            .child(
+                div()
+                    .id("artifact-history-close")
+                    .named("Close version history")
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(rgb(colours.raise_2.0)))
+                    .text_size(px(12.))
+                    .text_color(rgb(colours.quiet.0))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_history(cx)))
+                    .child("Close"),
+            );
+        let body: AnyElement = if self.versions_loading && self.versions.is_empty() {
+            div()
+                .p(px(24.))
+                .child(ui::quiet("Loading versions…", cx))
+                .into_any_element()
+        } else if let Some(err) = &self.versions_error {
+            div()
+                .p(px(24.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(ui::quiet(err.clone(), cx))
+                .child(
+                    div()
+                        .id("artifact-history-retry")
+                        .px(px(10.))
+                        .py(px(4.))
+                        .rounded(px(6.))
+                        .bg(button_ground(&look_now))
+                        .cursor_pointer()
+                        .text_size(px(12.))
+                        .text_color(rgb(colours.text.0))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.fetch_versions(window, cx);
+                        }))
+                        .child("Retry"),
+                )
+                .into_any_element()
+        } else if self.versions.is_empty() {
+            div()
+                .p(px(24.))
+                .child(ui::quiet("No versions recorded yet.", cx))
+                .into_any_element()
+        } else {
+            let rows = self.versions.iter().map(|ver| {
+                let is_current = ver.version == latest;
+                let is_previewing = self
+                    .preview
+                    .as_ref()
+                    .is_some_and(|p| p.version.version == ver.version);
+                let is_loading_this = self.preview_loading == Some(ver.version);
+                let when = formatting::ago(ver.created_at_ms, now);
+                let mut meta = vec![format!("schema v{}", ver.state_schema_version)];
+                if ver.state_checkpoint_hash.is_some() {
+                    meta.push("saved data checkpoint".to_owned());
+                }
+                if !when.is_empty() {
+                    meta.push(when);
+                }
+                let ver_num = ver.version;
+                let restore_ver = ver.clone();
+                div()
+                    .w_full()
+                    .px(px(12.))
+                    .py(px(10.))
+                    .rounded(px(8.))
+                    .bg(rgb(colours.raise.0))
+                    .border_1()
+                    .border_color(look_now.line)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(colours.text.0))
+                                            .child(format!("v{ver_num}")),
+                                    )
+                                    .when(is_current, |row| {
+                                        row.child(
+                                            div()
+                                                .px(px(6.))
+                                                .py(px(1.))
+                                                .rounded(px(999.))
+                                                .bg(rgb(colours.raise_2.0))
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(colours.quiet.0))
+                                                .child("Current"),
+                                        )
+                                    })
+                                    .when(is_previewing, |row| {
+                                        row.child(
+                                            div()
+                                                .px(px(6.))
+                                                .py(px(1.))
+                                                .rounded(px(999.))
+                                                .bg(rgb(colours.raise_2.0))
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(colours.text.0))
+                                                .child("Previewing"),
+                                        )
+                                    }),
+                            )
+                            .when_some(
+                                ver.note.as_deref().filter(|n| !n.is_empty()),
+                                |col, note| {
+                                    col.child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(rgb(colours.text.0))
+                                            .child(note.to_owned()),
+                                    )
+                                },
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(colours.quiet.0))
+                                    .child(meta.join(" · ")),
+                            ),
+                    )
+                    .when(!is_current, |row| {
+                        row.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .id(("artifact-ver-preview", ver_num as usize))
+                                        .named(format!("Preview v{ver_num}"))
+                                        .px(px(9.))
+                                        .py(px(4.))
+                                        .rounded(px(6.))
+                                        .bg(button_ground(&look_now))
+                                        .hover(move |s| s.bg(button_pointed_at(&look_now)))
+                                        .cursor_pointer()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(colours.text.0))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.start_preview(ver_num, window, cx);
+                                        }))
+                                        .child(if is_loading_this {
+                                            "Loading…"
+                                        } else {
+                                            "Preview"
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .id(("artifact-ver-restore", ver_num as usize))
+                                        .named(format!("Restore v{ver_num}…"))
+                                        .px(px(9.))
+                                        .py(px(4.))
+                                        .rounded(px(6.))
+                                        .bg(button_ground(&look_now))
+                                        .hover(move |s| s.bg(button_pointed_at(&look_now)))
+                                        .cursor_pointer()
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(colours.text.0))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.ask_restore(restore_ver.clone(), cx);
+                                        }))
+                                        .child("Restore…"),
+                                ),
+                        )
+                    })
+            });
+            ui::vertical_scroll(
+                "artifact-history-list",
+                &self.history_scroll,
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .p(px(14.))
+                    .children(rows),
+            )
+            .flex_1()
+            .into_any_element()
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(colours.ink.0))
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn render_source_drawer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let look_now = look(cx);
+        let colours = look_now.its.colours;
+        let files: BTreeMap<String, Vec<u8>> = if let Some(preview) = &self.preview {
+            preview.files.clone()
+        } else if let Some(gateway) = self.gateway_id(cx) {
+            self.hub
+                .update(cx, |hub, _| {
+                    hub.board
+                        .artifacts_mut()
+                        .bundle_files(gateway, self.artifact)
+                })
+                .unwrap_or_default()
+        } else {
+            BTreeMap::new()
+        };
+        let file_names: Vec<String> = files.keys().cloned().collect();
+        let active_name = self
+            .source_file
+            .as_ref()
+            .filter(|name| files.contains_key(*name))
+            .cloned()
+            .or_else(|| {
+                files
+                    .contains_key(meh_proto::artifact::INDEX_HTML)
+                    .then(|| meh_proto::artifact::INDEX_HTML.to_owned())
+            })
+            .or_else(|| file_names.first().cloned());
+        let active_text = active_name
+            .as_deref()
+            .and_then(|name| files.get(name))
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .unwrap_or_default();
+        let copy_text = active_text.clone();
+        let copy_name = active_name.clone().unwrap_or_else(|| "source".to_owned());
+        let header = div()
+            .w_full()
+            .px(px(14.))
+            .py(px(10.))
+            .border_b_1()
+            .border_color(look_now.line)
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(colours.text.0))
+                    .child(if let Some(p) = &self.preview {
+                        format!("Source · v{} (read-only)", p.version.version)
+                    } else {
+                        "Source".to_owned()
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .when(!active_text.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .id("artifact-source-copy")
+                                .named("Copy source")
+                                .px(px(9.))
+                                .py(px(4.))
+                                .rounded(px(6.))
+                                .bg(button_ground(&look_now))
+                                .hover(move |s| s.bg(button_pointed_at(&look_now)))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap(px(5.))
+                                .text_size(px(12.))
+                                .text_color(rgb(colours.text.0))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.emit(CardEvent::Copy(copy_text.clone()));
+                                    cx.emit(CardEvent::Done(format!("Copied {copy_name}")));
+                                }))
+                                .child(
+                                    ui::icon("copy")
+                                        .size(px(12.))
+                                        .text_color(rgb(colours.quiet.0)),
+                                )
+                                .child("Copy"),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("artifact-source-close")
+                            .named("Close source")
+                            .px(px(8.))
+                            .py(px(4.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(rgb(colours.raise_2.0)))
+                            .text_size(px(12.))
+                            .text_color(rgb(colours.quiet.0))
+                            .on_click(cx.listener(|this, _, _, cx| this.close_source(cx)))
+                            .child("Close"),
+                    ),
+            );
+        let tabs = (file_names.len() > 1).then(|| {
+            div()
+                .w_full()
+                .px(px(14.))
+                .py(px(6.))
+                .border_b_1()
+                .border_color(look_now.line)
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .children(file_names.iter().enumerate().map(|(idx, name)| {
+                    let selected = active_name.as_deref() == Some(name.as_str());
+                    let pick = name.clone();
+                    div()
+                        .id(("artifact-source-tab", idx))
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(5.))
+                        .cursor_pointer()
+                        .when(selected, |el| el.bg(rgb(colours.raise_2.0)))
+                        .text_size(px(12.))
+                        .font_family(MONO)
+                        .text_color(if selected {
+                            rgb(colours.text.0)
+                        } else {
+                            rgb(colours.quiet.0)
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.source_file = Some(pick.clone());
+                            cx.notify();
+                        }))
+                        .child(name.clone())
+                }))
+        });
+        let code_body = ui::vertical_scroll(
+            "artifact-source-body",
+            &self.source_scroll,
+            div()
+                .p(px(14.))
+                .font_family(MONO)
+                .text_size(px(12.))
+                .text_color(rgb(colours.text.0))
+                .child(if active_text.is_empty() {
+                    "No source files loaded.".to_owned()
+                } else {
+                    active_text
+                }),
+        )
+        .flex_1();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(colours.ink.0))
+            .child(header)
+            .children(tabs)
+            .child(code_body)
+            .into_any_element()
     }
 
     fn render_inspect_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1784,49 +2913,6 @@ impl ArtifactCardView {
                 .child(ui::quiet("This artifact was deleted", cx))
                 .into_any_element();
         }
-        if let Some(problem) = self
-            .error
-            .clone()
-            .or_else(|| self.view.read(cx).problem(cx))
-        {
-            return div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(12.))
-                .p(px(24.))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(rgb(colours.quiet.0))
-                        .child(problem),
-                )
-                .child(
-                    div()
-                        .id("artifact-retry-load")
-                        .named("Retry")
-                        .px(px(12.))
-                        .py(px(6.))
-                        .rounded(px(6.))
-                        .bg(button_ground(&look))
-                        .hover(move |s| s.bg(button_pointed_at(&look)))
-                        .cursor_pointer()
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(colours.text.0))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.error = None;
-                            this.view.update(cx, |v, cx| v.reload(cx));
-                            this.fetch(window, cx);
-                        }))
-                        .child("Retry"),
-                )
-                .into_any_element();
-        }
-        let inspect_banner = self.render_inspect_banner(cx);
-        let banner = self.render_banner(cx);
         let tab_menu = if self.in_tab && self.thread.is_some() {
             self.menu_button(ctx, cx).map(|btn| {
                 div()
@@ -1842,6 +2928,87 @@ impl ArtifactCardView {
         } else {
             None
         };
+        if self.history_open {
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(tab_menu)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.render_history_drawer(cx)),
+                )
+                .into_any_element();
+        }
+        if self.source_open {
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(tab_menu)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.render_source_drawer(cx)),
+                )
+                .into_any_element();
+        }
+        if let Some(problem) = self
+            .error
+            .clone()
+            .or_else(|| self.view.read(cx).problem(cx))
+        {
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(tab_menu)
+                .child(
+                    div()
+                        .flex_1()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(12.))
+                        .p(px(24.))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(rgb(colours.quiet.0))
+                                .child(problem),
+                        )
+                        .child(
+                            div()
+                                .id("artifact-retry-load")
+                                .named("Retry")
+                                .px(px(12.))
+                                .py(px(6.))
+                                .rounded(px(6.))
+                                .bg(button_ground(&look))
+                                .hover(move |s| s.bg(button_pointed_at(&look)))
+                                .cursor_pointer()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(colours.text.0))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.error = None;
+                                    this.view.update(cx, |v, cx| v.reload(cx));
+                                    this.fetch(window, cx);
+                                }))
+                                .child("Retry"),
+                        ),
+                )
+                .into_any_element();
+        }
+        let preview_banner = self.render_preview_banner(cx);
+        let error_bar = self.render_error_bar(cx);
+        let inspect_banner = self.render_inspect_banner(cx);
+        let banner = self.render_banner(cx);
         let web = self.view.read(cx).render();
         let loading = self.loading && !self.view.read(cx).is_visible(cx);
         div()
@@ -1849,6 +3016,8 @@ impl ArtifactCardView {
             .flex()
             .flex_col()
             .children(tab_menu)
+            .children(preview_banner)
+            .children(error_bar)
             .children(inspect_banner)
             .children(banner)
             .child(
@@ -1928,7 +3097,8 @@ impl OpenCard for ArtifactCard {
 
     fn set_covered(&mut self, is_covered: bool, cx: &mut App) {
         self.entity.update(cx, |view, cx| {
-            view.view.update(cx, |v, cx| v.set_covered(is_covered, cx));
+            view.shell_covered = is_covered;
+            view.sync_covered(cx);
         });
     }
 
@@ -1992,6 +3162,14 @@ mod tests {
             "archive",
             "undo-2",
             "layout-grid",
+            "code",
+            "download",
+            "globe",
+            "trash",
+            "message-square",
+            "copy",
+            "chevron-down",
+            "chevron-right",
         ] {
             assert!(ui::has_icon(name), "missing bundled icon '{name}'");
         }

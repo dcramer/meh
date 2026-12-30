@@ -63,31 +63,53 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
     val subTurnCount = workingSubs.size.coerceAtLeast(1)
     val live = listed?.rows("live").orEmpty()
     val things = listed?.rows("things").orEmpty()
-    val artifacts = listed?.rows("artifacts").orEmpty()
+    val allArtifacts = listed?.rows("artifacts").orEmpty()
+    var showArchivedArtifacts by remember(thread) { mutableStateOf(false) }
+    val archivedArtifactsCount = listed?.optInt("archived_artifacts_count", 0)
+        ?: allArtifacts.count { it.bool("archived") }
+    val artifacts = if (showArchivedArtifacts) allArtifacts else allArtifacts.filter { !it.bool("archived") }
     val all = listed?.str("all").orEmpty()
     val says = listed?.str("says").orEmpty()
-    if (space != null || subthreads != null || artifacts.isNotEmpty() || things.isNotEmpty() || says.isNotEmpty()) {
+    if (space != null || subthreads != null || allArtifacts.isNotEmpty() || things.isNotEmpty() || says.isNotEmpty()) {
         SideEffect { gateway.panelReady = true }
     }
     val look = LocalLook.current
     Column(Modifier.fillMaxSize()) {
         PanelHeader(header, "Overview")
         LazyColumn(Modifier.fillMaxSize(), trail.listAt, contentPadding = around) {
-            if (artifacts.isNotEmpty()) {
-                item("artifacts") { SectionHeading("Artifacts") }
+            if (allArtifacts.isNotEmpty()) {
+                item("artifacts") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(end = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.weight(1f)) { SectionHeading("Artifacts") }
+                        if (archivedArtifactsCount > 0) {
+                            Text(
+                                if (showArchivedArtifacts) "Hide archived" else "Show archived ($archivedArtifactsCount)",
+                                Modifier.press { showArchivedArtifacts = !showArchivedArtifacts }.padding(horizontal = 6.dp, vertical = 4.dp),
+                                style = Type.note,
+                                color = look.quiet
+                            )
+                        }
+                    }
+                }
                 items(artifacts, { "artifact:" + it.str("id") }) { item ->
+                    val isArchived = item.bool("archived")
                     val scope = item.str("scope")
                     val ver = item.optInt("version", 0).takeIf { it > 0 }?.let { "v$it" }.orEmpty()
                     val whenText = item.str("when")
-                    val hasErrors = item.bool("has_errors")
-                    val meta = listOf(scope, ver, whenText).filter { it.isNotEmpty() }.joinToString(" · ")
+                    val hasErrors = item.bool("has_errors") && !isArchived
+                    val meta = listOf(if (isArchived) "Archived" else "", scope, ver, whenText)
+                        .filter { it.isNotEmpty() }
+                        .joinToString(" · ")
                     val subtitle = if (hasErrors) "Error · $meta" else meta
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(look.raise)
+                            .background(look.raise.copy(alpha = if (isArchived) 0.65f else 1f))
                             .press {
                                 trail.opens(json("artifact" to item.str("id"), "name" to item.str("name")))
                             }

@@ -83,6 +83,7 @@ pub struct CardMenuLine {
     pub label: String,
     pub icon: Option<&'static str>,
     pub on: bool,
+    pub danger: bool,
     pub run: MenuRun,
 }
 
@@ -94,6 +95,15 @@ pub struct PanelAction {
     pub action: Value,
     pub said: Option<Posted>,
     pub html_reply: Option<(WeakEntity<Frame>, RequestRef, bool)>,
+}
+
+pub struct ArtifactRestoreRequest {
+    pub artifact: meh_proto::id::ArtifactId,
+    pub version: meh_proto::artifact::ArtifactVersion,
+    pub latest_version: u64,
+    pub current_schema_version: u32,
+    pub current_state_rev: u64,
+    pub on_restored: MenuRun,
 }
 
 pub enum CardEvent {
@@ -130,15 +140,30 @@ pub enum CardEvent {
         text: String,
         screen: Entity<Screen>,
     },
-    PrefillArtifactMessage {
-        thread: Option<ThreadId>,
-        origin: meh_proto::artifact::ArtifactMessageOrigin,
-        text: String,
-    },
     PinArtifact {
         artifact: meh_proto::id::ArtifactId,
         pinned: bool,
     },
+    ArtifactArchived {
+        artifact: meh_proto::id::ArtifactId,
+        name: String,
+    },
+    DeleteArtifact {
+        artifact: meh_proto::id::ArtifactId,
+        name: String,
+    },
+    ExportArtifactHtml {
+        summary: meh_proto::artifact::ArtifactSummary,
+        files: std::collections::BTreeMap<String, Vec<u8>>,
+        state: Value,
+    },
+    OpenArtifactPrompt {
+        thread: Option<ThreadId>,
+        origin: meh_proto::artifact::ArtifactMessageOrigin,
+        text: String,
+        title: String,
+    },
+    ConfirmArtifactRestore(Box<ArtifactRestoreRequest>),
     SayBelow(String),
     DraftNote {
         thread: ThreadId,

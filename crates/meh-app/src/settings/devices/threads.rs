@@ -13,7 +13,10 @@ use meh_client::{
     archived::{self, Asks, Managed},
     formatting, now_ms,
 };
-use meh_link::api::threads::{ArchivedThreads, DeleteThreads, ExpireThreads, LeftAlone, PutAwayAs};
+use meh_link::api::threads::{
+    ArchivedThreads, DeleteThreads, DeleteThreadsKeepingArtifacts, ExpireThreads, LeftAlone,
+    PutAwayAs,
+};
 use meh_proto::id::DeviceId;
 use std::sync::Arc;
 
@@ -225,10 +228,72 @@ impl Shell {
     }
 
     fn asks_to_delete_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(its) = self.fields.manages.as_ref().map(|it| &it.its) {
-            let asks = its.asks_to_delete(&self.hub.read(cx).index);
+        let Some(its) = self.fields.manages.as_ref().map(|it| &it.its) else {
+            return;
+        };
+        let index = &self.hub.read(cx).index;
+        let mut asks = its.asks_to_delete(index);
+        let picked = its.as_they_were();
+        let (total, unkeepable) =
+            meh_client::artifact_store::threads_owned_artifacts(index, picked.keys().copied());
+        if total == 0 || unkeepable > 0 {
+            if unkeepable > 0 {
+                asks.text.push_str(&format!(
+                    " {} sandboxed or grouped thread {} will also be deleted.",
+                    unkeepable,
+                    if unkeepable == 1 {
+                        "artifact"
+                    } else {
+                        "artifacts"
+                    }
+                ));
+            }
             self.asks_first(asks, its.deletes(), window, cx);
+            return;
         }
+        let delete_artifacts = crate::overlays::DialogOption::on(format!(
+            "Also delete {} thread {}",
+            total,
+            if total == 1 { "artifact" } else { "artifacts" }
+        ));
+        let opt = delete_artifacts.clone();
+        let deletes = its.deletes();
+        let deletes_keeping = its.deletes_keeping_artifacts();
+        let does = then(move |shell, window, cx| {
+            let asked = picked.clone();
+            if opt.is_on() {
+                shell.does_then(deletes.clone(), window, cx, move |shell, ended, _, cx| {
+                    if let Some(ended) = ended {
+                        let left = ended?;
+                        shell.manages(cx, |its| its.went(&asked, &left));
+                    }
+                    Ok(())
+                });
+            } else {
+                shell.does_then(
+                    deletes_keeping.clone(),
+                    window,
+                    cx,
+                    move |shell, ended, _, cx| {
+                        if let Some(ended) = ended {
+                            let left = ended?;
+                            shell.manages(cx, |its| its.went(&asked, &left));
+                        }
+                        Ok(())
+                    },
+                );
+            }
+        });
+        self.confirm_removal(
+            asks.title,
+            asks.text,
+            vec![],
+            &asks.button,
+            does,
+            window,
+            cx,
+        );
+        self.offer_option(delete_artifacts);
     }
 
     fn asks_first(
@@ -267,7 +332,11 @@ impl Shell {
         };
         let device = manages.its.shows.device;
         let is_busy = self.is_doing(|its: &ExpireThreads| its.device == device, cx)
-            || self.is_doing(|its: &DeleteThreads| its.device == device, cx);
+            || self.is_doing(|its: &DeleteThreads| its.device == device, cx)
+            || self.is_doing(
+                |its: &DeleteThreadsKeepingArtifacts| its.device == device,
+                cx,
+            );
         let is_off = is_busy || !manages.its.has_picked();
         let button = |label: &'static str, weight| {
             ui::button(label, label, weight, cx)

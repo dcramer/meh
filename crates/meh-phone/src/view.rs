@@ -577,6 +577,18 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
             })
         })
         .collect();
+    let global_artifacts: Vec<Value> = meh_client::artifact_store::global_artifacts(index, false)
+        .into_iter()
+        .map(|summary| {
+            json!({
+                "id": summary.id,
+                "name": summary.name,
+                "icon": summary.icon.as_deref().unwrap_or("layout-grid"),
+                "version": summary.latest_version,
+                "pinned": index.state.artifacts_pinned.get(&summary.id) == Some(&true),
+            })
+        })
+        .collect();
     json!({
         "heard": "view",
         "synced": synced,
@@ -585,6 +597,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         "workers": index.workers.len(),
         "pages": pages,
         "pinned_artifacts": pinned_artifacts,
+        "global_artifacts": global_artifacts,
         "page_groups": page_groups,
         "unpinned_pages_unread": unpinned_pages_unread,
         "sections": sections,

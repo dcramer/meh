@@ -6,9 +6,10 @@ use meh_link::{
         ErrorCode,
         artifacts::{
             ArtifactEvent, ArtifactInspectEvent, ClaimArtifactEval, ClaimArtifactEvalReply,
-            ClientEvalReply, MAX_EVAL_TIMEOUT_MS, ManageArtifact, ManageArtifactAction,
-            MutateArtifactState, ReadArtifact, ReadArtifactReply, ReplyArtifactEval,
-            ReportArtifactDiagnostic, UpdateArtifactFrame,
+            ClientEvalReply, DeleteArtifact, ListArtifactVersions, ListArtifactVersionsReply,
+            MAX_EVAL_TIMEOUT_MS, ManageArtifact, ManageArtifactAction, MutateArtifactState,
+            ReadArtifact, ReadArtifactReply, ReplyArtifactEval, ReportArtifactDiagnostic,
+            UpdateArtifactFrame,
         },
     },
     client::ClientError,
@@ -197,6 +198,7 @@ impl Actor {
     ) {
         if self.artifact.generation() != generation
             || self.artifact.active().map(|(_, id)| id) != Some(artifact)
+            || self.artifact.is_previewing()
         {
             return;
         }
@@ -261,6 +263,16 @@ impl Actor {
         }
         if !self.artifact.eval_allowed() {
             self.send_artifact_eval_reply(artifact, eval_id, ClientEvalReply::StoppedByUser);
+            return;
+        }
+        if self.artifact.is_previewing() {
+            self.send_artifact_eval_reply(
+                artifact,
+                eval_id,
+                ClientEvalReply::Indeterminate {
+                    reason: "user is previewing another version".to_owned(),
+                },
+            );
             return;
         }
         if self.artifact.loaded_version() != Some(version)
@@ -702,8 +714,281 @@ impl Actor {
                     && self.artifact.generation() == generation
                     && self.artifact.active().map(|(_, id)| id) == Some(artifact)
                 {
+                    self.artifact.set_preview(None);
                     self.fetch_artifact();
                 } else {
+                    self.tell_artifact();
+                }
+            }
+            Err(err) => {
+                self.toast_cant(&err.to_string());
+            }
+        }
+    }
+
+    pub(super) fn list_artifact_versions(&mut self) {
+        let Some((_, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let Some(link) = self.board.link.clone() else {
+            self.artifact
+                .set_versions_error("Not connected to gateway".to_owned());
+            self.tell_artifact();
+            return;
+        };
+        let generation = self.artifact.generation();
+        self.artifact.set_versions_loading(true);
+        self.tell_artifact();
+        let done = self.done.clone();
+        let handle = self
+            .runtime
+            .spawn(async move {
+                let res = link.tell(ListArtifactVersions { artifact }).await;
+                let _ = done.send(Done::ArtifactVersionsLoaded(generation, artifact, res));
+            })
+            .abort_handle();
+        self.artifact.set_versions_abort(Some(handle));
+    }
+
+    pub(super) fn finish_artifact_versions(
+        &mut self,
+        generation: u64,
+        artifact: ArtifactId,
+        res: Result<ListArtifactVersionsReply, ClientError>,
+    ) {
+        if self.artifact.generation() != generation
+            || self.artifact.active().map(|(_, id)| id) != Some(artifact)
+        {
+            return;
+        }
+        match res {
+            Ok(reply) => self.artifact.set_versions(reply.versions),
+            Err(err) => self.artifact.set_versions_error(err.to_string()),
+        }
+        self.tell_artifact();
+    }
+
+    pub(super) fn preview_artifact_version(&mut self, version: Option<u64>) {
+        let Some((_, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let Some(version) = version else {
+            self.artifact.set_preview_abort(None);
+            self.artifact.set_preview(None);
+            if let Some(gateway) = self.board.link.as_ref().map(|l| l.paired().gateway) {
+                self.artifact
+                    .sync_host(gateway, &mut self.board, &self.look);
+            }
+            self.push_artifact_inspect_state();
+            self.tell_artifact();
+            return;
+        };
+        let Some(link) = self.board.link.clone() else {
+            self.toast_cant("Not connected to gateway");
+            return;
+        };
+        let gateway = link.paired().gateway;
+        let known_hashes = self.board.artifacts().known_hashes_for(gateway, artifact);
+        let generation = self.artifact.generation();
+        self.clear_active_eval_for_reload(artifact, "user opened version preview");
+        self.artifact.set_preview_loading(Some(version));
+        self.tell_artifact();
+        let done = self.done.clone();
+        let handle = self
+            .runtime
+            .spawn(async move {
+                let res = link
+                    .tell(ReadArtifact {
+                        artifact,
+                        version: Some(version),
+                        known_state_rev: None,
+                        known_hashes,
+                    })
+                    .await;
+                let _ = done.send(Done::ArtifactPreviewLoaded(
+                    generation, gateway, artifact, version, res,
+                ));
+            })
+            .abort_handle();
+        self.artifact.set_preview_abort(Some(handle));
+    }
+
+    pub(super) fn finish_artifact_preview(
+        &mut self,
+        generation: u64,
+        gateway: DeviceId,
+        artifact: ArtifactId,
+        version: u64,
+        res: Result<ReadArtifactReply, ClientError>,
+    ) {
+        if self.artifact.generation() != generation
+            || self.artifact.active().map(|(_, id)| id) != Some(artifact)
+            || self.artifact.preview_loading() != Some(version)
+        {
+            return;
+        }
+        self.artifact.set_preview_loading(None);
+        match res {
+            Ok(reply) => {
+                let store = self.board.artifacts_mut();
+                let Some(files) = store.preview_files_from_reply(&reply) else {
+                    self.toast_cant("Couldn't load files for that version");
+                    self.tell_artifact();
+                    return;
+                };
+                let state = if let Some(checkpoint) = &reply.checkpoint_state {
+                    checkpoint.clone()
+                } else if let Some(entry) = store.entry(gateway, artifact)
+                    && entry.confirmed_schema_version == reply.version.state_schema_version
+                {
+                    entry.confirmed_state.clone()
+                } else {
+                    json!({})
+                };
+                self.artifact.set_preview(Some(
+                    crate::panel::artifact_view::MobileArtifactPreview {
+                        version: reply.version,
+                        files,
+                        state,
+                    },
+                ));
+                self.artifact
+                    .mount_preview(gateway, reply.summary, &self.look);
+                self.push_artifact_inspect_state();
+            }
+            Err(err) => {
+                self.toast_cant(&err.to_string());
+            }
+        }
+        self.tell_artifact();
+    }
+
+    pub(super) fn read_artifact_source(&mut self) {
+        let Some((_, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let files = if let Some(preview) = self.artifact.preview() {
+            Some(preview.files.clone())
+        } else if let Some(gateway) = self.board.link.as_ref().map(|l| l.paired().gateway) {
+            self.board.artifacts_mut().bundle_files(gateway, artifact)
+        } else {
+            None
+        };
+        let list: Vec<Value> = files
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, bytes)| {
+                json!({
+                    "name": name,
+                    "content": String::from_utf8_lossy(&bytes).into_owned(),
+                })
+            })
+            .collect();
+        self.tell(json!({
+            "heard": "artifact_source",
+            "artifact": artifact,
+            "files": list,
+        }));
+    }
+
+    pub(super) fn export_artifact_html(&mut self, include_state: bool) {
+        let Some((_, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let Some(gateway) = self.board.link.as_ref().map(|l| l.paired().gateway) else {
+            self.toast_cant("Not connected to gateway");
+            return;
+        };
+        let summary = self
+            .board
+            .artifacts()
+            .entry(gateway, artifact)
+            .and_then(|e| e.summary.clone())
+            .or_else(|| self.board.index.artifacts.get(&artifact).cloned());
+        let Some(summary) = summary else {
+            self.toast_cant("Artifact is still loading");
+            return;
+        };
+        let (files, state) = if let Some(preview) = self.artifact.preview() {
+            (preview.files.clone(), preview.state.clone())
+        } else {
+            let store = self.board.artifacts_mut();
+            let Some(files) = store.bundle_files(gateway, artifact) else {
+                self.toast_cant("Artifact files are not loaded yet");
+                return;
+            };
+            let state = store
+                .entry(gateway, artifact)
+                .map(|e| e.optimistic_state())
+                .unwrap_or_else(|| json!({}));
+            (files, state)
+        };
+        let html = meh_client::artifact_store::export_artifact_html(
+            &summary,
+            &files,
+            include_state.then_some(&state),
+        );
+        let safe_name: String = summary
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' ') {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let trimmed = safe_name.trim();
+        let filename = if trimmed.is_empty() {
+            "artifact.html".to_owned()
+        } else {
+            format!("{trimmed}.html")
+        };
+        let dir = self.home.join("downloads");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(&filename);
+        match std::fs::write(&path, html.as_bytes()) {
+            Ok(()) => {
+                self.tell(json!({
+                    "heard": "save",
+                    "path": path.to_string_lossy(),
+                }));
+            }
+            Err(err) => {
+                self.toast_cant(&format!("Couldn't export {filename}: {err}"));
+            }
+        }
+    }
+
+    pub(super) fn delete_active_artifact(&mut self) {
+        let Some((_, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let Some(link) = self.board.link.clone() else {
+            self.toast_cant("Not connected to gateway");
+            return;
+        };
+        let generation = self.artifact.generation();
+        let done = self.done.clone();
+        self.runtime.spawn(async move {
+            let res = link.tell(DeleteArtifact { artifact }).await;
+            let _ = done.send(Done::ArtifactDeleted(generation, artifact, res));
+        });
+    }
+
+    pub(super) fn finish_artifact_deleted(
+        &mut self,
+        generation: u64,
+        artifact: ArtifactId,
+        res: Result<(), ClientError>,
+    ) {
+        match res {
+            Ok(()) => {
+                if self.artifact.generation() == generation
+                    && self.artifact.active().map(|(_, id)| id) == Some(artifact)
+                {
+                    self.artifact.set_deleted(true);
                     self.tell_artifact();
                 }
             }
@@ -753,6 +1038,7 @@ impl Actor {
         action: &str,
         version: Option<u64>,
         expected_version: Option<u64>,
+        expected_state_rev: Option<u64>,
         scope_kind: Option<&str>,
         scope_id: Option<&str>,
     ) {
@@ -770,6 +1056,17 @@ impl Actor {
                     ManageArtifactAction::RestoreVersion {
                         version: v,
                         expected_version,
+                    },
+                    true,
+                    false,
+                )
+            }),
+            "restore_checkpoint" => version.map(|v| {
+                (
+                    ManageArtifactAction::RestoreCheckpoint {
+                        version: v,
+                        expected_version,
+                        expected_state_rev,
                     },
                     true,
                     false,
@@ -856,6 +1153,11 @@ impl Actor {
                 artifact: target,
                 ops,
             } => {
+                if self.artifact.is_previewing() {
+                    self.artifact
+                        .reject_request(req, "Previewing an older version (read-only)");
+                    return;
+                }
                 if target != artifact {
                     self.artifact.reject_request(req, "Artifact mismatch");
                     return;
@@ -1103,6 +1405,9 @@ impl Actor {
                 source,
                 line,
             } => {
+                if self.artifact.is_previewing() {
+                    return;
+                }
                 if let Some(link) = self.board.link.clone() {
                     self.runtime.spawn(async move {
                         let _ = link
@@ -1166,32 +1471,79 @@ impl Actor {
     pub(super) fn send_artifact_message(
         &mut self,
         id: Option<u64>,
-        thread: ThreadId,
+        thread: Option<ThreadId>,
         artifact: ArtifactId,
         name: String,
         text: String,
+        from_prompt: bool,
     ) {
         let trimmed = text.trim();
         if trimmed.is_empty() {
             return self.reply(id, Err("Message cannot be empty".into()));
         }
+        let origin = ArtifactMessageOrigin { artifact, name };
+        let Some(thread) = thread else {
+            let scope = self.board.index.artifacts.get(&artifact).map(|s| s.scope);
+            let target_thread = match scope {
+                Some(ArtifactScope::Thread(t)) => Some(t),
+                Some(ArtifactScope::Space(s)) => {
+                    self.board.index.spaces.get(&s).map(|sp| sp.thread_id)
+                }
+                _ => None,
+            };
+            let project_id = match scope {
+                Some(ArtifactScope::Project(p)) => Some(p),
+                _ => None,
+            };
+            let of = match target_thread {
+                Some(t) => Of::Thread(t),
+                None => Of::New,
+            };
+            if matches!(of, Of::New) {
+                let existing = self.board.drafts().text(&Of::New);
+                let existing_origin = self.board.drafts().artifact_origin(&Of::New);
+                if !existing.trim().is_empty()
+                    && existing_origin.is_none_or(|prev| prev.artifact != artifact)
+                {
+                    let why = "Clear or send your existing new-thread draft first";
+                    self.toast_cant(why);
+                    return self.reply(id, Err(why.into()));
+                }
+            }
+            self.board.prefill_artifact_message(&of, origin, trimmed);
+            let full_text = self.board.drafts().text(&of).to_owned();
+            self.tell_each(drafts::replaced(&self.board, &of, &full_text));
+            self.tell(drafts::artifact_origin(&self.board, &of, true));
+            if let Some(t) = target_thread {
+                self.tell(json!({"heard": "go", "thread": t}));
+            } else {
+                let proj = project_id.map(|p| p.to_string()).unwrap_or_default();
+                self.tell(json!({"heard": "start_over", "project": proj}));
+            }
+            return self.reply(id, Ok(json!({})));
+        };
         let of = Of::Thread(thread);
-        let origin = self
-            .board
-            .drafts()
-            .artifact_origin(&of)
-            .cloned()
-            .unwrap_or(ArtifactMessageOrigin { artifact, name });
-        let draft_origin = self
-            .board
-            .drafts()
-            .written(&of, trimmed, &[])
-            .ok()
-            .and_then(|written| written.origin);
+        let (final_origin, draft_origin) = if from_prompt {
+            (origin, None)
+        } else {
+            let final_origin = self
+                .board
+                .drafts()
+                .artifact_origin(&of)
+                .cloned()
+                .unwrap_or(origin);
+            let draft_origin = self
+                .board
+                .drafts()
+                .written(&of, trimmed, &[])
+                .ok()
+                .and_then(|written| written.origin);
+            (final_origin, draft_origin)
+        };
         let sent = self.page.write_artifact_message(
             &mut self.board,
             thread,
-            origin,
+            final_origin,
             trimmed,
             draft_origin,
             true,
@@ -1199,7 +1551,9 @@ impl Actor {
         if sent.is_none() {
             return self.reply(id, Err("Couldn't send message".into()));
         }
-        self.tell_each(drafts::taken(&self.board, &of, trimmed));
+        if !from_prompt {
+            self.tell_each(drafts::taken(&self.board, &of, trimmed));
+        }
         self.dirty = true;
         self.reply(id, Ok(Value::Null));
     }

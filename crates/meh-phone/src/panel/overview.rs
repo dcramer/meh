@@ -310,7 +310,13 @@ impl Overview {
         let new = listed.whats_new.as_ref();
         let new = new.map_or(&[][..], UnseenItems::things).iter();
         let mut new = new.filter(|its| !is_only_for_a_computer(its));
-        let artifacts: Vec<Value> = meh_client::artifact_store::thread_artifacts(index, on.thread)
+        let all_artifacts =
+            meh_client::artifact_store::thread_artifacts_filtered(index, on.thread, true);
+        let archived_artifacts_count = all_artifacts
+            .iter()
+            .filter(|s| s.archived_at_ms.is_some())
+            .count();
+        let artifacts: Vec<Value> = all_artifacts
             .into_iter()
             .map(|summary| {
                 let scope = match summary.scope {
@@ -326,6 +332,7 @@ impl Overview {
                     "scope": scope,
                     "version": summary.latest_version,
                     "has_errors": summary.has_errors,
+                    "archived": summary.archived_at_ms.is_some(),
                     "when": age(summary.updated_at_ms, now_ms()),
                 })
             })
@@ -338,6 +345,7 @@ impl Overview {
             "space": space.map(|(_, its)| details(index, its)),
             "subthreads": subthreads,
             "artifacts": artifacts,
+            "archived_artifacts_count": archived_artifacts_count,
             "from": from(index, listed),
             "live": rows(&made.live, listed),
             "things": rows(&made.things, listed),

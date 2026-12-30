@@ -187,6 +187,19 @@ enum Done {
         bool,
         Result<meh_proto::artifact::ArtifactSummary, ClientError>,
     ),
+    ArtifactVersionsLoaded(
+        u64,
+        meh_proto::id::ArtifactId,
+        Result<meh_link::api::artifacts::ListArtifactVersionsReply, ClientError>,
+    ),
+    ArtifactPreviewLoaded(
+        u64,
+        DeviceId,
+        meh_proto::id::ArtifactId,
+        u64,
+        Result<meh_link::api::artifacts::ReadArtifactReply, ClientError>,
+    ),
+    ArtifactDeleted(u64, meh_proto::id::ArtifactId, Result<(), ClientError>),
     ArtifactInspectEvent(
         u64,
         meh_proto::id::ArtifactId,
@@ -964,6 +977,15 @@ impl Actor {
             Done::ArtifactManaged(generation, artifact, reload_after, pin_after, res) => {
                 self.finish_artifact_managed(generation, artifact, reload_after, pin_after, res);
             }
+            Done::ArtifactVersionsLoaded(generation, artifact, res) => {
+                self.finish_artifact_versions(generation, artifact, res);
+            }
+            Done::ArtifactPreviewLoaded(generation, gateway, artifact, version, res) => {
+                self.finish_artifact_preview(generation, gateway, artifact, version, res);
+            }
+            Done::ArtifactDeleted(generation, artifact, res) => {
+                self.finish_artifact_deleted(generation, artifact, res);
+            }
             Done::ArtifactInspectEvent(generation, artifact, event) => {
                 self.finish_artifact_inspect_event(generation, artifact, event);
             }
@@ -1470,21 +1492,29 @@ impl Actor {
                 action,
                 version,
                 expected_version,
+                expected_state_rev,
                 scope_kind,
                 scope_id,
             } => self.manage_artifact(
                 &action,
                 version,
                 expected_version,
+                expected_state_rev,
                 scope_kind.as_deref(),
                 scope_id.as_deref(),
             ),
+            Ask::ArtifactListVersions => self.list_artifact_versions(),
+            Ask::ArtifactPreviewVersion { version } => self.preview_artifact_version(version),
+            Ask::ArtifactReadSource => self.read_artifact_source(),
+            Ask::ArtifactExportHtml { include_state } => self.export_artifact_html(include_state),
+            Ask::ArtifactDelete => self.delete_active_artifact(),
             Ask::SendArtifactMessage {
                 thread,
                 artifact,
                 name,
                 text,
-            } => return self.send_artifact_message(id, thread, artifact, name, text),
+                from_prompt,
+            } => return self.send_artifact_message(id, thread, artifact, name, text, from_prompt),
             Ask::Jump { typed } => self.jump(typed),
             Ask::Skills {
                 thread,

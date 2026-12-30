@@ -64,6 +64,7 @@ struct Overview: Decodable, Equatable, Sendable {
         let scope: String
         let version: Int?
         let hasErrors: Bool
+        let archived: Bool?
         let when: String
     }
 
@@ -72,6 +73,7 @@ struct Overview: Decodable, Equatable, Sendable {
     let space: Space?
     let subthreads: SubthreadsSection?
     let artifacts: [ListedArtifact]?
+    let archivedArtifactsCount: Int?
     let from: String
     let live: [ListedThing]
     let things: [ListedThing]

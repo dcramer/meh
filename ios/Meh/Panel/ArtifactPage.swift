@@ -19,6 +19,39 @@ struct ArtifactPromote: Decodable, Equatable, Sendable {
     let scopeId: String
 }
 
+struct ArtifactDiagnosticItem: Decodable, Equatable, Identifiable, Sendable {
+    let message: String
+    let source: String?
+    let line: Int?
+    var id: String { "\(message)-\(source ?? "")-\(line ?? 0)" }
+}
+
+struct ArtifactVersionItem: Decodable, Equatable, Identifiable, Sendable {
+    let version: Int
+    let note: String?
+    let stateSchemaVersion: Int
+    let hasCheckpoint: Bool
+    let when: String
+    var id: Int { version }
+}
+
+struct ArtifactPreviewState: Decodable, Equatable, Sendable {
+    let version: Int
+    let stateSchemaVersion: Int
+    let hasCheckpoint: Bool
+}
+
+struct ArtifactSourceFile: Decodable, Equatable, Identifiable, Sendable {
+    let name: String
+    let content: String
+    var id: String { name }
+}
+
+private struct ArtifactSourceHeard: Decodable {
+    let artifact: String
+    let files: [ArtifactSourceFile]
+}
+
 struct ArtifactState: Decodable, Equatable, Sendable {
     let open: Bool
     let thread: String?
@@ -27,19 +60,30 @@ struct ArtifactState: Decodable, Equatable, Sendable {
     let name: String?
     let icon: String?
     let version: Int?
+    let stateSchemaVersion: Int?
+    let stateRev: Int?
     let scopeLabel: String?
     let isThreadScoped: Bool?
+    let canKeepGlobally: Bool?
     let pinned: Bool?
     let archived: Bool?
     let deleted: Bool?
     let loading: Bool?
+    let updating: Bool?
     let error: String?
+    let diagnostics: [ArtifactDiagnosticItem]?
+    let fixPrompt: String?
     let inspecting: Bool?
     let inspectingAgent: String?
     let evalPaused: Bool?
     let conflict: ArtifactConflict?
     let promote: ArtifactPromote?
     let pinPromoteOptions: [ArtifactPromote]?
+    let versions: [ArtifactVersionItem]?
+    let versionsLoading: Bool?
+    let versionsError: String?
+    let preview: ArtifactPreviewState?
+    let previewLoading: Int?
 }
 
 @MainActor
@@ -55,6 +99,7 @@ final class ArtifactPageController {
     }
 
     var state: ArtifactState?
+    var sourceFiles: [ArtifactSourceFile] = []
     fileprivate(set) var confirmation: Confirmation?
     @ObservationIgnored private var host: PageHost?
     @ObservationIgnored private weak var container: ArtifactPageContainer?
@@ -68,6 +113,12 @@ final class ArtifactPageController {
     func handle(data: Data) {
         if let decoded = Gateway.read(ArtifactState.self, from: data) {
             state = decoded.open ? decoded : nil
+        }
+    }
+
+    func handle(source data: Data) {
+        if let decoded = Gateway.read(ArtifactSourceHeard.self, from: data) {
+            sourceFiles = decoded.files
         }
     }
 
@@ -199,12 +250,54 @@ final class ArtifactPageController {
         }
     }
 
-    func manage(action: String, version: Int? = nil, expectedVersion: Int? = nil, scopeKind: String? = nil, scopeId: String? = nil) {
+    func manage(
+        action: String,
+        version: Int? = nil,
+        expectedVersion: Int? = nil,
+        expectedStateRev: Int? = nil,
+        scopeKind: String? = nil,
+        scopeId: String? = nil
+    ) {
         var payload: [String: Any] = ["ask": "artifact_manage", "action": action]
         if let version { payload["version"] = version }
         if let expectedVersion { payload["expected_version"] = expectedVersion }
+        if let expectedStateRev { payload["expected_state_rev"] = expectedStateRev }
         if let scopeKind { payload["scope_kind"] = scopeKind }
         if let scopeId { payload["scope_id"] = scopeId }
+        gateway?.tell(payload)
+    }
+
+    func listVersions() {
+        gateway?.tell(["ask": "artifact_list_versions"])
+    }
+
+    func previewVersion(_ version: Int?) {
+        var payload: [String: Any] = ["ask": "artifact_preview_version"]
+        if let version { payload["version"] = version }
+        gateway?.tell(payload)
+    }
+
+    func readSource() {
+        gateway?.tell(["ask": "artifact_read_source"])
+    }
+
+    func exportHtml(includeState: Bool) {
+        gateway?.tell(["ask": "artifact_export_html", "include_state": includeState])
+    }
+
+    func deleteActive() {
+        gateway?.tell(["ask": "artifact_delete"])
+    }
+
+    func sendMessage(thread: String?, artifact: String, name: String, text: String) {
+        var payload: [String: Any] = [
+            "ask": "send_artifact_message",
+            "artifact": artifact,
+            "name": name,
+            "text": text,
+            "from_prompt": true,
+        ]
+        if let thread { payload["thread"] = thread }
         gateway?.tell(payload)
     }
 
@@ -325,6 +418,18 @@ struct ArtifactPage: View {
     let back: () -> Void
     var onStartThread: ((String?) -> Void)? = nil
     @State private var showPinPromote = false
+    @State private var showErrorDetails = false
+    @State private var showHistory = false
+    @State private var showSource = false
+    @State private var selectedSourceFile: String?
+    @State private var showExportDialog = false
+    @State private var exportIncludeState = false
+    @State private var showDeleteConfirm = false
+    @State private var pendingRestore: ArtifactVersionItem?
+    @State private var restoreCandidate: ArtifactVersionItem?
+    @State private var showPromptSheet = false
+    @State private var promptTitle = "Ask about artifact"
+    @State private var promptText = ""
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -340,6 +445,14 @@ struct ArtifactPage: View {
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(title: title, subtitle: state?.scopeLabel, back: back) {
+                if state?.updating == true {
+                    Text("Updating")
+                        .font(.note)
+                        .foregroundStyle(look.quiet)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(look.raise, in: Capsule())
+                }
                 if thread == nil, state?.deleted != true, let onStartThread {
                     PlainButton(words: "Start a thread") {
                         onStartThread(state?.project)
@@ -348,14 +461,31 @@ struct ArtifactPage: View {
                 }
                 if let current = state, current.deleted != true {
                     Menu {
-                        if let version = current.version, version > 1 {
-                            Button("Restore version \(version - 1)") {
-                                gateway.artifact.manage(action: "restore_version", version: version - 1, expectedVersion: version)
-                            }
+                        Button("Ask") {
+                            promptTitle = "Ask about artifact"
+                            promptText = ""
+                            showPromptSheet = true
+                        }
+                        Button("Version history…") {
+                            gateway.artifact.listVersions()
+                            showHistory = true
+                        }
+                        Button("View source") {
+                            gateway.artifact.readSource()
+                            showSource = true
+                        }
+                        Button("Export HTML…") {
+                            exportIncludeState = false
+                            showExportDialog = true
                         }
                         if let promote = current.promote {
                             Button(promote.label) {
                                 gateway.artifact.manage(action: "promote", scopeKind: promote.scopeKind, scopeId: promote.scopeId)
+                            }
+                        }
+                        if current.canKeepGlobally == true {
+                            Button("Keep globally") {
+                                gateway.artifact.manage(action: "promote", scopeKind: "global", scopeId: "")
                             }
                         }
                         if current.pinned == true {
@@ -382,6 +512,9 @@ struct ArtifactPage: View {
                         } else {
                             Button("Archive") { gateway.artifact.manage(action: "archive") }
                         }
+                        Button("Delete…", role: .destructive) {
+                            showDeleteConfirm = true
+                        }
                     } label: {
                         Icon(name: "ellipsis", size: 18)
                             .foregroundStyle(look.quiet)
@@ -391,6 +524,68 @@ struct ArtifactPage: View {
                     .accessibilityLabel("Artifact actions")
                 }
                 if let buttons { buttons }
+            }
+            if let preview = state?.preview {
+                banner("Previewing v\(preview.version) · Read-only") {
+                    HStack(spacing: 8) {
+                        PlainButton(words: "Back to latest") {
+                            gateway.artifact.previewVersion(nil)
+                        }
+                        PlainButton(words: "Restore…") {
+                            restoreCandidate = ArtifactVersionItem(
+                                version: preview.version,
+                                note: nil,
+                                stateSchemaVersion: preview.stateSchemaVersion,
+                                hasCheckpoint: preview.hasCheckpoint,
+                                when: ""
+                            )
+                        }
+                    }
+                }
+            }
+            if state?.preview == nil, let diags = state?.diagnostics, !diags.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(look.failed)
+                            .frame(width: 7, height: 7)
+                        Text(diags.count > 1 ? "\(diags[0].message) (+\(diags.count - 1) more)" : diags[0].message)
+                            .font(.note)
+                            .foregroundStyle(look.text)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Button(showErrorDetails ? "Hide" : "Details") {
+                            showErrorDetails.toggle()
+                        }
+                        .font(.note)
+                        .foregroundStyle(look.quiet)
+                        PlainButton(words: "Fix") {
+                            promptTitle = "Fix artifact"
+                            promptText = state?.fixPrompt ?? ""
+                            showPromptSheet = true
+                        }
+                    }
+                    if showErrorDetails {
+                        ForEach(diags) { diag in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(diag.message)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(look.text)
+                                if let src = diag.source, !src.isEmpty {
+                                    Text(diag.line.map { "\(src):\($0)" } ?? src)
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(look.quiet)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(6)
+                            .background(look.ink, in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(look.raise)
             }
             if state?.inspecting == true {
                 let agent = state?.inspectingAgent
@@ -453,6 +648,209 @@ struct ArtifactPage: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Thread artifacts stay inside one thread. Promote “\(title)” to keep it in the sidebar.")
+        }
+        .confirmationDialog(
+            "Delete “\(title)”?",
+            isPresented: $showDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Delete artifact", role: .destructive) {
+                gateway.artifact.deleteActive()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This artifact, its version history, and saved data are gone for good.")
+        }
+        .confirmationDialog(
+            restoreCandidate.map { "Restore version \($0.version)?" } ?? "",
+            isPresented: Binding(get: { restoreCandidate != nil }, set: { if !$0 { restoreCandidate = nil } }),
+            titleVisibility: .visible,
+            presenting: restoreCandidate
+        ) { ver in
+            let currentSchema = state?.stateSchemaVersion ?? 1
+            let latestVersion = state?.version
+            let currentRev = state?.stateRev
+            let schemaDiffers = ver.stateSchemaVersion != currentSchema
+            if !schemaDiffers {
+                Button("Restore code only") {
+                    gateway.artifact.manage(action: "restore_version", version: ver.version, expectedVersion: latestVersion)
+                    restoreCandidate = nil
+                }
+            }
+            if ver.hasCheckpoint {
+                Button("Restore code & data") {
+                    gateway.artifact.manage(
+                        action: "restore_checkpoint",
+                        version: ver.version,
+                        expectedVersion: latestVersion,
+                        expectedStateRev: currentRev
+                    )
+                    restoreCandidate = nil
+                }
+            }
+            Button("Cancel", role: .cancel) { restoreCandidate = nil }
+        } message: { ver in
+            let currentSchema = state?.stateSchemaVersion ?? 1
+            if ver.stateSchemaVersion != currentSchema && !ver.hasCheckpoint {
+                Text("Version \(ver.version) uses schema v\(ver.stateSchemaVersion) (current is v\(currentSchema)) and has no saved data checkpoint to restore.")
+            } else if ver.stateSchemaVersion != currentSchema {
+                Text("Saved data schema changed (v\(ver.stateSchemaVersion) → v\(currentSchema)), so code-only restore isn't safe.")
+            } else if ver.hasCheckpoint {
+                Text("Restore code from v\(ver.version) (keeping your current saved data), or restore both code and saved data from its checkpoint.")
+            } else {
+                Text("Restore code from v\(ver.version). Your current saved data stays as is.")
+            }
+        }
+        .sheet(isPresented: $showHistory, onDismiss: {
+            if let next = pendingRestore {
+                pendingRestore = nil
+                restoreCandidate = next
+            }
+        }) {
+            NavigationStack {
+                List {
+                    if state?.versionsLoading == true && (state?.versions ?? []).isEmpty {
+                        ProgressView()
+                    } else if let err = state?.versionsError {
+                        Text(err).foregroundStyle(look.failed)
+                    } else {
+                        ForEach(state?.versions ?? []) { ver in
+                            let isCurrent = ver.version == state?.version
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text("v\(ver.version)").font(.headline)
+                                        if isCurrent {
+                                            Text("Current").font(.caption).foregroundStyle(look.quiet)
+                                        }
+                                    }
+                                    if let note = ver.note, !note.isEmpty {
+                                        Text(note).font(.subheadline)
+                                    }
+                                    Text(
+                                        ["schema v\(ver.stateSchemaVersion)", ver.hasCheckpoint ? "checkpoint" : "", ver.when]
+                                            .filter { !$0.isEmpty }
+                                            .joined(separator: " · ")
+                                    )
+                                    .font(.caption)
+                                    .foregroundStyle(look.quiet)
+                                }
+                                Spacer()
+                                if !isCurrent {
+                                    Button("Preview") {
+                                        gateway.artifact.previewVersion(ver.version)
+                                        showHistory = false
+                                    }
+                                    .buttonStyle(.bordered)
+                                    Button("Restore") {
+                                        pendingRestore = ver
+                                        showHistory = false
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                }
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("Version history")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close") { showHistory = false }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showSource) {
+            NavigationStack {
+                let files = gateway.artifact.sourceFiles
+                let current = files.first(where: { $0.name == selectedSourceFile }) ?? files.first
+                VStack(spacing: 0) {
+                    if files.count > 1 {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(files) { file in
+                                    Button(file.name) {
+                                        selectedSourceFile = file.name
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                        }
+                    }
+                    ScrollView {
+                        Text(current?.content ?? "No source files loaded.")
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(14)
+                            .textSelection(.enabled)
+                    }
+                }
+                .navigationTitle(current?.name ?? "Source")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close") { showSource = false }
+                    }
+                    if let content = current?.content {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Copy") { UIPasteboard.general.string = content }
+                        }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showExportDialog) {
+            NavigationStack {
+                Form {
+                    Toggle("Include current saved data", isOn: $exportIncludeState)
+                    Text("Exports a standalone HTML file with local assets inlined.")
+                        .font(.footnote)
+                        .foregroundStyle(look.quiet)
+                }
+                .navigationTitle("Export HTML")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { showExportDialog = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Export") {
+                            gateway.artifact.exportHtml(includeState: exportIncludeState)
+                            showExportDialog = false
+                        }
+                    }
+                }
+            }
+            .presentationDetents([.height(240)])
+        }
+        .sheet(isPresented: $showPromptSheet) {
+            NavigationStack {
+                VStack(spacing: 12) {
+                    TextEditor(text: $promptText)
+                        .font(.control)
+                        .padding(8)
+                        .background(look.raise, in: RoundedRectangle(cornerRadius: 8))
+                        .padding(.horizontal, 14)
+                    Spacer()
+                }
+                .padding(.top, 12)
+                .navigationTitle(promptTitle)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { showPromptSheet = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Send") {
+                            let trimmed = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else { return }
+                            gateway.artifact.sendMessage(thread: thread, artifact: artifactId, name: title, text: trimmed)
+                            showPromptSheet = false
+                        }
+                        .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+            .presentationDetents([.medium])
         }
         .onAppear { gateway.artifact.open(thread: thread, artifact: artifactId) }
         .onDisappear { gateway.artifact.closePanel() }

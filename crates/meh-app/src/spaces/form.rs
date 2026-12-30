@@ -579,6 +579,7 @@ impl SpaceForm {
             label: label.into(),
             icon: None,
             on,
+            danger: false,
             run,
         }
     }
