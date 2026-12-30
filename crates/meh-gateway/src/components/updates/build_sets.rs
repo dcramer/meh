@@ -274,6 +274,14 @@ pub fn say(error: impl ToString) -> GatewayError {
     RpcError::from(error.to_string()).into()
 }
 
+fn no_longer_needed() -> GatewayError {
+    RpcError::new(
+        RpcErrorKind::Gone,
+        "the gateway doesn't need that one any more",
+    )
+    .into()
+}
+
 fn put(step: &mut Step, which: &'static str, held: Option<Held>) -> Result<()> {
     set(
         step.tx(),
@@ -461,7 +469,7 @@ fn look_for(gateway: &Gateway, sum: &str) -> Result<Look> {
         }
         let bringing = sets.bringing.as_ref();
         let build = bringing.and_then(|it| it.wanted.iter().find(|build| build.sum == sum));
-        let build = build.ok_or_else(|| say("the gateway doesn't need that one any more"))?;
+        let build = build.ok_or_else(no_longer_needed)?;
         Ok(Look::Takes {
             build: Box::new(build.clone()),
             folder: sets.folder.clone(),
@@ -608,7 +616,7 @@ pub async fn take_stream(
                     .is_some_and(|it| it.held.set.has(&build))
         });
         if !still_wanted {
-            return Err(say("the gateway doesn't need that one any more"));
+            return Err(no_longer_needed());
         }
         let at = block_in_place(|| {
             unpacker.push(&chunk, |bytes| {
@@ -660,7 +668,7 @@ async fn commit_brought(
         let to = sets.folder.join(on_disk(&build.file, &build.sum));
         let bringing = sets.bringing.as_mut();
         let it = bringing.filter(|it| it.held.set.has(build));
-        let it = it.ok_or_else(|| say("the gateway doesn't need that one any more"))?;
+        let it = it.ok_or_else(no_longer_needed)?;
         block_in_place(|| std::fs::rename(file.path(), to))?;
         it.held.kept.files.insert(build.file.clone());
         (it.at, it.heard) = (0, Instant::now());
