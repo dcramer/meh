@@ -54,7 +54,10 @@ mod tests {
             fs::write(&file, &list).unwrap();
         }
         let kept = fs::read_to_string(&file).unwrap_or_default();
-        assert_eq!(kept, list, "{LIST} is older. {WRITE}=1 writes it");
+        assert_eq!(
+            kept, list,
+            "{LIST} is older. mise types (or {WRITE}=1) writes it"
+        );
     }
 
     #[test]

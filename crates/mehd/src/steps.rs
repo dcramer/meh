@@ -27,22 +27,59 @@ pub fn list() -> Result<String, meh_daemon_common::migrate::MigrateError> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::Path};
+    use std::{collections::BTreeMap, fs, path::Path};
 
     const WRITE: &str = "MEH_WRITE_TYPES";
     const LIST: &str = "src/steps.txt";
+
+    fn can_append_only(kept: &str, list: &str) -> bool {
+        let mut by_db = BTreeMap::<&str, Vec<&str>>::new();
+        for line in list.lines().filter(|line| !line.is_empty()) {
+            let Some((db, _)) = line.split_once(' ') else {
+                return false;
+            };
+            by_db.entry(db).or_default().push(line);
+        }
+        let mut kept_by_db = BTreeMap::<&str, Vec<&str>>::new();
+        for line in kept.lines().filter(|line| !line.is_empty()) {
+            let Some((db, _)) = line.split_once(' ') else {
+                return false;
+            };
+            kept_by_db.entry(db).or_default().push(line);
+        }
+        kept_by_db.into_iter().all(|(db, old_lines)| {
+            by_db
+                .get(db)
+                .is_some_and(|new_lines| new_lines.starts_with(&old_lines))
+        })
+    }
 
     #[test]
     fn steps_that_shipped_stay_as_they_were() {
         let list = super::list().unwrap();
         let file = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join(LIST);
-        if std::env::var_os(WRITE).is_some() {
-            fs::write(&file, &list).unwrap();
-        }
         let kept = fs::read_to_string(&file).unwrap_or_default();
+        if std::env::var_os(WRITE).is_some() && can_append_only(&kept, &list) {
+            fs::write(&file, &list).unwrap();
+            return;
+        }
         assert_eq!(
             kept, list,
-            "add a step instead of changing one. {WRITE}=1 writes {LIST}"
+            "add a step instead of changing one. mise types (or {WRITE}=1) appends new steps to {LIST}"
         );
+    }
+
+    #[test]
+    fn append_only_guard_refuses_changed_or_removed_shipped_steps() {
+        let before = "threads 1 aaa one\nthreads 2 bbb two\ngateway 1 ccc init\n";
+        let appended = "threads 1 aaa one\nthreads 2 bbb two\nthreads 3 ddd three\ngateway 1 ccc init\ngateway 2 eee more\n";
+        let mutated = "threads 1 aaa one\nthreads 2 xxx two\ngateway 1 ccc init\n";
+        let removed = "threads 1 aaa one\ngateway 1 ccc init\n";
+        let dropped_db = "threads 1 aaa one\nthreads 2 bbb two\n";
+        assert!(can_append_only(before, before));
+        assert!(can_append_only(before, appended));
+        assert!(!can_append_only(before, mutated));
+        assert!(!can_append_only(before, removed));
+        assert!(!can_append_only(before, dropped_db));
     }
 }
