@@ -6,7 +6,9 @@ use crate::test_harness::{Adds, Bench, Laptop, Worker, acme::Acme, connector};
 use meh_link::{
     api::{
         ConnectorsThere, Report, Scope,
-        connectors::{GetConnector, RemoveConnector, TryConnector},
+        connectors::{
+            GetConnector, LONGEST_DOMAIN, LONGEST_MAILBOX, RemoveConnector, TryConnector,
+        },
     },
     shared::Connector,
 };

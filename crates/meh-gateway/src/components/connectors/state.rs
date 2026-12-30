@@ -10,7 +10,7 @@ use meh_link::{
         ConnectorSignIn, ConnectorUse, Index, News, WorkerInfo,
         connectors::{
             Act, ConnectorPage, ConnectorState, Failed, How, Key, KeyGoes, OnADevice, Trouble,
-            WayIn,
+            WayIn, is_connector_address,
         },
     },
     placement,
@@ -35,8 +35,6 @@ const LONGEST_PRINTED: usize = 8 * 1024;
 const LONGEST_SUM: usize = 200;
 const MOST_SCOPES: usize = 200;
 const LONGEST_WHO: usize = 100;
-const LONGEST_MAILBOX: usize = 64;
-const LONGEST_DOMAIN: usize = 100;
 
 pub fn cleaned(info: &mut WorkerInfo, settings: &Settings) {
     let runs_there = |id: &ConnectorId| {
@@ -326,7 +324,7 @@ fn how(its: &ConnectorUse) -> How {
 
 fn signed_in(whose: ToolOwner, its: &ConnectorSignIn) -> WayIn {
     let who = its.who.clone().filter(|who| match whose {
-        ToolOwner::Connector(_) => is_an_address(who),
+        ToolOwner::Connector(_) => is_connector_address(who),
         ToolOwner::Extension(_) => is_a_name(who),
     });
     match its.is_over {
@@ -374,20 +372,6 @@ fn shown_as(server: &McpServer, secret: &str) -> String {
 fn is_a_name(who: &str) -> bool {
     let length = who.chars().count();
     (1..=LONGEST_WHO).contains(&length) && text_sanitize::on_one_line(who) == who
-}
-
-fn is_an_address(who: &str) -> bool {
-    let Some((mailbox, domain)) = who.split_once('@') else {
-        return false;
-    };
-    let is_in_a_mailbox = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-/=?^_`{|}~.".contains(c);
-    let is_in_a_label = |c: char| c.is_ascii_alphanumeric() || c == '-';
-    let is_a_label = |label: &str| !label.is_empty() && label.chars().all(is_in_a_label);
-    (1..=LONGEST_MAILBOX).contains(&mailbox.len())
-        && mailbox.chars().all(is_in_a_mailbox)
-        && domain.len() <= LONGEST_DOMAIN
-        && domain.contains('.')
-        && domain.split('.').all(is_a_label)
 }
 
 pub fn show_each(view: &mut View) {

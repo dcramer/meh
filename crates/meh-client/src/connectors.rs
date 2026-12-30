@@ -221,20 +221,46 @@ fn drawn(
 }
 
 fn unheard_of(index: &Index, id: ToolOwner, connector: &Connector) -> ConnectorState {
-    let is_signed_in = match id {
-        ToolOwner::Connector(id) => index.sign_ins.contains_key(&id),
-        ToolOwner::Extension(id) => index.state.is_signed_in(id),
-    };
     let signs_in = matches!(connector.server, McpServer::Http { sign_in: true, .. });
-    ConnectorState {
-        way_in: match (signs_in, is_signed_in) {
-            (false, _) => api::WayIn::Nothing,
-            (true, false) => api::WayIn::NotSignedIn,
-            (true, true) => api::WayIn::SignedIn {
-                who: None,
-                since_ms: None,
-            },
+    let (way_in, can) = match id {
+        ToolOwner::Connector(id) => match index.sign_ins.get(&id) {
+            Some(sign_in) if sign_in.is_over => (
+                api::WayIn::Expired {
+                    who: sign_in
+                        .who
+                        .clone()
+                        .filter(|who| api::is_connector_address(who)),
+                },
+                vec![api::Act::SignIn],
+            ),
+            Some(sign_in) => (
+                api::WayIn::SignedIn {
+                    who: sign_in
+                        .who
+                        .clone()
+                        .filter(|who| api::is_connector_address(who)),
+                    since_ms: sign_in.since_ms,
+                },
+                vec![],
+            ),
+            None if signs_in => (api::WayIn::NotSignedIn, vec![api::Act::SignIn]),
+            None => (api::WayIn::Nothing, vec![]),
         },
+        ToolOwner::Extension(id) => match (signs_in, index.state.is_signed_in(id)) {
+            (false, _) => (api::WayIn::Nothing, vec![]),
+            (true, false) => (api::WayIn::NotSignedIn, vec![api::Act::SignIn]),
+            (true, true) => (
+                api::WayIn::SignedIn {
+                    who: None,
+                    since_ms: None,
+                },
+                vec![],
+            ),
+        },
+    };
+    ConnectorState {
+        way_in,
+        can,
         leads_to: LeadsTo::just_as_it_is(&connector.server),
         ..ConnectorState::default()
     }
@@ -969,5 +995,47 @@ mod tests {
         let row = row_of(&index, whose).unwrap();
         assert_eq!(row.wants_sign_in, Some("Not signed in"));
         assert_eq!(row.host.as_deref(), Some("acme.dev"));
+    }
+
+    #[test]
+    fn fallback_sign_ins_report_expiry_and_only_show_email_identities() {
+        let mut index = Index::default();
+        let id = ConnectorId::made_at(1);
+        let connector = Connector {
+            name: "Linear".into(),
+            server: McpServer::Http {
+                url: "https://mcp.linear.app/mcp".into(),
+                secrets: Default::default(),
+                sign_in: true,
+            },
+            used_in: ProjectScope::default(),
+        };
+        index.state.connectors.insert(id, connector.clone());
+        index.sign_ins.insert(
+            id,
+            meh_link::api::ConnectorSignIn {
+                who: Some("Alice Example".into()),
+                since_ms: Some(10),
+                is_over: true,
+                ..Default::default()
+            },
+        );
+        let expired_name = row(&index, id, &connector);
+        assert_eq!(expired_name.wants_sign_in, Some(EXPIRED));
+        assert!(expired_name.waits_for_a_sign_in());
+        assert_eq!(expired_name.way_in.about, "");
+        assert_eq!(expired_name.way_in.acts, [Act::SignInAgain]);
+
+        index.sign_ins.insert(
+            id,
+            meh_link::api::ConnectorSignIn {
+                who: Some("alice@example.com".into()),
+                since_ms: Some(10),
+                is_over: true,
+                ..Default::default()
+            },
+        );
+        let expired_email = row(&index, id, &connector);
+        assert_eq!(expired_email.way_in.about, "alice@example.com");
     }
 }

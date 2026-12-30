@@ -66,6 +66,23 @@ pub struct ConnectorState {
 pub const CANT_SIGN_IN: &str = "This build of meh can't sign in";
 pub const EXPIRED: &str = "Expired";
 
+pub const LONGEST_MAILBOX: usize = 64;
+pub const LONGEST_DOMAIN: usize = 100;
+
+pub fn is_connector_address(who: &str) -> bool {
+    let Some((mailbox, domain)) = who.split_once('@') else {
+        return false;
+    };
+    let is_in_a_mailbox = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-/=?^_`{|}~.".contains(c);
+    let is_in_a_label = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    let is_a_label = |label: &str| !label.is_empty() && label.chars().all(is_in_a_label);
+    (1..=LONGEST_MAILBOX).contains(&mailbox.len())
+        && mailbox.chars().all(is_in_a_mailbox)
+        && domain.len() <= LONGEST_DOMAIN
+        && domain.contains('.')
+        && domain.split('.').all(is_a_label)
+}
+
 impl ConnectorState {
     pub fn wants_sign_in(&self, cant_sign_in: bool) -> Option<&'static str> {
         match self.way_in {
@@ -76,6 +93,17 @@ impl ConnectorState {
             WayIn::SignedIn { .. } if self.can.contains(&Act::SignIn) => Some(EXPIRED),
             WayIn::TurnedAway => Some("Needs sign-in"),
             _ => None,
+        }
+    }
+
+    pub fn sign_in_needs_attention(&self, cant_sign_in: bool) -> bool {
+        let Some(prompt) = self.wants_sign_in(cant_sign_in) else {
+            return false;
+        };
+        match self.way_in {
+            WayIn::NotSignedIn => self.has_answered && prompt != CANT_SIGN_IN,
+            WayIn::SignedOut => false,
+            _ => true,
         }
     }
 }
