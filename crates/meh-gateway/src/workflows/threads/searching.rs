@@ -39,7 +39,6 @@ pub fn searches_in_group(
         legacy_chats::resolve_targets(&view, &mut search);
         let state = &view.index().state;
         let in_group_of = in_group_of.map(|target| state.resolve_target(target));
-        let shows_spaces = knows_spaces && (in_group_of.is_none() || state.advanced.spaces);
         let mut wanted_by_worker: std::collections::BTreeMap<DeviceId, BTreeSet<ThreadTarget>> =
             std::collections::BTreeMap::new();
         let mut other_on_worker: BTreeSet<DeviceId> = BTreeSet::new();
@@ -47,7 +46,7 @@ pub fn searches_in_group(
             if its.is_hidden_automation() {
                 continue;
             }
-            let matches = its.target.is_shown_if(shows_spaces)
+            let matches = its.target.is_shown_if(knows_spaces)
                 && search.matches_target(its.target)
                 && in_group_of
                     .is_none_or(|group_of| placement::shares_a_group(state, group_of, its.target));
@@ -84,11 +83,9 @@ pub fn searches_in_group(
                         let view = core.view();
                         let state = &view.index().state;
                         let threads = &view.index().threads;
-                        let shows_spaces =
-                            knows_spaces && (in_group_of.is_none() || state.advanced.spaces);
                         let is_its = |its: &Listed| its.worker == worker;
                         let is_shown = |its: &Listed| {
-                            its.target.is_shown_if(shows_spaces) && !its.is_hidden_automation()
+                            its.target.is_shown_if(knows_spaces) && !its.is_hidden_automation()
                         };
                         let is_wanted = |its: &Listed| {
                             search.matches_target(its.target)

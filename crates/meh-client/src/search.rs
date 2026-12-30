@@ -22,7 +22,6 @@ const MOST_IN_A_PROJECT: usize = 50;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Typed {
-    knows_spaces: bool,
     pub words: String,
     pub target: Option<ThreadTarget>,
     pub file: Option<String>,
@@ -31,10 +30,7 @@ pub struct Typed {
 
 impl Typed {
     pub fn read(index: &Index, typed: &str) -> Self {
-        let mut read = Self {
-            knows_spaces: index.state.advanced.spaces,
-            ..Self::default()
-        };
+        let mut read = Self::default();
         let mut words = vec![];
         for word in typed.split_whitespace() {
             if let Some(name) = word.strip_prefix("in:") {
@@ -61,7 +57,7 @@ impl Typed {
             space: self.target.and_then(|it| it.space()),
             kind: None,
             file: self.file.clone(),
-            knows_spaces: self.knows_spaces,
+            knows_spaces: true,
             knows_chats: true,
         })
     }
@@ -77,7 +73,7 @@ impl Typed {
             project: self.target.and_then(|it| it.project()),
             chat: self.target.and_then(|it| it.chat()),
             limit: Some(self.most_threads()),
-            knows_spaces: self.knows_spaces,
+            knows_spaces: true,
             knows_chats: true,
         })
     }
@@ -415,7 +411,7 @@ pub(crate) mod tests {
             space: None,
             kind: None,
             file: Some("src/due.rs".into()),
-            knows_spaces: false,
+            knows_spaces: true,
             knows_chats: true,
         };
         assert_eq!(search, Some(expected));

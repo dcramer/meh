@@ -16,12 +16,11 @@ use meh_client::{
 use meh_client_mock::Scenario;
 use meh_link::{
     api::{
-        Index, Listed, SpaceSummary, WorkerInfo, family, settings::Change, spaces::valid_name,
-        threads::ArchiveThread,
+        Index, Listed, SpaceSummary, WorkerInfo, family, spaces::valid_name, threads::ArchiveThread,
     },
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{ChatRoom, Device, Project, limits::LimitChange},
+    shared::{ChatRoom, Device, Project},
 };
 use meh_proto::{
     event::Archived,
@@ -44,22 +43,6 @@ fn named(shell: &Shell, name: &str, cx: &App) -> Option<(SpaceId, SpaceSummary)>
 }
 
 impl Its {
-    async fn spaces(&self, on: bool, cx: &mut AsyncApp) {
-        self.does(cx, |shell, _, cx| {
-            shell.change(
-                Change::Advanced {
-                    limit: LimitChange::Spaces(on),
-                    from: None,
-                },
-                cx,
-            );
-        });
-        self.waits("Spaces setting", cx, |shell, cx| {
-            shell.hub.read(cx).index.state.advanced.spaces == on
-        })
-        .await;
-    }
-
     fn does<T>(
         &self,
         cx: &mut AsyncApp,
@@ -122,72 +105,6 @@ impl Its {
             }
         }
     }
-}
-
-#[test]
-fn switching_spaces_off_and_on_keeps_threads_and_tabs() {
-    let name = "spaces::tests::switching_spaces_off_and_on_keeps_threads_and_tabs";
-    runs_in_a_window(name, Scenario::Spaces, async |shell, window, cx| {
-        let its = Its { shell, window };
-        let (_, home) = its.opens("Home", cx).await;
-        its.spaces(false, cx).await;
-        its.does(cx, |shell, window, cx| {
-            assert!(matches!(shell.at, At::New(_)));
-            assert_eq!(named(shell, "Home", cx).unwrap().1.thread_id, home);
-            shell.go(At::Thread(home), window, cx);
-            shell.new_space(window, cx);
-            assert!(matches!(shell.at, At::New(_)) && shell.setup.is_none());
-        });
-        its.spaces(true, cx).await;
-        its.does(cx, |shell, window, cx| shell.new_space(window, cx));
-        its.spaces(false, cx).await;
-        its.does(cx, |shell, _, _| assert!(shell.setup.is_none()));
-        its.does(cx, |shell, window, cx| {
-            shell.show_jump(window, cx);
-            let Some(Overlay::List(list)) = &shell.over else {
-                panic!("Jump is open");
-            };
-            list.field.as_ref().unwrap().update(cx, |field, cx| {
-                field.set_value("boiler", window, cx);
-            });
-            shell.search_typed(cx);
-        });
-        its.waits("search without Spaces", cx, |shell, _| {
-            let Some(Overlay::List(list)) = &shell.over else {
-                return false;
-            };
-            list.search.as_ref().is_some_and(|search| search.is_done())
-        })
-        .await;
-        let finds_home = |shell: &Shell, cx: &App| {
-            shell
-                .jump_lines("boiler", cx)
-                .iter()
-                .any(|line| line.title == "Home")
-        };
-        its.does(cx, |shell, _, cx| assert!(!finds_home(shell, cx)));
-        its.spaces(true, cx).await;
-        its.waits("a message from Home", cx, finds_home).await;
-        its.does(cx, |shell, window, cx| {
-            shell.leave_over(window, cx);
-        });
-        let (_, launch) = its.opens("Launch", cx).await;
-        let child = its.does(cx, |shell, window, cx| {
-            let child = family(&shell.hub.read(cx).index.threads, launch)[0];
-            shell.go(At::Thread(child), window, cx);
-            child
-        });
-        its.spaces(false, cx).await;
-        its.does(cx, |shell, window, cx| {
-            assert_eq!(shell.at, At::Thread(child));
-            shell.new_thread(window, cx);
-        });
-        its.spaces(true, cx).await;
-        its.does(cx, |shell, _, cx| {
-            let tabs = shell.tabs_of_thread(launch, shell.hub.read(cx)).unwrap();
-            assert!(tabs.has_subthread(child));
-        });
-    });
 }
 
 #[test]
@@ -694,10 +611,6 @@ fn promote_to_space_eligibility_name_and_draft() {
         |_| {},
     );
 
-    assert!(!can_promote_to_space(&index, project_thread));
-    assert!(!can_promote_to_space(&index, chat_thread));
-
-    index.state.advanced.spaces = true;
     assert!(can_promote_to_space(&index, project_thread));
     assert!(can_promote_to_space(&index, chat_thread));
     assert!(!can_promote_to_space(&index, child_thread));
@@ -742,7 +655,6 @@ fn promote_to_space_eligibility_name_and_draft() {
 #[test]
 fn promoted_new_space_prefills_title_group_device_and_links() {
     let mut index = Index::default();
-    index.state.advanced.spaces = true;
 
     let atlas = DeviceId::made_at(1);
     let work_box = DeviceId::made_at(2);
@@ -1000,23 +912,6 @@ fn promote_to_space_menu_prefill_and_seeded_draft() {
                 "hidden for existing spaces"
             );
         });
-
-        its.spaces(false, cx).await;
-        its.does(cx, |shell, window, cx| {
-            assert!(
-                !menu_titles(shell, project_thread, window, cx)
-                    .iter()
-                    .any(|t| t == "Promote to Space…"),
-                "hidden when experimental Spaces is off"
-            );
-            assert!(
-                !menu_titles(shell, chat_thread, window, cx)
-                    .iter()
-                    .any(|t| t == "Promote to Space…"),
-                "hidden for chat when experimental Spaces is off"
-            );
-        });
-        its.spaces(true, cx).await;
 
         its.does(cx, |shell, window, cx| {
             shell.show_thread_menu(project_thread, point(px(20.), px(20.)), window, cx);

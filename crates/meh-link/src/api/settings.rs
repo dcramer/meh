@@ -804,28 +804,26 @@ impl Grouped {
 }
 
 #[test]
-fn spaces_are_opt_in_and_only_saved_when_on() {
+fn spaces_limit_from_an_older_app_is_refused_and_old_settings_load_cleanly() {
     use crate::shared::limits::SystemLimits;
     use serde_json::json;
 
     let mut state = State::default();
-    assert!(!state.advanced.spaces);
-    for (on, audit) in [(true, "turned Spaces on"), (false, "turned Spaces off")] {
+    for on in [true, false] {
         let wire = json!({"type": "advanced", "limit": {"spaces": on}});
         let change: Change = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(json!(change), wire);
-        assert_eq!(change.describe(&state), audit);
-        change.apply(&mut state, 0).unwrap();
         assert_eq!(
-            state.advanced,
-            SystemLimits {
-                spaces: on,
-                ..SystemLimits::USUAL
-            }
+            change.describe(&state),
+            "asked to change Spaces, which are always on now"
         );
-        let saved = json!(state.advanced);
-        assert_eq!(saved.get("spaces"), on.then_some(&Value::Bool(true)));
-        let read: SystemLimits = serde_json::from_value(saved).unwrap();
-        assert_eq!(read, state.advanced);
+        let err = change.apply(&mut state, 0).unwrap_err();
+        assert_eq!(err.to_string(), "Spaces are always on now. Update the app.");
+        assert_eq!(state.advanced, SystemLimits::USUAL);
+
+        let read: SystemLimits = serde_json::from_value(json!({"spaces": on})).unwrap();
+        assert_eq!(read, SystemLimits::USUAL);
+        let saved = json!(read);
+        assert_eq!(saved.get("spaces"), Some(&Value::Bool(true)));
     }
 }

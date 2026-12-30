@@ -121,8 +121,10 @@ fn said(limit: LimitChange) -> String {
         LimitChange::AppCacheBytes(bytes) => format!("{} per computer", size(bytes)),
         LimitChange::ParcelBytes(bytes) => format!("Up to {}", size(bytes)),
         LimitChange::Subthreads(most) => format!("{most} per thread"),
-        LimitChange::Spaces(true) | LimitChange::Automations(true) => "On".to_owned(),
-        LimitChange::Spaces(false) | LimitChange::Automations(false) => "Off".to_owned(),
+        LimitChange::Automations(true) | LimitChange::SpacesFromAnOlderApp(true) => "On".to_owned(),
+        LimitChange::Automations(false) | LimitChange::SpacesFromAnOlderApp(false) => {
+            "Off".to_owned()
+        }
         LimitChange::FromAnOlderApp(most) => most.to_string(),
     }
 }
@@ -320,26 +322,15 @@ pub fn sections(now: &SystemLimits) -> [Section; 5] {
         },
         Section {
             name: "Experimental",
-            rows: vec![
-                Row::new(
-                    [
-                        "spaces",
-                        "Spaces",
-                        "Persistent threads with their own folder, brief, and memory.",
-                    ],
-                    LimitChange::Spaces(now.spaces),
-                    [false, true].map(|on| Pick::Set(LimitChange::Spaces(on))),
-                ),
-                Row::new(
-                    [
-                        "automations",
-                        "Automations",
-                        "Scheduled tasks that run in the background and report when something matters.",
-                    ],
-                    LimitChange::Automations(now.automations),
-                    [false, true].map(|on| Pick::Set(LimitChange::Automations(on))),
-                ),
-            ],
+            rows: vec![Row::new(
+                [
+                    "automations",
+                    "Automations",
+                    "Scheduled tasks that run in the background and report when something matters.",
+                ],
+                LimitChange::Automations(now.automations),
+                [false, true].map(|on| Pick::Set(LimitChange::Automations(on))),
+            )],
         },
     ]
 }
@@ -458,7 +449,6 @@ mod tests {
             "6 per thread",
             "Up to 10 GB",
             "200 MB per computer",
-            "Off",
             "Off",
         ];
         assert_eq!(now, wanted);

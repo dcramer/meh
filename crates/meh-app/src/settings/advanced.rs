@@ -45,19 +45,6 @@ impl Shell {
     }
 
     fn limit_row(&self, row: Limited, cx: &mut Context<Self>) -> Stateful<Div> {
-        if let LimitChange::Spaces(on) = row.limit {
-            let switch = ui::switch(row.id, row.name, on, cx).on_click(cx.listener(
-                move |shell, _, window, cx| {
-                    if let Err(why) = shell.set_limit(LimitChange::Spaces(!on), window, cx) {
-                        shell.cant(why, cx);
-                    }
-                },
-            ));
-            return Row::new(row.name)
-                .detail(row.detail)
-                .control(switch)
-                .render(cx);
-        }
         if let LimitChange::Automations(on) = row.limit {
             let switch = ui::switch(row.id, row.name, on, cx).on_click(cx.listener(
                 move |shell, _, window, cx| {

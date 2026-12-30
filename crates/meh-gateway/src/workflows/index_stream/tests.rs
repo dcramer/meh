@@ -594,7 +594,6 @@ async fn an_older_app_without_automations_capability_sees_none_on_index_or_strea
 
     bench
         .edits(|state| {
-            state.advanced.spaces = true;
             state.advanced.automations = true;
             state
                 .projects

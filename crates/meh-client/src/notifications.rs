@@ -768,16 +768,16 @@ mod tests {
     }
 
     #[test]
-    fn nothing_of_a_space_is_told_while_spaces_are_off() {
+    fn nothing_of_a_deleting_space_is_told() {
         let mut bench = Bench::new();
-        let (_, thread) = bench.space("Home");
+        let (space, thread) = bench.space("Home");
         is_told(&mut bench, &note(thread, 10, asks()));
         let own = DeviceId::made_at(9);
-        assert_eq!(news(&bench.index, own), None);
-        assert!(unread(&bench.index, NOW).is_empty());
-        bench.index.state.advanced.spaces = true;
         assert_eq!(news(&bench.index, own), Some(State::NeedsYou));
         assert_eq!(unread(&bench.index, NOW)[0].title, "Home");
+        bench.index.spaces.get_mut(&space).unwrap().deleting = true;
+        assert_eq!(news(&bench.index, own), None);
+        assert!(unread(&bench.index, NOW).is_empty());
     }
 
     #[test]

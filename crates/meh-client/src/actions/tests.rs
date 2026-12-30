@@ -505,7 +505,6 @@ async fn space_updates_and_icon_uploads_apply_immediately_without_clobbering_new
     let space = SpaceId::made_at(10);
     let initial = crate::space_icon::tests::space(1, "Home");
     let mut index = Index::default();
-    index.state.advanced.spaces = true;
     index.spaces.insert(space, initial.clone());
     board.hears(News::All {
         index: Box::new(index),
@@ -690,7 +689,6 @@ async fn space_rename_reply_preserves_existing_memory_hash_and_files_rev() {
         ..crate::space_icon::tests::space(1, "Home")
     };
     let mut index = Index::default();
-    index.state.advanced.spaces = true;
     index.spaces.insert(space, initial.clone());
     board.hears(News::All {
         index: Box::new(index),

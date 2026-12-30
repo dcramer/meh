@@ -174,16 +174,14 @@ pub fn owner_name(index: &Index, owner: ThreadTarget) -> String {
 
 pub fn available_owners(index: &Index) -> Vec<(ThreadTarget, String)> {
     let mut out = Vec::new();
-    if index.state.advanced.spaces {
-        let mut spaces: Vec<_> = index
-            .spaces
-            .iter()
-            .filter(|(_, s)| !s.deleting)
-            .map(|(id, s)| (ThreadTarget::Space(*id), s.name.clone()))
-            .collect();
-        spaces.sort_by_key(|(_, name)| name.to_lowercase());
-        out.extend(spaces);
-    }
+    let mut spaces: Vec<_> = index
+        .spaces
+        .iter()
+        .filter(|(_, s)| !s.deleting)
+        .map(|(id, s)| (ThreadTarget::Space(*id), s.name.clone()))
+        .collect();
+    spaces.sort_by_key(|(_, name)| name.to_lowercase());
+    out.extend(spaces);
     let mut projects: Vec<_> = index
         .state
         .projects
@@ -1136,7 +1134,7 @@ mod tests {
     }
 
     #[test]
-    fn gating_predicates_enforce_automations_and_spaces_flags() {
+    fn gating_predicates_enforce_automations_flag_and_space_visibility() {
         let mut bench = Bench::new();
         let (space, _) = bench.space("Ops");
         let space_owner = ThreadTarget::Space(space);
@@ -1149,10 +1147,10 @@ mod tests {
         bench.index.state.advanced.automations = true;
         assert!(is_enabled(&bench.index));
         assert!(is_shown_for_owner(&bench.index, project_owner));
-        assert!(!is_shown_for_owner(&bench.index, space_owner));
-
-        bench.index.state.advanced.spaces = true;
         assert!(is_shown_for_owner(&bench.index, space_owner));
+
+        bench.index.spaces.get_mut(&space).unwrap().deleting = true;
+        assert!(!is_shown_for_owner(&bench.index, space_owner));
     }
 
     #[test]
@@ -1187,7 +1185,6 @@ mod tests {
     #[test]
     fn connector_availability_warns_when_space_chat_misses_project_only_connectors() {
         let mut bench = Bench::new();
-        bench.index.state.advanced.spaces = true;
         bench.index.state.advanced.automations = true;
         let (space, _) = bench.space("Meh Spaces");
         let project = bench.project;
@@ -1267,7 +1264,6 @@ mod tests {
     fn inbox_badge_and_grouping_detect_attention_and_unpromoted_runs() {
         let mut bench = Bench::new();
         bench.index.state.advanced.automations = true;
-        bench.index.state.advanced.spaces = true;
         let (space, _) = bench.space("Ops");
         let owner = ThreadTarget::Space(space);
 
@@ -1314,7 +1310,6 @@ mod tests {
     fn unpromoted_runs_stay_hidden_from_sidebar_and_subthreads_until_promoted() {
         let mut bench = Bench::new();
         bench.index.state.advanced.automations = true;
-        bench.index.state.advanced.spaces = true;
         let (space, space_thread) = bench.space("Ops");
         let owner = ThreadTarget::Space(space);
         let auto_id = AutomationId::made_at(1);
@@ -1450,7 +1445,6 @@ mod tests {
     fn findings_for_thread_projects_space_findings_with_device_appropriate_capabilities() {
         let mut bench = Bench::new();
         bench.index.state.advanced.automations = true;
-        bench.index.state.advanced.spaces = true;
         let desktop_id = DeviceId::made_at(10);
         let phone_id = DeviceId::made_at(11);
         let worker_id = DeviceId::made_at(12);
@@ -1512,7 +1506,6 @@ mod tests {
     fn available_owners_and_linked_projects_exclude_folders() {
         let mut bench = Bench::new();
         bench.index.state.advanced.automations = true;
-        bench.index.state.advanced.spaces = true;
         let (space, _) = bench.space("Launch");
         let repo_id = ProjectId::made_at(20);
         let folder_id = ProjectId::made_at(21);

@@ -141,19 +141,19 @@ mod tests {
     }
 
     #[test]
-    fn you_dont_go_to_a_space_while_spaces_are_off() {
+    fn you_dont_go_to_a_deleting_space() {
         let mut bench = Bench::new();
-        let (_, thread) = bench.space("Home");
+        let (space, thread) = bench.space("Home");
         let [own, other] = [7, 8].map(DeviceId::made_at);
         bench.index.last_here = Some(LastHere {
             thread,
             device: other,
             at_ms: ago(50),
         });
-        assert_eq!(place(&bench.index, own, LEFT, None), None);
-        bench.index.state.advanced.spaces = true;
         let goes = place(&bench.index, own, LEFT, None);
         assert_eq!(goes, Some(Place::Thread(thread)));
+        bench.index.spaces.get_mut(&space).unwrap().deleting = true;
+        assert_eq!(place(&bench.index, own, LEFT, None), None);
     }
 
     #[test]

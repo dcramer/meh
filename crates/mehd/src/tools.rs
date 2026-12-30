@@ -1585,9 +1585,6 @@ async fn ask_automations_server(
             .target(thread)
             .map_err(|err| Refusal::from(err.to_string()))?;
         let owner = if let Some(space) = local_device.resolve_space_for(thread).await {
-            if !state.advanced.spaces {
-                return Err(Refusal::from("Spaces are turned off"));
-            }
             ThreadTarget::Space(space)
         } else {
             target
@@ -2015,11 +2012,7 @@ fn build_everyone(
         .map_err(error_string)?;
     threads.retain(|id, its| {
         let is_beside = || placement::shares_a_group(&state, target, its.target);
-        let space_ok =
-            its.target.space().is_none() || state.advanced.spaces || its.target == target;
-        space_ok
-            && (its.target == target
-                || may_reach_others && (in_group || family.contains(id)) && is_beside())
+        its.target == target || may_reach_others && (in_group || family.contains(id)) && is_beside()
     });
     family.retain(|id| threads.contains_key(id));
     let threads = threads.into_iter();
@@ -2233,9 +2226,7 @@ pub fn find_here(
         let state = local_device
             .heard_state()
             .ok_or_else(LocalDevice::gateway_unreachable)?;
-        if (its.space().is_some() && !state.advanced.spaces)
-            || !placement::shares_a_group(&state, target, its)
-        {
+        if !placement::shares_a_group(&state, target, its) {
             return Err(nothing());
         }
     }

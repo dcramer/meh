@@ -330,9 +330,7 @@ fn known_threads(
     let is_related = |id| related.as_ref().is_some_and(|its| its.contains(id));
     let its = index.threads.iter();
     let is_in_reach = |id, its: ThreadTarget| {
-        if its.space().is_some()
-            && !(knows_spaces && (index.state.advanced.spaces || its == asked.target))
-        {
+        if its.space().is_some() && !knows_spaces {
             return false;
         }
         its == asked.target

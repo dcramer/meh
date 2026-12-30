@@ -6,7 +6,6 @@ use meh_link::api::{
         PutSpaceFile, PutSpaceMemory, SendToSpace, SpaceFiles,
     },
 };
-use meh_link::shared::limits::LimitChange;
 use meh_proto::id::SpaceId;
 use mehd::runner::SessionSetup as _;
 use std::fs;
@@ -30,11 +29,6 @@ impl Spaces {
                 .clone()
                 .deliver_subthread_notifications(),
         );
-        let enable = Change::Advanced {
-            limit: LimitChange::Spaces(true),
-            from: None,
-        };
-        change(&remote.app, [Asks::Set(enable)]).await;
         let space = SpaceId::made_at(1);
         let made = remote.app.ask(CreateSpace {
             id: space,
@@ -92,26 +86,6 @@ impl Spaces {
     fn told(&self) -> String {
         told(&self.remote.local_device, self.made.thread_id)
     }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn spaces_are_off_by_default() {
-    let remote = remote().await;
-    remote.net.works();
-    remote.ready().await;
-    assert!(!remote.net.gateway.index().state.advanced.spaces);
-    let asked = CreateSpace {
-        id: SpaceId::made_at(1),
-        name: "Launch".into(),
-        owner_device_id: remote.worker,
-        group: None,
-        linked_projects: Default::default(),
-        icon: None,
-        brief: None,
-    };
-    let why = refusal(remote.app.ask(asked).await);
-    assert_eq!(why, "Spaces are off. Turn them on in Settings → Advanced.");
-    assert!(remote.net.gateway.index().spaces.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -302,11 +276,6 @@ async fn a_projectless_space_coordinates_work_through_chat_subthreads() {
             .clone()
             .deliver_subthread_notifications(),
     );
-    let enable = Change::Advanced {
-        limit: LimitChange::Spaces(true),
-        from: None,
-    };
-    change(&remote.app, [Asks::Set(enable)]).await;
     let space = SpaceId::made_at(2);
     let made = remote
         .app
@@ -527,11 +496,6 @@ async fn a_space_sends_files_to_a_remote_chat_subthread() {
             .clone()
             .deliver_subthread_notifications(),
     );
-    let enable = Change::Advanced {
-        limit: LimitChange::Spaces(true),
-        from: None,
-    };
-    change(&remote.app, [Asks::Set(enable)]).await;
     let space = SpaceId::made_at(3);
     remote
         .app
@@ -1313,12 +1277,6 @@ async fn meh_spaces_is_uniform_across_space_subthreads_and_remote_workers() {
     tokio::spawn(own.clone().follow());
     tokio::spawn(own.clone().bring_facts_to_threads());
     tokio::spawn(own.clone().deliver_subthread_notifications());
-
-    let enable = Change::Advanced {
-        limit: LimitChange::Spaces(true),
-        from: None,
-    };
-    change(&remote.app, [Asks::Set(enable)]).await;
 
     let space = SpaceId::made_at(42);
     let made = remote

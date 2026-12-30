@@ -52,9 +52,6 @@ pub fn validate_definition_against_view(
 
     match owner {
         ThreadTarget::Space(space_id) => {
-            if !state.advanced.spaces {
-                return Err(RpcError::from("Spaces are turned off").into());
-            }
             let Some(space) = index.spaces.get(&space_id) else {
                 return Err(RpcError::from("that Space does not exist").into());
             };

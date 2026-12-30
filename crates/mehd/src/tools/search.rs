@@ -110,7 +110,6 @@ pub(super) async fn search(
         return Err(CliError::usage("don't combine project with that scope"));
     }
     let own_target = local_device.worker().target(own).map_err(error_string)?;
-    let state = local_device.state();
     let effective_scope = if explicit_project {
         SearchScope::Project
     } else {
@@ -145,7 +144,7 @@ pub(super) async fn search(
             space: target.space(),
             kind: None,
             file,
-            knows_spaces: state.advanced.spaces || target.space().is_some(),
+            knows_spaces: true,
             knows_chats: true,
         };
         let top_scope = (target.is_chat() && target != own_target).then_some("chats");
@@ -164,7 +163,7 @@ pub(super) async fn search(
                     space: None,
                     kind: None,
                     file,
-                    knows_spaces: state.advanced.spaces,
+                    knows_spaces: true,
                     knows_chats: true,
                 };
                 (search, None, Some(own_target), None)
@@ -182,7 +181,7 @@ pub(super) async fn search(
                             space: None,
                             kind: None,
                             file,
-                            knows_spaces: state.advanced.spaces,
+                            knows_spaces: true,
                             knows_chats: true,
                         };
                         (search, None, Some(chat_target), Some("chats"))
@@ -195,7 +194,7 @@ pub(super) async fn search(
                             space: None,
                             kind: Some(TargetKind::Chat),
                             file,
-                            knows_spaces: state.advanced.spaces,
+                            knows_spaces: true,
                             knows_chats: true,
                         };
                         (search, Some(own_target), None, Some("chats"))
@@ -203,9 +202,6 @@ pub(super) async fn search(
                 }
             }
             SearchScope::Spaces => {
-                if !state.advanced.spaces {
-                    return reply_empty(Some("spaces"));
-                }
                 let search = SearchThreads {
                     words,
                     project: None,
@@ -226,7 +222,7 @@ pub(super) async fn search(
                     space: None,
                     kind: None,
                     file,
-                    knows_spaces: state.advanced.spaces,
+                    knows_spaces: true,
                     knows_chats: true,
                 };
                 (search, Some(own_target), None, Some("all"))

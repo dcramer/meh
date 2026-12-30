@@ -1015,8 +1015,6 @@ pub(crate) mod tests {
         let pinned = bench.index.threads.get_mut(&music).unwrap();
         pinned.summary.pinned = true;
 
-        assert_eq!(sections(&bench.index, &showing, 0), before);
-        bench.index.state.advanced.spaces = true;
         let list = sections(&bench.index, &showing, 0);
         assert_eq!(lines(&list)[..3], ["spaces", "  Home", "  Music"]);
         assert_eq!(list[0].name, "Spaces");
@@ -1025,11 +1023,6 @@ pub(crate) mod tests {
         let its = row.space.as_ref().unwrap();
         assert_eq!((its.id, row.thread), (home, thread));
         assert_eq!(its.icon.label, "H");
-
-        bench.index.state.advanced.spaces = false;
-        assert_eq!(sections(&bench.index, &showing, 0), before);
-        bench.index.state.advanced.spaces = true;
-        assert_eq!(sections(&bench.index, &showing, 0), list);
 
         for listed in [thread, music] {
             let listed = bench.index.threads.get_mut(&listed).unwrap();
@@ -1041,7 +1034,6 @@ pub(crate) mod tests {
     #[test]
     fn a_space_shows_what_waits_below_it_but_not_what_a_child_finished() {
         let mut bench = Bench::new();
-        bench.index.state.advanced.spaces = true;
         let (space, thread) = bench.space("Home");
         let child = bench.thread("Fix race", |s| {
             s.parent = Some(thread);
@@ -1070,7 +1062,6 @@ pub(crate) mod tests {
     #[test]
     fn a_space_isnt_older_and_says_when_its_device_is_offline() {
         let mut bench = Bench::new();
-        bench.index.state.advanced.spaces = true;
         let (_, thread) = bench.space("Home");
         let its = bench.index.threads.get_mut(&thread).unwrap();
         its.changes(|s| s.last_active_ms = 1);
@@ -2085,7 +2076,6 @@ pub(crate) mod tests {
     #[test]
     fn an_adopted_chat_nests_under_its_space_and_returns_top_level_when_detached() {
         let mut bench = Bench::new();
-        bench.index.state.advanced.spaces = true;
         let (_space_id, space_thread) = bench.space("Launch");
         let chat_room = bench.chats_in(None);
         let chat_thread = bench.chat(chat_room, "songs-of-syx");
@@ -2194,7 +2184,6 @@ pub(crate) mod tests {
     #[test]
     fn folding_groups_keeps_open_row_and_reports_hidden_urgent() {
         let mut bench = Bench::new();
-        bench.index.state.advanced.spaces = true;
         let (_space_id, _space_thread) = bench.space("Launch");
         let _pinned = bench.thread("Pinned work", |s| {
             s.pinned = true;

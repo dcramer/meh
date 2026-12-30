@@ -529,18 +529,14 @@ mod tests {
         space_used.target = space.into();
         let kept = whole(&[space_used, on_a_day(&bench, id, regular, NOW, 10)]);
 
-        let off = used(&bench.index, &kept, id, NOW);
-        assert_eq!(off.tokens, 110);
-        let ids: Vec<_> = off.heaviest.iter().map(|it| it.thread).collect();
-        assert_eq!(ids, [regular]);
-
-        bench.index.state.advanced.spaces = true;
         let on = used(&bench.index, &kept, id, NOW);
+        assert_eq!(on.tokens, 110);
         let ids: Vec<_> = on.heaviest.iter().map(|it| it.thread).collect();
         assert_eq!(ids, [space_thread, regular]);
 
         bench.index.spaces.get_mut(&space).unwrap().deleting = true;
         let deleting = used(&bench.index, &kept, id, NOW);
+        assert_eq!(deleting.tokens, 110);
         let ids: Vec<_> = deleting.heaviest.iter().map(|it| it.thread).collect();
         assert_eq!(ids, [regular]);
     }

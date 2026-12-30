@@ -52,9 +52,11 @@ impl Visit {
         self.draws();
     }
 
-    fn turns_spaces(&mut self, on: bool) {
+    fn marks_spaces_deleting(&mut self, deleting: bool) {
         let mut index = (*self.bench.actor.board.index).clone();
-        index.state.advanced.spaces = on;
+        for space in index.spaces.values_mut() {
+            space.deleting = deleting;
+        }
         self.told(index);
     }
 
@@ -182,7 +184,7 @@ fn names(all: &Value) -> Vec<&str> {
 }
 
 #[test]
-fn without_the_setting_nothing_of_a_space_is_there() {
+fn deleting_spaces_hide_everything_of_a_space() {
     let mut its = visit();
     let (home, launch) = (its.space("Home"), its.space("Launch"));
     let view = its.view();
@@ -193,7 +195,7 @@ fn without_the_setting_nothing_of_a_space_is_there() {
 
     its.opens("Home");
     its.heard.clear();
-    its.turns_spaces(false);
+    its.marks_spaces_deleting(true);
     let left = json!({"heard": "left", "project": null});
     assert!(its.heard.contains(&left), "an open Space closes");
     assert_eq!(its.bench.actor.page.thread(), None);
@@ -220,7 +222,7 @@ fn without_the_setting_nothing_of_a_space_is_there() {
     );
     assert!(!its.found("home").iter().any(is_home));
 
-    its.turns_spaces(true);
+    its.marks_spaces_deleting(false);
     assert_eq!(its.view()["sections"][0]["group"], "spaces");
 }
 
@@ -230,7 +232,7 @@ fn a_space_you_left_open_isnt_opened_again_while_theyre_hidden() {
     let home = its.opens("Home");
     its.ask(json!({"ask": "in_back"}));
     assert_eq!(its.view()["last"]["thread"], json!(home));
-    its.turns_spaces(false);
+    its.marks_spaces_deleting(true);
     assert_eq!(its.view()["last"]["thread"], Value::Null);
 }
 

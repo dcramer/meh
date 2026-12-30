@@ -22,15 +22,15 @@ fn titles(groups: &[Group]) -> Vec<(&'static str, Vec<&str>)> {
 }
 
 #[test]
-fn spaces_only_appear_in_jump_and_search_when_enabled() {
+fn spaces_appear_in_jump_and_search_unless_deleting() {
     let mut bench = Bench::new();
     bench.device_is(|worker| worker.spaces.is_supported = true);
-    let (_, home) = bench.space("Home");
+    let (space, home) = bench.space("Home");
     let child = bench.thread("Plumbing", |s| s.parent = Some(home));
     let looking = found(vec![hit(home, By::You, "repairs")]);
-    assert!(!bench.index.state.advanced.spaces);
-    for on in [false, true, false] {
-        bench.index.state.advanced.spaces = on;
+    for deleting in [false, true, false] {
+        bench.index.spaces.get_mut(&space).unwrap().deleting = deleting;
+        let shown = !deleting;
         let index = &bench.index;
         let shows = |typed, place| {
             groups(index, typed, &looking, &Pages::default(), NOW)
@@ -38,17 +38,17 @@ fn spaces_only_appear_in_jump_and_search_when_enabled() {
                 .flat_map(|group| &group.found)
                 .any(|item| item.place == place)
         };
-        assert_eq!(shows("", Place::NewSpace), on);
-        assert_eq!(shows("new space", Place::NewSpace), on);
-        assert_eq!(shows("", Place::Thread(home)), on);
-        assert_eq!(shows("Home", Place::Thread(home)), on);
-        assert_eq!(shows("repairs", Place::Thread(home)), on);
+        assert!(shows("", Place::NewSpace));
+        assert!(shows("new space", Place::NewSpace));
+        assert_eq!(shows("", Place::Thread(home)), shown);
+        assert_eq!(shows("Home", Place::Thread(home)), shown);
+        assert_eq!(shows("repairs", Place::Thread(home)), shown);
         assert!(shows("Plumbing", Place::Thread(child)));
-        assert_eq!(crate::parent(index, child).is_some(), on);
-        assert_eq!(crate::tabs::root_of(index, child) == home, on);
+        assert_eq!(crate::parent(index, child).is_some(), shown);
+        assert_eq!(crate::tabs::root_of(index, child) == home, shown);
         let typed = Typed::read(index, "repairs");
-        assert_eq!(typed.search().unwrap().knows_spaces, on);
-        assert_eq!(typed.titles().unwrap().knows_spaces, on);
+        assert!(typed.search().unwrap().knows_spaces);
+        assert!(typed.titles().unwrap().knows_spaces);
     }
 }
 

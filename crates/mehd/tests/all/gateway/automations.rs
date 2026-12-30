@@ -22,16 +22,10 @@ async fn headless_automation_run_hiding_space_access_report_and_reply_to_promote
 
     change(
         &remote.app,
-        [
-            Asks::Set(Change::Advanced {
-                limit: LimitChange::Spaces(true),
-                from: None,
-            }),
-            Asks::Set(Change::Advanced {
-                limit: LimitChange::Automations(true),
-                from: None,
-            }),
-        ],
+        [Asks::Set(Change::Advanced {
+            limit: LimitChange::Automations(true),
+            from: None,
+        })],
     )
     .await;
 
@@ -322,16 +316,10 @@ async fn claude_automation_run_marks_automation_report_always_load() {
 
     change(
         &remote.app,
-        [
-            Asks::Set(Change::Advanced {
-                limit: LimitChange::Spaces(true),
-                from: None,
-            }),
-            Asks::Set(Change::Advanced {
-                limit: LimitChange::Automations(true),
-                from: None,
-            }),
-        ],
+        [Asks::Set(Change::Advanced {
+            limit: LimitChange::Automations(true),
+            from: None,
+        })],
     )
     .await;
 

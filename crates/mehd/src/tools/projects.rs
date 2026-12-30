@@ -114,26 +114,25 @@ pub fn looks_in_for_threads(
                     }
                 };
             }
-            if state.advanced.spaces {
-                let spaces: Vec<(SpaceId, &str)> = state
-                    .spaces
-                    .iter()
-                    .filter(|(id, its)| {
-                        placement::shares_a_group(&state, own, **id)
-                            && (id.to_string().eq_ignore_ascii_case(wanted)
-                                || its.name.eq_ignore_ascii_case(wanted))
-                    })
-                    .map(|(id, its)| (*id, its.name.as_str()))
-                    .collect();
-                match spaces.as_slice() {
-                    [(id, _)] => return Ok((*id).into()),
-                    [] => {}
-                    many => {
-                        let ids: Vec<_> = many.iter().map(|(id, _)| id.to_string()).collect();
-                        let why = format!("{} spaces are called {wanted}", many.len());
-                        return Err(CliError::usage(why)
-                            .hint(format!("one of their IDs: {}", ids.join(", "))));
-                    }
+            let spaces: Vec<(SpaceId, &str)> = state
+                .spaces
+                .iter()
+                .filter(|(id, its)| {
+                    placement::shares_a_group(&state, own, **id)
+                        && (id.to_string().eq_ignore_ascii_case(wanted)
+                            || its.name.eq_ignore_ascii_case(wanted))
+                })
+                .map(|(id, its)| (*id, its.name.as_str()))
+                .collect();
+            match spaces.as_slice() {
+                [(id, _)] => return Ok((*id).into()),
+                [] => {}
+                many => {
+                    let ids: Vec<_> = many.iter().map(|(id, _)| id.to_string()).collect();
+                    let why = format!("{} spaces are called {wanted}", many.len());
+                    return Err(
+                        CliError::usage(why).hint(format!("one of their IDs: {}", ids.join(", ")))
+                    );
                 }
             }
             Err(problem)

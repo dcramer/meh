@@ -16,7 +16,6 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const SPACES_OFF: &str = "Spaces are off. Turn them on in Settings → Advanced.";
 pub const GLYPHS: [&str; 12] = [
     "house",
     "flask-conical",

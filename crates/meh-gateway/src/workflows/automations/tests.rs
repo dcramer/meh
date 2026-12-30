@@ -64,11 +64,6 @@ fn setup_gateway() -> (
     let space_thread = ThreadId::made_at(23);
 
     gw.set(Change::Advanced {
-        limit: LimitChange::Spaces(true),
-        from: None,
-    })
-    .unwrap();
-    gw.set(Change::Advanced {
         limit: LimitChange::Automations(true),
         from: None,
     })

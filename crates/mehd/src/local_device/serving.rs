@@ -58,8 +58,7 @@ impl LocalDevice {
                     {
                         local.is_unattended_now()
                     } else {
-                        state.advanced.spaces
-                            && self.space_for(thread).is_some()
+                        self.space_for(thread).is_some()
                             && self
                                 .0
                                 .worker

@@ -110,7 +110,7 @@ fn safe_collapse(raw: &str) -> String {
 }
 
 fn is_shown(index: &Index, thread: ThreadId, knows_spaces: bool) -> bool {
-    (index.state.advanced.spaces && knows_spaces) || !is_in_space(index, thread)
+    knows_spaces || !is_in_space(index, thread)
 }
 
 fn badge(index: &Index, knows_spaces: bool) -> u32 {
@@ -663,18 +663,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn turning_spaces_off_omits_queued_space_pushes_and_their_badge_count() {
+    async fn older_phone_without_knows_spaces_omits_space_pushes_and_their_badge_count() {
         let bench = Bench::new();
         let asking = Asking::on(&bench).await;
         let gateway = &bench.gateway;
-        bench.edits(|state| state.advanced.spaces = true).unwrap();
         let thread = ThreadId::made_at(22);
         let mut listed = gateway.index().threads[&asking.thread].clone();
         listed.target = SpaceId::made_at(1).into();
         gateway.with(|core| {
             let mut view = core.view();
             let push = &mut view.mine_mut::<State>().push;
-            push.get_mut(&asking.phone).unwrap().knows_spaces = true;
+            push.get_mut(&asking.phone).unwrap().knows_spaces = false;
             view.show(News::Thread {
                 thread,
                 listed: Box::new(listed),
@@ -695,8 +694,7 @@ mod tests {
         assert_eq!(badge(&index, true), 2);
         assert_eq!(badge(&index, false), 1);
         let pending = || gateway.core().view().mine::<State>().pending_pushes.len();
-        assert_eq!(pending(), 2);
-        bench.edits(|state| state.advanced.spaces = false).unwrap();
+        assert_eq!(pending(), 1);
         let seen = Arc::new(Mutex::new(vec![]));
         let (url, server) = mock_relay(Arc::new(Mutex::new(StatusCode::OK)), seen.clone()).await;
         send_to(gateway.clone(), &url).await.unwrap();

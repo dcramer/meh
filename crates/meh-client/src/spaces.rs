@@ -11,8 +11,8 @@ use meh_link::{
         devices::DeviceIs,
         family,
         spaces::{
-            CreateSpace, GetSpaceMemory, MAX_BRIEF_BYTES, MAX_MEMORY_BYTES, SPACES_OFF,
-            SpaceChange, SpaceEntry, SpaceIconOverride, SpaceMemory, can_link, valid_name,
+            CreateSpace, GetSpaceMemory, MAX_BRIEF_BYTES, MAX_MEMORY_BYTES, SpaceChange,
+            SpaceEntry, SpaceIconOverride, SpaceMemory, can_link, valid_name,
         },
     },
     placement,
@@ -30,9 +30,9 @@ pub const BRIEF_HINT: &str = "What this space is for, and anything its agent sho
 pub const NO_DEVICE: &str = "No device that can have a space is online.";
 
 pub fn is_hidden(index: &Index, target: ThreadTarget) -> bool {
-    target.space().is_some_and(|id| {
-        !index.state.advanced.spaces || index.spaces.get(&id).is_none_or(|its| its.deleting)
-    })
+    target
+        .space()
+        .is_some_and(|id| index.spaces.get(&id).is_none_or(|its| its.deleting))
 }
 
 pub fn is_shown(index: &Index, target: ThreadTarget) -> bool {
@@ -89,7 +89,7 @@ fn supports_spaces(info: &WorkerInfo) -> bool {
 }
 
 pub fn can_create(index: &Index) -> bool {
-    index.state.advanced.spaces && index.workers.values().any(supports_spaces)
+    index.workers.values().any(supports_spaces)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -228,9 +228,6 @@ impl NewSpace {
     }
 
     pub fn why_not(&self, index: &Index) -> Option<String> {
-        if !index.state.advanced.spaces {
-            return Some(SPACES_OFF.to_owned());
-        }
         if self.name.trim().is_empty() {
             return Some("Give it a name first.".to_owned());
         }
@@ -561,22 +558,8 @@ mod tests {
     }
 
     #[test]
-    fn spaces_need_an_opt_in_even_with_a_supported_device() {
-        let mut bench = Bench::new();
-        device(&mut bench, "atlas", None);
-        let mut new = NewSpace::on(&bench.index, 1);
-        new.name = "Launch".into();
-        assert!(!can_create(&bench.index));
-        assert_eq!(new.asks(&bench.index).unwrap_err(), SPACES_OFF);
-        bench.index.state.advanced.spaces = true;
-        assert!(can_create(&bench.index));
-        assert!(new.asks(&bench.index).is_ok());
-    }
-
-    #[test]
     fn a_new_space_takes_its_devices_group_and_only_that_groups_projects() {
         let mut bench = Bench::new();
-        bench.index.state.advanced.spaces = true;
         assert!(!can_create(&bench.index), "no device can have one");
         device(&mut bench, "atlas", Some("Work"));
         let work = bench.another_project("payments");

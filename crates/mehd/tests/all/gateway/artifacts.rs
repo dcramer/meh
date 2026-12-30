@@ -311,10 +311,7 @@ async fn meh_artifacts_mcp_server_creates_edits_reads_mutates_and_manages_end_to
 
 #[tokio::test(flavor = "multi_thread")]
 async fn space_subthread_can_create_list_and_promote_space_artifacts_while_unrelated_cannot() {
-    use meh_link::{
-        api::spaces::{CreateSpace, SendToSpace},
-        shared::limits::LimitChange,
-    };
+    use meh_link::api::spaces::{CreateSpace, SendToSpace};
     use meh_proto::id::SpaceId;
 
     let remote = remote().await;
@@ -322,12 +319,6 @@ async fn space_subthread_can_create_list_and_promote_space_artifacts_while_unrel
     let _ = remote.ready().await;
     tokio::spawn(remote.local_device.clone().follow());
     tokio::spawn(remote.local_device.clone().bring_facts_to_threads());
-
-    let enable = Change::Advanced {
-        limit: LimitChange::Spaces(true),
-        from: None,
-    };
-    change(&remote.app, [Asks::Set(enable)]).await;
 
     let space = SpaceId::made_at(1);
     let made = remote

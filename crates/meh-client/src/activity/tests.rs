@@ -508,23 +508,6 @@ fn hidden_space_threads_are_left_out_of_thread_breakdown() {
             "",
         )
     };
-    let off = run(&bench.index);
-    assert_eq!(off.total_rows, 5);
-    assert_eq!(off.toggle_label, None);
-    assert!(off.rows.iter().all(|row| !row.is_other));
-    let off_names: Vec<_> = off.rows.iter().map(|row| row.name.as_str()).collect();
-    assert_eq!(
-        off_names,
-        [
-            "Regular 1",
-            "Regular 2",
-            "Regular 3",
-            "Regular 4",
-            "Regular 5"
-        ]
-    );
-
-    bench.index.state.advanced.spaces = true;
     let on = run(&bench.index);
     assert_eq!(on.total_rows, 7);
     assert_eq!(on.rows[0].name, "Home");

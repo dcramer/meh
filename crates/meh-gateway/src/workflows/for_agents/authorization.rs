@@ -301,10 +301,7 @@ impl Rights<'_> {
             return Err(GatewayError::Worker(NOT_AN_AUTOMATION_COORDINATOR.into()));
         }
         match owner {
-            ThreadTarget::Space(space) => {
-                only_if(self.index.state.advanced.spaces, AUTOMATIONS_DISABLED)?;
-                self.may_access_space(thread, space).map(|_| ())
-            }
+            ThreadTarget::Space(space) => self.may_access_space(thread, space).map(|_| ()),
             ThreadTarget::Project(_) | ThreadTarget::Chat(_) => {
                 only_if(listed.target == owner, NOT_AN_AUTOMATION_COORDINATOR)?;
                 self.may_have(owner)

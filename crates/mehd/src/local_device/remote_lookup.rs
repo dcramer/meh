@@ -278,8 +278,7 @@ impl LocalDevice {
             }
         }
         local.retain(|_, (its, _)| {
-            (*its == target || placement::shares_a_group(&state, target, *its))
-                && (its.space().is_none() || state.advanced.spaces || *its == target)
+            *its == target || placement::shares_a_group(&state, target, *its)
         });
         Ok(self.merge_project_threads(self.list_threads(local), known))
     }

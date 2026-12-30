@@ -234,17 +234,17 @@ mod tests {
     }
 
     #[test]
-    fn a_meter_leaves_out_a_space_while_spaces_are_off() {
+    fn a_meter_leaves_out_a_deleting_space() {
         let mut bench = Bench::new();
-        let (_, thread) = bench.space("Home");
+        let (space, thread) = bench.space("Home");
         let report = LoadReport {
             threads: vec![uses(thread, 50, 0)],
             ..LoadReport::default()
         };
         let count = |bench: &Bench| lines(&bench.index, &report, ResourcePressure::Cpu, 0).len();
-        assert_eq!(count(&bench), 0);
-        bench.index.state.advanced.spaces = true;
         assert_eq!(count(&bench), 1);
+        bench.index.spaces.get_mut(&space).unwrap().deleting = true;
+        assert_eq!(count(&bench), 0);
     }
 
     #[test]

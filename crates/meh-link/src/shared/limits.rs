@@ -47,8 +47,8 @@ pub struct SystemLimits {
     pub turns_for_an_older_mehd: u32,
     pub subthreads: u32,
     pub parcel_bytes: u64,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub spaces: bool,
+    #[serde(rename = "spaces", skip_deserializing)]
+    pub spaces_for_an_older_mehd: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub automations: bool,
 }
@@ -76,7 +76,8 @@ pub enum LimitChange {
     ParcelBytes(u64),
     #[serde(rename = "turns_alone")]
     FromAnOlderApp(u32),
-    Spaces(bool),
+    #[serde(rename = "spaces")]
+    SpacesFromAnOlderApp(bool),
     Automations(bool),
 }
 
@@ -112,7 +113,7 @@ impl SystemLimits {
         turns_for_an_older_mehd: u32::MAX,
         subthreads: 6,
         parcel_bytes: 10 * GB,
-        spaces: false,
+        spaces_for_an_older_mehd: true,
         automations: false,
     };
 
@@ -215,8 +216,10 @@ impl SystemLimits {
                 within(&PARCEL, &bytes, size)?;
                 self.parcel_bytes = bytes;
             }
-            LimitChange::Spaces(on) => self.spaces = on,
             LimitChange::Automations(on) => self.automations = on,
+            LimitChange::SpacesFromAnOlderApp(_) => {
+                return Err("Spaces are always on now. Update the app.".to_owned());
+            }
             LimitChange::FromAnOlderApp(_) => {
                 return Err("Threads have no limit on turns anymore. Update the app.".to_owned());
             }
@@ -289,8 +292,9 @@ impl LimitChange {
                     format_bytes(bytes)
                 )
             }
-            Self::Spaces(true) => "turned Spaces on".to_owned(),
-            Self::Spaces(false) => "turned Spaces off".to_owned(),
+            Self::SpacesFromAnOlderApp(_) => {
+                "asked to change Spaces, which are always on now".to_owned()
+            }
             Self::Automations(true) => "turned Automations on".to_owned(),
             Self::Automations(false) => "turned Automations off".to_owned(),
             Self::FromAnOlderApp(_) => "asked for a limit that this meh doesn't have".to_owned(),
@@ -320,6 +324,26 @@ mod tests {
         assert_eq!(limited.subthreads, 4);
         let turns = json!(limited)["turns_alone"].clone();
         assert_eq!(turns, json!(u32::MAX), "an older mehd never gets there");
+        for persisted in [json!({ "spaces": false }), json!({ "spaces": true })] {
+            let loaded = read(persisted);
+            assert_eq!(loaded, SystemLimits::default());
+            assert_eq!(
+                json!(loaded)["spaces"],
+                json!(true),
+                "an older mehd or app treats Spaces as on"
+            );
+        }
+    }
+
+    #[test]
+    fn an_older_app_hears_that_spaces_are_always_on() {
+        for on in [false, true] {
+            let limit = serde_json::from_value::<LimitChange>(json!({ "spaces": on })).unwrap();
+            let mut advanced = SystemLimits::default();
+            let why = advanced.set(limit).unwrap_err();
+            assert_eq!(why, "Spaces are always on now. Update the app.");
+            assert_eq!(advanced, SystemLimits::default());
+        }
     }
 
     #[test]

@@ -350,17 +350,6 @@ mod tests {
             },
         );
 
-        assert_eq!(project_and_space_icon_sums(&index), sums(&["proj-sum"]));
-        assert_eq!(
-            all_icons(&index).keys().cloned().collect::<Vec<_>>(),
-            vec!["proj-sum", "site-sum"]
-        );
-        assert!(is_wanted_icon(&index, "proj-sum", false));
-        assert!(!is_wanted_icon(&index, "site-sum", false));
-        assert!(is_wanted_icon(&index, "site-sum", true));
-        assert!(!is_wanted_icon(&index, "space-sum", true));
-
-        index.state.advanced.spaces = true;
         assert_eq!(
             project_and_space_icon_sums(&index),
             sums(&["proj-sum", "space-sum"])
@@ -369,6 +358,17 @@ mod tests {
             all_icons(&index).keys().cloned().collect::<Vec<_>>(),
             vec!["proj-sum", "site-sum", "space-sum"]
         );
+        assert!(is_wanted_icon(&index, "proj-sum", false));
+        assert!(!is_wanted_icon(&index, "site-sum", false));
+        assert!(is_wanted_icon(&index, "site-sum", true));
         assert!(is_wanted_icon(&index, "space-sum", false));
+
+        index.spaces.get_mut(&space_id).unwrap().deleting = true;
+        assert_eq!(project_and_space_icon_sums(&index), sums(&["proj-sum"]));
+        assert_eq!(
+            all_icons(&index).keys().cloned().collect::<Vec<_>>(),
+            vec!["proj-sum", "site-sum"]
+        );
+        assert!(!is_wanted_icon(&index, "space-sum", true));
     }
 }

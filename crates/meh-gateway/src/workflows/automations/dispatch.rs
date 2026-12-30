@@ -880,9 +880,6 @@ pub(super) fn pick_dispatch_plan(
     let env = &detail.definition.envelope;
 
     if let ThreadTarget::Space(space_id) = detail.owner {
-        if !state.advanced.spaces {
-            return Ok(DispatchPlan::Offline("Spaces are turned off".to_owned()));
-        }
         let Some(space) = index.spaces.get(&space_id) else {
             return Ok(DispatchPlan::Drift(
                 "Owner Space no longer exists".to_owned(),
