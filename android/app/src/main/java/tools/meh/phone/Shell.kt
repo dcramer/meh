@@ -311,6 +311,9 @@ private fun Drawer(
                 MainPane(gateway, choosing, card, trail, kept) { trail.atThreads = true }
             }
         }
+        val isHtml = trail.page?.takeIf { trail.place is Place.Page }?.let { gateway.look(it.now) }?.bool("html") == true
+        val strip = if (isHtml) Modifier.safeDrawingPadding().height(Size.bar) else Modifier.fillMaxHeight()
+        Spacer(strip.width(16.dp).then(drag))
         if (shown > 0f) {
             Spacer(Modifier.fillMaxSize().background(look.deep.copy(alpha = shown * if (look.isDark) 0.6f else 0.4f)))
             Box(
@@ -320,10 +323,6 @@ private fun Drawer(
             ) {
                 Sidebar(gateway, acts, trail, showsPages, showPages)
             }
-        } else {
-            val isHtml = trail.page?.takeIf { trail.place is Place.Page }?.let { gateway.look(it.now) }?.bool("html") == true
-            val strip = if (isHtml) Modifier.safeDrawingPadding().height(Size.bar) else Modifier.fillMaxHeight()
-            Spacer(strip.width(16.dp).then(drag))
         }
         if (trail.panel != null) {
             Sheet(trail::closePanel, large = true, handle = false, hasPages = true) {
