@@ -1395,10 +1395,7 @@ pub fn pack_transfer_blobs(db_path: &Path, blobs: &BlobStore) -> Result<()> {
                     tracing::warn!(%hash, "skipping missing living artifact blob during gateway transfer");
                 }
                 Err(error) => {
-                    meh_telemetry::report!(
-                        error,
-                        "skipping unreadable living artifact blob during gateway transfer"
-                    );
+                    return Err(error.into());
                 }
             }
         }

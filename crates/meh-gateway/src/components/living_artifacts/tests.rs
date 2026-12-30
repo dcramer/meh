@@ -794,6 +794,43 @@ fn diagnostics_checkpoint_pruning_transfer_blobs_and_gc_safety_work() {
 }
 
 #[test]
+fn gateway_transfer_fails_when_referenced_blob_is_unreadable() {
+    let bench = Bench::new();
+    let project = ProjectId::made_at(1);
+    let thread = ThreadId::made_at(1);
+    bench
+        .edits(|state| {
+            state.projects.insert(project, Project::default());
+        })
+        .unwrap();
+    seed_thread(&bench, thread, project);
+
+    let created = create_for_worker(
+        &bench.gateway,
+        &create_req(
+            thread,
+            LivingArtifactScope::Thread(thread),
+            "Unreadable",
+            None,
+        ),
+        allow,
+    )
+    .unwrap();
+    let index_hash = created.files[INDEX_HTML].hash.clone();
+    let blob_path = bench
+        .gateway
+        .folder()
+        .join("artifacts")
+        .join("blobs")
+        .join(&index_hash[..2])
+        .join(format!("{index_hash}.gz"));
+    std::fs::remove_file(&blob_path).unwrap();
+    std::fs::create_dir(&blob_path).unwrap();
+
+    assert!(bench.gateway.copy_database().is_err());
+}
+
+#[test]
 fn gc_aborts_when_a_manifest_is_unreadable_and_read_errors_on_missing_blob() {
     let bench = Bench::new();
     let project = ProjectId::made_at(1);
