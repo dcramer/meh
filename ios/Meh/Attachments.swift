@@ -365,9 +365,9 @@ extension Gateway {
             for (pending, one) in queued {
                 guard isPending(pending.id, in: draft) else { continue }
                 let id = pending.id
-                let onProgress: @Sendable (Int?) -> Void = { [weak self] percent in
-                    Task { @MainActor [weak self] in
-                        self?.updatePendingProgress(id, in: draft, progress: percent)
+                let onProgress: @Sendable (Int?) -> Void = { [weak gateway = self] percent in
+                    Task { @MainActor [weak gateway] in
+                        gateway?.updatePendingProgress(id, in: draft, progress: percent)
                     }
                 }
                 let worker = Task.detached(operation: { try await read(one, onProgress) })
