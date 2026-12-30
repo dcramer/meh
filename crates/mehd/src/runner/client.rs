@@ -58,6 +58,7 @@ const SPAWN_TIMEOUT: Duration = Duration::from_secs(10);
 const DETACH_WAIT: Duration = Duration::from_secs(15);
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
 const ENDS_WITHIN: Duration = Duration::from_secs(5);
+const SERVER_STOP_TIMEOUT: Duration = Duration::from_secs(30);
 const REAPS_WITHIN: Duration = Duration::from_secs(10);
 const HELD_BY_THE_STATE: usize = 1;
 const KILL_GRACE: Duration = Duration::from_secs(2);
@@ -2034,11 +2035,10 @@ impl Runtime for Arc<Runners> {
                     .map(|runner| (handle.runner_id, runner.conn.clone()))
             };
             if let Some((runner_id, conn)) = info {
-                let _ = conn
-                    .request::<RunnerRequest, RunnerReply>(&RunnerRequest::StopLocalServer {
-                        slot: slot.to_owned(),
-                    })
-                    .await;
+                let order = RunnerRequest::StopLocalServer {
+                    slot: slot.to_owned(),
+                };
+                all_at_once(std::iter::once(&conn), &order).await;
                 self.spawn_drain_check(runner_id);
             }
             Ok(())
@@ -2477,7 +2477,20 @@ async fn all_at_once(conns: impl Iterator<Item = &Connection>, order: &RunnerReq
     let mut asked = JoinSet::new();
     for conn in conns {
         let (conn, order) = (conn.clone(), order.clone());
-        asked.spawn(async move { conn.request::<_, RunnerReply>(&order).await });
+        asked.spawn(async move {
+            let asked = order.clone();
+            let mut stops =
+                tokio::spawn(async move { conn.request::<_, RunnerReply>(&asked).await });
+            let stopped = tokio::time::timeout(SERVER_STOP_TIMEOUT, &mut stops).await;
+            if stopped.is_err() {
+                tracing::warn!(?order, "a runner didn't answer when asked to stop a server");
+                let its_port_may_get_a_new_server =
+                    matches!(order, RunnerRequest::StopServer { .. });
+                if its_port_may_get_a_new_server {
+                    stops.abort();
+                }
+            }
+        });
     }
     asked.join_all().await;
 }
@@ -2825,6 +2838,43 @@ mod tests {
             runner.does_it_once_its_free().await;
         }
         meh_testing::soon(asks).await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopping_a_server_ends_even_if_its_runner_hangs() {
+        let mut hangs = too_busy();
+        let home = Home(meh_testing::TestDir::new().to_path_buf());
+        let runners = Runners::new(home, PathBuf::from("mehd"), Arc::new(NoHost));
+        let runner = Arc::new(ConnectedRunner {
+            id: "one".to_owned(),
+            version: Version::own(),
+            pid: std::process::id(),
+            conn: hangs.conn.clone(),
+        });
+        runners.register_connected(runner, vec![]);
+        runners.state.lock().unwrap().own_runner = Some("one".to_owned());
+        let server = LocalServerHandle {
+            runner_id: "one".to_owned(),
+            thread: None,
+            tools_changed: false,
+            is_closed: false,
+        };
+        let slot = "slot".to_owned();
+        runners.state.lock().unwrap().servers.insert(slot, server);
+        let thread = ThreadId::made_at(1);
+        let what_a_program_gets_to_end = Duration::from_secs(7);
+        for stops in [
+            runners.stop_server(thread, 4100),
+            runners.stop_thread_servers(thread),
+            runners.stop_local_server("slot"),
+        ] {
+            let began = tokio::time::Instant::now();
+            meh_testing::soon(stops).await.unwrap();
+            assert!(began.elapsed() > what_a_program_gets_to_end);
+        }
+        for still_to_stop in ["stop_thread_servers", "stop_local_server"] {
+            assert_eq!(hangs.does_it_once_its_free().await["op"], still_to_stop);
+        }
     }
 
     #[tokio::test]
