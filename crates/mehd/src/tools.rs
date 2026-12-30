@@ -1465,6 +1465,21 @@ impl meh_automations::AutomationHost for AutomationToolHost {
         self.owner
     }
 
+    fn tool_meta(&self, eager: bool) -> Option<Map<String, Value>> {
+        if !eager {
+            return None;
+        }
+        let summary = self.local_device.worker().summary(self.thread).ok()?;
+        let harness = self
+            .local_device
+            .state()
+            .profiles
+            .get(&summary.profile)
+            .map(|profile| profile.harness)
+            .or_else(|| self.local_device.catalog().harness(summary.profile))?;
+        crate::harness::on_device(harness).tool_meta(meh_harness::ToolLoading::Eager)
+    }
+
     fn list_automations<'a>(
         &'a self,
     ) -> meh_automations::Work<'a, Result<Vec<meh_link::api::automations::AutomationDetail>, String>>

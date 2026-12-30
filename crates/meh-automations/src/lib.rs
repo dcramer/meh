@@ -56,9 +56,7 @@ pub trait AutomationHost: Send + Sync {
 
     fn owner(&self) -> ThreadTarget;
 
-    fn tool_meta(&self, _eager: bool) -> Option<Map<String, Value>> {
-        None
-    }
+    fn tool_meta(&self, eager: bool) -> Option<Map<String, Value>>;
 
     fn list_automations<'a>(&'a self) -> Work<'a, Result<Vec<AutomationDetail>, String>>;
 

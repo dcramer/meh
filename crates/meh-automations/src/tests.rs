@@ -467,6 +467,10 @@ impl AutomationHost for StubHost {
         ThreadTarget::Space(SpaceId::made_at(1))
     }
 
+    fn tool_meta(&self, _eager: bool) -> Option<serde_json::Map<String, serde_json::Value>> {
+        None
+    }
+
     fn list_automations<'a>(&'a self) -> Work<'a, Result<Vec<AutomationDetail>, String>> {
         Box::pin(async { Ok(vec![]) })
     }

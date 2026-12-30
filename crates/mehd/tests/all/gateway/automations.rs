@@ -301,3 +301,168 @@ async fn headless_automation_run_hiding_space_access_report_and_reply_to_promote
     )
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_automation_run_marks_automation_report_always_load() {
+    let remote = remote().await;
+    remote.net.works();
+    remote.ready().await;
+    tokio::spawn(remote.local_device.clone().follow());
+    tokio::spawn(remote.local_device.clone().bring_facts_to_threads());
+
+    change(
+        &remote.app,
+        [
+            Asks::Set(Change::Advanced {
+                limit: LimitChange::Spaces(true),
+                from: None,
+            }),
+            Asks::Set(Change::Advanced {
+                limit: LimitChange::Automations(true),
+                from: None,
+            }),
+        ],
+    )
+    .await;
+
+    let claude_profile = ProfileId::made_at(88);
+    remote
+        .app
+        .ask(AddProfile {
+            id: claude_profile,
+            group: None,
+            from: ProfileSource::Key {
+                device: remote.worker,
+                harness: Harness::ClaudeCode,
+                key: Hidden("sk-good-4f2a".into()),
+            },
+        })
+        .await
+        .unwrap();
+    meh_testing::until(
+        async || {
+            let has_state = remote
+                .local_device
+                .state()
+                .profiles
+                .contains_key(&claude_profile);
+            let index = remote.net.gateway.index();
+            let signed_in = index
+                .workers
+                .get(&remote.worker)
+                .is_some_and(|info| info.agents.profiles.contains(&claude_profile));
+            has_state && signed_in
+        },
+        |ready| *ready,
+    )
+    .await;
+
+    let space = SpaceId::made_at(88);
+    remote
+        .app
+        .ask(CreateSpace {
+            id: space,
+            name: "Claude Ops".into(),
+            owner_device_id: remote.worker,
+            group: None,
+            linked_projects: [remote.project].into(),
+            icon: None,
+            brief: Some("Keep systems healthy".into()),
+        })
+        .await
+        .unwrap();
+
+    let space_thread = remote
+        .app
+        .ask(SendToSpace {
+            space,
+            id: MessageId::made_at(88),
+            content: vec![Block::text("Hello Claude Ops")],
+            profile: Some(claude_profile),
+            choice: Some(ModelChoice {
+                model: "m".into(),
+                effort: None,
+            }),
+            seen: None,
+            reply_to: None,
+        })
+        .await
+        .unwrap()
+        .thread;
+    meh_testing::until(
+        async || remote.local_device.mcp_servers(space_thread),
+        |servers| servers.iter().any(|s| s == meh_link::servers::AUTOMATIONS),
+    )
+    .await;
+
+    let created = remote
+        .app
+        .ask(CreateAutomation {
+            input: CreateAutomationInput {
+                owner: ThreadTarget::Space(space),
+                name: "Claude Health Check".into(),
+                prompt: "Check build health".into(),
+                schedule: AutomationSchedule::Interval {
+                    every_ms: 3_600_000,
+                },
+                active_hours: None,
+                min_interval_ms: Some(3_600_000),
+                timezone: Some("UTC".into()),
+                profile: Some(claude_profile),
+                model: Some("m".into()),
+                effort: None,
+                on: Where::Computer { id: remote.worker },
+                target_project: Some(remote.project),
+                allow_pay_per_use: false,
+                report_mode: ReportMode::QuietUnlessFindings,
+                enabled: true,
+            },
+        })
+        .await
+        .unwrap();
+
+    let run = remote
+        .app
+        .ask(RunAutomation {
+            automation: created.id,
+        })
+        .await
+        .unwrap();
+    let run_thread = run.thread_id.expect("run must create a thread");
+    meh_testing::until(
+        async || remote.local_device.worker().local(run_thread).ok(),
+        |local| local.as_ref().is_some_and(|l| l.automation.is_some()),
+    )
+    .await;
+
+    let tools = Tools::new();
+    tools.connect(remote.local_device.clone());
+    let coord_list = soon(tools.ask_server(
+        space_thread,
+        mehd::runner::CallContext::default(),
+        meh_link::servers::AUTOMATIONS.into(),
+        "tools/list".into(),
+        json!({}),
+    ))
+    .await
+    .unwrap();
+    for tool in coord_list["tools"].as_array().unwrap() {
+        assert!(tool.get("_meta").is_none(), "{tool}");
+    }
+
+    let run_list = soon(tools.ask_server(
+        run_thread,
+        mehd::runner::CallContext::default(),
+        meh_link::servers::AUTOMATIONS.into(),
+        "tools/list".into(),
+        json!({}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(run_list["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(run_list["tools"][0]["name"], "automation_report");
+    assert_eq!(
+        run_list["tools"][0]["_meta"],
+        json!({"anthropic/alwaysLoad": true})
+    );
+}
