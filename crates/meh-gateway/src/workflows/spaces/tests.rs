@@ -1752,3 +1752,25 @@ async fn persisted_gateway_db_with_spaces_false_loads_with_spaces_enabled() {
     let made = soon(creating).await.unwrap().unwrap();
     assert_eq!(made.name, "Launch");
 }
+
+#[tokio::test]
+async fn a_phone_with_operate_scope_and_no_admin_can_create_a_space() {
+    let mut office = Office::new();
+    let phone = test_harness::joins(
+        &office.gateway,
+        42,
+        "iphone",
+        meh_link::pairing::DeviceKind::Phone,
+    );
+    assert!(
+        office.gateway.lets_in(phone, &[Scope::Admin]).is_err(),
+        "a phone never has Admin scope"
+    );
+    let caller = office.gateway.lets_in(phone, &[Scope::Operate]).unwrap();
+    let creating = tokio::spawn(create_space(office.gateway.clone(), caller, office.asked()));
+    let order = office.near.is_asked(makes_folder).await;
+    office.near.answers(&office.gateway, order, &());
+    let made = soon(creating).await.unwrap().unwrap();
+    assert_eq!(made, office.is());
+    assert_eq!(made.name, "Launch");
+}

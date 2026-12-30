@@ -23,6 +23,7 @@ struct Found: Identifiable, Equatable, Sendable {
     let working: Bool
     let place: Place?
     let project: String?
+    let opensNewSpace: Bool
 
     var said: String {
         [title, isArchived ? "Archived" : "", detail, age].filter { !$0.isEmpty }.joined(separator: ", ")
@@ -345,6 +346,12 @@ struct Sidebar: View {
     }
 
     private func open(_ found: Found) {
+        if found.opensNewSpace {
+            stopLooking()
+            Keyboard.dismiss()
+            gateway.openSpaceForm()
+            return
+        }
         guard let place = found.place else { return }
         if let project = found.project {
             UserDefaults.standard.set(project, forKey: NewThreadScreen.lastProject)
@@ -435,7 +442,8 @@ struct Sidebar: View {
             state: (one["state"] as? String).flatMap(RowState.init(rawValue:)) ?? .quiet,
             working: one["working"] as? Bool ?? false,
             place: goes,
-            project: place["page"] == nil ? place["project"] as? String : nil
+            project: place["page"] == nil ? place["project"] as? String : nil,
+            opensNewSpace: place["new_space"] != nil
         )
     }
 
@@ -520,6 +528,27 @@ struct Sidebar: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(Press())
+                .contentShape(.contextMenuPreview, Circle())
+                .contextMenu {
+                    if gateway.canCreateSpace {
+                        Button {
+                            go(.newThread)
+                        } label: {
+                            Text("New thread")
+                            Drawings.shared.inMenu("square-pen")
+                        }
+                        .named("New thread")
+                        Button {
+                            stopLooking()
+                            Keyboard.dismiss()
+                            gateway.openSpaceForm()
+                        } label: {
+                            Text("New space")
+                            Drawings.shared.inMenu("layers")
+                        }
+                        .named("New space")
+                    }
+                }
                 .accessibilityLabel("New thread")
                 .accessibilityAddTraits(place == .newThread ? .isSelected : [])
                 .named("New thread")

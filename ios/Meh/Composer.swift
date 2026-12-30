@@ -27,6 +27,7 @@ struct Composer: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.column) private var column
     @Environment(\.bottomLine) private var bottomLine
+    @Environment(\.isCovered) private var isCovered
     @Environment(\.look) private var look
 
     private var speech: Speech { gateway.speech }
@@ -73,7 +74,7 @@ struct Composer: View {
         .offersSpeech($asksForSpeech)
         .onChange(of: draft) { left, _ in speech.leave(left) }
         .onChange(of: speech.cursor) { putCursor() }
-        .onChange(of: gateway.typesIn == draft, initial: true) { _, types in
+        .onChange(of: gateway.typesIn == draft && !isCovered, initial: true) { _, types in
             guard types else { return }
             gateway.typesIn = nil
             correct()

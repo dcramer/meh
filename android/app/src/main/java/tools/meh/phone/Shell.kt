@@ -157,6 +157,9 @@ fun Shell(gateway: Gateway) {
         gateway.showsUsage?.let { profile ->
             UsageSheet(gateway, profile, { trail.go(Place.Settings("profile:$it")) }) { gateway.showsUsage = null }
         }
+        gateway.spaceForm?.let { form ->
+            SpaceFormSheet(gateway, form)
+        }
         LaunchedEffect(gateway.hasPages) {
             if (!gateway.hasPages) showsPages = false
         }
@@ -179,8 +182,9 @@ fun Shell(gateway: Gateway) {
             val talkSize = if (phone) TalkSize.onItsOwn else TalkSize.besideOthers
             val three = maxWidth >= 1080.dp
             val hasPagesSheet = showsPages && gateway.hasPages
+            val hasSpaceSheet = gateway.spaceForm != null
             val isAway = phone && (trail.atThreads || trail.panel != null) || !phone && trail.expanded
-            val covered = isAway || card.showsAll || gateway.showsUsage != null || hasPagesSheet
+            val covered = isAway || card.showsAll || gateway.showsUsage != null || hasPagesSheet || hasSpaceSheet
             val hasModalPanel = phone && trail.panel != null
             val hasCoveringSheet = gateway.coveringSheets > 0 || card.showsAll
             val toastsVisible = !hasCoveringSheet
@@ -209,7 +213,7 @@ fun Shell(gateway: Gateway) {
                 onDispose { gateway.notifications.visible = null }
             }
             LaunchedEffect(covered) {
-                focus.clearFocus()
+                if (covered) focus.clearFocus()
                 gateway.ask("covered", "on" to covered)
             }
             BackHandler(phone && !trail.atThreads) { trail.atThreads = true }
@@ -378,7 +382,7 @@ private fun SidePanel(gateway: Gateway, card: ThreadCard, trail: Trail, wide: Bo
     val thread = trail.thread ?: return
     val expand: (() -> Unit)? = if (wide) ({ trail.expanded = !trail.expanded }) else null
     val showMessage = { if (wide) trail.expanded = false else trail.closePanel() }
-    val covered = !wide && trail.atThreads || card.showsAll || gateway.showsUsage != null || showsPages
+    val covered = !wide && trail.atThreads || card.showsAll || gateway.showsUsage != null || showsPages || gateway.spaceForm != null
     CompositionLocalProvider(LocalCovered provides covered) {
         PanelPane(gateway, thread, trail, expand, isModal = !wide, showMessage)
     }

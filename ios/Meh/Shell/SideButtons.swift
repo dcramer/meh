@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct SideButtons: View {
-    enum Act { case back, list, look, panel, pages, go(Place) }
+    enum Act { case back, list, look, panel, pages, go(Place), newSpace }
 
     static let slot = TalkSize.besideOthers.height
     private static let gap: CGFloat = 10
@@ -72,6 +72,25 @@ struct SideButtons: View {
             if hasNewThread {
                 group {
                     button("square-pen", "New thread") { act(.go(.newThread)) }
+                        .contentShape(.contextMenuPreview, Self.shape)
+                        .contextMenu {
+                            if gateway.canCreateSpace {
+                                Button {
+                                    act(.go(.newThread))
+                                } label: {
+                                    Text("New thread")
+                                    Drawings.shared.inMenu("square-pen")
+                                }
+                                .named("New thread")
+                                Button {
+                                    act(.newSpace)
+                                } label: {
+                                    Text("New space")
+                                    Drawings.shared.inMenu("layers")
+                                }
+                                .named("New space")
+                            }
+                        }
                 }
             }
         }

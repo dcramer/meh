@@ -49,6 +49,7 @@ private fun NewThread(
     started: (String) -> Unit
 ) {
     val look = LocalLook.current
+    val focus = LocalFocusManager.current
     val projects = gateway.state.rows("projects")
     val last = gateway.lastProject
     val composing = gateway.start?.takeUnless { it.isNull("project") }?.str("project")?.ifEmpty { null }
@@ -136,12 +137,25 @@ private fun NewThread(
 
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         val left = if (showSidebar == null) column.margin else column.margin - (Size.row - Size.iconAlone) / 2
+        val right = if (gateway.canCreateSpace) column.margin - (Size.row - Size.iconAlone) / 2 else column.margin
         Row(
-            Modifier.fillMaxWidth().height(Size.bar.grown).padding(start = left, end = column.margin),
+            Modifier.fillMaxWidth().height(Size.bar.grown).padding(start = left, end = right),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (showSidebar != null) ShowSidebarButton(backToThreads = false, showSidebar)
-            if (projects.isNotEmpty()) StartingAt(project?.str("name") ?: "Choose a project", choices, choosing)
+            if (projects.isNotEmpty()) {
+                Box(Modifier.weight(1f)) {
+                    StartingAt(project?.str("name") ?: "Choose a project", choices, choosing)
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (gateway.canCreateSpace) {
+                IconButton("layers", "New space") {
+                    focus.clearFocus()
+                    gateway.openSpaceForm()
+                }
+            }
         }
         Column(Modifier.widthIn(max = ReadingColumn.reading + column.margin * 2).fillMaxWidth()) {
             if (projects.isEmpty()) {

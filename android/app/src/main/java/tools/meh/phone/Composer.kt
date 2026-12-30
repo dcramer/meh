@@ -84,8 +84,9 @@ fun Composer(
         tap()
     }
 
-    LaunchedEffect(gateway.typesIn) {
-        if (gateway.typesIn != draft) return@LaunchedEffect
+    val covered = LocalCovered.current
+    LaunchedEffect(gateway.typesIn, draft, covered) {
+        if (covered || gateway.typesIn != draft) return@LaunchedEffect
         gateway.typesIn = null
         speech.keep(draft)
         type()
@@ -137,6 +138,7 @@ fun Composer(
                             }
                         }
                         if (opensKeyboard) LaunchedEffect(Unit) {
+                            withFrameNanos {}
                             focus.requestFocus()
                             opensKeyboard = false
                         }

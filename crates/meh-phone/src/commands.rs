@@ -9,6 +9,7 @@ use crate::{
     profiles::create,
     sign_ins::{BackFromChatGpt, ToAnAgent},
     skills,
+    spaces::SpaceFormUpdate,
     usage::ShownBy,
 };
 use meh_client::{html_page, theme::Theme, toasts::Kind as ToastKind, webview_inbound};
@@ -466,6 +467,13 @@ pub enum Ask {
         thread: ThreadId,
         text: String,
     },
+    OpenSpaceForm {
+        #[serde(default)]
+        promote: Option<ThreadId>,
+    },
+    UpdateSpaceForm(SpaceFormUpdate),
+    CloseSpaceForm,
+    CreateSpace,
 }
 
 pub enum WhileLocked {
@@ -673,7 +681,11 @@ impl Ask {
             | Self::TurnKeyModels { .. }
             | Self::SetWord { .. }
             | Self::SetHeardAs { .. }
-            | Self::SendAgentSignInCode { .. } => WhileLocked::IsRefused,
+            | Self::SendAgentSignInCode { .. }
+            | Self::OpenSpaceForm { .. }
+            | Self::UpdateSpaceForm(_)
+            | Self::CloseSpaceForm
+            | Self::CreateSpace => WhileLocked::IsRefused,
         }
     }
 }

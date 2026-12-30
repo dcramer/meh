@@ -596,7 +596,7 @@ fn a_search_finds_every_page_by_either_name() {
     index.views = Some(places);
     let found = |typed: &str| {
         let looking = meh_client::search::Looking::default();
-        let groups = crate::view::found(&index, typed, &looking, 0, true);
+        let groups = crate::view::found(&index, typed, &looking, 0, true, true);
         let groups = groups.as_array().expect("groups").clone().into_iter();
         let all = groups.flat_map(|group| group["found"].as_array().expect("rows").clone());
         let pages = all.filter(|it| it["place"].get("page").is_some());
@@ -700,7 +700,14 @@ fn named_pages_appear_in_search_with_named_key_and_open_distinct_views() {
     its.heard.clear();
 
     let looking = meh_client::search::Looking::default();
-    let groups = crate::view::found(&its.bench.actor.board.index, "traces", &looking, 0, true);
+    let groups = crate::view::found(
+        &its.bench.actor.board.index,
+        "traces",
+        &looking,
+        0,
+        true,
+        true,
+    );
     let rows: Vec<_> = groups
         .as_array()
         .unwrap()
@@ -711,7 +718,14 @@ fn named_pages_appear_in_search_with_named_key_and_open_distinct_views() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["place"], json!({"page": SENTRY, "named": "traces"}));
 
-    let groups = crate::view::found(&its.bench.actor.board.index, "board", &looking, 0, true);
+    let groups = crate::view::found(
+        &its.bench.actor.board.index,
+        "board",
+        &looking,
+        0,
+        true,
+        true,
+    );
     let rows: Vec<_> = groups
         .as_array()
         .unwrap()

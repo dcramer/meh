@@ -35,6 +35,7 @@ use crate::{
     session_state::{self, Last},
     sign_ins::{self, Goes, ISNT_OPEN, SignIns},
     skills,
+    spaces::SpaceForm,
     speech::{Speech, YourWords},
     temp_files::AllHanded,
     toasts::PhoneToasts,
@@ -214,6 +215,13 @@ enum Done {
         Result<meh_link::api::artifacts::ClaimArtifactEvalReply, ClientError>,
     ),
     ArtifactEvalTimedOut(u64, meh_proto::id::ArtifactId, String),
+    SpaceCreated {
+        id: Option<u64>,
+        form_id: u64,
+        generation: u64,
+        promoting: Option<meh_client::spaces::Promoting>,
+        ended: Option<Ended<meh_link::api::SpaceSummary>>,
+    },
     Waited,
 }
 
@@ -395,6 +403,7 @@ struct Actor {
     runtime: Handle,
     board: ClientState,
     starting: Starting,
+    space_form: SpaceForm,
     models: Models,
     looking: Looking,
     usage: Usage,
@@ -505,6 +514,7 @@ impl Actor {
             runtime,
             board,
             starting: Starting::default(),
+            space_form: SpaceForm::default(),
             models: Models::default(),
             looking: Looking::default(),
             usage: Usage::default(),
@@ -579,6 +589,17 @@ impl Actor {
     fn manages(&self) -> bool {
         let own = self.own();
         own.is_none_or(|own| !self.board.index.device(own).has_off(Scope::Manage))
+    }
+
+    fn can_operate(&self) -> bool {
+        self.own().is_some_and(|own| {
+            self.board
+                .index
+                .state
+                .devices
+                .get(&own)
+                .is_some_and(|device| device.may(Scope::Operate))
+        })
     }
 
     fn tell_standing(&mut self) {
@@ -851,8 +872,9 @@ impl Actor {
         );
         self.tell(view);
         let starting = self.starting.news(&self.board.index);
+        let space_form = self.space_form.news(&self.board.index, self.can_operate());
         let models = self.models.news(&self.board);
-        self.tell_each(starting.into_iter().chain(models));
+        self.tell_each(starting.into_iter().chain(space_form).chain(models));
         let usage = self.usage.news(&self.board.index, is_looked_at, now_ms());
         let load = self.load.news(&self.board, is_looked_at, now_ms());
         let key = self.keys.news(&self.board, is_looked_at, now_ms());
@@ -997,6 +1019,13 @@ impl Actor {
             Done::ArtifactEvalTimedOut(generation, artifact, eval_id) => {
                 self.finish_artifact_eval_timeout(generation, artifact, eval_id);
             }
+            Done::SpaceCreated {
+                id,
+                form_id,
+                generation,
+                promoting,
+                ended,
+            } => self.space_created(id, form_id, generation, promoting, ended),
             Done::Waited => self.dirty = true,
             Done::KeptBlock(generation, _) if generation != self.gateway_generation => {}
             Done::KeptBlock(_, Ok(path)) => {
@@ -1824,8 +1853,134 @@ impl Actor {
                 self.board.types(&Of::note(thread), &text);
             }
             Ask::SendNote { thread, text } => return self.send_note(id, thread, &text),
+            Ask::OpenSpaceForm { promote } => {
+                if !self.can_operate() {
+                    return self.reply(
+                        id,
+                        Err("Creating spaces isn't allowed for this device.".into()),
+                    );
+                }
+                let opened = match promote {
+                    Some(thread) => {
+                        self.space_form
+                            .open_promote(&self.board.index, thread, now_ms())
+                    }
+                    None => self.space_form.open_create(&self.board.index, now_ms()),
+                };
+                if let Err(why) = opened {
+                    return self.reply(id, Err(why));
+                }
+                self.tell_space_form();
+            }
+            Ask::UpdateSpaceForm(change) => {
+                self.space_form.update(&self.board.index, change);
+                self.tell_space_form();
+            }
+            Ask::CloseSpaceForm => {
+                self.space_form.close();
+                self.tell_space_form();
+            }
+            Ask::CreateSpace => {
+                let can_operate = self.can_operate();
+                match self.space_form.begin_submit(&self.board.index, can_operate) {
+                    Ok((form_id, creates, promoting)) => {
+                        self.tell_space_form();
+                        let generation = self.gateway_generation;
+                        self.does_then(creates, move |ended| Done::SpaceCreated {
+                            id,
+                            form_id,
+                            generation,
+                            promoting,
+                            ended,
+                        });
+                        return;
+                    }
+                    Err((shown_inline, why)) => {
+                        self.tell_space_form();
+                        if id.is_some() || !shown_inline {
+                            self.reply(id, Err(why));
+                        }
+                        return;
+                    }
+                }
+            }
         }
         self.reply(id, Ok(Value::Null));
+    }
+
+    fn tell_space_form(&mut self) {
+        let said = self.space_form.news(&self.board.index, self.can_operate());
+        self.tell_each(said);
+    }
+
+    fn space_created(
+        &mut self,
+        id: Option<u64>,
+        form_id: u64,
+        generation: u64,
+        promoting: Option<meh_client::spaces::Promoting>,
+        ended: Option<Ended<meh_link::api::SpaceSummary>>,
+    ) {
+        if generation != self.gateway_generation || self.shut_out.is_shut_out() {
+            self.space_form.cancelled(form_id);
+            return self.reply(id, Err(LEFT.to_owned()));
+        }
+        match ended {
+            None => {
+                self.space_form.cancelled(form_id);
+                self.tell_space_form();
+                self.reply(id, Err(LEFT.to_owned()));
+            }
+            Some(Ok(summary)) => {
+                let was_open = self.space_form.close_if(form_id);
+                self.tell_space_form();
+                let of = Of::Thread(summary.thread_id);
+                let seeded = if let Some(promoting) = promoting
+                    && summary.group == promoting.group
+                    && self.board.drafts().text(&of).is_empty()
+                {
+                    let title = self
+                        .board
+                        .index
+                        .threads
+                        .get(&promoting.thread)
+                        .map_or(promoting.title.as_str(), |listed| {
+                            listed.summary.title.as_str()
+                        });
+                    let can_adopt = if self.board.index.threads.contains_key(&promoting.thread) {
+                        meh_client::spaces::can_adopt(&self.board.index.threads, promoting.thread)
+                    } else {
+                        promoting.can_adopt
+                    };
+                    let draft =
+                        meh_client::spaces::promote_draft(promoting.thread, title, can_adopt);
+                    self.board.types(&of, &draft);
+                    Some(draft)
+                } else {
+                    None
+                };
+                if was_open {
+                    if let Some(draft) = seeded {
+                        self.tell_each(crate::drafts::replaced_focused(&self.board, &of, &draft));
+                    }
+                    self.go(summary.thread_id);
+                } else if let Some(draft) = seeded {
+                    self.tell_each(crate::drafts::replaced(&self.board, &of, &draft));
+                }
+                self.dirty = true;
+                self.reply(id, Ok(json!({"thread": summary.thread_id})));
+            }
+            Some(Err(why)) => {
+                let words = why.words();
+                let shown_inline =
+                    self.space_form
+                        .failed(form_id, words.clone(), why.may_have_arrived, now_ms());
+                self.tell_space_form();
+                if id.is_some() || !shown_inline {
+                    self.reply(id, Err(words));
+                }
+            }
+        }
     }
 
     fn change_words<E>(&mut self, id: Option<u64>, asked: E)
@@ -1861,7 +2016,14 @@ impl Actor {
 
     fn tell_found(&self, typed: &str) {
         let connected = self.has_synced && !self.is_disconnected();
-        let groups = view::found(&self.board.index, typed, &self.looking, now_ms(), connected);
+        let groups = view::found(
+            &self.board.index,
+            typed,
+            &self.looking,
+            now_ms(),
+            connected,
+            self.can_operate(),
+        );
         self.tell(json!({"heard": "found", "typed": typed, "groups": groups}));
     }
 

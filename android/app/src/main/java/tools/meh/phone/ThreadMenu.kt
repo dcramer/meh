@@ -46,6 +46,7 @@ class Acts(private val gateway: Gateway) {
             marks?.let { Act(it.str("words"), it.str("icon")) { gateway.act(thread, it.str("do")) } },
             if (space == null) Act("Rename", "pencil") { renaming = thread } else null,
             if (info.bool("can_set_goal")) Act("Set a goal", "target") { gateway.setGoal(thread) } else null,
+            if (info.bool("can_promote")) Act("Promote to Space…", "layers") { gateway.openSpaceForm(thread) } else null,
             if (isBelow) Act("Make top-level", "corner-left-up") { gateway.act(thread, "detach") } else null
         )
         val isChat = info.str("project_icon") == "message-circle"

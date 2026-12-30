@@ -167,6 +167,7 @@ struct ThreadInfo: Codable, Equatable, Sendable {
     let expired: Bool
     let stoppable: Bool
     let canSetGoal: Bool
+    let canPromote: Bool?
     let marks: Marks?
     let asksToArchive: Question?
     let pr: PullRequests?
@@ -381,6 +382,7 @@ private struct ViewHeard: Codable {
     let devicesSay: String
     let devicesAreOld: Bool
     let manages: Bool
+    let canCreateSpace: Bool?
     let words: [SpeechWord]
     let profiles: [ProfileInfo]
     let todos: [Todo]
@@ -512,6 +514,8 @@ final class Gateway {
     var devicesSay = ""
     var devicesAreOld = false
     var manages = false
+    var canCreateSpace = false
+    var spaceForm: SpaceFormState?
     var words: [SpeechWord] = []
     var profiles: [ProfileInfo] = []
     var groups: [String] = []
@@ -1078,6 +1082,7 @@ final class Gateway {
         case "key": keyPage = Self.read(KeyPage.self, from: data)
         case "models": models = Self.read(ThreadModels.self, from: data)?.each ?? [:]
         case "start": start = Self.read(StartChoices.self, from: data)
+        case "space_form": spaceForm = Self.read(SpaceFormHeard.self, from: data)?.form
         case "page":
             if let js = said["js"] as? String { pages.object(forKey: (said["of"] as? String ?? "") as NSString)?.run(js) }
         case "reload_page":
@@ -1304,6 +1309,8 @@ final class Gateway {
         replyTo = [:]
         sections = []
         threads = [:]
+        canCreateSpace = false
+        spaceForm = nil
         start = nil
         models = [:]
         news = nil
@@ -1356,6 +1363,7 @@ final class Gateway {
         devicesSay = view.devicesSay
         devicesAreOld = view.devicesAreOld
         manages = view.manages
+        canCreateSpace = view.canCreateSpace ?? false
         words = view.words
         profiles = view.profiles
         todos = view.todos
@@ -1427,6 +1435,36 @@ final class Gateway {
 
     func signIn(_ to: String) {
         tell(["ask": "sign_in", "to": to])
+    }
+
+    func openSpaceForm(promoting thread: String? = nil) {
+        var ask: [String: Any] = ["ask": "open_space_form"]
+        if let thread { ask["promote"] = thread }
+        tell(ask)
+    }
+
+    func updateSpaceForm(
+        name: String? = nil,
+        device: String? = nil,
+        group: String?? = nil,
+        toggleProject: String? = nil,
+        brief: String? = nil
+    ) {
+        var ask: [String: Any] = ["ask": "update_space_form"]
+        if let name { ask["name"] = name }
+        if let device { ask["device"] = device }
+        if let group { ask["group"] = group ?? NSNull() }
+        if let toggleProject { ask["toggle_project"] = toggleProject }
+        if let brief { ask["brief"] = brief }
+        tell(ask)
+    }
+
+    func closeSpaceForm() {
+        tell(["ask": "close_space_form"])
+    }
+
+    func createSpace() {
+        tell(["ask": "create_space"])
     }
 
     func putOff(_ key: String) {

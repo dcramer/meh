@@ -96,6 +96,8 @@ struct Shell: View {
     @State private var panelWide = false
     @State private var isLooking = false
     @State private var showsPages = false
+    @State private var spaceSheetPresenting = false
+    @State private var lastSpaceForm: SpaceFormState?
     @State private var reserved: EdgeInsets?
     @State private var keyboard = KeyboardWatch()
     @State private var card = ThreadCard()
@@ -115,7 +117,8 @@ struct Shell: View {
                         width: space.size.width, isShort: high == .compact, buttonsOn: edge, crease: Platform.crease(in: space)))
                 let isAway = !seen(in: layout).contains(.place)
                 let hasPagesSheet = showsPages && gateway.hasPages
-                let isCovered = gateway.showsUsage != nil || hasPagesSheet || card.showsAll || isAway
+                let hasSpaceSheet = gateway.spaceForm != nil || spaceSheetPresenting
+                let isCovered = gateway.showsUsage != nil || hasPagesSheet || hasSpaceSheet || card.showsAll || isAway
                 let hasModalPanel = layout.arrangement == .drawer && trail.panel != nil
                 let hasCoveringSheet = gateway.coveringSheets > 0 || card.showsAll
                 let toastsVisible = !hasCoveringSheet
@@ -222,6 +225,24 @@ struct Shell: View {
         .onChange(of: gateway.hasPages) { _, has in
             if !has { showsPages = false }
         }
+        .onChange(of: gateway.spaceForm, initial: true) { _, next in
+            if let next { lastSpaceForm = next }
+        }
+        .sheet(
+            isPresented: Binding(get: { gateway.spaceForm != nil }, set: { if !$0 { gateway.closeSpaceForm() } }),
+            onDismiss: {
+                spaceSheetPresenting = false
+                lastSpaceForm = nil
+            }
+        ) {
+            if let form = gateway.spaceForm ?? lastSpaceForm {
+                SpaceFormSheet(form: form)
+                    .coversToasts()
+                    .onAppear { spaceSheetPresenting = true }
+                    .environment(gateway)
+                    .environment(\.look, look)
+            }
+        }
         .sheet(item: Binding(get: { gateway.signInSheet }, set: { gateway.signInSheet = $0 })) { sheet in
             Group {
                 switch sheet {
@@ -287,7 +308,7 @@ struct Shell: View {
     }
 
     private func isFullOfHtml(in layout: Layout) -> Bool {
-        guard !layout.arrangement.isWide, gateway.showsUsage == nil, !showsPages else { return false }
+        guard !layout.arrangement.isWide, gateway.showsUsage == nil, !showsPages, gateway.spaceForm == nil, !spaceSheetPresenting else { return false }
         switch trail.last {
         case .threads: return false
         case .place: return trail.place.thread == nil && gateway.looks.isHtml(trail.page)
@@ -368,7 +389,7 @@ struct Shell: View {
                 }
             ) { trail.back() }
             .environment(\.hasKeyboard, keyboard.isShown)
-            .environment(\.isCovered, gateway.showsUsage != nil || (showsPages && gateway.hasPages) || !seen(in: layout).contains(.panel))
+            .environment(\.isCovered, gateway.showsUsage != nil || (showsPages && gateway.hasPages) || gateway.spaceForm != nil || spaceSheetPresenting || !seen(in: layout).contains(.panel))
         }
     }
 

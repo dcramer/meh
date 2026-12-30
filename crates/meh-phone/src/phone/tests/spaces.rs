@@ -690,3 +690,606 @@ fn a_space_is_archived_and_restored_like_a_thread() {
     its.ask(does("restore"));
     assert_eq!(titles(&mut its)[0], "Home");
 }
+
+impl Visit {
+    fn last_space_form(&self) -> Value {
+        self.heard
+            .iter()
+            .rev()
+            .find(|said| said["heard"] == "space_form")
+            .expect("a space_form event")["form"]
+            .clone()
+    }
+
+    fn first_promotable_thread(&self) -> (ThreadId, ProjectId, String) {
+        let (&id, listed) = self
+            .bench
+            .actor
+            .board
+            .index
+            .threads
+            .iter()
+            .find(|(_, l)| {
+                l.summary.archived.is_none()
+                    && !l.summary.has_expired()
+                    && l.summary.parent.is_none()
+                    && l.target.project().is_some()
+            })
+            .expect("an open top-level project thread");
+        (
+            id,
+            listed.target.project().unwrap(),
+            listed.summary.title.clone(),
+        )
+    }
+}
+
+#[test]
+fn view_exposes_can_create_space_can_promote_and_new_space_in_jump() {
+    let mut its = visit();
+    let view = its.view();
+    assert_eq!(view["can_create_space"], true);
+
+    let (promotable, _, _) = its.first_promotable_thread();
+    let home = its.space("Home");
+    let subthread = *its
+        .index
+        .threads
+        .iter()
+        .find(|(_, l)| l.summary.parent.is_some())
+        .expect("a subthread")
+        .0;
+    assert_eq!(view["threads"][promotable.to_string()]["can_promote"], true);
+    assert_eq!(view["threads"][home.to_string()]["can_promote"], false);
+    assert_eq!(view["threads"][subthread.to_string()]["can_promote"], false);
+
+    let jump = its.found("new space");
+    let new_space = jump
+        .iter()
+        .find(|row| row["place"]["new_space"] == true)
+        .expect("New space in Jump to anything");
+    assert_eq!(new_space["title"], "New space");
+    assert_eq!(new_space["icon"], "layers");
+
+    let mut index = (*its.bench.actor.board.index).clone();
+    for worker in index.workers.values_mut() {
+        worker.spaces.is_supported = false;
+    }
+    its.told(index);
+    let view = its.view();
+    assert_eq!(view["can_create_space"], false);
+    assert_eq!(
+        view["threads"][promotable.to_string()]["can_promote"],
+        false
+    );
+    assert!(
+        its.found("new space")
+            .iter()
+            .all(|row| row["place"]["new_space"] != true)
+    );
+}
+
+#[test]
+fn create_space_form_live_updates_and_submits() {
+    let mut its = visit();
+    its.heard.clear();
+    its.ask(json!({"ask": "open_space_form"}));
+    let form = its.last_space_form();
+    assert_eq!(form["mode"], "create");
+    assert_eq!(form["title"], "New space");
+    assert_eq!(form["show_brief"], true);
+    assert_eq!(form["promote_note"], Value::Null);
+    assert_eq!(form["can_submit"], false);
+    assert_eq!(form["error"], Value::Null);
+    assert!(!form["runs_directly_on"].as_str().unwrap().is_empty());
+
+    let projects = form["linked_projects"].as_array().unwrap().clone();
+    assert!(!projects.is_empty());
+    let first_project = projects[0]["id"].as_str().unwrap().to_owned();
+
+    its.ask(json!({
+        "ask": "update_space_form",
+        "name": "Garden",
+        "brief": "Water the beds.",
+        "toggle_project": first_project,
+    }));
+    let form = its.last_space_form();
+    assert_eq!(form["name"], "Garden");
+    assert_eq!(form["brief"], "Water the beds.");
+    assert_eq!(form["can_submit"], true);
+    assert!(
+        form["linked_projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == first_project && p["selected"] == true)
+    );
+
+    its.ask(json!({
+        "ask": "update_space_form",
+        "name": "a".repeat(85),
+    }));
+    let invalid = its.last_space_form();
+    assert_eq!(invalid["can_submit"], false);
+    assert!(!invalid["error"].is_null());
+
+    its.ask(json!({"ask": "update_space_form", "name": "Garden"}));
+    let ready = its.last_space_form();
+    assert_eq!(ready["can_submit"], true);
+    assert_eq!(ready["error"], Value::Null);
+
+    its.heard.clear();
+    its.ask(json!({"ask": "create_space"}));
+    let mut events = vec![];
+    let went = loop {
+        events.append(&mut its.heard);
+        if let Some(go) = events.iter().find(|said| said["heard"] == "go") {
+            break go.clone();
+        }
+        events.push(its.until(|_| true));
+    };
+    let thread_id: ThreadId = serde_json::from_value(went["thread"].clone()).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|said| said["heard"] == "space_form" && said["form"].is_null()),
+        "form closes on success"
+    );
+    if !its
+        .bench
+        .actor
+        .board
+        .index
+        .spaces
+        .values()
+        .any(|space| space.thread_id == thread_id)
+    {
+        its.until(|said| {
+            said["heard"] == "view" && !said["threads"][thread_id.to_string()].is_null()
+        });
+    }
+    let created = its
+        .bench
+        .actor
+        .board
+        .index
+        .spaces
+        .values()
+        .find(|space| space.thread_id == thread_id)
+        .expect("new space in index");
+    assert_eq!(created.name, "Garden");
+    assert!(!created.has_begun);
+    assert!(
+        its.bench
+            .actor
+            .board
+            .drafts()
+            .text(&meh_client::drafts::Of::Thread(thread_id))
+            .is_empty(),
+        "normal create does not seed a draft"
+    );
+}
+
+#[test]
+fn promote_to_space_prefills_seeds_editable_draft_and_never_auto_sends() {
+    let mut its = visit();
+    let (source_thread, project_id, source_title) = its.first_promotable_thread();
+    its.heard.clear();
+    its.ask(json!({"ask": "open_space_form", "promote": source_thread}));
+    let form = its.last_space_form();
+    assert_eq!(form["mode"], "promote");
+    assert_eq!(form["title"], "Promote to Space");
+    assert_eq!(form["show_brief"], false);
+    assert_eq!(
+        form["name"],
+        meh_client::spaces::promoted_space_name(&source_title)
+    );
+    assert!(
+        form["promote_note"]
+            .as_str()
+            .unwrap()
+            .contains("prefills a prompt to adopt")
+    );
+    assert!(
+        form["linked_projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == json!(project_id) && p["selected"] == true)
+    );
+    assert_eq!(form["can_submit"], true);
+
+    its.ask(json!({
+        "ask": "tell",
+        "thread": source_thread,
+        "command": {"do": "rename", "title": "Renamed live title"}
+    }));
+    let updated_form = its.until(|said| {
+        said["heard"] == "space_form"
+            && said["form"]["promote_note"]
+                .as_str()
+                .is_some_and(|note| note.contains("Renamed live title"))
+    });
+    assert!(
+        updated_form["form"]["promote_note"]
+            .as_str()
+            .unwrap()
+            .contains("Renamed live title")
+    );
+
+    its.heard.clear();
+    its.ask(json!({"ask": "create_space"}));
+    let went = its.until(|said| said["heard"] == "go");
+    let new_thread: ThreadId = serde_json::from_value(went["thread"].clone()).unwrap();
+    let expected_draft =
+        meh_client::spaces::promote_draft(source_thread, "Renamed live title", true);
+
+    assert_eq!(
+        its.bench
+            .actor
+            .board
+            .drafts()
+            .text(&meh_client::drafts::Of::Thread(new_thread)),
+        expected_draft
+    );
+    if !its
+        .bench
+        .actor
+        .board
+        .index
+        .spaces
+        .values()
+        .any(|s| s.thread_id == new_thread)
+    {
+        its.until(|said| {
+            said["heard"] == "view" && !said["threads"][new_thread.to_string()].is_null()
+        });
+    }
+    let space = its
+        .bench
+        .actor
+        .board
+        .index
+        .spaces
+        .values()
+        .find(|s| s.thread_id == new_thread)
+        .expect("promoted space");
+    assert!(!space.has_begun, "must never auto-send");
+
+    let mut its2 = visit();
+    let (src2, _, title2) = its2.first_promotable_thread();
+    its2.ask(json!({"ask": "open_space_form", "promote": src2}));
+    its2.heard.clear();
+    its2.ask(json!({"ask": "create_space"}));
+    let mut events = vec![];
+    loop {
+        events.append(&mut its2.heard);
+        if events.iter().any(|e| e["heard"] == "go") {
+            break;
+        }
+        let next = its2.until(|_| true);
+        events.push(next);
+    }
+    let close_pos = events
+        .iter()
+        .position(|e| e["heard"] == "space_form" && e["form"].is_null())
+        .expect("space_form closed");
+    let draft_pos = events
+        .iter()
+        .position(|e| e["heard"] == "replace_draft" && e["focus"] == true)
+        .expect("replace_draft with focus: true");
+    let go_pos = events
+        .iter()
+        .position(|e| e["heard"] == "go")
+        .expect("go event");
+    assert!(close_pos < draft_pos);
+    assert!(draft_pos < go_pos);
+    let draft_text = events[draft_pos]["text"].as_str().unwrap();
+    assert_eq!(
+        draft_text,
+        meh_client::spaces::promote_draft(src2, &title2, true)
+    );
+}
+
+#[test]
+fn promote_to_space_deep_subthreads_falls_back_to_read_only_prompt() {
+    let mut its = visit();
+    let initial = its.bench._runtime.block_on(meh_testing::soon(
+        its.bench.actor.news.as_mut().unwrap().news.recv(),
+    ));
+    if let Some(told) = initial {
+        its.bench.actor.told(told);
+        its.draws();
+    }
+    let (root, project_id, title) = its.first_promotable_thread();
+    let worker = its.bench.actor.board.index.threads[&root].worker;
+    let profile = its.bench.actor.board.index.threads[&root].summary.profile;
+    let child = ThreadId::made_at(99_001);
+    let grandchild = ThreadId::made_at(99_002);
+
+    let mut index = (*its.bench.actor.board.index).clone();
+    let mut child_summary = meh_testing::thread_summary("Child", profile, 1);
+    child_summary.parent = Some(root);
+    let mut grandchild_summary = meh_testing::thread_summary("Grandchild", profile, 1);
+    grandchild_summary.parent = Some(child);
+    index.threads.insert(
+        child,
+        meh_link::api::Listed::new(worker, project_id, child_summary),
+    );
+    index.threads.insert(
+        grandchild,
+        meh_link::api::Listed::new(worker, project_id, grandchild_summary),
+    );
+    its.told(index);
+
+    its.heard.clear();
+    its.ask(json!({"ask": "open_space_form", "promote": root}));
+    let form = its.last_space_form();
+    assert!(
+        form["promote_note"]
+            .as_str()
+            .unwrap()
+            .contains("too deep to adopt directly")
+    );
+
+    its.heard.clear();
+    its.ask(json!({"ask": "create_space"}));
+    let went = its.until(|said| said["heard"] == "go");
+    let new_thread: ThreadId = serde_json::from_value(went["thread"].clone()).unwrap();
+    let draft = its
+        .bench
+        .actor
+        .board
+        .drafts()
+        .text(&meh_client::drafts::Of::Thread(new_thread));
+    assert_eq!(
+        draft,
+        meh_client::spaces::promote_draft(root, &title, false)
+    );
+    assert!(!draft.contains("thread_adopt"));
+    assert!(draft.contains("thread_read"));
+}
+
+#[test]
+fn promote_to_space_group_mismatch_skips_draft_seeding() {
+    let mut its = visit();
+    let (source_thread, _, _) = its.first_promotable_thread();
+    let mut index = (*its.bench.actor.board.index).clone();
+    let other_project = ProjectId::made_at(88_001);
+    index.state.projects.insert(
+        other_project,
+        meh_link::shared::Project {
+            name: "side-quest".into(),
+            group: Some("Personal".into()),
+            ..meh_link::shared::Project::default()
+        },
+    );
+    for device in index.state.devices.values_mut() {
+        device.group = None;
+    }
+    its.told(index);
+
+    its.heard.clear();
+    its.ask(json!({"ask": "open_space_form", "promote": source_thread}));
+    let form = its.last_space_form();
+    assert_eq!(form["show_group"], true);
+    assert_eq!(form["group_locked"], false);
+
+    let target_group = if form["group"] == json!("Personal") {
+        Value::Null
+    } else {
+        json!("Personal")
+    };
+    its.ask(json!({"ask": "update_space_form", "group": target_group}));
+    let form = its.last_space_form();
+    assert!(
+        form["promote_note"]
+            .as_str()
+            .unwrap()
+            .contains("different group")
+    );
+    assert!(
+        form["linked_projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["selected"] == false),
+        "incompatible linked projects are cleared when group changes"
+    );
+
+    its.heard.clear();
+    its.ask(json!({"ask": "create_space"}));
+    let went = its.until(|said| said["heard"] == "go");
+    let new_thread: ThreadId = serde_json::from_value(went["thread"].clone()).unwrap();
+    assert!(
+        its.bench
+            .actor
+            .board
+            .drafts()
+            .text(&meh_client::drafts::Of::Thread(new_thread))
+            .is_empty(),
+        "no draft seeded when space group differs from promoted thread group"
+    );
+}
+
+#[test]
+fn create_space_error_keeps_form_open_and_regenerates_id_when_not_arrived() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let mut its = visit();
+    let created_thread = ThreadId::made_at(77_001);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen_ids = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let calls_ref = calls.clone();
+    let seen_ref = seen_ids.clone();
+    let says = Says::with(move |name, body| match name {
+        "CreateSpace" => {
+            seen_ref
+                .lock()
+                .unwrap()
+                .push(body["id"].as_str().unwrap_or_default().to_owned());
+            let attempt = calls_ref.fetch_add(1, Ordering::SeqCst);
+            match attempt {
+                0 => Err(ClientError::Refused {
+                    code: ErrorCode::Refused,
+                    message: "this device isn't allowed to do that".into(),
+                }),
+                _ => Ok(json!(meh_link::api::SpaceSummary {
+                    thread_id: created_thread,
+                    owner_device_id: serde_json::from_value(body["owner_device_id"].clone())
+                        .unwrap(),
+                    name: body["name"].as_str().unwrap().to_owned(),
+                    group: serde_json::from_value(body["group"].clone()).unwrap(),
+                    icon: None,
+                    linked_projects: serde_json::from_value(body["linked_projects"].clone())
+                        .unwrap(),
+                    inputs_rev: 1,
+                    has_begun: false,
+                    unavailable: false,
+                    deleting: false,
+                    memory_hash: None,
+                    files_rev: 0,
+                })),
+            }
+        }
+        _ => Ok(Value::Null),
+    });
+    let runtime = its.bench.actor.runtime.clone();
+    let within = runtime.enter();
+    its.bench.actor.news = None;
+    let stub_link = says.link();
+    let stub_device = stub_link.paired().device;
+    its.bench.actor.board.connects(stub_link);
+    drop(within);
+    let mut stub_index = its.index.clone();
+    stub_index.state.devices.insert(
+        stub_device,
+        meh_link::shared::Device::new(
+            "iPhone".into(),
+            meh_link::pairing::DeviceKind::Phone,
+            meh_link::keys::DeviceKey::generate().public(),
+        ),
+    );
+    its.told(stub_index);
+
+    its.ask(json!({"ask": "open_space_form"}));
+    its.ask(json!({"ask": "update_space_form", "name": "Workshop"}));
+    let first_id = its
+        .bench
+        .actor
+        .space_form
+        .current_space_id()
+        .expect("space id");
+
+    its.heard.clear();
+    its.ask(json!({"ask": "create_space"}));
+    let errored = its.until(|said| {
+        said["heard"] == "space_form"
+            && !said["form"].is_null()
+            && said["form"]["submitting"] == false
+            && !said["form"]["error"].is_null()
+    });
+    assert!(
+        errored["form"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("isn't allowed")
+    );
+    assert_eq!(errored["form"]["can_submit"], true);
+    let second_id = its
+        .bench
+        .actor
+        .space_form
+        .current_space_id()
+        .expect("regenerated space id");
+    assert_ne!(
+        first_id, second_id,
+        "SpaceId must regenerate when !may_have_arrived"
+    );
+
+    its.heard.clear();
+    its.ask(json!({"ask": "create_space"}));
+    let mut events = vec![];
+    let went = loop {
+        events.append(&mut its.heard);
+        if let Some(go) = events.iter().find(|said| said["heard"] == "go") {
+            break go.clone();
+        }
+        events.push(its.until(|_| true));
+    };
+    assert_eq!(went["thread"], json!(created_thread));
+    assert!(
+        events
+            .iter()
+            .any(|said| said["heard"] == "space_form" && said["form"].is_null())
+    );
+    let recorded = seen_ids.lock().unwrap();
+    assert_eq!(recorded.len(), 2);
+    assert_ne!(recorded[0], recorded[1]);
+}
+
+#[test]
+fn space_form_commands_are_refused_while_locked() {
+    let mut its = visit();
+    its.ask(json!({"ask": "choose_lock", "on": true}));
+    its.ask(json!({"ask": "lock"}));
+    for ask in [
+        json!({"id": 1, "ask": "open_space_form"}),
+        json!({"id": 2, "ask": "update_space_form", "name": "Home"}),
+        json!({"id": 3, "ask": "close_space_form"}),
+        json!({"id": 4, "ask": "create_space"}),
+    ] {
+        its.heard.clear();
+        its.ask(ask);
+        let reply = its
+            .heard
+            .iter()
+            .find(|said| said["heard"] == "reply")
+            .expect("refusal reply");
+        assert_eq!(reply["error"], "meh is locked");
+    }
+}
+
+#[test]
+fn space_form_closes_on_suspend_and_reflects_operate_scope_and_device_group_changes() {
+    let mut its = visit();
+    its.ask(json!({"ask": "open_space_form"}));
+    its.ask(json!({"ask": "update_space_form", "name": "Studio"}));
+    let picked_device: DeviceId =
+        serde_json::from_value(its.last_space_form()["device"].clone()).unwrap();
+
+    let mut index = (*its.bench.actor.board.index).clone();
+    index.state.devices.get_mut(&picked_device).unwrap().group = Some("Lab".into());
+    its.told(index);
+    let form = its.last_space_form();
+    assert_eq!(form["group"], "Lab");
+    assert_eq!(form["group_locked"], true);
+
+    let own = its.bench.actor.own().unwrap();
+    let mut restricted = (*its.bench.actor.board.index).clone();
+    let device = restricted.state.devices.get_mut(&own).unwrap();
+    device.kind = meh_link::pairing::DeviceKind::Phone;
+    device.may = Some(["read".to_owned()].into());
+    its.told(restricted);
+    let form = its.last_space_form();
+    assert_eq!(form["can_submit"], false);
+    assert!(
+        form["error"]
+            .as_str()
+            .unwrap()
+            .contains("isn't allowed for this device")
+    );
+    assert!(
+        its.found("new space")
+            .iter()
+            .all(|row| row["place"]["new_space"] != true)
+    );
+
+    its.heard.clear();
+    its.bench.actor.told(Told::Suspended);
+    its.draws();
+    assert_eq!(its.last_space_form(), Value::Null);
+}

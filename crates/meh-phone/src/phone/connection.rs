@@ -110,6 +110,8 @@ impl Actor {
         self.has_synced = false;
         self.page.close();
         self.starting = Starting::default();
+        let closed = self.space_form.reset();
+        self.tell_each(closed);
         self.models = Models::default();
         self.looking = Looking::default();
         self.copies.forget();
@@ -380,6 +382,8 @@ impl Actor {
                 let was_removed = self.shut_out.is_removed();
                 self.shut_out.set(Some(AccessRevoked::Removed));
                 self.operation_generation += 1;
+                let closed = self.space_form.reset();
+                self.tell_each(closed);
                 self.clear_toasts();
                 self.board.was_refused();
                 let next = Standing::Removed(why);
@@ -393,6 +397,8 @@ impl Actor {
                 let was_blocked = self.shut_out.is_blocked();
                 self.shut_out.set(Some(AccessRevoked::Blocked));
                 self.operation_generation += 1;
+                let closed = self.space_form.reset();
+                self.tell_each(closed);
                 self.clear_toasts();
                 if self.standing == Standing::Suspended && !was_blocked {
                     self.tell_standing();

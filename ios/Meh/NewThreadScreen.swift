@@ -100,15 +100,27 @@ struct NewThreadScreen: View {
     @ViewBuilder
     private var title: some View {
         if hasSideButtons {
-            HStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 0) {
                 place
                 Spacer(minLength: 0)
+                newSpaceButton.onTopLine(height: Size.row)
             }
             .padding(.horizontal, column.margin)
         } else {
             Bar {
                 place
                 Spacer(minLength: 0)
+                newSpaceButton
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var newSpaceButton: some View {
+        if gateway.canCreateSpace {
+            IconButton(icon: "layers", name: "New space") {
+                Keyboard.dismiss()
+                gateway.openSpaceForm()
             }
         }
     }

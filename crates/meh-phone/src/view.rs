@@ -63,25 +63,26 @@ pub fn found(
     looking: &search::Looking,
     now: u64,
     connected: bool,
+    can_operate: bool,
 ) -> Value {
     let pages = match typed.trim().is_empty() {
         true => Pages::default(),
         false => Pages::of(index, None),
     };
-    let opens = |of| place(Some(index), of).is_some();
+    let opens = |of| place(Some(index), of, can_operate).is_some();
     let icons = Icons::of(index);
     let groups = search::groups_of(index, typed, looking, &pages, now, opens);
     let groups = groups.into_iter().map(|group| {
         let found = group
             .found
             .into_iter()
-            .map(|item| one_found(index, item, &icons, connected));
+            .map(|item| one_found(index, item, &icons, connected, can_operate));
         json!({"name": group.name, "found": found.collect::<Vec<_>>()})
     });
     groups.collect()
 }
 
-fn place(index: Option<&Index>, of: sidebar::Place) -> Option<Value> {
+fn place(index: Option<&Index>, of: sidebar::Place, can_operate: bool) -> Option<Value> {
     use sidebar::Page;
     Some(match of {
         sidebar::Place::Thread(thread) => json!({"thread": thread}),
@@ -94,6 +95,7 @@ fn place(index: Option<&Index>, of: sidebar::Place) -> Option<Value> {
             json!({"artifact": id, "name": name})
         }
         sidebar::Place::NewThread => json!({"new_thread": true}),
+        sidebar::Place::NewSpace if can_operate => json!({"new_space": true}),
         sidebar::Place::Settings(Page::General) => json!({"settings": "Settings"}),
         sidebar::Place::Settings(page @ (Page::Devices | Page::Profiles)) => {
             json!({"settings": page.name()})
@@ -171,7 +173,13 @@ impl Icons {
     }
 }
 
-fn one_found(index: &Index, found: search::Found, icons: &Icons, connected: bool) -> Value {
+fn one_found(
+    index: &Index,
+    found: search::Found,
+    icons: &Icons,
+    connected: bool,
+    can_operate: bool,
+) -> Value {
     let project_tile = match found.place {
         sidebar::Place::Project(id) | sidebar::Place::ProjectSettings(id) => icons.tile(id.into()),
         sidebar::Place::Thread(id) => {
@@ -181,7 +189,7 @@ fn one_found(index: &Index, found: search::Found, icons: &Icons, connected: bool
         }
         _ => None,
     };
-    let place = place(Some(index), found.place);
+    let place = place(Some(index), found.place, can_operate);
     let icon = if project_tile.is_some() {
         None
     } else {
@@ -333,7 +341,7 @@ fn sidebar_page(its: &ListedPage) -> Option<Value> {
         "name": its.name,
         "by": its.by,
         "icon": icon_or_puzzle(&its.icon),
-        "place": place(None, its.place)?,
+        "place": place(None, its.place, false)?,
         "pinned": its.is_pinned,
         "unread": its.unread.map(unread_tone),
     }))
@@ -423,6 +431,12 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         listed.is_some_and(|listed| spaces::is_hidden(index, listed.target))
     };
     let can_open: BTreeSet<_> = index.state.once_for_each_key().map(|(id, _)| *id).collect();
+    let can_operate = index
+        .state
+        .devices
+        .get(&own)
+        .is_some_and(|device| device.may(Scope::Operate));
+    let can_create_space = can_operate && spaces::can_create(index);
     let threads: serde_json::Map<String, Value> = index
         .threads
         .iter()
@@ -469,6 +483,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                     "expired": summary.has_expired(),
                     "stoppable": listed.status.can_stop,
                     "can_set_goal": compose::can_set_a_goal(index, listed),
+                    "can_promote": can_operate && spaces::can_promote_to_space(index, *id),
                     "marks": sidebar::Marks::of(listed).map(marks),
                     "asks_to_archive": asks_to_archive.get(id),
                     "pr": Together::of(summary),
@@ -491,11 +506,6 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         .map(|(id, name)| json!({"id": id, "name": name}))
         .collect();
     let manages = !index.device(own).has_off(Scope::Manage);
-    let can_operate = index
-        .state
-        .devices
-        .get(&own)
-        .is_some_and(|device| device.may(Scope::Operate));
     let profiles = profiles::list(index);
     let groups = placement::groups(&index.state);
     let agent_choices = profiles::agent_choices(&index.state);
@@ -609,6 +619,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         "devices_say": as_of.clone().unwrap_or_else(|| crate::devices::online(index)),
         "devices_are_old": as_of.is_some(),
         "manages": manages,
+        "can_create_space": can_create_space,
         "words": words,
         "profiles": profiles,
         "todos": todos,
@@ -666,7 +677,7 @@ mod tests {
     fn it_finds_only_what_a_phone_can_open() {
         let index = Index::default();
         let titles = |typed| {
-            let found = found(&index, typed, &search::Looking::default(), 0, true);
+            let found = found(&index, typed, &search::Looking::default(), 0, true, true);
             let groups = found.as_array().unwrap().iter();
             let rows = groups.flat_map(|group| group["found"].as_array().unwrap());
             let titles = rows.map(|row| row["title"].as_str().unwrap().to_owned());
@@ -887,7 +898,14 @@ mod tests {
         let id = ThreadId::made_at(1);
         index.threads.insert(id, old);
         let day = 24 * 60 * 60 * 1000;
-        let view = found(&index, "token", &search::Looking::default(), 3 * day, true);
+        let view = found(
+            &index,
+            "token",
+            &search::Looking::default(),
+            3 * day,
+            true,
+            true,
+        );
         assert_eq!(view[0]["name"], "Threads");
         let its = &view[0]["found"][0];
         assert_eq!(its["place"]["thread"], json!(id));
@@ -901,7 +919,14 @@ mod tests {
         index
             .threads
             .insert(running_id, thread(project, "Active token job", None, true));
-        let online = found(&index, "Active", &search::Looking::default(), 3 * day, true);
+        let online = found(
+            &index,
+            "Active",
+            &search::Looking::default(),
+            3 * day,
+            true,
+            true,
+        );
         assert_eq!(online[0]["found"][0]["working"], true);
         let offline = found(
             &index,
@@ -909,6 +934,7 @@ mod tests {
             &search::Looking::default(),
             3 * day,
             false,
+            true,
         );
         assert_eq!(offline[0]["found"][0]["working"], false);
     }

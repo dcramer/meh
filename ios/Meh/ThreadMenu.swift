@@ -98,6 +98,7 @@ final class Acts {
     struct About: Equatable, Sendable {
         let canStop: Bool
         let canSetGoal: Bool
+        let canPromote: Bool
         let pinned: Bool
         let marks: Marks?
         let archived: Bool
@@ -110,7 +111,9 @@ final class Acts {
         let projectName: String?
 
         init(_ info: ThreadInfo) {
-            (canStop, canSetGoal, pinned, marks) = (info.stoppable, info.canSetGoal, info.pinned, info.marks)
+            (canStop, canSetGoal, canPromote, pinned, marks) = (
+                info.stoppable, info.canSetGoal, info.canPromote ?? false, info.pinned, info.marks
+            )
             (archived, expired, asksToArchive) = (info.archived, info.expired, info.asksToArchive != nil)
             isBelow = info.parentTitle != nil
             (isSpace, hasBegun) = (info.space != nil, info.space?.hasBegun ?? true)
@@ -145,6 +148,9 @@ final class Acts {
         if let marks = its.marks { often.append(Act(name: marks.words, icon: marks.icon) { self.mark(thread, marks) }) }
         if !its.isSpace { often.append(Act(name: "Rename", icon: "pencil") { self.askToRename(thread) }) }
         if its.canSetGoal { often.append(Act(name: "Set a goal", icon: "target") { self.gateway.setGoal(in: thread) }) }
+        if its.canPromote {
+            often.append(Act(name: "Promote to Space…", icon: "layers") { self.gateway.openSpaceForm(promoting: thread) })
+        }
         var groups: [[Act]] = []
         if its.expired {
             groups.append(often)

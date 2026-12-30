@@ -3,6 +3,7 @@ mod form;
 mod tests;
 
 pub use form::{SpaceForm, Submitted};
+pub use meh_client::spaces::{Promoting, can_promote_to_space};
 
 use crate::{
     cards,
@@ -18,192 +19,25 @@ use meh_client::{
     drafts::Of,
     now_ms, questions,
     sidebar::Marks,
-    spaces::{self, NewSpace, runs_directly_on},
+    spaces::{
+        self, NewSpace, can_adopt, promote_draft, promote_note, promoted_new_space,
+        runs_directly_on,
+    },
     tabs::{SpacePanel, Tab},
 };
 use meh_link::{
     api::{
-        Index, Threads,
-        spaces::{DeleteSpace, SetSpaceIcon, SpaceChange, UpdateSpace, can_link},
-        threads::{MOST_LEVELS_BELOW, RestoreThread},
+        spaces::{DeleteSpace, SetSpaceIcon, SpaceChange, UpdateSpace},
+        threads::RestoreThread,
     },
     pairing::Bytes,
-    placement, text_sanitize,
 };
-use meh_proto::{
-    id::{DeviceId, SpaceId, ThreadId},
-    thread::ThreadTarget,
-};
-use std::collections::BTreeSet;
-
-const MAX_SPACE_NAME_CHARS: usize = 80;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Promoting {
-    pub thread: ThreadId,
-    pub title: String,
-    pub group: Option<String>,
-    pub can_adopt: bool,
-}
+use meh_proto::id::{SpaceId, ThreadId};
 
 pub struct Creating {
     pub form: Entity<SpaceForm>,
     pub promoting: Option<Promoting>,
     _watching: [Subscription; 3],
-}
-
-pub fn can_promote_to_space(index: &Index, thread: ThreadId) -> bool {
-    if !spaces::can_create(index) {
-        return false;
-    }
-    let Some(listed) = index.threads.get(&thread) else {
-        return false;
-    };
-    listed.summary.archived.is_none()
-        && !listed.summary.has_expired()
-        && listed.summary.parent.is_none()
-        && matches!(
-            listed.target,
-            ThreadTarget::Project(_) | ThreadTarget::Chat(_)
-        )
-}
-
-pub(crate) fn promoted_space_name(title: &str) -> String {
-    let clean = text_sanitize::on_one_line(title);
-    if clean.chars().count() <= MAX_SPACE_NAME_CHARS {
-        return clean;
-    }
-    clean
-        .chars()
-        .take(MAX_SPACE_NAME_CHARS)
-        .collect::<String>()
-        .trim_end()
-        .to_owned()
-}
-
-fn pick_promoted_device(
-    index: &Index,
-    worker: DeviceId,
-    group: &Option<String>,
-) -> Option<DeviceId> {
-    let compatible: Vec<DeviceId> = spaces::owners(index)
-        .into_iter()
-        .map(|owner| owner.device)
-        .filter(|device| {
-            index
-                .state
-                .devices
-                .get(device)
-                .is_some_and(|its| placement::may_run_in(its, group).is_ok())
-        })
-        .collect();
-    let in_same_group = |device: &DeviceId| spaces::group_of_device(index, *device) == *group;
-    compatible
-        .iter()
-        .copied()
-        .find(|device| *device == worker && in_same_group(device))
-        .or_else(|| compatible.iter().copied().find(in_same_group))
-        .or_else(|| compatible.iter().copied().find(|device| *device == worker))
-        .or_else(|| compatible.first().copied())
-}
-
-fn levels_below(threads: &Threads, root: ThreadId) -> usize {
-    let mut seen = BTreeSet::from([root]);
-    let mut depth = 0;
-    let mut frontier = vec![root];
-    while !frontier.is_empty() {
-        let mut next = vec![];
-        for (&id, listed) in threads {
-            if listed
-                .summary
-                .parent
-                .is_some_and(|parent| frontier.contains(&parent))
-                && seen.insert(id)
-            {
-                next.push(id);
-            }
-        }
-        if next.is_empty() {
-            break;
-        }
-        depth += 1;
-        frontier = next;
-    }
-    depth
-}
-
-pub(crate) fn promoted_new_space(
-    index: &Index,
-    thread: ThreadId,
-    now_ms: u64,
-) -> Option<(NewSpace, Promoting)> {
-    if !can_promote_to_space(index, thread) {
-        return None;
-    }
-    let listed = index.threads.get(&thread)?;
-    let mut new = NewSpace::on(index, now_ms);
-    new.name = promoted_space_name(&listed.summary.title);
-    let source_group = index.state.group_of(listed.target).cloned().flatten();
-    if let Some(device) = pick_promoted_device(index, listed.worker, &source_group) {
-        new.pick_device(index, device);
-        new.pick_group(index, source_group.clone());
-    } else if new.device.is_none() {
-        new.pick_group(index, source_group.clone());
-    }
-    if let Some(project) = listed.target.project()
-        && can_link(&index.state, new.group.as_ref(), project)
-    {
-        new.linked_projects.insert(project);
-    }
-    let promoting = Promoting {
-        thread,
-        title: listed.summary.title.clone(),
-        group: source_group,
-        can_adopt: levels_below(&index.threads, thread) < MOST_LEVELS_BELOW,
-    };
-    Some((new, promoting))
-}
-
-pub(crate) fn promote_draft(thread: ThreadId, title: &str, can_adopt: bool) -> String {
-    let link = meh_client::link_to(thread);
-    let title = text_sanitize::on_one_line(title);
-    match (can_adopt, title.is_empty()) {
-        (true, true) => format!(
-            "Adopt {link} into this Space with thread_adopt, read it with thread_read, set a concise Space brief with space_update, and capture the key context, decisions, and open work in MEMORY.md."
-        ),
-        (true, false) => format!(
-            "Adopt {link} (\"{title}\") into this Space with thread_adopt, read it with thread_read, set a concise Space brief with space_update, and capture the key context, decisions, and open work in MEMORY.md."
-        ),
-        (false, true) => format!(
-            "Read {link} with thread_read (its subthreads are too deep to adopt directly), set a concise Space brief with space_update, capture the key context, decisions, and open work in MEMORY.md, and confirm once everything is captured so I can archive the old thread."
-        ),
-        (false, false) => format!(
-            "Read {link} (\"{title}\") with thread_read (its subthreads are too deep to adopt directly), set a concise Space brief with space_update, capture the key context, decisions, and open work in MEMORY.md, and confirm once everything is captured so I can archive the old thread."
-        ),
-    }
-}
-
-pub(crate) fn promote_note(title: &str, same_group: bool, can_adopt: bool) -> String {
-    let title = text_sanitize::on_one_line(title);
-    let subject = if title.is_empty() {
-        "this thread".to_owned()
-    } else {
-        format!("“{title}”")
-    };
-    if !same_group {
-        return format!(
-            "This Space is in a different group from {subject}, so it won't be able to adopt it."
-        );
-    }
-    if can_adopt {
-        format!(
-            "Creating this Space prefills a prompt to adopt {subject} and set up the brief and memory. You can edit it before sending."
-        )
-    } else {
-        format!(
-            "Creating this Space prefills a prompt to read {subject} and set up the brief and memory. Its subthreads are too deep to adopt directly."
-        )
-    }
 }
 
 impl Shell {
@@ -292,8 +126,7 @@ impl Shell {
                             .map_or(promoting.title.as_str(), |listed| {
                                 listed.summary.title.as_str()
                             });
-                        let can_adopt =
-                            levels_below(&hub.index.threads, promoting.thread) < MOST_LEVELS_BELOW;
+                        let can_adopt = can_adopt(&hub.index.threads, promoting.thread);
                         let draft = promote_draft(promoting.thread, title, can_adopt);
                         hub.types(&of, &draft, cx);
                     }

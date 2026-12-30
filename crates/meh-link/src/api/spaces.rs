@@ -174,7 +174,7 @@ pub struct CreateSpace {
     pub brief: Option<String>,
 }
 
-endpoint!(CreateSpace: POST "/v2/spaces" (), Admin => SpaceSummary {
+endpoint!(CreateSpace: POST "/v2/spaces" (), Operate => SpaceSummary {
     const MEANS: Means = Means::Made;
     const MOST: usize = MAX_BRIEF_BODY;
 });

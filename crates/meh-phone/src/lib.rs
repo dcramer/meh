@@ -22,6 +22,7 @@ mod screens;
 mod session_state;
 mod sign_ins;
 mod skills;
+mod spaces;
 mod speech;
 mod temp_files;
 mod toasts;

@@ -7,15 +7,16 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Index, SpaceSummary, WorkerInfo,
+        Index, SpaceSummary, Threads, WorkerInfo,
         devices::DeviceIs,
         family,
         spaces::{
             CreateSpace, GetSpaceMemory, MAX_BRIEF_BYTES, MAX_MEMORY_BYTES, SpaceChange,
             SpaceEntry, SpaceIconOverride, SpaceMemory, can_link, valid_name,
         },
+        threads::MOST_LEVELS_BELOW,
     },
-    placement,
+    placement, text_sanitize,
 };
 use meh_proto::{
     id::{DeviceId, ProjectId, SpaceId, ThreadId},
@@ -28,6 +29,173 @@ pub const MOST_FILES_IN_OVERVIEW: usize = 5;
 pub const AGENT_IS_WORKING: &str = "Agent is working — save once the turn finishes";
 pub const BRIEF_HINT: &str = "What this space is for, and anything its agent should always know.";
 pub const NO_DEVICE: &str = "No device that can have a space is online.";
+const MAX_SPACE_NAME_CHARS: usize = 80;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Promoting {
+    pub thread: ThreadId,
+    pub title: String,
+    pub group: Option<String>,
+    pub can_adopt: bool,
+}
+
+pub fn can_promote_to_space(index: &Index, thread: ThreadId) -> bool {
+    if !can_create(index) {
+        return false;
+    }
+    let Some(listed) = index.threads.get(&thread) else {
+        return false;
+    };
+    listed.summary.archived.is_none()
+        && !listed.summary.has_expired()
+        && listed.summary.parent.is_none()
+        && matches!(
+            listed.target,
+            ThreadTarget::Project(_) | ThreadTarget::Chat(_)
+        )
+}
+
+pub fn promoted_space_name(title: &str) -> String {
+    let clean = text_sanitize::on_one_line(title);
+    if clean.chars().count() <= MAX_SPACE_NAME_CHARS {
+        return clean;
+    }
+    clean
+        .chars()
+        .take(MAX_SPACE_NAME_CHARS)
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
+pub fn pick_promoted_device(
+    index: &Index,
+    worker: DeviceId,
+    group: &Option<String>,
+) -> Option<DeviceId> {
+    let compatible: Vec<DeviceId> = owners(index)
+        .into_iter()
+        .map(|owner| owner.device)
+        .filter(|device| {
+            index
+                .state
+                .devices
+                .get(device)
+                .is_some_and(|its| placement::may_run_in(its, group).is_ok())
+        })
+        .collect();
+    let in_same_group = |device: &DeviceId| group_of_device(index, *device) == *group;
+    compatible
+        .iter()
+        .copied()
+        .find(|device| *device == worker && in_same_group(device))
+        .or_else(|| compatible.iter().copied().find(in_same_group))
+        .or_else(|| compatible.iter().copied().find(|device| *device == worker))
+        .or_else(|| compatible.first().copied())
+}
+
+pub fn levels_below(threads: &Threads, root: ThreadId) -> usize {
+    let mut seen = BTreeSet::from([root]);
+    let mut depth = 0;
+    let mut frontier = vec![root];
+    while !frontier.is_empty() {
+        let mut next = vec![];
+        for (&id, listed) in threads {
+            if listed
+                .summary
+                .parent
+                .is_some_and(|parent| frontier.contains(&parent))
+                && seen.insert(id)
+            {
+                next.push(id);
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        depth += 1;
+        frontier = next;
+    }
+    depth
+}
+
+pub fn can_adopt(threads: &Threads, root: ThreadId) -> bool {
+    levels_below(threads, root) < MOST_LEVELS_BELOW
+}
+
+pub fn promoted_new_space(
+    index: &Index,
+    thread: ThreadId,
+    now_ms: u64,
+) -> Option<(NewSpace, Promoting)> {
+    if !can_promote_to_space(index, thread) {
+        return None;
+    }
+    let listed = index.threads.get(&thread)?;
+    let mut new = NewSpace::on(index, now_ms);
+    new.name = promoted_space_name(&listed.summary.title);
+    let source_group = index.state.group_of(listed.target).cloned().flatten();
+    if let Some(device) = pick_promoted_device(index, listed.worker, &source_group) {
+        new.pick_device(index, device);
+        new.pick_group(index, source_group.clone());
+    } else if new.device.is_none() {
+        new.pick_group(index, source_group.clone());
+    }
+    if let Some(project) = listed.target.project()
+        && can_link(&index.state, new.group.as_ref(), project)
+    {
+        new.linked_projects.insert(project);
+    }
+    let promoting = Promoting {
+        thread,
+        title: listed.summary.title.clone(),
+        group: source_group,
+        can_adopt: can_adopt(&index.threads, thread),
+    };
+    Some((new, promoting))
+}
+
+pub fn promote_draft(thread: ThreadId, title: &str, can_adopt: bool) -> String {
+    let link = crate::link_to(thread);
+    let title = text_sanitize::on_one_line(title);
+    match (can_adopt, title.is_empty()) {
+        (true, true) => format!(
+            "Adopt {link} into this Space with thread_adopt, read it with thread_read, set a concise Space brief with space_update, and capture the key context, decisions, and open work in MEMORY.md."
+        ),
+        (true, false) => format!(
+            "Adopt {link} (\"{title}\") into this Space with thread_adopt, read it with thread_read, set a concise Space brief with space_update, and capture the key context, decisions, and open work in MEMORY.md."
+        ),
+        (false, true) => format!(
+            "Read {link} with thread_read (its subthreads are too deep to adopt directly), set a concise Space brief with space_update, capture the key context, decisions, and open work in MEMORY.md, and confirm once everything is captured so I can archive the old thread."
+        ),
+        (false, false) => format!(
+            "Read {link} (\"{title}\") with thread_read (its subthreads are too deep to adopt directly), set a concise Space brief with space_update, capture the key context, decisions, and open work in MEMORY.md, and confirm once everything is captured so I can archive the old thread."
+        ),
+    }
+}
+
+pub fn promote_note(title: &str, same_group: bool, can_adopt: bool) -> String {
+    let title = text_sanitize::on_one_line(title);
+    let subject = if title.is_empty() {
+        "this thread".to_owned()
+    } else {
+        format!("“{title}”")
+    };
+    if !same_group {
+        return format!(
+            "This Space is in a different group from {subject}, so it won't be able to adopt it."
+        );
+    }
+    if can_adopt {
+        format!(
+            "Creating this Space prefills a prompt to adopt {subject} and set up the brief and memory. You can edit it before sending."
+        )
+    } else {
+        format!(
+            "Creating this Space prefills a prompt to read {subject} and set up the brief and memory. Its subthreads are too deep to adopt directly."
+        )
+    }
+}
 
 pub fn is_hidden(index: &Index, target: ThreadTarget) -> bool {
     target
@@ -198,6 +366,10 @@ impl NewSpace {
             && let Some(first) = owners(index).first()
         {
             self.pick_device(index, first.device);
+        } else if let Some(device) = self.device
+            && let Some(group) = group_of_device(index, device)
+        {
+            self.group = Some(group);
         }
         self.keep_linkable(index);
     }
@@ -827,6 +999,309 @@ mod tests {
                     expected_icons[&metrics].clone()
                 ),
             ]
+        );
+    }
+
+    fn add_device(index: &mut Index, id: DeviceId, name: &str, group: Option<&str>, online: bool) {
+        let key = DeviceKey::generate().public();
+        let mut device = Device::new(name.into(), DeviceKind::Computer, key);
+        device.group = group.map(str::to_owned);
+        index.state.devices.insert(id, device);
+        let mut worker = WorkerInfo {
+            online,
+            ..WorkerInfo::default()
+        };
+        worker.spaces.is_supported = true;
+        index.workers.insert(id, worker);
+    }
+
+    fn add_project(index: &mut Index, id: ProjectId, name: &str, group: Option<&str>) {
+        index.state.projects.insert(
+            id,
+            Project {
+                name: name.into(),
+                group: group.map(str::to_owned),
+                ..Project::default()
+            },
+        );
+    }
+
+    fn add_chat(index: &mut Index, id: meh_proto::id::ChatId, group: Option<&str>) {
+        index.state.chats.insert(
+            id,
+            meh_link::shared::ChatRoom {
+                group: group.map(str::to_owned),
+                ..meh_link::shared::ChatRoom::default()
+            },
+        );
+    }
+
+    fn add_thread(
+        index: &mut Index,
+        id: ThreadId,
+        worker: DeviceId,
+        target: ThreadTarget,
+        title: &str,
+        edit: impl FnOnce(&mut meh_proto::thread::Summary),
+    ) {
+        let mut summary =
+            meh_testing::thread_summary(title, meh_proto::id::ProfileId::made_at(1), 1);
+        edit(&mut summary);
+        index
+            .threads
+            .insert(id, meh_link::api::Listed::new(worker, target, summary));
+    }
+
+    #[test]
+    fn promote_to_space_eligibility_name_and_draft() {
+        let mut index = Index::default();
+        let worker = DeviceId::made_at(1);
+        let project = ProjectId::made_at(2);
+        let chat = meh_proto::id::ChatId::made_at(3);
+        let space = SpaceId::made_at(4);
+        add_device(&mut index, worker, "atlas", None, true);
+        add_project(&mut index, project, "web", None);
+        add_chat(&mut index, chat, None);
+
+        let project_thread = ThreadId::made_at(10);
+        let chat_thread = ThreadId::made_at(11);
+        let child_thread = ThreadId::made_at(12);
+        let archived_thread = ThreadId::made_at(13);
+        let expired_thread = ThreadId::made_at(14);
+        let space_thread = ThreadId::made_at(15);
+
+        add_thread(
+            &mut index,
+            project_thread,
+            worker,
+            project.into(),
+            "Fix auth redirect",
+            |_| {},
+        );
+        add_thread(
+            &mut index,
+            chat_thread,
+            worker,
+            chat.into(),
+            "Brainstorm Q3 roadmap",
+            |_| {},
+        );
+        add_thread(
+            &mut index,
+            child_thread,
+            worker,
+            project.into(),
+            "Subthread",
+            |s| s.parent = Some(project_thread),
+        );
+        add_thread(
+            &mut index,
+            archived_thread,
+            worker,
+            project.into(),
+            "Old thread",
+            |s| s.archived = Some(meh_proto::event::Archived::ByHand),
+        );
+        add_thread(
+            &mut index,
+            expired_thread,
+            worker,
+            project.into(),
+            "Expired thread",
+            |s| s.expired_at_ms = Some(1),
+        );
+        add_thread(
+            &mut index,
+            space_thread,
+            worker,
+            space.into(),
+            "Home",
+            |_| {},
+        );
+
+        assert!(can_promote_to_space(&index, project_thread));
+        assert!(can_promote_to_space(&index, chat_thread));
+        assert!(!can_promote_to_space(&index, child_thread));
+        assert!(!can_promote_to_space(&index, archived_thread));
+        assert!(!can_promote_to_space(&index, expired_thread));
+        assert!(!can_promote_to_space(&index, space_thread));
+        assert!(!can_promote_to_space(&index, ThreadId::made_at(999)));
+
+        index.workers.get_mut(&worker).unwrap().spaces.is_supported = false;
+        assert!(!can_promote_to_space(&index, project_thread));
+
+        assert_eq!(promoted_space_name("  Fix\nlogin   bug  "), "Fix login bug");
+        assert_eq!(promoted_space_name("   \n\t "), "");
+        let long = format!("{} trailing words", "a".repeat(85));
+        let clamped = promoted_space_name(&long);
+        assert_eq!(clamped.chars().count(), 80);
+        assert!(valid_name(&clamped).is_ok());
+
+        let draft = promote_draft(project_thread, "Fix\nauth redirect", true);
+        assert_eq!(
+            draft,
+            format!(
+                "Adopt meh://thread/{project_thread} (\"Fix auth redirect\") into this Space with thread_adopt, read it with thread_read, set a concise Space brief with space_update, and capture the key context, decisions, and open work in MEMORY.md."
+            )
+        );
+        let untitled_adopt = promote_draft(project_thread, "   ", true);
+        assert!(untitled_adopt.starts_with(&format!(
+            "Adopt meh://thread/{project_thread} into this Space with thread_adopt"
+        )));
+        assert!(untitled_adopt.contains("space_update"));
+        let read_only = promote_draft(project_thread, "Deep tree", false);
+        assert_eq!(
+            read_only,
+            format!(
+                "Read meh://thread/{project_thread} (\"Deep tree\") with thread_read (its subthreads are too deep to adopt directly), set a concise Space brief with space_update, capture the key context, decisions, and open work in MEMORY.md, and confirm once everything is captured so I can archive the old thread."
+            )
+        );
+        assert!(!read_only.contains("thread_adopt"));
+        assert!(!read_only.contains("thread_update"));
+        let untitled_read_only = promote_draft(project_thread, "   ", false);
+        assert!(untitled_read_only.starts_with(&format!(
+            "Read meh://thread/{project_thread} with thread_read (its subthreads are too deep to adopt directly)"
+        )));
+        assert!(untitled_read_only.contains("space_update"));
+        assert!(!untitled_read_only.contains("thread_update"));
+        let adopt_note = promote_note("Fix auth redirect", true, true);
+        assert!(adopt_note.contains("adopt “Fix auth redirect”"));
+        assert!(adopt_note.contains("set up the brief and memory"));
+        let deep_note = promote_note("Fix auth redirect", true, false);
+        assert!(deep_note.contains("set up the brief and memory"));
+        assert!(deep_note.contains("too deep to adopt directly"));
+        assert!(promote_note("Fix auth redirect", false, true).contains("different group"));
+    }
+
+    #[test]
+    fn promoted_new_space_prefills_title_group_device_and_links() {
+        let mut index = Index::default();
+
+        let atlas = DeviceId::made_at(1);
+        let work_box = DeviceId::made_at(2);
+        let personal_box = DeviceId::made_at(3);
+        add_device(&mut index, atlas, "atlas", None, true);
+        add_device(&mut index, work_box, "work-box", Some("Work"), true);
+        add_device(
+            &mut index,
+            personal_box,
+            "personal-box",
+            Some("Personal"),
+            true,
+        );
+
+        let work_project = ProjectId::made_at(10);
+        let ungrouped_project = ProjectId::made_at(11);
+        let work_chat = meh_proto::id::ChatId::made_at(12);
+        add_project(&mut index, work_project, "payments", Some("Work"));
+        add_project(&mut index, ungrouped_project, "notes", None);
+        add_chat(&mut index, work_chat, Some("Work"));
+
+        let work_thread = ThreadId::made_at(20);
+        let chat_thread = ThreadId::made_at(21);
+        let ungrouped_thread = ThreadId::made_at(22);
+        add_thread(
+            &mut index,
+            work_thread,
+            atlas,
+            work_project.into(),
+            "Migrate billing webhooks",
+            |_| {},
+        );
+        add_thread(
+            &mut index,
+            chat_thread,
+            atlas,
+            work_chat.into(),
+            "Q4 planning chat",
+            |_| {},
+        );
+        add_thread(
+            &mut index,
+            ungrouped_thread,
+            atlas,
+            ungrouped_project.into(),
+            "Home notes",
+            |_| {},
+        );
+
+        let (new, promoting) = promoted_new_space(&index, work_thread, 100).unwrap();
+        assert_eq!(new.name, "Migrate billing webhooks");
+        assert_eq!(new.device, Some(work_box));
+        assert_eq!(new.group.as_deref(), Some("Work"));
+        assert_eq!(new.linked_projects, [work_project].into());
+        assert_eq!(promoting.thread, work_thread);
+        assert!(new.asks(&index).is_ok());
+
+        let (new, _) = promoted_new_space(&index, chat_thread, 101).unwrap();
+        assert_eq!(new.name, "Q4 planning chat");
+        assert_eq!(new.device, Some(work_box));
+        assert_eq!(new.group.as_deref(), Some("Work"));
+        assert!(new.linked_projects.is_empty());
+        assert!(new.asks(&index).is_ok());
+
+        let (new, _) = promoted_new_space(&index, ungrouped_thread, 102).unwrap();
+        assert_eq!(new.device, Some(atlas));
+        assert_eq!(new.group, None);
+        assert_eq!(new.linked_projects, [ungrouped_project].into());
+
+        index.workers.get_mut(&work_box).unwrap().online = false;
+        let (new, _) = promoted_new_space(&index, work_thread, 103).unwrap();
+        assert_eq!(new.device, Some(atlas));
+        assert_eq!(new.group.as_deref(), Some("Work"));
+        assert_eq!(new.linked_projects, [work_project].into());
+        assert!(new.asks(&index).is_ok());
+
+        index.workers.get_mut(&atlas).unwrap().online = false;
+        let (new, promoting) = promoted_new_space(&index, work_thread, 104).unwrap();
+        assert_eq!(new.device, Some(personal_box));
+        assert_eq!(new.group.as_deref(), Some("Personal"));
+        assert_eq!(promoting.group.as_deref(), Some("Work"));
+        assert!(new.linked_projects.is_empty());
+        assert!(new.asks(&index).is_ok());
+
+        let child = ThreadId::made_at(30);
+        let grandchild = ThreadId::made_at(31);
+        add_thread(
+            &mut index,
+            child,
+            atlas,
+            work_project.into(),
+            "Child",
+            |s| {
+                s.parent = Some(work_thread);
+            },
+        );
+        assert!(
+            promoted_new_space(&index, work_thread, 105)
+                .unwrap()
+                .1
+                .can_adopt
+        );
+        assert!(can_adopt(&index.threads, work_thread));
+        add_thread(
+            &mut index,
+            grandchild,
+            atlas,
+            work_project.into(),
+            "Grandchild",
+            |s| s.parent = Some(child),
+        );
+        assert!(
+            !promoted_new_space(&index, work_thread, 106)
+                .unwrap()
+                .1
+                .can_adopt
+        );
+        assert!(!can_adopt(&index.threads, work_thread));
+        index.threads.get_mut(&grandchild).unwrap().summary.archived =
+            Some(meh_proto::event::Archived::ByHand);
+        assert!(
+            !promoted_new_space(&index, work_thread, 107)
+                .unwrap()
+                .1
+                .can_adopt,
+            "archived grandchildren still count toward MOST_LEVELS_BELOW in gateway may_adopt"
         );
     }
 }

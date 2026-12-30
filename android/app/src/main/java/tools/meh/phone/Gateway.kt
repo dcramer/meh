@@ -130,6 +130,9 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val hasReachabilityIssue get() = standing in listOf("offline", "suspended", "too_old")
     val canLookAgain get() = standing in listOf("connecting", "online", "offline", "suspended")
     val newNeedsProject get() = state.bool("new_needs_project")
+    val canCreateSpace get() = state.bool("can_create_space")
+    var spaceForm by mutableStateOf<JSONObject?>(null)
+        private set
     var start by mutableStateOf<JSONObject?>(null)
         private set
     var models by mutableStateOf(JSONObject())
@@ -286,6 +289,32 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val last get() = state.obj("last").takeIf { shot == null }
 
     fun signIn(to: String) = ask("sign_in", "to" to to)
+
+    fun openSpaceForm(promote: String? = null) {
+        if (promote != null) ask("open_space_form", "promote" to promote)
+        else ask("open_space_form")
+    }
+
+    fun updateSpaceForm(
+        name: String? = null,
+        device: String? = null,
+        setGroup: Boolean = false,
+        group: String? = null,
+        toggleProject: String? = null,
+        brief: String? = null
+    ) {
+        val pairs = mutableListOf<Pair<String, Any?>>()
+        if (name != null) pairs.add("name" to name)
+        if (device != null) pairs.add("device" to device)
+        if (setGroup) pairs.add("group" to group)
+        if (toggleProject != null) pairs.add("toggle_project" to toggleProject)
+        if (brief != null) pairs.add("brief" to brief)
+        ask("update_space_form", *pairs.toTypedArray())
+    }
+
+    fun closeSpaceForm() = ask("close_space_form")
+
+    fun createSpace() = ask("create_space")
 
     fun info(id: String) = state.obj("threads")?.obj(id)
 
@@ -666,6 +695,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "chatgpt_callback" -> callback = event.str("back")
             "agent_sign_in" -> agentSignIn = event
             "start" -> start = event
+            "space_form" -> spaceForm = event.obj("form")
             "models" -> {
                 val menus = event.rows("menus")
                 val threads = event.obj("threads") ?: return
@@ -843,6 +873,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         agentSignIn = null
         screens = null
         state = JSONObject()
+        spaceForm = null
         start = null
         models = JSONObject()
         pageWaiting.clear()

@@ -1,10 +1,13 @@
 package tools.meh.phone
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -100,6 +103,11 @@ fun Sidebar(
     }
     fun found(row: JSONObject) {
         val place = row.obj("place") ?: return
+        if (place.bool("new_space")) {
+            stop()
+            gateway.openSpaceForm()
+            return
+        }
         if (place.has("project") && !place.has("page")) {
             gateway.lastProject = place.str("project")
             gateway.ask("compose", "project" to place.str("project"))
@@ -317,17 +325,46 @@ fun Sidebar(
                 BellCircle(gateway, trail.place == Place.Notifications, barHeight, fieldGround) {
                     go(Place.Notifications)
                 }
-                Box(
-                    Modifier.size(barHeight).clip(CircleShape)
-                        .background(look.text, CircleShape)
-                        .press { go(Place.New) }
-                        .semantics {
-                            contentDescription = "New thread"
-                            if (trail.place == Place.New) selected = true
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon("square-pen", Size.iconAlone, look.ink)
+                var newMenu by remember { mutableStateOf(false) }
+                val source = remember { MutableInteractionSource() }
+                val pressed by source.collectIsPressedAsState()
+                val opacity by animateFloatAsState(
+                    if (pressed) 0.7f else 1f,
+                    tween(if (LocalStill.current) 0 else Motion.quick, easing = Motion.curve)
+                )
+                Box {
+                    Box(
+                        Modifier.size(barHeight).clip(CircleShape)
+                            .graphicsLayer { alpha = opacity }
+                            .background(look.text, CircleShape)
+                            .combinedClickable(
+                                interactionSource = source,
+                                indication = null,
+                                role = Role.Button,
+                                onClick = { go(Place.New) },
+                                onLongClick = if (gateway.canCreateSpace) {
+                                    { newMenu = true }
+                                } else null
+                            )
+                            .semantics {
+                                contentDescription = "New thread"
+                                if (trail.place == Place.New) selected = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon("square-pen", Size.iconAlone, look.ink)
+                    }
+                    Menu(newMenu && gateway.canCreateSpace, { newMenu = false }, 200.dp) {
+                        MenuChoice("New thread", icon = { Icon("square-pen", 16.dp) }) {
+                            newMenu = false
+                            go(Place.New)
+                        }
+                        MenuChoice("New space", icon = { Icon("layers", 16.dp) }) {
+                            newMenu = false
+                            stop()
+                            gateway.openSpaceForm()
+                        }
+                    }
                 }
             }
         }

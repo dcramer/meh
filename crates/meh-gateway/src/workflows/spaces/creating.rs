@@ -90,7 +90,7 @@ async fn makes(
     let owner = planned.owner_device_id;
     let folder = CreateSpaceFolder { space, inputs };
     asks(gateway, caller, owner, folder, ANSWERS_WITHIN).await?;
-    let caller = gateway.admits_again(caller, &[Scope::Admin])?;
+    let caller = gateway.admits_again(caller, &[Scope::Operate])?;
     let save = |step: &mut Step| {
         let settings = step.settings();
         spaces::can_own(settings, owner, &planned.group)?;
