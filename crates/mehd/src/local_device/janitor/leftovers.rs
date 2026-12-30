@@ -62,17 +62,17 @@ fn is_being_written(folder: &Path) -> bool {
 }
 
 impl LocalDevice {
-    pub async fn clean_rooms(&self) -> Result<(), WorkerError> {
-        let rooms = self.home().rooms();
-        let there = rooms.clone();
+    pub async fn clean_sandboxes(&self) -> Result<(), WorkerError> {
+        let sandboxes = self.home().sandboxes();
+        let there = sandboxes.clone();
         let there = meh_telemetry::blocking(move || list_sandbox_threads(&there)).await?;
         let known = self.worker().look_up(|reads| reads.these(&there))?;
         let used: HashSet<_> = known
             .into_iter()
-            .map(|(thread, ..)| rooms.join(thread.to_string()))
+            .map(|(thread, ..)| sandboxes.join(thread.to_string()))
             .collect();
         let clean = move || {
-            remove_unused(&rooms, |one| {
+            remove_unused(&sandboxes, |one| {
                 (!used.contains(one)).then_some(MAY_BE_STARTING)
             })
         };

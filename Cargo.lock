@@ -6275,7 +6275,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "meh-mac-room"
+name = "meh-macos-sandbox"
 version = "0.0.0"
 
 [[package]]
@@ -6471,7 +6471,7 @@ dependencies = [
  "meh-gateway",
  "meh-harness",
  "meh-link",
- "meh-mac-room",
+ "meh-macos-sandbox",
  "meh-proto",
  "meh-screens",
  "meh-spaces",

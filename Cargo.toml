@@ -87,7 +87,7 @@ meh-extension-db = { path = "crates/meh-extension-db" }
 meh-extensions = { path = "crates/meh-extensions" }
 meh-gateway = { path = "crates/meh-gateway" }
 meh-link = { path = "crates/meh-link" }
-meh-mac-room = { path = "crates/meh-mac-room" }
+meh-macos-sandbox = { path = "crates/meh-macos-sandbox" }
 meh-mcp-server = { path = "crates/meh-mcp-server" }
 meh-pages = { path = "crates/meh-pages" }
 meh-proto = { path = "crates/meh-proto" }

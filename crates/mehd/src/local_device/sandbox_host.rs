@@ -5,7 +5,7 @@ use crate::{
     habitat::{
         LivesIn,
         sandbox::{
-            Landlord,
+            SandboxContext,
             egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
         },
     },
@@ -135,7 +135,7 @@ impl ProxyHost for SandboxHost {
     }
 }
 
-impl Landlord for SandboxHost {
+impl SandboxContext for SandboxHost {
     fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         self.local_device
             .get()

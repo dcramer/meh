@@ -40,7 +40,7 @@ pub fn collect(args: &RunnerArgs) -> io::Result<()> {
     Ok(())
 }
 
-pub fn hold_room(args: &RunnerArgs) -> io::Result<()> {
+pub fn supervise_sandbox(args: &RunnerArgs) -> io::Result<()> {
     let its_socket = Stdio::inherit();
     std::thread::spawn(ends_when_told);
     let runner = spawn(args, Some("--on-stdin"), its_socket, Stdio::null())?;

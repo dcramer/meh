@@ -37,7 +37,7 @@ impl Life {
             runtime: Arc::new(Inhabited { is_older, lies }),
             tree,
             instance: SandboxInstance {
-                room: SandboxLayout::for_thread(&project.fixture.dir.join("rooms"), thread),
+                layout: SandboxLayout::for_thread(&project.fixture.dir.join("rooms"), thread),
                 store: project.store.clone(),
                 repository: "acme/api".to_owned(),
             },
@@ -60,7 +60,7 @@ impl Life {
     }
 
     fn left(&self) -> usize {
-        let exported = fs::read_dir(self.sandbox.instance.room.exports_dir());
+        let exported = fs::read_dir(self.sandbox.instance.layout.exports_dir());
         exported.map_or(0, Iterator::count)
     }
 }
@@ -155,12 +155,12 @@ async fn an_older_room_waits_until_it_rests() {
 #[tokio::test]
 async fn home_paths_expand_in_the_room_and_secrets_and_agent_state_are_refused() {
     let its = Life::new();
-    let home = its.sandbox.instance.room.home_dir();
+    let home = its.sandbox.instance.layout.home_dir();
     fs::create_dir_all(home.join(".local/share")).unwrap();
     fs::write(home.join(".local/share/report.md"), "ok").unwrap();
-    fs::create_dir_all(its.sandbox.instance.room.agent_dir()).unwrap();
+    fs::create_dir_all(its.sandbox.instance.layout.agent_dir()).unwrap();
     fs::write(
-        its.sandbox.instance.room.agent_dir().join("state"),
+        its.sandbox.instance.layout.agent_dir().join("state"),
         "private",
     )
     .unwrap();
@@ -226,11 +226,11 @@ async fn home_paths_expand_in_the_room_and_secrets_and_agent_state_are_refused()
     fs::create_dir_all(&real_rooms).unwrap();
     std::os::unix::fs::symlink(&real_rooms, &link_rooms).unwrap();
     let mut symlinked = Life::new();
-    symlinked.sandbox.instance.room =
+    symlinked.sandbox.instance.layout =
         SandboxLayout::for_thread(&link_rooms, symlinked.sandbox.thread);
-    fs::create_dir_all(symlinked.sandbox.instance.room.agent_dir()).unwrap();
+    fs::create_dir_all(symlinked.sandbox.instance.layout.agent_dir()).unwrap();
     fs::write(
-        symlinked.sandbox.instance.room.agent_dir().join("token"),
+        symlinked.sandbox.instance.layout.agent_dir().join("token"),
         "secret",
     )
     .unwrap();
@@ -243,7 +243,7 @@ async fn home_paths_expand_in_the_room_and_secrets_and_agent_state_are_refused()
 #[tokio::test]
 async fn declared_agent_artifacts_export_from_sandbox_while_hidden_and_symlinks_stay_refused() {
     let its = Life::new();
-    let agent = its.sandbox.instance.room.agent_dir();
+    let agent = its.sandbox.instance.layout.agent_dir();
     let plans = agent.join("plans");
     let memory = agent.join("projects/my-repo/memory");
     let hidden_plans = plans.join(".system_generated");
@@ -265,7 +265,7 @@ async fn declared_agent_artifacts_export_from_sandbox_while_hidden_and_symlinks_
     let ordinary = its
         .sandbox
         .instance
-        .room
+        .layout
         .home_dir()
         .join(".local/share/ordinary.txt");
     fs::create_dir_all(ordinary.parent().unwrap()).unwrap();
@@ -335,9 +335,9 @@ async fn declared_agent_artifacts_export_from_sandbox_while_hidden_and_symlinks_
     fs::create_dir_all(&real_rooms).unwrap();
     std::os::unix::fs::symlink(&real_rooms, &link_rooms).unwrap();
     let mut symlinked = Life::new();
-    symlinked.sandbox.instance.room =
+    symlinked.sandbox.instance.layout =
         SandboxLayout::for_thread(&link_rooms, symlinked.sandbox.thread);
-    let sym_plans = symlinked.sandbox.instance.room.agent_dir().join("plans");
+    let sym_plans = symlinked.sandbox.instance.layout.agent_dir().join("plans");
     fs::create_dir_all(&sym_plans).unwrap();
     fs::write(sym_plans.join("ok.md"), "symlink-home-ok").unwrap();
     let exported = symlinked

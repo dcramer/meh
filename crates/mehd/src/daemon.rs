@@ -4,7 +4,7 @@ use crate::{
     cli::with_itself,
     doctor, gateway_server,
     gateway_transfer::{self, join, move_out},
-    habitat::sandbox::{Grounds, OnDevice, isolation},
+    habitat::sandbox::{LocalSandboxProvider, SandboxRuntimeConfig, isolation},
     harness::on_device,
     install::{self, Installer},
     link,
@@ -90,19 +90,19 @@ impl Daemon {
         let sandbox_host = Arc::<SandboxHost>::default();
         let both = Internet::usual_and_one_that_can_switch_protocols;
         let [internet, switches] = meh_telemetry::blocking(both).await?;
-        let grounds = Grounds {
+        let sandbox_config = SandboxRuntimeConfig {
             home: home.clone(),
             person: home_folder(),
             program,
             agents: installer.where_they_are(),
             isolation: isolation::platform_backend(home_folder()),
-            landlord: sandbox_host.clone(),
+            context: sandbox_host.clone(),
             internet: switches,
         };
-        let lodgers = Arc::new(BlockingMutex::new(
+        let sandbox_lookup = Arc::new(BlockingMutex::new(
             store.reader()?.ok_or("threads have no file")?,
         ));
-        let sandboxes = OnDevice::new(grounds, lodgers);
+        let sandboxes = LocalSandboxProvider::new(sandbox_config, sandbox_lookup);
         let runners = MultiRuntime::new(on_host, Arc::new(sandboxes), host);
         let mut attached = runners.attach_all(threads_restored).await?;
         if threads_restored {

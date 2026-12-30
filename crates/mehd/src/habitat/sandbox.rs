@@ -10,8 +10,8 @@ mod instance;
 pub mod isolation;
 pub mod layout;
 mod legacy_read;
+mod local_provider;
 mod objects;
-mod on_device;
 mod port_forward;
 mod requests;
 mod starting;
@@ -19,6 +19,6 @@ mod store;
 
 pub use instance::{NewSandbox, Sandbox, SandboxInstance};
 pub use isolation::restrict_macos_keychain_lookups;
-pub use on_device::{Landlord, Lodgers, OnDevice};
+pub use local_provider::{LocalSandboxProvider, SandboxContext, SandboxLookup};
 pub use requests::SandboxRequest;
-pub use starting::{Grounds, SandboxLauncher};
+pub use starting::{SandboxLauncher, SandboxRuntimeConfig};

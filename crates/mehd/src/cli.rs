@@ -103,7 +103,7 @@ fn read_runner(args: &[OsString]) -> Option<RunnerArgs> {
                 i += 1;
             }
             Some("--room") => {
-                part = Part::HoldsRoom;
+                part = Part::SuperviseSandbox;
                 i += 1;
             }
             Some("--on-stdin") => {

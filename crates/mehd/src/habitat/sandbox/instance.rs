@@ -36,7 +36,9 @@ use tokio::time::timeout;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SandboxInstance {
-    pub room: SandboxLayout,
+    #[serde(rename = "room")]
+    #[cfg_attr(test, ts(rename = "room"))]
+    pub layout: SandboxLayout,
     pub store: PathBuf,
     pub repository: String,
 }
@@ -98,7 +100,7 @@ impl NewSandbox {
             let _ = layout.remove();
         })?;
         let instance = SandboxInstance {
-            room: layout,
+            layout,
             store,
             repository,
         };
@@ -131,7 +133,7 @@ impl Sandbox {
     fn cached_status(&self) -> Option<CachedStatus> {
         match self.is_running() {
             true => None,
-            false => self.instance.room.read_cached_status(),
+            false => self.instance.layout.read_cached_status(),
         }
     }
 
@@ -194,10 +196,10 @@ impl Sandbox {
     }
 
     async fn sync_remaining_commits(&self, has_folder: bool) -> Outcome<()> {
-        let git = self.instance.room.git_dir();
+        let git = self.instance.layout.git_dir();
         let mut sandbox = self.clone();
         if !has_folder || !self.exists() {
-            if !git.exists() || self.instance.room.no_extra_work_marker().exists() {
+            if !git.exists() || self.instance.layout.no_extra_work_marker().exists() {
                 return Ok(());
             }
             sandbox.tree.path = git;
@@ -221,7 +223,7 @@ impl Sandbox {
         ended.map_err(WorkerError::Agent)?;
         self.in_repo(move |repo, sandbox| {
             clone::discard(repo, &sandbox.tree, has_folder)?;
-            sandbox.instance.room.remove().map_err(agent_error)
+            sandbox.instance.layout.remove().map_err(agent_error)
         })
         .await
     }
@@ -288,7 +290,7 @@ impl Sandbox {
     }
 
     async fn prepare_for_removal(&self, on_unsaved: OnUnsaved) -> Outcome<bool> {
-        let marker = self.instance.room.no_extra_work_marker();
+        let marker = self.instance.layout.no_extra_work_marker();
         let saved: Outcome<SaveResult> = self.request(SandboxAction::Save { on_unsaved }).await;
         let saved = match saved {
             Err(error) if on_unsaved == OnUnsaved::GoAnyway => {
@@ -353,7 +355,7 @@ impl Habitat for Sandbox {
         path: String,
         limits: ExportLimits,
     ) -> Reply<'_, Result<ExportedFile, ExportError>> {
-        Box::pin(self.carries_out(path, limits))
+        Box::pin(self.export_from_sandbox(path, limits))
     }
 
     fn worktree_status(&self) -> Reply<'_, WorktreeStatus> {
@@ -370,7 +372,7 @@ impl Habitat for Sandbox {
 
     fn has_nothing_saved(&self) -> Reply<'_, bool> {
         Box::pin(self.in_repo(|repo, sandbox| -> Done<bool> {
-            let no_extra = sandbox.instance.room.no_extra_work_marker().exists();
+            let no_extra = sandbox.instance.layout.no_extra_work_marker().exists();
             Ok(no_extra && worktree::has_nothing_saved(repo, &sandbox.tree)?)
         }))
     }
@@ -440,7 +442,7 @@ impl Habitat for Sandbox {
         Box::pin(async move {
             let name = branch.clone();
             let packed = self.in_repo(move |repo, sandbox| {
-                commits::pack_for_a_room(&sandbox.instance.store, repo, &branch)
+                commits::pack_for_sandbox(&sandbox.instance.store, repo, &branch)
                     .map_err(agent_error)
             });
             let packed = packed.await?;
@@ -468,11 +470,11 @@ impl Habitat for Sandbox {
 
     fn copy_included_files(&self) -> Reply<'_, ()> {
         Box::pin(async move {
-            let from = self.instance.room.shared_files_dir();
+            let from = self.instance.layout.shared_files_dir();
             let files = self.in_repo(|repo, sandbox| {
                 let files =
                     worktree_include_files(repo, &sandbox.tree.base).map_err(WorkerError::from)?;
-                let shared = sandbox.instance.room.shared_files_dir();
+                let shared = sandbox.instance.layout.shared_files_dir();
                 fs::create_dir_all(&shared)
                     .and_then(|()| repository::copy(repo, &shared, &files))
                     .map_err(|error| {
@@ -493,14 +495,14 @@ impl Habitat for Sandbox {
             if self.exists() {
                 let status = self.capture_idle_status().await?;
                 self.instance
-                    .room
+                    .layout
                     .write_cached_status(&status)
                     .map_err(agent_error)?;
             }
             let closed = self.runtime.close_idle_sandbox(self.thread).await;
             if !matches!(closed, Ok(true)) {
                 self.instance
-                    .room
+                    .layout
                     .clear_cached_status()
                     .map_err(agent_error)?;
             }
@@ -517,7 +519,7 @@ impl Habitat for Sandbox {
             ended.map_err(WorkerError::Agent)?;
             self.in_repo(move |repo, sandbox| {
                 let staged = clone::put_away(repo, &sandbox.tree)?;
-                sandbox.instance.room.cleanup_ephemeral();
+                sandbox.instance.layout.cleanup_ephemeral();
                 Ok::<_, WorkerError>(Some(staged))
             })
             .await
@@ -526,9 +528,9 @@ impl Habitat for Sandbox {
 
     fn restore(&self) -> Reply<'_, Restored> {
         Box::pin(async move {
-            self.instance.room.create_dirs().map_err(agent_error)?;
-            remove(&self.instance.room.no_extra_work_marker()).map_err(agent_error)?;
-            let git = self.instance.room.git_dir();
+            self.instance.layout.create_dirs().map_err(agent_error)?;
+            remove(&self.instance.layout.no_extra_work_marker()).map_err(agent_error)?;
+            let git = self.instance.layout.git_dir();
             let () = self.request(SandboxAction::Restore { git }).await?;
             let is_back = self.in_repo(|repo, sandbox| clone::is_back(repo, &sandbox.tree));
             if let Err(error) = is_back.await {

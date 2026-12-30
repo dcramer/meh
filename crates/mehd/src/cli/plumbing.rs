@@ -1,6 +1,6 @@
 use super::{gateway_client, runtime, shim_exec};
 #[cfg(target_os = "macos")]
-use crate::habitat::sandbox::isolation::seatbelt;
+use crate::habitat::sandbox::isolation::macos_sandbox;
 use crate::{
     agent_socket,
     cli_error::{CliError, Result},
@@ -78,7 +78,7 @@ pub fn read(args: &[OsString]) -> Option<Plumbing> {
             name: text(3)?,
         },
         #[cfg(target_os = "macos")]
-        (seatbelt::GUARD_SUBCOMMAND, 4..) => Plumbing::Guard {
+        (macos_sandbox::GUARD_SUBCOMMAND, 4..) => Plumbing::Guard {
             file: args[2].clone().into(),
             command: args[3..].to_vec(),
         },
@@ -98,7 +98,7 @@ pub fn run(command: Plumbing) -> Result<()> {
         Plumbing::Command { name, args } => shim_exec::run(name, args),
         Plumbing::Token { socket, name } => token(&socket, &name),
         #[cfg(target_os = "macos")]
-        Plumbing::Guard { file, command } => Ok(seatbelt::guard::run_guard(&file, &command)?),
+        Plumbing::Guard { file, command } => Ok(macos_sandbox::guard::run_guard(&file, &command)?),
         Plumbing::AskForPath => Ok(shell::answer()?),
         Plumbing::SayPath { word } => Ok(shell::say(&word)?),
         Plumbing::Steps => {

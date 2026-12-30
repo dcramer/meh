@@ -238,7 +238,7 @@ impl LocalDevice {
                 .local(thread)
                 .ok()
                 .and_then(|local| match local.lives_in {
-                    crate::habitat::LivesIn::Sandbox(instance) => Some(instance.room.home_dir()),
+                    crate::habitat::LivesIn::Sandbox(instance) => Some(instance.layout.home_dir()),
                     _ => None,
                 });
         if let Some(home) = &sandbox_home {

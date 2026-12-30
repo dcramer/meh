@@ -73,7 +73,7 @@ fn run_a_runner(args: RunnerArgs) -> Result<ExitCode, Box<dyn std::error::Error 
     match args.part {
         Part::Starts => println!("{}", collector::start(&args)?),
         Part::Collects => collector::collect(&args)?,
-        Part::HoldsRoom => collector::hold_room(&args)?,
+        Part::SuperviseSandbox => collector::supervise_sandbox(&args)?,
         Part::Runs | Part::RunsOnStdin => {
             let mut runtime = tokio::runtime::Builder::new_multi_thread();
             let runtime = runtime.enable_all().build()?;

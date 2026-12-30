@@ -163,7 +163,7 @@ pub fn prepare_environment(
     let macos_dir = layout.macos_dir();
     fs::create_dir_all(&macos_dir)?;
     let dylib = macos_dir.join(PORTS_DYLIB_NAME);
-    write_atomically(&dylib, meh_mac_room::PORT_INTERPOSE, 0o755)?;
+    write_atomically(&dylib, meh_macos_sandbox::PORT_INTERPOSE, 0o755)?;
     let dyld_export = format!("export {DYLD_INSERT_VAR}={}\n", shell_quote_path(&dylib)?);
     let mut environment = spec.environment.clone();
     let path = environment.get("PATH").cloned().unwrap_or_default();

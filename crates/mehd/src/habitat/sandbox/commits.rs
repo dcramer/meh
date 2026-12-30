@@ -158,7 +158,7 @@ fn move_branch(repo: &Path, branch: &str, was: &str, commit: &str) -> Result<()>
     Ok(change_refs(repo, &[branch, home])?)
 }
 
-pub fn pack_for_a_room(store: &Path, repo: &Path, branch: &str) -> Result<Packed> {
+pub fn pack_for_sandbox(store: &Path, repo: &Path, branch: &str) -> Result<Packed> {
     let own = where_it_ended(repo, branch).unwrap_or_else(|| own_branch(branch));
     let commit = git(
         repo,

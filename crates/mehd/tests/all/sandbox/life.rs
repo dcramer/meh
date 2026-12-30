@@ -1,11 +1,13 @@
-use super::{Nobody, grounds, needs_a_sandbox};
+use super::{Nobody, needs_a_sandbox, sandbox_config};
 use meh_daemon_common::{home::Home, internet::Internet};
 use meh_proto::{id::ThreadId, profile::Harness};
 use mehd::{
     git::git,
     habitat::{
         ExportError, ExportLimits, Habitat, LivesIn, NewTree, OnUnsaved, Repo, Repos, Worktree,
-        sandbox::{Lodgers, NewSandbox, OnDevice, Sandbox, layout::SandboxLayout},
+        sandbox::{
+            LocalSandboxProvider, NewSandbox, Sandbox, SandboxLookup, layout::SandboxLayout,
+        },
     },
     local_device::skills::skills_for,
     runner::{client::Runners, multi_runtime::MultiRuntime},
@@ -31,7 +33,7 @@ impl Repos for OneProject {
     }
 }
 
-impl Lodgers for OneProject {
+impl SandboxLookup for OneProject {
     fn lives_in(&self, _: ThreadId) -> Result<Option<(Worktree, LivesIn)>, String> {
         Ok(Some(self.lives.clone()))
     }
@@ -71,7 +73,7 @@ fn a_life() -> Life {
     fs::write(local.join("SKILL.md"), "Only here.").unwrap();
 
     let thread = ThreadId::made_at(1);
-    let layout = SandboxLayout::for_thread(&home.rooms(), thread);
+    let layout = SandboxLayout::for_thread(&home.sandboxes(), thread);
     let new = NewTree {
         repo: repo.clone(),
         root: home.worktrees(),
@@ -90,10 +92,10 @@ fn a_life() -> Life {
         turn: RwLock::default(),
         lives: (tree.clone(), LivesIn::Sandbox(instance.clone())),
     });
-    let grounds = grounds(home.clone(), Internet::nowhere());
-    let on_host = Runners::new(home.clone(), grounds.program.clone(), Arc::new(Nobody));
-    let on_device = OnDevice::new(grounds, project.clone());
-    let multi_runtime = MultiRuntime::new(on_host, Arc::new(on_device), Arc::new(Nobody));
+    let config = sandbox_config(home.clone(), Internet::nowhere());
+    let on_host = Runners::new(home.clone(), config.program.clone(), Arc::new(Nobody));
+    let provider = LocalSandboxProvider::new(config, project.clone());
+    let multi_runtime = MultiRuntime::new(on_host, Arc::new(provider), Arc::new(Nobody));
     let sandbox = Sandbox {
         thread,
         repos: project,

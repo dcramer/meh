@@ -1,10 +1,10 @@
 use super::{
-    Sandboxed, all_end, grounds, needs_a_sandbox, runners, sandbox_launcher, who_works_in,
+    Sandboxed, all_end, needs_a_sandbox, runners, sandbox_config, sandbox_launcher, who_works_in,
 };
 use meh_daemon_common::{home::Home, internet::Internet};
 use meh_proto::id::ThreadId;
 use mehd::{
-    habitat::sandbox::{Grounds, restrict_macos_keychain_lookups},
+    habitat::sandbox::{SandboxRuntimeConfig, restrict_macos_keychain_lookups},
     runner::{multi_runtime::SandboxHandle, starting::Starts},
 };
 use rustix::process::{Pid, Resource, Rlimit, Signal, getrlimit, kill_process, setrlimit};
@@ -219,11 +219,11 @@ async fn sandbox_starts_through_chained_mehd_symlinks() {
     symlink(built, its.folder.join("built")).unwrap();
     let program = its.folder.join("mehd");
     symlink("built/mehd", &program).unwrap();
-    let grounds = Grounds {
+    let config = SandboxRuntimeConfig {
         program,
-        ..grounds(Home(its.folder.join("meh")), Internet::nowhere())
+        ..sandbox_config(Home(its.folder.join("meh")), Internet::nowhere())
     };
-    let launcher = sandbox_launcher(&its.folder, its.thread, &its.layout, &its.work, grounds);
+    let launcher = sandbox_launcher(&its.folder, its.thread, &its.layout, &its.work, config);
     let runners = runners(&launcher);
     let script = runners.runtime().start_script(its.script("true")).await;
     (&mut script.unwrap().done).await.unwrap();

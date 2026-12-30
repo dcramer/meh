@@ -39,7 +39,7 @@ pub enum Part {
     Starts,
     Collects,
     Runs,
-    HoldsRoom,
+    SuperviseSandbox,
     RunsOnStdin,
 }
 
@@ -119,12 +119,12 @@ pub async fn run(
         relay::start_port_forward_relay(proxy_socket.with_file_name(relay::DIALLED));
         relay::leads_to(proxy_socket).await?;
     }
-    let hears = match args.part {
-        Part::RunsOnStdin => Hears::InARoom(handed_on_stdin()?),
-        _ => Hears::OnTheHost(listens_at(&home, &args.id)?),
+    let listener = match args.part {
+        Part::RunsOnStdin => RunnerListener::Sandbox(handed_on_stdin()?),
+        _ => RunnerListener::Host(listens_at(&home, &args.id)?),
     };
     Ok(serve_on(
-        hears,
+        listener,
         &home,
         Runner {
             id: args.id,
@@ -172,7 +172,7 @@ where
 {
     let listener = listens_at(home, &id)?;
     serve_on(
-        Hears::OnTheHost(listener),
+        RunnerListener::Host(listener),
         home,
         Runner {
             id,
@@ -193,13 +193,13 @@ struct Runner {
     harnesses: LiveHarnesses,
 }
 
-enum Hears {
-    OnTheHost(UnixListener),
-    InARoom(UnixListener),
+enum RunnerListener {
+    Host(UnixListener),
+    Sandbox(UnixListener),
 }
 
 async fn serve_on<F>(
-    hears: Hears,
+    listener: RunnerListener,
     home: &Home,
     runner: Runner,
     detached_timeout: Duration,
@@ -217,9 +217,9 @@ where
     let run_dir = make_run_dir(home)?;
     let socket = AgentSocket::with_path(agent_socket(&run_dir, &id), program);
     let engine = Engine::new(id.clone(), version, home.clone(), socket.clone(), harnesses);
-    let listener = match hears {
-        Hears::OnTheHost(listener) => listener,
-        Hears::InARoom(listener) => {
+    let listener = match listener {
+        RunnerListener::Host(listener) => listener,
+        RunnerListener::Sandbox(listener) => {
             engine.is_the_last_in_a_room();
             listener
         }

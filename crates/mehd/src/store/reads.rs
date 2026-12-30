@@ -3,7 +3,7 @@ use super::{
     retention_queries::{id, json, project, target},
     search::Marks,
 };
-use crate::habitat::{LivesIn, Worktree, sandbox::Lodgers};
+use crate::habitat::{LivesIn, Worktree, sandbox::SandboxLookup};
 use meh_daemon_common::blocking_mutex::BlockingMutex;
 use meh_proto::{
     event::{Event, EventKind, Usage},
@@ -146,7 +146,7 @@ impl Reads<'_> {
     }
 }
 
-impl Lodgers for BlockingMutex<Reader> {
+impl SandboxLookup for BlockingMutex<Reader> {
     fn lives_in(
         &self,
         thread: ThreadId,

@@ -1,5 +1,5 @@
 use super::{
-    PreparedSeatbelt, Seatbelt, guard::SANDBOX_EXEC_BIN, port_block::BLOCK_SIZE, processes,
+    MacosSandbox, PreparedMacosSandbox, guard::SANDBOX_EXEC_BIN, port_block::BLOCK_SIZE, processes,
 };
 use crate::{
     habitat::sandbox::{
@@ -27,7 +27,7 @@ fn err_string(error: impl ToString) -> String {
     error.to_string()
 }
 
-impl Seatbelt {
+impl MacosSandbox {
     pub(super) async fn run_self_test(&self) -> Result<(), String> {
         let temp_dir = TempDir::new().map_err(err_string)?;
         let folder = temp_dir.canonicalize().map_err(err_string)?;
@@ -52,11 +52,12 @@ impl Seatbelt {
             environment: Environment::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]),
         };
         let prepared = self.prepare(&spec).await?;
-        let PreparedSeatbelt {
+        let PreparedMacosSandbox {
             guard, environment, ..
         } = &prepared;
         let probe_bin = spec.layout.shared_dir().join("tries");
-        write_atomically(&probe_bin, meh_mac_room::SANDBOX_PROBE, 0o755).map_err(err_string)?;
+        write_atomically(&probe_bin, meh_macos_sandbox::SANDBOX_PROBE, 0o755)
+            .map_err(err_string)?;
         let job = format!("{}.job", guard.name);
         let mut command = Command::new(SANDBOX_EXEC_BIN);
         command

@@ -16,7 +16,7 @@ use mehd::{
     adapter::{Reply, Work},
     habitat::SandboxInstance,
     habitat::sandbox::{
-        Grounds, Landlord, SandboxLauncher,
+        SandboxContext, SandboxLauncher, SandboxRuntimeConfig,
         egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
         isolation::platform_backend,
         layout::SandboxLayout,
@@ -89,7 +89,7 @@ impl ProxyHost for Owner {
     fn on_git_push(&self, _: ThreadId) {}
 }
 
-impl Landlord for Owner {
+impl SandboxContext for Owner {
     fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         let account = Account::key(REAL);
         Ok(EgressProxyConfig {
@@ -127,7 +127,7 @@ impl ProxyHost for OnAPlan {
     fn on_git_push(&self, _: ThreadId) {}
 }
 
-impl Landlord for OnAPlan {
+impl SandboxContext for OnAPlan {
     fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         if self.was_updated.load(Relaxed) {
             return Err("it has no plan for sandboxes any more".to_owned());
@@ -144,15 +144,15 @@ impl Landlord for OnAPlan {
     }
 }
 
-pub fn grounds(home: Home, internet: Internet) -> Grounds {
+pub fn sandbox_config(home: Home, internet: Internet) -> SandboxRuntimeConfig {
     let person = PathBuf::from(std::env::var("HOME").unwrap());
-    Grounds {
+    SandboxRuntimeConfig {
         home,
         program: PathBuf::from(env!("CARGO_BIN_EXE_mehd")),
         agents: vec![],
         isolation: platform_backend(person.clone()),
         person,
-        landlord: Arc::new(Owner::default()),
+        context: Arc::new(Owner::default()),
         internet,
     }
 }
@@ -162,15 +162,15 @@ fn sandbox_launcher(
     thread: ThreadId,
     layout: &SandboxLayout,
     work: &Path,
-    grounds: Grounds,
+    config: SandboxRuntimeConfig,
 ) -> Arc<SandboxLauncher> {
     let instance = SandboxInstance {
-        room: layout.clone(),
+        layout: layout.clone(),
         store: folder.join("stores/acme/api.git"),
         repository: "acme/api".to_owned(),
     };
     Arc::new(SandboxLauncher::new(
-        Arc::new(grounds),
+        Arc::new(config),
         thread,
         instance,
         work.to_owned(),
@@ -198,8 +198,8 @@ impl Sandboxed {
         layout.create_dirs().unwrap();
         let work = folder.join("work");
         fs::create_dir_all(&work).unwrap();
-        let grounds = grounds(Home(folder.join("meh")), internet);
-        let its = sandbox_launcher(&folder, thread, &layout, &work, grounds);
+        let config = sandbox_config(Home(folder.join("meh")), internet);
+        let its = sandbox_launcher(&folder, thread, &layout, &work, config);
         let runners = runners(&its);
         Self {
             folder,
@@ -212,8 +212,8 @@ impl Sandboxed {
     }
 
     fn again(&self, internet: Internet) -> Arc<SandboxLauncher> {
-        let grounds = grounds(Home(self.folder.join("meh")), internet);
-        sandbox_launcher(&self.folder, self.thread, &self.layout, &self.work, grounds)
+        let config = sandbox_config(Home(self.folder.join("meh")), internet);
+        sandbox_launcher(&self.folder, self.thread, &self.layout, &self.work, config)
     }
 
     fn script(&self, script: &str) -> StartScript {
@@ -365,14 +365,14 @@ async fn it_reads_what_an_extension_needs_but_never_a_folder_with_everything() {
         folder.clone(),
         not_there,
     ];
-    let grounds = Grounds {
-        landlord: Arc::new(Owner {
+    let config = SandboxRuntimeConfig {
+        context: Arc::new(Owner {
             reads: reads.into_iter().chain(more).collect(),
             ..Owner::default()
         }),
-        ..grounds(Home(home), Internet::nowhere())
+        ..sandbox_config(Home(home), Internet::nowhere())
     };
-    let launcher = sandbox_launcher(&its.folder, its.thread, &its.layout, &its.work, grounds);
+    let launcher = sandbox_launcher(&its.folder, its.thread, &its.layout, &its.work, config);
     its.runners = runners(&launcher);
     assert_eq!(its.says(&tool.display().to_string()).await, "It works\n");
     let writes = format!("echo changed > '{}'", app.join("data").display());
@@ -684,14 +684,14 @@ async fn an_added_agent_gets_only_its_profiles_sign_in_and_may_renew_it() {
     needs_a_sandbox().await;
     let mut its = Sandboxed::new();
     let home = Home(its.folder.join("meh"));
-    let mut grounds = grounds(home.clone(), Internet::nowhere());
+    let mut config = sandbox_config(home.clone(), Internet::nowhere());
     let profile = ProfileId::made_at(1);
     let was_updated = Arc::new(AtomicBool::new(false));
-    grounds.landlord = Arc::new(OnAPlan {
+    config.context = Arc::new(OnAPlan {
         profile,
         was_updated: was_updated.clone(),
     });
-    its.its = sandbox_launcher(&its.folder, its.thread, &its.layout, &its.work, grounds);
+    its.its = sandbox_launcher(&its.folder, its.thread, &its.layout, &its.work, config);
     its.runners = runners(&its.its);
     assert!(
         !its.its.passes_sign_in_precheck(),

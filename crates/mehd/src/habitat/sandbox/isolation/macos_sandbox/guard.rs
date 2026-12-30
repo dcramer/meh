@@ -1,4 +1,4 @@
-use super::{macos_paths::UserFolders, port_block, processes, state::SeatbeltState};
+use super::{macos_paths::UserFolders, port_block, processes, state::MacosSandboxState};
 use crate::habitat::{sandbox::layout::SandboxLayout, worktree::delete};
 use rustix::{
     process::{Pid, Signal, kill_process},
@@ -54,7 +54,7 @@ async fn terminate_child(child: &mut Child) {
 impl GuardState {
     pub fn new(
         name: String,
-        state: &SeatbeltState,
+        state: &MacosSandboxState,
         layout: &SandboxLayout,
         leads_in_from: Option<UserFolders>,
         block: u16,

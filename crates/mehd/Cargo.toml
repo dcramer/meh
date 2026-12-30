@@ -82,7 +82,7 @@ meh-telemetry = { workspace = true, features = ["test"] }
 proptest.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-meh-mac-room.workspace = true
+meh-macos-sandbox.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 landlock = "0.4"

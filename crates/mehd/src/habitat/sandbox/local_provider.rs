@@ -1,7 +1,7 @@
 use super::{
     egress_proxy::{EgressProxyConfig, ProxyHost},
     layout::{SandboxLayout, list_sandbox_threads},
-    starting::{Grounds, SandboxLauncher},
+    starting::{SandboxLauncher, SandboxRuntimeConfig},
 };
 use crate::{
     adapter::Reply,
@@ -16,11 +16,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-pub trait Lodgers: Send + Sync {
+pub trait SandboxLookup: Send + Sync {
     fn lives_in(&self, thread: ThreadId) -> Result<Option<(Worktree, LivesIn)>, String>;
 }
 
-pub trait Landlord: ProxyHost {
+pub trait SandboxContext: ProxyHost {
     fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String>;
 
     fn read_by_extensions(&self) -> Vec<PathBuf> {
@@ -28,17 +28,17 @@ pub trait Landlord: ProxyHost {
     }
 }
 
-pub struct OnDevice {
-    grounds: Arc<Grounds>,
-    lodgers: Arc<dyn Lodgers>,
+pub struct LocalSandboxProvider {
+    config: Arc<SandboxRuntimeConfig>,
+    lookup: Arc<dyn SandboxLookup>,
     known: Mutex<HashMap<ThreadId, Option<Arc<SandboxLauncher>>>>,
 }
 
-impl OnDevice {
-    pub fn new(grounds: Grounds, lodgers: Arc<dyn Lodgers>) -> Self {
+impl LocalSandboxProvider {
+    pub fn new(config: SandboxRuntimeConfig, lookup: Arc<dyn SandboxLookup>) -> Self {
         Self {
-            grounds: Arc::new(grounds),
-            lodgers,
+            config: Arc::new(config),
+            lookup,
             known: Mutex::default(),
         }
     }
@@ -47,8 +47,8 @@ impl OnDevice {
         if let Some(known) = self.known.lock().unwrap().get(&thread) {
             return Ok(known.clone());
         }
-        let Some((tree, lives_in)) = self.lodgers.lives_in(thread)? else {
-            return match SandboxLayout::for_thread(&self.grounds.home.rooms(), thread).exists() {
+        let Some((tree, lives_in)) = self.lookup.lives_in(thread)? else {
+            return match SandboxLayout::for_thread(&self.config.home.sandboxes(), thread).exists() {
                 true => Err("a sandbox has no thread".to_owned()),
                 false => Ok(None),
             };
@@ -56,9 +56,9 @@ impl OnDevice {
         let place = match lives_in {
             LivesIn::Host | LivesIn::Folder | LivesIn::Space => None,
             LivesIn::Sandbox(instance) => {
-                let (grounds, work) = (self.grounds.clone(), measured(&tree));
+                let (config, work) = (self.config.clone(), measured(&tree));
                 Some(Arc::new(SandboxLauncher::new(
-                    grounds, thread, instance, work,
+                    config, thread, instance, work,
                 )))
             }
         };
@@ -67,13 +67,13 @@ impl OnDevice {
     }
 }
 
-impl SandboxProvider for OnDevice {
+impl SandboxProvider for LocalSandboxProvider {
     fn check_available(&self) -> Reply<'_, (), WhyNot> {
-        self.grounds.isolation.check_available()
+        self.config.isolation.check_available()
     }
 
     fn existing_threads(&self) -> BTreeSet<ThreadId> {
-        list_sandbox_threads(&self.grounds.home.rooms())
+        list_sandbox_threads(&self.config.home.sandboxes())
     }
 
     fn sandbox_for(&self, thread: ThreadId) -> Result<Option<Arc<dyn SandboxHandle>>, String> {

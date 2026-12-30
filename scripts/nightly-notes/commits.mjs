@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 
 const IN_A_NIGHTLY = /^(agents|crates|extensions|ios|web\/conversation)\/|^scripts\/(install|package)\.sh$/;
-const ONLY_FOR_US = /(^|\/)(tests?|dev|UITests)\/|[._-]tests?\.|\/tests\.rs$|^crates\/(meh-testing|meh-mac-room)\/|\.md$/;
+const ONLY_FOR_US = /(^|\/)(tests?|dev|UITests)\/|[._-]tests?\.|\/tests\.rs$|^crates\/(meh-testing|meh-macos-sandbox)\/|\.md$/;
 const PHONE_APP = /^(ios|crates\/meh-phone)\//;
 const CONVERSATION = /^web\/conversation\//;
 const TAKES_BACK = /\b(?:reverts commit|takes back) ([0-9a-f]{7,40})\b/i;

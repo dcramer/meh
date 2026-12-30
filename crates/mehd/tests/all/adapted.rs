@@ -3,7 +3,7 @@ mod signing_in;
 
 use crate::{
     runner_updates::real_node,
-    sandbox::{grounds, leads_to, needs_a_sandbox},
+    sandbox::{leads_to, needs_a_sandbox, sandbox_config},
 };
 use axum::{
     Json, Router,
@@ -29,7 +29,7 @@ use mehd::{
     habitat::{
         SandboxInstance,
         sandbox::{
-            Grounds, Landlord, SandboxLauncher,
+            SandboxContext, SandboxLauncher, SandboxRuntimeConfig,
             egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
             layout::SandboxLayout,
         },
@@ -312,7 +312,7 @@ impl ProxyHost for Owner {
     fn on_git_push(&self, _: ThreadId) {}
 }
 
-impl Landlord for Owner {
+impl SandboxContext for Owner {
     fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         let its = json!({
             "apis": {(named(self.api)): {"url": AT}},
@@ -344,23 +344,23 @@ fn small_agent() -> Harness {
 
 fn in_a_sandbox(folder: &Path, agent: &Agent, internet: SocketAddr) -> Arc<SandboxLauncher> {
     let node = real_node().canonicalize().unwrap();
-    let grounds = Grounds {
+    let config = SandboxRuntimeConfig {
         agents: [&agent.adapter, &agent.program, &node]
             .map(|file| file.canonicalize().unwrap().parent().unwrap().to_owned())
             .into(),
-        landlord: Arc::new(Owner { api: agent.api }),
-        ..grounds(Home(folder.join("meh")), leads_to(internet))
+        context: Arc::new(Owner { api: agent.api }),
+        ..sandbox_config(Home(folder.join("meh")), leads_to(internet))
     };
     let thread = ThreadId::made_at(1);
     let instance = SandboxInstance {
-        room: SandboxLayout::for_thread(&folder.join("rooms"), thread),
+        layout: SandboxLayout::for_thread(&folder.join("rooms"), thread),
         store: folder.join("stores/acme/api.git"),
         repository: "acme/api".to_owned(),
     };
-    instance.room.create_dirs().unwrap();
+    instance.layout.create_dirs().unwrap();
     let work = folder.join("work");
     Arc::new(SandboxLauncher::new(
-        Arc::new(grounds),
+        Arc::new(config),
         thread,
         instance,
         work,

@@ -238,9 +238,9 @@ impl LocalDevice {
         let root = self.root_of(id, mark);
         let (data, cache, opens) = match self.worker().local(thread).map_err(error_string)?.lives_in
         {
-            LivesIn::Sandbox(SandboxInstance { room, .. }) if !package.runs_on_the_device() => (
-                room.extension_data_dir(&folder),
-                room.extension_cache_dir(&folder),
+            LivesIn::Sandbox(SandboxInstance { layout, .. }) if !package.runs_on_the_device() => (
+                layout.extension_data_dir(&folder),
+                layout.extension_cache_dir(&folder),
                 None,
             ),
             LivesIn::Host | LivesIn::Folder | LivesIn::Space | LivesIn::Sandbox(_) => {

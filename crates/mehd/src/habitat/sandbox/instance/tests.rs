@@ -46,7 +46,7 @@ fn a_sandbox(project: &Project) -> Sandbox {
         }),
         tree: tree.unwrap(),
         instance: SandboxInstance {
-            room: layout,
+            layout,
             store: project.store.clone(),
             repository: "acme/api".to_owned(),
         },
@@ -101,7 +101,7 @@ async fn a_worktree_where_a_sandboxs_was_stays_and_its_own_commits_sync_to_repo(
     std::fs::write(its.tree.path.join("notes"), "not committed").unwrap();
     its.discard(false).await.unwrap();
     assert_eq!(branches_with(&project, &head), its.tree.branch);
-    assert!(its.tree.path.join("notes").exists() && !its.instance.room.exists());
+    assert!(its.tree.path.join("notes").exists() && !its.instance.layout.exists());
 }
 
 #[tokio::test]
@@ -166,7 +166,11 @@ async fn removed_sandbox_with(project: &Project, more: &[&[&str]]) -> (Sandbox, 
         git(&its.tree.path, *asked).unwrap();
     }
     std::fs::write(its.tree.path.join("notes"), "not committed").unwrap();
-    std::fs::write(its.instance.room.agent_dir().join("session.jsonl"), "said").unwrap();
+    std::fs::write(
+        its.instance.layout.agent_dir().join("session.jsonl"),
+        "said",
+    )
+    .unwrap();
     let staged = its
         .prepare_removal(OnUnsaved::SaveSome)
         .await
@@ -182,7 +186,7 @@ async fn an_expired_sandbox_goes_whole_once_the_repository_has_all_its_commits()
     let (its, head) = removed_sandbox_with(&project, &[&["branch", "same-commits"]]).await;
     for _ in 0..2 {
         its.expire().await.unwrap();
-        assert!(!its.instance.room.exists());
+        assert!(!its.instance.layout.exists());
     }
     assert_eq!(branches_with(&project, &head), its.tree.branch);
     its.discard(false).await.unwrap();
@@ -192,7 +196,7 @@ async fn an_expired_sandbox_goes_whole_once_the_repository_has_all_its_commits()
 async fn an_expired_sandbox_stays_until_its_branch_synced_to_repo_and_then_goes_at_once() {
     let project = Project::new();
     let (its, head) = removed_sandbox_with_commits_that_cant_sync_to_repo(&project).await;
-    let layout = &its.instance.room;
+    let layout = &its.instance.layout;
     let aside = project.repo().with_extension("aside");
     std::fs::rename(project.repo(), &aside).unwrap();
     its.expire().await.unwrap_err();
@@ -212,7 +216,7 @@ async fn an_expired_sandbox_keeps_no_other_branches_of_its_own() {
     let project = Project::new();
     let (its, _) = removed_sandbox_with(&project, &[on_its_own, commits]).await;
     its.expire().await.unwrap();
-    assert!(!its.instance.room.exists());
+    assert!(!its.instance.layout.exists());
 }
 
 #[tokio::test]

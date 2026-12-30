@@ -252,7 +252,7 @@ fn a_branch_that_someone_else_moved_stays_until_the_room_has_it_too() {
     assert!(matches!(why, Err(NotTaken::Moved(_))), "{why:?}");
     assert_eq!(project.refs(), was);
 
-    let theirs = pack_for_a_room(&project.store, &repo, &room.tree.branch).unwrap();
+    let theirs = pack_for_sandbox(&project.store, &repo, &room.tree.branch).unwrap();
     bring_in(&room.tree.path, &theirs, "meh/theirs").unwrap();
     room.does(&["merge", "--quiet", "--no-edit", "meh/theirs"]);
     project.takes(&room, &project.packs(&room)).unwrap();
@@ -356,7 +356,7 @@ fn a_room_that_was_put_away_needs_no_branch_for_its_commits() {
     put_away(&repo, &room.tree).unwrap().delete().unwrap();
     git(&repo, ["branch", "-D", &room.tree.branch]).unwrap();
 
-    let theirs = pack_for_a_room(&project.store, &repo, &room.tree.branch).unwrap();
+    let theirs = pack_for_sandbox(&project.store, &repo, &room.tree.branch).unwrap();
     assert_eq!(theirs.commit, ended);
     project.takes(&room, &packed).unwrap();
     assert_eq!(at_home(&project, &room), Some(ended), "it comes back");
@@ -370,7 +370,7 @@ fn nothing_an_agent_planted_runs_outside() {
     let packed = project.packs(&room);
     let ran = room.plants_programs();
     project.takes(&room, &packed).unwrap();
-    pack_for_a_room(&project.store, &project.repo(), &room.tree.branch).unwrap();
+    pack_for_sandbox(&project.store, &project.repo(), &room.tree.branch).unwrap();
     let child = project.room("Child", &room.tree.branch);
     assert!(child.tree.path.join("work").exists());
     project.updates_the_store();
@@ -389,7 +389,7 @@ fn another_threads_commits_get_into_a_running_clone() {
     for name in ["first", "second"] {
         commit(&sibling.tree.path, name);
         project.takes(&sibling, &project.packs(&sibling)).unwrap();
-        let theirs = pack_for_a_room(&project.store, &project.repo(), &sibling.tree.branch);
+        let theirs = pack_for_sandbox(&project.store, &project.repo(), &sibling.tree.branch);
         bring_in(&room.tree.path, &theirs.unwrap(), &sibling.tree.branch).unwrap();
         assert_eq!(
             room.does(&["rev-parse", &sibling.tree.branch]),

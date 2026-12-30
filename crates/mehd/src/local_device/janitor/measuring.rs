@@ -80,14 +80,14 @@ struct Records {
 
 impl LocalDevice {
     pub(super) async fn measure_folders(&self) -> Result<(), WorkerError> {
-        let (files, rooms) = (self.home().files(), self.home().rooms());
+        let (files, sandboxes) = (self.home().files(), self.home().sandboxes());
         let mut owners = Owners::new();
         for (thread, tree, lives_in) in self.worker().look_up(|reads| reads.worktrees())? {
             if !lives_in.is_plain_folder() {
                 owners.insert(measured(&tree), (thread, Part::Worktree));
             }
             owners.insert(files.of(thread), (thread, Part::Files));
-            let layout = SandboxLayout::for_thread(&rooms, thread);
+            let layout = SandboxLayout::for_thread(&sandboxes, thread);
             owners.insert(layout.root(), (thread, Part::Worktree));
             owners.insert(layout.agent_dir(), (thread, Part::Sessions));
         }

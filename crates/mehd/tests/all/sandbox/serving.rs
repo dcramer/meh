@@ -1,8 +1,8 @@
-use super::{Owner, grounds, needs_a_sandbox, runners, sandbox_launcher};
+use super::{Owner, needs_a_sandbox, runners, sandbox_config, sandbox_launcher};
 use meh_daemon_common::{home::Home, internet::Internet};
 use meh_proto::id::ThreadId;
 use mehd::{
-    habitat::sandbox::{Grounds, layout::SandboxLayout},
+    habitat::sandbox::{SandboxRuntimeConfig, layout::SandboxLayout},
     runner::{ScriptKind, StartScript, client::Runners, multi_runtime::SandboxHandle},
 };
 use std::{fs, sync::Arc};
@@ -19,14 +19,14 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
     let work = folder.join("work");
     fs::create_dir_all(&work).unwrap();
     fs::write(work.join("hello"), "from inside").unwrap();
-    let grounds = Grounds {
-        landlord: Arc::new(Owner {
+    let config = SandboxRuntimeConfig {
+        context: Arc::new(Owner {
             port: Some(port),
             ..Owner::default()
         }),
-        ..grounds(Home(folder.join("meh")), Internet::nowhere())
+        ..sandbox_config(Home(folder.join("meh")), Internet::nowhere())
     };
-    let its = sandbox_launcher(&folder, thread, &layout, &work, grounds);
+    let its = sandbox_launcher(&folder, thread, &layout, &work, config);
     assert_eq!(its.preview_host(), None, "nobody runs there yet");
     let runners = runners(&its);
     let spec = StartScript {

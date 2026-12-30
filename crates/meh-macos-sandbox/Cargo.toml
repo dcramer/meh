@@ -1,5 +1,5 @@
 [package]
-name = "meh-mac-room"
+name = "meh-macos-sandbox"
 description = "What programs in a sandbox on a Mac load, and one that tries to get out"
 version.workspace = true
 edition.workspace = true

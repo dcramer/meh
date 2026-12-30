@@ -1,13 +1,13 @@
 #[cfg(target_os = "linux")]
 mod bubblewrap;
 #[cfg(target_os = "macos")]
-pub mod seatbelt;
+pub mod macos_sandbox;
 mod toolchains;
 
 #[cfg(target_os = "linux")]
 pub use bubblewrap::Bubblewrap;
 #[cfg(target_os = "macos")]
-pub use seatbelt::Seatbelt;
+pub use macos_sandbox::MacosSandbox;
 pub use toolchains::{host_toolchain_dirs, rustup_home_env};
 
 use super::{egress_proxy::ProxyListener, layout::SandboxLayout};
@@ -45,12 +45,12 @@ pub fn platform_backend(user_home: PathBuf) -> Arc<dyn IsolationBackend> {
     #[cfg(target_os = "linux")]
     return Arc::new(Bubblewrap { home: user_home });
     #[cfg(target_os = "macos")]
-    return Arc::new(Seatbelt { home: user_home });
+    return Arc::new(MacosSandbox { home: user_home });
 }
 
 pub fn restrict_macos_keychain_lookups(command: Vec<String>) -> Vec<String> {
     #[cfg(target_os = "macos")]
-    return seatbelt::restrict_macos_keychain_lookups(command);
+    return macos_sandbox::restrict_macos_keychain_lookups(command);
     #[cfg(not(target_os = "macos"))]
     command
 }

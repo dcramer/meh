@@ -14,7 +14,7 @@ use meh_proto::{
     ui::View,
 };
 use mehd::{
-    habitat::sandbox::Landlord as _,
+    habitat::sandbox::SandboxContext as _,
     local_device::sandbox_host::SandboxHost,
     runner::{CallContext, HostCall as _},
     worker::{Cleanup, OnUnsaved},

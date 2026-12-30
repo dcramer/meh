@@ -19,7 +19,7 @@ use macos_paths::MacosPaths;
 use meh_daemon_common::ports::takes_connections;
 use meh_link::habitat::WhyNot;
 use port_block::PortBlock;
-use state::SeatbeltState;
+use state::MacosSandboxState;
 use std::{
     fs, io,
     path::PathBuf,
@@ -49,11 +49,11 @@ pub fn restrict_macos_keychain_lookups(command: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-pub struct Seatbelt {
+pub struct MacosSandbox {
     pub home: PathBuf,
 }
 
-struct PreparedSeatbelt {
+struct PreparedMacosSandbox {
     guard: GuardState,
     state_file: PathBuf,
     environment: Environment,
@@ -70,7 +70,7 @@ async fn run_blocking<T: Send + 'static>(
     meh_telemetry::blocking(work).await.map_err(err_string)?
 }
 
-impl PreparedSeatbelt {
+impl PreparedMacosSandbox {
     async fn cleanup(self) -> Result<(), String> {
         run_blocking(move || self.guard.cleanup()).await
     }
@@ -90,10 +90,10 @@ impl PreparedSeatbelt {
     }
 }
 
-impl Seatbelt {
-    async fn prepare(&self, spec: &SandboxSpec) -> Result<PreparedSeatbelt, String> {
+impl MacosSandbox {
+    async fn prepare(&self, spec: &SandboxSpec) -> Result<PreparedMacosSandbox, String> {
         let layout = &spec.layout;
-        let state = SeatbeltState::load(layout)
+        let state = MacosSandboxState::load(layout)
             .map_err(err_string)?
             .ok_or(NO_PROXY_STATE_ERROR)?;
         let port_block = run_blocking(PortBlock::allocate).await?;
@@ -118,7 +118,7 @@ impl Seatbelt {
                     run_tag.clone(),
                     port_block::mach_tag_for_port(port_block.start_port),
                 ],
-                proxy_port: state.door,
+                proxy_port: state.proxy_port,
                 port_block_start: port_block.start_port,
                 dev_server_port: spec.dev_port,
                 symlinks: &symlinks.map_err(err_string)?,
@@ -132,7 +132,7 @@ impl Seatbelt {
             macos.user_folders,
             port_block.start_port,
         );
-        Ok(PreparedSeatbelt {
+        Ok(PreparedMacosSandbox {
             state_file: guard.write_files(&profile_text).map_err(err_string)?,
             guard,
             environment,
@@ -184,7 +184,7 @@ impl Seatbelt {
     }
 }
 
-impl IsolationBackend for Seatbelt {
+impl IsolationBackend for MacosSandbox {
     fn runner_mode_flag(&self) -> &'static str {
         "--on-stdin"
     }
@@ -194,11 +194,11 @@ impl IsolationBackend for Seatbelt {
     }
 
     fn bind_proxy(&self, layout: &SandboxLayout) -> io::Result<ProxyBinding> {
-        let (state, listener) = SeatbeltState::open_or_create(layout)?;
+        let (state, listener) = MacosSandboxState::open_or_create(layout)?;
         listener.set_nonblocking(true)?;
         Ok(ProxyBinding {
             listener: ProxyListener::Tcp(TcpListener::from_std(listener)?),
-            port: state.door,
+            port: state.proxy_port,
             relay_socket: None,
             forward_socket: None,
         })

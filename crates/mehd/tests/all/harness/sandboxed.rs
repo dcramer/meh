@@ -23,7 +23,7 @@ use mehd::{
     habitat::{
         LivesIn, NewSandbox, Worktree,
         sandbox::{
-            Grounds, Landlord, Lodgers, OnDevice,
+            LocalSandboxProvider, SandboxContext, SandboxLookup, SandboxRuntimeConfig,
             egress_proxy::{BlockedRequest, EgressProxyConfig, ProxyHost},
             isolation::platform_backend,
             layout::SandboxLayout,
@@ -68,7 +68,7 @@ impl ProxyHost for Owner {
     fn on_git_push(&self, _: ThreadId) {}
 }
 
-impl Landlord for Owner {
+impl SandboxContext for Owner {
     fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String> {
         Ok(EgressProxyConfig {
             dev_server_port: None,
@@ -94,7 +94,7 @@ fn acme() -> Provider {
 
 struct Saved(PathBuf);
 
-impl Lodgers for Saved {
+impl SandboxLookup for Saved {
     fn lives_in(&self, thread: ThreadId) -> Result<Option<(Worktree, LivesIn)>, String> {
         let local = Store::open(&self.0).unwrap().local(thread).ok();
         Ok(local.map(|local| (local.worktree, local.lives_in)))
@@ -196,13 +196,13 @@ impl Sandboxed {
             Harness::Codex => &bench.openai.url,
             _ => &bench.anthropic.url,
         };
-        let grounds = Grounds {
+        let config = SandboxRuntimeConfig {
             home: self.home.clone(),
             program: program.clone(),
             agents: vec![agents, packages, bench.node.parent().unwrap().to_owned()],
             isolation: platform_backend(person.clone()),
             person,
-            landlord: Arc::new(Owner {
+            context: Arc::new(Owner {
                 harness: bench.harness,
                 account: self.account.clone(),
                 key: self.key.clone(),
@@ -213,7 +213,7 @@ impl Sandboxed {
         let store = Store::open(&threads).unwrap();
         let on_host = Runners::new(self.home.clone(), program, bench.meh.clone());
         bench.runners.known.lock().unwrap().push(on_host.clone());
-        let sandboxes = Arc::new(OnDevice::new(grounds, Arc::new(Saved(threads))));
+        let sandboxes = Arc::new(LocalSandboxProvider::new(config, Arc::new(Saved(threads))));
         let multi_runtime = MultiRuntime::new(on_host, sandboxes, bench.meh.clone());
         let attached = multi_runtime.attach_all(false).await.unwrap();
         let programs = Programs {
@@ -285,7 +285,7 @@ async fn works_in_a_sandbox(harness: Harness, pays: Pays) {
     let mut new = its.bench.new_thread("Fix it");
     let thread = new.id;
     new.sandbox = Some(NewSandbox {
-        layout: SandboxLayout::for_thread(&its.home.rooms(), thread),
+        layout: SandboxLayout::for_thread(&its.home.sandboxes(), thread),
         stores: its.home.stores(),
         git_proxy: None,
     });

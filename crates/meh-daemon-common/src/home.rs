@@ -75,7 +75,7 @@ impl Home {
     pub fn repositories(&self) -> PathBuf {
         self.0.join("repositories")
     }
-    pub fn rooms(&self) -> PathBuf {
+    pub fn sandboxes(&self) -> PathBuf {
         self.0.join("rooms")
     }
     pub fn stores(&self) -> PathBuf {

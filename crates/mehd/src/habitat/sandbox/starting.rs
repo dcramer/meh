@@ -5,7 +5,7 @@ use super::{
         IsolationBackend, LaunchCommand, SandboxSpec, host_toolchain_dirs, rustup_home_env,
     },
     layout::SandboxLayout,
-    on_device::Landlord,
+    local_provider::SandboxContext,
     port_forward::PortForwarder,
 };
 use crate::{
@@ -36,13 +36,13 @@ const PLAIN_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 const LANGUAGE: &str = "C.UTF-8";
 const ONLY_YOU: u32 = 0o700;
 
-pub struct Grounds {
+pub struct SandboxRuntimeConfig {
     pub home: Home,
     pub person: PathBuf,
     pub program: PathBuf,
     pub agents: Vec<PathBuf>,
     pub isolation: Arc<dyn IsolationBackend>,
-    pub landlord: Arc<dyn Landlord>,
+    pub context: Arc<dyn SandboxContext>,
     pub internet: Internet,
 }
 
@@ -55,7 +55,7 @@ struct SandboxNetwork {
 }
 
 pub struct SandboxLauncher {
-    grounds: Arc<Grounds>,
+    config: Arc<SandboxRuntimeConfig>,
     thread: ThreadId,
     layout: SandboxLayout,
     store: PathBuf,
@@ -75,15 +75,15 @@ struct OwnSignIn {
 
 impl SandboxLauncher {
     pub fn new(
-        grounds: Arc<Grounds>,
+        config: Arc<SandboxRuntimeConfig>,
         thread: ThreadId,
         instance: SandboxInstance,
         work: PathBuf,
     ) -> Self {
         Self {
-            grounds,
+            config,
             thread,
-            layout: instance.room,
+            layout: instance.layout,
             store: instance.store,
             work,
             network: Mutex::default(),
@@ -95,12 +95,12 @@ impl SandboxLauncher {
         if let Some(network) = &*slot {
             return Ok(network.clone());
         }
-        let landlord = &self.grounds.landlord;
-        let config = landlord.proxy_config(self.thread)?;
+        let context = &self.config.context;
+        let config = context.proxy_config(self.thread)?;
         self.layout.create_dirs().map_err(said)?;
         let keys = ProxyKeys::load_or_create(&self.layout.keys_file()).map_err(said)?;
         let binding = self
-            .grounds
+            .config
             .isolation
             .bind_proxy(&self.layout)
             .map_err(said)?;
@@ -113,8 +113,8 @@ impl SandboxLauncher {
                     let opened = PortForwarder::bind(port, &at);
                     log_error("couldn't lead to what a sandbox serves", opened)
                 });
-        let internet = self.grounds.internet.clone();
-        let proxy = EgressProxy::start(binding.listener, config, keys, landlord.clone(), internet);
+        let internet = self.config.internet.clone();
+        let proxy = EgressProxy::start(binding.listener, config, keys, context.clone(), internet);
         let network = Arc::new(SandboxNetwork {
             proxy,
             port: binding.port,
@@ -138,11 +138,11 @@ impl SandboxLauncher {
         if !matches!(at_first, GetsToItsModels::Itself { .. }) {
             return Ok(None);
         }
-        let now = self.grounds.landlord.proxy_config(self.thread)?;
+        let now = self.config.context.proxy_config(self.thread)?;
         let GetsToItsModels::Itself { file, told_in } = now.models else {
             return Ok(None);
         };
-        let all = self.grounds.home.sign_ins_of_sandboxes();
+        let all = self.config.home.sign_ins_of_sandboxes();
         Ok(Some(OwnSignIn {
             folder: all.join(now.profile.to_string()),
             file,
@@ -158,39 +158,36 @@ impl SandboxLauncher {
         let its = [
             ("PATH", path),
             ("HOME", own(&self.layout.home_dir())),
-            (
-                "TMPDIR",
-                own(&self.grounds.isolation.temp_dir(&self.layout)),
-            ),
+            ("TMPDIR", own(&self.config.isolation.temp_dir(&self.layout))),
             ("XDG_CACHE_HOME", own(&self.layout.cache_dir())),
             ("LANG", LANGUAGE.to_owned()),
         ];
         all.extend(its.map(|(name, value)| (name.to_owned(), value)));
-        all.extend(rustup_home_env(&self.grounds.person));
+        all.extend(rustup_home_env(&self.config.person));
         all
     }
 
     fn reads(&self) -> Vec<PathBuf> {
-        let grounds = &self.grounds;
-        let files = grounds.home.files().of(self.thread);
-        let mut reads = host_toolchain_dirs(&grounds.person);
-        reads.extend([grounds.program.clone(), self.store.clone(), files]);
-        reads.push(grounds.home.code_of_extensions());
-        reads.extend(grounds.agents.iter().cloned());
+        let config = &self.config;
+        let files = config.home.files().of(self.thread);
+        let mut reads = host_toolchain_dirs(&config.person);
+        reads.extend([config.program.clone(), self.store.clone(), files]);
+        reads.push(config.home.code_of_extensions());
+        reads.extend(config.agents.iter().cloned());
         let holds_everything = |path: &PathBuf| {
             let really = path.canonicalize().unwrap_or_default();
-            [&grounds.person, &grounds.home.0]
+            [&config.person, &config.home.0]
                 .iter()
                 .any(|it| it.canonicalize().is_ok_and(|it| it.starts_with(&really)))
         };
-        let more = grounds.landlord.read_by_extensions().into_iter();
+        let more = config.context.read_by_extensions().into_iter();
         reads.extend(more.filter(|path| !holds_everything(path)));
         reads.retain(|path| path.exists());
         reads
     }
 
     fn sandbox_spec(&self, network: &SandboxNetwork) -> io::Result<SandboxSpec> {
-        fs::create_dir_all(self.grounds.home.files().of(self.thread))?;
+        fs::create_dir_all(self.config.home.files().of(self.thread))?;
         let mut write_paths = vec![];
         if let Ok(Some(OwnSignIn { folder, .. })) = self.own_sign_in(network) {
             fs::create_dir_all(&folder)?;
@@ -214,7 +211,7 @@ impl SandboxLauncher {
         fs::create_dir_all(&self.work).map_err(said)?;
         let spec = self.sandbox_spec(&network).map_err(said)?;
         let listener = UnixListener::bind(&new.socket).map_err(said)?;
-        let (isolation, program) = (&self.grounds.isolation, &self.grounds.program);
+        let (isolation, program) = (&self.config.isolation, &self.config.program);
         let mut command = vec![
             program.clone().into(),
             "runner".into(),
@@ -282,7 +279,7 @@ impl SandboxLauncher {
         }
         let kept_in = own.and_then(|own| own.told_in.is_none().then_some(own.folder));
         if let Some(name) = on_device(spec.harness).temporary_variable() {
-            let folder = self.grounds.isolation.temp_dir(&self.layout);
+            let folder = self.config.isolation.temp_dir(&self.layout);
             let folder = folder.display().to_string();
             spec.told.environment.insert(name.to_owned(), folder);
         }
@@ -324,7 +321,7 @@ impl Starts for SandboxLauncher {
     }
 
     fn runner_behind(&self, first: u32) -> u32 {
-        self.grounds.isolation.runner_or_supervisor_pid(first)
+        self.config.isolation.runner_or_supervisor_pid(first)
     }
 
     fn is_for_one(&self) -> bool {
@@ -333,7 +330,7 @@ impl Starts for SandboxLauncher {
 
     fn clears(&self) -> Reply<'_, ()> {
         Box::pin(async {
-            self.grounds.isolation.terminate(&self.layout).await?;
+            self.config.isolation.terminate(&self.layout).await?;
             self.closes();
             delete(&self.layout.sockets_dir()).map_err(said)
         })
@@ -354,14 +351,14 @@ impl SandboxHandle for SandboxLauncher {
     }
 
     fn probe_local_port(&self, port: u16) -> Result<bool, String> {
-        self.grounds
+        self.config
             .isolation
             .probe_local_port(&self.layout, port)
             .map_err(said)
     }
 
     fn rewrite_path(&self, given: String) -> String {
-        self.grounds
+        self.config
             .isolation
             .rewrite_path(&self.layout, &self.reads(), given)
     }

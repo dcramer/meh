@@ -13,9 +13,10 @@ const PROXY_PORT_RANGE: Range<u16> = 10_000..20_000;
 const MAX_BIND_ATTEMPTS: usize = 1000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SeatbeltState {
+pub struct MacosSandboxState {
     pub name: String,
-    pub door: u16,
+    #[serde(rename = "door")]
+    pub proxy_port: u16,
 }
 
 fn state_file(layout: &SandboxLayout) -> PathBuf {
@@ -35,7 +36,7 @@ fn bind_random_proxy_port() -> io::Result<(u16, TcpListener)> {
         .ok_or_else(|| io::ErrorKind::AddrInUse.into())
 }
 
-impl SeatbeltState {
+impl MacosSandboxState {
     pub fn load(layout: &SandboxLayout) -> io::Result<Option<Self>> {
         match fs::read(state_file(layout)) {
             Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
@@ -53,7 +54,7 @@ impl SeatbeltState {
     pub fn open_or_create(layout: &SandboxLayout) -> io::Result<(Self, TcpListener)> {
         let existing = Self::load(layout)?;
         if let Some(existing) = &existing {
-            match bind_loopback_port(existing.door) {
+            match bind_loopback_port(existing.proxy_port) {
                 Ok(listener) => return Ok((existing.clone(), listener)),
                 Err(error) if error.kind() != io::ErrorKind::AddrInUse => return Err(error),
                 Err(error) => {
@@ -73,8 +74,8 @@ impl SeatbeltState {
             )
         };
         let name = existing.map_or_else(new_tag, |existing| existing.name);
-        let (door, listener) = bind_random_proxy_port()?;
-        Ok((Self { name, door }.save(layout)?, listener))
+        let (proxy_port, listener) = bind_random_proxy_port()?;
+        Ok((Self { name, proxy_port }.save(layout)?, listener))
     }
 }
 
@@ -84,17 +85,17 @@ mod tests {
     use meh_proto::id::ThreadId;
 
     #[test]
-    fn reuses_seatbelt_tag_and_proxy_port_until_idle_port_is_busy() {
+    fn reuses_sandbox_tag_and_proxy_port_until_idle_port_is_busy() {
         let folder = meh_testing::TestDir::new();
         let layout = SandboxLayout::for_thread(&folder, ThreadId::made_at(1));
-        let (state, listener) = SeatbeltState::open_or_create(&layout).unwrap();
+        let (state, listener) = MacosSandboxState::open_or_create(&layout).unwrap();
         drop(listener);
-        let (reopened, listener) = SeatbeltState::open_or_create(&layout).unwrap();
+        let (reopened, listener) = MacosSandboxState::open_or_create(&layout).unwrap();
         assert_eq!(reopened, state);
-        let (moved, _new) = SeatbeltState::open_or_create(&layout).unwrap();
+        let (moved, _new) = MacosSandboxState::open_or_create(&layout).unwrap();
         assert_eq!(moved.name, state.name);
-        assert_ne!(moved.door, state.door);
+        assert_ne!(moved.proxy_port, state.proxy_port);
         drop(listener);
-        assert_eq!(SeatbeltState::load(&layout).unwrap(), Some(moved));
+        assert_eq!(MacosSandboxState::load(&layout).unwrap(), Some(moved));
     }
 }

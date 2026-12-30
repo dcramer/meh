@@ -198,7 +198,7 @@ fn is_allowed_agent_artifact(
 }
 
 impl Sandbox {
-    pub(super) async fn carries_out(
+    pub(super) async fn export_from_sandbox(
         &self,
         path: String,
         limits: ExportLimits,
@@ -211,7 +211,7 @@ impl Sandbox {
     }
 
     async fn copies(&self, path: String, limits: ExportLimits) -> Result<ExportedFile, Stops> {
-        let home = self.instance.room.home_dir();
+        let home = self.instance.layout.home_dir();
         let path = expand_home(Some(&home), &path)
             .to_string_lossy()
             .into_owned();
@@ -227,7 +227,7 @@ impl Sandbox {
         if is_procfs(&listing.within) {
             return Err(ExportError::IsNoFile.into());
         }
-        let agent_dir = self.instance.room.agent_dir();
+        let agent_dir = self.instance.layout.agent_dir();
         let sign_ins = limits.sandbox_sign_ins.clone();
         let (agent_roots, sign_in_roots) = blocking(move || {
             let agent = resolve_protected_roots(vec![agent_dir]);
@@ -308,7 +308,7 @@ impl Sandbox {
     }
 
     async fn makes_a_place(&self, bytes: u64) -> Result<TempDir, Stops> {
-        let layout = self.instance.room.clone();
+        let layout = self.instance.layout.clone();
         let makes = move || {
             layout.cleanup_stale_exports();
             let place = TempDir::new_in(&layout.exports_dir())?;
