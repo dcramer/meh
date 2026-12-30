@@ -62,7 +62,7 @@ code `wrong` is refused, and Agent Platform only knows the project `acme-1`.
   `LOOK_GITHUB_LASTS=60` makes it expire after that many seconds, for good. `LOOK_GITHUB_APP=` is a build that can't sign in.
 - Agents are up to date. For one that isn't, start it with `MEH_PRETEND_NEWEST_AGENT=9.0.0`. **Update now** says why it can't.
 - `LOOK_LACKS=fable,haiku` leaves out some of Claude's models on this device. `LOOK_LACKS=all` is an agent that hasn't listed any.
-- With `--connectors`, add dibs and sign in. A thread waits in `acme/rocket`, and nobody is working in `acme/site`.
+- With `--connectors` and `--github`, add dibs, sign in, and use it in a project. Its panel beside a thread has a question for you. In `acme/skills`, dibs isn't on.
 - With `--connectors`, each sign-in is another case: a Sentry connector never says who you are, Cloudflare lets you do a lot,
   Atlassian's sign-in expires within minutes, and Supabase can't end one when you sign out. Sentry is under Extensions.
   `LOOK_SENTRY_APP= mise look start --connectors` is a build that can't sign in to it.

@@ -1,32 +1,33 @@
-export const host = 'dibs.meh.tools';
+export const host = 'dibs.sentry.dev';
 
 const before = (minutes) => Date.now() - minutes * 60_000;
-const you = { id: 1, login: 'pip', canInvite: true };
+const you = 'pip';
 const agents = [
-  { login: you.login, branch: 'bigger-tanks', doing: 'Makes the fuel tanks bigger' },
-  { login: 'cog', branch: 'new-pump', doing: 'Swaps the fuel pump and changes src/tanks/valve.ts', pullRequest: 42 },
-  { login: 'fizz', branch: 'paint', doing: 'Paints the fins red', isGuest: true },
-].map(({ login, branch, ...work }, i) => ({
-  id: i + 1, person: i + 1, login, name: `${login}:${branch}`, at: before(2 + i), isGuest: false, pullRequest: null, ...work,
-}));
-const messages = [
-  { id: 1, name: agents[0].name, text: 'Does the new pump need a wider valve?', at: before(6) },
-  { id: 2, name: agents[1].name, text: 'No. Can you leave the size in valve.ts alone until #42 lands?', at: before(3) },
+  { login: you, branch: 'bigger-tanks', doing: 'Makes the fuel tanks bigger', at: before(2) },
+  { login: 'cog', branch: 'new-pump', doing: 'Swaps the fuel pump and changes src/tanks/valve.ts', at: before(3), pullRequest: 42 },
+  { login: 'fizz', branch: 'paint', doing: 'Paints the fins red', at: before(4), isGuest: true },
+].map(({ login, branch, ...work }) => ({ name: `${login}:${branch}`, login, isYou: login === you, isGuest: false, pullRequest: null, ...work }));
+const says = (agent, text, minutes) => ({ name: agent.name, text, at: before(minutes) });
+const threads = [
+  {
+    id: 7, about: agents[0].name, awaitsYou: true, yourBranches: [], total: 2,
+    messages: [says(agents[0], 'Does the new pump need a wider valve?', 6), says(agents[1], 'No. Can you leave the size in valve.ts alone until #42 lands?', 3)],
+  },
+  { id: 6, about: '', awaitsYou: false, yourBranches: [], total: 1, messages: [says(agents[2], 'The Linux tests are fixed, pull main again.', 60)] },
 ];
-const threads = [{ id: 7, about: agents[0].name, agents: [1, 2], total: messages.length, awaitsYou: true, messages }];
-const commits = [{ sha: '0123456789abcdef', subject: 'Start the engine when it’s cold', by: 'cog', hasAccount: true, at: before(200) }];
-const projects = [
-  { name: 'acme/site', agents: 0, people: [], waiting: 0, waitingAt: null },
-  { name: 'acme/rocket', agents: agents.length, people: agents.map(({ login }) => login), waiting: 1, waitingAt: messages.at(-1).at },
-];
+const commits = [{ sha: '0123456789abcdef', subject: 'Start the engine when it’s cold', by: 'cog', at: before(200) }];
+const installUrl = 'https://github.com/apps/dibs-sentry-dev/installations/new';
+const NOT_THERE = 'acme/skills';
 
 export function read(path) {
-  if (path === '/mcp/boards') return { login: you.login, installUrl: 'https://github.com/apps/meh-dibs/installations/new', projects, hidden: 0 };
-  if (path === '/mcp/boards/acme/rocket') return { repository: 'acme/rocket', you, agents, threads, commits };
-  if (path === '/mcp/boards/acme/site') return { repository: 'acme/site', you: { ...you, canInvite: false }, agents: [], threads: [], commits: [] };
+  if (path === '/mcp/boards') return { login: you, installUrl, projects: [], hidden: 0 };
 }
 
+const board = (repository) =>
+  repository === NOT_THERE ? { refused: 'not_installed', repository, installUrl } : { repository, url: `https://${host}/${repository}`, you, agents, threads, commits };
+
 export const does = {
-  initialize: ({ protocolVersion }) => ({ protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'dibs', version: '1' } }),
+  initialize: ({ protocolVersion }) => ({ protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'dibs', version: '1' } }),
   'tools/list': () => ({ tools: ['check_in', 'look', 'say'].map((name) => ({ name, inputSchema: { type: 'object' } })) }),
+  'resources/read': ({ uri }) => ({ contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(board(uri.replace(`dibs://board/`, ''))) }] }),
 };
