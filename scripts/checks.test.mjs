@@ -29,7 +29,7 @@ test('a crate has its folder\'s name, the shared lints, and is never published',
 });
 
 test('words build nothing', () => {
-  assert.deepEqual(tested('README.md', 'docs/architecture.md', 'release-notes/0.4.0.md', 'web/site/src/content/docs/docs/pairing.mdx', 'gboards/src/tools.ts', 'scripts/look/look.mjs', 'ios/Meh/MehApp.swift', 'android/app/src/main/java/tools/meh/phone/Shell.kt'), []);
+  assert.deepEqual(tested('README.md', 'docs/architecture.md', 'release-notes/0.4.0.md', 'web/site/src/content/docs/docs/pairing.mdx', 'dibs/src/tools.ts', 'scripts/look/look.mjs', 'ios/Meh/MehApp.swift', 'android/app/src/main/java/tools/meh/phone/Shell.kt'), []);
   assert.deepEqual(tested('ios/Meh/Theme.swift'), ['meh-client']);
   assert.deepEqual(tested('android/app/src/main/java/tools/meh/phone/Theme.kt'), ['meh-client']);
   assert.deepEqual(tested('android/app/src/main/java/tools/meh/phone/Column.kt'), ['meh-client']);
@@ -68,7 +68,7 @@ test('staged quick checks scope rules, types, site, licenses, and script tests t
   assert.deepEqual(scriptTestsFor(['ios/Meh/ThreadScreen.swift']), ['scripts/docs.test.mjs', 'scripts/mise.test.mjs', 'scripts/phone-asks.test.mjs', 'scripts/phone-icons.test.mjs']);
   assert.deepEqual(scriptTestsFor(['.node-version']), ['scripts/docs.test.mjs', 'scripts/mise.test.mjs', 'scripts/node.test.mjs']);
   assert.deepEqual(scriptTestsFor(['ios/project.yml']), ['scripts/docs.test.mjs', 'scripts/phone-asks.test.mjs', 'scripts/phone-icons.test.mjs', 'scripts/mac-release.test.mjs']);
-  assert.deepEqual(names(['gboards/src/tools.ts']), ['rules for code', 'gboards', 'scripts']);
+  assert.deepEqual(names(['dibs/src/tools.ts']), ['rules for code', 'dibs', 'scripts']);
   for (const file of ['crates/meh-pages/view.html', 'crates/meh-pages/shown.html', 'crates/meh-extensions/meh.d.ts', 'crates/meh-proto/tests/cards.json']) {
     assert.ok(names([file]).includes('conversation'), file);
   }

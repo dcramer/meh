@@ -13,7 +13,7 @@ const APP = 'meh-app';
 const PAGES = 'meh-pages';
 
 const BUILT_INTO_NOTHING = [
-  /^(\.agents|\.claude|\.githooks|\.github|android|brand|docs|gboards|ios|release-notes|rules|web\/site)\//,
+  /^(\.agents|\.claude|\.githooks|\.github|android|brand|docs|dibs|ios|release-notes|rules|web\/site)\//,
   /^extensions\/[^/]+\/test\//,
   /^scripts\/(?!agents-for-tests|commands-for-tests|checks|keep-log|room-for-tests|group-for-tests|one-test|skipped|staged)/,
   /^[^/]+\.md$/,
@@ -219,7 +219,7 @@ const CONVERSATION_CHECK = /^(web\/conversation\/|crates\/meh-pages\/(view|shown
 const EXTENSION_TYPES_CHECK = /^(crates\/meh-extensions\/(tsconfig.*\.json|meh\.d\.ts|thread_activity\.d\.ts|types\.test\.ts|starter\/|examples\/|api\/)|extensions\/.*\.ts$|web\/conversation\/package(-lock)?\.json$)/;
 const EXTENSION_ICONS_CHECK = /^(scripts\/extension-icons\.mjs$|web\/conversation\/src\/frame\/icons\.ts$|Cargo\.lock$)/;
 const SITE_CHECK = /^(web\/site\/|DESIGN\.md$|brand\/|ios\/(Meh\/Typography\.swift|project\.yml)$|crates\/meh-app\/src\/(theme|motion)\.rs$|crates\/meh-client\/src\/empty_states\.rs$|web\/conversation\/dev\/looks\.ts$|scripts\/package\.sh$)/;
-const GBOARDS_CHECK = /^gboards\//;
+const DIBS_CHECK = /^dibs\//;
 const LICENSES_CHECK = /(^|\/)(Cargo\.(toml|lock)|package(-lock)?\.json|Package\.resolved|build\.gradle(\.kts)?|libs\.versions\.toml|.*\.lockfile)$|^ios\/project\.yml$|^crates\/meh-client\/assets\/licenses\.json$|^scripts\/licenses\//;
 const ALL_SCRIPTS_CHECK = /^(scripts\/|agents\/|\.githooks\/|\.github\/|mise\.(toml|lock)$|rust-toolchain\.toml$|Cargo\.(toml|lock)$|rules\/|sgconfig\.yml$|release-notes\/)/;
 const MISE_TASK_CHECK = /(^\.node-version$|\.(md|sh|mjs|rs|swift)$)/;
@@ -276,7 +276,7 @@ export function quickCheckSpecs(changes, hasFile = isRegularFile) {
     ...(any(EXTENSION_ICONS_CHECK) ? [['extension icons', ['node', 'scripts/extension-icons.mjs', '--check']]] : []),
     ...(any(CONVERSATION_CHECK) ? [['conversation', ['npm', '--prefix', 'web/conversation', 'test']]] : []),
     ...(checkSite ? [['site', ['npm', '--prefix', 'web/site', 'test']]] : []),
-    ...(any(GBOARDS_CHECK) ? [['gboards', ['sh', '-ec', 'scripts/packages.sh gboards; npm --prefix gboards run check; npm --prefix gboards test']]] : []),
+    ...(any(DIBS_CHECK) ? [['dibs', ['sh', '-ec', 'scripts/packages.sh dibs; npm --prefix dibs run check; npm --prefix dibs test']]] : []),
     ['scripts', ['node', '--test', ...scripts]],
     ...(any(LICENSES_CHECK) ? [['licenses', ['node', 'scripts/licenses/licenses.mjs', '--check']]] : []),
   ];
