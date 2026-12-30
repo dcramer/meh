@@ -74,6 +74,7 @@ on_all_devices() {
   [ "$(id -u)" != 0 ] || fail "run this as yourself, not root. Agents get the same rights as the user they run as"
   home=${MEH_HOME:-$HOME/.meh} bin=$HOME/.local/bin not_set_up=8
   ! is_a_stopped_gateway || put_here "$1"
+  scripts/mehd-here.sh "$1/mehd-$(scripts/kind.sh)" > /dev/null 2>&1 || true
   gave=0
   scripts/give.sh "$1" || gave=$?
   case "$gave" in

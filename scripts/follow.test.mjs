@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFile, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -44,9 +44,38 @@ test('only a main that is newer than what a gateway on Dev runs goes to its devi
   assert.deepEqual(await follows('echo no >&2; exit 4'), ['', "couldn't ask your gateway what it runs, so your devices keep the mehd they have"]);
 });
 
+test('where the running mehd was deleted, one is put back, and all devices get the new one', async () => {
+  const [here, back] = [join(repo, 'scripts/mehd-here.sh'), join(folder, 'back')];
+  const why = 'the mehd that runs here was deleted from /a cache';
+  const real = await readFile(here);
+  await writeFile(here, `[ -e '${back}' ] || { [ -n "\${1:-}" ] || { echo '${why}' >&2; exit 3; }; cp "$1" '${back}'; }\n`);
+  await program(join(repo, 'scripts/kind.sh'), 'echo linux-x64');
+  await program(join(repo, 'scripts/mehd.sh'), 'echo building; touch "$1/mehd-$2"');
+  await program(join(repo, 'scripts/give.sh'), `[ "$1" = --runs ] && [ -f "$2/mehd-linux-x64" ] && exec '${folder}/runs'`);
+  git('add', '-A');
+  git('commit', '-qm', 'four');
+  assert.deepEqual(await follows('echo linux-x64 dev 2'), ['', "this isn't what's on main, so your devices keep the mehd they have"]);
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const gets = async (runs) => {
+    const [stdout, stderr] = await follows(runs);
+    const isBack = await rm(back).then(() => true, () => false);
+    return [stdout, stderr.replace(`${why}, so this puts one back first\nbuilding`, 'BUILT').trim(), isBack];
+  };
+  assert.deepEqual(await gets('echo linux-x64 dev 2'), ['4', 'BUILT', true]);
+  assert.deepEqual(await gets('echo linux-x64 dev 4'), ['4', 'BUILT', true], "this one couldn't take it yet");
+  assert.deepEqual(await gets('echo linux-x64 dev 5'), ['', 'BUILT\nyour gateway runs build 5, which is newer than this checkout, so your devices keep the mehd they have', false]);
+  assert.deepEqual(await gets('echo linux-x64 stable 2'), ['', "BUILT\nyour gateway isn't on Dev, so your devices keep the mehd they have", false]);
+  assert.deepEqual(await gets('exit 4'), ['', "BUILT\ncouldn't ask your gateway what it runs, so your devices keep the mehd they have", false]);
+  await writeFile(here, real);
+  await program(join(repo, 'scripts/give.sh'), `[ "$*" = --runs ] && exec '${folder}/runs'`);
+  git('add', '-A');
+  git('commit', '-qm', 'five');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+});
+
 test('a branch or a change goes nowhere, and says so', async () => {
   await appendFile(join(repo, 'scripts/give.sh'), '\n');
   assert.deepEqual(await follows('echo linux-x64 dev 2'), ['', 'you changed something here, so your devices keep the mehd they have']);
-  git('commit', '-qam', 'four');
+  git('commit', '-qam', 'six');
   assert.deepEqual(await follows('echo linux-x64 dev 2'), ['', "this isn't what's on main, so your devices keep the mehd they have"]);
 });

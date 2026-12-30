@@ -180,6 +180,19 @@ test("a gateway that's stopped gets it by hand, then every device, and keeps the
   assert.deepEqual((await readdir(join(home, ".local/bin"))).sort(), ["meh", "mehd"]);
 });
 
+test("one that was deleted while it runs is put back, so the update can replace it", async () => {
+  const running = join(folder, "a cache/debug/mehd");
+  await has("worker");
+  await writeProgram(join(programs, "readlink"), "exit 1");
+  await writeProgram(join(programs, "ps"), `echo '${running}'`);
+  const { ok, said } = await installMehd(`[ -x '${running}' ]`);
+  assert.ok(ok, said);
+  assert.match(said, /^asked: update --from SET$/m);
+  assert.doesNotMatch(said, /asked: start/);
+  assert.deepEqual(await readdir(join(folder, "a cache/debug")), ["mehd"]);
+  assert.equal(await inPlace(), "the old one");
+});
+
 test("anything else isn't installed", async () => {
   const other = join(folder, "notes.txt");
   await writeFile(other, "");
