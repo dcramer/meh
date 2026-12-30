@@ -50,11 +50,12 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::task::JoinSet;
+use tokio::{sync::watch, task::JoinSet};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 const NETWORK: Duration = Duration::from_secs(20);
+const LISTENS_WITHIN: Duration = Duration::from_secs(10);
 const SIGN_INS: Duration = Duration::from_secs(10);
 const SIGN_INS_BEFORE_AN_UPDATE: Duration = Duration::from_secs(60);
 const LAST_ANSWERS: Duration = Duration::from_secs(1);
@@ -189,7 +190,7 @@ impl Daemon {
         if let Role::Worker { hosted, .. } = &config.role {
             gateway_transfer::delete_gateway_data(&home, hosted.is_some());
         }
-        let listening = Arc::<Mutex<BTreeSet<Entrance>>>::default();
+        let listening = Arc::<watch::Sender<BTreeSet<Entrance>>>::default();
         let owner = owner(
             config.clone(),
             local_device.clone(),
@@ -726,15 +727,16 @@ async fn point(gateway: Gateway, home: Home, hosted: Hosted) {
 async fn listen_on(
     here: &link::Here,
     entrances: &[Entrance],
-    listening: &Mutex<BTreeSet<Entrance>>,
+    listening: &watch::Sender<BTreeSet<Entrance>>,
 ) -> Result<(), Error> {
     let gateway = &here.gateway;
-    let known: Vec<_> = listening.lock().unwrap().iter().map(|it| it.at).collect();
+    let mut open = listening.borrow().clone();
+    let known: Vec<_> = open.iter().map(|it| it.at).collect();
     for entrance in entrances.iter().filter(|it| !known.contains(&it.at)) {
         let address = entrance.at;
         let worker = here.local_device.worker().clone();
         match gateway_server::serve(gateway.clone(), Some(worker), &[address]).await {
-            Ok(_) => drop(listening.lock().unwrap().insert(*entrance)),
+            Ok(_) => drop(open.insert(*entrance)),
             Err(error) if entrances.len() > 1 && !address.ip().is_loopback() => {
                 tracing::warn!("exception.message" = %error, "network.local.address" = %address.ip(), "couldn't listen on a network");
             }
@@ -744,14 +746,18 @@ async fn listen_on(
             Err(error) => return Err(format!("couldn't listen on {address}: {error}").into()),
         }
     }
-    Ok(gateway.save_addresses(entrances)?)
+    let saved = gateway.save_addresses(entrances);
+    if saved.is_ok() || !known.is_empty() {
+        listening.send_replace(open);
+    }
+    Ok(saved?)
 }
 
 fn owner(
     config: Config,
     local_device: LocalDevice,
     gateway: Option<Gateway>,
-    listening: Arc<Mutex<BTreeSet<Entrance>>>,
+    listening: Arc<watch::Sender<BTreeSet<Entrance>>>,
 ) -> OwnerHandler {
     Arc::new(move |method, params: Value| {
         let (config, local_device, gateway) =
@@ -773,12 +779,21 @@ fn owner(
                     hosting()?.offer(code);
                     Ok(Value::Null)
                 }
-                "code" => Ok(json!(hosting()?.new_code())),
+                "code" => {
+                    let gateway = hosting()?;
+                    let mut open = listening.subscribe();
+                    let listens = open.wait_for(|open| !open.is_empty());
+                    let listens = tokio::time::timeout(LISTENS_WITHIN, listens).await;
+                    if listens.is_err() {
+                        return Err("this gateway is still starting".to_owned());
+                    }
+                    Ok(json!(gateway.new_code()))
+                }
                 "status" => Ok(json!({
                     "name": config.name,
                     "device": config.device,
                     "release": VERSION,
-                    "gateway": gateway.as_ref().map(|_| listen::from_afar_first(listening.lock().unwrap().clone())),
+                    "gateway": gateway.as_ref().map(|_| listen::from_afar_first(listening.borrow().clone())),
                     "belongs_to": config.belongs_to(),
                     "linked": local_device.is_linked(),
                     "refused": local_device.refused(),
@@ -797,4 +812,61 @@ fn owner(
             }
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_worker;
+    use meh_proto::id::DeviceId;
+    use std::net::Ipv4Addr;
+
+    #[tokio::test]
+    async fn an_invitation_asked_for_too_early_waits_for_the_gateways_address() {
+        let folder = meh_testing::TestDir::new();
+        let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
+        let gateway = Gateway::open(&folder, own, key, "atlas").unwrap();
+        let local_device = test_worker::local_device(&folder);
+        let config = Config::load(&Home(folder.join("home"))).unwrap();
+        let listening = Arc::<watch::Sender<BTreeSet<Entrance>>>::default();
+        let answers = owner(
+            config,
+            local_device.clone(),
+            Some(gateway.clone()),
+            listening.clone(),
+        );
+        let asks = |method: &str| answers(method.to_owned(), Value::Null);
+        assert_eq!(asks("status").await.unwrap()["gateway"], json!([]));
+        let gives_up = meh_testing::quickly(asks("code")).await;
+        assert_eq!(gives_up, Err("this gateway is still starting".to_owned()));
+
+        let code = tokio::spawn(asks("code"));
+        meh_testing::comes_to_rest().await;
+        assert!(!code.is_finished(), "it has no address yet");
+        let here = link::Here::joins(gateway, local_device);
+        let entrances = listen::entrances(&[Ipv4Addr::LOCALHOST.into()], 0);
+        listen_on(&here, &entrances, &listening).await.unwrap();
+        let code = meh_testing::soon(code).await.unwrap().unwrap();
+        assert_eq!(code["addresses"], json!(["127.0.0.1:0"]));
+    }
+
+    #[tokio::test]
+    async fn a_gateway_that_opened_only_some_of_its_addresses_doesnt_listen_yet() {
+        let folder = meh_testing::TestDir::new();
+        let (own, key) = (DeviceId::made_at(1), DeviceKey::generate());
+        let gateway = Gateway::open(&folder, own, key, "atlas").unwrap();
+        let here = link::Here::joins(gateway, test_worker::local_device(&folder));
+        let other_program = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let taken = other_program.local_addr().unwrap().port();
+        let at = |port| listen::entrances(&[Ipv4Addr::LOCALHOST.into()], port);
+        let listening = watch::Sender::default();
+        let opened = listen_on(&here, &[at(0), at(taken)].concat(), &listening).await;
+        assert!(
+            opened
+                .unwrap_err()
+                .to_string()
+                .contains("already uses port")
+        );
+        assert!(listening.borrow().is_empty());
+    }
 }
