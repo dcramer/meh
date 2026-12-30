@@ -2,7 +2,7 @@ import { Client, StreamableHTTPClientTransport, UnauthorizedError } from "@model
 import { convertV4MiniflareOptions, Log, LogLevel, Miniflare, Response as WorkerResponse } from "miniflare";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { onTestFinished } from "vitest";
+import { expect, onTestFinished } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { type AddressInfo, createServer } from "node:net";
@@ -27,6 +27,7 @@ const MANY = 10_000;
 interface Running {
   storageOf(kind: "Board" | "Account", id: number): Promise<(query: string, ...values: unknown[]) => Promise<any[]>>;
   keyValues(): Promise<string>;
+  cleanUp(): Promise<unknown>;
   useOneServer?(isOne: boolean): void;
   stop(): Promise<void>;
 }
@@ -46,6 +47,7 @@ export async function startBoard(strangersLimit = MANY) {
     sql: (query: string, ...values: unknown[]) => sqlOf("Board", 42, query, ...values),
     recheckNow: () => sqlOf("Board", 42, "UPDATE people SET checked_at = 0"),
     keyValues: running.keyValues,
+    cleanUp: running.cleanUp,
     useOneServer() {
       running.useOneServer?.(true);
       onTestFinished(() => running.useOneServer?.(false));
@@ -87,6 +89,7 @@ async function startCloudflare(github: FakeGitHub, port: number, settings: Recor
       const { keys } = await kept.list();
       return JSON.stringify(await Promise.all(keys.map(async ({ name }: { name: string }) => [name, await kept.get(name)])));
     },
+    cleanUp: async () => (await runtime.getWorker()).scheduled({ cron: "0 4 * * *" }),
     stop: () => runtime.dispose(),
   };
 }
@@ -127,7 +130,8 @@ async function startChild(script: string, github: FakeGitHub, port: number, sett
 async function startNode(github: FakeGitHub, port: number, settings: Record<string, string>, limits: Record<string, number>): Promise<Running> {
   const folder = mkdtempSync(join(tmpdir(), "dibs-"));
   mkdirSync(join(folder, "boards"));
-  const { stop } = await startChild("test/node_host.ts", github, port, settings, limits, { DATA_FOLDER: folder });
+  const start = () => startChild("test/node_host.ts", github, port, settings, limits, { DATA_FOLDER: folder });
+  let running = await start();
   const open = async <T>(file: string, use: (database: DatabaseSync) => T): Promise<T> => {
     await nextTurn();
     const database = new DatabaseSync(join(folder, file), { timeout: 5_000 });
@@ -143,15 +147,19 @@ async function startNode(github: FakeGitHub, port: number, settings: Record<stri
       return open(`${kind.toLowerCase()}s/${id}.sqlite`, (database) => database.prepare(query).all(...(values as any[])).map((row) => ({ ...row })));
     },
     keyValues: async () => open("dibs.sqlite", (database) => JSON.stringify(database.prepare("SELECT key, value, metadata FROM key_values").all())),
+    async cleanUp() {
+      await running.stop();
+      running = await start();
+    },
     async stop() {
-      await stop();
+      await running.stop();
       rmSync(folder, { recursive: true, force: true });
     },
   };
 }
 
 async function startPostgres(github: FakeGitHub, port: number, settings: Record<string, string>, limits: Record<string, number>): Promise<Running> {
-  const { child, stop } = await startChild("test/postgres_host.ts", github, port, settings, limits, { EMPTY_POSTGRES: process.env.EMPTY_POSTGRES! });
+  const { child, stop } = await startChild("test/postgres_host.ts", github, port, settings, limits, { EMPTY_POSTGRES: process.env.EMPTY_POSTGRES!, CRON_SECRET: "cron" });
   const answers = new Map<number, (rows: any[]) => void>();
   child.on("message", ({ id, rows }: { id: number; rows: any[] }) => answers.get(id)?.(rows));
   let asked = 0;
@@ -180,6 +188,7 @@ async function startPostgres(github: FakeGitHub, port: number, settings: Record<
       }
     },
     keyValues: async () => JSON.stringify(await query("SELECT key, value, metadata FROM dibs_key_values")),
+    cleanUp: async () => expect((await fetch(`http://127.0.0.1:${port}/cleanup`, { headers: { Authorization: "Bearer cron" } })).status).toBe(204),
     useOneServer: (isOnOneServer) => void child.send({ isOnOneServer }),
     stop,
   };

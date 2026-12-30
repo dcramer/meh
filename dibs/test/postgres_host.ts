@@ -10,7 +10,7 @@ const query: Query = async (text, values) => (await database.query(text, values)
 await createTables(query);
 
 const settings = readSettings(process.env);
-const options = { limits: JSON.parse(process.env.LIMITS!), files: readPublicFiles("public") };
+const options = { limits: JSON.parse(process.env.LIMITS!), files: readPublicFiles("public"), cleanupSecret: process.env.CRON_SECRET! };
 const servers = [createPostgresListener(settings, query, options), createPostgresListener(settings, query, options)];
 let turn = 0;
 let isOnOneServer = false;

@@ -1,5 +1,7 @@
 import { OAuthProvider, type OAuthResourceContext } from "@cloudflare/workers-oauth-provider";
+import { API, serveApi } from "./api.ts";
 import type { Env, Person } from "./env.ts";
+import { withKnownApps } from "./known_apps.ts";
 import { message } from "./pages.ts";
 import { authorize, board, boardData, comeBack, guests, home, join, leave, signOutPage, viewSignIn } from "./sign_in.ts";
 import { repositoryName } from "./text.ts";
@@ -14,7 +16,7 @@ export interface Server {
   purgeExpired(env: Env): Promise<void>;
 }
 
-const tools = (publicUrl: string) => ({
+const forApps = (publicUrl: string) => ({
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const { props: person, auth } = ctx as OAuthResourceContext<Person>;
     if (!(await env.accountOf(person.id).isSignedIn(person.generation))) {
@@ -28,7 +30,7 @@ const tools = (publicUrl: string) => ({
       });
     }
     if (!(await env.isWithinLimit("callers", String(person.id)))) return new Response("Too many requests", { status: 429, headers: { "Retry-After": "60" } });
-    return serveTools(request, env, person);
+    return new URL(request.url).pathname.startsWith(API) ? serveApi(request, env, person) : serveTools(request, env, person);
   },
 });
 
@@ -55,7 +57,7 @@ export function createServer(address: string, { readsClientDocuments }: { readsC
   const publicUrl = new URL(address).origin;
   const provider = new OAuthProvider<Env>({
     apiRoute: "/mcp",
-    apiHandler: tools(publicUrl),
+    apiHandler: forApps(publicUrl),
     defaultHandler: pages(publicUrl),
     authorizeEndpoint: "/authorize",
     tokenEndpoint: "/token",
@@ -74,14 +76,16 @@ export function createServer(address: string, { readsClientDocuments }: { readsC
       const { origin, pathname } = new URL(request.url);
       if (origin !== publicUrl) return new Response("Wrong address", { status: 421 });
       if (pathname === "/webhook" && request.method === "POST") return receiveWebhook(request, env);
-      if (pathname !== "/mcp" && !(await env.isWithinLimit(limitOf(pathname), visitor)))
+      if (pathname !== "/mcp" && !pathname.startsWith("/mcp/") && !(await env.isWithinLimit(limitOf(pathname), visitor)))
         return new Response("Too many requests", { status: 429, headers: { "Retry-After": "60" } });
-      return provider.fetch(request, env, ctx);
+      return provider.fetch(request, knowingApps(env), ctx);
     },
     async purgeExpired(env) {
-      await provider.purgeExpiredData(env);
+      await provider.purgeExpiredData(knowingApps(env));
     },
   };
 }
+
+const knowingApps = (env: Env): Env => ({ ...env, OAUTH_KV: withKnownApps(env.OAUTH_KV) });
 
 const limitOf = (pathname: string) => (pathname === "/register" ? "registrations" : pathname.endsWith("/board.json") ? "viewers" : "strangers");

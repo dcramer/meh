@@ -57,7 +57,7 @@ type Thread = {
 
 type Message = { id: number; thread: number; agent: number; person: number; name: string; text: string; at: number };
 
-type Snapshot = { until: number; agents: Agent[]; threads: BoardView["threads"] };
+type Snapshot = { until: number; agents: Agent[]; threads: (Omit<BoardView["threads"][number], "awaitsYou"> & { lastFrom: number; forPerson: number | null })[] };
 
 type Activity = { isComplete: boolean; isPrivate: boolean; commits: Commit[]; pullRequests: PullRequest[] };
 
@@ -207,11 +207,19 @@ export class Board implements Core {
     return { view: this.viewFor(person, entered.login, entered.role, entered.repository, activity) };
   }
 
-  async peek(person: number): Promise<{ people: string[]; agents: number } | { refused: Refusal }> {
+  async peek(person: number): Promise<{ people: string[]; agents: number; waiting: number } | { refused: Refusal }> {
     const access = await this.access.check(person);
     if (!access.allowed) return { refused: access.reason };
     const agents = this.readSnapshot().agents.filter((agent) => Date.now() - agent.called_at < ACTIVE_MS);
-    return { people: [...new Set(agents.map((agent) => agent.login))], agents: agents.length };
+    return { people: [...new Set(agents.map((agent) => agent.login))], agents: agents.length, waiting: this.threadsFor(person).filter((thread) => thread.awaitsYou).length };
+  }
+
+  private threadsFor(person: number): BoardView["threads"] {
+    const own = this.sql.exec<{ id: number }>("SELECT id FROM agents WHERE person = ?", person).toArray();
+    return this.readSnapshot().threads.map(({ lastFrom, forPerson, ...thread }) => ({
+      ...thread,
+      awaitsYou: lastFrom !== person && (forPerson === person || own.some(({ id }) => thread.agents.includes(id))),
+    }));
   }
 
   private async enter(person: number): Promise<{ login: string; role: Role; repository: Repository } | { refused: Refusal }> {
@@ -230,7 +238,7 @@ export class Board implements Core {
 
   private viewFor(id: number, login: string, role: Role, repository: Repository, activity: Activity): BoardView {
     const guests = new Set(this.access.guests().map((guest) => guest.id));
-    const { agents, threads } = this.readSnapshot();
+    const { agents } = this.readSnapshot();
     return {
       repository: repository.name,
       isPrivate: activity.isPrivate,
@@ -248,7 +256,7 @@ export class Board implements Core {
           at: agent.called_at,
           pullRequest: activity.pullRequests.find((pull) => pull.branch === agent.branch)?.number ?? null,
         })),
-      threads,
+      threads: this.threadsFor(id),
       commits: activity.commits
         .slice(0, MOST_VIEWED_CHANGES)
         .map(({ sha, subject, login, name, at }) => ({ sha, subject: oneLine(subject), by: login ?? oneLine(name, 60), hasAccount: login !== null, at })),
@@ -292,6 +300,8 @@ export class Board implements Core {
             agents: [...members],
             total: this.countMessages(thread.id),
             messages: said.map(({ id, name, text, at }) => ({ id, name, text, at })),
+            lastFrom: said.at(-1)!.person,
+            forPerson: thread.for_person,
           },
         ];
       });

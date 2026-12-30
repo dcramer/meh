@@ -4,12 +4,14 @@ import {
   authorizationErrorRedirect,
   CimdFetchError,
 } from "@cloudflare/workers-oauth-provider";
-import type { Refusal } from "./access.ts";
+import { type Refusal, STATUS_OF_REFUSAL } from "./access.ts";
 import { type Session, SESSION_MS } from "./account.ts";
 import { credentials, type Env, installUrl, type Person } from "./env.ts";
 import { authorizeUrl, base64url, GitHubUnavailable, identify, type Repository, SignInExpired } from "./github.ts";
+import { isKnownApp } from "./known_apps.ts";
 import { landingPage } from "./landing.ts";
-import { askToSignOut, boardPage, consentPage, guestsPage, homePage, invitationPage, message, missingPage, type Project, welcomePage } from "./pages.ts";
+import { askToSignOut, boardPage, consentPage, guestsPage, homePage, invitationPage, message, missingPage, welcomePage } from "./pages.ts";
+import { listProjects } from "./projects.ts";
 import { sha256 } from "./text.ts";
 
 const STATE_COOKIE = "__Host-github-state";
@@ -17,8 +19,6 @@ const SESSION_COOKIE = "__Host-dibs";
 const PAGE_STATE = "page.";
 const SIGN_OUT_STATE = "signout.";
 const TEN_MINUTES = 600;
-const MOST_PEEKED = 12;
-const MOST_LISTED = 60;
 const RETURN_PATH = /^\/[A-Za-z0-9][A-Za-z0-9_-]*\/[A-Za-z0-9._-]+(?:\/guests)?$/;
 
 const callback = (env: Env) => new URL("/callback", env.PUBLIC_URL).toString();
@@ -65,6 +65,7 @@ export async function comeBack(request: Request, env: Env): Promise<Response> {
       metadata: {},
       scope: [],
       props: person,
+      revokeExistingGrants: !isKnownApp(resumed.request.clientId),
     });
     return redirect(resumed.headers, redirectTo);
   } catch (error) {
@@ -75,23 +76,9 @@ export async function comeBack(request: Request, env: Env): Promise<Response> {
 export async function home(request: Request, env: Env): Promise<Response> {
   const session = await sessionOf(request, env);
   if (!session) return welcome(request, env);
-  const account = env.accountOf(session.person.id);
-  const repositories = await account.repositories();
-  const projects = await Promise.all(
-    repositories.slice(0, MOST_LISTED).map(async (repository, at): Promise<Project | undefined> => {
-      if (at >= MOST_PEEKED) return { name: repository.name };
-      const seen = await env.boardOf(repository.id).peek(session.person.id);
-      if (!("refused" in seen)) return { name: repository.name, ...seen };
-      if (seen.refused === "github_unavailable") return { name: repository.name };
-      if (seen.refused === "not_accepted") return undefined;
-      await account.forgetRepository(repository.id);
-      return undefined;
-    }),
-  );
   return homePage({
     login: session.login,
-    projects: projects.filter((project) => project !== undefined),
-    hidden: Math.max(0, repositories.length - MOST_LISTED),
+    ...(await listProjects(env, session.person.id)),
     installUrl: installUrl(env),
     toolsUrl: toolsUrl(env),
   });
@@ -117,7 +104,7 @@ export async function boardData(request: Request, env: Env, name: string): Promi
   if (!visit) return refused(401);
   const { session, found } = visit;
   const answer = "refused" in found ? found : await env.boardOf(found.id).view(session.person.id);
-  if ("refused" in answer) return refused({ signed_out: 401, no_access: 404, not_accepted: 404, not_installed: 404, too_often: 429, github_unavailable: 503 }[answer.refused]);
+  if ("refused" in answer) return refused(STATUS_OF_REFUSAL[answer.refused]);
   const text = JSON.stringify(answer.view);
   const version = `"${await sha256(text)}"`;
   const isKnown = request.headers.get("If-None-Match")?.replace(/^W\//, "") === version;

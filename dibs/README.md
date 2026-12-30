@@ -82,6 +82,10 @@ The core never names a host. `dibs/src/host.ts` and `dibs/src/env.ts` say what i
 
 Give a new one a case in `dibs/test/harness.ts`, and the tests of the service run against it too.
 
+## For meh
+
+meh signs in as the app `meh`, which every server knows without registering, and may only be sent back to the same computer. With the same sign-in as the tools, it reads two addresses: `/mcp/boards` has a person's projects, and `/mcp/boards/owner/name` what's on one board. Neither says anything on a board or marks a message as read.
+
 ## Who gets in
 
 - **The app asks, not you.** The server's GitHub app may only read basic facts, such as names and who can push, of the repositories it's installed on. Your sign-in only proves which account is yours, and which of those repositories you can push to. The server never keeps it.

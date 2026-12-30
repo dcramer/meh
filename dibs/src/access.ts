@@ -12,6 +12,7 @@ const MOST_STRANGERS_A_MINUTE = 60;
 export type Role = "push" | "guest";
 type Outage = "github_unavailable" | "not_installed";
 export type Refusal = "signed_out" | "no_access" | "not_accepted" | Outage;
+export const STATUS_OF_REFUSAL: Record<Refusal | "too_often", number> = { signed_out: 401, no_access: 404, not_accepted: 404, not_installed: 404, too_often: 429, github_unavailable: 503 };
 export type Access = { allowed: true; role: Role; login: string } | { allowed: false; reason: Refusal };
 
 type KnownPerson = { id: number; login: string; can_push: number; checked_at: number };
