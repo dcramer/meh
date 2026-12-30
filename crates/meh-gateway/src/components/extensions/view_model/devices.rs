@@ -5,7 +5,7 @@ use super::{
 use meh_link::{
     api::{
         Index,
-        connectors::{CANT_SIGN_IN, ConnectorState, WayIn},
+        connectors::ConnectorState,
         extensions::{
             Check, CheckExtension, EVERY_DEVICE, ExtensionOn, ExtensionState, OnDevice, SetupIs,
             view_model::{self, Button, OnceAdded, OneDevice, StatusBadge, Tone},
@@ -22,6 +22,7 @@ use std::collections::BTreeSet;
 
 pub struct ServiceStatus<'a> {
     state: Option<&'a ConnectorState>,
+    cant_sign_in: bool,
     pub sign_in_prompt: Option<&'static str>,
 }
 
@@ -33,6 +34,7 @@ impl<'a> ServiceStatus<'a> {
         let cant_sign_in = kept.account().is_some_and(|account| !account.can_sign_in());
         Some(Self {
             sign_in_prompt: state.and_then(|state| state.wants_sign_in(cant_sign_in)),
+            cant_sign_in,
             state,
         })
     }
@@ -46,11 +48,8 @@ impl<'a> ServiceStatus<'a> {
     }
 
     fn needs_attention(&self) -> bool {
-        self.state.is_some_and(|state| match state.way_in {
-            WayIn::NotSignedIn => state.has_answered && self.sign_in_prompt != Some(CANT_SIGN_IN),
-            WayIn::SignedOut => false,
-            _ => true,
-        })
+        self.state
+            .is_some_and(|state| state.sign_in_needs_attention(self.cant_sign_in))
     }
 }
 
