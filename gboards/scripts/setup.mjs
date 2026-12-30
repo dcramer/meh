@@ -1,13 +1,15 @@
 import { createPrivateKey, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 
 const API = process.env.SETUP_GITHUB_API ?? "https://api.github.com";
 const PORT = Number(process.env.SETUP_PORT ?? 8788);
 const out = process.env.SETUP_OUT ?? ".dev.vars";
-const settings = readFileSync("wrangler.jsonc", "utf8");
-const setting = (name) => new RegExp(`"${name}":\\s*"([^"]+)"`).exec(settings)?.[1];
-const publicUrl = new URL(process.env.PUBLIC_URL ?? setting("PUBLIC_URL")).origin;
+if (!process.env.PUBLIC_URL) {
+  console.error("Say which address your server will have: PUBLIC_URL=https://boards.example.com npm run setup");
+  process.exit(1);
+}
+const publicUrl = new URL(process.env.PUBLIC_URL).origin;
 const organization = process.argv[2];
 const here = new URL(process.env.SETUP_URL ?? `http://localhost:${PORT}`).origin;
 const state = randomBytes(24).toString("hex");
