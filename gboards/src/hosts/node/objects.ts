@@ -12,6 +12,7 @@ type Kind<Of> = { name: string; type: { prototype: Of }; create(storage: Storage
 
 export class Objects<Of extends Core> {
   private readonly open = new Map<number, Open<Of>>();
+  private readonly inAlarm = new Set<number>();
   private readonly folder: string;
 
   constructor(
@@ -32,14 +33,17 @@ export class Objects<Of extends Core> {
   }
 
   async runAlarms() {
-    const due = this.alarms.exec<{ id: number }>("SELECT id FROM alarms WHERE kind = ? AND at <= ?", this.kind.name, Date.now()).toArray();
-    for (const { id } of due) {
-      this.alarms.exec("DELETE FROM alarms WHERE kind = ? AND id = ?", this.kind.name, id);
+    const due = this.alarms.exec<{ id: number; at: number }>("SELECT id, at FROM alarms WHERE kind = ? AND at <= ?", this.kind.name, Date.now()).toArray();
+    for (const { id, at } of due) {
+      this.inAlarm.add(id);
       try {
         await this.call(id, "alarm", []);
+        this.alarms.exec("DELETE FROM alarms WHERE kind = ? AND id = ? AND at = ?", this.kind.name, id, at);
       } catch (error) {
         console.error("alarm_failed", this.kind.name, id, error);
         this.setAlarm(id, Date.now() + RETRY_MS);
+      } finally {
+        this.inAlarm.delete(id);
       }
     }
   }
@@ -76,13 +80,18 @@ export class Objects<Of extends Core> {
       id,
       sql: database,
       transaction: (act) => database.transaction(act),
-      alarm: async () => this.alarms.exec<{ at: number }>("SELECT at FROM alarms WHERE kind = ? AND id = ?", this.kind.name, id).toArray()[0]?.at ?? null,
+      alarm: async () => this.alarmOf(id),
       setAlarm: async (at) => this.setAlarm(id, at),
       clear: async () => database.clear(),
     });
     const object = { core, database, calls: 0, usedAt: Date.now() };
     this.open.set(id, object);
     return object;
+  }
+
+  private alarmOf(id: number): number | null {
+    const [alarm] = this.alarms.exec<{ at: number }>("SELECT at FROM alarms WHERE kind = ? AND id = ?", this.kind.name, id).toArray();
+    return !alarm || (this.inAlarm.has(id) && alarm.at <= Date.now()) ? null : alarm.at;
   }
 
   private setAlarm(id: number, at: number) {

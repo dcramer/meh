@@ -5,6 +5,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Account } from "../src/account.ts";
 import { Database } from "../src/hosts/node/database.ts";
 import { asRequest, visitorOf } from "../src/hosts/node/http.ts";
 import { KeyValues } from "../src/hosts/node/key_values.ts";
@@ -81,6 +82,58 @@ it("runs an alarm once, also after a restart, and then deletes everything", asyn
   await second.objects.runAlarms();
   expect(await second.objects.get(7).add({ amount: 1 })).toEqual({ total: 2 });
   second.stop();
+});
+
+it("runs an alarm again that a crash interrupted, and keeps one that was set meanwhile", async () => {
+  const alarms = new Database(join(folder, "shared.sqlite"));
+  let reached!: () => void;
+  const isRunning = new Promise<void>((resolve) => (reached = resolve));
+  const seen: (number | null)[] = [];
+  class Sleeper {
+    constructor(private readonly storage: Storage) {}
+    async wakeAt(at: number) {
+      await this.storage.setAlarm(at);
+      return this.storage.alarm();
+    }
+    async alarm() {
+      seen.push(await this.storage.alarm());
+      reached();
+      if (seen.length === 1) await new Promise(() => {});
+    }
+  }
+  const sleepers = () => new Objects<Sleeper>(folder, alarms, { name: "sleepers", type: Sleeper, create: (storage) => new Sleeper(storage) });
+  const [first, second] = [sleepers(), sleepers()];
+  const due = Date.now() - 1;
+  expect(await first.get(7).wakeAt(due)).toBe(due);
+  void first.runAlarms();
+  await isRunning;
+  await second.runAlarms();
+  await second.runAlarms();
+  expect(seen).toEqual([null, null]);
+  await second.get(7).wakeAt(due);
+  const again = second.runAlarms();
+  const later = Date.now() + 60_000;
+  await second.get(7).wakeAt(later);
+  await again;
+  expect(alarms.exec("SELECT at FROM alarms").one()).toEqual({ at: later });
+  alarms.close();
+});
+
+it("never lets a sign-in outlive a sign-out, and serves an account that's just being deleted", async () => {
+  const alarms = new Database(join(folder, "shared.sqlite"));
+  const accounts = new Objects<Account>(folder, alarms, { name: "accounts", type: Account, create: (storage) => new Account(storage, {} as any) });
+  const account = accounts.get(7);
+  const user = { id: 7, login: "ada" } as any;
+  const listing = { repositories: [], isComplete: true };
+  const signIn = (startedAt: number) => account.signIn(user, listing, startedAt);
+  await signIn(Date.now());
+  const [person] = await Promise.all([signIn(Date.now() + 1), account.signOut()]);
+  expect(await account.isSignedIn(person!.generation)).toBe(false);
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 41 * 24 * 60 * 60_000 });
+  const [, isSignedIn, again] = await Promise.all([account.alarm(), account.isSignedIn(person!.generation), signIn(Date.now())]);
+  expect([isSignedIn, await account.isSignedIn(again!.generation)]).toEqual([false, true]);
+  accounts.close();
+  alarms.close();
 });
 
 it("only calls what an object has", () => {
@@ -179,6 +232,7 @@ it("starts from its one built file, serves its files, and stops when asked", asy
   const wrong = await new Promise((resolve) => request({ port, headers: { Host: "evil.example" } }, (response) => resolve(response.resume().statusCode)).end());
   expect(wrong).toBe(421);
   expect([statSync(data).mode & 0o777, statSync(join(data, "gboards.sqlite")).mode & 0o777]).toEqual([0o700, 0o600]);
+  child.kill("SIGINT");
   child.kill("SIGTERM");
   expect(await ended).toEqual([0, null]);
   expect(existsSync(join(data, "gboards.sqlite-wal"))).toBe(false);

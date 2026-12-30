@@ -41,19 +41,14 @@ export async function serve({ dataFolder, address, port, isBehindProxy, ...setti
     http.listen(port, address, resolve);
   });
 
-  let isTicking = false;
-  const tick = async () => {
-    if (isTicking) return;
-    isTicking = true;
-    try {
-      for (const objects of [accounts, boards]) {
-        await objects.runAlarms();
-        objects.closeIdle();
-      }
-    } finally {
-      isTicking = false;
+  let ticking: Promise<void> | undefined;
+  const runDue = async () => {
+    for (const objects of [accounts, boards]) {
+      await objects.runAlarms();
+      objects.closeIdle();
     }
   };
+  const tick = () => (ticking ??= runDue().finally(() => (ticking = undefined)));
   const purge = async () => {
     keyValues.forgetExpired();
     await purgeExpired();
@@ -63,18 +58,19 @@ export async function serve({ dataFolder, address, port, isBehindProxy, ...setti
   await tick().catch(failed);
   await purge().catch(failed);
 
-  return {
-    port: (http.address() as AddressInfo).port,
-    async stop() {
-      timers.forEach(clearInterval);
-      const closed = new Promise((resolve) => http.close(resolve));
-      const force = setTimeout(() => http.closeAllConnections(), STOP_MS);
-      http.closeIdleConnections();
-      await closed;
-      clearTimeout(force);
-      accounts.close();
-      boards.close();
-      shared.close();
-    },
+  const close = async () => {
+    timers.forEach(clearInterval);
+    const closed = new Promise((resolve) => http.close(resolve));
+    const force = setTimeout(() => http.closeAllConnections(), STOP_MS);
+    http.closeIdleConnections();
+    await closed;
+    clearTimeout(force);
+    await ticking?.catch(failed);
+    accounts.close();
+    boards.close();
+    shared.close();
   };
+  let closing: Promise<void> | undefined;
+
+  return { port: (http.address() as AddressInfo).port, stop: () => (closing ??= close()) };
 }

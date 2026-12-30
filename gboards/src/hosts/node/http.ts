@@ -40,6 +40,7 @@ export async function asRequest(request: IncomingMessage, protocol: string, sign
 }
 
 export async function send(answer: Response, response: ServerResponse) {
+  if (response.destroyed) return void (await answer.body?.cancel());
   const headers: Record<string, string | string[]> = Object.fromEntries(answer.headers);
   const cookies = answer.headers.getSetCookie();
   if (cookies.length) headers["set-cookie"] = cookies;

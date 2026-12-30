@@ -44,18 +44,21 @@ export class Account {
     this.keep();
     const now = Date.now();
     if ((this.find()?.signed_out_at ?? 0) >= startedAt) return undefined;
-    this.sql.exec(
-      `INSERT INTO account (id, login, generation, used_at) VALUES (?1, ?2, ?3, ?3)
-       ON CONFLICT (id) DO UPDATE SET login = excluded.login, used_at = excluded.used_at`,
-      user.id,
-      user.login,
-      now,
-    );
-    if (isComplete) this.sql.exec("UPDATE repositories SET is_listed = 0");
-    for (const { id, name } of repositories.slice(0, MOST_REPOSITORIES)) this.keepRepository(id, name, true);
-    this.sql.exec("DELETE FROM repositories WHERE is_listed = 0 AND used_at = 0");
+    const generation = this.storage.transaction(() => {
+      this.sql.exec(
+        `INSERT INTO account (id, login, generation, used_at) VALUES (?1, ?2, ?3, ?3)
+         ON CONFLICT (id) DO UPDATE SET login = excluded.login, used_at = excluded.used_at`,
+        user.id,
+        user.login,
+        now,
+      );
+      if (isComplete) this.sql.exec("UPDATE repositories SET is_listed = 0");
+      for (const { id, name } of repositories.slice(0, MOST_REPOSITORIES)) this.keepRepository(id, name, true);
+      this.sql.exec("DELETE FROM repositories WHERE is_listed = 0 AND used_at = 0");
+      return this.find()!.generation;
+    });
     if ((await this.storage.alarm()) === null) await this.storage.setAlarm(now + DAY);
-    return { id: user.id, generation: this.find()!.generation };
+    return { id: user.id, generation };
   }
 
   async isSignedIn(generation: number): Promise<boolean> {
@@ -148,8 +151,8 @@ export class Account {
   async alarm() {
     const account = this.find();
     if (!account || Date.now() - account.used_at > UNUSED_MS) {
-      await this.storage.clear();
       this.isKept = false;
+      await this.storage.clear();
       return;
     }
     this.sql.exec("DELETE FROM sessions WHERE opened_at < ?", Date.now() - SESSION_MS);
