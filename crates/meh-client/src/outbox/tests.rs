@@ -937,6 +937,168 @@ fn what_was_held_goes_once_the_one_before_it_did() {
 }
 
 #[test]
+fn what_arrived_stays_gone_when_the_one_before_it_is_removed() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let first = trial.say_at(WRITTEN, thread, "One");
+    trial.only(WRITTEN);
+    trial.outbox.begin_edit(first, edit());
+    let second = trial.say_at(WRITTEN + 1, thread, "Two");
+    assert_eq!(trial.only(WRITTEN).id, second);
+    let archived = Outcome::NotSent(NotSent::Archived);
+    trial.outbox.went(first, archived, WRITTEN);
+    trial.outbox.went(second, arrived(), WRITTEN);
+    let rows = trial.outbox.rows(thread, &trial.bench.index, "atlas", true);
+    let shown = rows.iter().find(|row| row.id == second).unwrap();
+    assert_eq!(shown.not_sent, None);
+    trial.outbox.remove(first, WRITTEN);
+    assert_eq!(trial.files(), [""; 0]);
+}
+
+#[test]
+fn new_words_for_what_arrived_go_though_the_one_before_it_didnt() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let first = trial.say_at(WRITTEN, thread, "One");
+    trial.only(WRITTEN);
+    trial.outbox.begin_edit(first, edit());
+    let second = trial.say_at(WRITTEN + 1, thread, "Two");
+    assert_eq!(trial.only(WRITTEN).id, second);
+    trial.outbox.reword(second, "Better", Some(edit()), WRITTEN);
+    let archived = Outcome::NotSent(NotSent::Archived);
+    trial.outbox.went(first, archived, WRITTEN);
+    trial.outbox.went(second, arrived(), WRITTEN);
+    let errand = trial.only(WRITTEN);
+    assert_eq!((errand.id, errand.is_reworded), (second, true));
+}
+
+#[test]
+fn what_was_on_its_way_is_asked_about_again_though_the_one_before_it_didnt_go() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let first = trial.say_at(WRITTEN, thread, "One");
+    trial.only(WRITTEN);
+    trial.outbox.begin_edit(first, edit());
+    let second = trial.say_at(WRITTEN + 1, thread, "Two");
+    assert_eq!(trial.only(WRITTEN).id, second);
+    let archived = Outcome::NotSent(NotSent::Archived);
+    trial.outbox.went(first, archived, WRITTEN);
+    trial.outbox.went(second, Outcome::Unsure, WRITTEN);
+    assert_eq!(trial.only(WRITTEN + MINUTE).id, second);
+    trial.outbox.went(second, arrived(), WRITTEN + MINUTE);
+}
+
+#[test]
+fn what_hadnt_left_when_it_quit_waits_for_the_one_before_it() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let first = trial.say_at(WRITTEN, thread, "One");
+    let second = trial.say_at(WRITTEN + 1, thread, "Two");
+    trial.reopen();
+    assert_eq!(trial.only(WRITTEN).id, first);
+    let archived = Outcome::NotSent(NotSent::Archived);
+    trial.outbox.went(first, archived, WRITTEN);
+    assert!(trial.next(WRITTEN + MINUTE).is_empty());
+    trial.outbox.send_now(first, &trial.bench.index, WRITTEN);
+    assert_eq!(trial.only(WRITTEN).id, first);
+    trial.outbox.went(first, arrived(), WRITTEN);
+    assert_eq!(trial.only(WRITTEN).id, second);
+}
+
+#[test]
+fn what_was_held_says_the_one_before_it_was_removed_though_another_arrived_between() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let first = trial.say_at(WRITTEN, thread, "One");
+    trial.only(WRITTEN);
+    trial.outbox.begin_edit(first, edit());
+    let second = trial.say_at(WRITTEN + 1, thread, "Two");
+    assert_eq!(trial.only(WRITTEN).id, second);
+    let third = trial.say_at(WRITTEN + 2, thread, "Three");
+    trial.outbox.went(second, arrived(), WRITTEN);
+    let archived = Outcome::NotSent(NotSent::Archived);
+    trial.outbox.went(first, archived, WRITTEN);
+    trial.outbox.remove(first, WRITTEN);
+    let rows = trial.outbox.rows(thread, &trial.bench.index, "atlas", true);
+    let shown = rows.iter().find(|row| row.id == third).unwrap();
+    assert_eq!(shown.not_sent, Some(NotSent::Alone.why()));
+}
+
+#[test]
+fn what_was_held_waits_for_the_first_though_the_second_arrived() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let first = trial.say_at(WRITTEN, thread, "One");
+    trial.only(WRITTEN);
+    trial.outbox.begin_edit(first, edit());
+    let second = trial.say_at(WRITTEN + 1, thread, "Two");
+    assert_eq!(trial.only(WRITTEN).id, second);
+    let third = trial.say_at(WRITTEN + 2, thread, "Three");
+    let archived = Outcome::NotSent(NotSent::Archived);
+    trial.outbox.went(first, archived, WRITTEN);
+    trial.outbox.went(second, arrived(), WRITTEN);
+    assert!(trial.next(WRITTEN).is_empty());
+    trial.outbox.send_now(first, &trial.bench.index, WRITTEN);
+    assert_eq!(trial.only(WRITTEN).id, first);
+    trial.outbox.went(first, arrived(), WRITTEN);
+    assert_eq!(trial.only(WRITTEN).id, third);
+}
+
+#[test]
+fn what_was_refused_and_sent_again_waits_for_the_one_before_it() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let first = trial.say_at(WRITTEN, thread, "One");
+    trial.only(WRITTEN);
+    trial.outbox.begin_edit(first, edit());
+    let second = trial.say_at(WRITTEN + 1, thread, "Two");
+    assert_eq!(trial.only(WRITTEN).id, second);
+    let refused = || Outcome::NotSent(NotSent::Asked);
+    trial.outbox.went(second, refused(), WRITTEN);
+    trial.outbox.send_now(second, &trial.bench.index, WRITTEN);
+    trial.outbox.went(first, refused(), WRITTEN);
+    assert!(trial.next(WRITTEN).is_empty());
+}
+
+#[test]
+fn what_was_held_goes_past_one_that_is_being_removed() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    let first = trial.say_at(WRITTEN, thread, "One");
+    trial.only(WRITTEN);
+    trial.outbox.begin_edit(first, edit());
+    let second = trial.say_at(WRITTEN + 1, thread, "Two");
+    assert_eq!(trial.only(WRITTEN).id, second);
+    let third = trial.say_at(WRITTEN + 2, thread, "Three");
+    trial.outbox.remove(second, WRITTEN);
+    trial.outbox.went(second, arrived(), WRITTEN);
+    let archived = Outcome::NotSent(NotSent::Archived);
+    trial.outbox.went(first, archived, WRITTEN);
+    trial.outbox.send_now(first, &trial.bench.index, WRITTEN);
+    let went: Vec<_> = trial.next(WRITTEN).iter().map(|it| it.id).collect();
+    assert_eq!(went, [first, second]);
+    trial.outbox.went(first, arrived(), WRITTEN);
+    assert_eq!(trial.only(WRITTEN).id, third);
+}
+
+#[test]
+fn a_start_thats_there_after_all_leaves_no_file() {
+    let mut trial = Trial::new();
+    let (thread, id) = trial.start("Fix the race");
+    trial.outbox.show(&mut trial.bench.index);
+    let mut real = trial.bench.index.threads[&thread].clone();
+    real.summary.seq = 2;
+    trial.only(WRITTEN);
+    trial
+        .outbox
+        .went(id, Outcome::NotSent(NotSent::Archived), WRITTEN);
+    trial.outbox.has_arrived(id, WRITTEN);
+    trial.bench.index.threads.insert(thread, real);
+    assert!(trial.next(WRITTEN).is_empty());
+    assert_eq!(trial.files(), [""; 0]);
+}
+
+#[test]
 fn what_was_held_in_another_thread_stays() {
     let mut trial = Trial::new();
     let (here, other) = (trial.thread(), trial.thread());
