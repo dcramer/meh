@@ -7,7 +7,8 @@ use meh_proto::{
     artifact::{Artifact, ArtifactRef, Kind},
     cards::Kind as CardKind,
     content::Block,
-    id::ThreadId,
+    id::{LivingArtifactId, ThreadId},
+    living_artifact::LivingArtifactSummary,
     pr::{PULL_REQUEST_PANEL, PrId},
 };
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,7 @@ pub enum Key {
     Things,
     PullRequest(PrId),
     Space(SpacePanel),
+    Artifact(LivingArtifactId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -98,7 +100,8 @@ impl Key {
             | Self::Gallery(_)
             | Self::Things
             | Self::PullRequest(_)
-            | Self::Space(_) => None,
+            | Self::Space(_)
+            | Self::Artifact(_) => None,
         }
     }
 }
@@ -177,6 +180,11 @@ impl Tab {
 
     pub fn space(panel: SpacePanel) -> Self {
         Self::new(Key::Space(panel), panel.name(), panel.icon())
+    }
+
+    pub fn artifact(summary: &LivingArtifactSummary) -> Self {
+        let icon = summary.icon.as_deref().unwrap_or("layout-grid");
+        Self::new(Key::Artifact(summary.id), &summary.name, icon)
     }
 
     pub fn pull_request(id: PrId, title: &str) -> Self {
@@ -575,6 +583,8 @@ pub struct Tabs {
     kept_tabs: Vec<KeptTab>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     space_tabs: Vec<KeptSpaceTab>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    artifact_tabs: Vec<KeptArtifactTab>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -660,6 +670,21 @@ struct KeptPullRequest {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct KeptSpaceTab {
     panel: SpacePanel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    place: Option<usize>,
+    #[serde(default)]
+    is_here: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_preview: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    in_split: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct KeptArtifactTab {
+    id: LivingArtifactId,
+    name: String,
+    icon: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     place: Option<usize>,
     #[serde(default)]
@@ -1549,6 +1574,7 @@ impl Tabs {
         let mut split = Vec::with_capacity(self.split.len());
         let mut subthreads = Vec::with_capacity(self.subthreads.len());
         let mut space_tabs = vec![];
+        let mut artifact_tabs = vec![];
         for (idx, tab) in self.split.iter().enumerate() {
             match tab.key {
                 Key::Things => {}
@@ -1561,6 +1587,17 @@ impl Tabs {
                         in_split: true,
                     });
                 }
+                Key::Artifact(id) => {
+                    artifact_tabs.push(KeptArtifactTab {
+                        id,
+                        name: tab.name.clone(),
+                        icon: tab.icon.clone(),
+                        place: Some(idx),
+                        is_here: self.split_at == Some(Key::Artifact(id)),
+                        is_preview: self.is_preview(&Key::Artifact(id)),
+                        in_split: true,
+                    });
+                }
                 _ => split.push(tab.clone()),
             }
         }
@@ -1570,7 +1607,8 @@ impl Tabs {
                     let place = Some(
                         main.len()
                             + subthreads.len()
-                            + space_tabs.iter().filter(|it| !it.in_split).count(),
+                            + space_tabs.iter().filter(|it| !it.in_split).count()
+                            + artifact_tabs.iter().filter(|it| !it.in_split).count(),
                     );
                     let is_here = self.main_at == Some(Key::Space(panel));
                     space_tabs.push(KeptSpaceTab {
@@ -1580,6 +1618,26 @@ impl Tabs {
                         is_preview: false,
                         in_split: false,
                     });
+                }
+                RootUnit::Tab(Key::Artifact(id)) => {
+                    let place = Some(
+                        main.len()
+                            + subthreads.len()
+                            + space_tabs.iter().filter(|it| !it.in_split).count()
+                            + artifact_tabs.iter().filter(|it| !it.in_split).count(),
+                    );
+                    let is_here = self.main_at == Some(Key::Artifact(id));
+                    if let Some(tab) = self.main.iter().find(|t| t.key == Key::Artifact(id)) {
+                        artifact_tabs.push(KeptArtifactTab {
+                            id,
+                            name: tab.name.clone(),
+                            icon: tab.icon.clone(),
+                            place,
+                            is_here,
+                            is_preview: false,
+                            in_split: false,
+                        });
+                    }
                 }
                 RootUnit::Tab(key) => {
                     if key != Key::Things
@@ -1629,6 +1687,7 @@ impl Tabs {
             main_at,
             active_subthread,
             space_tabs,
+            artifact_tabs,
             ..Self::default()
         };
         let Some(current) = self.current().filter(|tab| tab.key != Key::Things) else {
@@ -1648,6 +1707,17 @@ impl Tabs {
                 kept.space_tabs.push(KeptSpaceTab {
                     panel,
                     place,
+                    is_here: true,
+                    is_preview: false,
+                    in_split: false,
+                });
+            }
+            Key::Artifact(id) => {
+                kept.artifact_tabs.push(KeptArtifactTab {
+                    id: *id,
+                    name: current.name.clone(),
+                    icon: current.icon.clone(),
+                    place: None,
                     is_here: true,
                     is_preview: false,
                     in_split: false,
@@ -1812,6 +1882,43 @@ impl Tabs {
                 None => {}
             }
         }
+        let artifact_tabs = std::mem::take(&mut self.artifact_tabs);
+        let mut split_artifacts: Vec<KeptArtifactTab> = artifact_tabs
+            .iter()
+            .filter(|its| its.in_split)
+            .cloned()
+            .collect();
+        split_artifacts.sort_by_key(|its| its.place.unwrap_or(usize::MAX));
+        for its in split_artifacts {
+            let tab = Tab::new(Key::Artifact(its.id), its.name, its.icon);
+            if self.has_any(&tab.key)
+                || self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key))
+            {
+                continue;
+            }
+            let key = tab.key.clone();
+            let dest = its.place.unwrap_or(self.split.len()).min(self.split.len());
+            self.split.insert(dest, tab);
+            if its.is_here {
+                split_at = Some(key.clone());
+            }
+            if its.is_preview {
+                preview = Some(key);
+            }
+        }
+        for its in artifact_tabs.into_iter().filter(|its| !its.in_split) {
+            let tab = Tab::new(Key::Artifact(its.id), its.name, its.icon);
+            match its.place {
+                Some(place) => {
+                    let key = self.open_in_main_at_unit(tab, place);
+                    if its.is_here {
+                        main_at = Some(key.clone());
+                    }
+                }
+                None if !self.has_any(&tab.key) => self.open(tab),
+                None => {}
+            }
+        }
         self.split_zoomed = false;
         self.active_subthread =
             active_subthread.filter(|sub| self.subthreads.iter().any(|open| open.thread == *sub));
@@ -1962,6 +2069,38 @@ mod tests {
         let read: Tabs = serde_json::from_value(kept).unwrap();
         let restored = read.restored();
         assert_eq!(restored.main_at, Some(Key::Space(SpacePanel::Brief)));
+    }
+
+    #[test]
+    fn artifact_tabs_restore_without_breaking_older_clients() {
+        let id_split = LivingArtifactId::made_at(10);
+        let id_main = LivingArtifactId::made_at(11);
+        let mut tabs = Tabs::default();
+        tabs.open_in_main(Tab::new(Key::Artifact(id_main), "City Map", "map"));
+        tabs.open_in_split(Tab::new(
+            Key::Artifact(id_split),
+            "Resources",
+            "layout-grid",
+        ));
+        tabs.select_main(Some(Key::Artifact(id_main)));
+        let kept = serde_json::to_value(tabs.kept()).unwrap();
+        let known = |of: &str| kept[of].to_string();
+        for of in [
+            "open",
+            "main",
+            "split",
+            "at",
+            "main_at",
+            "split_at",
+            "preview",
+            "kept_tabs",
+        ] {
+            assert!(!known(of).contains("artifact"), "{of}: {}", known(of));
+        }
+        let restored = serde_json::from_value::<Tabs>(kept).unwrap().restored();
+        assert_eq!(restored.main_at, Some(Key::Artifact(id_main)));
+        assert_eq!(restored.split_at, Some(Key::Artifact(id_split)));
+        assert!(restored.has_split_key(&Key::Artifact(id_split)));
     }
 
     #[test]

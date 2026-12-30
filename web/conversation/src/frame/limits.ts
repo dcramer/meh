@@ -1,2 +1,3 @@
 export const MAX_MESSAGE_BYTES = 65536;
 export const MAX_STATE_BYTES = 4096;
+export const MAX_FRAME_MESSAGE_BYTES = 524288;

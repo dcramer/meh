@@ -6,6 +6,7 @@ mod view_watch;
 use crate::{
     actions::{Acts, may_have_arrived},
     answers::{self, Answer, Answers, Writing},
+    artifact_store::ArtifactStore,
     compose::{self, Start},
     drafts::{self, Arrived, Back, Drafts, Of, Origin, Posted, Returned, Written, Wrote},
     image_cache::{ImageCache, Pictures},
@@ -47,6 +48,7 @@ use meh_link::{
 use meh_proto::{
     content::words,
     id::{DeviceId, EditId, FileId, MessageId, PermissionId, SpaceId, ThreadId},
+    living_artifact::ArtifactMessageOrigin,
     thread::ThreadTarget,
 };
 use serde::Serialize;
@@ -79,6 +81,7 @@ pub struct Stores {
     pub answers: Answers,
     pub queue: Queue,
     pub local: LocalStore,
+    pub artifacts: ArtifactStore,
 }
 
 impl Stores {
@@ -110,6 +113,10 @@ impl Stores {
             answers,
             queue: Queue::open(queue::file(home)),
             local: LocalStore::open(&home.join("cache")),
+            artifacts: ArtifactStore::on_disk(
+                home.join("cache").join("artifacts"),
+                home.join("artifacts"),
+            ),
         })
     }
 
@@ -120,6 +127,7 @@ impl Stores {
             answers: Answers::memory(),
             queue: Queue::memory(),
             local: LocalStore::memory(),
+            artifacts: ArtifactStore::memory(),
         }
     }
 }
@@ -134,6 +142,7 @@ pub struct ClientState {
     looks_again_ms: Option<u64>,
     keeps_index_soon: bool,
     local: LocalStore,
+    artifacts: ArtifactStore,
     is_online: bool,
     has_the_list: bool,
     has_heard_from_it: bool,
@@ -259,6 +268,7 @@ impl ClientState {
             answers,
             queue,
             local,
+            artifacts,
         } = stores;
         let wakes_outbox = happens.clone();
         outbox.set_wake(Box::new(move || {
@@ -280,6 +290,7 @@ impl ClientState {
             looks_again_ms: None,
             keeps_index_soon: false,
             local,
+            artifacts,
             is_online: false,
             has_the_list: false,
             has_heard_from_it: false,
@@ -1226,6 +1237,34 @@ impl ClientState {
         }
         self.has_changed = true;
         Some(id)
+    }
+
+    pub fn write_artifact_message(
+        &mut self,
+        thread: ThreadId,
+        artifact: ArtifactMessageOrigin,
+        text: impl Into<String>,
+        origin: Option<Origin>,
+    ) -> Option<MessageId> {
+        let gateway = self.link.as_ref()?.paired().gateway;
+        let listed = self.index.threads.get(&thread)?;
+        let id =
+            self.outbox
+                .say_from_artifact(gateway, artifact, thread, listed, text.into(), now_ms());
+        self.takes_the_draft_of(id, origin);
+        if self.stopping.contains(&thread) {
+            self.outbox.stopped(thread);
+        }
+        self.has_changed = true;
+        Some(id)
+    }
+
+    pub fn artifacts(&self) -> &ArtifactStore {
+        &self.artifacts
+    }
+
+    pub fn artifacts_mut(&mut self) -> &mut ArtifactStore {
+        &mut self.artifacts
     }
 
     pub fn start(

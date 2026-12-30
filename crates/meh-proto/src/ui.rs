@@ -1,3 +1,4 @@
+pub mod artifact;
 pub mod html_page;
 mod plain_text;
 mod pull_request;

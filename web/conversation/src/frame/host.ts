@@ -1,5 +1,5 @@
 import type { FrameCommand, FrameEvent } from "../proto.ts";
-import { MAX_MESSAGE_BYTES } from "./limits.ts";
+import { MAX_FRAME_MESSAGE_BYTES } from "./limits.ts";
 
 type LoadedPage = { document: number; frame: HTMLIFrameElement; port: MessagePort | null };
 
@@ -57,7 +57,7 @@ addEventListener("message", ({ source, data, ports }: MessageEvent<unknown>) => 
   if ("left" in data) return send({ type: "navigated_away", document: from });
   if ("request" in data) {
     const { request: message } = data;
-    if (!loaded.port || typeof message !== "string" || encoder.encode(message).length > MAX_MESSAGE_BYTES) return;
+    if (!loaded.port || typeof message !== "string" || encoder.encode(message).length > MAX_FRAME_MESSAGE_BYTES) return;
     return send({ type: "message", document: from, message, user_activation: hasActivation() });
   }
   const [port] = ports;

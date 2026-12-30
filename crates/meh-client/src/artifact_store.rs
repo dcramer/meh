@@ -1,0 +1,797 @@
+use meh_link::api::living_artifacts::{LivingArtifactEvent, ReadLivingArtifactReply};
+use meh_proto::{
+    id::{DeviceId, LivingArtifactId},
+    living_artifact::{
+        ArtifactDiagnostic, LivingArtifactSummary, LivingArtifactVersion, StateMutation,
+        StateMutationOutcome, StateOp, apply_state_ops,
+    },
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+static NEXT_OP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PendingArtifactMutation {
+    pub operation_id: String,
+    pub base_state_rev: u64,
+    pub base_content_version: u64,
+    pub state_schema_version: u32,
+    pub ops: Vec<StateOp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConflictInfo {
+    pub reason: String,
+    pub pending_count: usize,
+    pub schema_mismatch: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct PersistedPending {
+    pending: Vec<PendingArtifactMutation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conflict_reason: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ArtifactEntry {
+    pub summary: Option<LivingArtifactSummary>,
+    pub version: Option<LivingArtifactVersion>,
+    pub confirmed_state: Value,
+    pub confirmed_rev: u64,
+    pub confirmed_version: u64,
+    pub confirmed_schema_version: u32,
+    pub diagnostics: Vec<ArtifactDiagnostic>,
+    pub pending: Vec<PendingArtifactMutation>,
+    pub in_flight: Option<String>,
+    pub conflict_reason: Option<String>,
+    pub deleted: bool,
+    pub subscription_generation: u64,
+}
+
+impl Default for ArtifactEntry {
+    fn default() -> Self {
+        Self {
+            summary: None,
+            version: None,
+            confirmed_state: json!({}),
+            confirmed_rev: 0,
+            confirmed_version: 0,
+            confirmed_schema_version: 1,
+            diagnostics: Vec::new(),
+            pending: Vec::new(),
+            in_flight: None,
+            conflict_reason: None,
+            deleted: false,
+            subscription_generation: 0,
+        }
+    }
+}
+
+impl ArtifactEntry {
+    pub fn optimistic_state(&self) -> Value {
+        let mut projected = self.confirmed_state.clone();
+        if !projected.is_object() {
+            projected = json!({});
+        }
+        for item in &self.pending {
+            let _ = apply_state_ops(&mut projected, &item.ops);
+        }
+        projected
+    }
+
+    pub fn conflict(&self) -> Option<ConflictInfo> {
+        let reason = self.conflict_reason.as_ref()?;
+        let schema_mismatch = self
+            .pending
+            .first()
+            .is_some_and(|p| p.state_schema_version != self.confirmed_schema_version);
+        Some(ConflictInfo {
+            reason: reason.clone(),
+            pending_count: self.pending.len(),
+            schema_mismatch,
+        })
+    }
+}
+
+pub struct ArtifactStore {
+    blob_dir: Option<PathBuf>,
+    pending_dir: Option<PathBuf>,
+    memory_blobs: BTreeMap<String, Vec<u8>>,
+    entries: BTreeMap<(DeviceId, LivingArtifactId), ArtifactEntry>,
+}
+
+impl ArtifactStore {
+    pub fn memory() -> Self {
+        Self {
+            blob_dir: None,
+            pending_dir: None,
+            memory_blobs: BTreeMap::new(),
+            entries: BTreeMap::new(),
+        }
+    }
+
+    pub fn on_disk(cache_dir: PathBuf, data_dir: PathBuf) -> Self {
+        let blob_dir = cache_dir.join("artifact-blobs");
+        let pending_dir = data_dir.join("artifact-pending");
+        let _ = fs::create_dir_all(&blob_dir);
+        let _ = fs::create_dir_all(&pending_dir);
+        Self {
+            blob_dir: Some(blob_dir),
+            pending_dir: Some(pending_dir),
+            memory_blobs: BTreeMap::new(),
+            entries: BTreeMap::new(),
+        }
+    }
+
+    pub fn entry(&self, gateway: DeviceId, artifact: LivingArtifactId) -> Option<&ArtifactEntry> {
+        self.entries.get(&(gateway, artifact))
+    }
+
+    pub fn ensure_entry(
+        &mut self,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+    ) -> &mut ArtifactEntry {
+        let key = (gateway, artifact);
+        if !self.entries.contains_key(&key) {
+            let mut entry = ArtifactEntry::default();
+            if let Some(loaded) = self.load_persisted_pending(gateway, artifact) {
+                entry.pending = loaded.pending;
+                entry.conflict_reason = loaded.conflict_reason;
+            }
+            self.entries.insert(key, entry);
+        }
+        self.entries.get_mut(&key).unwrap()
+    }
+
+    pub fn put_blob(&mut self, expected_hash: &str, bytes: Vec<u8>) -> bool {
+        if !is_valid_hash(expected_hash) {
+            return false;
+        }
+        let actual = sha256_hex(&bytes);
+        if actual != expected_hash {
+            return false;
+        }
+        if let Some(dir) = &self.blob_dir {
+            let target = blob_path(dir, expected_hash);
+            if let Some(parent) = target.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if !target.exists() {
+                let tmp = target.with_extension("tmp");
+                if fs::write(&tmp, &bytes).is_ok() {
+                    let _ = fs::rename(&tmp, &target);
+                }
+            }
+        }
+        self.memory_blobs.insert(expected_hash.to_owned(), bytes);
+        true
+    }
+
+    pub fn get_blob(&mut self, hash: &str) -> Option<Vec<u8>> {
+        if !is_valid_hash(hash) {
+            return None;
+        }
+        if let Some(bytes) = self.memory_blobs.get(hash) {
+            return Some(bytes.clone());
+        }
+        let dir = self.blob_dir.as_ref()?;
+        let path = blob_path(dir, hash);
+        let bytes = fs::read(&path).ok()?;
+        if sha256_hex(&bytes) != hash {
+            let _ = fs::remove_file(&path);
+            return None;
+        }
+        self.memory_blobs.insert(hash.to_owned(), bytes.clone());
+        Some(bytes)
+    }
+
+    pub fn known_hashes(&self) -> BTreeSet<String> {
+        let mut set: BTreeSet<String> = self.memory_blobs.keys().cloned().collect();
+        if let Some(dir) = &self.blob_dir
+            && let Ok(prefixes) = fs::read_dir(dir)
+        {
+            for prefix in prefixes.flatten() {
+                if let Ok(files) = fs::read_dir(prefix.path()) {
+                    for file in files.flatten() {
+                        if let Some(name) = file.file_name().to_str()
+                            && is_valid_hash(name)
+                        {
+                            set.insert(name.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        set
+    }
+
+    pub fn bundle_files(
+        &mut self,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+    ) -> Option<BTreeMap<String, Vec<u8>>> {
+        let version = self.entries.get(&(gateway, artifact))?.version.clone()?;
+        let mut out = BTreeMap::new();
+        for (path, meta) in &version.files {
+            let bytes = self.get_blob(&meta.hash)?;
+            out.insert(path.clone(), bytes);
+        }
+        Some(out)
+    }
+
+    pub fn apply_read_reply(
+        &mut self,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+        reply: ReadLivingArtifactReply,
+    ) {
+        for (hash, bytes) in reply.blobs {
+            self.put_blob(&hash, bytes.0);
+        }
+        let entry = self.ensure_entry(gateway, artifact);
+        entry.deleted = false;
+        entry.confirmed_version = reply.summary.latest_version;
+        entry.confirmed_schema_version = reply.summary.state_schema_version;
+        entry.confirmed_rev = reply.summary.state_rev;
+        if let Some(state) = reply.state {
+            entry.confirmed_state = state;
+        }
+        entry.summary = Some(reply.summary);
+        entry.version = Some(reply.version);
+        entry.diagnostics = reply.diagnostics;
+    }
+
+    pub fn next_subscription_generation(
+        &mut self,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+    ) -> u64 {
+        let entry = self.ensure_entry(gateway, artifact);
+        entry.subscription_generation = entry.subscription_generation.saturating_add(1);
+        entry.subscription_generation
+    }
+
+    pub fn apply_event(
+        &mut self,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+        generation: u64,
+        event: LivingArtifactEvent,
+    ) -> Option<ArtifactEventEffect> {
+        let entry = self.ensure_entry(gateway, artifact);
+        if generation != entry.subscription_generation {
+            return None;
+        }
+        match event {
+            LivingArtifactEvent::Snapshot {
+                summary,
+                state,
+                diagnostics,
+            } => {
+                let prev_version = entry.confirmed_version;
+                entry.deleted = false;
+                entry.confirmed_rev = summary.state_rev;
+                entry.confirmed_version = summary.latest_version;
+                entry.confirmed_schema_version = summary.state_schema_version;
+                entry.confirmed_state = state;
+                entry.diagnostics = diagnostics;
+                entry.summary = Some(summary);
+                Some(ArtifactEventEffect {
+                    reload_content: prev_version != 0 && prev_version != entry.confirmed_version,
+                    state_changed: true,
+                    deleted: false,
+                })
+            }
+            LivingArtifactEvent::StateUpdated {
+                state_rev,
+                state_schema_version,
+                state,
+            } => {
+                if state_rev <= entry.confirmed_rev
+                    && state_schema_version == entry.confirmed_schema_version
+                {
+                    return None;
+                }
+                entry.confirmed_rev = state_rev;
+                entry.confirmed_schema_version = state_schema_version;
+                entry.confirmed_state = state;
+                if let Some(summary) = &mut entry.summary {
+                    summary.state_rev = state_rev;
+                    summary.state_schema_version = state_schema_version;
+                }
+                Some(ArtifactEventEffect {
+                    reload_content: false,
+                    state_changed: true,
+                    deleted: false,
+                })
+            }
+            LivingArtifactEvent::VersionUpdated { summary } => {
+                let content_changed = summary.latest_version != entry.confirmed_version;
+                entry.confirmed_version = summary.latest_version;
+                entry.confirmed_schema_version = summary.state_schema_version;
+                entry.summary = Some(summary);
+                Some(ArtifactEventEffect {
+                    reload_content: content_changed,
+                    state_changed: false,
+                    deleted: false,
+                })
+            }
+            LivingArtifactEvent::Diagnostic { diagnostic } => {
+                entry.diagnostics.push(diagnostic);
+                if let Some(summary) = &mut entry.summary {
+                    summary.has_errors = true;
+                }
+                Some(ArtifactEventEffect {
+                    reload_content: false,
+                    state_changed: false,
+                    deleted: false,
+                })
+            }
+            LivingArtifactEvent::Deleted => {
+                entry.deleted = true;
+                entry.in_flight = None;
+                Some(ArtifactEventEffect {
+                    reload_content: false,
+                    state_changed: false,
+                    deleted: true,
+                })
+            }
+        }
+    }
+
+    pub fn enqueue_mutation(
+        &mut self,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+        ops: Vec<StateOp>,
+    ) -> Result<(), String> {
+        if ops.is_empty() {
+            return Err("mutation ops cannot be empty".to_owned());
+        }
+        let entry = self.ensure_entry(gateway, artifact);
+        if entry.deleted {
+            return Err("artifact was deleted".to_owned());
+        }
+        if entry
+            .summary
+            .as_ref()
+            .is_some_and(|s| s.archived_at_ms.is_some())
+        {
+            return Err("archived artifact is read-only".to_owned());
+        }
+        let mut preview = entry.optimistic_state();
+        apply_state_ops(&mut preview, &ops)?;
+
+        let can_coalesce = entry
+            .pending
+            .last()
+            .is_some_and(|last| entry.in_flight.as_deref() != Some(last.operation_id.as_str()))
+            && entry.conflict_reason.is_none();
+
+        if can_coalesce && let Some(last) = entry.pending.last_mut() {
+            last.ops.extend(ops);
+        } else {
+            entry.pending.push(PendingArtifactMutation {
+                operation_id: next_operation_id(),
+                base_state_rev: entry.confirmed_rev,
+                base_content_version: entry.confirmed_version,
+                state_schema_version: entry.confirmed_schema_version,
+                ops,
+            });
+        }
+        self.persist_pending(gateway, artifact);
+        Ok(())
+    }
+
+    pub fn next_mutation_to_send(
+        &mut self,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+    ) -> Option<StateMutation> {
+        let entry = self.entries.get_mut(&(gateway, artifact))?;
+        if entry.deleted || entry.in_flight.is_some() || entry.conflict_reason.is_some() {
+            return None;
+        }
+        let first = entry.pending.first()?;
+        if first.state_schema_version != entry.confirmed_schema_version {
+            entry.conflict_reason =
+                Some("artifact schema updated while local edits were pending".to_owned());
+            self.persist_pending(gateway, artifact);
+            return None;
+        }
+        let mutation = StateMutation {
+            operation_id: first.operation_id.clone(),
+            base_state_rev: first.base_state_rev,
+            base_content_version: (first.base_content_version > 0)
+                .then_some(first.base_content_version),
+            state_schema_version: first.state_schema_version,
+            ops: first.ops.clone(),
+        };
+        entry.in_flight = Some(first.operation_id.clone());
+        Some(mutation)
+    }
+
+    pub fn finish_mutation_transport_error(
+        &mut self,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+        operation_id: &str,
+    ) {
+        if let Some(entry) = self.entries.get_mut(&(gateway, artifact))
+            && entry.in_flight.as_deref() == Some(operation_id)
+        {
+            entry.in_flight = None;
+        }
+    }
+
+    pub fn finish_mutation_outcome(
+        &mut self,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+        operation_id: &str,
+        outcome: StateMutationOutcome,
+    ) {
+        let Some(entry) = self.entries.get_mut(&(gateway, artifact)) else {
+            return;
+        };
+        if entry.in_flight.as_deref() == Some(operation_id) {
+            entry.in_flight = None;
+        }
+        match outcome {
+            StateMutationOutcome::Applied {
+                state_rev,
+                state_schema_version,
+                state,
+            } => {
+                if let Some(pos) = entry
+                    .pending
+                    .iter()
+                    .position(|p| p.operation_id == operation_id)
+                {
+                    entry.pending.remove(pos);
+                }
+                if state_rev >= entry.confirmed_rev
+                    || state_schema_version != entry.confirmed_schema_version
+                {
+                    entry.confirmed_rev = state_rev;
+                    entry.confirmed_schema_version = state_schema_version;
+                    entry.confirmed_state = state;
+                    if let Some(summary) = &mut entry.summary {
+                        summary.state_rev = state_rev;
+                        summary.state_schema_version = state_schema_version;
+                    }
+                }
+                for next in &mut entry.pending {
+                    if next.state_schema_version == entry.confirmed_schema_version {
+                        next.base_state_rev = entry.confirmed_rev;
+                    }
+                }
+                entry.conflict_reason = None;
+            }
+            StateMutationOutcome::Conflict {
+                current_state_rev,
+                current_content_version,
+                current_state_schema_version,
+                state,
+                reason,
+            } => {
+                if current_state_rev >= entry.confirmed_rev
+                    || current_state_schema_version != entry.confirmed_schema_version
+                {
+                    entry.confirmed_rev = current_state_rev;
+                    entry.confirmed_version = current_content_version;
+                    entry.confirmed_schema_version = current_state_schema_version;
+                    entry.confirmed_state = state;
+                    if let Some(summary) = &mut entry.summary {
+                        summary.state_rev = current_state_rev;
+                        summary.latest_version = current_content_version;
+                        summary.state_schema_version = current_state_schema_version;
+                    }
+                }
+                entry.conflict_reason = Some(reason);
+            }
+        }
+        self.persist_pending(gateway, artifact);
+    }
+
+    pub fn resolve_use_latest(&mut self, gateway: DeviceId, artifact: LivingArtifactId) {
+        if let Some(entry) = self.entries.get_mut(&(gateway, artifact)) {
+            entry.pending.clear();
+            entry.in_flight = None;
+            entry.conflict_reason = None;
+        }
+        self.persist_pending(gateway, artifact);
+    }
+
+    pub fn resolve_retry_mine(
+        &mut self,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+    ) -> Result<(), String> {
+        let Some(entry) = self.entries.get_mut(&(gateway, artifact)) else {
+            return Ok(());
+        };
+        if entry
+            .pending
+            .iter()
+            .any(|p| p.state_schema_version != entry.confirmed_schema_version)
+        {
+            return Err(
+                "local edits were made for an older state schema and cannot be replayed automatically"
+                    .to_owned(),
+            );
+        }
+        let rev = entry.confirmed_rev;
+        let version = entry.confirmed_version;
+        for pending in &mut entry.pending {
+            pending.base_state_rev = rev;
+            pending.base_content_version = version;
+        }
+        entry.in_flight = None;
+        entry.conflict_reason = None;
+        self.persist_pending(gateway, artifact);
+        Ok(())
+    }
+
+    fn pending_path(&self, gateway: DeviceId, artifact: LivingArtifactId) -> Option<PathBuf> {
+        Some(
+            self.pending_dir
+                .as_ref()?
+                .join(format!("{gateway}-{artifact}.json")),
+        )
+    }
+
+    fn load_persisted_pending(
+        &self,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+    ) -> Option<PersistedPending> {
+        let path = self.pending_path(gateway, artifact)?;
+        let raw = fs::read_to_string(path).ok()?;
+        serde_json::from_str(&raw).ok()
+    }
+
+    fn persist_pending(&self, gateway: DeviceId, artifact: LivingArtifactId) {
+        let Some(path) = self.pending_path(gateway, artifact) else {
+            return;
+        };
+        let Some(entry) = self.entries.get(&(gateway, artifact)) else {
+            return;
+        };
+        if entry.pending.is_empty() && entry.conflict_reason.is_none() {
+            let _ = fs::remove_file(&path);
+            return;
+        }
+        let saved = PersistedPending {
+            pending: entry.pending.clone(),
+            conflict_reason: entry.conflict_reason.clone(),
+        };
+        if let Ok(raw) = serde_json::to_vec(&saved) {
+            let tmp = path.with_extension("tmp");
+            if fs::write(&tmp, raw).is_ok() {
+                let _ = fs::rename(&tmp, &path);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArtifactEventEffect {
+    pub reload_content: bool,
+    pub state_changed: bool,
+    pub deleted: bool,
+}
+
+fn next_operation_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let seq = NEXT_OP_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("client-{nanos}-{seq}")
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
+fn is_valid_hash(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn blob_path(root: &Path, hash: &str) -> PathBuf {
+    root.join(&hash[..2]).join(hash)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::{
+        id::ThreadId,
+        living_artifact::{LivingArtifactKind, LivingArtifactScope},
+    };
+    use meh_testing::TestDir;
+
+    fn sample_summary(id: LivingArtifactId, rev: u64, version: u64) -> LivingArtifactSummary {
+        LivingArtifactSummary {
+            id,
+            kind: LivingArtifactKind::Widget,
+            scope: LivingArtifactScope::Thread(ThreadId::made_at(1)),
+            name: "Map".into(),
+            icon: None,
+            latest_version: version,
+            state_schema_version: 1,
+            state_rev: rev,
+            has_errors: false,
+            created_at_ms: 1,
+            updated_at_ms: 1,
+            archived_at_ms: None,
+        }
+    }
+
+    #[test]
+    fn durable_queue_coalesces_survives_restart_and_preserves_conflicts() {
+        let dir = TestDir::new();
+        let gw = DeviceId::made_at(1);
+        let art = LivingArtifactId::made_at(2);
+
+        let mut store = ArtifactStore::on_disk(dir.join("cache"), dir.join("data"));
+        let generation = store.next_subscription_generation(gw, art);
+        store.apply_event(
+            gw,
+            art,
+            generation,
+            LivingArtifactEvent::Snapshot {
+                summary: sample_summary(art, 1, 2),
+                state: json!({"zoom": 1, "deposits": false}),
+                diagnostics: vec![],
+            },
+        );
+
+        store
+            .enqueue_mutation(
+                gw,
+                art,
+                vec![StateOp::Set {
+                    path: vec!["zoom".into()],
+                    value: json!(2),
+                }],
+            )
+            .unwrap();
+        let first = store.next_mutation_to_send(gw, art).unwrap();
+        assert_eq!(first.base_state_rev, 1);
+        assert_eq!(first.base_content_version, Some(2));
+        assert!(store.next_mutation_to_send(gw, art).is_none());
+
+        store
+            .enqueue_mutation(
+                gw,
+                art,
+                vec![StateOp::Set {
+                    path: vec!["zoom".into()],
+                    value: json!(3),
+                }],
+            )
+            .unwrap();
+        store
+            .enqueue_mutation(
+                gw,
+                art,
+                vec![StateOp::Set {
+                    path: vec!["deposits".into()],
+                    value: json!(true),
+                }],
+            )
+            .unwrap();
+        assert_eq!(store.entry(gw, art).unwrap().pending.len(), 2);
+        assert_eq!(
+            store.entry(gw, art).unwrap().optimistic_state(),
+            json!({"zoom": 3, "deposits": true})
+        );
+
+        store.finish_mutation_transport_error(gw, art, &first.operation_id);
+        let retry = store.next_mutation_to_send(gw, art).unwrap();
+        assert_eq!(retry.operation_id, first.operation_id);
+
+        store.finish_mutation_outcome(
+            gw,
+            art,
+            &retry.operation_id,
+            StateMutationOutcome::Conflict {
+                current_state_rev: 5,
+                current_content_version: 2,
+                current_state_schema_version: 1,
+                state: json!({"zoom": 10, "deposits": false}),
+                reason: "updated elsewhere".into(),
+            },
+        );
+        assert!(store.entry(gw, art).unwrap().conflict().is_some());
+        assert!(store.next_mutation_to_send(gw, art).is_none());
+
+        let mut reloaded = ArtifactStore::on_disk(dir.join("cache"), dir.join("data"));
+        let entry = reloaded.ensure_entry(gw, art);
+        assert_eq!(entry.pending.len(), 2);
+        assert!(entry.conflict().is_some());
+
+        reloaded.resolve_retry_mine(gw, art).unwrap();
+        assert!(reloaded.entry(gw, art).unwrap().conflict().is_none());
+        let replayed = reloaded.next_mutation_to_send(gw, art).unwrap();
+        assert_eq!(replayed.operation_id, first.operation_id);
+
+        reloaded.resolve_use_latest(gw, art);
+        assert!(reloaded.entry(gw, art).unwrap().pending.is_empty());
+    }
+
+    #[test]
+    fn blob_cache_verifies_sha256_and_events_ignore_stale_state_updates_but_accept_snapshots() {
+        let dir = TestDir::new();
+        let mut store = ArtifactStore::on_disk(dir.join("cache"), dir.join("data"));
+        let data = b"export const map = true;".to_vec();
+        let hash = sha256_hex(&data);
+        assert!(!store.put_blob(&"0".repeat(64), data.clone()));
+        assert!(store.put_blob(&hash, data.clone()));
+
+        let mut fresh = ArtifactStore::on_disk(dir.join("cache"), dir.join("data"));
+        assert_eq!(fresh.get_blob(&hash), Some(data));
+        assert!(fresh.known_hashes().contains(&hash));
+
+        let gw = DeviceId::made_at(1);
+        let art = LivingArtifactId::made_at(3);
+        let generation = fresh.next_subscription_generation(gw, art);
+        fresh.apply_event(
+            gw,
+            art,
+            generation,
+            LivingArtifactEvent::Snapshot {
+                summary: sample_summary(art, 5, 2),
+                state: json!({"v": 5}),
+                diagnostics: vec![],
+            },
+        );
+        assert!(
+            fresh
+                .apply_event(
+                    gw,
+                    art,
+                    generation,
+                    LivingArtifactEvent::StateUpdated {
+                        state_rev: 4,
+                        state_schema_version: 1,
+                        state: json!({"v": 4}),
+                    }
+                )
+                .is_none()
+        );
+        let restored = fresh
+            .apply_event(
+                gw,
+                art,
+                generation,
+                LivingArtifactEvent::Snapshot {
+                    summary: sample_summary(art, 2, 2),
+                    state: json!({"v": 2}),
+                    diagnostics: vec![],
+                },
+            )
+            .unwrap();
+        assert!(restored.state_changed);
+        assert_eq!(fresh.entry(gw, art).unwrap().confirmed_rev, 2);
+    }
+}

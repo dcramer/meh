@@ -301,6 +301,7 @@ pub fn open(
         }
         Key::Space(panel) => space::SpaceCard::open(id.thread, *panel, args, window, cx)
             .map(|card| Box::new(card) as Box<dyn OpenCard>),
+        Key::Artifact(_) => None,
         Key::Things => Some(Box::new(artifacts::ThingsCard::open(
             id.thread, args, window, cx,
         ))),

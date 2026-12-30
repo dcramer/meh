@@ -474,6 +474,7 @@ fn rows(all: &[Row], listed: &Listed) -> Vec<Value> {
             Key::Screen { by, id } => json!({"screen": {"by": by, "id": id}}),
             Key::Page(url) => json!({"url": url}),
             Key::Block { seq, index } => json!({"thing": ArtifactRef { seq: *seq, index: *index }}),
+            Key::Artifact(id) => json!({"artifact": id}),
             Key::Tool(_)
             | Key::Picture(_)
             | Key::File(_)

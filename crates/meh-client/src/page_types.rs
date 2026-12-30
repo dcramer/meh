@@ -46,7 +46,10 @@ use meh_proto::{
     },
     pr_card_view::PrCardView,
     thread::{Needs, State},
-    ui::html_page::{MAX_MESSAGE_BYTES, MAX_STATE_BYTES, PageEvent, PageRequest},
+    ui::{
+        artifact::MAX_ARTIFACT_BRIDGE_BYTES,
+        html_page::{MAX_MESSAGE_BYTES, MAX_STATE_BYTES, PageEvent, PageRequest},
+    },
     widget::{Widget, WidgetBlock, WidgetLink, WidgetRow, WidgetStat, WidgetTone},
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -1276,7 +1279,7 @@ fn an_extension_has_these_types_of_thread_activity() {
 #[test]
 fn a_page_of_an_extension_has_the_limits_of_the_gateway() {
     let limits = format!(
-        "export const MAX_MESSAGE_BYTES = {MAX_MESSAGE_BYTES};\nexport const MAX_STATE_BYTES = {MAX_STATE_BYTES};\n"
+        "export const MAX_MESSAGE_BYTES = {MAX_MESSAGE_BYTES};\nexport const MAX_STATE_BYTES = {MAX_STATE_BYTES};\nexport const MAX_FRAME_MESSAGE_BYTES = {MAX_ARTIFACT_BRIDGE_BYTES};\n"
     );
     is_up_to_date(LIMITS_OF_A_PAGE, &limits);
 }
