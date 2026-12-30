@@ -346,3 +346,455 @@ fn pending_attachments_show_while_loading_and_can_be_cancelled() {
             .unwrap();
     });
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ambient_reply_layout_escape_and_explicit_artifact() {
+    use crate::{
+        linux::mock_shell::{draws, runs_in_a_window, until},
+        overlays::Overlay,
+    };
+    use meh_client::{
+        cards::CardId,
+        tabs::{Key, SpacePanel, Tab},
+    };
+    use meh_client_mock::Scenario;
+    use meh_proto::{
+        artifact::{ArtifactKind, ArtifactScope, ArtifactSummary},
+        cards::Kind as CardKind,
+        event::{ReplyTarget, ReplyTo},
+        id::ArtifactId,
+    };
+
+    const NAME: &str = "composer::tests::ambient_reply_layout_escape_and_explicit_artifact";
+    runs_in_a_window(NAME, Scenario::Spaces, async |shell, window, cx| {
+        draws(2, window, cx).await;
+
+        let home_thread = until(cx, "Home space thread", |cx| {
+            shell
+                .read(cx)
+                .hub
+                .read(cx)
+                .index
+                .spaces
+                .values()
+                .find(|space| space.name == "Home")
+                .map(|space| space.thread_id)
+        })
+        .await;
+        let art_id = ArtifactId::made_at(77);
+        let summary = ArtifactSummary {
+            id: art_id,
+            kind: ArtifactKind::Widget,
+            name: "City Map".to_owned(),
+            icon: Some("map".to_owned()),
+            scope: ArtifactScope::Thread(home_thread),
+            latest_version: 1,
+            state_rev: 0,
+            state_schema_version: 1,
+            has_errors: false,
+            is_sandboxed: true,
+            created_at_ms: 1_000,
+            updated_at_ms: 1_000,
+            archived_at_ms: None,
+        };
+
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.hub.update(cx, |hub, cx| {
+                        hub.board.index.beneath(|index| {
+                            index.artifacts.insert(art_id, summary.clone());
+                        });
+                        cx.notify();
+                    });
+                    shell.go(At::Thread(home_thread), window, cx);
+                    if !shell.is_sidebar_hidden(window) {
+                        shell.turn_sidebar(window, cx);
+                    }
+                    assert!(
+                        !shell.is_narrow_workspace(window),
+                        "collapsed sidebar must give a wide split workspace"
+                    );
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+
+        let send_and_take_reply =
+            |text: &str, window: AnyWindowHandle, cx: &mut AsyncApp| -> Option<ReplyTo> {
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            let before = shell
+                                .hub
+                                .read(cx)
+                                .board
+                                .outbox()
+                                .on_their_way(home_thread)
+                                .len();
+                            shell.composer.field_for_test().update(cx, |field, cx| {
+                                field.set_value(format!("quick: {text}"), window, cx);
+                            });
+                            shell.composer_changed(cx);
+                            shell.send(window, cx);
+                            let ids = shell.hub.read(cx).board.outbox().on_their_way(home_thread);
+                            assert_eq!(ids.len(), before + 1, "expected '{text}' to enqueue");
+                            shell
+                                .hub
+                                .read(cx)
+                                .board
+                                .outbox()
+                                .get(*ids.last().unwrap())
+                                .unwrap()
+                                .reply_to
+                                .clone()
+                        })
+                    })
+                    .unwrap()
+            };
+
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.open_tab_where(Tab::artifact(&summary), false, window, cx);
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, window, cx| {
+                let s = shell.read(cx);
+                assert!(s.is_right_pane_visible(window));
+                assert!(!s.is_side_alone(window));
+                assert!(s.raw_ambient_reply(window, cx).is_none());
+                assert!(s.reply_to(window, cx).is_none());
+            })
+            .unwrap();
+        assert_eq!(
+            send_and_take_reply("chat beside split artifact", window, cx),
+            None
+        );
+
+        let file_tab = Tab::file("readme.md", CardKind::Code, None);
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.open_tab_where(file_tab.clone(), false, window, cx);
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, window, cx| {
+                let s = shell.read(cx);
+                assert!(s.is_right_pane_visible(window));
+                assert!(!s.is_side_alone(window));
+                assert!(s.raw_ambient_reply(window, cx).is_none());
+                assert!(s.reply_to(window, cx).is_none());
+            })
+            .unwrap();
+        assert_eq!(
+            send_and_take_reply("chat beside split file", window, cx),
+            None
+        );
+
+        let mem_key = Key::Space(SpacePanel::Memory);
+        let mem_card_id = CardId::new(home_thread, mem_key.clone());
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.open_space_document(SpacePanel::Memory, false, false, window, cx);
+                });
+            })
+            .unwrap();
+        until(cx, "Space Memory card loaded content", |cx| {
+            shell
+                .read(cx)
+                .cards
+                .get(&mem_card_id)
+                .and_then(|card| card.ambient_reply(cx))
+        })
+        .await;
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, window, cx| {
+                let s = shell.read(cx);
+                assert!(s.is_right_pane_visible(window));
+                assert!(!s.is_side_alone(window));
+                assert!(s.raw_ambient_reply(window, cx).is_none());
+                assert!(s.reply_to(window, cx).is_none());
+            })
+            .unwrap();
+        assert_eq!(
+            send_and_take_reply("chat beside space memory", window, cx),
+            None
+        );
+
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.turn_sidebar(window, cx);
+                    assert!(shell.is_narrow_workspace(window));
+                    shell.select_split_tab(&mem_key, window, cx);
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    assert!(shell.is_narrow_showing_panel(window));
+                    assert!(shell.is_side_alone(window));
+                    let ambient = shell
+                        .active_ambient_reply(window, cx)
+                        .expect("narrow folded panel must provide ambient_reply");
+                    assert!(ambient.is_open_only);
+                    assert!(matches!(
+                        &ambient.to,
+                        ReplyTarget::File { path, .. } if path == "MEMORY.md"
+                    ));
+
+                    window.focus(&shell.focus, cx);
+                    assert!(!shell.composer.is_focused(window, cx));
+                    assert!(!shell.clear_reply_to(window, cx));
+                    assert!(shell.active_ambient_reply(window, cx).is_some());
+
+                    shell.composer.focus(window, cx);
+                    assert!(shell.composer.is_focused(window, cx));
+                    shell.escape("test", window, cx);
+                    assert!(shell.active_ambient_reply(window, cx).is_none());
+                    assert!(shell.reply_to(window, cx).is_none());
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+
+        let art_key = Key::Artifact(art_id);
+        let art_card_id = CardId::new(home_thread, art_key.clone());
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.turn_sidebar(window, cx);
+                    shell.close_split_tab(&mem_key, window, cx);
+                    shell.open_tab_where(Tab::artifact(&summary), true, window, cx);
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, window, cx| {
+                let s = shell.read(cx);
+                assert!(s.is_on_main_tab());
+                assert!(s.is_side_alone(window));
+                assert_eq!(
+                    s.active_ambient_reply(window, cx),
+                    Some(ReplyTo::open_artifact(art_id, "City Map".into()))
+                );
+                let card = s.cards.get(&art_card_id).expect("main-tab artifact card");
+                assert!(
+                    !card.shows_header_ask_for_test(true, cx),
+                    "full-width main-tab artifact must omit redundant Ask button"
+                );
+            })
+            .unwrap();
+        assert_eq!(
+            send_and_take_reply("question on full-screen artifact", window, cx),
+            Some(ReplyTo::open_artifact(art_id, "City Map".into()))
+        );
+
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.composer.focus(window, cx);
+                    shell
+                        .escape
+                        .release(Instant::now() - Duration::from_millis(50));
+                    shell.escape("test", window, cx);
+                    assert!(shell.active_ambient_reply(window, cx).is_none());
+                    assert!(shell.reply_to(window, cx).is_none());
+                });
+            })
+            .unwrap();
+        assert_eq!(send_and_take_reply("after esc dismiss", window, cx), None);
+
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.close_main_tab(&art_key, window, cx);
+                    shell.open_tab_where(Tab::artifact(&summary), true, window, cx);
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    assert!(shell.active_ambient_reply(window, cx).is_some());
+                    shell.set_explicit_reply(
+                        home_thread,
+                        ReplyTo::artifact(art_id, "City Map".into()),
+                        None,
+                        window,
+                        cx,
+                    );
+                    shell
+                        .escape
+                        .release(Instant::now() - Duration::from_millis(50));
+                    shell.escape("test", window, cx);
+                    assert!(shell.explicit_reply_to(cx).is_none());
+                    assert!(
+                        shell.active_ambient_reply(window, cx).is_none(),
+                        "clearing an explicit reply with Esc on a full-screen card must also suppress ambient"
+                    );
+                });
+            })
+            .unwrap();
+
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.close_main_tab(&art_key, window, cx);
+                    shell.open_tab_where(Tab::artifact(&summary), true, window, cx);
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    let ambient = shell
+                        .active_ambient_reply(window, cx)
+                        .expect("reopening main tab restores ambient_reply");
+                    shell
+                        .suppressed_ambient
+                        .insert((home_thread, ambient_suppression_key(&ambient.to)));
+                    assert!(shell.active_ambient_reply(window, cx).is_none());
+                });
+            })
+            .unwrap();
+        assert_eq!(send_and_take_reply("after x dismiss", window, cx), None);
+
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.move_main_tab_to_split(&art_key, None, window, cx);
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    assert!(shell.is_right_pane_visible(window));
+                    assert!(!shell.is_side_alone(window));
+                    assert!(shell.raw_ambient_reply(window, cx).is_none());
+
+                    window.focus(&shell.focus, cx);
+                    assert!(!shell.composer.is_focused(window, cx));
+                    let card = shell
+                        .cards
+                        .get(&art_card_id)
+                        .expect("split-pane artifact card");
+                    assert!(
+                        card.shows_header_ask_for_test(false, cx),
+                        "split-pane artifact must show Ask action"
+                    );
+                    assert!(card.trigger_header_ask_for_test(false, cx));
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, window, cx| {
+                let shell = shell.read(cx);
+                let expected = ReplyTo::artifact(art_id, "City Map".into());
+                assert!(!expected.is_open_only);
+                assert_eq!(shell.explicit_reply_to(cx), Some(expected.clone()));
+                assert_eq!(shell.reply_to(window, cx), Some(expected));
+                assert!(
+                    shell.composer.is_focused(window, cx),
+                    "explicit artifact reply must focus composer"
+                );
+                assert!(
+                    shell.over.is_none(),
+                    "split-pane Ask must not pop a redundant modal dialog"
+                );
+            })
+            .unwrap();
+        assert_eq!(
+            send_and_take_reply("explicit question about split artifact", window, cx),
+            Some(ReplyTo::artifact(art_id, "City Map".into()))
+        );
+
+        window
+            .update(cx, |_, _, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.hub.update(cx, |hub, cx| {
+                        hub.board.index.beneath(|index| {
+                            if let Some(listed) = index.threads.get_mut(&home_thread) {
+                                listed.summary.expired_at_ms = Some(1);
+                            }
+                        });
+                        cx.notify();
+                    });
+                    let card = shell
+                        .cards
+                        .get(&art_card_id)
+                        .expect("split-pane artifact card on expired thread");
+                    assert!(card.shows_header_ask_for_test(false, cx));
+                    assert!(card.trigger_header_ask_for_test(false, cx));
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    assert!(
+                        matches!(shell.over, Some(Overlay::Dialog(_))),
+                        "expired thread split-pane Ask must fall back to the Ask modal dialog"
+                    );
+                    shell.dismiss(window, cx);
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.open_artifact_from_place(art_id, window, cx);
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, _, cx| {
+                shell.update(cx, |shell, cx| {
+                    assert_eq!(shell.at, At::Artifact(art_id));
+                    let (id, card) = shell
+                        .standalone_artifact
+                        .as_ref()
+                        .expect("standalone artifact mounted");
+                    assert_eq!(*id, art_id);
+                    assert!(crate::cards::OpenCard::shows_header_ask_for_test(
+                        card, true, cx
+                    ));
+                    assert!(crate::cards::OpenCard::trigger_header_ask_for_test(
+                        card, true, cx
+                    ));
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, _, cx| {
+                assert!(
+                    matches!(shell.read(cx).over, Some(Overlay::Dialog(_))),
+                    "standalone At::Artifact Ask must open the Ask modal dialog"
+                );
+            })
+            .unwrap();
+    });
+}

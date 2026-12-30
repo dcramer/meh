@@ -239,6 +239,13 @@ pub(crate) fn format_for_agent(
                      screenshot: true for visual inspection) on {id}."
                 )));
             }
+            if reply_to.part.is_none() && reply_to.excerpt.is_empty() && !reply_to.has_snapshot {
+                return Ok(Some(format!(
+                    "The person is replying about artifact \"{display}\" ({id}). \
+                     If they ask about what they see in it, call artifact_eval (with \
+                     screenshot: true for visual inspection) on {id}."
+                )));
+            }
             Ok(Some(format_file_reply(
                 &format!("artifact \"{display}\" ({id})"),
                 None,
@@ -924,5 +931,33 @@ mod tests {
         assert!(formatted.contains("Megacity Map"), "{formatted}");
         assert!(formatted.contains("artifact_eval"), "{formatted}");
         assert!(formatted.contains("screenshot: true"), "{formatted}");
+
+        let explicit_art = ReplyTo::artifact(art_id, "Megacity\nMap".into());
+        let resolved_explicit = resolve(&store, thread, Some(explicit_art), &[Block::text("fix")])
+            .unwrap()
+            .unwrap();
+        assert!(!resolved_explicit.is_open_only);
+        assert_eq!(resolved_explicit.display_name(), Some("Megacity Map"));
+        let formatted_explicit = format_for_agent(&store, thread, &resolved_explicit)
+            .unwrap()
+            .unwrap();
+        assert!(
+            formatted_explicit.starts_with(&format!(
+                "The person is replying about artifact \"Megacity Map\" ({art_id})."
+            )),
+            "{formatted_explicit}"
+        );
+        assert!(
+            formatted_explicit.contains("artifact_eval"),
+            "{formatted_explicit}"
+        );
+        assert!(
+            formatted_explicit.contains("screenshot: true"),
+            "{formatted_explicit}"
+        );
+        assert_eq!(
+            format_for_handoff(&resolved_explicit, 80),
+            " (in reply to \"Megacity Map\")"
+        );
     }
 }

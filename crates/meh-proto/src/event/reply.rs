@@ -219,7 +219,7 @@ impl ReplyTo {
         }
     }
 
-    pub fn open_artifact(id: ArtifactId, name: String) -> Self {
+    pub fn artifact(id: ArtifactId, name: String) -> Self {
         Self {
             to: ReplyTarget::Artifact {
                 id,
@@ -227,8 +227,15 @@ impl ReplyTo {
             },
             part: None,
             excerpt: String::new(),
-            is_open_only: true,
+            is_open_only: false,
             has_snapshot: false,
+        }
+    }
+
+    pub fn open_artifact(id: ArtifactId, name: String) -> Self {
+        Self {
+            is_open_only: true,
+            ..Self::artifact(id, name)
         }
     }
 
@@ -344,6 +351,10 @@ mod tests {
             ReplyTo::open_block(
                 ShownItemRef { seq: 21, index: 0 },
                 "architecture.html".into(),
+            ),
+            ReplyTo::artifact(
+                ArtifactId::made_at(23),
+                "Songs of Syx — Megacity Map".into(),
             ),
             ReplyTo::open_artifact(
                 ArtifactId::made_at(23),

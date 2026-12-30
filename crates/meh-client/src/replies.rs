@@ -326,6 +326,31 @@ mod tests {
     }
 
     #[test]
+    fn presents_explicit_and_open_artifact_replies() {
+        let id = ArtifactId::made_at(7);
+        let explicit = ReplyTo::artifact(id, "City Map".into());
+        let shown = present(&explicit);
+        assert_eq!(shown.icon.as_deref(), Some("layout-grid"));
+        assert_eq!(shown.title, "City Map");
+        assert_eq!(shown.detail, None);
+        assert_eq!(shown.snippet, "");
+        assert!(!shown.is_open_only);
+        assert!(shown.can_jump);
+        assert_eq!(
+            destination(&explicit),
+            ReplyDestination::Artifact {
+                id,
+                name: Some("City Map".into()),
+            }
+        );
+
+        let ambient = ReplyTo::open_artifact(id, "City Map".into());
+        let shown_ambient = present(&ambient);
+        assert!(shown_ambient.is_open_only);
+        assert!(!shown_ambient.can_jump);
+    }
+
+    #[test]
     fn explicit_reply_takes_precedence_over_ambient() {
         let ambient = ReplyTo::open_block(ShownItemRef { seq: 3, index: 0 }, "notes.md".into());
         let explicit = ReplyTo::message(MessageId::made_at(2), 4, "hello".into(), false);

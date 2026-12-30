@@ -1836,7 +1836,55 @@ impl ArtifactCardView {
         }
     }
 
+    fn thread_can_compose(&self, thread: ThreadId, cx: &App) -> bool {
+        let index = &self.hub.read(cx).index;
+        let expired = index
+            .threads
+            .get(&thread)
+            .is_some_and(|listed| listed.summary.has_expired());
+        !expired && meh_client::spaces::unavailable(index, thread).is_none()
+    }
+
+    fn trigger_header_ask(&self, in_tab: bool, cx: &mut Context<Self>) -> bool {
+        if self.deleted {
+            return false;
+        }
+        match self.thread {
+            Some(thread) if self.thread_can_compose(thread, cx) => {
+                if in_tab {
+                    return false;
+                }
+                let name = self
+                    .summary(cx)
+                    .map(|s| s.name)
+                    .unwrap_or_else(|| "Artifact".to_owned());
+                cx.emit(CardEvent::ReplyTo {
+                    thread,
+                    reply_to: meh_proto::event::ReplyTo::artifact(self.artifact, name),
+                });
+                true
+            }
+            _ => {
+                self.open_ask_prompt("Ask about artifact".to_owned(), String::new(), cx);
+                true
+            }
+        }
+    }
+
+    fn shows_header_ask(&self, in_tab: bool, cx: &App) -> bool {
+        if self.deleted {
+            return false;
+        }
+        match self.thread {
+            Some(thread) if self.thread_can_compose(thread, cx) => !in_tab,
+            _ => true,
+        }
+    }
+
     fn menu_button(&self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.deleted {
+            return None;
+        }
         let summary = self.summary(cx)?;
         let spots = ctx.spots.clone();
         let entity = cx.entity();
@@ -1936,31 +1984,35 @@ impl ArtifactCardView {
             .skip(2)
             .map(|(id, name, _, says, _)| (id.clone(), name.clone(), says.clone()))
             .collect();
-        let ask_btn = div()
-            .id("artifact-header-ask")
-            .named("Ask about artifact")
-            .h(px(26.))
-            .px(px(8.))
-            .rounded(px(6.))
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .cursor_pointer()
-            .hover(move |s| s.bg(rgb(colours.raise_2.0)))
-            .child(
-                ui::icon("message-square")
-                    .size(px(13.))
-                    .text_color(rgb(colours.quiet.0)),
-            )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(rgb(colours.quiet.0))
-                    .child("Ask"),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.open_ask_prompt("Ask about artifact".to_owned(), String::new(), cx);
-            }));
+        let in_tab = ctx.in_tab;
+        let ask_btn = self.shows_header_ask(in_tab, cx).then(|| {
+            div()
+                .id("artifact-header-ask")
+                .named("Ask about artifact")
+                .h(px(26.))
+                .px(px(8.))
+                .rounded(px(6.))
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .cursor_pointer()
+                .hover(move |s| s.bg(rgb(colours.raise_2.0)))
+                .child(
+                    ui::icon("message-square")
+                        .size(px(13.))
+                        .text_color(rgb(colours.quiet.0)),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(colours.quiet.0))
+                        .child("Ask"),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.trigger_header_ask(in_tab, cx);
+                }))
+                .into_any_element()
+        });
         let menu_btn = div()
             .id("artifact-header-menu")
             .named("Artifact actions")
@@ -2243,7 +2295,7 @@ impl ArtifactCardView {
                     )
                 })
                 .children(header_ext_btns)
-                .child(ask_btn)
+                .children(ask_btn)
                 .child(menu_btn)
                 .into_any_element(),
         )
@@ -3120,7 +3172,7 @@ impl ArtifactCardView {
                 .child(ui::quiet("This artifact was deleted", cx))
                 .into_any_element();
         }
-        let tab_menu = if self.in_tab && self.thread.is_some() {
+        let tab_menu = if ctx.in_tab && self.thread.is_some() {
             self.menu_button(ctx, cx).map(|btn| {
                 div()
                     .w_full()
@@ -3358,6 +3410,17 @@ impl OpenCard for ArtifactCard {
             view.artifact,
             name,
         ))
+    }
+
+    #[cfg(test)]
+    fn shows_header_ask_for_test(&self, in_tab: bool, cx: &App) -> bool {
+        self.entity.read(cx).shows_header_ask(in_tab, cx)
+    }
+
+    #[cfg(test)]
+    fn trigger_header_ask_for_test(&self, in_tab: bool, cx: &mut App) -> bool {
+        self.entity
+            .update(cx, |view, cx| view.trigger_header_ask(in_tab, cx))
     }
 }
 

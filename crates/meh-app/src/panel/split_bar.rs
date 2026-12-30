@@ -469,7 +469,31 @@ impl Shell {
                             cx.stop_propagation();
                             let close_k = close_menu_key.clone();
                             let promote_k = promote_key.clone();
-                            let lines = vec![
+                            let mut lines = Vec::new();
+                            if let Some(thread) = shell.side.thread
+                                && shell.expired(cx).is_none()
+                                && shell.why_unavailable(cx).is_none()
+                                && let Some(summary) =
+                                    shell.hub.read(cx).index.artifacts.get(&artifact_id)
+                            {
+                                let name = summary.name.clone();
+                                lines.push(crate::overlays::Line::new(
+                                    "Ask about this",
+                                    move |shell, w, cx| {
+                                        shell.set_explicit_reply(
+                                            thread,
+                                            meh_proto::event::ReplyTo::artifact(
+                                                artifact_id,
+                                                name.clone(),
+                                            ),
+                                            None,
+                                            w,
+                                            cx,
+                                        );
+                                    },
+                                ));
+                            }
+                            lines.extend([
                                 crate::overlays::Line::new(
                                     if is_pinned {
                                         "Unpin from sidebar"
@@ -489,7 +513,7 @@ impl Shell {
                                 crate::overlays::Line::new("Close", move |shell, w, cx| {
                                     shell.close_split_tab(&close_k, w, cx);
                                 }),
-                            ];
+                            ]);
                             shell.show_menu(event.position, lines, window, cx);
                         }),
                     )

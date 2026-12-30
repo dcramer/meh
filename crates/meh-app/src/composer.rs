@@ -589,6 +589,9 @@ impl Shell {
         let At::Thread(thread) = self.at else {
             return None;
         };
+        if !self.is_side_alone(window) {
+            return None;
+        }
         let id = self.active_card_id(window)?;
         if id.thread != thread {
             return None;
@@ -623,15 +626,29 @@ impl Shell {
         meh_client::replies::effective_reply(explicit.as_ref(), ambient.as_ref())
     }
 
-    pub fn clear_reply_to(&mut self, cx: &mut Context<Self>) -> bool {
+    pub fn clear_reply_to(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let Some(of) = draft_of(self.at) else {
             return false;
         };
-        if self.hub.read(cx).drafts().reply_to(&of).is_none() {
-            return false;
+        if self.hub.read(cx).drafts().reply_to(&of).is_some() {
+            if let Some((active_thread, ambient)) = self.raw_ambient_reply(window, cx) {
+                self.suppressed_ambient
+                    .insert((active_thread, ambient_suppression_key(&ambient.to)));
+            }
+            self.hub
+                .update(cx, |hub, cx| hub.set_reply_to(&of, None, cx));
+            return true;
         }
-        self.hub
-            .update(cx, |hub, cx| hub.set_reply_to(&of, None, cx));
-        true
+        if self.composer.is_focused(window, cx)
+            && self.hub.read(cx).drafts().artifact_origin(&of).is_none()
+            && let Some((thread, reply)) = self.raw_ambient_reply(window, cx)
+            && self
+                .suppressed_ambient
+                .insert((thread, ambient_suppression_key(&reply.to)))
+        {
+            cx.notify();
+            return true;
+        }
+        false
     }
 }

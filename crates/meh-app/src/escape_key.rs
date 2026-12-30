@@ -110,7 +110,7 @@ impl Shell {
             page.dismiss();
             return true;
         }
-        self.clear_reply_to(cx)
+        self.clear_reply_to(window, cx)
     }
 }
 

@@ -291,6 +291,16 @@ pub trait OpenCard {
     }
 
     fn reconnected(&mut self, _window: &mut Window, _cx: &mut App) {}
+
+    #[cfg(test)]
+    fn shows_header_ask_for_test(&self, _in_tab: bool, _cx: &App) -> bool {
+        false
+    }
+
+    #[cfg(test)]
+    fn trigger_header_ask_for_test(&self, _in_tab: bool, _cx: &mut App) -> bool {
+        false
+    }
 }
 
 impl<'w, 'a> Card<CardCtx<'w, 'a>> for Box<dyn OpenCard> {
