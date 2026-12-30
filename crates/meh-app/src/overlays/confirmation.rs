@@ -63,6 +63,14 @@ impl Confirmation {
         self.read_first = Some(ReadingTime::default());
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn finish_reading_for_test(&mut self) {
+        if let Some(read) = &self.read_first {
+            read.drawn
+                .set(Some(Instant::now() - Duration::from_secs(2)));
+        }
+    }
+
     pub fn agree(&self, button: String) -> Option<String> {
         match &self.review {
             Some(review) if review.has_failed() => Some("Try again".to_owned()),

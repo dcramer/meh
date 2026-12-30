@@ -406,6 +406,7 @@ impl Shell {
         match self.at {
             At::New(_) => Some(("square-pen", "New thread".to_owned())),
             At::Notifications => Some(("bell", "Inbox".to_owned())),
+            At::Automations => Some(("clock", "Automations".to_owned())),
             At::Activity => Some(("chart-column", "Activity".to_owned())),
             at if at.page().is_some() => Some(("settings", "Settings".to_owned())),
             _ => None,

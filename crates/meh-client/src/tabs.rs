@@ -1,13 +1,13 @@
 use crate::{cards::MOST_OPEN, files::name_of, overview::Row, webview_inbound::GalleryItem};
 use meh_link::api::{
-    Index, Listed, OnScreen, PanelItem, ancestors, panel_unseen::is_the_same_page,
-    views::BeingTried,
+    Index, Listed, OnScreen, PanelItem, ancestors, automations::AutomationSummary,
+    panel_unseen::is_the_same_page, views::BeingTried,
 };
 use meh_proto::{
     artifact::{Artifact, ArtifactRef, Kind},
     cards::Kind as CardKind,
     content::Block,
-    id::{LivingArtifactId, ThreadId},
+    id::{AutomationId, LivingArtifactId, ThreadId},
     living_artifact::LivingArtifactSummary,
     pr::{PULL_REQUEST_PANEL, PrId},
 };
@@ -27,6 +27,7 @@ pub enum Key {
     PullRequest(PrId),
     Space(SpacePanel),
     Artifact(LivingArtifactId),
+    Automation(AutomationId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -101,7 +102,8 @@ impl Key {
             | Self::Things
             | Self::PullRequest(_)
             | Self::Space(_)
-            | Self::Artifact(_) => None,
+            | Self::Artifact(_)
+            | Self::Automation(_) => None,
         }
     }
 }
@@ -229,6 +231,10 @@ impl Tab {
         Self::new(Key::Artifact(summary.id), &summary.name, icon)
     }
 
+    pub fn automation(summary: &AutomationSummary) -> Self {
+        Self::new(Key::Automation(summary.id), &summary.name, "clock")
+    }
+
     pub fn pull_request(id: PrId, title: &str) -> Self {
         let name = format!("#{} {title}", id.number());
         Self::new(Key::PullRequest(id), name, "git-pull-request")
@@ -348,6 +354,13 @@ pub fn is_same_root_unit(one: &RootUnit, other: &RootUnit) -> bool {
 }
 
 pub fn root_of(index: &Index, thread: ThreadId) -> ThreadId {
+    if index
+        .threads
+        .get(&thread)
+        .is_some_and(crate::automations::is_unpromoted_run)
+    {
+        return thread;
+    }
     let parent = |id| index.threads.get(&id)?.summary.parent;
     std::iter::once(thread)
         .chain(ancestors(thread, parent))
@@ -630,6 +643,8 @@ pub struct Tabs {
     space_tabs: Vec<KeptSpaceTab>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     artifact_tabs: Vec<KeptArtifactTab>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    automation_tabs: Vec<KeptAutomationTab>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -730,6 +745,20 @@ struct KeptArtifactTab {
     id: LivingArtifactId,
     name: String,
     icon: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    place: Option<usize>,
+    #[serde(default)]
+    is_here: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_preview: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    in_split: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct KeptAutomationTab {
+    id: AutomationId,
+    name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     place: Option<usize>,
     #[serde(default)]
@@ -1692,6 +1721,7 @@ impl Tabs {
         let mut subthreads = Vec::with_capacity(self.subthreads.len());
         let mut space_tabs = vec![];
         let mut artifact_tabs = vec![];
+        let mut automation_tabs = vec![];
         for (idx, tab) in self.split.iter().enumerate() {
             match tab.key {
                 Key::Things => {}
@@ -1715,6 +1745,16 @@ impl Tabs {
                         in_split: true,
                     });
                 }
+                Key::Automation(id) => {
+                    automation_tabs.push(KeptAutomationTab {
+                        id,
+                        name: tab.name.clone(),
+                        place: Some(idx),
+                        is_here: self.split_at == Some(Key::Automation(id)),
+                        is_preview: self.is_preview(&Key::Automation(id)),
+                        in_split: true,
+                    });
+                }
                 _ => split.push(tab.clone()),
             }
         }
@@ -1725,7 +1765,8 @@ impl Tabs {
                         main.len()
                             + subthreads.len()
                             + space_tabs.iter().filter(|it| !it.in_split).count()
-                            + artifact_tabs.iter().filter(|it| !it.in_split).count(),
+                            + artifact_tabs.iter().filter(|it| !it.in_split).count()
+                            + automation_tabs.iter().filter(|it| !it.in_split).count(),
                     );
                     let is_here = self.main_at == Some(Key::Space(panel));
                     space_tabs.push(KeptSpaceTab {
@@ -1741,7 +1782,8 @@ impl Tabs {
                         main.len()
                             + subthreads.len()
                             + space_tabs.iter().filter(|it| !it.in_split).count()
-                            + artifact_tabs.iter().filter(|it| !it.in_split).count(),
+                            + artifact_tabs.iter().filter(|it| !it.in_split).count()
+                            + automation_tabs.iter().filter(|it| !it.in_split).count(),
                     );
                     let is_here = self.main_at == Some(Key::Artifact(id));
                     if let Some(tab) = self.main.iter().find(|t| t.key == Key::Artifact(id)) {
@@ -1749,6 +1791,26 @@ impl Tabs {
                             id,
                             name: tab.name.clone(),
                             icon: tab.icon.clone(),
+                            place,
+                            is_here,
+                            is_preview: false,
+                            in_split: false,
+                        });
+                    }
+                }
+                RootUnit::Tab(Key::Automation(id)) => {
+                    let place = Some(
+                        main.len()
+                            + subthreads.len()
+                            + space_tabs.iter().filter(|it| !it.in_split).count()
+                            + artifact_tabs.iter().filter(|it| !it.in_split).count()
+                            + automation_tabs.iter().filter(|it| !it.in_split).count(),
+                    );
+                    let is_here = self.main_at == Some(Key::Automation(id));
+                    if let Some(tab) = self.main.iter().find(|t| t.key == Key::Automation(id)) {
+                        automation_tabs.push(KeptAutomationTab {
+                            id,
+                            name: tab.name.clone(),
                             place,
                             is_here,
                             is_preview: false,
@@ -1805,6 +1867,7 @@ impl Tabs {
             active_subthread,
             space_tabs,
             artifact_tabs,
+            automation_tabs,
             ..Self::default()
         };
         let Some(current) = self.current().filter(|tab| tab.key != Key::Things) else {
@@ -1834,6 +1897,16 @@ impl Tabs {
                     id: *id,
                     name: current.name.clone(),
                     icon: current.icon.clone(),
+                    place: None,
+                    is_here: true,
+                    is_preview: false,
+                    in_split: false,
+                });
+            }
+            Key::Automation(id) => {
+                kept.automation_tabs.push(KeptAutomationTab {
+                    id: *id,
+                    name: current.name.clone(),
                     place: None,
                     is_here: true,
                     is_preview: false,
@@ -2025,6 +2098,43 @@ impl Tabs {
         }
         for its in artifact_tabs.into_iter().filter(|its| !its.in_split) {
             let tab = Tab::new(Key::Artifact(its.id), its.name, its.icon);
+            match its.place {
+                Some(place) => {
+                    let key = self.open_in_main_at_unit(tab, place);
+                    if its.is_here {
+                        main_at = Some(key.clone());
+                    }
+                }
+                None if !self.has_any(&tab.key) => self.open(tab),
+                None => {}
+            }
+        }
+        let automation_tabs = std::mem::take(&mut self.automation_tabs);
+        let mut split_automations: Vec<KeptAutomationTab> = automation_tabs
+            .iter()
+            .filter(|its| its.in_split)
+            .cloned()
+            .collect();
+        split_automations.sort_by_key(|its| its.place.unwrap_or(usize::MAX));
+        for its in split_automations {
+            let tab = Tab::new(Key::Automation(its.id), its.name, "clock");
+            if self.has_any(&tab.key)
+                || self.at.as_ref().is_some_and(|at| is_same_key(at, &tab.key))
+            {
+                continue;
+            }
+            let key = tab.key.clone();
+            let dest = its.place.unwrap_or(self.split.len()).min(self.split.len());
+            self.split.insert(dest, tab);
+            if its.is_here {
+                split_at = Some(key.clone());
+            }
+            if its.is_preview {
+                preview = Some(key);
+            }
+        }
+        for its in automation_tabs.into_iter().filter(|its| !its.in_split) {
+            let tab = Tab::new(Key::Automation(its.id), its.name, "clock");
             match its.place {
                 Some(place) => {
                     let key = self.open_in_main_at_unit(tab, place);

@@ -2,7 +2,9 @@ pub mod confirmation;
 mod permission;
 
 use crate::{
-    SubmitDialog, icon_tiles, keys, notifications,
+    SubmitDialog,
+    automations::form::AutomationForm,
+    icon_tiles, keys, notifications,
     picker::{self, Picking},
     question::DrawnQuestion,
     quick_open::{self, Search},
@@ -369,6 +371,8 @@ pub struct Dialog {
     pub title: String,
     pub text: String,
     question: Option<Box<Question>>,
+    pub automation_form: Option<Entity<AutomationForm>>,
+    pub automation_kicker: Option<String>,
     pub commands: Vec<(String, String)>,
     scroll: ScrollHandle,
     pub field: Option<Entity<InputState>>,
@@ -386,6 +390,8 @@ impl Dialog {
             title: title.into(),
             text: String::new(),
             question: None,
+            automation_form: None,
+            automation_kicker: None,
             commands: vec![],
             scroll: ScrollHandle::new(),
             field: None,
@@ -1830,6 +1836,51 @@ impl Shell {
             .into_any_element()
     }
 
+    pub fn open_create_automation(
+        &mut self,
+        owner: Option<meh_proto::thread::ThreadTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let index = &self.hub.read(cx).index;
+        if !meh_client::automations::is_enabled(index) {
+            return;
+        }
+        let allow_owner_pick = owner.is_none();
+        let owner = owner.or_else(|| {
+            meh_client::automations::available_owners(index)
+                .into_iter()
+                .next()
+                .map(|(t, _)| t)
+        });
+        let Some(owner) = owner else {
+            self.cant("Add a space or project first.", cx);
+            return;
+        };
+        self.make_way(window, cx);
+        let hub = self.hub.clone();
+        let form =
+            cx.new(|cx| AutomationForm::for_create(owner, allow_owner_pick, hub, window, cx));
+        let submit_form = form.clone();
+        let opened = self.next_opened();
+        let dialog = Dialog {
+            automation_form: Some(form.clone()),
+            button: "Create".to_owned(),
+            then: Rc::new(
+                move |_, _, _, cx| match submit_form.read(cx).to_create_input() {
+                    Ok(input) => {
+                        Answer::does(meh_link::api::automations::CreateAutomation { input })
+                    }
+                    Err(why) => Answer::Not(sentence(&why)),
+                },
+            ),
+            ..Dialog::new(Confirmation::new(opened), "New automation")
+        };
+        self.over = Some(Overlay::Dialog(dialog));
+        form.update(cx, |f, cx| f.focus_name(window, cx));
+        cx.notify();
+    }
+
     fn render_dialog(
         &self,
         dialog: &Dialog,
@@ -1838,42 +1889,91 @@ impl Shell {
     ) -> AnyElement {
         let its = &dialog.confirmation;
         its.is_drawn();
-        let width = match dialog.question.is_some() || its.is_review() {
-            false => px(400.),
-            true => px(480.),
+        let is_automation = dialog.automation_form.is_some();
+        let width = if is_automation {
+            px(460.)
+        } else if dialog.question.is_some() || its.is_review() {
+            px(480.)
+        } else {
+            px(400.)
         };
         let height = window.viewport_size().height;
-        let top = px(160.).min((height - px(400.)).max(AROUND_A_DIALOG));
-        let DrawnQuestion {
-            heading,
-            text,
-            details,
-            button,
-        } = match dialog.question.as_deref() {
-            Some(question) => {
-                let skills = self.requested_skills(its, question, cx);
-                DrawnQuestion::of(question, skills, window, cx)
-            }
-            None => DrawnQuestion::plain(&dialog.title, &dialog.text, &dialog.button, window, cx),
+        let top = if is_automation {
+            px(120.).min((height - px(460.)).max(AROUND_A_DIALOG))
+        } else {
+            px(120.)
         };
-        let commands = dialog.commands.iter().map(|(label, command)| {
-            div()
+        let (heading, body, agree) = if let Some(form) = &dialog.automation_form {
+            let look = look(cx);
+            let title_text = dialog.title.clone();
+            let heading = div()
                 .flex()
                 .flex_col()
-                .flex_none()
-                .gap(px(4.))
-                .pt(px(4.))
-                .pb(px(6.))
-                .child(ui::quiet(label.clone(), cx).text_size(px(12.)))
-                .child(self.command_box(command.clone(), cx))
-                .into_any_element()
-        });
-        let agree = its.agree(button);
-        let details: Vec<_> = details.into_iter().chain(commands).collect();
-        let has_details = !details.is_empty();
-        let text = text.map(|text| text.when(has_details, |text| text.pb(px(8.))));
-        let text = text.map(IntoElement::into_any_element);
-        let body: Vec<_> = text.into_iter().chain(details).collect();
+                .gap(px(2.))
+                .children(dialog.automation_kicker.as_ref().map(|kicker| {
+                    div()
+                        .text_size(px(12.))
+                        .text_color(look.quiet)
+                        .child(kicker.clone())
+                }))
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(look.text)
+                        .child(title_text),
+                );
+            let button = if its.is_review() {
+                dialog
+                    .question
+                    .as_deref()
+                    .map(|q| q.button.clone())
+                    .filter(|b| !b.is_empty())
+                    .unwrap_or_else(|| "Allow".to_owned())
+            } else {
+                dialog.button.clone()
+            };
+            (
+                heading,
+                vec![form.clone().into_any_element()],
+                its.agree(button),
+            )
+        } else {
+            let DrawnQuestion {
+                heading,
+                text,
+                details,
+                button,
+            } = match dialog.question.as_deref() {
+                Some(question) => {
+                    let skills = self.requested_skills(its, question, cx);
+                    DrawnQuestion::of(question, skills, window, cx)
+                }
+                None => {
+                    DrawnQuestion::plain(&dialog.title, &dialog.text, &dialog.button, window, cx)
+                }
+            };
+            let commands = dialog.commands.iter().map(|(label, command)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .gap(px(4.))
+                    .pt(px(4.))
+                    .pb(px(6.))
+                    .child(ui::quiet(label.clone(), cx).text_size(px(12.)))
+                    .child(self.command_box(command.clone(), cx))
+                    .into_any_element()
+            });
+            let agree = its.agree(button);
+            let details: Vec<_> = details.into_iter().chain(commands).collect();
+            let has_details = !details.is_empty();
+            let text = text.map(|text| text.when(has_details, |text| text.pb(px(8.))));
+            let text = text.map(IntoElement::into_any_element);
+            let body: Vec<_> = text.into_iter().chain(details).collect();
+            (heading.gap(px(8.)), body, agree)
+        };
+        let is_automation_review = is_automation && its.is_review();
         let box_ = ui::popup(cx)
             .focus_trap("over", &self.list_focus)
             .key_context("List Dialog")
@@ -1886,7 +1986,7 @@ impl Shell {
             .p(px(18.))
             .gap(px(8.))
             .max_h(tallest_dialog(top, height))
-            .child(heading.gap(px(8.)))
+            .child(heading)
             .when(!body.is_empty(), |popup| {
                 popup.child(dialog_body("details", body, &dialog.scroll, cx))
             })
@@ -1901,10 +2001,27 @@ impl Shell {
                 div()
                     .flex()
                     .flex_none()
-                    .justify_end()
+                    .when(is_automation_review, |row| row.justify_between())
+                    .when(!is_automation_review, |row| row.justify_end())
                     .gap(px(8.))
                     .pt(px(8.))
                     .children(match dialog.other.clone() {
+                        Other::Cancel if is_automation_review => {
+                            let leave = if its.waits || its.is_over() {
+                                "Close"
+                            } else {
+                                "Not now"
+                            };
+                            Some(ui::button("cancel", leave, Weight::Quiet, cx).on_click(
+                                cx.listener(move |shell, _, window, cx| {
+                                    if leave == "Not now" {
+                                        shell.decline_review(window, cx);
+                                    } else {
+                                        shell.dismiss(window, cx);
+                                    }
+                                }),
+                            ))
+                        }
                         Other::Cancel => {
                             let leave = if its.waits || its.is_over() {
                                 "Close"

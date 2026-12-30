@@ -1,5 +1,6 @@
 use super::{Dialog, Overlay, confirmation::Confirmation};
 use crate::{
+    automations::form::AutomationForm,
     page_keys::KeySource,
     question::only_skill,
     rows::{self, Row},
@@ -8,11 +9,16 @@ use crate::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
+    automations,
     permissions::{self, NEEDS_A_NEWER_APP, PermissionRow, PermissionStage},
     skills::details::Which,
 };
-use meh_link::api::permissions::{
-    GetPermission, PermissionQuestion, PermissionRequest, PermissionState, Question, RequestedSkill,
+use meh_link::api::{
+    automations::AutomationQuestionKind,
+    permissions::{
+        GetPermission, PermissionQuestion, PermissionRequest, PermissionState, Question,
+        RequestedSkill,
+    },
 };
 use meh_proto::id::{PermissionId, ThreadId};
 use std::{collections::BTreeSet, time::Instant};
@@ -280,9 +286,28 @@ impl Shell {
         if let (Some(question), Some(link), Some(of)) = (&question, &link, of) {
             return self.show_requested_skill(link, its, of, question.clone(), window, cx);
         }
+        let (automation_form, automation_kicker, dialog_title) =
+            if let Some(auto_q) = question.as_ref().and_then(|q| q.automation.as_ref()) {
+                let owner_name = automations::owner_name(&self.hub.read(cx).index, auto_q.owner);
+                let kicker = match &auto_q.kind {
+                    AutomationQuestionKind::Update { .. } => {
+                        format!("{owner_name} wants to update an automation")
+                    }
+                    _ => format!("{owner_name} wants to schedule an automation"),
+                };
+                let hub = self.hub.clone();
+                let auto_box = auto_q.clone();
+                let form = cx.new(|cx| AutomationForm::for_approval(auto_box, hub, window, cx));
+                let title = auto_q.name.clone();
+                (Some(form), Some(kicker), title)
+            } else {
+                (None, None, title)
+            };
         self.over = Some(Overlay::Dialog(Dialog {
             question: question.map(Box::new),
-            ..Dialog::new(its, title)
+            automation_form,
+            automation_kicker,
+            ..Dialog::new(its, dialog_title)
         }));
         self.list_focus.focus(window, cx);
         if is_unread {
@@ -415,25 +440,79 @@ impl Shell {
             .render(cx)
     }
 
+    pub fn decline_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let permission = self
+            .over
+            .as_ref()
+            .and_then(Overlay::confirmation)
+            .and_then(|c| c.review.as_ref())
+            .filter(|r| !r.is_over())
+            .map(|r| r.permission);
+        if let Some(permission) = permission {
+            self.hub.update(cx, |hub, cx| {
+                if hub.board.decline_permission(permission) {
+                    cx.notify();
+                }
+            });
+        }
+        self.dismiss(window, cx);
+    }
+
     pub fn answer_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let link = self.link(cx);
+        let (opened, has_failed) = match &self.over {
+            Some(over) => match over.confirmation() {
+                Some(its) => match &its.review {
+                    Some(review) => (its.opened, review.has_failed()),
+                    None => return,
+                },
+                None => return,
+            },
+            None => return,
+        };
+        if has_failed {
+            if let Some(over) = &mut self.over {
+                if let Some(its) = over.confirmation_mut() {
+                    its.trouble = None;
+                }
+                over.needs_a_new_look();
+            }
+            return self.load_permission(opened, window, cx);
+        }
+        let automation_form = match &self.over {
+            Some(Overlay::Dialog(dialog)) => dialog.automation_form.clone(),
+            _ => None,
+        };
+        let automation_edit = if let Some(form) = automation_form {
+            match form.read(cx).to_approval_edit() {
+                Ok(edit) => edit,
+                Err(why) => {
+                    if let Some(its) = self.over.as_mut().and_then(Overlay::confirmation_mut) {
+                        its.trouble = Some(sentence(&why));
+                    }
+                    cx.notify();
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let Some(over) = &mut self.over else { return };
         let Some(its) = over.confirmation_mut() else {
             return;
         };
-        let opened = its.opened;
         let Some(review) = &its.review else {
             return;
         };
-        if review.has_failed() {
-            its.trouble = None;
-            over.needs_a_new_look();
-            return self.load_permission(opened, window, cx);
-        }
         let Asked::Shown(asked) = &review.asked else {
             return;
         };
-        let approval = permissions::approval(review.permission, asked, &review.leaves_out);
+        let approval = permissions::approval_with_automation(
+            review.permission,
+            asked,
+            &review.leaves_out,
+            automation_edit,
+        );
         let Some((link, approval)) = link.zip(approval) else {
             return;
         };

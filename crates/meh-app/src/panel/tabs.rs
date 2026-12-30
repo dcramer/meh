@@ -56,7 +56,11 @@ pub(crate) enum ExistingSiblingTab {
 
 fn is_cross_thread_shared_key(key: &Key) -> bool {
     match key {
-        Key::Artifact(_) | Key::Space(_) | Key::Page(_) | Key::PullRequest(_) => true,
+        Key::Artifact(_)
+        | Key::Automation(_)
+        | Key::Space(_)
+        | Key::Page(_)
+        | Key::PullRequest(_) => true,
         Key::File(path) | Key::Picture(path) => path.trim().starts_with('/'),
         _ => false,
     }
@@ -387,7 +391,7 @@ impl Shell {
         }
     }
 
-    pub(super) fn open_tab_where(
+    pub(crate) fn open_tab_where(
         &mut self,
         tab: Tab,
         in_tab: bool,

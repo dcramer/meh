@@ -116,6 +116,7 @@ fn before_you_type(
     let mut open: Vec<_> = open
         .filter(|(_, listed)| listed.summary.archived.is_none())
         .filter(|(_, listed)| spaces::is_shown(index, listed.target))
+        .filter(|(_, listed)| !crate::automations::is_unpromoted_run(listed))
         .collect();
     open.sort_unstable_by_key(|(id, listed)| Reverse((listed.summary.last_active_ms, **id)));
     let recent = open.into_iter().take(MOST_THREADS);
@@ -126,6 +127,7 @@ fn before_you_type(
         Some(Place::NewThread),
         has_chats.then_some(Place::NewChat),
         can_create(index).then_some(Place::NewSpace),
+        crate::automations::is_enabled(index).then_some(Place::Automations),
         Some(Place::Notifications),
         Some(Place::Activity),
         Some(Place::AddComputer),
@@ -166,6 +168,7 @@ fn threads_named(index: &Index, looking: &Looking, read: &Typed, now: u64) -> Ve
     }
     let all = looking.knows(index).all();
     let all = all.filter(|(_, its)| spaces::is_shown(index, its.target));
+    let all = all.filter(|(_, its)| !crate::automations::is_unpromoted_run(its));
     let all = all.filter(|(_, its)| read.target.is_none_or(|only| its.target == only));
     let matches = all.filter_map(|(id, listed)| {
         let SearchMatch { score, recent } = title_fits(&index.state, &read.words, listed)?;
@@ -288,6 +291,7 @@ fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
     };
     let chat = (!state.chats.is_empty()).then_some(Place::NewChat);
     let space = can_create(index).then_some(Place::NewSpace);
+    let automations = crate::automations::is_enabled(index).then_some(Place::Automations);
     let projects = state.projects.keys();
     let projects = projects.flat_map(|&id| [Place::Project(id), Place::ProjectSettings(id)]);
     let doing = [
@@ -312,6 +316,7 @@ fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
     let all = chat
         .into_iter()
         .chain(space)
+        .chain(automations)
         .chain(projects)
         .chain(doing)
         .map(plain);
@@ -341,6 +346,7 @@ pub(super) fn name(index: &Index, place: Place) -> String {
         Place::NewChat => "New chat".into(),
         Place::NewSpace => "New space".into(),
         Place::Notifications => "Inbox".into(),
+        Place::Automations => "Automations".into(),
         Place::Activity => "Activity".into(),
         Place::AddProject => "Add a project".into(),
         Place::NewProject => "New project".into(),

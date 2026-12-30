@@ -458,6 +458,11 @@ impl Shell {
             }
             CardEvent::OpenChanges(path) => self.open_changes(path, false, window, cx),
             CardEvent::DeleteSpace(space) => self.delete_space(*space, window, cx),
+            CardEvent::CloseAutomation(id) => {
+                let key = Key::Automation(*id);
+                self.close_split_tab(&key, window, cx);
+                self.close_main_tab(&key, window, cx);
+            }
             CardEvent::OpenThread(thread) => self.go(At::Thread(*thread), window, cx),
             CardEvent::OpenLink(url) => self.open_link(url, window, cx),
             CardEvent::OpenExtensionSettings(id) => {

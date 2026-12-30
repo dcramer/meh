@@ -1,4 +1,5 @@
 mod agent;
+mod automations;
 mod fixtures;
 mod folder;
 #[cfg(test)]
@@ -25,6 +26,7 @@ pub fn parse_link(text: &str) -> Option<Scenario> {
     name.parse().ok()
 }
 
+use automations::AutomationContents;
 use fixtures::{Seed, ThreadLog};
 use meh_client::{
     link::{BoxFuture, Fake, Link, Pretends, Since, Told, unavailable},
@@ -132,6 +134,7 @@ struct World {
     flags: Vec<FlagEntry>,
     permissions: Permissions,
     spaces: SpaceContents,
+    automations: AutomationContents,
     offline: Option<String>,
     refused: Option<String>,
     is_suspended: bool,
@@ -154,6 +157,7 @@ impl World {
             flags: seed.flags,
             permissions: seed.permissions,
             spaces: seed.spaces,
+            automations: seed.automations,
             offline: seed.initial_offline,
             refused: seed.initial_refused,
             is_suspended: seed.is_suspended,
@@ -710,6 +714,9 @@ impl Mock {
             }
             PinThread::NAME => {
                 let asked: PinThread = parse(body)?;
+                if asked.pinned {
+                    automations::promote_if_unpromoted(&mut world, asked.thread);
+                }
                 drop(world);
                 self.append_event(
                     asked.thread,
@@ -858,6 +865,10 @@ impl Mock {
                 drop(world);
                 self.handle_space_ask(name, body)
             }
+            _ if automations::handles(name) => {
+                drop(world);
+                self.handle_automation_ask(name, body)
+            }
             _ => {
                 drop(world);
                 self.handle_thread_ask(name, body)
@@ -966,6 +977,7 @@ impl Mock {
                     reply_to,
                     ..
                 } = parse(body)?;
+                automations::promote_if_unpromoted(&mut self.lock(), thread);
                 let goal = goal::set_by(&content).map(str::to_owned);
                 self.says(thread, content, Some(id), reply_to);
                 if let Some(text) = goal {

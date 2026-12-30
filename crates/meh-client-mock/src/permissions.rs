@@ -1,8 +1,9 @@
-use super::{LATER, Mock, Pacing, World, fixtures::ThreadLog, parse, reply, skills};
+use super::{LATER, Mock, Pacing, World, automations, fixtures::ThreadLog, parse, reply, skills};
 use meh_client::link::{Told, unavailable};
 use meh_link::{
     api::{
         Endpoint as _, ErrorCode, News,
+        automations::AutomationQuestion,
         permissions::{
             ApprovalAnswer, ApprovePermission, Asked, Asker, ChangedPermission, DeclinePermission,
             FORMAT, GetPermission, Line, PermissionQuestion, PermissionRequest, PermissionState,
@@ -37,6 +38,7 @@ enum Goes {
 enum AsksFor {
     Extension,
     Skills(&'static [&'static [&'static str]]),
+    Automation,
 }
 
 pub(super) struct Asks {
@@ -371,6 +373,7 @@ pub(super) fn threads(
                         format!("Can you install the {name} extension from acme/tools?")
                     }
                     AsksFor::Skills(_) => format!("Can you add {name} from {REPOSITORY}?"),
+                    AsksFor::Automation => format!("Can you schedule {name}?"),
                 }),
                 device: Some(app),
                 queued: false,
@@ -395,6 +398,9 @@ pub(super) fn threads(
                         "{} needs your permission to turn on {name} from {REPOSITORY}.",
                         agent()
                     ),
+                    AsksFor::Automation => {
+                        format!("{} wants to schedule {name}.", agent())
+                    }
                 },
             ),
             EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
@@ -459,6 +465,7 @@ impl Sample {
                 };
                 asked
             }
+            AsksFor::Automation => question(name, title),
         };
         (self.change)(&mut request, &mut question);
         Asks {
@@ -496,6 +503,7 @@ impl Asks {
                 (now + 1 < versions.len())
                     .then(|| question_about_skills(versions, now + 1, &asker.thread_title))
             }
+            AsksFor::Automation => None,
         }
     }
 
@@ -522,6 +530,13 @@ impl Asks {
                 title.trim_start_matches("Add ").to_owned()
             }
             AsksFor::Skills(_) => format!("{} from {REPOSITORY}", in_words(&chosen)),
+            AsksFor::Automation => self
+                .question
+                .question
+                .automation
+                .as_ref()
+                .map(|a| a.name.clone())
+                .unwrap_or_else(|| self.request.title.clone()),
         }
     }
 
@@ -529,7 +544,51 @@ impl Asks {
         match self.asks_for {
             AsksFor::Extension => ["Adding", "You added", "You didn't add"],
             AsksFor::Skills(_) => ["Turning on", "You turned on", "You didn't turn on"],
+            AsksFor::Automation => ["Scheduling", "You scheduled", "You didn't schedule"],
         }
+    }
+}
+
+pub(super) fn automation_asks(
+    thread: ThreadId,
+    auto_q: AutomationQuestion,
+    owner_name: &str,
+    now: u64,
+) -> Asks {
+    let title = format!("Schedule {}?", auto_q.name);
+    let question = Question {
+        title: title.clone(),
+        text: format!("{owner_name} wants to schedule an automation."),
+        button: "Allow".into(),
+        asker: Some(Asker {
+            agent: agent().into(),
+            thread_title: owner_name.to_owned(),
+        }),
+        automation: Some(Box::new(auto_q)),
+        ..Question::default()
+    };
+    let format = question.format();
+    let request = PermissionRequest {
+        thread,
+        state: PermissionState::Waiting,
+        scopes: ["admin".to_owned()].into(),
+        format,
+        title,
+        says: format!("{owner_name} wants to schedule an automation"),
+        trouble: None,
+        where_to_answer: "Review it in the desktop app.".into(),
+        asked_ms: now.saturating_sub(5 * MINUTE),
+    };
+    Asks {
+        request,
+        question: PermissionQuestion {
+            format,
+            question,
+            hash: "automation-v1".into(),
+        },
+        asks_for: AsksFor::Automation,
+        goes: Goes::Well,
+        fails_to_read: false,
     }
 }
 
@@ -742,7 +801,7 @@ impl Mock {
                     hash,
                     format,
                     leaves_out,
-                    automation: _,
+                    automation,
                 } = parse(body)?;
                 let mut world = self.lock();
                 let asks = world.permissions.get_mut(&permission);
@@ -768,7 +827,16 @@ impl Mock {
                 if !asks.can_leave_out(&leaves_out) {
                     return Err(unavailable());
                 }
-                let (what, [doing, done, _]) = (asks.what(&leaves_out), asks.verbs());
+                let auto_question = asks.question.question.automation.clone();
+                let (mut what, [doing, done, _]) = (asks.what(&leaves_out), asks.verbs());
+                if let Some(auto_q) = auto_question {
+                    what = automations::apply_approved_automation(
+                        &mut world,
+                        &auto_q,
+                        automation.as_deref(),
+                    )?;
+                }
+                let asks = world.permissions.get_mut(&permission).unwrap();
                 asks.request.state = PermissionState::Approved;
                 asks.request.says = "You allowed this".into();
                 asks.request.title = format!("{doing} {what}");

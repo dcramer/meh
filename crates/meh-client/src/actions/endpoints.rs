@@ -12,6 +12,10 @@ use meh_link::{
     api::{
         Endpoint, Hidden, Index, SpaceSummary,
         agents::InstallAgent,
+        automations::{
+            CreateAutomation, DeleteAutomation, DismissAutomationFindings, GetAutomation,
+            ListAutomationRuns, RunAutomation, UpdateAutomation,
+        },
         connectors::{
             AddConnector, FinishSignIn, SetConnectorKey, SignOut, StartSignIn, TryConnector,
         },
@@ -134,6 +138,9 @@ impl Repeats for CreateSpace {}
 impl Repeats for DeleteSpace {}
 impl Repeats for PutSpaceBrief {}
 impl Repeats for UpdateSpace {}
+impl Repeats for UpdateAutomation {}
+impl Repeats for DeleteAutomation {}
+impl Repeats for DismissAutomationFindings {}
 
 fn change_it_on(index: &Index, device: DeviceId) -> String {
     format!("change it on {}", index.state.device_name(device))
@@ -169,14 +176,23 @@ acts! {
         same by it.agent;
     CheckExtension: |it, index| format!("check {}", index.state.device_name(it.device)),
         same by it;
+    CreateAutomation: |it, index| format!("create automation {}", it.input.name.trim()),
+        makes old ListAutomationRuns;
     CreateSpace: |it, index| "create that space",
         same by it.id,
         updates space it.id => |summary| Some(summary.clone()),
         again within FOR_A_DROP;
     CheckSkills: |it, index| "check for updates",
         same by it.repository;
+    DeleteAutomation: |it, index| "delete that automation",
+        same by it.automation,
+        makes old GetAutomation and ListAutomationRuns,
+        again within FOR_A_DROP;
     DeleteSpace: |it, index| format!("delete {}", space_named(index, it.space)),
         same by it.space,
+        again within FOR_A_DROP;
+    DismissAutomationFindings: |it, index| "dismiss automation findings",
+        makes old ListAutomationRuns,
         again within FOR_A_DROP;
     FinishChatGptSignIn: |it, index| "sign in to ChatGPT",
         again within FOR_A_DROP,
@@ -200,6 +216,9 @@ acts! {
     RemoveRepository: |it, index| format!("remove {}", it.repository),
         same by it.repository,
         makes old GetExtensions and GetExtension;
+    RunAutomation: |it, index| "run that automation",
+        same by it.automation,
+        makes old GetAutomation and ListAutomationRuns;
     SendAgentSignInCode: |it, index| "send that code";
     SetConnectorKey: |it, index| format!("save {}", it.name),
         replaces (it.connector, &it.name);
@@ -231,6 +250,10 @@ acts! {
     TurnAway: |it, index| "turn that device away",
         same by it.device;
     TypeCode: |it, index| "let that device in";
+    UpdateAutomation: |it, index| "update that automation",
+        makes old GetAutomation and ListAutomationRuns,
+        answers GetAutomation { automation: it.automation },
+        again within FOR_A_DROP;
     UpdateCommand: |it, index| format!("update {}", it.command),
         same by it;
     UpdateSpace: |it, index| format!("change {}", space_named(index, it.space)),

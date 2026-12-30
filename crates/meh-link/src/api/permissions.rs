@@ -12,7 +12,7 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 3;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -538,6 +538,11 @@ mod tests {
 
     #[test]
     fn this_version_can_show_every_part_there_is() {
+        use crate::api::automations::{
+            ApprovedEnvelope, AutomationQuestionKind, AutomationSchedule, ReportMode,
+        };
+        use crate::shared::Where;
+        use meh_proto::{id::SpaceId, thread::ThreadTarget};
         let line = Line::default();
         let question = Question {
             extensions: vec![Asked {
@@ -548,6 +553,29 @@ mod tests {
             source: Some(Source::default()),
             asker: Some(Asker::default()),
             skills: vec![RequestedSkill::default()],
+            automation: Some(Box::new(AutomationQuestion {
+                kind: AutomationQuestionKind::Create,
+                owner: ThreadTarget::Space(SpaceId::made_at(1)),
+                name: "Daily check".to_owned(),
+                prompt: "Check CI".to_owned(),
+                schedule: AutomationSchedule::Interval {
+                    every_ms: 3_600_000,
+                },
+                active_hours: None,
+                envelope: ApprovedEnvelope {
+                    min_interval_ms: 3_600_000,
+                    active_hours: None,
+                    timezone: "UTC".to_owned(),
+                    profile: None,
+                    model: None,
+                    effort: None,
+                    on: Where::Anywhere,
+                    target_project: None,
+                    allow_pay_per_use: false,
+                    report_mode: ReportMode::QuietUnlessFindings,
+                },
+                enabled: true,
+            })),
             ..Question::default()
         };
         assert_eq!(question.format(), FORMAT);
@@ -555,13 +583,13 @@ mod tests {
     }
 
     #[test]
-    fn an_automation_question_needs_format_3_while_format_stays_2_in_slice_1() {
+    fn an_automation_question_uses_format_3_and_can_be_approved() {
         use crate::api::automations::{
             ApprovedEnvelope, AutomationQuestionKind, AutomationSchedule, ReportMode,
         };
         use crate::shared::Where;
         use meh_proto::{id::SpaceId, thread::ThreadTarget};
-        assert_eq!(FORMAT, 2);
+        assert_eq!(FORMAT, 3);
         let question = Question {
             automation: Some(Box::new(AutomationQuestion {
                 kind: AutomationQuestionKind::Create,
@@ -592,6 +620,6 @@ mod tests {
         let mut its = request();
         its["format"] = json!(question.format());
         let its: PermissionRequest = serde_json::from_value(its).unwrap();
-        assert_eq!(its.may_approve(|_| true), MayApprove::NeedsANewerApp);
+        assert_eq!(its.may_approve(|_| true), MayApprove::Yes);
     }
 }

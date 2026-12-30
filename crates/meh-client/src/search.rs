@@ -242,7 +242,9 @@ impl Looking {
         let mut said: Vec<_> = hits
             .filter_map(|hit| {
                 let listed = self.knows(index).get(hit.thread)?;
-                if crate::spaces::is_hidden(index, listed.target) {
+                if crate::spaces::is_hidden(index, listed.target)
+                    || crate::automations::is_unpromoted_run(listed)
+                {
                     return None;
                 }
                 let line = Quoted::of(index, listed, &hit.best, now);

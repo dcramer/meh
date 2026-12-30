@@ -1,3 +1,4 @@
+use super::automations::AutomationContents;
 use super::permissions::Permissions;
 use super::spaces::SpaceContents;
 use super::{keys, screen};
@@ -72,10 +73,11 @@ pub enum Scenario {
     Parts,
     Permissions,
     Spaces,
+    Automations,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Typical,
         Self::Empty,
         Self::Offline,
@@ -88,6 +90,7 @@ impl Scenario {
         Self::Parts,
         Self::Permissions,
         Self::Spaces,
+        Self::Automations,
     ];
 
     pub fn name(self) -> &'static str {
@@ -104,6 +107,7 @@ impl Scenario {
             Self::Parts => "parts",
             Self::Permissions => "permissions",
             Self::Spaces => "spaces",
+            Self::Automations => "automations",
         }
     }
 }
@@ -184,6 +188,7 @@ pub struct Seed {
     pub flags: Vec<FlagEntry>,
     pub(super) permissions: Permissions,
     pub(super) spaces: SpaceContents,
+    pub(super) automations: AutomationContents,
     pub initial_offline: Option<String>,
     pub initial_refused: Option<String>,
     pub is_suspended: bool,
@@ -310,6 +315,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             flags: vec![],
             permissions: Permissions::new(),
             spaces: SpaceContents::default(),
+            automations: AutomationContents::default(),
             initial_offline: None,
             initial_refused: None,
             is_suspended: false,
@@ -1421,7 +1427,8 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
         history.sort_by_key(|it| std::cmp::Reverse(it.at_ms));
     }
     let mut spaces = SpaceContents::default();
-    if scenario == Scenario::Spaces {
+    let mut automations = AutomationContents::default();
+    if matches!(scenario, Scenario::Spaces | Scenario::Automations) {
         let made = super::spaces::threads(
             &mut index,
             [gateway_id, studio_id, home_id],
@@ -1433,6 +1440,31 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
         for (thread, log) in made.threads {
             index.threads.insert(thread, log.listed());
             threads.insert(thread, log);
+        }
+    }
+    if scenario == Scenario::Automations {
+        let seeded = super::automations::seed(
+            &mut index,
+            gateway_id,
+            api_id,
+            (primary_profile, &primary_choice),
+            now,
+        );
+        automations = seeded.contents;
+        for (thread, log, meta) in seeded.threads {
+            let mut listed = log.listed();
+            listed.automation = Some(meta);
+            index.threads.insert(thread, listed);
+            threads.insert(thread, log);
+        }
+        if let Some((perm_id, thread_id, auto_q, owner_name)) = seeded.permission {
+            let asks = super::permissions::automation_asks(thread_id, auto_q, &owner_name, now);
+            index.permissions.insert(perm_id, asks.request().clone());
+            permissions.insert(perm_id, asks);
+            let open = index.open_permission(thread_id);
+            if let Some(listed) = index.threads.get_mut(&thread_id) {
+                listed.asks_permission(open);
+            }
         }
     }
     let updates = match scenario {
@@ -1486,6 +1518,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
         flags,
         permissions,
         spaces,
+        automations,
         initial_offline,
         initial_refused,
         is_suspended: scenario == Scenario::Suspended,

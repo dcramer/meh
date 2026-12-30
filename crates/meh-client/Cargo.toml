@@ -20,7 +20,9 @@ test = []
 [dependencies]
 base64.workspace = true
 flate2.workspace = true
+jiff.workspace = true
 markdown = "1"
+meh-automations.workspace = true
 meh-link.workspace = true
 meh-pages.workspace = true
 meh-proto.workspace = true

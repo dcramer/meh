@@ -1,5 +1,6 @@
 use crate::{
     addresses::{self, Addresses},
+    automations::{self, AutomationFindingRow},
     blocks::{self, decode},
     client_state::{Changed, ClientState, Ended},
     conversation_status::{AwaitedThread, OnPage, OutOfReach},
@@ -51,7 +52,10 @@ use meh_proto::{
         frame::{Hosts, policy},
     },
     event::{Awaited, Event, EventKind, Live, Step},
-    id::{DeviceId, EditId, MessageId, PermissionId, QuestionId, SecretRequestId, ThreadId},
+    id::{
+        AutomationId, AutomationRunId, DeviceId, EditId, MessageId, PermissionId, QuestionId,
+        SecretRequestId, ThreadId,
+    },
     pr_card_view::PrCardView,
     thread::Does,
     widget::Widget,
@@ -164,6 +168,10 @@ pub enum Wants {
         typed: String,
     },
     ReviewPermission(PermissionId),
+    DiscussAutomationFinding(AutomationRunId),
+    DismissAutomationFinding(AutomationRunId),
+    PauseAutomation(AutomationId),
+    EditAutomation(AutomationId),
     Thread(ThreadId),
     ThreadThing {
         thread: ThreadId,
@@ -717,6 +725,7 @@ pub struct Conversation<V> {
     awaited_threads: BTreeMap<ThreadId, AwaitedThread>,
     held: Option<(ThreadId, Option<Held>)>,
     permissions: Option<(ThreadId, Vec<PermissionRow>)>,
+    automation_findings: Option<(ThreadId, Vec<AutomationFindingRow>)>,
     absent: Option<(ThreadId, Option<Absent>)>,
     only: Option<(BlockRef, Block)>,
     only_file: Option<String>,
@@ -833,6 +842,7 @@ impl<V: View> Conversation<V> {
             awaited_threads: BTreeMap::new(),
             held: None,
             permissions: None,
+            automation_findings: None,
             absent: None,
             only: None,
             only_file: None,
@@ -1033,6 +1043,7 @@ impl<V: View> Conversation<V> {
         self.tell_subthreads();
         self.tell_held();
         self.tell_permissions();
+        self.tell_automation_findings();
         self.tell_absent();
         self.tell_answering();
     }
@@ -1156,6 +1167,13 @@ impl<V: View> Conversation<V> {
         }
     }
 
+    fn tell_automation_findings(&self) {
+        if let Some((thread, rows)) = &self.automation_findings {
+            let thread = *thread;
+            self.tell(&WebviewMessage::AutomationFindings { thread, rows });
+        }
+    }
+
     fn tell_absent(&self) {
         if let Some((thread, absent)) = &self.absent {
             self.tell(&WebviewMessage::Absent {
@@ -1234,6 +1252,12 @@ impl<V: View> Conversation<V> {
         if self.permissions != permissions {
             self.permissions = permissions;
             self.tell_permissions();
+        }
+        let finding_rows = automations::findings_for_thread(index, board.this_app(), thread);
+        let automation_findings = Some((thread, finding_rows));
+        if self.automation_findings != automation_findings {
+            self.automation_findings = automation_findings;
+            self.tell_automation_findings();
         }
         let absent = Some((thread, unavailable::of(board, thread)));
         if self.absent != absent {
@@ -2692,6 +2716,11 @@ impl<V: View> Conversation<V> {
                 }
                 return None;
             }
+            WebviewCall::OpenAutomationRun { thread: run_thread } => Wants::Thread(run_thread),
+            WebviewCall::DiscussAutomationFinding { run } => Wants::DiscussAutomationFinding(run),
+            WebviewCall::DismissAutomationFinding { run } => Wants::DismissAutomationFinding(run),
+            WebviewCall::PauseAutomation { automation } => Wants::PauseAutomation(automation),
+            WebviewCall::EditAutomation { automation } => Wants::EditAutomation(automation),
             WebviewCall::NeedEvents { after } => {
                 let is_missing = |event: &&Event| event.seq > after;
                 let missed = |copy: &Copy| {

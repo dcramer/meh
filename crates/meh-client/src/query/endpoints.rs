@@ -31,6 +31,7 @@ use meh_link::{
     api::{
         Index,
         activity::GetActivity,
+        automations::{GetAutomation, ListAutomationRuns},
         background_jobs::{JobKey, JobKind},
         connectors::{GetConnector, GetOffers},
         devices::GetLoad,
@@ -141,6 +142,38 @@ known! {
     GetAccounts: |it, index| {
         let device = index.device(it.device);
         Version::newest_of((device.is_online(), device.agents_here()))
+    }, kept: false;
+    GetAutomation: |it, index| {
+        let its = index.automations.get(&it.automation);
+        Version::newest_of((
+            index.state.advanced.automations,
+            its.map(|a| {
+                (
+                    a.definition_rev,
+                    a.enabled,
+                    a.paused_reason,
+                    a.next_run_ms,
+                    a.active_run,
+                    a.last_started_at_ms,
+                    a.last_status,
+                    a.consecutive_failures,
+                )
+            }),
+        ))
+    };
+    ListAutomationRuns: |it, index| {
+        let its = index.automations.get(&it.automation);
+        let findings: Vec<_> = index
+            .automation_findings
+            .iter()
+            .filter(|(_, f)| f.automation_id == it.automation)
+            .map(|(id, f)| (*id, f.status, f.promoted_at_ms))
+            .collect();
+        Version::newest_of((
+            index.state.advanced.automations,
+            its.map(|a| (a.active_run, a.last_started_at_ms, a.last_status, a.definition_rev)),
+            findings,
+        ))
     }, kept: false;
     GetCloneFolders: |it, index| Version::newest_of(index.device(it.device).is_online()),
         kept: false;

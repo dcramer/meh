@@ -121,6 +121,9 @@ async fn update_automation(
         detail.definition = updated_def;
         detail.definition_rev = detail.definition_rev.saturating_add(1);
         detail.progress.updated_at_ms = now;
+        if asked.patch.clear_state {
+            detail.progress.state_json = None;
+        }
         if detail.definition.enabled {
             if !was_enabled {
                 detail.progress.consecutive_failures = 0;

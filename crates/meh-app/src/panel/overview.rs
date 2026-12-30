@@ -73,6 +73,7 @@ impl Shell {
         let is_a_space = space.is_some();
         let space_has_files_panel = space.as_ref().is_some_and(|(_, its)| !its.unavailable);
         let space_docs = self.render_space_documents(window, cx);
+        let space_automations = self.render_space_automations(window, cx);
         let (space_files, show_files_button) = self.render_space_files(window, cx);
         let space_projects = self.render_space_projects(cx);
         let hidden_file_tool = space_has_files_panel
@@ -116,6 +117,7 @@ impl Shell {
                 if is_a_space {
                     body.children(space_docs)
                         .children(subthreads)
+                        .children(space_automations)
                         .children(space_files)
                         .children(space_projects)
                         .children(only_its_own)
@@ -479,6 +481,184 @@ impl Shell {
                 card.on_drag(drag, self.tab_drag_constructor(cx))
             })
             .into_any_element()
+    }
+
+    fn render_space_automations(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (space, _) = self.space_shown(cx)?;
+        let owner = meh_proto::thread::ThreadTarget::Space(space);
+        let (shown, items) = {
+            let hub = self.hub.read(cx);
+            let shown = meh_client::automations::is_shown_for_owner(&hub.index, owner);
+            let items: Vec<(meh_link::api::automations::AutomationSummary, String)> = if shown {
+                let now = now_ms();
+                meh_client::automations::for_owner(&hub.index, owner)
+                    .into_iter()
+                    .map(|a| {
+                        let sub = if a.enabled {
+                            let next = meh_client::automations::format_next_run(
+                                a.next_run_ms,
+                                now,
+                                &a.timezone,
+                            );
+                            match (&a.schedule, next) {
+                                (
+                                    meh_link::api::automations::AutomationSchedule::Interval {
+                                        every_ms,
+                                    },
+                                    Some(next),
+                                ) => {
+                                    let cadence =
+                                        meh_client::automations::format_duration_short(*every_ms);
+                                    format!("{cadence} · {next}")
+                                }
+                                (_, Some(next)) => {
+                                    let cadence = meh_client::automations::describe_cadence(
+                                        &a.schedule,
+                                        &a.timezone,
+                                    );
+                                    format!("{cadence} · {next}")
+                                }
+                                (_, None) => meh_client::automations::describe_cadence(
+                                    &a.schedule,
+                                    &a.timezone,
+                                ),
+                            }
+                        } else if let Some(reason) = a.paused_reason {
+                            meh_client::automations::describe_paused_reason(
+                                reason,
+                                a.paused_error.as_deref(),
+                            )
+                        } else {
+                            "Paused".to_owned()
+                        };
+                        (a.clone(), sub)
+                    })
+                    .collect()
+            } else {
+                vec![]
+            };
+            (shown, items)
+        };
+        if !shown {
+            return None;
+        }
+        let look = look(cx);
+        let add = ui::button_named(
+            "space-automations-new",
+            "New space automation",
+            "+ New",
+            Weight::Quiet,
+            cx,
+        )
+        .h(px(22.))
+        .px(px(6.))
+        .text_size(px(12.))
+        .text_color(look.quiet)
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.open_create_automation(Some(owner), window, cx);
+        }));
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(ui::label("Automations", cx))
+            .child(add);
+
+        let rows: Vec<AnyElement> = if items.is_empty() {
+            vec![
+                div()
+                    .px(px(4.))
+                    .text_size(px(12.))
+                    .text_color(look.faint)
+                    .child("No automations yet.")
+                    .into_any_element(),
+            ]
+        } else {
+            items
+                .into_iter()
+                .enumerate()
+                .map(|(idx, (summary, sub))| {
+                    let attention = meh_client::automations::needs_attention(&summary);
+                    let dot_color = if attention {
+                        look.failed
+                    } else if summary.enabled {
+                        look.added
+                    } else {
+                        look.faint
+                    };
+                    let tab = Tab::automation(&summary);
+                    let drag = self.make_dragged_tab(
+                        tab.clone(),
+                        DragFrom::Overview,
+                        None,
+                        None,
+                        window,
+                        cx,
+                    );
+                    let name = summary.name.clone();
+                    div()
+                        .id(("space-automation", idx))
+                        .role(Role::Button)
+                        .named(name.clone())
+                        .tab_index(0)
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .px(px(8.))
+                        .py(px(6.))
+                        .rounded(px(7.))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(look.hover))
+                        .ring(look.focus)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(7.))
+                                .child(div().size(px(7.)).rounded_full().bg(dot_color).flex_none())
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(look.text)
+                                        .child(name),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .pl(px(14.))
+                                .text_size(px(11.))
+                                .text_color(if attention { look.failed } else { look.quiet })
+                                .truncate()
+                                .child(sub),
+                        )
+                        .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                            let in_tab = event.modifiers().secondary(cx);
+                            shell.open_tab_where(tab.clone(), in_tab, window, cx);
+                        }))
+                        .when_some(drag, |row, drag| {
+                            row.on_drag(drag, self.tab_drag_constructor(cx))
+                        })
+                        .into_any_element()
+                })
+                .collect()
+        };
+
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(header)
+                .children(rows)
+                .into_any_element(),
+        )
     }
 
     fn render_space_files(

@@ -141,6 +141,7 @@ pub(crate) async fn execute(host: &dyn AutomationHost, arguments: Value) -> Resu
         report_mode: input.report_mode,
         enabled: input.enabled,
         complete: input.complete,
+        clear_state: false,
     };
     match host.propose_update(input.automation_id, patch).await? {
         AutomationUpdateOutcome::Applied { detail } => serde_json::to_string_pretty(&detail)

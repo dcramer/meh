@@ -1,4 +1,4 @@
-import type { AgentActivity, Data, Block, Card, Event, EventKind, Held, Made, Names, PermissionRow, ScreenRef, SubthreadNow, Summary, Usage, WaitingItem, Widget, WorkflowAgent, WorkflowProgress, WorkflowStep } from "../src/proto.ts";
+import type { AgentActivity, AutomationFindingRow, Data, Block, Card, Event, EventKind, Held, Made, Names, PermissionRow, ScreenRef, SubthreadNow, Summary, Usage, WaitingItem, Widget, WorkflowAgent, WorkflowProgress, WorkflowStep } from "../src/proto.ts";
 import { boardPage, boardStill, layers } from "./board.ts";
 import { pawn } from "./model.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
@@ -13,6 +13,7 @@ export interface Scene {
   subthreads?: Record<string, SubthreadNow>;
   held?: Held;
   permissions?: PermissionRow[];
+  automationFindings?: AutomationFindingRow[];
   widgets?: Record<string, Widget>;
   workflow?: { task: string; progress: WorkflowProgress };
   then?: EventKind[];
@@ -945,6 +946,40 @@ export function scenes(now: number): Record<string, Scene> {
         [6, { kind: "turn_finished", outcome: "finished", usage }],
       ], now),
       permissions: [],
+    },
+    automationFindings: {
+      ...scene("Launch", [
+        [30, { kind: "user_message", id: "m1", device: DESK, content: text("Check Sentry and open PRs every hour during work hours on Haiku, and stay quiet unless something breaks.") }],
+        [29, { kind: "turn_started" }],
+        [28, { kind: "agent_message", id: "m2", content: text("Scheduled. I'll only surface findings when a new Sentry issue or CI failure shows up.") }],
+        [28, { kind: "turn_finished", outcome: "finished", usage }],
+      ] as Line[], now),
+      automationFindings: [
+        {
+          id: "run-1",
+          automationId: "auto-1",
+          automationName: "Hourly Sentry & PR health check",
+          threadId: "t-run-1",
+          isError: false,
+          statusLabel: "Reported",
+          summary: "MEH-4182: IconLoader::finish panic on reconnect (14 events in the last hour).",
+          atMs: now - 12 * 60_000,
+          isPaused: false,
+          canManage: true,
+        },
+        {
+          id: "run-2",
+          automationId: "auto-2",
+          automationName: "CI flake monitor",
+          threadId: null,
+          isError: true,
+          statusLabel: "Skipped (needs attention)",
+          summary: "Paused: pinned profile signed out.",
+          atMs: now - 45 * 60_000,
+          isPaused: true,
+          canManage: true,
+        },
+      ],
     },
     agentOff: {
       ...scene("Fix the burst test", [

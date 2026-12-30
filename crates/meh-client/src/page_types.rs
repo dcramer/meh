@@ -1,6 +1,7 @@
 mod themes;
 
 use crate::{
+    automations::AutomationFindingRow,
     client_state::Ended,
     column::Column,
     conversation_status::{OnPage, OutOfReach},
@@ -742,6 +743,18 @@ fn tells() -> String {
     let printed = Printed::new(None, "text", "text", Some(1));
     let progress = WorkflowProgress::new(samples::workflow());
     let permissions = permission_rows();
+    let automation_findings = [AutomationFindingRow {
+        id: id(1),
+        automation_id: id(1),
+        automation_name: "Sentry & PR check".into(),
+        thread_id: Some(id(2)),
+        is_error: false,
+        status_label: "Reported".into(),
+        summary: "MEH-4182: IconLoader::finish panic on reconnect (14 events).".into(),
+        at_ms: 1,
+        is_paused: false,
+        can_manage: true,
+    }];
     let (look, seq) = (&ThemePalette::of(Theme::System, true), 1);
     let every = [
         WebviewMessage::Start {
@@ -894,6 +907,10 @@ fn tells() -> String {
         WebviewMessage::Permissions {
             thread,
             rows: &permissions,
+        },
+        WebviewMessage::AutomationFindings {
+            thread,
+            rows: &automation_findings,
         },
         WebviewMessage::Look { look },
         WebviewMessage::Names { names },

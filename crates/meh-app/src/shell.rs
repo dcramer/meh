@@ -10,6 +10,7 @@ use crate::{
     ThreadBelow, ToggleSidePanel, ToggleSidebar, ToggleTerminal, Up, ZoomWindow,
     activity::{ActivityEvent, ActivityView},
     app_state::{AppState, AppStateEvent, Status, hub},
+    automations::{AutomationsEvent, AutomationsView},
     cards::OpenCard,
     composer::{Composer, PromptEnterGuard, is_plain_enter},
     escape_key::EscapeKey,
@@ -103,6 +104,7 @@ pub enum At {
     ExtensionRepositories,
     PageOfAccount(ExtensionId, Option<meh_proto::extension::PageId>),
     Notifications,
+    Automations,
     Activity,
     Words,
     Credits,
@@ -233,6 +235,7 @@ pub struct Shell {
     pub in_projects: InProjects,
     pub html: Entity<HtmlView>,
     activity: Entity<ActivityView>,
+    pub automations: Entity<AutomationsView>,
     pub held: Option<WeakEntity<Held>>,
     pub(crate) tab_drag: Option<ActiveTabDrag>,
     pub(crate) tab_drag_row: Region,
@@ -533,6 +536,19 @@ impl Shell {
                 ActivityEvent::OpenThread(thread) => shell.go(At::Thread(*thread), window, cx),
             },
         ));
+        let automations = cx.new(|cx| AutomationsView::new(hub.clone(), cx));
+        watching.push(
+            cx.subscribe_in(
+                &automations,
+                window,
+                |shell, _, event, window, cx| match event {
+                    AutomationsEvent::OpenThread(thread) => {
+                        shell.go(At::Thread(*thread), window, cx)
+                    }
+                    AutomationsEvent::CreateNew => shell.open_create_automation(None, window, cx),
+                },
+            ),
+        );
         let composer = Composer::new(window, cx);
         let mut shell = Self {
             hub,
@@ -562,6 +578,7 @@ impl Shell {
             in_projects: InProjects::default(),
             html,
             activity,
+            automations,
             held: None,
             tab_drag: None,
             tab_drag_row: Rc::default(),
@@ -1648,6 +1665,67 @@ impl Shell {
             Wants::ReviewPermission(permission) => {
                 self.review_permission(thread, *permission, window, cx);
             }
+            Wants::DiscussAutomationFinding(run) => {
+                let quote = self
+                    .hub
+                    .read(cx)
+                    .index
+                    .automation_findings
+                    .get(run)
+                    .map(meh_client::automations::discuss_quote);
+                if let Some(quote) = quote {
+                    let of = meh_client::drafts::Of::Thread(thread);
+                    self.hub.update(cx, |hub, cx| {
+                        let existing = hub.drafts().text(&of).to_owned();
+                        let next = if existing.trim().is_empty() {
+                            quote
+                        } else {
+                            format!("{existing}\n\n{quote}")
+                        };
+                        hub.types(&of, &next, cx);
+                    });
+                    self.follow_draft(window, cx);
+                    self.composer.focus(window, cx);
+                }
+            }
+            Wants::DismissAutomationFinding(run) => {
+                self.does(
+                    meh_link::api::automations::DismissAutomationFindings {
+                        runs: vec![*run],
+                        automation: None,
+                    },
+                    cx,
+                );
+            }
+            Wants::PauseAutomation(automation) => {
+                self.does(
+                    meh_link::api::automations::UpdateAutomation {
+                        automation: *automation,
+                        patch: meh_link::api::automations::UpdateAutomationPatch {
+                            enabled: Some(false),
+                            ..meh_link::api::automations::UpdateAutomationPatch::default()
+                        },
+                    },
+                    cx,
+                );
+            }
+            Wants::EditAutomation(automation) => {
+                let tab = self
+                    .hub
+                    .read(cx)
+                    .index
+                    .automations
+                    .get(automation)
+                    .map(meh_client::tabs::Tab::automation)
+                    .unwrap_or_else(|| {
+                        meh_client::tabs::Tab::new(
+                            Key::Automation(*automation),
+                            "Automation",
+                            "clock",
+                        )
+                    });
+                self.open_tab_where(tab, false, window, cx);
+            }
             Wants::Thread(thread) => self.go(At::Thread(*thread), window, cx),
             Wants::ThreadThing {
                 thread,
@@ -2356,6 +2434,7 @@ impl Shell {
             At::New(_) => (div().into_any_element(), true),
             At::Licenses => (self.render_licenses(), false),
             At::Notifications => (self.render_notifications(cx), false),
+            At::Automations => (self.automations.clone().into_any_element(), false),
             At::Activity => (self.activity.clone().into_any_element(), false),
             At::Extension(project, id, page) => {
                 (self.render_in_project(project, id, page, window, cx), false)

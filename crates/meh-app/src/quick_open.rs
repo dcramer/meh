@@ -208,6 +208,7 @@ impl Shell {
             Place::NewSpace => self.new_space(window, cx),
             Place::NewChat => self.new_chat(window, cx),
             Place::Notifications => self.go(At::Notifications, window, cx),
+            Place::Automations => self.go(At::Automations, window, cx),
             Place::Activity => self.show_activity(Asked::default(), window, cx),
             Place::AddProject => self.add_project(window, cx),
             Place::NewProject => self.new_project(window, cx),

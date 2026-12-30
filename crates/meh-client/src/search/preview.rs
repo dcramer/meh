@@ -101,6 +101,7 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
         Place::PageOfAccount(..)
         | Place::NewThread
         | Place::Notifications
+        | Place::Automations
         | Place::Activity
         | Place::AddComputer
         | Place::Keys => Preview::default(),
@@ -175,6 +176,7 @@ fn latest(index: &Index, is_there: impl Fn(&Listed) -> bool, now: u64) -> Vec<Ne
     let mut threads: Vec<_> = threads
         .filter(|(_, its)| its.summary.archived.is_none() && is_there(its))
         .filter(|(_, its)| crate::spaces::is_shown(index, its.target))
+        .filter(|(_, its)| !crate::automations::is_unpromoted_run(its))
         .map(|(id, its)| (its.summary.last_active_ms, *id, its))
         .collect();
     threads.sort_unstable_by_key(|(active, id, _)| Reverse((*active, *id)));

@@ -157,6 +157,10 @@ impl Shell {
             .iter()
             .any(|section| section.group == Group::Pinned);
         let can_create_a_space = spaces::can_create(&hub.index);
+        let automations_on = meh_client::automations::is_enabled(&hub.index);
+        let (auto_badge_count, auto_has_attention) =
+            meh_client::automations::inbox_badge(&hub.index);
+        let on_automations = self.at == At::Automations && !self.shows_trouble;
         let empty = hub.index.state.projects.is_empty() && hub.status == Status::Online;
         let new = matches!(self.at, At::New(_)) && !self.shows_trouble;
         let mut list = div()
@@ -217,6 +221,14 @@ impl Shell {
                                 cx.listener(|shell, _, window, cx| shell.new_space(window, cx)),
                             ),
                         )
+                    })
+                    .when(automations_on, |its| {
+                        its.child(self.render_automations_rail(
+                            on_automations,
+                            auto_badge_count,
+                            auto_has_attention,
+                            cx,
+                        ))
                     }),
             )
             .child(list)
@@ -240,6 +252,64 @@ impl Shell {
             )
             .child(self.render_edge(ResizeEdge::Sidebar, cx))
             .into_any_element()
+    }
+
+    fn render_automations_rail(
+        &self,
+        on: bool,
+        unreviewed: usize,
+        attention: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let look = look(cx);
+        let count_badge = (unreviewed > 0).then(|| {
+            div()
+                .flex_none()
+                .px(px(6.))
+                .py(px(1.))
+                .rounded_full()
+                .bg(look.raise_2)
+                .text_size(px(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(if attention { look.failed } else { look.news })
+                .child(unreviewed.to_string())
+        });
+        let lead: AnyElement = if attention {
+            div()
+                .w(px(16.))
+                .flex()
+                .flex_none()
+                .justify_center()
+                .child(div().size(px(7.)).rounded_full().bg(look.failed))
+                .into_any_element()
+        } else {
+            ui::icon("clock")
+                .size(px(15.))
+                .text_color(if on { look.text } else { look.quiet })
+                .into_any_element()
+        };
+        div()
+            .id("automations-rail")
+            .role(Role::Link)
+            .named("Automations")
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(LINE)
+            .px(px(8.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .text_color(if on { look.text } else { look.quiet })
+            .when(unreviewed > 0 || attention, |row| {
+                row.font_weight(FontWeight::SEMIBOLD).text_color(look.text)
+            })
+            .lit(on.then_some(look.pick), look.hover)
+            .ring(look.focus)
+            .child(lead)
+            .child(div().flex_1().min_w_0().truncate().child("Automations"))
+            .children(count_badge)
+            .on_click(cx.listener(|shell, _, window, cx| shell.go(At::Automations, window, cx)))
     }
 
     fn render_activity_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

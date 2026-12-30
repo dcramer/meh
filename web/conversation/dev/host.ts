@@ -28,6 +28,7 @@ function show(name: string) {
   page.meh.hear({ tell: "subthreads", thread: scene.thread, now: scene.subthreads ?? {} });
   page.meh.hear({ tell: "held", thread: scene.thread, held: scene.held ?? null });
   page.meh.hear({ tell: "permissions", thread: scene.thread, rows: scene.permissions ?? [] });
+  page.meh.hear({ tell: "automationFindings", thread: scene.thread, rows: scene.automationFindings ?? [] });
   page.meh.hear({ tell: "load", thread: scene.thread, summary: scene.summary, events: scene.events.map(inBrief), place: null, sending: [], picturesHere: [] });
   const { live, then, workflow } = scene;
   if (workflow) page.meh.hear({ tell: "workflow", ...workflow });
@@ -94,6 +95,16 @@ function received(message: Posted) {
       scene.permissions = scene.permissions?.filter(({ id }) => id !== message.permission);
       page.meh.hear({ tell: "permissions", thread: scene.thread, rows: scene.permissions ?? [] });
       return push({ kind: "note", text: "You didn't add Postgres", permission: { id: message.permission, end: "declined" } });
+    case "dismissAutomationFinding":
+      scene.automationFindings = scene.automationFindings?.filter(({ id }) => id !== message.run);
+      page.meh.hear({ tell: "automationFindings", thread: scene.thread, rows: scene.automationFindings ?? [] });
+      break;
+    case "pauseAutomation":
+      scene.automationFindings = scene.automationFindings?.map((row) =>
+        row.automationId === message.automation ? { ...row, isPaused: true } : row,
+      );
+      page.meh.hear({ tell: "automationFindings", thread: scene.thread, rows: scene.automationFindings ?? [] });
+      break;
     case "dontResume":
       push({ kind: "paused", window: "", until_ms: Date.now(), auto_resume: false, tries_again: false });
       break;

@@ -16,13 +16,14 @@ import type { ViewContext } from "./item-view.ts";
 import { messageNear } from "./message-view.ts";
 import { cancelActiveImageAnnotator, isImageAnnotating, setImageAnnotateChangeListener } from "./replies/image.ts";
 import { registeredSelectionTarget, registeredTargetAt } from "./replies/targets.ts";
+import { AutomationFindings } from "./automation-findings-view.ts";
 import { Permissions } from "./permission-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
 import { setComputer } from "./remote-host.ts";
 import { ContextMenu } from "./context-menu.ts";
 import { redrawsWith, setExpired, setThread, triesAgain } from "./media-store.ts";
-import type { Absent, AppReply, BlockRef, Call, Event, GalleryEntry, GalleryItem, Held, Host, Id, Look, Names, Made, PermissionRow, Place, ScreenRef, Sending, SubthreadNow, Summary, Tell, Widget } from "./proto.ts";
+import type { Absent, AppReply, AutomationFindingRow, BlockRef, Call, Event, GalleryEntry, GalleryItem, Held, Host, Id, Look, Names, Made, PermissionRow, Place, ScreenRef, Sending, SubthreadNow, Summary, Tell, Widget } from "./proto.ts";
 import { lineWith, pointOut } from "./search-highlight.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, goesInTray, inTray } from "./pending-messages.ts";
@@ -62,6 +63,7 @@ let made: { of: Id; all: Made[] } | null = null;
 let screens: { of: Id; open: ScreenRef[] } | null = null;
 let subthreads: { of: Id; now: Record<Id, SubthreadNow> } | null = null;
 let permissions: { of: Id; rows: PermissionRow[] } | null = null;
+let automationFindings: { of: Id; rows: AutomationFindingRow[] } | null = null;
 let held: { of: Id; now: Held | null } | null = null;
 let absent: { of: Id; now: Absent | null } | null = null;
 let hasLanded = false;
@@ -226,6 +228,7 @@ const onItsWay = new SendingView(context);
 
 const permissionsWithoutNote = new Permissions(send);
 const permissionsInStrip = new Permissions(send);
+const findingsShelf = new AutomationFindings(send);
 const waits = new Waits(context);
 const heldLine = new HeldLine(send);
 const startingLine = el("div", { class: "entry line starting", hidden: true }, el("span", { class: "mark" }, icon("running")), el("div", {}, "Starting."));
@@ -245,7 +248,7 @@ const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("div", {}, "Catching up."));
 const earlier = el("div", { class: "entry line", hidden: true }, el("div", { class: "on-its-way" }, "Loading."));
 const outOfReach = el("div", { class: "entry line out-of-reach", hidden: true }, el("div"));
-const column = el("main", {}, earlier, outOfReach, conversation.el, permissionsWithoutNote.el, onItsWay.el, going.el, waits.el, heldLine.el, startingLine, catchingUp);
+const column = el("main", {}, earlier, outOfReach, conversation.el, permissionsWithoutNote.el, findingsShelf.el, onItsWay.el, going.el, waits.el, heldLine.el, startingLine, catchingUp);
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
 const fade = el("div", { class: "fade" });
 const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, fade);
@@ -295,6 +298,7 @@ function reportStripHeight() {
 }
 
 const permissionRows = () => (permissions?.of === thread ? permissions.rows : []);
+const automationFindingRows = () => (automationFindings?.of === thread ? automationFindings.rows : []);
 
 function syncStrip() {
   if (!inStrip) return;
@@ -481,6 +485,7 @@ function drawNow() {
     asking.update((turns.question ?? turns.secret)?.item ?? null, agentName(names, summary!.profile));
     conversation.update(hasLanded);
     permissionsWithoutNote.update(turns.permissionsWithoutNote, !opening);
+    findingsShelf.update(automationFindingRows(), !opening);
     drawOutOfReach();
     drawSending();
     drawHeld();
@@ -1072,6 +1077,11 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     if (id !== thread || !summary) return;
     if (before) aloud.hearPermissions(before, rows);
     turns.showPermissions(rows);
+    draw();
+  },
+  automationFindings({ thread: id, rows }) {
+    automationFindings = { of: id, rows };
+    if (id !== thread || !summary) return;
     draw();
   },
   absent({ thread: id, absent: now }) {

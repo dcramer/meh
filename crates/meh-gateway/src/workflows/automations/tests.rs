@@ -202,11 +202,11 @@ fn two_desktop_conflicting_edits_revise_validation_and_format_guard() {
         "{second_err}"
     );
 
-    assert_eq!(FORMAT, 2);
+    assert_eq!(FORMAT, 3);
     let idx = gw.index();
     let req = &idx.permissions[&permission];
     assert_eq!(req.format, 3);
-    assert_eq!(req.may_approve(|_| true), MayApprove::NeedsANewerApp);
+    assert_eq!(req.may_approve(|_| true), MayApprove::Yes);
 
     let question = at_once(get_permission(
         gw.clone(),

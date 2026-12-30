@@ -320,15 +320,26 @@ pub fn sections(now: &SystemLimits) -> [Section; 5] {
         },
         Section {
             name: "Experimental",
-            rows: vec![Row::new(
-                [
-                    "spaces",
-                    "Spaces",
-                    "Persistent threads with their own folder, brief, and memory.",
-                ],
-                LimitChange::Spaces(now.spaces),
-                [false, true].map(|on| Pick::Set(LimitChange::Spaces(on))),
-            )],
+            rows: vec![
+                Row::new(
+                    [
+                        "spaces",
+                        "Spaces",
+                        "Persistent threads with their own folder, brief, and memory.",
+                    ],
+                    LimitChange::Spaces(now.spaces),
+                    [false, true].map(|on| Pick::Set(LimitChange::Spaces(on))),
+                ),
+                Row::new(
+                    [
+                        "automations",
+                        "Automations",
+                        "Scheduled tasks that run in the background and report when something matters.",
+                    ],
+                    LimitChange::Automations(now.automations),
+                    [false, true].map(|on| Pick::Set(LimitChange::Automations(on))),
+                ),
+            ],
         },
     ]
 }
@@ -447,6 +458,7 @@ mod tests {
             "6 per thread",
             "Up to 10 GB",
             "200 MB per computer",
+            "Off",
             "Off",
         ];
         assert_eq!(now, wanted);

@@ -11,6 +11,7 @@ pub mod artifact_bundle;
 pub mod artifact_host;
 pub mod artifact_store;
 pub mod attachments;
+pub mod automations;
 pub mod bandwidth;
 pub mod billing_options;
 pub mod blocks;
@@ -159,8 +160,9 @@ impl<'a> Named<'a> {
     }
 
     pub fn shown(self, thread: ThreadId) -> Option<&'a Listed> {
-        self.get(thread)
-            .filter(|listed| spaces::is_shown(self.index, listed.target))
+        self.get(thread).filter(|listed| {
+            spaces::is_shown(self.index, listed.target) && !automations::is_unpromoted_run(listed)
+        })
     }
 
     pub fn all(self) -> impl Iterator<Item = (ThreadId, &'a Listed)> {

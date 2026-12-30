@@ -58,6 +58,19 @@ impl Shell {
                 .control(switch)
                 .render(cx);
         }
+        if let LimitChange::Automations(on) = row.limit {
+            let switch = ui::switch(row.id, row.name, on, cx).on_click(cx.listener(
+                move |shell, _, window, cx| {
+                    if let Err(why) = shell.set_limit(LimitChange::Automations(!on), window, cx) {
+                        shell.cant(why, cx);
+                    }
+                },
+            ));
+            return Row::new(row.name)
+                .detail(row.detail)
+                .control(switch)
+                .render(cx);
+        }
         let typing = self.fields.typing.as_ref().filter(|its| its.row == row.id);
         if let Some(typing) = typing {
             let field = ui::input(&typing.field).aria_label(row.name);

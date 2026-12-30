@@ -152,7 +152,10 @@ fn needs_by_child(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Promote
     let mut needs: BTreeMap<ThreadId, PromotedNeed> = BTreeMap::new();
     let parent_of = |id| index.threads.get(&id)?.summary.parent;
     for (&id, listed) in &index.threads {
-        if listed.status.state() != State::NeedsYou || listed.summary.archived.is_some() {
+        if crate::automations::is_unpromoted_run(listed)
+            || listed.status.state() != State::NeedsYou
+            || listed.summary.archived.is_some()
+        {
             continue;
         }
         let mut child = id;
@@ -239,7 +242,9 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
     index
         .threads
         .iter()
-        .filter(|(_, listed)| listed.summary.parent == Some(parent))
+        .filter(|(_, listed)| {
+            !crate::automations::is_unpromoted_run(listed) && listed.summary.parent == Some(parent)
+        })
         .map(|(id, listed)| {
             let summary = &listed.summary;
             let status_state = listed.status.state();
@@ -376,7 +381,7 @@ pub fn section(
     let mut needs = vec![];
     let mut working = vec![];
     for (&id, listed) in &index.threads {
-        if listed.summary.parent != Some(parent) {
+        if crate::automations::is_unpromoted_run(listed) || listed.summary.parent != Some(parent) {
             continue;
         }
         total += 1;
@@ -418,7 +423,7 @@ pub fn space_section(
     let mut working = vec![];
     let mut done = vec![];
     for (&id, listed) in &index.threads {
-        if listed.summary.parent != Some(parent) {
+        if crate::automations::is_unpromoted_run(listed) || listed.summary.parent != Some(parent) {
             continue;
         }
         total += 1;
@@ -493,7 +498,7 @@ pub fn all(
     let mut working = vec![];
     let mut done = vec![];
     for (&id, listed) in &index.threads {
-        if listed.summary.parent != Some(parent) {
+        if crate::automations::is_unpromoted_run(listed) || listed.summary.parent != Some(parent) {
             continue;
         }
         total += 1;

@@ -3,6 +3,7 @@
 mod activity;
 mod app_state;
 mod artifact_view;
+mod automations;
 mod block_viewer;
 mod cards;
 mod chips;
@@ -170,6 +171,7 @@ fn parse_mock() -> Option<(app_state::MockLaunch, Option<shell::At>)> {
     });
     let at = value("--at").and_then(|name| match name.as_str() {
         "notifications" => Some(shell::At::Notifications),
+        "automations" => Some(shell::At::Automations),
         "activity" => Some(shell::At::Activity),
         "new" => Some(shell::At::New(None)),
         "settings" | "general" => Some(shell::At::Settings(Page::General)),

@@ -1,4 +1,5 @@
 pub(crate) mod artifacts;
+pub(crate) mod automation;
 pub(crate) mod living_artifact;
 pub(crate) mod media;
 pub(crate) mod page;
@@ -105,6 +106,7 @@ pub enum CardEvent {
     OpenChanges(String),
     OpenThread(ThreadId),
     DeleteSpace(SpaceId),
+    CloseAutomation(meh_proto::id::AutomationId),
     OpenLink(String),
     OpenExtensionSettings(ExtensionId),
     OpenPrompt {
@@ -309,6 +311,9 @@ pub fn open(
             .map(|card| Box::new(card) as Box<dyn OpenCard>),
         Key::Artifact(artifact) => Some(Box::new(living_artifact::LivingArtifactCard::open(
             id.thread, *artifact, args, window, cx,
+        ))),
+        Key::Automation(auto_id) => Some(Box::new(automation::AutomationCard::open(
+            *auto_id, args, window, cx,
         ))),
         Key::Things => Some(Box::new(artifacts::ThingsCard::open(
             id.thread, args, window, cx,

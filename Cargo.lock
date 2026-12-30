@@ -6031,7 +6031,9 @@ dependencies = [
  "base64 0.23.1",
  "flate2",
  "futures-core",
+ "jiff 1.1.1",
  "markdown",
+ "meh-automations",
  "meh-bundle",
  "meh-link",
  "meh-pages",
@@ -6055,6 +6057,7 @@ dependencies = [
 name = "meh-client-mock"
 version = "0.0.0"
 dependencies = [
+ "meh-automations",
  "meh-bundle",
  "meh-client",
  "meh-link",

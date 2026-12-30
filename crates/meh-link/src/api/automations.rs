@@ -537,6 +537,8 @@ pub struct UpdateAutomationPatch {
     pub enabled: Option<bool>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub complete: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub clear_state: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

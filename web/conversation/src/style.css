@@ -798,6 +798,21 @@ figcaption:has(> .media-line) .actions { flex: none; }
 .permission-words { min-width: 0; overflow-wrap: anywhere; }
 .permission-words > .is-trouble { color: var(--failed); }
 .permission-acts { display: flex; gap: 8px; }
+.dot.is-news { background: var(--news); }
+.automation-findings { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.automation-findings > .entry { padding-bottom: 0; margin-top: 0; }
+.automation-finding { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; align-items: start; margin-inline: calc(-1 * var(--bleed)); padding: 10px var(--bleed); border-radius: var(--corner-frame); background: var(--raise); }
+[data-platform="mobile"] .automation-finding { padding: 14px 16px; }
+.automation-finding > .mark { justify-self: center; display: grid; place-items: center; width: 20px; height: 18px; }
+.automation-finding-body { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.automation-finding-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 18px; color: var(--quiet); }
+.automation-finding-name { font-weight: 600; color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.automation-finding-time { flex: none; font-variant-numeric: tabular-nums; }
+.automation-finding-summary { font-size: var(--control); line-height: 20px; color: var(--text); overflow-wrap: anywhere; }
+.automation-finding-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.automation-finding-acts .button { height: 26px; padding: 0 9px; font-size: 12px; }
+.button.quiet { background: transparent; color: var(--quiet); }
+.button.quiet:hover { background: var(--raise-2); color: var(--text); }
 :root[data-strip] .permission { margin-inline: 0; }
 :root[data-strip] .permissions:not([hidden]) { display: flex; flex-direction: column; gap: 8px; }
 :root[data-strip] .permissions > .entry { padding-bottom: 0; margin-top: 0; }

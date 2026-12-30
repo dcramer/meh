@@ -142,11 +142,20 @@ impl Showing {
 }
 
 pub fn top_of(index: &Index, showing: &Showing, thread: ThreadId) -> Option<ThreadId> {
+    if index
+        .threads
+        .get(&thread)
+        .is_some_and(crate::automations::is_unpromoted_run)
+    {
+        return None;
+    }
     let parent = |id| index.threads.get(&id)?.summary.parent;
     let shows = |id: &ThreadId| {
         let listed = index.threads.get(id);
         listed.is_some_and(|listed| {
-            !showing.is_put_away(*id, listed) && crate::spaces::is_shown(index, listed.target)
+            !showing.is_put_away(*id, listed)
+                && !crate::automations::is_unpromoted_run(listed)
+                && crate::spaces::is_shown(index, listed.target)
         })
     };
     once(thread)
@@ -322,7 +331,7 @@ struct Promoted {
 
 fn promoted(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Promoted> {
     let listed = index.threads.get(&thread)?;
-    if showing.is_put_away(thread, listed) {
+    if showing.is_put_away(thread, listed) || crate::automations::is_unpromoted_run(listed) {
         return None;
     }
     let state = listed.status.state();
@@ -511,7 +520,10 @@ fn more_urgent_than_its_pr(status: &Status) -> Option<String> {
 pub fn waiting(index: &Index) -> Vec<ThreadId> {
     let threads = index.threads.iter();
     let mut waiting: Vec<_> = threads
-        .filter(|(_, listed)| crate::spaces::is_shown(index, listed.target))
+        .filter(|(_, listed)| {
+            !crate::automations::is_unpromoted_run(listed)
+                && crate::spaces::is_shown(index, listed.target)
+        })
         .filter_map(|(&id, listed)| Some((listed.status.needs_since_ms?, id)))
         .collect();
     waiting.sort();
@@ -521,7 +533,10 @@ pub fn waiting(index: &Index) -> Vec<ThreadId> {
 pub fn unread(index: &Index) -> Vec<ThreadId> {
     let threads = index.threads.iter();
     let mut unread: Vec<_> = threads
-        .filter(|(_, listed)| crate::spaces::is_shown(index, listed.target))
+        .filter(|(_, listed)| {
+            !crate::automations::is_unpromoted_run(listed)
+                && crate::spaces::is_shown(index, listed.target)
+        })
         .filter(|(_, listed)| {
             listed.summary.parent.is_none()
                 && listed.summary.archived.is_none()
@@ -613,6 +628,7 @@ pub enum Place {
     NewChat,
     NewSpace,
     Notifications,
+    Automations,
     Activity,
     AddProject,
     NewProject,
@@ -637,6 +653,7 @@ impl Place {
             Self::NewChat => "message-circle",
             Self::NewSpace => "layers",
             Self::Notifications => "bell",
+            Self::Automations => "clock",
             Self::Activity => "chart-column",
             Self::AddProject => "folder-plus",
             Self::NewProject => "plus",

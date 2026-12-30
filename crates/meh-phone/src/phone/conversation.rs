@@ -298,7 +298,11 @@ impl Actor {
             | Wants::Closable
             | Wants::System { .. }
             | Wants::Entered
-            | Wants::ReviewPermission(_) => {}
+            | Wants::ReviewPermission(_)
+            | Wants::DiscussAutomationFinding(_)
+            | Wants::DismissAutomationFinding(_)
+            | Wants::PauseAutomation(_)
+            | Wants::EditAutomation(_) => {}
         }
     }
 

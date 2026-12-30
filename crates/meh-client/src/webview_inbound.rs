@@ -11,8 +11,8 @@ use meh_proto::{
     content::{Block, reworded},
     event::{Event, EventKind, ReplyTo},
     id::{
-        EditId, MessageId, PermissionId, QuestionId, SecretRequestId, SuggestionId, ThreadId,
-        WaitId,
+        AutomationId, AutomationRunId, EditId, MessageId, PermissionId, QuestionId,
+        SecretRequestId, SuggestionId, ThreadId, WaitId,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -116,6 +116,21 @@ pub enum WebviewCall {
     },
     DeclinePermission {
         permission: PermissionId,
+    },
+    OpenAutomationRun {
+        thread: ThreadId,
+    },
+    DiscussAutomationFinding {
+        run: AutomationRunId,
+    },
+    DismissAutomationFinding {
+        run: AutomationRunId,
+    },
+    PauseAutomation {
+        automation: AutomationId,
+    },
+    EditAutomation {
+        automation: AutomationId,
     },
     GiveSecret {
         request: SecretRequestId,
@@ -367,6 +382,8 @@ impl WebviewCall {
             | Self::DismissQuestion { .. }
             | Self::GiveSecret { .. }
             | Self::DeclinePermission { .. }
+            | Self::DismissAutomationFinding { .. }
+            | Self::PauseAutomation { .. }
             | Self::DontResume
             | Self::Resume
             | Self::EditMessage { .. }
@@ -383,6 +400,9 @@ impl WebviewCall {
             | Self::StopTask { .. }
             | Self::AskToFix { .. } => true,
             Self::ReviewPermission { .. }
+            | Self::OpenAutomationRun { .. }
+            | Self::DiscussAutomationFinding { .. }
+            | Self::EditAutomation { .. }
             | Self::OpenPanel { .. }
             | Self::OpenSubthreadThing { .. }
             | Self::OpenGallery { .. }

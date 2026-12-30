@@ -16,6 +16,19 @@ export type ArtifactMessageOrigin = { artifact: Id, name: string };
 
 export type At = string;
 
+export type AutomationFindingRow = {
+  id: Id;
+  automationId: Id;
+  automationName: string;
+  threadId: Id | null;
+  isError: boolean;
+  statusLabel: string;
+  summary: string;
+  atMs: number;
+  isPaused: boolean;
+  canManage: boolean;
+};
+
 export type Awaited =
   | { "what": "threads", threads: Array<Id> }
   | { "what": "checks", pr?: string }
@@ -48,6 +61,11 @@ export type Call =
   | { "call": "dismissQuestion", question: Id }
   | { "call": "reviewPermission", permission: Id }
   | { "call": "declinePermission", permission: Id }
+  | { "call": "openAutomationRun", thread: Id }
+  | { "call": "discussAutomationFinding", run: Id }
+  | { "call": "dismissAutomationFinding", run: Id }
+  | { "call": "pauseAutomation", automation: Id }
+  | { "call": "editAutomation", automation: Id }
   | { "call": "giveSecret", request: Id, value: string | null }
   | { "call": "openPanel", name: Opens, detail: string, inTab?: boolean }
   | { "call": "openSubthreadThing", subthread: Id, at: BlockRef, title: string, kind: ThingKind, inTab?: boolean }
@@ -547,6 +565,7 @@ export type Tell =
   | { "tell": "absent", thread: Id, absent: Absent | null }
   | { "tell": "held", thread: Id, held: Held | null }
   | { "tell": "permissions", thread: Id, rows: Array<PermissionRow> }
+  | { "tell": "automationFindings", thread: Id, rows: Array<AutomationFindingRow> }
   | { "tell": "look", look: Look }
   | { "tell": "names", names: Names }
   | { "tell": "computer", name: string | null, isOffline: boolean }

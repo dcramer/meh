@@ -71,6 +71,7 @@ export async function start() {
       meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify(scene.subthreads ?? {})} });
       meh.hear({ tell: "held", thread: ${JSON.stringify(scene.thread)}, held: ${JSON.stringify(scene.held ?? null)} });
       meh.hear({ tell: "permissions", thread: ${JSON.stringify(scene.thread)}, rows: ${JSON.stringify(scene.permissions ?? [])} });
+      meh.hear({ tell: "automationFindings", thread: ${JSON.stringify(scene.thread)}, rows: ${JSON.stringify(scene.automationFindings ?? [])} });
       meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, ...( ${JSON.stringify(scene.widgets ?? null)} ? { widgets: ${JSON.stringify(scene.widgets ?? null)} } : {} ), place: null, sending: [], picturesHere: ${JSON.stringify(options.picturesHere ?? [])} });
       await document.fonts.ready;`);
     return { tab, scene, server };

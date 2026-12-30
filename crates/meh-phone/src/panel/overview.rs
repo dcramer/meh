@@ -500,7 +500,8 @@ fn rows(all: &[Row], listed: &Listed) -> Vec<Value> {
             | Key::Gallery(_)
             | Key::Things
             | Key::PullRequest(_)
-            | Key::Space(_) => Value::Null,
+            | Key::Space(_)
+            | Key::Automation(_) => Value::Null,
         };
         json!({
             "id": serde_json::to_string(&tab.key).unwrap_or_default(),

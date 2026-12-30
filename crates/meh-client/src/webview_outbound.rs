@@ -1,4 +1,5 @@
 use crate::{
+    automations::AutomationFindingRow,
     client_state::Ended,
     conversation_status::OnPage,
     display_names::Names,
@@ -216,6 +217,10 @@ pub enum WebviewMessage<'a> {
     Permissions {
         thread: ThreadId,
         rows: &'a [PermissionRow],
+    },
+    AutomationFindings {
+        thread: ThreadId,
+        rows: &'a [AutomationFindingRow],
     },
     Look {
         look: &'a ThemePalette,

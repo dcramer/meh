@@ -1,6 +1,7 @@
 use meh_link::{
     api::{
         Index, Scope,
+        automations::AutomationApprovalEdit,
         permissions::{
             ApprovePermission, FORMAT, MayApprove, PermissionQuestion, PermissionRequest,
             PermissionState, Question,
@@ -147,12 +148,21 @@ pub fn approval(
     asked: &PermissionQuestion,
     leaves_out: &BTreeSet<String>,
 ) -> Option<ApprovePermission> {
+    approval_with_automation(permission, asked, leaves_out, None)
+}
+
+pub fn approval_with_automation(
+    permission: PermissionId,
+    asked: &PermissionQuestion,
+    leaves_out: &BTreeSet<String>,
+    automation: Option<AutomationApprovalEdit>,
+) -> Option<ApprovePermission> {
     let can_approve = can_show(asked) && !leaves_all_out(&asked.question, leaves_out);
     can_approve.then(|| ApprovePermission {
         permission,
         hash: asked.hash.clone(),
         format: FORMAT,
         leaves_out: leaves_out.clone(),
-        automation: None,
+        automation: automation.map(Box::new),
     })
 }
