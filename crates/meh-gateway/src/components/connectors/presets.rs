@@ -104,11 +104,11 @@ pub const ALL: [Popular; 12] = [
         needs: Needs::SignIn,
     },
     Popular {
-        name: "DeepWiki",
-        about: "Answers about public repositories",
-        site: "deepwiki.com",
-        reach: Reach::Address("https://mcp.deepwiki.com/mcp"),
-        needs: Needs::Nothing,
+        name: "Vercel",
+        about: "Projects, deployments and logs",
+        site: "vercel.com",
+        reach: Reach::Address("https://mcp.vercel.com/"),
+        needs: Needs::SignIn,
     },
 ];
 

@@ -13,7 +13,7 @@ import { answers } from './tickets.mjs';
 
 const LIST = resolve(import.meta.dirname, '../../crates/meh-gateway/src/components/connectors/presets.rs');
 const PROVIDERS = [openrouter, opencodeGo, radius];
-const LETS_EVERYBODY_IN = ['mcp.context7.com', 'mcp.deepwiki.com'];
+const LETS_EVERYBODY_IN = ['mcp.context7.com'];
 const SAYS_NO = 'mcp.notion.com';
 const SENTRY = 'mcp.sentry.dev';
 const SENTRYS_SIGN_IN = 'sentry.io';

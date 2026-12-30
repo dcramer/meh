@@ -26,8 +26,8 @@ const USAGE = `mise look start            build meh and open it as someone new w
   --github                 calc is on a pretend GitHub, which approves a sign-in after 8 seconds
   --connectors             the popular connectors answer. A sign-in is approved after 8 seconds, but
                            Notion says no and Neon is down.
-                           Their websites have made-up icons. Supabase's is slow, and Atlassian, Neon
-                           and DeepWiki have none. LOOK_ICONS=folder has your own, as linear.app.png
+                           Their websites have made-up icons. Supabase's is slow, and Atlassian and Neon
+                           have none. LOOK_ICONS=folder has your own, as linear.app.png
                            OpenRouter takes any key that starts with sk-or-. With slow in it, its models
                            take 8 seconds, and with empty it lists none. LOOK_CREDIT=0 has nothing left
                            OpenCode Go takes any that starts with sk-, and LOOK_USED=100 has used it up
