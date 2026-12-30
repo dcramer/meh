@@ -126,6 +126,7 @@ pub(super) fn meh_tool(kind: &EventKind) -> Option<(&str, Value, Option<ThreadId
             let is_a_tools =
                 |block: &Block| matches!(block, Block::App { .. }) || block.card().is_some();
             let tool = match first.map(Kind::of) {
+                _ if by == "artifact" => "artifact_show",
                 _ if first.is_some_and(is_a_tools) => by,
                 Some(Kind::Html) => "html_show",
                 Some(Kind::Link) => "page_open",

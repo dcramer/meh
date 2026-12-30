@@ -90,7 +90,7 @@ pub fn snapshot_png(
     let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
         if let Some(tx) = tx.borrow_mut().take() {
             let out = match result {
-                Ok(()) => read_stream_hglobal(&stream_copy).and_then(cap_png_bytes),
+                Ok(()) => read_stream_hglobal(&stream_copy),
                 Err(e) => Err(format!("WebView2 CapturePreview failed: {e}")),
             };
             let _ = tx.send(out);

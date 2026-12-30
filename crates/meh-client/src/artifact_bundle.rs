@@ -402,6 +402,7 @@ port.onmessage = ({ data }) => {
   } else if (ev.type === "eval" && typeof ev.eval_id === "string" && typeof ev.script === "string") {
     runEval(ev.eval_id, ev.script);
   } else if (ev.type === "topic_changed" && typeof ev.topic === "string") {
+    lastTopicData.set(ev.topic, ev.data);
     const watchers = topicWatchers.get(ev.topic);
     if (watchers) {
       for (const fn of [...watchers]) {
@@ -412,6 +413,7 @@ port.onmessage = ({ data }) => {
 };
 
 const topicWatchers = new Map();
+const lastTopicData = new Map();
 const syncSubscriptions = () => {
   postRaw({ type: "subscribe", topics: [...topicWatchers.keys()] });
 };
@@ -601,23 +603,31 @@ const meh = {
     const key = String(topic || "");
     if (!key || typeof fn !== "function") return () => {};
     let set = topicWatchers.get(key);
+    const isNewTopic = !set;
     if (!set) {
       set = new Set();
       topicWatchers.set(key, set);
     }
     set.add(fn);
-    syncSubscriptions();
-    meh.query(key).then((data) => {
-      if (set.has(fn)) {
-        try { fn(cloneObj(data)); } catch (_) {}
-      }
-    }).catch(() => {});
+    if (isNewTopic) {
+      syncSubscriptions();
+    } else if (lastTopicData.has(key)) {
+      const cached = lastTopicData.get(key);
+      queueMicrotask(() => {
+        if (set.has(fn)) {
+          try { fn(cloneObj(cached)); } catch (_) {}
+        }
+      });
+    }
     return () => {
       const cur = topicWatchers.get(key);
       if (!cur) return;
       cur.delete(fn);
-      if (cur.size === 0) topicWatchers.delete(key);
-      syncSubscriptions();
+      if (cur.size === 0) {
+        topicWatchers.delete(key);
+        lastTopicData.delete(key);
+        syncSubscriptions();
+      }
     };
   },
   openThread(threadId) {

@@ -543,7 +543,10 @@ impl Shell {
 
     fn render_drop_to_pin(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx);
+        let pin_lit = self.tab_drag_target(cx) == Some(crate::tab_drag::DropTarget::SidebarPin);
+        let bounds_cell = self.sidebar_pin_bounds.clone();
         div()
+            .relative()
             .mt(px(8.))
             .mx(px(-4.))
             .h(px(34.))
@@ -551,45 +554,33 @@ impl Shell {
             .items_center()
             .justify_center()
             .rounded(px(9.))
-            .bg(look.hover)
+            .bg(if pin_lit { look.pick } else { look.hover })
             .text_color(look.quiet)
             .child("Drop here to pin")
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        let next = match bounds_cell.get() {
+                            Some(prev) => Bounds::from_corners(
+                                point(prev.left().min(bounds.left()), prev.top().min(bounds.top())),
+                                point(
+                                    prev.right().max(bounds.right()),
+                                    prev.bottom().max(bounds.bottom()),
+                                ),
+                            ),
+                            None => bounds,
+                        };
+                        bounds_cell.set(Some(next));
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
             .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
             .on_drop(cx.listener(|shell, dragged: &Dragged, window, cx| {
                 shell.drop_row(dragged.thread, true, window, cx)
             }))
-            .drag_over::<crate::tab_drag::DraggedTab>(move |style, dragged, _, _| {
-                if matches!(
-                    &dragged.kind,
-                    crate::tab_drag::DragKind::Tab {
-                        tab: meh_client::tabs::Tab {
-                            key: meh_client::tabs::Key::Artifact(_),
-                            ..
-                        },
-                        ..
-                    }
-                ) {
-                    style.bg(look.pick)
-                } else {
-                    style
-                }
-            })
-            .on_drop(
-                cx.listener(|shell, dragged: &crate::tab_drag::DraggedTab, window, cx| {
-                    if let crate::tab_drag::DragKind::Tab {
-                        tab:
-                            meh_client::tabs::Tab {
-                                key: meh_client::tabs::Key::Artifact(id),
-                                ..
-                            },
-                        ..
-                    } = &dragged.kind
-                    {
-                        shell.pin_artifact(*id, true, cx);
-                        shell.cancel_tab_drag(window, cx);
-                    }
-                }),
-            )
     }
 
     fn is_dragging_artifact(&self, cx: &App) -> bool {

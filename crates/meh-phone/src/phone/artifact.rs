@@ -41,12 +41,13 @@ impl Actor {
     pub(super) fn close_artifact(&mut self) {
         if let Some((_, artifact)) = self.artifact.active() {
             if let Some(active) = self.artifact.take_active_eval() {
+                self.artifact.end_capture();
                 self.artifact.cancel_eval();
                 self.send_artifact_eval_reply(
                     artifact,
                     active.eval_id,
                     ClientEvalReply::Indeterminate {
-                        reason: "artifact closed while script was running".to_owned(),
+                        reason: "artifact closed while inspection was running".to_owned(),
                     },
                 );
             }
@@ -74,16 +75,19 @@ impl Actor {
             && let Some(active) = self.artifact.take_active_eval()
         {
             self.artifact.set_eval_timeout_abort(None);
+            self.artifact.end_capture();
             self.artifact.cancel_eval();
             self.send_artifact_eval_reply(
                 artifact,
                 active.eval_id,
                 ClientEvalReply::Indeterminate {
-                    reason: "frame hidden while script was running".to_owned(),
+                    reason: "frame hidden while inspection was running".to_owned(),
                 },
             );
-            self.artifact.reset_for_recreate();
-            self.tell(json!({"heard": "recreate_artifact_web"}));
+            if active.ran_script {
+                self.artifact.reset_for_recreate();
+                self.tell(json!({"heard": "recreate_artifact_web"}));
+            }
             self.tell_artifact();
         }
         self.push_artifact_inspect_state();
@@ -92,6 +96,7 @@ impl Actor {
                 self.artifact
                     .sync_host(gateway, &mut self.board, &self.look);
             }
+            self.push_artifact_subscriptions();
             self.drain_artifact_mutations();
         }
     }
@@ -146,6 +151,7 @@ impl Actor {
     fn clear_active_eval_for_reload(&mut self, artifact: LivingArtifactId, reason: &str) {
         self.artifact.set_eval_timeout_abort(None);
         if let Some(active) = self.artifact.take_active_eval() {
+            self.artifact.end_capture();
             self.artifact.cancel_eval();
             self.send_artifact_eval_reply(
                 artifact,
@@ -276,11 +282,13 @@ impl Actor {
             return;
         }
         if reply.script.trim().is_empty() && reply.screenshot {
+            self.artifact.begin_capture();
             self.artifact
                 .set_active_eval(Some(crate::panel::artifact_view::ActiveArtifactEval {
                     eval_id: eval_id.clone(),
                     agent_name,
                     wants_screenshot: true,
+                    ran_script: false,
                     pending_value: Some(Value::Null),
                 }));
             let done = self.done.clone();
@@ -306,6 +314,7 @@ impl Actor {
                         eval_id: eval_id.clone(),
                         agent_name,
                         wants_screenshot: reply.screenshot,
+                        ran_script: true,
                         pending_value: None,
                     },
                 ));
@@ -347,6 +356,7 @@ impl Actor {
             return;
         }
         self.artifact.set_eval_timeout_abort(None);
+        self.artifact.end_capture();
         let Some(active) = self.artifact.take_active_eval() else {
             return;
         };
@@ -389,8 +399,12 @@ impl Actor {
             .active_eval()
             .is_some_and(|active| active.eval_id == eval_id)
         {
-            self.artifact.set_active_eval(None);
+            let ran_script = self
+                .artifact
+                .take_active_eval()
+                .is_some_and(|active| active.ran_script);
             self.artifact.set_eval_timeout_abort(None);
+            self.artifact.end_capture();
             self.artifact.cancel_eval();
             self.send_artifact_eval_reply(
                 artifact,
@@ -399,9 +413,11 @@ impl Actor {
                     reason: "frame timed out while running inspection".to_owned(),
                 },
             );
-            self.artifact.reset_for_recreate();
-            self.tell(json!({"heard": "recreate_artifact_web"}));
-            self.push_artifact_inspect_state();
+            if ran_script {
+                self.artifact.reset_for_recreate();
+                self.tell(json!({"heard": "recreate_artifact_web"}));
+                self.push_artifact_inspect_state();
+            }
             self.tell_artifact();
         }
     }
@@ -416,11 +432,14 @@ impl Actor {
         let running = self.artifact.take_active_eval();
         self.push_artifact_inspect_state();
         if let Some(active) = running {
+            self.artifact.end_capture();
             self.artifact.cancel_eval();
             self.send_artifact_eval_reply(artifact, active.eval_id, ClientEvalReply::StoppedByUser);
-            self.artifact.reset_for_recreate();
-            self.tell(json!({"heard": "recreate_artifact_web"}));
-            self.push_artifact_inspect_state();
+            if active.ran_script {
+                self.artifact.reset_for_recreate();
+                self.tell(json!({"heard": "recreate_artifact_web"}));
+                self.push_artifact_inspect_state();
+            }
         }
         self.tell_artifact();
     }
@@ -789,6 +808,7 @@ impl Actor {
                     .active_eval()
                     .is_some_and(|a| a.eval_id == eval_id && a.wants_screenshot);
                 if wants_screenshot && let ClientEvalReply::Ok { value, .. } = reply {
+                    self.artifact.begin_capture();
                     if let Some(active) = self.artifact.active_eval_mut() {
                         active.pending_value = Some(value);
                     }
@@ -807,8 +827,14 @@ impl Actor {
                 self.tell_artifact();
             }
             ArtifactAction::StateMutate {
-                request: req, ops, ..
+                request: req,
+                artifact: target,
+                ops,
             } => {
+                if target != artifact {
+                    self.artifact.reject_request(req, "Artifact mismatch");
+                    return;
+                }
                 let Some(gateway) = self.board.link.as_ref().map(|l| l.paired().gateway) else {
                     self.artifact
                         .reject_request(req, "Not connected to gateway");
@@ -940,7 +966,7 @@ impl Actor {
                 thread: target,
             } => {
                 if self.board.index.threads.contains_key(&target) {
-                    self.open_thread_from_html(target);
+                    self.tell(json!({"heard": "go", "thread": target}));
                     self.artifact.resolve_ok(req);
                 } else {
                     self.artifact.reject_request(req, "Thread not found");
@@ -964,7 +990,11 @@ impl Actor {
                             "icon": icon,
                         }));
                     } else {
-                        self.open_artifact(None, target);
+                        self.tell(json!({
+                            "heard": "go_artifact",
+                            "artifact": target,
+                            "name": summary.name,
+                        }));
                     }
                     self.artifact.resolve_ok(req);
                 } else {
@@ -972,7 +1002,9 @@ impl Actor {
                 }
             }
             ArtifactAction::OpenFile {
-                request: req, path, ..
+                request: req,
+                path,
+                line,
             } => {
                 let target_thread = thread.or_else(|| {
                     match self.board.index.living_artifacts.get(&artifact)?.scope {
@@ -983,9 +1015,19 @@ impl Actor {
                         LivingArtifactScope::Project(_) => None,
                     }
                 });
+                let target_path = match line {
+                    Some(n) => format!("{path}:{n}"),
+                    None => path,
+                };
                 match (self.board.link.clone(), target_thread) {
                     (Some(link), Some(t)) => {
-                        self.opens_file(&link, meh_client::files::Linked { thread: t, path });
+                        self.opens_file(
+                            &link,
+                            meh_client::files::Linked {
+                                thread: t,
+                                path: target_path,
+                            },
+                        );
                         self.artifact.resolve_ok(req);
                     }
                     _ => self

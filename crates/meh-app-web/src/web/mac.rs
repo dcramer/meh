@@ -106,17 +106,23 @@ pub fn snapshot_png(
     done: futures_channel::oneshot::Sender<Result<Vec<u8>, String>>,
 ) {
     use block2::RcBlock;
-    use objc2::runtime::AnyObject;
+    use objc2::{MainThreadMarker, runtime::AnyObject};
     use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
     use objc2_foundation::{NSDictionary, NSError, NSNumber};
     use objc2_web_kit::WKSnapshotConfiguration;
     use std::cell::RefCell;
 
+    let Some(mtm) = MainThreadMarker::new() else {
+        let _ = done.send(Err("snapshot must run on the main thread".to_owned()));
+        return;
+    };
     let page = view.webview();
-    let cfg = unsafe { WKSnapshotConfiguration::new() };
-    let width = page.bounds().size.width;
-    if width > 1280.0 {
-        unsafe { cfg.setSnapshotWidth(Some(&NSNumber::new_f64(1280.0))) };
+    let cfg = WKSnapshotConfiguration::new(mtm);
+    let bounds = page.bounds().size;
+    let max_dim = bounds.width.max(bounds.height);
+    if max_dim > 1280.0 && bounds.width > 0.0 {
+        let scaled_w = (bounds.width * (1280.0 / max_dim)).max(1.0);
+        unsafe { cfg.setSnapshotWidth(Some(&NSNumber::new_f64(scaled_w))) };
     }
     let tx = RefCell::new(Some(done));
     let block = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
@@ -145,7 +151,7 @@ pub fn snapshot_png(
         let png =
             unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &props) };
         let res = match png {
-            Some(data) => cap_png_bytes(data.to_vec()),
+            Some(data) => Ok(data.to_vec()),
             None => Err("failed to encode snapshot PNG".to_owned()),
         };
         let _ = tx.send(res);

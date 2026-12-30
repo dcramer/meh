@@ -144,8 +144,16 @@ struct Root: View {
         }
         .onChange(of: gateway.goTo) {
             if let thread = gateway.goTo {
+                trail.panel = nil
                 trail.go(to: .thread(thread))
                 gateway.goTo = nil
+            }
+        }
+        .onChange(of: gateway.goToArtifact) {
+            if let target = gateway.goToArtifact {
+                trail.panel = nil
+                trail.go(to: .artifact(id: target.id, name: target.name))
+                gateway.goToArtifact = nil
             }
         }
         .onChange(of: gateway.wentOn) {

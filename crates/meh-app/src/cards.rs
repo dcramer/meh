@@ -103,6 +103,11 @@ pub enum CardEvent {
     },
     OpenPage(String),
     OpenFile(String),
+    OpenFileIn {
+        thread: ThreadId,
+        path: String,
+    },
+    OpenArtifact(meh_proto::id::LivingArtifactId),
     OpenChanges(String),
     OpenThread(ThreadId),
     DeleteSpace(SpaceId),
@@ -145,6 +150,7 @@ pub enum CardEvent {
         page: Entity<Page>,
     },
     Copy(String),
+    Done(String),
     Toast {
         title: String,
         body: String,

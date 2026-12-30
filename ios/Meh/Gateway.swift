@@ -542,8 +542,14 @@ final class Gateway {
     var dragged = 0
     var touched = 0
     var invited: String?
+    struct GoToArtifact: Equatable {
+        let id: String
+        let name: String
+    }
+
     var open: String?
     var goTo: String?
+    var goToArtifact: GoToArtifact?
     var typesIn: String?
     var replyPickedFromPanel: String?
     var wentOn: WentOn?
@@ -1022,6 +1028,10 @@ final class Gateway {
         case "save":
             if let path = said["path"] as? String { exports.save(URL(fileURLWithPath: path)) }
         case "go": goTo = said["thread"] as? String
+        case "go_artifact":
+            if let id = said["artifact"] as? String, !id.isEmpty {
+                goToArtifact = GoToArtifact(id: id, name: said["name"] as? String ?? "Artifact")
+            }
         case "went_on":
             wentOn = WentOn(
                 thread: said["thread"] as? String, project: said["project"] as? String, from: said["from"] as? String

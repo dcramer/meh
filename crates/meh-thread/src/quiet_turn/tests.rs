@@ -48,6 +48,7 @@ fn a_turn_that_news_began_stays_quiet_while_still_waiting_or_silent() {
     let goal_edited = json!({"kind": "goal_edited", "id": id(), "text": "Ship it"});
     let goal_resumed = json!({"kind": "goal_resumed", "id": id()});
     let shown = json!({"kind": "shown", "by": "show", "content": text("Chart")});
+    let shown_artifact = json!({"kind": "shown", "by": "artifact", "content": text("Artifact")});
     let suggested = json!({"kind": "suggested", "id": id(), "title": "Next", "why": "Follow up", "prompt": "Do it"});
     let screen =
         json!({"kind": "screen_used", "by": "browser", "id": "1", "title": "App", "content": []});
@@ -72,6 +73,7 @@ fn a_turn_that_news_began_stays_quiet_while_still_waiting_or_silent() {
         ("it replies while waiting", vec![timer.clone(), starts(), replies], false, true, false),
         ("it asks while waiting", vec![timer.clone(), starts(), asks], false, true, false),
         ("it shows a card while waiting", vec![timer.clone(), starts(), shown], false, true, false),
+        ("it creates an artifact during a silent wake-up", vec![timer.clone(), starts(), shown_artifact], false, false, true),
         ("it suggests a thread while waiting", vec![timer.clone(), starts(), suggested], false, true, false),
         ("it splits off a thread while waiting", vec![timer.clone(), starts(), split], false, true, false),
         ("the person answered", vec![timer.clone(), starts(), answers], false, true, false),

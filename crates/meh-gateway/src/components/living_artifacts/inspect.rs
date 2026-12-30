@@ -1,7 +1,8 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_link::api::living_artifacts::{
     ArtifactInspectEvent, ClaimArtifactEval, ClaimArtifactEvalReply, ClientEvalReply,
     EvalLivingArtifactOutcome, MAX_EVAL_RESULT_BYTES, MAX_EVAL_SCREENSHOT_BASE64_BYTES,
-    ReplyArtifactEval, UpdateArtifactFrame,
+    MAX_EVAL_SCREENSHOT_BYTES, ReplyArtifactEval, UpdateArtifactFrame,
 };
 use meh_proto::id::{DeviceId, LivingArtifactId, ThreadId};
 use rand::RngExt as _;
@@ -14,6 +15,35 @@ use tokio::sync::{mpsc, oneshot};
 const MAX_FRAMES_PER_ARTIFACT: usize = 32;
 const MAX_TOTAL_FRAMES: usize = 512;
 const INSPECT_CHANNEL_CAPACITY: usize = 4;
+const MAX_SCREENSHOT_DIM: u32 = 1280;
+const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+
+fn validate_screenshot_png_base64(encoded: &str) -> Result<(), String> {
+    if encoded.len() > MAX_EVAL_SCREENSHOT_BASE64_BYTES {
+        return Err(format!(
+            "eval screenshot exceeds maximum size of {MAX_EVAL_SCREENSHOT_BASE64_BYTES} bytes"
+        ));
+    }
+    let bytes = STANDARD
+        .decode(encoded)
+        .map_err(|_| "eval screenshot is not valid base64".to_owned())?;
+    if bytes.len() > MAX_EVAL_SCREENSHOT_BYTES {
+        return Err(format!(
+            "eval screenshot exceeds maximum decoded size of {MAX_EVAL_SCREENSHOT_BYTES} bytes"
+        ));
+    }
+    if bytes.len() < 24 || bytes[..8] != PNG_SIGNATURE || &bytes[12..16] != b"IHDR" {
+        return Err("eval screenshot is not a valid PNG image".to_owned());
+    }
+    let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    if width == 0 || height == 0 || width > MAX_SCREENSHOT_DIM || height > MAX_SCREENSHOT_DIM {
+        return Err(format!(
+            "eval screenshot dimensions {width}x{height} exceed {MAX_SCREENSHOT_DIM}px limit"
+        ));
+    }
+    Ok(())
+}
 
 static NEXT_CONN_GEN: AtomicU64 = AtomicU64::new(1);
 
@@ -425,23 +455,33 @@ impl InspectRegistry {
                             "eval result exceeds maximum size of {MAX_EVAL_RESULT_BYTES} bytes"
                         ),
                     }
-                } else if screenshot_png_base64
-                    .as_ref()
-                    .is_some_and(|s| s.len() > MAX_EVAL_SCREENSHOT_BASE64_BYTES)
-                {
-                    EvalLivingArtifactOutcome::Error {
-                        frame_id: req.frame_id,
-                        device_name,
-                        message: format!(
-                            "eval screenshot exceeds maximum size of {MAX_EVAL_SCREENSHOT_BASE64_BYTES} bytes"
-                        ),
+                } else if pending.screenshot {
+                    match screenshot_png_base64 {
+                        None => EvalLivingArtifactOutcome::Error {
+                            frame_id: req.frame_id,
+                            device_name,
+                            message: "Connected client did not return a screenshot (update the meh app on that device to support live artifact screenshots)".to_owned(),
+                        },
+                        Some(encoded) => match validate_screenshot_png_base64(&encoded) {
+                            Ok(()) => EvalLivingArtifactOutcome::Ok {
+                                frame_id: req.frame_id,
+                                device_name,
+                                value,
+                                screenshot_png_base64: Some(encoded),
+                            },
+                            Err(message) => EvalLivingArtifactOutcome::Error {
+                                frame_id: req.frame_id,
+                                device_name,
+                                message,
+                            },
+                        },
                     }
                 } else {
                     EvalLivingArtifactOutcome::Ok {
                         frame_id: req.frame_id,
                         device_name,
                         value,
-                        screenshot_png_base64,
+                        screenshot_png_base64: None,
                     }
                 }
             }

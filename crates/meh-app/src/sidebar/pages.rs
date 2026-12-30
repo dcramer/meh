@@ -148,44 +148,39 @@ impl Shell {
             return None;
         }
         let look = look(cx);
+        let pin_lit = self.tab_drag_target(cx) == Some(crate::tab_drag::DropTarget::SidebarPin);
+        let bounds_cell = self.sidebar_pin_bounds.clone();
         Some(
             div()
+                .relative()
                 .flex()
                 .flex_col()
                 .gap(BETWEEN)
                 .pt(BETWEEN)
                 .rounded(px(8.))
-                .drag_over::<crate::tab_drag::DraggedTab>(move |style, dragged, _, _| {
-                    if matches!(
-                        &dragged.kind,
-                        crate::tab_drag::DragKind::Tab {
-                            tab: meh_client::tabs::Tab {
-                                key: meh_client::tabs::Key::Artifact(_),
-                                ..
-                            },
-                            ..
-                        }
-                    ) {
-                        style.bg(look.pick)
-                    } else {
-                        style
-                    }
-                })
-                .on_drop(
-                    cx.listener(|shell, dragged: &crate::tab_drag::DraggedTab, window, cx| {
-                        if let crate::tab_drag::DragKind::Tab {
-                            tab:
-                                meh_client::tabs::Tab {
-                                    key: meh_client::tabs::Key::Artifact(id),
-                                    ..
-                                },
-                            ..
-                        } = &dragged.kind
-                        {
-                            shell.pin_artifact(*id, true, cx);
-                            shell.cancel_tab_drag(window, cx);
-                        }
-                    }),
+                .when(pin_lit, |d| d.bg(look.pick))
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            let next = match bounds_cell.get() {
+                                Some(prev) => Bounds::from_corners(
+                                    point(
+                                        prev.left().min(bounds.left()),
+                                        prev.top().min(bounds.top()),
+                                    ),
+                                    point(
+                                        prev.right().max(bounds.right()),
+                                        prev.bottom().max(bounds.bottom()),
+                                    ),
+                                ),
+                                None => bounds,
+                            };
+                            bounds_cell.set(Some(next));
+                        },
+                        |_, (), _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
                 )
                 .children(pinned),
         )

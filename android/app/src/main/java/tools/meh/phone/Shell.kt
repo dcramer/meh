@@ -61,18 +61,28 @@ fun Shell(gateway: Gateway) {
     LaunchedEffect(gateway.wentOn) {
         val next = gateway.wentOn ?: return@LaunchedEffect
         gateway.wentOn = null
-        val isElsewhere = gateway.goTo != null || gateway.panel != null || gateway.notifications.openList
+        val isElsewhere =
+            gateway.goTo != null || gateway.goToArtifact != null || gateway.panel != null || gateway.notifications.openList
         if (isElsewhere || trail.thread.orEmpty() != next.str("from")) return@LaunchedEffect
         if (next.isNull("thread")) gateway.left = next.str("project") else trail.open(next.str("thread"))
     }
     LaunchedEffect(
-        gateway.goTo, gateway.startOver, gateway.left, gateway.panel, gateway.notifications.openList, gateway.html.openPrompt
+        gateway.goTo, gateway.goToArtifact, gateway.startOver, gateway.left, gateway.panel, gateway.notifications.openList, gateway.html.openPrompt
     ) {
         if (gateway.notifications.openList) {
             trail.go(Place.Notifications)
             gateway.notifications.openList = false
         }
-        gateway.goTo?.let { trail.open(it); gateway.goTo = null }
+        gateway.goTo?.let {
+            trail.closePanel()
+            trail.open(it)
+            gateway.goTo = null
+        }
+        gateway.goToArtifact?.let { (id, name) ->
+            trail.closePanel()
+            trail.go(Place.Artifact(id, name))
+            gateway.goToArtifact = null
+        }
         gateway.startOver?.let {
             if (it.isNotEmpty()) gateway.lastProject = it
             trail.go(Place.New)

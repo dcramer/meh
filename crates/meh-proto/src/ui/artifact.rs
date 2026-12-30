@@ -60,7 +60,7 @@ pub enum ArtifactRequest {
         filter: Value,
     },
     Subscribe {
-        topics: Vec<ArtifactQueryTopic>,
+        topics: Vec<String>,
     },
     OpenThread {
         #[cfg_attr(feature = "typescript", ts(type = "number"))]
@@ -209,6 +209,9 @@ impl ArtifactRequest {
                     return Err(format!(
                         "cannot subscribe to more than {MAX_ARTIFACT_TOPICS} topics"
                     ));
+                }
+                if topics.iter().any(|t| t.len() > 64) {
+                    return Err("subscription topic name too long".to_owned());
                 }
                 Ok(())
             }

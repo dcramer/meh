@@ -119,7 +119,8 @@ pub fn all(db: &Connection) -> Stored<LivingArtifacts> {
                     SELECT 1 FROM living_artifact_diagnostics d
                     WHERE d.artifact_id = living_artifacts.id
                       AND d.version = living_artifacts.latest_version
-                )
+                ),
+                sandbox_tainted
          FROM living_artifacts",
     )?;
     let mut rows = query.query([])?;
@@ -131,6 +132,7 @@ pub fn all(db: &Connection) -> Stored<LivingArtifacts> {
             let scope = LivingArtifactScope::from_parts(&text(row, 2)?, &text(row, 3)?)
                 .map_err(StoreError::Unreadable)?;
             let archived: Option<i64> = row.get(11)?;
+            let is_sandboxed: i64 = row.get(13)?;
             let summary = LivingArtifactSummary {
                 id: artifact_id,
                 kind,
@@ -141,6 +143,7 @@ pub fn all(db: &Connection) -> Stored<LivingArtifacts> {
                 state_schema_version: row.get::<_, i64>(7)? as u32,
                 state_rev: row.get::<_, i64>(8)?.cast_unsigned(),
                 has_errors: row.get(12)?,
+                is_sandboxed: is_sandboxed != 0,
                 created_at_ms: row.get::<_, i64>(9)?.cast_unsigned(),
                 updated_at_ms: row.get::<_, i64>(10)?.cast_unsigned(),
                 archived_at_ms: archived.map(i64::cast_unsigned),
@@ -166,7 +169,8 @@ pub fn load_summary(db: &Connection, artifact: LivingArtifactId) -> Result<Livin
                         SELECT 1 FROM living_artifact_diagnostics d
                         WHERE d.artifact_id = living_artifacts.id
                           AND d.version = living_artifacts.latest_version
-                    )
+                    ),
+                    sandbox_tainted
              FROM living_artifacts WHERE id = ?1",
         )
         .map_err(StoreError::from)?;
@@ -185,6 +189,7 @@ pub fn load_summary(db: &Connection, artifact: LivingArtifactId) -> Result<Livin
             let updated_at_ms: i64 = row.get(10)?;
             let archived_at_ms: Option<i64> = row.get(11)?;
             let has_errors: bool = row.get(12)?;
+            let sandbox_tainted: i64 = row.get(13)?;
             Ok((
                 id_str,
                 kind_str,
@@ -199,6 +204,7 @@ pub fn load_summary(db: &Connection, artifact: LivingArtifactId) -> Result<Livin
                 updated_at_ms,
                 archived_at_ms,
                 has_errors,
+                sandbox_tainted != 0,
             ))
         })
         .optional()
@@ -217,6 +223,7 @@ pub fn load_summary(db: &Connection, artifact: LivingArtifactId) -> Result<Livin
         state_schema_version: row.7 as u32,
         state_rev: row.8.cast_unsigned(),
         has_errors: row.12,
+        is_sandboxed: row.13,
         created_at_ms: row.9.cast_unsigned(),
         updated_at_ms: row.10.cast_unsigned(),
         archived_at_ms: row.11.map(i64::cast_unsigned),
@@ -428,6 +435,7 @@ pub fn create(
             return Ok(CreateLivingArtifactReply {
                 summary,
                 files: version.files,
+                created: false,
             });
         }
     }
@@ -507,6 +515,7 @@ pub fn create(
         state_schema_version: 1,
         state_rev: 0,
         has_errors: false,
+        is_sandboxed,
         created_at_ms: now,
         updated_at_ms: now,
         archived_at_ms: None,
@@ -515,6 +524,7 @@ pub fn create(
     Ok(CreateLivingArtifactReply {
         summary,
         files: manifest,
+        created: true,
     })
 }
 
@@ -697,6 +707,7 @@ pub fn edit(
         state_schema_version,
         state_rev,
         has_errors: false,
+        is_sandboxed: summary.is_sandboxed || is_sandboxed,
         updated_at_ms: now,
         ..summary
     };
@@ -841,6 +852,7 @@ pub fn mutate_state(
 
     let updated = LivingArtifactSummary {
         state_rev: next_rev,
+        is_sandboxed: summary.is_sandboxed || taint_delta != 0,
         updated_at_ms: now,
         ..summary
     };
@@ -984,6 +996,7 @@ pub fn manage(
             let updated = LivingArtifactSummary {
                 name: clean,
                 icon: next_icon,
+                is_sandboxed: summary.is_sandboxed || sandbox_tainted,
                 updated_at_ms: now,
                 ..summary
             };
@@ -1097,6 +1110,7 @@ pub fn manage(
                 state_schema_version,
                 state_rev,
                 has_errors: false,
+                is_sandboxed: summary.is_sandboxed || sandbox_tainted,
                 updated_at_ms: now,
                 ..summary
             };

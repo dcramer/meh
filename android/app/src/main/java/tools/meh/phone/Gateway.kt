@@ -153,6 +153,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val saves = mutableStateListOf<File>()
     var invited by mutableStateOf(extras?.getString("MehPair"))
     var goTo by mutableStateOf<String?>(null)
+    var goToArtifact by mutableStateOf<Pair<String, String>?>(null)
     var typesIn by mutableStateOf<String?>(null)
     var wentOn by mutableStateOf<JSONObject?>(null)
     var startOver by mutableStateOf<String?>(null)
@@ -645,6 +646,12 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "savings" -> savings = event.rows("savings")
             "save" -> saves.add(File(event.str("path")))
             "go" -> goTo = thread
+            "go_artifact" -> {
+                val id = event.str("artifact")
+                if (id.isNotEmpty()) {
+                    goToArtifact = id to event.str("name").ifEmpty { "Artifact" }
+                }
+            }
             "went_on" -> wentOn = event
             "start_over" -> startOver = event.str("project")
             "left" -> left = event.str("project")

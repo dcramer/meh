@@ -122,7 +122,7 @@ pub struct Side {
     pub(crate) temp_right_open: bool,
     pub(crate) narrow_pane_open: bool,
     pub(crate) last_kept_tabs: Option<Tabs>,
-    known_thread_artifacts: Option<(ThreadId, BTreeSet<LivingArtifactId>)>,
+    known_thread_artifacts: Option<(ThreadId, u64, BTreeSet<LivingArtifactId>)>,
     overview_scroll: ScrollHandle,
     overviews: VecDeque<(ThreadId, OverviewState)>,
 }
@@ -487,6 +487,31 @@ impl Shell {
                     self.open_file(thread, path.clone(), false, window, cx);
                 }
             }
+            CardEvent::OpenFileIn { thread, path } => {
+                if self.side.thread != Some(*thread) || !matches!(self.at, At::Thread(_)) {
+                    self.go(At::Thread(*thread), window, cx);
+                }
+                self.open_file(*thread, path.clone(), false, window, cx);
+            }
+            CardEvent::OpenArtifact(artifact) => {
+                if matches!(self.at, At::Artifact(_)) || self.side.thread.is_none() {
+                    self.open_artifact_from_place(*artifact, window, cx);
+                } else if let Some(summary) = self
+                    .hub
+                    .read(cx)
+                    .index
+                    .living_artifacts
+                    .get(artifact)
+                    .cloned()
+                {
+                    self.open_tab_where(
+                        meh_client::tabs::Tab::artifact(&summary),
+                        false,
+                        window,
+                        cx,
+                    );
+                }
+            }
             CardEvent::OpenChanges(path) => self.open_changes(path, false, window, cx),
             CardEvent::DeleteSpace(space) => self.delete_space(*space, window, cx),
             CardEvent::CloseAutomation(id) => {
@@ -559,6 +584,7 @@ impl Shell {
                 #[expect(clippy::disallowed_methods, reason = "the page shows it was copied")]
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             }
+            CardEvent::Done(message) => self.done_unseen(message.clone(), cx),
             CardEvent::Toast { title, body } => self.failed(title.clone(), body, cx),
             CardEvent::Cant(message) => self.cant(message.clone(), cx),
             CardEvent::ShowMenu { title, at, lines } => {
@@ -901,25 +927,54 @@ impl Shell {
             self.side.known_thread_artifacts = None;
             return;
         };
-        let current: Vec<meh_proto::living_artifact::LivingArtifactSummary> = {
+        let (current, space): (
+            Vec<meh_proto::living_artifact::LivingArtifactSummary>,
+            Option<meh_proto::id::SpaceId>,
+        ) = {
             let hub = self.hub.read(cx);
-            meh_client::artifact_store::thread_artifacts(&hub.index, thread)
+            let space = hub
+                .index
+                .threads
+                .get(&thread)
+                .and_then(|listed| listed.target.space());
+            let items = meh_client::artifact_store::thread_artifacts(&hub.index, thread)
                 .into_iter()
                 .cloned()
-                .collect()
+                .collect();
+            (items, space)
         };
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
         let current_ids: BTreeSet<LivingArtifactId> = current.iter().map(|s| s.id).collect();
         let newly_created = match &mut self.side.known_thread_artifacts {
-            Some((seen_thread, seen)) if *seen_thread == thread => {
+            Some((seen_thread, entered_at_ms, seen)) if *seen_thread == thread => {
+                let min_created_ms = entered_at_ms.saturating_sub(30_000);
                 let fresh: Vec<_> = current
                     .into_iter()
-                    .filter(|summary| !seen.contains(&summary.id))
+                    .filter(|summary| {
+                        !seen.contains(&summary.id)
+                            && summary.latest_version == 1
+                            && summary.created_at_ms >= min_created_ms
+                            && match summary.scope {
+                                meh_proto::living_artifact::LivingArtifactScope::Thread(t) => {
+                                    t == thread
+                                }
+                                meh_proto::living_artifact::LivingArtifactScope::Space(s) => {
+                                    space == Some(s)
+                                }
+                                meh_proto::living_artifact::LivingArtifactScope::Project(_) => {
+                                    false
+                                }
+                            }
+                    })
                     .collect();
                 *seen = current_ids;
                 fresh
             }
             slot => {
-                *slot = Some((thread, current_ids));
+                *slot = Some((thread, now_ms, current_ids));
                 vec![]
             }
         };

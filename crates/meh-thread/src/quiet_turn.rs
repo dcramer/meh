@@ -17,28 +17,28 @@ pub fn is_quiet_turn(turn: &[Event], is_wake_up: bool, still_waiting: bool) -> b
 }
 
 fn involves_a_person(kind: &EventKind) -> bool {
-    matches!(
-        kind,
+    match kind {
+        EventKind::Shown { by, .. } => by != "artifact",
         EventKind::UserMessage { queued: false, .. }
-            | EventKind::Delivered { .. }
-            | EventKind::Asked { .. }
-            | EventKind::Answered {
-                queued: false,
-                from: None,
-                ..
-            }
-            | EventKind::SecretAsked(_)
-            | EventKind::SecretGiven { .. }
-            | EventKind::SecretDeclined { .. }
-            | EventKind::GoalEdited { .. }
-            | EventKind::GoalResumed { .. }
-            | EventKind::GoalStuck { .. }
-            | EventKind::GoalOver { .. }
-            | EventKind::Replied { .. }
-            | EventKind::Shown { .. }
-            | EventKind::Suggested(_)
-            | EventKind::ThreadSplitOff { .. }
-    )
+        | EventKind::Delivered { .. }
+        | EventKind::Asked { .. }
+        | EventKind::Answered {
+            queued: false,
+            from: None,
+            ..
+        }
+        | EventKind::SecretAsked(_)
+        | EventKind::SecretGiven { .. }
+        | EventKind::SecretDeclined { .. }
+        | EventKind::GoalEdited { .. }
+        | EventKind::GoalResumed { .. }
+        | EventKind::GoalStuck { .. }
+        | EventKind::GoalOver { .. }
+        | EventKind::Replied { .. }
+        | EventKind::Suggested(_)
+        | EventKind::ThreadSplitOff { .. } => true,
+        _ => false,
+    }
 }
 
 fn is_news(kind: &EventKind) -> bool {

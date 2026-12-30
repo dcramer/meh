@@ -326,6 +326,7 @@ fn living_artifact_authorization_enforces_thread_space_project_and_promotion_bou
                 state_schema_version: 1,
                 state_rev: 0,
                 has_errors: false,
+                is_sandboxed: false,
                 created_at_ms: 1,
                 updated_at_ms: 1,
                 archived_at_ms: None,

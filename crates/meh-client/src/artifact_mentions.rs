@@ -262,6 +262,7 @@ mod tests {
             state_schema_version: 1,
             state_rev: 1,
             has_errors: false,
+            is_sandboxed: false,
             created_at_ms: 1,
             updated_at_ms: 10,
             archived_at_ms: None,

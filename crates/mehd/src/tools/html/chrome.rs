@@ -188,7 +188,22 @@ fn artifact_bridge_script(state: &Value, is_dark: bool) -> String {
           download:()=>Promise.resolve(),\
           get theme(){{return _theme;}},\
           get platform(){{return _platform;}},\
-          on_context(fn){{if(typeof fn!=='function')return()=>{{}};_ctxWatchers.add(fn);try{{fn({{theme:_theme,platform:_platform}});}}catch(_e){{}}return()=>_ctxWatchers.delete(fn);}}\
+          on_context(fn){{if(typeof fn!=='function')return()=>{{}};_ctxWatchers.add(fn);try{{fn({{theme:_theme,platform:_platform}});}}catch(_e){{}}return()=>_ctxWatchers.delete(fn);}},\
+          query(topic){{return Promise.resolve(topic==='context'?{{artifact:null,thread_id:null,space_id:null,project_id:null}}:[]);}},\
+          context(){{return _meh.query('context');}},\
+          devices(){{return _meh.query('devices');}},\
+          profiles(){{return _meh.query('profiles');}},\
+          projects(){{return _meh.query('projects');}},\
+          spaces(){{return _meh.query('spaces');}},\
+          threads(){{return _meh.query('threads');}},\
+          prs(){{return _meh.query('prs');}},\
+          artifacts(){{return _meh.query('artifacts');}},\
+          automations(){{return _meh.query('automations');}},\
+          subscribe(topic,fn){{if(typeof fn!=='function')return()=>{{}};_meh.query(topic).then(d=>{{try{{fn(d);}}catch(_e){{}}}});return()=>{{}};}},\
+          openThread:()=>Promise.resolve(),\
+          openArtifact:()=>Promise.resolve(),\
+          openFile:()=>Promise.resolve(),\
+          toast:()=>Promise.resolve()\
         }};\
         Object.defineProperty(window,'meh',{{value:Object.freeze(_meh),configurable:false,writable:false}});\
         }})();</script>",

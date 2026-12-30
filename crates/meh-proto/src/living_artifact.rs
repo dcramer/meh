@@ -90,6 +90,8 @@ pub struct LivingArtifactSummary {
     pub state_rev: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_errors: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_sandboxed: bool,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -244,6 +244,7 @@ pub struct Shell {
     pub(crate) split_drag_row: Region,
     pub(crate) tab_drag_rects: TabRects,
     pub(crate) composer_bounds: Region,
+    pub(crate) sidebar_pin_bounds: Region,
     pub setup: Option<Setup>,
     pub pairing_from_shut_out: bool,
     was_shut_out: Option<AccessRevoked>,
@@ -591,6 +592,7 @@ impl Shell {
             split_drag_row: Rc::default(),
             tab_drag_rects: Rc::default(),
             composer_bounds: Rc::default(),
+            sidebar_pin_bounds: Rc::default(),
             setup: None,
             pairing_from_shut_out: false,
             was_shut_out: None,
@@ -2625,6 +2627,7 @@ impl Render for Shell {
         self.split_drag_row.set(None);
         self.tab_drag_rects.borrow_mut().clear();
         self.composer_bounds.set(None);
+        self.sidebar_pin_bounds.set(None);
         self.places.next();
         self.sync_visible_cards(window, cx);
         self.sync_html_page(window, cx);

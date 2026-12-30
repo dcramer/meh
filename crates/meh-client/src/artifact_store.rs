@@ -804,6 +804,7 @@ mod tests {
             state_schema_version: 1,
             state_rev: rev,
             has_errors: false,
+            is_sandboxed: false,
             created_at_ms: 1,
             updated_at_ms: 1,
             archived_at_ms: None,

@@ -97,6 +97,7 @@ pub enum DropTarget {
     SplitBar(usize),
     Side,
     Composer,
+    SidebarPin,
 }
 
 pub struct ActiveTabDrag {
@@ -175,11 +176,17 @@ pub(crate) struct DropGeometry {
     pub row_mids: Vec<f32>,
     pub split_mids: Vec<f32>,
     pub composer: Option<Bounds<Pixels>>,
+    pub sidebar_pin: Option<Bounds<Pixels>>,
     pub side_zone: Option<Bounds<Pixels>>,
     pub allow_side: bool,
 }
 
 pub(crate) fn compute_drop_target(pos: Point<Pixels>, geo: &DropGeometry) -> Option<DropTarget> {
+    if let Some(pin) = geo.sidebar_pin
+        && pin.contains(&pos)
+    {
+        return Some(DropTarget::SidebarPin);
+    }
     if let Some(split_row) = geo.split_row
         && pos.x >= split_row.left()
         && pos.x <= split_row.right()
@@ -591,6 +598,18 @@ impl Shell {
         let composer = (!self.is_side_alone(window) && self.expired(cx).is_none())
             .then(|| self.composer_bounds.get())
             .flatten();
+        let sidebar_pin = matches!(
+            &drag.kind,
+            DragKind::Tab {
+                tab: Tab {
+                    key: Key::Artifact(_),
+                    ..
+                },
+                ..
+            }
+        )
+        .then(|| self.sidebar_pin_bounds.get())
+        .flatten();
         let pane_open = self.is_right_pane_visible(window);
         let allow_split_bar = drag.can_drop_split_bar(self.side.thread, !narrow);
         let allow_side = drag.can_drop_side(self.side.thread, !narrow);
@@ -612,6 +631,7 @@ impl Shell {
                 row_mids,
                 split_mids,
                 composer,
+                sidebar_pin,
                 side_zone,
                 allow_side,
             },
@@ -773,6 +793,19 @@ impl Shell {
                     self.append_to_composer(&drag.draft_name, window, cx);
                 }
             }
+            DropTarget::SidebarPin => {
+                if let DragKind::Tab {
+                    tab:
+                        Tab {
+                            key: Key::Artifact(id),
+                            ..
+                        },
+                    ..
+                } = &drag.kind
+                {
+                    self.pin_artifact(*id, true, cx);
+                }
+            }
         }
     }
 
@@ -842,6 +875,7 @@ mod tests {
             row_mids: vec![560., 700.],
             split_mids: vec![],
             composer: Some(rect(340., 680., 460., 80.)),
+            sidebar_pin: None,
             side_zone: Some(rect(832., 44., 268., 756.)),
             allow_side: true,
         };
@@ -900,6 +934,15 @@ mod tests {
             compute_drop_target(point(px(950.), px(300.)), &narrow),
             None,
             "narrow window disables side drop"
+        );
+
+        let with_pin = DropGeometry {
+            sidebar_pin: Some(rect(8., 64., 240., 48.)),
+            ..narrow
+        };
+        assert_eq!(
+            compute_drop_target(point(px(120.), px(84.)), &with_pin),
+            Some(DropTarget::SidebarPin)
         );
     }
 

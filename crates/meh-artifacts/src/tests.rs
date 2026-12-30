@@ -81,6 +81,7 @@ impl MockHost {
             state_schema_version: 1,
             state_rev: 0,
             has_errors: false,
+            is_sandboxed: false,
             created_at_ms: 1000,
             updated_at_ms: 1000,
             archived_at_ms: None,
@@ -169,7 +170,13 @@ impl ArtifactHost for MockHost {
         let mut summary = self.sample_summary(LivingArtifactId::made_at(10), scope);
         summary.name = name;
         summary.icon = icon;
-        Box::pin(async move { Ok(CreateLivingArtifactReply { summary, files }) })
+        Box::pin(async move {
+            Ok(CreateLivingArtifactReply {
+                summary,
+                files,
+                created: true,
+            })
+        })
     }
 
     fn edit_artifact<'a>(

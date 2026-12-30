@@ -103,9 +103,15 @@ final class ArtifactPageController {
             return
         }
         let cfg = WKSnapshotConfiguration()
-        let width = webView.bounds.width
-        if width > 1280 {
-            cfg.snapshotWidth = NSNumber(value: 1280.0)
+        let bounds = webView.bounds.size
+        let maxPoints = max(bounds.width, bounds.height)
+        if maxPoints > 0 && bounds.width > 0 {
+            let displayScale = max(webView.traitCollection.displayScale, 1.0)
+            let maxPixels = maxPoints * displayScale
+            if maxPixels > 1280 {
+                let targetPointsW = max(1.0, bounds.width * (1280.0 / maxPixels))
+                cfg.snapshotWidth = NSNumber(value: Double(targetPointsW))
+            }
         }
         webView.takeSnapshot(with: cfg) { [weak self] image, error in
             guard let self else { return }
@@ -118,24 +124,35 @@ final class ArtifactPageController {
                 return
             }
             let maxBytes = 512 * 1024
-            var current = image
-            var data = current.pngData()
-            var attempts = 0
-            while let bytes = data, bytes.count > maxBytes, attempts < 4 {
-                let nextSize = CGSize(
-                    width: max(320, floor(current.size.width * 0.75)),
-                    height: max(180, floor(current.size.height * 0.75))
+            let maxDim: CGFloat = 1280
+            let origPixelW = max(1, image.size.width * image.scale)
+            let origPixelH = max(1, image.size.height * image.scale)
+            var scale = min(1.0, maxDim / max(origPixelW, origPixelH))
+            var png: Data? = nil
+            for _ in 0..<6 {
+                let targetSize = CGSize(
+                    width: max(1, floor(origPixelW * scale)),
+                    height: max(1, floor(origPixelH * scale))
                 )
-                let format = UIGraphicsImageRendererFormat()
-                format.scale = 1
-                let renderer = UIGraphicsImageRenderer(size: nextSize, format: format)
-                current = renderer.image { _ in
-                    current.draw(in: CGRect(origin: .zero, size: nextSize))
+                let candidate: Data?
+                if scale >= 1.0 && image.scale == 1.0 {
+                    candidate = image.pngData()
+                } else {
+                    let format = UIGraphicsImageRendererFormat()
+                    format.scale = 1
+                    let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+                    let rendered = renderer.image { _ in
+                        image.draw(in: CGRect(origin: .zero, size: targetSize))
+                    }
+                    candidate = rendered.pngData()
                 }
-                data = current.pngData()
-                attempts += 1
+                if let bytes = candidate, bytes.count <= maxBytes, targetSize.width <= maxDim, targetSize.height <= maxDim {
+                    png = bytes
+                    break
+                }
+                scale *= 0.75
             }
-            guard let png = data, png.count <= maxBytes else {
+            guard let png else {
                 self.gateway?.tell(["ask": "artifact_snapshot", "eval_id": evalId, "error": "artifact screenshot exceeds maximum size"])
                 return
             }

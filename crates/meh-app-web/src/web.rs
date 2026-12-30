@@ -236,23 +236,23 @@ impl Web {
 }
 
 const MAX_SNAPSHOT_BYTES: usize = 512 * 1024;
-const MAX_SNAPSHOT_WIDTH: u32 = 1280;
+const MAX_SNAPSHOT_DIM: u32 = 1280;
 
-pub(crate) fn cap_png_bytes(png: Vec<u8>) -> Result<Vec<u8>, String> {
+pub fn cap_png_bytes(png: Vec<u8>) -> Result<Vec<u8>, String> {
     use image::{ImageFormat, imageops::FilterType};
     use std::io::Cursor;
 
     let decoded = image::load_from_memory_with_format(&png, ImageFormat::Png)
         .map_err(|e| format!("invalid PNG snapshot: {e}"))?;
-    if png.len() <= MAX_SNAPSHOT_BYTES && decoded.width() <= MAX_SNAPSHOT_WIDTH {
+    let max_dim = decoded.width().max(decoded.height());
+    if png.len() <= MAX_SNAPSHOT_BYTES && max_dim <= MAX_SNAPSHOT_DIM {
         return Ok(png);
     }
-    let mut target_w = decoded.width().min(MAX_SNAPSHOT_WIDTH);
-    for _ in 0..5 {
-        let resized = if target_w < decoded.width() {
-            let target_h = ((u64::from(decoded.height()) * u64::from(target_w))
-                / u64::from(decoded.width().max(1)))
-            .max(1) as u32;
+    let mut scale = (f64::from(MAX_SNAPSHOT_DIM) / f64::from(max_dim.max(1))).min(1.0);
+    for _ in 0..6 {
+        let target_w = ((f64::from(decoded.width()) * scale).round() as u32).max(1);
+        let target_h = ((f64::from(decoded.height()) * scale).round() as u32).max(1);
+        let resized = if target_w < decoded.width() || target_h < decoded.height() {
             decoded.resize_exact(target_w, target_h, FilterType::Triangle)
         } else {
             decoded.clone()
@@ -261,12 +261,47 @@ pub(crate) fn cap_png_bytes(png: Vec<u8>) -> Result<Vec<u8>, String> {
         resized
             .write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
             .map_err(|e| format!("failed to re-encode PNG snapshot: {e}"))?;
-        if out.len() <= MAX_SNAPSHOT_BYTES {
+        if out.len() <= MAX_SNAPSHOT_BYTES
+            && resized.width() <= MAX_SNAPSHOT_DIM
+            && resized.height() <= MAX_SNAPSHOT_DIM
+        {
             return Ok(out);
         }
-        target_w = (target_w * 3 / 4).max(320);
+        scale *= 0.75;
     }
     Err(format!(
         "PNG snapshot exceeds maximum size of {MAX_SNAPSHOT_BYTES} bytes"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageBuffer, ImageFormat, Rgba};
+    use std::io::Cursor;
+    use std::prelude::v1::test;
+
+    fn solid_png(width: u32, height: u32) -> Vec<u8> {
+        let img = ImageBuffer::from_pixel(width, height, Rgba([20u8, 40, 80, 255]));
+        let mut out = Vec::new();
+        img.write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn cap_png_bytes_bounds_both_wide_and_tall_images_preserving_aspect() {
+        let small = solid_png(320, 240);
+        assert_eq!(cap_png_bytes(small.clone()).unwrap(), small);
+
+        let tall = cap_png_bytes(solid_png(400, 2560)).unwrap();
+        let tall_dec = image::load_from_memory_with_format(&tall, ImageFormat::Png).unwrap();
+        assert_eq!(tall_dec.height(), 1280);
+        assert_eq!(tall_dec.width(), 200);
+
+        let wide = cap_png_bytes(solid_png(2560, 640)).unwrap();
+        let wide_dec = image::load_from_memory_with_format(&wide, ImageFormat::Png).unwrap();
+        assert_eq!(wide_dec.width(), 1280);
+        assert_eq!(wide_dec.height(), 320);
+    }
 }

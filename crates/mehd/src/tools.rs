@@ -1331,34 +1331,38 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
     > {
         Box::pin(async move {
             let reply = self.local_device.create_artifact_from_agent(req).await?;
-            let scope_label = match reply.summary.scope {
-                meh_proto::living_artifact::LivingArtifactScope::Space(_) => "Space Artifact",
-                meh_proto::living_artifact::LivingArtifactScope::Project(_) => "Project Artifact",
-                meh_proto::living_artifact::LivingArtifactScope::Thread(_) => "Artifact",
-            };
-            let block = Block::ResourceLink {
-                name: reply.summary.name.clone(),
-                uri: format!("meh://artifact/{}", reply.summary.id),
-                mime: Some(format!(
-                    "Created · {scope_label} · v{}",
-                    reply.summary.latest_version
-                )),
-                bytes: None,
-                resource: None,
-            };
-            let _ = self
-                .local_device
-                .worker()
-                .record_tool(
-                    self.thread,
-                    EventKind::Shown {
-                        content: vec![block],
-                        by: "artifact".to_owned(),
-                        title: None,
-                    },
-                    None,
-                )
-                .await;
+            if reply.created {
+                let scope_label = match reply.summary.scope {
+                    meh_proto::living_artifact::LivingArtifactScope::Space(_) => "Space Artifact",
+                    meh_proto::living_artifact::LivingArtifactScope::Project(_) => {
+                        "Project Artifact"
+                    }
+                    meh_proto::living_artifact::LivingArtifactScope::Thread(_) => "Artifact",
+                };
+                let block = Block::ResourceLink {
+                    name: reply.summary.name.clone(),
+                    uri: format!("meh://artifact/{}", reply.summary.id),
+                    mime: Some(format!(
+                        "Created · {scope_label} · v{}",
+                        reply.summary.latest_version
+                    )),
+                    bytes: None,
+                    resource: None,
+                };
+                let _ = self
+                    .local_device
+                    .worker()
+                    .record_tool(
+                        self.thread,
+                        EventKind::Shown {
+                            content: vec![block],
+                            by: "artifact".to_owned(),
+                            title: None,
+                        },
+                        None,
+                    )
+                    .await;
+            }
             Ok(reply)
         })
     }

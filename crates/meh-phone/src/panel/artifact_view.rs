@@ -19,6 +19,7 @@ pub struct ActiveArtifactEval {
     pub eval_id: String,
     pub agent_name: Option<String>,
     pub wants_screenshot: bool,
+    pub ran_script: bool,
     pub pending_value: Option<Value>,
 }
 
@@ -217,6 +218,14 @@ impl ArtifactView {
         self.host.cancel_eval()
     }
 
+    pub fn begin_capture(&mut self) {
+        self.host.begin_capture();
+    }
+
+    pub fn end_capture(&mut self) {
+        self.host.end_capture();
+    }
+
     pub fn reset_for_recreate(&mut self) {
         self.host.reset_for_recreate();
     }
@@ -256,6 +265,7 @@ impl ArtifactView {
         self.draining = false;
         self.loaded_version = None;
         self.active_eval = None;
+        self.host.end_capture();
         self.sync_inspect_watch();
         self.host.pause();
         self.host.unload();

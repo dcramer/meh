@@ -72,7 +72,8 @@ class ArtifactPageController(private val gateway: Gateway) {
             return
         }
         val maxBytes = 512 * 1024
-        var scale = min(1f, 1280f / view.width.toFloat())
+        val maxDim = max(view.width, view.height).toFloat()
+        var scale = min(1f, 1280f / maxDim)
         var encoded: String? = null
         for (attempt in 0 until 5) {
             val w = max(1, (view.width * scale).roundToInt())

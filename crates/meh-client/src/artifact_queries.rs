@@ -195,6 +195,24 @@ fn query_profiles(index: &Index, now_ms: u64) -> Vec<ArtifactProfileView> {
     rows.into_iter().map(|(_, _, v)| v).collect()
 }
 
+fn sanitize_remote(remote: &str) -> String {
+    if let Some((scheme, rest)) = remote.split_once("://") {
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (authority, tail) = rest.split_at(authority_end);
+        if let Some((_, host)) = authority.rsplit_once('@') {
+            return format!("{scheme}://{host}{tail}");
+        }
+        return remote.to_owned();
+    }
+    if let Some((before_at, after_at)) = remote.split_once('@')
+        && !before_at.contains('/')
+        && after_at.contains(':')
+    {
+        return after_at.to_owned();
+    }
+    remote.to_owned()
+}
+
 fn query_projects(index: &Index) -> Vec<ArtifactProjectView> {
     let mut devices_by_project: BTreeMap<ProjectId, Vec<DeviceId>> = BTreeMap::new();
     for (&device_id, worker) in &index.workers {
@@ -214,7 +232,7 @@ fn query_projects(index: &Index) -> Vec<ArtifactProjectView> {
                 id,
                 name: project.name.clone(),
                 group: project.group.clone(),
-                remote: project.remote.clone(),
+                remote: project.remote.as_deref().map(sanitize_remote),
                 is_for_chats: project.is_for_chats,
                 is_folder: project.is_folder,
                 devices: devices_by_project.remove(&id).unwrap_or_default(),
@@ -519,7 +537,7 @@ mod tests {
             proj,
             Project {
                 name: "meh".into(),
-                remote: Some("dcramer/meh".into()),
+                remote: Some("https://token:ghp_secret@github.com/dcramer/meh.git".into()),
                 ..Project::default()
             },
         );
@@ -557,6 +575,7 @@ mod tests {
             state_schema_version: 1,
             state_rev: 3,
             has_errors: false,
+            is_sandboxed: false,
             created_at_ms: 1_000,
             updated_at_ms: 5_000,
             archived_at_ms: None,
@@ -589,6 +608,10 @@ mod tests {
             panic!("expected projects");
         };
         assert_eq!(projects[0].name, "meh");
+        assert_eq!(
+            projects[0].remote.as_deref(),
+            Some("https://github.com/dcramer/meh.git")
+        );
         assert_eq!(projects[0].devices, vec![dev]);
 
         let ArtifactTopicData::Spaces(spaces) =

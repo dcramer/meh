@@ -287,6 +287,22 @@ impl ArtifactView {
             .update(cx, |frame, _| frame.host.cancel_eval())
     }
 
+    pub fn begin_capture(&mut self, cx: &mut Context<Self>) {
+        if let Some(mounted) = &self.mounted {
+            mounted
+                .frame
+                .update(cx, |frame, _| frame.host.begin_capture());
+        }
+    }
+
+    pub fn end_capture(&mut self, cx: &mut Context<Self>) {
+        if let Some(mounted) = &self.mounted {
+            mounted
+                .frame
+                .update(cx, |frame, _| frame.host.end_capture());
+        }
+    }
+
     pub fn snapshot_png(
         &self,
         cx: &App,

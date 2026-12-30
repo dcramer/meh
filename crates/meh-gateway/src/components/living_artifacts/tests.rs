@@ -1229,6 +1229,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
     assert!(claimed.screenshot);
     assert!(claimed.remaining_ms > 0);
 
+    let tiny_png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     bench.gateway.with(|core| {
         core.view()
             .mine_mut::<State>()
@@ -1241,7 +1242,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
                     frame_id: "frame_a".into(),
                     reply: ClientEvalReply::Ok {
                         value: serde_json::json!(42),
-                        screenshot_png_base64: Some("iVBORw0KGgo=".into()),
+                        screenshot_png_base64: Some(tiny_png.into()),
                     },
                 },
             )
@@ -1255,7 +1256,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
             frame_id: "frame_a".into(),
             device_name: "Laptop".into(),
             value: serde_json::json!(42),
-            screenshot_png_base64: Some("iVBORw0KGgo=".into()),
+            screenshot_png_base64: Some(tiny_png.into()),
         }
     );
 
@@ -1432,4 +1433,148 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
             .contains_key(&thread_art)
     });
     assert!(!still_pinned);
+}
+
+#[tokio::test]
+async fn eval_screenshot_validation_rejects_missing_corrupt_and_oversized_pngs() {
+    use meh_link::api::living_artifacts::{
+        ArtifactInspectEvent, ClaimArtifactEval, ClientEvalReply, EvalLivingArtifactOutcome,
+        ReplyArtifactEval,
+    };
+    let bench = Bench::new();
+    let project = ProjectId::made_at(201);
+    let thread = ThreadId::made_at(202);
+    bench
+        .edits(|state| {
+            state.projects.insert(project, Project::default());
+        })
+        .unwrap();
+    seed_thread(&bench, thread, project);
+    let allow = |_: &Index| Ok(());
+    let created = create_for_worker(
+        &bench.gateway,
+        &CreateLivingArtifactRequest {
+            thread,
+            kind: LivingArtifactKind::Widget,
+            scope: LivingArtifactScope::Thread(thread),
+            name: "Shot Check".into(),
+            icon: None,
+            files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Shot</h1>".to_vec()))]),
+            initial_state: Some(serde_json::json!({})),
+            idempotency_key: Some("idem-shot".into()),
+        },
+        allow,
+    )
+    .unwrap();
+    assert!(created.created);
+    assert!(!created.summary.is_sandboxed);
+    let replay = create_for_worker(
+        &bench.gateway,
+        &CreateLivingArtifactRequest {
+            thread,
+            kind: LivingArtifactKind::Widget,
+            scope: LivingArtifactScope::Thread(thread),
+            name: "Shot Check".into(),
+            icon: None,
+            files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Shot</h1>".to_vec()))]),
+            initial_state: Some(serde_json::json!({})),
+            idempotency_key: Some("idem-shot".into()),
+        },
+        allow,
+    )
+    .unwrap();
+    assert!(!replay.created);
+    let art = created.summary.id;
+    let dev = meh_proto::id::DeviceId::made_at(90);
+    let (_, mut rx) = bench.gateway.with(|core| {
+        core.view()
+            .mine_mut::<State>()
+            .inspect
+            .register(inspect::RegisterFrame {
+                artifact: art,
+                frame_id: "frame_s".into(),
+                device: dev,
+                device_name: "Laptop".into(),
+                version: 1,
+                visible: true,
+                thread: Some(thread),
+                eval_allowed: true,
+                seq: 0,
+                now_ms: 1000,
+            })
+            .unwrap()
+    });
+
+    let bad_cases: Vec<(&str, Option<String>)> = vec![
+        ("missing screenshot from older app", None),
+        ("non-png bytes", Some("iVBORw0KGgo=".into())),
+        ("oversized dimensions", {
+            use base64::Engine as _;
+            let mut png = Vec::new();
+            png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+            png.extend_from_slice(&13u32.to_be_bytes());
+            png.extend_from_slice(b"IHDR");
+            png.extend_from_slice(&2000u32.to_be_bytes());
+            png.extend_from_slice(&600u32.to_be_bytes());
+            png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+            Some(base64::engine::general_purpose::STANDARD.encode(png))
+        }),
+    ];
+
+    for (label, screenshot_png_base64) in bad_cases {
+        let gw = bench.gateway.clone();
+        let task = tokio::spawn(async move {
+            eval_for_worker(
+                &gw,
+                &WorkerEvalLivingArtifactRequest {
+                    thread,
+                    artifact: art,
+                    script: String::new(),
+                    screenshot: true,
+                    frame_id: None,
+                    timeout_ms: Some(3000),
+                },
+                |_| Ok(()),
+            )
+            .await
+        });
+        let ArtifactInspectEvent::EvalPending { eval_id, .. } = rx.recv().await.unwrap();
+        bench.gateway.with(|core| {
+            let mut view = core.view();
+            let inspect = &mut view.mine_mut::<State>().inspect;
+            inspect
+                .claim(
+                    dev,
+                    &ClaimArtifactEval {
+                        artifact: art,
+                        eval_id: eval_id.clone(),
+                        frame_id: "frame_s".into(),
+                        version: 1,
+                    },
+                    1,
+                    false,
+                    now_ms(),
+                )
+                .unwrap();
+            inspect
+                .reply(
+                    dev,
+                    ReplyArtifactEval {
+                        artifact: art,
+                        eval_id,
+                        frame_id: "frame_s".into(),
+                        reply: ClientEvalReply::Ok {
+                            value: serde_json::Value::Null,
+                            screenshot_png_base64,
+                        },
+                    },
+                )
+                .unwrap();
+        });
+        let outcome = task.await.unwrap().unwrap();
+        assert!(
+            matches!(outcome, EvalLivingArtifactOutcome::Error { .. }),
+            "expected error for {label}, got {outcome:?}"
+        );
+    }
 }

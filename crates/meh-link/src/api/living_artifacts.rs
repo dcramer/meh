@@ -306,10 +306,16 @@ pub struct CreateLivingArtifactRequest {
     pub idempotency_key: Option<String>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateLivingArtifactReply {
     pub summary: LivingArtifactSummary,
     pub files: ArtifactManifest,
+    #[serde(default = "default_true")]
+    pub created: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -14,7 +14,6 @@ use meh_client::{
     artifact_queries::{context_from_index, query_topic_default, run_query},
     artifact_store::ApplyEventResult,
     link::{ArtifactInspectState, new_artifact_frame_id},
-    tabs::Tab,
 };
 use meh_link::api::living_artifacts::{
     ArtifactInspectEvent, ClaimArtifactEval, ClientEvalReply, LivingArtifactEvent,
@@ -36,6 +35,7 @@ struct ActiveEval {
     eval_id: String,
     agent_name: Option<String>,
     wants_screenshot: bool,
+    ran_script: bool,
 }
 
 struct LivingArtifactView {
@@ -206,6 +206,7 @@ impl LivingArtifactView {
             self.fetch(window, cx);
         } else {
             self.sync_host_from_store(window, cx);
+            self.push_subscribed_topics(cx);
         }
         self.push_inspect_state(cx);
         self.drain_mutations(cx);
@@ -220,15 +221,20 @@ impl LivingArtifactView {
         self._drain_task = None;
         self.draining = false;
         if let Some(active) = self.active_eval.take() {
-            self.view.update(cx, |view, cx| view.cancel_eval(cx));
+            self.view.update(cx, |view, cx| {
+                view.end_capture(cx);
+                view.cancel_eval(cx);
+            });
             self.send_eval_reply(
                 active.eval_id,
                 ClientEvalReply::Indeterminate {
-                    reason: "frame hidden while script was running".to_owned(),
+                    reason: "frame hidden while inspection was running".to_owned(),
                 },
                 cx,
             );
-            self.view.update(cx, |view, cx| view.recreate_web(cx));
+            if active.ran_script {
+                self.view.update(cx, |view, cx| view.recreate_web(cx));
+            }
         }
         self.inspect_seq = self.inspect_seq.saturating_add(1);
         self.inspect_state.send_replace(ArtifactInspectState {
@@ -261,7 +267,10 @@ impl LivingArtifactView {
         self._eval_timeout_task = None;
         self._eval_snapshot_task = None;
         if let Some(active) = self.active_eval.take() {
-            self.view.update(cx, |view, cx| view.cancel_eval(cx));
+            self.view.update(cx, |view, cx| {
+                view.end_capture(cx);
+                view.cancel_eval(cx);
+            });
             self.send_eval_reply(
                 active.eval_id,
                 ClientEvalReply::Indeterminate {
@@ -424,9 +433,13 @@ impl LivingArtifactView {
                                         .as_ref()
                                         .is_some_and(|a| a.eval_id == timed_eval)
                                     {
-                                        this.active_eval = None;
+                                        let ran_script =
+                                            this.active_eval.take().is_some_and(|a| a.ran_script);
                                         this._eval_snapshot_task = None;
-                                        this.view.update(cx, |v, cx| v.cancel_eval(cx));
+                                        this.view.update(cx, |v, cx| {
+                                            v.end_capture(cx);
+                                            v.cancel_eval(cx);
+                                        });
                                         this.send_eval_reply(
                                             timed_eval,
                                             ClientEvalReply::Indeterminate {
@@ -435,9 +448,11 @@ impl LivingArtifactView {
                                             },
                                             cx,
                                         );
-                                        this.view.update(cx, |v, cx| v.recreate_web(cx));
-                                        this.sync_host_from_store(window, cx);
-                                        this.push_inspect_state(cx);
+                                        if ran_script {
+                                            this.view.update(cx, |v, cx| v.recreate_web(cx));
+                                            this.sync_host_from_store(window, cx);
+                                            this.push_inspect_state(cx);
+                                        }
                                         cx.notify();
                                     }
                                 });
@@ -448,6 +463,7 @@ impl LivingArtifactView {
                         eval_id: eval_id.clone(),
                         agent_name,
                         wants_screenshot: true,
+                        ran_script: false,
                     });
                     start_timeout(this, eval_id.clone(), window, cx);
                     this.capture_eval_snapshot(eval_id, serde_json::Value::Null, window, cx);
@@ -462,6 +478,7 @@ impl LivingArtifactView {
                             eval_id: eval_id.clone(),
                             agent_name,
                             wants_screenshot: reply.screenshot,
+                            ran_script: true,
                         });
                         start_timeout(this, eval_id, window, cx);
                         cx.notify();
@@ -488,7 +505,9 @@ impl LivingArtifactView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.view.update(cx, |view, cx| view.begin_capture(cx));
         let Some(rx) = self.view.read(cx).snapshot_png(cx) else {
+            self.view.update(cx, |view, cx| view.end_capture(cx));
             self._eval_timeout_task = None;
             self._eval_snapshot_task = None;
             if self
@@ -510,7 +529,19 @@ impl LivingArtifactView {
         };
         self._eval_snapshot_task = Some(cx.spawn_in(window, async move |this, cx| {
             let captured = rx.await;
+            let encoded = match captured {
+                Ok(Ok(raw)) => {
+                    cx.background_executor()
+                        .spawn(async move {
+                            meh_app_web::web::cap_png_bytes(raw).map(|png| STANDARD.encode(png))
+                        })
+                        .await
+                }
+                Ok(Err(message)) => Err(message),
+                Err(_) => Err("screenshot capture was cancelled".to_owned()),
+            };
             let _ = this.update(cx, |this, cx| {
+                this.view.update(cx, |view, cx| view.end_capture(cx));
                 if !this
                     .active_eval
                     .as_ref()
@@ -521,15 +552,12 @@ impl LivingArtifactView {
                 this._eval_timeout_task = None;
                 this._eval_snapshot_task = None;
                 this.active_eval = None;
-                let reply = match captured {
-                    Ok(Ok(png)) => ClientEvalReply::Ok {
+                let reply = match encoded {
+                    Ok(b64) => ClientEvalReply::Ok {
                         value,
-                        screenshot_png_base64: Some(STANDARD.encode(png)),
+                        screenshot_png_base64: Some(b64),
                     },
-                    Ok(Err(message)) => ClientEvalReply::Error { message },
-                    Err(_) => ClientEvalReply::Error {
-                        message: "screenshot capture was cancelled".to_owned(),
-                    },
+                    Err(message) => ClientEvalReply::Error { message },
                 };
                 this.send_eval_reply(eval_id, reply, cx);
                 cx.notify();
@@ -548,11 +576,16 @@ impl LivingArtifactView {
         let running = self.active_eval.take();
         self.push_inspect_state(cx);
         if let Some(active) = running {
-            self.view.update(cx, |view, cx| view.cancel_eval(cx));
+            self.view.update(cx, |view, cx| {
+                view.end_capture(cx);
+                view.cancel_eval(cx);
+            });
             self.send_eval_reply(active.eval_id, ClientEvalReply::StoppedByUser, cx);
-            self.view.update(cx, |view, cx| view.recreate_web(cx));
-            self.sync_host_from_store(window, cx);
-            self.push_inspect_state(cx);
+            if active.ran_script {
+                self.view.update(cx, |view, cx| view.recreate_web(cx));
+                self.sync_host_from_store(window, cx);
+                self.push_inspect_state(cx);
+            }
         }
         cx.notify();
     }
@@ -977,8 +1010,14 @@ impl LivingArtifactView {
                 cx.notify();
             }
             ArtifactAction::StateMutate {
-                request: req, ops, ..
+                request: req,
+                artifact,
+                ops,
             } => {
+                if artifact != self.artifact {
+                    Self::reply_err(&frame, req, "Artifact mismatch", cx);
+                    return;
+                }
                 let Some(gateway) = self.gateway_id(cx) else {
                     Self::reply_err(&frame, req, "Not connected to gateway", cx);
                     return;
@@ -1071,45 +1110,63 @@ impl LivingArtifactView {
                 request: req,
                 artifact,
             } => {
-                let summary = self
+                if self
                     .hub
                     .read(cx)
                     .index
                     .living_artifacts
-                    .get(&artifact)
-                    .cloned();
-                if let Some(summary) = summary {
-                    cx.emit(CardEvent::OpenTab {
-                        tab: Tab::artifact(&summary),
-                        in_tab: false,
-                    });
+                    .contains_key(&artifact)
+                {
+                    cx.emit(CardEvent::OpenArtifact(artifact));
                     Self::reply_ok(&frame, req, cx);
                 } else {
                     Self::reply_err(&frame, req, "Artifact not found", cx);
                 }
             }
             ArtifactAction::OpenFile {
-                request: req, path, ..
+                request: req,
+                path,
+                line,
             } => {
-                cx.emit(CardEvent::OpenFile(path));
+                let target_thread = self.thread.or_else(|| {
+                    let hub = self.hub.read(cx);
+                    let summary = hub.index.living_artifacts.get(&self.artifact)?;
+                    let candidate = match summary.scope {
+                        LivingArtifactScope::Thread(t) => Some(t),
+                        LivingArtifactScope::Space(s) => {
+                            hub.index.spaces.get(&s).map(|sp| sp.thread_id)
+                        }
+                        LivingArtifactScope::Project(_) => None,
+                    }?;
+                    hub.index
+                        .threads
+                        .contains_key(&candidate)
+                        .then_some(candidate)
+                });
+                let Some(target_thread) = target_thread else {
+                    Self::reply_err(&frame, req, "No thread context to open file", cx);
+                    return;
+                };
+                let target_path = match line {
+                    Some(n) => format!("{path}:{n}"),
+                    None => path,
+                };
+                cx.emit(CardEvent::OpenFileIn {
+                    thread: target_thread,
+                    path: target_path,
+                });
                 Self::reply_ok(&frame, req, cx);
             }
             ArtifactAction::Toast {
                 request: req,
                 message,
             } => {
-                cx.emit(CardEvent::Toast {
-                    title: message,
-                    body: String::new(),
-                });
+                cx.emit(CardEvent::Done(message));
                 Self::reply_ok(&frame, req, cx);
             }
             ArtifactAction::Copy { request: req, text } => {
                 cx.emit(CardEvent::Copy(text));
-                cx.emit(CardEvent::Toast {
-                    title: "Copied".to_owned(),
-                    body: String::new(),
-                });
+                cx.emit(CardEvent::Done("Copied".to_owned()));
                 Self::reply_ok(&frame, req, cx);
             }
             ArtifactAction::Download {
@@ -1138,10 +1195,7 @@ impl LivingArtifactView {
                     let _ = this.update(cx, |_, cx| match written {
                         Ok(()) => {
                             Self::reply_ok(&frame, req, cx);
-                            cx.emit(CardEvent::Toast {
-                                title: format!("Saved {name}"),
-                                body: String::new(),
-                            });
+                            cx.emit(CardEvent::Done(format!("Saved {name}")));
                         }
                         Err(err) => {
                             let why = format!("Couldn't save {name}: {err}");

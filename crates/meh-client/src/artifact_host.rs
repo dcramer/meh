@@ -187,6 +187,7 @@ pub struct ArtifactHost<V> {
     loaded: Option<LoadedArtifact>,
     closed: Option<(ArtifactKey, &'static str)>,
     in_eval: Option<(u64, String)>,
+    in_capture: bool,
 }
 
 impl<V: View> ArtifactHost<V> {
@@ -209,6 +210,7 @@ impl<V: View> ArtifactHost<V> {
             loaded: None,
             closed: None,
             in_eval: None,
+            in_capture: false,
         }
     }
 
@@ -257,12 +259,26 @@ impl<V: View> ArtifactHost<V> {
     }
 
     pub fn cancel_eval(&mut self) -> Option<String> {
+        self.in_capture = false;
         self.in_eval.take().map(|(_, id)| id)
+    }
+
+    pub fn begin_capture(&mut self) {
+        self.in_capture = true;
+    }
+
+    pub fn end_capture(&mut self) {
+        self.in_capture = false;
+    }
+
+    fn is_inspecting(&self) -> bool {
+        self.in_eval.is_some() || self.in_capture
     }
 
     pub fn reset_for_recreate(&mut self) {
         self.is_ready = false;
         self.in_eval = None;
+        self.in_capture = false;
         self.closed = None;
         self.crashes.clear();
         if let Some(loaded) = &mut self.loaded {
@@ -428,6 +444,7 @@ impl<V: View> ArtifactHost<V> {
     pub fn crashed(&mut self) {
         self.is_ready = false;
         self.in_eval = None;
+        self.in_capture = false;
         self.crashes.add();
         if let Some(loaded) = &mut self.loaded {
             loaded.has_loaded = false;
@@ -442,6 +459,7 @@ impl<V: View> ArtifactHost<V> {
     pub fn unload(&mut self) {
         self.closed = None;
         self.in_eval = None;
+        self.in_capture = false;
         self.crashes.clear();
         self.reload_pending = false;
         self.state_dirty = false;
@@ -618,7 +636,7 @@ impl<V: View> ArtifactHost<V> {
             return Some(ArtifactAction::EvalFinished { eval_id, reply });
         }
 
-        if self.in_eval.is_some() {
+        if self.is_inspecting() {
             match request {
                 ArtifactRequest::Send { id, .. }
                 | ArtifactRequest::Copy { id, .. }
@@ -954,6 +972,14 @@ impl<V: View> ArtifactHost<V> {
                 return None;
             }
         };
+        let is_sandboxed = self.loaded.as_ref().is_some_and(|l| l.summary.is_sandboxed);
+        if is_sandboxed && !matches!(query, ArtifactQuery::Context) {
+            self.post_now(&ArtifactEvent::Rejected {
+                id,
+                reason: "Workspace queries are disabled for sandboxed artifacts".to_owned(),
+            });
+            return None;
+        }
         let loaded = self.loaded.as_mut()?;
         if loaded.pending_requests.len() >= MAX_ARTIFACT_PENDING_REQUESTS {
             self.post_now(&ArtifactEvent::Rejected {
@@ -972,9 +998,14 @@ impl<V: View> ArtifactHost<V> {
         })
     }
 
-    fn accept_subscribe(&mut self, topics: Vec<ArtifactQueryTopic>) -> Option<ArtifactAction> {
+    fn accept_subscribe(&mut self, topics: Vec<String>) -> Option<ArtifactAction> {
         let loaded = self.loaded.as_mut()?;
-        let valid: BTreeSet<ArtifactQueryTopic> = topics.into_iter().collect();
+        let is_sandboxed = loaded.summary.is_sandboxed;
+        let valid: BTreeSet<ArtifactQueryTopic> = topics
+            .into_iter()
+            .filter_map(|raw| serde_json::from_value::<ArtifactQueryTopic>(Value::String(raw)).ok())
+            .filter(|topic| !is_sandboxed || *topic == ArtifactQueryTopic::Context)
+            .collect();
         loaded.subscribed_topics = valid.clone();
         loaded
             .topic_snapshots
@@ -1128,6 +1159,7 @@ mod tests {
                 state_schema_version: 1,
                 state_rev: 1,
                 has_errors: false,
+                is_sandboxed: false,
                 created_at_ms: 1,
                 updated_at_ms: 1,
                 archived_at_ms: None,
@@ -1325,7 +1357,7 @@ mod tests {
             "token": token,
             "type": "message",
             "document": doc,
-            "message": json!({"type": "subscribe", "topics": ["devices"]}).to_string(),
+            "message": json!({"type": "subscribe", "topics": ["devices", "future_unknown_topic"]}).to_string(),
             "user_activation": false
         }));
         assert!(matches!(
@@ -1393,6 +1425,45 @@ mod tests {
         assert!(matches!(
             clicked_toast,
             Some(ArtifactAction::Toast { ref message, .. }) if message == "Saved"
+        ));
+
+        host.begin_capture();
+        let blocked_during_capture = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc,
+            "message": json!({"type": "toast", "id": 15, "message": "Nope"}).to_string(),
+            "user_activation": true
+        }));
+        assert!(blocked_during_capture.is_none());
+        host.end_capture();
+
+        let mut sandboxed_input = input(2, json!({}));
+        sandboxed_input.summary.is_sandboxed = true;
+        host.show(sandboxed_input);
+        let doc2 = host.loaded.as_ref().unwrap().document;
+        host.handle_message(&json!({"token": token, "type": "loaded", "document": doc2}));
+        let blocked_query = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc2,
+            "message": json!({"type": "query", "id": 16, "topic": "devices"}).to_string(),
+            "user_activation": false
+        }));
+        assert!(blocked_query.is_none());
+        let allowed_ctx = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc2,
+            "message": json!({"type": "query", "id": 17, "topic": "context"}).to_string(),
+            "user_activation": false
+        }));
+        assert!(matches!(
+            allowed_ctx,
+            Some(ArtifactAction::Query {
+                query: ArtifactQuery::Context,
+                ..
+            })
         ));
     }
 }

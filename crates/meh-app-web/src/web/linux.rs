@@ -340,7 +340,7 @@ pub fn snapshot_png(
         };
         unsafe { cairo_surface_destroy(raw.cast()) };
         let encoded = if status == 0 {
-            cap_png_bytes(buf)
+            Ok(buf)
         } else {
             Err(format!("cairo PNG write failed with status {status}"))
         };
