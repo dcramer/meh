@@ -191,7 +191,7 @@ private fun OpenPick(menu: PickMenu, pick: JSONObject) {
     val isStill = LocalStill.current
     val shown = remember(pick) { Animatable(if (isStill) 1f else 0f) }
     LaunchedEffect(pick) { shown.animateTo(1f, tween(Motion.quick, easing = Motion.curve)) }
-    BackHandler(onBack = menu::close)
+    BackHandler(!LocalUnderThreads.current, menu::close)
     Spacer(
         Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }.background(look.ink.copy(alpha = 0.6f))
             .clickable(null, null, onClick = menu::close).semantics { contentDescription = "Close the menu" }

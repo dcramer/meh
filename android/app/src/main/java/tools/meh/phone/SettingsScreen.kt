@@ -57,7 +57,7 @@ fun SettingsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, initial: String
         }
     }
 
-    BackHandler(path.size > 1, ::back)
+    BackHandler(path.size > 1 && !LocalUnderThreads.current, ::back)
     pages.SaveableStateProvider(page) {
         when (page.substringBefore(':')) {
             "profiles" -> ProfilesScreen(gateway, ::back, ::openProfile)
