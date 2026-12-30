@@ -67,7 +67,7 @@ pub fn found(
         true => Pages::default(),
         false => Pages::of(index, None),
     };
-    let opens = |of| place(of).is_some();
+    let opens = |of| place(Some(index), of).is_some();
     let icons = Icons::of(index);
     let groups = search::groups_of(index, typed, looking, &pages, now, opens);
     let groups = groups.into_iter().map(|group| {
@@ -80,11 +80,18 @@ pub fn found(
     groups.collect()
 }
 
-fn place(of: sidebar::Place) -> Option<Value> {
+fn place(index: Option<&Index>, of: sidebar::Place) -> Option<Value> {
     use sidebar::Page;
     Some(match of {
         sidebar::Place::Thread(thread) => json!({"thread": thread}),
         sidebar::Place::Project(project) => json!({"project": project}),
+        sidebar::Place::Artifact(id) => {
+            let name = index
+                .and_then(|idx| idx.living_artifacts.get(&id))
+                .map(|s| s.name.as_str())
+                .unwrap_or("Artifact");
+            json!({"artifact": id, "name": name})
+        }
         sidebar::Place::NewThread => json!({"new_thread": true}),
         sidebar::Place::Settings(Page::General) => json!({"settings": "Settings"}),
         sidebar::Place::Settings(page @ (Page::Devices | Page::Profiles)) => {
@@ -173,7 +180,7 @@ fn one_found(index: &Index, found: search::Found, icons: &Icons, connected: bool
         }
         _ => None,
     };
-    let place = place(found.place);
+    let place = place(Some(index), found.place);
     let icon = if project_tile.is_some() {
         None
     } else {
@@ -325,7 +332,7 @@ fn sidebar_page(its: &ListedPage) -> Option<Value> {
         "name": its.name,
         "by": its.by,
         "icon": icon_or_puzzle(&its.icon),
-        "place": place(its.place)?,
+        "place": place(None, its.place)?,
         "pinned": its.is_pinned,
         "unread": its.unread.map(unread_tone),
     }))

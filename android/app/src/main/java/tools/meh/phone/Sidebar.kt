@@ -171,8 +171,7 @@ fun Sidebar(
                         val id = item.str("id")
                         val name = item.str("name").ifEmpty { "Artifact" }
                         val icon = item.str("icon").ifEmpty { "layout-grid" }
-                        val thread = item.str("thread")
-                        val target = if (thread.isNotEmpty()) Place.Thread(thread) else Place.Artifact(id, name)
+                        val target = Place.Artifact(id, name)
                         val active = (trail.place as? Place.Artifact)?.id == id
                         Row(
                             Modifier

@@ -22,6 +22,7 @@ struct ArtifactState: Decodable, Equatable, Sendable {
     let open: Bool
     let thread: String?
     let artifact: String?
+    let project: String?
     let name: String?
     let icon: String?
     let version: Int?
@@ -97,6 +98,7 @@ final class ArtifactPageController {
 
     func recreateWeb() {
         closing?.cancel()
+        host?.webView.removeFromSuperview()
         host?.close()
         host = nil
         if let current = container, let gateway {
@@ -202,6 +204,9 @@ final class ArtifactPageContainer: UIView {
     func hold(_ view: UIView) {
         snapshot?.removeFromSuperview()
         snapshot = nil
+        for existing in subviews where existing !== view {
+            existing.removeFromSuperview()
+        }
         guard view.superview !== self else { return }
         view.frame = bounds
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -226,8 +231,9 @@ struct ArtifactPage: View {
     let thread: String?
     let artifactId: String
     let initialName: String
-    let buttons: PanelButtons
+    let buttons: PanelButtons?
     let back: () -> Void
+    var onStartThread: ((String?) -> Void)? = nil
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -243,6 +249,12 @@ struct ArtifactPage: View {
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(title: title, subtitle: state?.scopeLabel, back: back) {
+                if thread == nil, state?.deleted != true, let onStartThread {
+                    PlainButton(words: "Start a thread") {
+                        onStartThread(state?.project)
+                    }
+                    .fixedSize()
+                }
                 if let current = state, current.deleted != true {
                     Menu {
                         if let version = current.version, version > 1 {
@@ -277,7 +289,7 @@ struct ArtifactPage: View {
                     }
                     .accessibilityLabel("Artifact actions")
                 }
-                buttons
+                if let buttons { buttons }
             }
             if state?.inspecting == true {
                 let agent = state?.inspectingAgent

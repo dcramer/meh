@@ -142,6 +142,7 @@ pub struct ArtifactStore {
     pending_dir: Option<PathBuf>,
     memory_blobs: BTreeMap<String, Vec<u8>>,
     entries: BTreeMap<(DeviceId, LivingArtifactId), ArtifactEntry>,
+    eval_paused: BTreeSet<LivingArtifactId>,
 }
 
 impl ArtifactStore {
@@ -151,6 +152,7 @@ impl ArtifactStore {
             pending_dir: None,
             memory_blobs: BTreeMap::new(),
             entries: BTreeMap::new(),
+            eval_paused: BTreeSet::new(),
         }
     }
 
@@ -164,6 +166,19 @@ impl ArtifactStore {
             pending_dir: Some(pending_dir),
             memory_blobs: BTreeMap::new(),
             entries: BTreeMap::new(),
+            eval_paused: BTreeSet::new(),
+        }
+    }
+
+    pub fn is_eval_paused(&self, artifact: LivingArtifactId) -> bool {
+        self.eval_paused.contains(&artifact)
+    }
+
+    pub fn set_eval_paused(&mut self, artifact: LivingArtifactId, paused: bool) {
+        if paused {
+            self.eval_paused.insert(artifact);
+        } else {
+            self.eval_paused.remove(&artifact);
         }
     }
 

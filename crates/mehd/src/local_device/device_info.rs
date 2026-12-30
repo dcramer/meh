@@ -69,6 +69,7 @@ impl DeviceInfo {
                 knows_chats: true,
                 knows_replies: true,
                 knows_artifact_messages: true,
+                knows_artifact_starts: true,
                 knows_artifact_diagnostics: true,
                 runs_unattended: true,
                 ..ThreadsThere::default()

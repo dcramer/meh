@@ -20,6 +20,7 @@ sealed interface Place {
     companion object {
         fun found(place: JSONObject): Place? = when {
             place.has("page") -> Page(Where.of(place))
+            place.has("artifact") -> Artifact(place.str("artifact"), place.str("name").ifEmpty { "Artifact" })
             place.has("thread") -> Thread(place.str("thread"))
             place.has("new_thread") || place.has("project") -> New
             place.has("notifications") -> Notifications

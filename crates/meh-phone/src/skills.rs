@@ -1,4 +1,5 @@
 use meh_client::{
+    artifact_mentions::{self, MentionContext},
     client_state::ClientState,
     skills::{
         Menu, Offers,
@@ -100,6 +101,7 @@ pub fn read(
     offers: &mut Offers,
     board: &ClientState,
     of: Option<Whose>,
+    mention_context: Option<MentionContext>,
     text: &str,
     cursor: usize,
 ) -> Value {
@@ -107,11 +109,36 @@ pub fn read(
     let named = place.zip(of);
     let naming = named.as_ref().map(|(place, of)| (of.clone(), place.start));
     offers.follow(board, naming);
-    let menu = named.map(|(place, of)| {
+    if let Some((place, of)) = named {
         let menu = offers.menu(&of, text, cursor);
-        shown(&board.index, place, menu.as_ref())
-    });
-    menu.unwrap_or_default()
+        return shown(&board.index, place, menu.as_ref());
+    }
+    if let Some(ctx) = mention_context
+        && let Some(mentions) = artifact_mentions::menu(&board.index, ctx, text, cursor)
+    {
+        let choices: Vec<Value> = mentions
+            .choices
+            .iter()
+            .map(|choice| {
+                json!({
+                    "name": choice.name,
+                    "about": choice.scope_label,
+                    "from": "Artifact",
+                    "written": choice.written,
+                    "is_typed": false,
+                    "review": null,
+                })
+            })
+            .collect();
+        return json!({
+            "start": mentions.place.start,
+            "end": mentions.place.end,
+            "choices": choices,
+            "usage": null,
+            "likely": if choices.is_empty() { Value::Null } else { json!(0) },
+        });
+    }
+    Value::Null
 }
 
 pub fn review(of: &ToReview, is: &SkillToReview) -> Value {
@@ -184,7 +211,7 @@ mod tests {
 
     fn read_at(text: &str, cursor: usize) -> Value {
         let of = whose();
-        read(&mut offers(&of), &board(), Some(of), text, cursor)
+        read(&mut offers(&of), &board(), Some(of), None, text, cursor)
     }
 
     fn names(menu: &Value) -> Vec<&str> {
@@ -286,7 +313,7 @@ mod tests {
         assert_eq!(menu, nothing);
         assert_eq!(read_at("/ship it", 8), Value::Null);
         let (one, another) = (whose(), whose());
-        let elsewhere = read(&mut offers(&one), &board(), Some(another), "/", 1);
+        let elsewhere = read(&mut offers(&one), &board(), Some(another), None, "/", 1);
         assert_eq!(names(&elsewhere), [""; 0]);
     }
 }

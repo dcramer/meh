@@ -1,7 +1,7 @@
 use super::{
     delivering,
     sending::{
-        Passed, can_run_goal_command, check_artifact_message, describes, long_enough_for,
+        Passed, can_run_goal_command, check_artifact_start_capability, describes, long_enough_for,
         passes_if_its_there, passes_once_its_back,
     },
 };
@@ -126,7 +126,7 @@ fn places(
                 RpcError::from("a sandboxed artifact can only start a sandboxed thread").into(),
             );
         }
-        check_artifact_message(index, device, start.artifact.as_ref())?;
+        check_artifact_start_capability(index, device, start.artifact.as_ref())?;
         Ok(())
     };
     let (device, habitat) = match known {
@@ -450,6 +450,7 @@ fn next_start(core: &mut Core, thread: ThreadId) -> std::result::Result<Option<B
     let (by, was_tried) = (first.by.unwrap_or(view.own()), its.on.is_some());
     let start = StartThread {
         content: delivering::whole(&first, &attached),
+        artifact: first.artifact.clone(),
         message: Some(first.id),
         ..its.start
     };

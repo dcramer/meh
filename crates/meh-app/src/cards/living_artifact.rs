@@ -24,10 +24,7 @@ use meh_proto::{
         ArtifactMessageOrigin, LivingArtifactScope, LivingArtifactSummary, StateMutationOutcome,
     },
 };
-use std::{
-    rc::Rc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{rc::Rc, time::Duration};
 use tokio::sync::watch;
 
 const MENU_SPOT: &str = "artifact-menu";
@@ -110,10 +107,12 @@ impl LivingArtifactView {
             }
         })
         .detach();
+        let eval_allowed = !args.hub.read(cx).board.artifacts().is_eval_paused(artifact);
         let (inspect_state, _) = watch::channel(ArtifactInspectState {
             version: 0,
             visible: false,
-            eval_allowed: true,
+            eval_allowed,
+            seq: 0,
         });
         Self {
             thread,
@@ -130,7 +129,7 @@ impl LivingArtifactView {
             loaded_version: None,
             subscription: None,
             frame_id: new_artifact_frame_id("desk"),
-            eval_allowed: true,
+            eval_allowed,
             inspect_seq: 0,
             inspect_state,
             active_eval: None,
@@ -216,11 +215,14 @@ impl LivingArtifactView {
                 },
                 cx,
             );
+            self.view.update(cx, |view, cx| view.recreate_web(cx));
         }
+        self.inspect_seq = self.inspect_seq.saturating_add(1);
         self.inspect_state.send_replace(ArtifactInspectState {
             version: self.loaded_version.unwrap_or(0),
             visible: false,
             eval_allowed: self.eval_allowed,
+            seq: self.inspect_seq,
         });
         if let Some((gateway, sub_id)) = self.subscription.take() {
             self.hub.update(cx, |hub, _| {
@@ -242,15 +244,31 @@ impl LivingArtifactView {
         self.drain_mutations(cx);
     }
 
+    fn clear_active_eval_for_reload(&mut self, reason: &str, cx: &mut Context<Self>) {
+        self._eval_timeout_task = None;
+        if let Some((eval_id, _)) = self.active_eval.take() {
+            self.view.update(cx, |view, cx| view.cancel_eval(cx));
+            self.send_eval_reply(
+                eval_id,
+                ClientEvalReply::Indeterminate {
+                    reason: reason.to_owned(),
+                },
+                cx,
+            );
+        }
+    }
+
     fn current_inspect_state(&self, cx: &App) -> ArtifactInspectState {
         ArtifactInspectState {
             version: self.loaded_version.unwrap_or(0),
             visible: self.is_shown && !self.deleted && self.view.read(cx).is_visible(cx),
             eval_allowed: self.eval_allowed,
+            seq: self.inspect_seq,
         }
     }
 
     fn push_inspect_state(&mut self, cx: &mut Context<Self>) {
+        self.inspect_seq = self.inspect_seq.saturating_add(1);
         let state = self.current_inspect_state(cx);
         self.inspect_state.send_replace(state);
         if !self.is_shown {
@@ -259,11 +277,10 @@ impl LivingArtifactView {
         let Some(link) = self.hub.read(cx).board.link.clone() else {
             return;
         };
-        self.inspect_seq = self.inspect_seq.saturating_add(1);
         let req = UpdateArtifactFrame {
             artifact: self.artifact,
             frame_id: self.frame_id.clone(),
-            seq: self.inspect_seq,
+            seq: state.seq,
             version: state.version,
             visible: state.visible,
             eval_allowed: state.eval_allowed,
@@ -366,19 +383,22 @@ impl LivingArtifactView {
                     );
                     return;
                 }
+                let wait_ms = reply.remaining_ms.min(MAX_EVAL_TIMEOUT_MS);
+                if wait_ms < 50 {
+                    this.send_eval_reply(
+                        eval_id,
+                        ClientEvalReply::Indeterminate {
+                            reason: "evaluation deadline expired before script ran".to_owned(),
+                        },
+                        cx,
+                    );
+                    return;
+                }
                 match this.view.update(cx, |view, cx| {
                     view.start_eval(eval_id.clone(), reply.script, cx)
                 }) {
                     Ok(()) => {
                         this.active_eval = Some((eval_id.clone(), agent_name));
-                        let now_ms = SystemTime::now()
-                            .duration_since(UNIX_EPOCH)
-                            .map(|d| d.as_millis() as u64)
-                            .unwrap_or(0);
-                        let wait_ms = reply
-                            .deadline_ms
-                            .saturating_sub(now_ms)
-                            .clamp(250, MAX_EVAL_TIMEOUT_MS);
                         let timed_eval = eval_id;
                         this._eval_timeout_task =
                             Some(cx.spawn_in(window, async move |this, cx| {
@@ -427,6 +447,10 @@ impl LivingArtifactView {
 
     fn stop_inspection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.eval_allowed = false;
+        let artifact = self.artifact;
+        self.hub.update(cx, |hub, _| {
+            hub.board.artifacts_mut().set_eval_paused(artifact, true);
+        });
         self._eval_timeout_task = None;
         let running = self.active_eval.take();
         self.push_inspect_state(cx);
@@ -442,6 +466,10 @@ impl LivingArtifactView {
 
     fn resume_inspection(&mut self, cx: &mut Context<Self>) {
         self.eval_allowed = true;
+        let artifact = self.artifact;
+        self.hub.update(cx, |hub, _| {
+            hub.board.artifacts_mut().set_eval_paused(artifact, false);
+        });
         self.push_inspect_state(cx);
         cx.notify();
     }
@@ -478,6 +506,15 @@ impl LivingArtifactView {
                     Ok(reply) => {
                         this.deleted = false;
                         this.error = None;
+                        let version_changed = this
+                            .loaded_version
+                            .is_some_and(|prev| prev != reply.summary.latest_version);
+                        if version_changed {
+                            this.clear_active_eval_for_reload(
+                                "artifact updated to a new version",
+                                cx,
+                            );
+                        }
                         this.loaded_version = Some(reply.summary.latest_version);
                         this.hub.update(cx, |hub, _| {
                             hub.board
@@ -544,6 +581,7 @@ impl LivingArtifactView {
                         ApplyEventResult::Applied(delta) => {
                             if delta.deleted || is_deleted {
                                 this.deleted = true;
+                                this.clear_active_eval_for_reload("artifact deleted", cx);
                                 this.view.update(cx, |view, cx| view.unload(cx));
                                 cx.notify();
                                 return false;
@@ -958,88 +996,7 @@ impl LivingArtifactView {
         let summary = self.summary(cx)?;
         let spots = ctx.spots.clone();
         let entity = cx.entity();
-        let look_now = look(cx);
-        let colours = look_now.its.colours;
-        let inspect_pill: Option<AnyElement> = if let Some((_, agent_name)) = &self.active_eval {
-            let label = match agent_name.as_deref().filter(|s| !s.is_empty()) {
-                Some(name) => format!("{name} inspecting"),
-                None => "Agent inspecting".to_owned(),
-            };
-            Some(
-                div()
-                    .h(px(24.))
-                    .px(px(8.))
-                    .rounded(px(999.))
-                    .bg(rgb(colours.raise.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(div().size(px(6.)).rounded(px(999.)).bg(rgb(colours.ring.0)))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(colours.text.0))
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .id("artifact-stop-inspection")
-                            .named("Stop inspection")
-                            .px(px(6.))
-                            .py(px(1.))
-                            .rounded(px(4.))
-                            .bg(button_ground(&look_now))
-                            .hover(move |s| s.bg(button_pointed_at(&look_now)))
-                            .cursor_pointer()
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(colours.text.0))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.stop_inspection(window, cx);
-                            }))
-                            .child("Stop"),
-                    )
-                    .into_any_element(),
-            )
-        } else if !self.eval_allowed {
-            Some(
-                div()
-                    .h(px(24.))
-                    .px(px(8.))
-                    .rounded(px(999.))
-                    .bg(rgb(colours.raise.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(colours.quiet.0))
-                            .child("Inspection paused"),
-                    )
-                    .child(
-                        div()
-                            .id("artifact-resume-inspection")
-                            .named("Resume inspection")
-                            .px(px(6.))
-                            .py(px(1.))
-                            .rounded(px(4.))
-                            .bg(button_ground(&look_now))
-                            .hover(move |s| s.bg(button_pointed_at(&look_now)))
-                            .cursor_pointer()
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(colours.text.0))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.resume_inspection(cx);
-                            }))
-                            .child("Resume"),
-                    )
-                    .into_any_element(),
-            )
-        } else {
-            None
-        };
+        let colours = look(cx).its.colours;
         let button = div()
             .id("artifact-header-menu")
             .named("Artifact actions")
@@ -1156,6 +1113,7 @@ impl LivingArtifactView {
                         on: false,
                         run: Rc::new(move |window, cx| {
                             entity.update(cx, |this, cx| {
+                                this.clear_active_eval_for_reload("artifact reloaded by user", cx);
                                 this.view.update(cx, |v, cx| v.reload(cx));
                                 this.fetch(window, cx);
                             });
@@ -1214,19 +1172,100 @@ impl LivingArtifactView {
                 });
             }))
             .into_any_element();
-        if let Some(pill) = inspect_pill {
-            Some(
+        Some(button)
+    }
+
+    fn render_inspect_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let look_now = look(cx);
+        let colours = look_now.its.colours;
+        if let Some((_, agent_name)) = &self.active_eval {
+            let label = match agent_name.as_deref().filter(|s| !s.is_empty()) {
+                Some(name) => format!("{name} inspecting"),
+                None => "Agent inspecting".to_owned(),
+            };
+            return Some(
                 div()
+                    .w_full()
+                    .px(px(14.))
+                    .py(px(6.))
+                    .bg(rgb(colours.raise.0))
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .child(pill)
-                    .child(button)
+                    .justify_between()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(div().size(px(6.)).rounded(px(999.)).bg(rgb(colours.ring.0)))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(colours.text.0))
+                                    .child(label),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("artifact-stop-inspection")
+                            .named("Stop inspection")
+                            .px(px(10.))
+                            .py(px(3.))
+                            .rounded(px(6.))
+                            .bg(button_ground(&look_now))
+                            .hover(move |s| s.bg(button_pointed_at(&look_now)))
+                            .cursor_pointer()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(colours.text.0))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.stop_inspection(window, cx);
+                            }))
+                            .child("Stop"),
+                    )
                     .into_any_element(),
-            )
-        } else {
-            Some(button)
+            );
         }
+        if !self.eval_allowed {
+            return Some(
+                div()
+                    .w_full()
+                    .px(px(14.))
+                    .py(px(6.))
+                    .bg(rgb(colours.raise.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(colours.quiet.0))
+                            .child("Inspection paused"),
+                    )
+                    .child(
+                        div()
+                            .id("artifact-resume-inspection")
+                            .named("Resume inspection")
+                            .px(px(10.))
+                            .py(px(3.))
+                            .rounded(px(6.))
+                            .bg(button_ground(&look_now))
+                            .hover(move |s| s.bg(button_pointed_at(&look_now)))
+                            .cursor_pointer()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(colours.text.0))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.resume_inspection(cx);
+                            }))
+                            .child("Resume"),
+                    )
+                    .into_any_element(),
+            );
+        }
+        None
     }
 
     fn render_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1348,7 +1387,7 @@ impl LivingArtifactView {
         )
     }
 
-    fn render_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_body(&mut self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let colours = look.its.colours;
         if self.deleted {
@@ -1402,13 +1441,31 @@ impl LivingArtifactView {
                 )
                 .into_any_element();
         }
+        let inspect_banner = self.render_inspect_banner(cx);
         let banner = self.render_banner(cx);
+        let tab_menu = if self.in_tab && self.thread.is_some() {
+            self.menu_button(ctx, cx).map(|btn| {
+                div()
+                    .w_full()
+                    .px(px(10.))
+                    .py(px(4.))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .child(btn)
+                    .into_any_element()
+            })
+        } else {
+            None
+        };
         let web = self.view.read(cx).render();
         let loading = self.loading && !self.view.read(cx).is_visible(cx);
         div()
             .size_full()
             .flex()
             .flex_col()
+            .children(tab_menu)
+            .children(inspect_banner)
             .children(banner)
             .child(
                 div()
@@ -1493,11 +1550,11 @@ impl OpenCard for LivingArtifactCard {
 
     fn render(
         &mut self,
-        _ctx: &RenderCardCtx<'_>,
+        ctx: &RenderCardCtx<'_>,
         _window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        self.entity.update(cx, |view, cx| view.render_body(cx))
+        self.entity.update(cx, |view, cx| view.render_body(ctx, cx))
     }
 
     fn header_action(&self, ctx: &RenderCardCtx<'_>, cx: &mut App) -> Option<AnyElement> {

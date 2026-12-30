@@ -1165,6 +1165,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
                 visible: true,
                 thread: Some(clean_thread),
                 eval_allowed: true,
+                seq: 0,
                 now_ms: 1000,
             })
             .unwrap()
@@ -1197,6 +1198,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
                 version: 1,
             },
             1,
+            false,
             now_ms(),
         )
     });
@@ -1215,11 +1217,13 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
                     version: 1,
                 },
                 1,
+                false,
                 now_ms(),
             )
             .unwrap()
     });
     assert_eq!(claimed.script, "return 42;");
+    assert!(claimed.remaining_ms > 0);
 
     bench.gateway.with(|core| {
         core.view()
@@ -1350,6 +1354,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
                     version: 1,
                 },
                 1,
+                false,
                 now_ms(),
             )
             .unwrap();
@@ -1380,4 +1385,43 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
             .inspect
             .unregister(clean_art, "frame_a", conn_gen);
     });
+
+    let thread_art = create_for_worker(
+        &bench.gateway,
+        &CreateLivingArtifactRequest {
+            thread: clean_thread,
+            kind: LivingArtifactKind::Widget,
+            scope: LivingArtifactScope::Thread(clean_thread),
+            name: "Pinned Thread Widget".into(),
+            icon: None,
+            files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Pin</h1>".to_vec()))]),
+            initial_state: Some(serde_json::json!({})),
+            idempotency_key: None,
+        },
+        allow,
+    )
+    .unwrap()
+    .summary
+    .id;
+    bench
+        .edits(|state| {
+            state.artifacts_pinned.insert(thread_art, true);
+        })
+        .unwrap();
+    bench
+        .gateway
+        .with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                delete_for_thread(step, clean_thread)
+            })
+        })
+        .unwrap();
+    let still_pinned = bench.gateway.with(|core| {
+        core.view()
+            .index()
+            .state
+            .artifacts_pinned
+            .contains_key(&thread_art)
+    });
+    assert!(!still_pinned);
 }

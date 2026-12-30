@@ -3,6 +3,7 @@ use meh_link::api::living_artifacts::{
     EvalLivingArtifactOutcome, MAX_EVAL_RESULT_BYTES, ReplyArtifactEval, UpdateArtifactFrame,
 };
 use meh_proto::id::{DeviceId, LivingArtifactId, ThreadId};
+use rand::RngExt as _;
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicU64, Ordering},
@@ -14,7 +15,6 @@ const MAX_TOTAL_FRAMES: usize = 512;
 const INSPECT_CHANNEL_CAPACITY: usize = 4;
 
 static NEXT_CONN_GEN: AtomicU64 = AtomicU64::new(1);
-static NEXT_EVAL_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub struct RegisteredFrame {
     pub conn_gen: u64,
@@ -34,7 +34,9 @@ pub struct PendingEval {
     pub eval_id: String,
     pub script: String,
     pub deadline_ms: u64,
+    pub caller_sandboxed: bool,
     pub claimed: bool,
+    pub claimed_conn_gen: Option<u64>,
     pub reply: oneshot::Sender<EvalLivingArtifactOutcome>,
 }
 
@@ -47,16 +49,19 @@ pub struct RegisterFrame {
     pub visible: bool,
     pub thread: Option<ThreadId>,
     pub eval_allowed: bool,
+    pub seq: u64,
     pub now_ms: u64,
 }
 
 pub struct ReserveEval<'a> {
     pub artifact: LivingArtifactId,
     pub caller_thread: ThreadId,
+    pub caller_sandboxed: bool,
     pub requested_frame: Option<&'a str>,
     pub current_version: u64,
     pub script: String,
     pub agent_name: Option<String>,
+    pub now_ms: u64,
     pub deadline_ms: u64,
 }
 
@@ -79,6 +84,7 @@ impl InspectRegistry {
             visible,
             thread,
             eval_allowed,
+            seq,
             now_ms,
         } = req;
         let key = (artifact, frame_id.clone());
@@ -97,9 +103,12 @@ impl InspectRegistry {
         }
         let conn_gen = NEXT_CONN_GEN.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel(INSPECT_CHANNEL_CAPACITY);
-        if let Some(prev) = self.frames.remove(&key) {
+        let inherited_seq = if let Some(prev) = self.frames.remove(&key) {
             finish_pending_on_drop(frame_id, prev.pending, "frame reconnected");
-        }
+            prev.seq.max(seq)
+        } else {
+            seq
+        };
         self.frames.insert(
             key,
             RegisteredFrame {
@@ -110,7 +119,7 @@ impl InspectRegistry {
                 visible,
                 thread,
                 eval_allowed,
-                seq: 0,
+                seq: inherited_seq,
                 last_active_ms: now_ms,
                 tx,
                 pending: None,
@@ -185,10 +194,12 @@ impl InspectRegistry {
         let ReserveEval {
             artifact,
             caller_thread,
+            caller_sandboxed,
             requested_frame,
             current_version,
             script,
             agent_name,
+            now_ms,
             deadline_ms,
         } = req;
         let chosen_key = if let Some(wanted) = requested_frame {
@@ -278,16 +289,18 @@ impl InspectRegistry {
             }
         };
 
-        let eval_id = format!("eval-{}", NEXT_EVAL_SEQ.fetch_add(1, Ordering::Relaxed));
+        let eval_id = format!("eval-{:016x}", rand::rng().random::<u64>());
         let (tx, rx) = oneshot::channel();
         let frame_id = chosen_key.1.clone();
         let frame = self
             .frames
             .get_mut(&chosen_key)
             .expect("selected frame must exist");
+        let remaining_ms = deadline_ms.saturating_sub(now_ms);
         let sent = frame.tx.try_send(ArtifactInspectEvent::EvalPending {
             eval_id: eval_id.clone(),
             deadline_ms,
+            remaining_ms,
             agent_name,
         });
         if sent.is_err() {
@@ -299,7 +312,9 @@ impl InspectRegistry {
             eval_id: eval_id.clone(),
             script,
             deadline_ms,
+            caller_sandboxed,
             claimed: false,
+            claimed_conn_gen: None,
             reply: tx,
         });
         Ok((frame_id, eval_id, rx))
@@ -310,6 +325,7 @@ impl InspectRegistry {
         device: DeviceId,
         req: &ClaimArtifactEval,
         current_version: u64,
+        sandbox_tainted: bool,
         now_ms: u64,
     ) -> Result<ClaimArtifactEvalReply, String> {
         let key = (req.artifact, req.frame_id.clone());
@@ -326,11 +342,21 @@ impl InspectRegistry {
         if req.version != current_version {
             return Err("frame version is outdated".to_owned());
         }
+        let conn_gen = frame.conn_gen;
         let pending = frame
             .pending
             .as_mut()
             .filter(|p| p.eval_id == req.eval_id)
             .ok_or_else(|| "evaluation request is no longer active".to_owned())?;
+        if pending.caller_sandboxed != sandbox_tainted {
+            if let Some(p) = frame.pending.take() {
+                let _ = p.reply.send(EvalLivingArtifactOutcome::NoVisibleFrame {
+                    reason: "artifact sandbox isolation changed before evaluation started"
+                        .to_owned(),
+                });
+            }
+            return Err("artifact sandbox eligibility changed".to_owned());
+        }
         if pending.claimed {
             return Err("evaluation request was already claimed".to_owned());
         }
@@ -344,9 +370,11 @@ impl InspectRegistry {
             return Err("evaluation deadline expired".to_owned());
         }
         pending.claimed = true;
+        pending.claimed_conn_gen = Some(conn_gen);
         Ok(ClaimArtifactEvalReply {
             script: pending.script.clone(),
             deadline_ms: pending.deadline_ms,
+            remaining_ms: pending.deadline_ms.saturating_sub(now_ms),
         })
     }
 
@@ -359,10 +387,10 @@ impl InspectRegistry {
         if frame.device != device {
             return Err("frame belongs to another device".to_owned());
         }
-        let matches = frame
-            .pending
-            .as_ref()
-            .is_some_and(|p| p.eval_id == req.eval_id);
+        let conn_gen = frame.conn_gen;
+        let matches = frame.pending.as_ref().is_some_and(|p| {
+            p.eval_id == req.eval_id && p.claimed && p.claimed_conn_gen == Some(conn_gen)
+        });
         if !matches {
             return Ok(());
         }

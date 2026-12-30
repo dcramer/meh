@@ -56,6 +56,7 @@ async fn meh_artifacts_mcp_server_creates_edits_reads_mutates_and_manages_end_to
             "artifact_list",
             "artifact_manage",
             "artifact_check",
+            "artifact_eval",
         ]
     );
 
@@ -721,7 +722,7 @@ async fn send_artifact_message_is_fail_closed_non_human_and_diagnostics_forward_
             on: meh_link::shared::Where::Computer { id: remote.worker },
             target: remote.project.into(),
             profile: remote.profile,
-            choice,
+            choice: choice.clone(),
             content: vec![Block::text("Explain district supply")],
             parent: None,
             sender: None,
@@ -768,6 +769,78 @@ async fn send_artifact_message_is_fail_closed_non_human_and_diagnostics_forward_
             })
         ))
     );
+
+    let missing_pin = remote
+        .app
+        .ask(meh_link::api::living_artifacts::PinLivingArtifact {
+            artifact: LivingArtifactId::made_at(999_999),
+            pinned: true,
+        })
+        .await;
+    assert!(
+        missing_pin.is_err(),
+        "pinning a nonexistent artifact must fail"
+    );
+
+    remote.local_device.set_info(|info| {
+        info.threads.knows_artifact_starts = false;
+    });
+    meh_testing::until(
+        async || {
+            remote
+                .net
+                .gateway
+                .index()
+                .workers
+                .get(&remote.worker)
+                .is_some_and(|w| !w.threads.knows_artifact_starts)
+        },
+        |ok| *ok,
+    )
+    .await;
+    let old_start_err = remote
+        .app
+        .ask(meh_link::api::StartThread {
+            id: ThreadId::made_at(778),
+            on: meh_link::shared::Where::Computer { id: remote.worker },
+            target: remote.project.into(),
+            profile: remote.profile,
+            choice,
+            content: vec![Block::text("Blocked old worker start")],
+            parent: None,
+            sender: None,
+            artifact: Some(ArtifactMessageOrigin {
+                artifact: artifact_id,
+                name: "Ignored".into(),
+            }),
+            title: None,
+            notes: Default::default(),
+            message: Some(MessageId::made_at(778)),
+            may_wait: false,
+            habitat: None,
+            prompt_source: None,
+        })
+        .await;
+    assert!(
+        old_start_err.is_err(),
+        "worker without knows_artifact_starts must refuse artifact-attributed StartThread"
+    );
+    remote.local_device.set_info(|info| {
+        info.threads.knows_artifact_starts = true;
+    });
+    meh_testing::until(
+        async || {
+            remote
+                .net
+                .gateway
+                .index()
+                .workers
+                .get(&remote.worker)
+                .is_some_and(|w| w.threads.knows_artifact_starts)
+        },
+        |ok| *ok,
+    )
+    .await;
 
     remote
         .app

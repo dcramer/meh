@@ -74,7 +74,7 @@ fun Shell(gateway: Gateway) {
         }
         gateway.goTo?.let { trail.open(it); gateway.goTo = null }
         gateway.startOver?.let {
-            gateway.lastProject = it
+            if (it.isNotEmpty()) gateway.lastProject = it
             trail.go(Place.New)
             gateway.startOver = null
         }
@@ -397,7 +397,14 @@ private fun MainPane(
                 expand = null,
                 back = showSidebar,
                 close = { showSidebar?.invoke() }
-            )
+            ),
+            onStartThread = { project ->
+                if (!project.isNullOrEmpty()) {
+                    gateway.lastProject = project
+                    gateway.ask("compose", "project" to project)
+                }
+                trail.go(Place.New)
+            }
         )
         Place.Empty -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             if (showSidebar != null) {

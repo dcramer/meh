@@ -547,32 +547,77 @@ impl Chrome {
         script: &str,
     ) -> Result<(Option<Value>, Option<String>), String> {
         const MAX_RESULT_BYTES: usize = 64 * 1024;
-        let wrapped = format!("(async () => {{\n{script}\n}})()");
+        const CHECK_SCRIPT_TIMEOUT: Duration = Duration::from_secs(10);
+        let wrapped = format!(
+            "(async () => {{\n\
+             try {{\n\
+               const __val = await (async () => {{\n{script}\n}})();\n\
+               const __json = JSON.stringify(__val === undefined ? null : __val);\n\
+               if (__json !== undefined && new TextEncoder().encode(__json).length > {MAX_RESULT_BYTES}) {{\n\
+                 return {{ ok: false, error: 'script result exceeds maximum size of {MAX_RESULT_BYTES} bytes' }};\n\
+               }}\n\
+               return {{ ok: true, json: __json === undefined ? 'null' : __json }};\n\
+             }} catch (__err) {{\n\
+               const __msg = (__err && typeof __err === 'object' && (__err.stack || __err.message))\n\
+                 ? String(__err.stack || __err.message)\n\
+                 : String(__err);\n\
+               return {{ ok: false, error: __msg.slice(0, 4096) }};\n\
+             }}\n\
+             }})()"
+        );
         let asked = json!({
             "expression": wrapped,
             "awaitPromise": true,
             "returnByValue": true,
         });
-        let mut answer = self.ask("Runtime.evaluate", asked).await?;
+        let answer =
+            match tokio::time::timeout(CHECK_SCRIPT_TIMEOUT, self.ask("Runtime.evaluate", asked))
+                .await
+            {
+                Ok(Ok(answer)) => answer,
+                Ok(Err(err)) => {
+                    return Ok((None, Some(err.chars().take(4096).collect())));
+                }
+                Err(_) => {
+                    return Ok((
+                        None,
+                        Some("script timed out before returning a result".to_owned()),
+                    ));
+                }
+            };
         if let Some(exc) = answer.get("exceptionDetails") {
             let desc = exc["exception"]["description"]
                 .as_str()
+                .or_else(|| exc["exception"]["value"].as_str())
                 .or_else(|| exc["text"].as_str())
                 .unwrap_or("Script threw an error");
             let truncated: String = desc.chars().take(4096).collect();
             return Ok((None, Some(truncated)));
         }
-        let value = answer["result"]["value"].take();
-        let serialized = serde_json::to_string(&value).unwrap_or_default();
-        if serialized.len() > MAX_RESULT_BYTES {
-            return Ok((
-                None,
-                Some(format!(
-                    "script result exceeds maximum size of {MAX_RESULT_BYTES} bytes"
-                )),
-            ));
+        let outcome = &answer["result"]["value"];
+        if outcome["ok"].as_bool() == Some(true) {
+            let raw = outcome["json"].as_str().unwrap_or("null");
+            if raw.len() > MAX_RESULT_BYTES {
+                return Ok((
+                    None,
+                    Some(format!(
+                        "script result exceeds maximum size of {MAX_RESULT_BYTES} bytes"
+                    )),
+                ));
+            }
+            match serde_json::from_str::<Value>(raw) {
+                Ok(value) => Ok((Some(value), None)),
+                Err(err) => Ok((None, Some(format!("invalid JSON from script: {err}")))),
+            }
+        } else {
+            let err = outcome["error"]
+                .as_str()
+                .unwrap_or("Script threw an error")
+                .chars()
+                .take(4096)
+                .collect();
+            Ok((None, Some(err)))
         }
-        Ok((Some(value), None))
     }
 
     async fn evaluate(&mut self, script: &str) -> Result<Value, String> {

@@ -131,6 +131,10 @@ impl State {
             }
         }
     }
+
+    pub(super) fn invalidate_inspect(&mut self, artifact: LivingArtifactId, reason: &str) {
+        self.inspect.invalidate_artifact(artifact, reason);
+    }
 }
 
 pub fn routes() -> Routes {
@@ -139,7 +143,7 @@ pub fn routes() -> Routes {
         .on(read_http)
         .file(read_blob_http)
         .on(mutate_state_http)
-        .on(set::<PinLivingArtifact>)
+        .on(pin_http)
         .on(manage_http)
         .on(delete_http)
         .on(update_frame_http)
@@ -230,14 +234,20 @@ async fn manage_http(
     })
 }
 
+async fn pin_http(gateway: Gateway, caller: Caller, asked: PinLivingArtifact) -> Result<()> {
+    if asked.pinned {
+        gateway.with(|core| {
+            core.view()
+                .read(|db| Ok(store::load_summary(db, asked.artifact)))?
+        })?;
+    }
+    set(gateway, caller, asked).await
+}
+
 async fn delete_http(gateway: Gateway, _: Caller, asked: DeleteLivingArtifact) -> Result<()> {
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            store::delete(step, asked.artifact)?;
-            step.edit(|state| {
-                state.artifacts_pinned.remove(&asked.artifact);
-                Ok(())
-            })
+            store::delete(step, asked.artifact)
         })
     })
 }
@@ -371,6 +381,7 @@ async fn inspect_http(
                 visible: asked.visible,
                 thread: asked.thread,
                 eval_allowed: asked.eval_allowed,
+                seq: asked.seq,
                 now_ms: now_ms(),
             })
             .map_err(|msg| RpcError::from(msg).into())
@@ -426,10 +437,17 @@ async fn claim_eval_http(
     let device = caller.device();
     gateway.with(|core| {
         let mut view = core.view();
-        let summary = view.read(|db| Ok(store::load_summary(db, asked.artifact)))??;
+        let (summary, sandbox_tainted, _) =
+            view.read(|db| Ok(store::load_routing_meta(db, asked.artifact)))??;
         view.mine_mut::<State>()
             .inspect
-            .claim(device, &asked, summary.latest_version, now_ms())
+            .claim(
+                device,
+                &asked,
+                summary.latest_version,
+                sandbox_tainted,
+                now_ms(),
+            )
             .map_err(|msg| RpcError::from(msg).into())
     })
 }
@@ -493,17 +511,20 @@ pub async fn eval_for_worker(
                 .get(&t.summary.profile)
                 .map(|p| p.name.clone())
         });
-        let deadline_ms = now_ms().saturating_add(timeout_ms);
+        let now = now_ms();
+        let deadline_ms = now.saturating_add(timeout_ms);
         Ok(view
             .mine_mut::<State>()
             .inspect
             .reserve(inspect::ReserveEval {
                 artifact: req.artifact,
                 caller_thread: req.thread,
+                caller_sandboxed: thread_sandboxed,
                 requested_frame: req.frame_id.as_deref(),
                 current_version: summary.latest_version,
                 script: req.script.clone(),
                 agent_name,
+                now_ms: now,
                 deadline_ms,
             }))
     })?;

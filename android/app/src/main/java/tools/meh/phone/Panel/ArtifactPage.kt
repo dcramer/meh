@@ -125,8 +125,8 @@ class ArtifactPageController(private val gateway: Gateway) {
     fun detach(container: ViewGroup, its: WebPage) {
         if (its.parent !== container) return
         container.removeView(its)
-        setVisible(false)
         if (its !== page) return its.release()
+        setVisible(false)
         its.isSeen(false)
         closing = gateway.scope.launch {
             delay(keepsArtifactHostFor)
@@ -155,7 +155,7 @@ fun ArtifactWebView(gateway: Gateway, isSeen: Boolean) {
     val look = LocalLook.current
     val state by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val isInFront = state.isAtLeast(Lifecycle.State.STARTED)
-    LaunchedEffect(isSeen, isInFront) {
+    LaunchedEffect(isSeen, isInFront, gateway.artifact.recreations) {
         gateway.artifact.setVisible(isSeen && isInFront)
     }
     key(gateway.artifact.recreations) {
@@ -177,7 +177,8 @@ fun ArtifactPage(
     thread: String?,
     artifactId: String,
     initialName: String,
-    header: AroundPanel
+    header: AroundPanel,
+    onStartThread: ((String?) -> Unit)? = null
 ) {
     val look = LocalLook.current
     var menuOpen by remember { mutableStateOf(false) }
@@ -206,6 +207,13 @@ fun ArtifactPage(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 PanelHeader(header, title, subtitle)
+            }
+            if (thread == null && !deleted && onStartThread != null) {
+                Box(Modifier.padding(end = 4.dp)) {
+                    PlainButton("Start a thread") {
+                        onStartThread(current?.str("project")?.ifEmpty { null })
+                    }
+                }
             }
             if (current != null && !deleted) {
                 Box(Modifier.padding(end = 6.dp)) {

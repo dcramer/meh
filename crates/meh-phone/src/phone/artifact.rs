@@ -20,7 +20,7 @@ use meh_proto::{
     },
 };
 use serde_json::{Value, json};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 impl Actor {
     pub(super) fn tell_artifact(&self) {
@@ -28,7 +28,8 @@ impl Actor {
     }
 
     pub(super) fn open_artifact(&mut self, thread: Option<ThreadId>, artifact: LivingArtifactId) {
-        self.artifact.open(thread, artifact);
+        let eval_allowed = !self.board.artifacts().is_eval_paused(artifact);
+        self.artifact.open(thread, artifact, eval_allowed);
         self.artifact.set_look(&self.look);
         self.tell_artifact();
         self.fetch_artifact();
@@ -81,6 +82,8 @@ impl Actor {
                     reason: "frame hidden while script was running".to_owned(),
                 },
             );
+            self.artifact.reset_for_recreate();
+            self.tell(json!({"heard": "recreate_artifact_web"}));
             self.tell_artifact();
         }
         self.push_artifact_inspect_state();
@@ -120,18 +123,17 @@ impl Actor {
     }
 
     pub(super) fn push_artifact_inspect_state(&mut self) {
-        let state = self.artifact.sync_inspect_watch();
+        let state = self.artifact.bump_and_sync_inspect_watch();
         let Some((_, artifact)) = self.artifact.active() else {
             return;
         };
         let Some(link) = self.board.link.clone() else {
             return;
         };
-        let seq = self.artifact.next_inspect_seq();
         let req = UpdateArtifactFrame {
             artifact,
             frame_id: self.artifact.frame_id().to_owned(),
-            seq,
+            seq: state.seq,
             version: state.version,
             visible: state.visible,
             eval_allowed: state.eval_allowed,
@@ -139,6 +141,20 @@ impl Actor {
         self.runtime.spawn(async move {
             let _ = link.tell(req).await;
         });
+    }
+
+    fn clear_active_eval_for_reload(&mut self, artifact: LivingArtifactId, reason: &str) {
+        self.artifact.set_eval_timeout_abort(None);
+        if let Some((eval_id, _)) = self.artifact.take_active_eval() {
+            self.artifact.cancel_eval();
+            self.send_artifact_eval_reply(
+                artifact,
+                eval_id,
+                ClientEvalReply::Indeterminate {
+                    reason: reason.to_owned(),
+                },
+            );
+        }
     }
 
     fn send_artifact_eval_reply(
@@ -248,18 +264,21 @@ impl Actor {
             );
             return;
         }
+        let wait_ms = reply.remaining_ms.min(MAX_EVAL_TIMEOUT_MS);
+        if wait_ms < 50 {
+            self.send_artifact_eval_reply(
+                artifact,
+                eval_id,
+                ClientEvalReply::Indeterminate {
+                    reason: "evaluation deadline expired before script ran".to_owned(),
+                },
+            );
+            return;
+        }
         match self.artifact.start_eval(eval_id.clone(), reply.script) {
             Ok(()) => {
                 self.artifact
                     .set_active_eval(Some((eval_id.clone(), agent_name)));
-                let now_ms = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(0);
-                let wait_ms = reply
-                    .deadline_ms
-                    .saturating_sub(now_ms)
-                    .clamp(250, MAX_EVAL_TIMEOUT_MS);
                 let done = self.done.clone();
                 let handle = self.runtime.spawn(async move {
                     tokio::time::sleep(Duration::from_millis(wait_ms)).await;
@@ -318,6 +337,7 @@ impl Actor {
         let Some((_, artifact)) = self.artifact.active() else {
             return;
         };
+        self.board.artifacts_mut().set_eval_paused(artifact, true);
         self.artifact.set_eval_allowed(false);
         self.artifact.set_eval_timeout_abort(None);
         let running = self.artifact.take_active_eval();
@@ -333,9 +353,10 @@ impl Actor {
     }
 
     pub(super) fn resume_artifact_eval(&mut self) {
-        if self.artifact.active().is_none() {
+        let Some((_, artifact)) = self.artifact.active() else {
             return;
-        }
+        };
+        self.board.artifacts_mut().set_eval_paused(artifact, false);
         self.artifact.set_eval_allowed(true);
         self.push_artifact_inspect_state();
         self.tell_artifact();
@@ -457,6 +478,16 @@ impl Actor {
             Ok(reply) => {
                 self.artifact.set_deleted(false);
                 self.artifact.set_error(None);
+                if self
+                    .artifact
+                    .loaded_version()
+                    .is_some_and(|prev| prev != reply.summary.latest_version)
+                {
+                    self.clear_active_eval_for_reload(
+                        artifact,
+                        "artifact updated to a new version",
+                    );
+                }
                 self.artifact
                     .set_loaded_version(Some(reply.summary.latest_version));
                 self.board
@@ -501,6 +532,7 @@ impl Actor {
             ApplyEventResult::StaleSubscription | ApplyEventResult::Ignored => return,
         };
         if delta.deleted || is_deleted {
+            self.clear_active_eval_for_reload(artifact, "artifact deleted");
             self.artifact.set_deleted(true);
             self.tell_artifact();
             return;
@@ -606,6 +638,9 @@ impl Actor {
     }
 
     pub(super) fn reload_artifact(&mut self) {
+        if let Some((_, artifact)) = self.artifact.active() {
+            self.clear_active_eval_for_reload(artifact, "artifact reloaded by user");
+        }
         self.artifact.reload();
         self.fetch_artifact();
     }
@@ -727,25 +762,52 @@ impl Actor {
                 name,
                 text,
             } => {
-                let target_thread = thread.or_else(|| {
-                    let scope = self.board.index.living_artifacts.get(&artifact)?.scope;
-                    match scope {
-                        LivingArtifactScope::Thread(t) => Some(t),
-                        LivingArtifactScope::Space(s) => {
-                            self.board.index.spaces.get(&s).map(|sp| sp.thread_id)
-                        }
-                        LivingArtifactScope::Project(_) => None,
+                let scope = self
+                    .board
+                    .index
+                    .living_artifacts
+                    .get(&artifact)
+                    .map(|s| s.scope);
+                let target_thread = thread.or_else(|| match scope? {
+                    LivingArtifactScope::Thread(t) => Some(t),
+                    LivingArtifactScope::Space(s) => {
+                        self.board.index.spaces.get(&s).map(|sp| sp.thread_id)
                     }
+                    LivingArtifactScope::Project(_) => None,
                 });
+                let project_id = match scope {
+                    Some(LivingArtifactScope::Project(p)) => Some(p),
+                    _ => None,
+                };
                 let of = match target_thread {
                     Some(t) => Of::Thread(t),
                     None => Of::New,
                 };
+                if matches!(of, Of::New) {
+                    let existing = self.board.drafts().text(&Of::New);
+                    let existing_origin = self.board.drafts().artifact_origin(&Of::New);
+                    if !existing.trim().is_empty()
+                        && existing_origin.is_none_or(|prev| prev.artifact != artifact)
+                    {
+                        let why = "Clear or send your existing new-thread draft first";
+                        self.artifact.reject_request(req, why);
+                        self.toast_cant(why);
+                        return;
+                    }
+                }
                 let origin = ArtifactMessageOrigin { artifact, name };
                 self.board.prefill_artifact_message(&of, origin, &text);
                 let full_text = self.board.drafts().text(&of).to_owned();
                 self.tell_each(drafts::replaced(&self.board, &of, &full_text));
                 self.tell(drafts::artifact_origin(&self.board, &of, true));
+                if thread.is_none() {
+                    if let Some(t) = target_thread {
+                        self.tell(json!({"heard": "go", "thread": t}));
+                    } else {
+                        let proj = project_id.map(|p| p.to_string()).unwrap_or_default();
+                        self.tell(json!({"heard": "start_over", "project": proj}));
+                    }
+                }
                 self.artifact.resolve_ok(req);
             }
             ArtifactAction::Copy { request: req, text } => {

@@ -163,6 +163,7 @@ impl Home {
         info.threads.sets_parents = !self.is_older;
         info.threads.knows_replies = !self.is_older;
         info.threads.knows_artifact_messages = !self.is_older;
+        info.threads.knows_artifact_starts = !self.is_older;
         info.threads.knows_artifact_diagnostics = !self.is_older;
         info.agents.profiles.insert(self.start.profile);
         info.agents.installed = vec![Harness::Codex.name().into()];

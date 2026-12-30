@@ -450,8 +450,15 @@ struct Shell: View {
                         thread: nil,
                         artifactId: id,
                         initialName: name,
-                        buttons: PanelButtons(expand: nil, close: nil),
-                        back: { trail.goToThreads() }
+                        buttons: nil,
+                        back: { trail.back() },
+                        onStartThread: { project in
+                            if let project, !project.isEmpty {
+                                UserDefaults.standard.set(project, forKey: NewThreadScreen.lastProject)
+                                gateway.tell(["ask": "compose", "project": project])
+                            }
+                            trail.go(to: .newThread)
+                        }
                     )
                     .id(id)
                 case .nothing, .page:

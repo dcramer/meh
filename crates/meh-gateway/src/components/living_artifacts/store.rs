@@ -845,6 +845,11 @@ pub fn mutate_state(
         ..summary
     };
     publish_summary(step, &updated);
+    if taint_delta != 0 {
+        step.change(move |state: &mut State| {
+            state.invalidate_inspect(artifact, "sandbox taint changed");
+        });
+    }
     emit_event(
         step,
         artifact,
@@ -1136,6 +1141,10 @@ pub fn delete(step: &mut Step, artifact: LivingArtifactId) -> Result<()> {
     ] {
         step.tx().execute(sql, [&key]).map_err(StoreError::from)?;
     }
+    step.edit(|state| {
+        state.artifacts_pinned.remove(&artifact);
+        Ok(())
+    })?;
     step.show(News::LivingArtifact {
         artifact,
         summary: None,

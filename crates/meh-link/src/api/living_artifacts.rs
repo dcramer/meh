@@ -409,6 +409,8 @@ pub enum ArtifactInspectEvent {
     EvalPending {
         eval_id: String,
         deadline_ms: u64,
+        #[serde(default)]
+        remaining_ms: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent_name: Option<String>,
     },
@@ -425,6 +427,8 @@ pub struct InspectLivingArtifact {
     pub thread: Option<ThreadId>,
     #[serde(default)]
     pub eval_allowed: bool,
+    #[serde(default)]
+    pub seq: u64,
 }
 
 endpoint!(InspectLivingArtifact: GET "/v2/living-artifacts/{artifact}/inspect" (artifact), Operate => Live<ArtifactInspectEvent>);
@@ -453,6 +457,8 @@ pub struct ClaimArtifactEval {
 pub struct ClaimArtifactEvalReply {
     pub script: String,
     pub deadline_ms: u64,
+    #[serde(default)]
+    pub remaining_ms: u64,
 }
 
 endpoint!(ClaimArtifactEval: POST "/v2/living-artifacts/{artifact}/eval/{eval_id}/claim" (artifact, eval_id), Operate => ClaimArtifactEvalReply);
@@ -589,6 +595,7 @@ mod tests {
             visible: true,
             thread: Some(ThreadId::made_at(7)),
             eval_allowed: true,
+            seq: 5,
         };
         let written = endpoint::write(&inspect).unwrap();
         let query = written.path.split_once('?').unwrap().1;

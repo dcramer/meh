@@ -128,11 +128,7 @@ struct Sidebar: View {
                                 ForEach(gateway.pinnedArtifacts) { item in
                                     let isOpen = place == .artifact(item.id, item.name)
                                     Button {
-                                        if let thread = item.thread {
-                                            go(.thread(thread))
-                                        } else {
-                                            go(.artifact(item.id, item.name))
-                                        }
+                                        go(.artifact(item.id, item.name))
                                     } label: {
                                         HStack(spacing: 10) {
                                             Icon(name: item.icon, size: Size.markColumn)
@@ -401,6 +397,9 @@ struct Sidebar: View {
         let place = one["place"] as? [String: Any] ?? [:]
         let goes: Place? =
             if place["page"] != nil { .page(Where(place)) }
+            else if let artifact = place["artifact"] as? String {
+                .artifact(artifact, place["name"] as? String ?? (one["title"] as? String ?? "Artifact"))
+            }
             else if let thread = place["thread"] as? String { .thread(thread) }
             else if place["new_thread"] != nil || place["project"] != nil { .newThread }
             else if let profile = place["profile"] as? String { .profile(profile) }

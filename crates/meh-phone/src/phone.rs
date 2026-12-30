@@ -1481,6 +1481,15 @@ impl Actor {
                 text,
                 cursor,
             } => {
+                let mention_context = thread
+                    .map(meh_client::artifact_mentions::MentionContext::Thread)
+                    .or_else(|| {
+                        project.map(|p| {
+                            meh_client::artifact_mentions::MentionContext::Target(
+                                self.board.index.state.resolve_target(p),
+                            )
+                        })
+                    });
                 let new = |project| {
                     let index = &self.board.index;
                     let target = index.state.resolve_target(project);
@@ -1488,7 +1497,14 @@ impl Actor {
                 };
                 let thread = thread.map(|thread| Whose::Thread { thread });
                 let of = thread.or_else(|| project.and_then(new));
-                let menu = skills::read(&mut self.offers, &self.board, of, &text, cursor);
+                let menu = skills::read(
+                    &mut self.offers,
+                    &self.board,
+                    of,
+                    mention_context,
+                    &text,
+                    cursor,
+                );
                 return self.reply(id, Ok(menu));
             }
             Ask::ReviewSkill { skill } => {

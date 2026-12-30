@@ -63,6 +63,7 @@ impl ArtifactView {
             version: 0,
             visible: false,
             eval_allowed: true,
+            seq: 0,
         });
         Self {
             host: ArtifactHost::new(to, base_url, meh_proto::ui::html_page::Platform::Mobile),
@@ -178,6 +179,7 @@ impl ArtifactView {
                 && !self.deleted
                 && self.host.is_visible(),
             eval_allowed: self.eval_allowed,
+            seq: self.inspect_seq,
         }
     }
 
@@ -187,13 +189,13 @@ impl ArtifactView {
         state
     }
 
-    pub fn inspect_state_rx(&self) -> watch::Receiver<ArtifactInspectState> {
-        self.inspect_state.subscribe()
+    pub fn bump_and_sync_inspect_watch(&mut self) -> ArtifactInspectState {
+        self.inspect_seq = self.inspect_seq.saturating_add(1);
+        self.sync_inspect_watch()
     }
 
-    pub fn next_inspect_seq(&mut self) -> u64 {
-        self.inspect_seq = self.inspect_seq.saturating_add(1);
-        self.inspect_seq
+    pub fn inspect_state_rx(&self) -> watch::Receiver<ArtifactInspectState> {
+        self.inspect_state.subscribe()
     }
 
     pub fn start_eval(&mut self, eval_id: String, script: String) -> Result<(), &'static str> {
@@ -208,7 +210,12 @@ impl ArtifactView {
         self.host.reset_for_recreate();
     }
 
-    pub fn open(&mut self, thread: Option<ThreadId>, artifact: LivingArtifactId) -> u64 {
+    pub fn open(
+        &mut self,
+        thread: Option<ThreadId>,
+        artifact: LivingArtifactId,
+        eval_allowed: bool,
+    ) -> u64 {
         self.abort_tasks();
         self.generation = self.generation.wrapping_add(1);
         self.active = Some((thread, artifact));
@@ -218,7 +225,7 @@ impl ArtifactView {
         self.error = None;
         self.draining = false;
         self.loaded_version = None;
-        self.eval_allowed = true;
+        self.eval_allowed = eval_allowed;
         self.inspect_seq = 0;
         self.active_eval = None;
         self.frame_id = new_artifact_frame_id("mob");
@@ -396,12 +403,18 @@ impl ArtifactView {
                             .map(|id| ("Keep in project", "project", id.to_string()))
                     })
             });
+        let project_id = summary.and_then(|s| match s.scope {
+            LivingArtifactScope::Project(p) => Some(p),
+            LivingArtifactScope::Thread(t) => board.index.threads.get(&t)?.target.project(),
+            LivingArtifactScope::Space(_) => None,
+        });
         let pinned = board.index.state.artifacts_pinned.get(&artifact) == Some(&true);
         json!({
             "heard": "artifact",
             "open": true,
             "thread": thread,
             "artifact": artifact,
+            "project": project_id,
             "name": summary.map(|s| s.name.as_str()).unwrap_or("Artifact"),
             "icon": summary.and_then(|s| s.icon.as_deref()).unwrap_or("layout-grid"),
             "version": summary.map(|s| s.latest_version).unwrap_or(0),

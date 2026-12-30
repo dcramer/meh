@@ -132,6 +132,23 @@ pub fn check_artifact_message(
     Err(RpcError::new(RpcErrorKind::TooOld, why))
 }
 
+pub fn check_artifact_start_capability(
+    index: &Index,
+    device: DeviceId,
+    artifact: Option<&ArtifactMessageOrigin>,
+) -> std::result::Result<(), RpcError> {
+    if artifact.is_none() {
+        return Ok(());
+    }
+    let can = index.workers.get(&device).map(|info| &info.threads);
+    if can.is_some_and(|can| can.knows_artifact_starts) {
+        return Ok(());
+    }
+    let name = index.state.device_name(device);
+    let why = format!("{name} needs an update before it can start threads from artifacts");
+    Err(RpcError::new(RpcErrorKind::TooOld, why))
+}
+
 fn can_act_on_goal(
     index: &Index,
     thread: ThreadId,

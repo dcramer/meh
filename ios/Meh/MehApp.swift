@@ -157,7 +157,9 @@ struct Root: View {
         }
         .onChange(of: gateway.startOver) {
             if let project = gateway.startOver {
-                UserDefaults.standard.set(project, forKey: NewThreadScreen.lastProject)
+                if !project.isEmpty {
+                    UserDefaults.standard.set(project, forKey: NewThreadScreen.lastProject)
+                }
                 trail.go(to: .newThread)
                 gateway.startOver = nil
             }

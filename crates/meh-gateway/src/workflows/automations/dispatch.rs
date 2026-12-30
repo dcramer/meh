@@ -1152,6 +1152,7 @@ async fn send_start_for_reserved(
         content: vec![Block::text(build_run_prompt(&detail))],
         parent: None,
         sender: None,
+        artifact: None,
         title: Some(detail.definition.name.clone()),
         notes: Default::default(),
         message: Some(MessageId::made_at(run.scheduled_for_ms)),

@@ -365,13 +365,16 @@ impl Shell {
             && self.side.narrow_pane_open
     }
 
+    fn window_can_show_cards(&self, window: &Window, cx: &App) -> bool {
+        window.is_visible()
+            && !self.is_minimized
+            && self.hub.read(cx).shut_out().is_none()
+            && !self.is_covered(cx)
+            && !self.shows_trouble
+    }
+
     fn visible_card_ids(&self, window: &Window, cx: &App) -> Vec<CardId> {
-        if !window.is_visible()
-            || self.is_minimized
-            || self.hub.read(cx).shut_out().is_some()
-            || self.is_covered(cx)
-            || self.shows_trouble
-        {
+        if !self.window_can_show_cards(window, cx) {
             return vec![];
         }
         self.active_card_id(window).into_iter().collect()
@@ -385,11 +388,23 @@ impl Shell {
         let mut ctx = CardCtx { window, cx };
         self.cards.sync_visible(&visible, &mut ctx);
         self.cards.trim(MOST_LOADED, MOST_OPEN, &ctx);
+        let standalone_visible =
+            matches!(self.at, At::Artifact(_)) && self.window_can_show_cards(window, cx);
+        if let Some((_, card)) = &mut self.standalone_artifact {
+            if standalone_visible {
+                crate::cards::OpenCard::shown(card, window, cx);
+            } else {
+                crate::cards::OpenCard::hidden(card, window, cx);
+            }
+        }
     }
 
     pub fn pause_all_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut ctx = CardCtx { window, cx };
         self.cards.sync_visible(&[], &mut ctx);
+        if let Some((_, card)) = &mut self.standalone_artifact {
+            crate::cards::OpenCard::hidden(card, window, cx);
+        }
     }
 
     pub(crate) fn ensure_card(
@@ -780,12 +795,16 @@ impl Shell {
                 card.reconnected(window, cx);
             }
         }
+        if all_workers && let Some((_, card)) = &mut self.standalone_artifact {
+            crate::cards::OpenCard::reconnected(card, window, cx);
+        }
     }
 
     pub fn side_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let online_now = self.hub.read(cx).status == Status::Online;
         let hub_threads: BTreeSet<ThreadId> =
             self.hub.read(cx).index.threads.keys().copied().collect();
-        if self.hub.read(cx).status == Status::Online && !hub_threads.is_empty() {
+        if online_now && !hub_threads.is_empty() {
             let gone: Vec<ThreadId> = self
                 .cards
                 .iter()
@@ -797,6 +816,12 @@ impl Shell {
             for thread in gone {
                 self.cards.forget_thread(thread);
                 self.side.forget_thread(thread);
+            }
+        }
+        if online_now && self.side.lost_gateway && self.side.thread.is_none() {
+            self.side.lost_gateway = false;
+            if let Some((_, card)) = &mut self.standalone_artifact {
+                crate::cards::OpenCard::reconnected(card, window, cx);
             }
         }
         let Some(thread) = self.side.thread else {
@@ -1648,27 +1673,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let summary = self
-            .hub
-            .read(cx)
-            .index
-            .living_artifacts
-            .get(&artifact)
-            .cloned();
-        let Some(summary) = summary else {
+        let Some(_) = self.hub.read(cx).index.living_artifacts.get(&artifact) else {
             return;
         };
-        if let meh_proto::living_artifact::LivingArtifactScope::Thread(thread) = summary.scope
-            && self.hub.read(cx).index.threads.contains_key(&thread)
-        {
-            let tab = meh_client::tabs::Tab::artifact(&summary);
-            if self.at == At::Thread(thread) {
-                self.open_tab_in(thread, tab, false, window, cx);
-            } else {
-                self.go_and_open(thread, tab, false, window, cx);
-            }
-            return;
-        }
         self.go(At::Artifact(artifact), window, cx);
     }
 
@@ -1701,8 +1708,13 @@ impl Shell {
                 );
                 self.standalone_artifact = Some((artifact, card));
             }
+            let can_show = self.window_can_show_cards(window, cx);
             if let Some((_, card)) = &mut self.standalone_artifact {
-                crate::cards::OpenCard::shown(card, window, cx);
+                if can_show {
+                    crate::cards::OpenCard::shown(card, window, cx);
+                } else {
+                    crate::cards::OpenCard::hidden(card, window, cx);
+                }
             }
         } else if let Some((_, card)) = &mut self.standalone_artifact {
             crate::cards::OpenCard::hidden(card, window, cx);
@@ -1797,6 +1809,20 @@ impl Shell {
                 }
             }
             Some(meh_proto::living_artifact::LivingArtifactScope::Project(project)) => {
+                let target_changed_with_draft = {
+                    let hub = self.hub.read(cx);
+                    let existing = hub.board.drafts().text(&meh_client::drafts::Of::New);
+                    let existing_origin = hub
+                        .board
+                        .drafts()
+                        .artifact_origin(&meh_client::drafts::Of::New);
+                    !existing.trim().is_empty()
+                        && existing_origin.is_none_or(|prev| prev.artifact != origin.artifact)
+                };
+                if target_changed_with_draft {
+                    self.cant("Clear or send your existing new-thread draft first", cx);
+                    return;
+                }
                 self.go(At::New(Some(project.into())), window, cx);
                 self.hub.update(cx, |hub, cx| {
                     if hub.board.prefill_artifact_message(

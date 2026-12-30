@@ -9,6 +9,7 @@ use meh_link::{
         icons::GetIcon,
         living_artifacts::{
             ArtifactInspectEvent, FollowLivingArtifact, InspectLivingArtifact, LivingArtifactEvent,
+            UpdateArtifactFrame,
         },
         members::Leave,
         screen::FollowScreen,
@@ -54,6 +55,7 @@ pub struct ArtifactInspectState {
     pub version: u64,
     pub visible: bool,
     pub eval_allowed: bool,
+    pub seq: u64,
 }
 
 pub fn new_artifact_frame_id(prefix: &str) -> String {
@@ -692,19 +694,35 @@ impl Link {
                     visible: current.visible,
                     thread,
                     eval_allowed: current.eval_allowed,
+                    seq: current.seq,
                 };
                 match client.follow(req).await {
-                    Ok(mut stream) => loop {
-                        let event = match stream.next().await {
-                            Ok(event) => event,
-                            Err(ClientError::Unreadable(_)) => continue,
-                            Err(_) => break,
-                        };
-                        patience.connected();
-                        if out.send(event).is_err() {
-                            return;
+                    Ok(mut stream) => {
+                        let after = *state.borrow();
+                        if after != current {
+                            let _ = client
+                                .ask(UpdateArtifactFrame {
+                                    artifact,
+                                    frame_id: frame_id.clone(),
+                                    seq: after.seq,
+                                    version: after.version,
+                                    visible: after.visible,
+                                    eval_allowed: after.eval_allowed,
+                                })
+                                .await;
                         }
-                    },
+                        loop {
+                            let event = match stream.next().await {
+                                Ok(event) => event,
+                                Err(ClientError::Unreadable(_)) => continue,
+                                Err(_) => break,
+                            };
+                            patience.connected();
+                            if out.send(event).is_err() {
+                                return;
+                            }
+                        }
+                    }
                     Err(error) if !error.is_no_answer() => return,
                     Err(_) => {}
                 }
