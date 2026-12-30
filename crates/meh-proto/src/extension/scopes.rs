@@ -79,7 +79,13 @@ impl Scopes {
     }
 
     pub(super) fn is_all_known(&self) -> Result<(), String> {
-        let is_a_place = |place: &String| !place.is_empty() && !place.contains(char::is_control);
+        let is_a_place = |place: &String| {
+            !place.is_empty()
+                && !place.starts_with('/')
+                && !place.contains('\\')
+                && !place.contains(char::is_control)
+                && !place.split('/').any(|part| part == "..")
+        };
         match &self.read {
             Reads::Under(places) if !places.iter().all(is_a_place) => {
                 Err("scopes: read has files and folders, such as coverage/".to_owned())
@@ -198,6 +204,9 @@ mod tests {
             (json!([]), true),
             (json!(["coverage/", "lcov.info"]), true),
             (json!([""]), false),
+            (json!(["../.ssh"]), false),
+            (json!(["/etc/passwd"]), false),
+            (json!(["a\\b"]), false),
             (json!(["src\nSee nothing"]), false),
         ] {
             let its: Scopes = serde_json::from_value(json!({"read": read})).unwrap();

@@ -170,7 +170,16 @@ impl Office {
     }
 
     async fn keeps(&self, package: Package) -> Result<()> {
-        self.asks(ExtensionFrom::Tried { package }).await
+        let agrees_to = package.name().ok().map(|name| {
+            let state = self.bench.gateway.index().state;
+            view_model::approval_digest(&state, &own_id(&name), &package.mark())
+        });
+        let gateway = self.bench.gateway.clone();
+        let asked = AddExtension {
+            from: ExtensionFrom::Tried { package },
+            agrees_to,
+        };
+        add_extension(gateway, self.caller(), asked).await.map(drop)
     }
 
     fn kept(&self) -> Option<InstalledExtension> {
@@ -547,7 +556,9 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
     assert_eq!(is(ran, &running(better.clone(), "toy")), older(false));
     let checks = checking(running(better.clone(), "toy"));
     let ran = from(before, running(old.clone(), "toy"));
-    assert_eq!(is(ran, &checks), older(false));
+    assert_eq!(is(ran, &checks), older(true));
+    let checked_before = from(before, checking(running(old.clone(), "toy")));
+    assert_eq!(is(checked_before, &checks), older(false));
     assert_eq!(
         is(from("0.1.0-dev.8", old.clone()), &better),
         Yours::Current
@@ -559,7 +570,17 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
     assert_eq!(is(old.clone(), &better), Yours::Own);
     let (at, reads) = ("https://mcp.toy.dev/mcp", "org:read");
     let had = || from(before, reaching(at, reads));
-    assert_eq!(is(had(), &toy(&json!({}), "2")), older(false));
+    assert_eq!(is(had(), &toy(&json!({}), "2")), older(true));
+    let mut had_panel = had();
+    had_panel.manifest = had_panel
+        .manifest
+        .replacen(
+            r#""name":"Toy""#,
+            r#""name":"Toy","panel":{"name":"Toy","icon":"box"}"#,
+            1,
+        )
+        .into();
+    assert_eq!(is(had_panel, &toy(&json!({}), "2")), older(false));
     assert_eq!(is(from(before, better.clone()), &had()), older(true));
     let further = reaching("https://mcp.toy.dev/all", reads);
     assert_eq!(is(had(), &further), older(true));
@@ -1387,4 +1408,20 @@ async fn nothing_waits_to_be_put_in_while_one_cant_be_read() {
     let older = its.bench.opened_again();
     assert!(!older.index().state.extensions.contains_key(SENTRY));
     assert!(updating::is_all_there(&older.core().view()));
+}
+
+#[tokio::test]
+async fn keeping_a_tried_extension_without_agrees_to_never_replaces_mehs() {
+    let its = Office::offering(toy(&json!({}), "1"));
+    let offer = its.offered().await;
+    its.adds(&offer.mark).await.unwrap();
+    let mine = toy(&json!({}), "mine");
+    let refused = its
+        .asks(ExtensionFrom::Tried {
+            package: mine.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("with that name"), "{refused}");
+    assert_eq!(its.mark(), offer.mark);
 }

@@ -16,7 +16,7 @@ use meh_proto::{
     event::EventKind,
     extension::{
         ACTIVITY_TYPES, API, CODE, InFolder, MANIFEST, Package, PageSource, Reported, SCHEMA,
-        Server, TEST, TYPES, Tried, is_name, own_id, shortened, too_big,
+        Server, TEST, TYPES, Tried, is_name, ours_in, own_id, shortened, too_big,
     },
     folder::Look,
     formatting::capital,
@@ -432,8 +432,23 @@ impl LocalDevice {
         let now = self.is_in_folder(thread, &trying.folder).await;
         let is_as_agreed = {
             let agreed = self.0.trials.agreed.lock().unwrap();
-            let files = agreed.get(&thread).map(|it| &it.package.files);
-            now.is_ok_and(|now| Some(&now.files) == files)
+            let prev = agreed.get(&thread).map(|it| &it.package);
+            now.is_ok_and(|now| {
+                let Some(prev) = prev else {
+                    return false;
+                };
+                if now.files != prev.files {
+                    return false;
+                }
+                if let Ok(now_pkg) = now.package()
+                    && let (Ok(now_ours), Ok(prev_ours)) =
+                        (ours_in(&now_pkg.manifest), ours_in(&prev.manifest))
+                    && now_ours.server != prev_ours.server
+                {
+                    return false;
+                }
+                true
+            })
         };
         if is_as_agreed {
             return Ok(());
@@ -474,9 +489,12 @@ impl LocalDevice {
             return Ok(());
         }
         let its = self.worker().look_up(|reads| reads.these(&agreed))?;
-        let still = its
-            .iter()
-            .filter(|(_, summary, _)| summary.trying.is_some());
+        let still = its.iter().filter(|(_, summary, _)| {
+            summary
+                .trying
+                .as_ref()
+                .is_some_and(|trying| trying.agreed.is_some())
+        });
         let still: BTreeSet<_> = still.map(|(thread, ..)| *thread).collect();
         self.change_agreed(|all| {
             all.retain(|thread, _| still.contains(thread) || !agreed.contains(thread));

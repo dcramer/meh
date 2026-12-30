@@ -213,12 +213,17 @@ impl ExtensionViewModel {
     fn update_prompt(&self, entry: &OfferEntry) -> Question {
         let settings = &self.index.state;
         let installed = settings.extensions.get(&entry.offer.id);
+        let ours = ours_in(&entry.kept.manifest).ok();
         let text = if !entry.needs_approval() {
             "There's a new version. It asks for nothing new."
         } else if entry.kept.runs_a_program() {
             "It runs a program on your devices, so look at what changed first."
-        } else if ours_in(&entry.kept.manifest).is_ok_and(|ours| ours.scopes.say) {
+        } else if ours.as_ref().is_some_and(|ours| ours.scopes.say) {
             "It can send messages, so look at what changed first."
+        } else if ours.as_ref().is_some_and(|ours| ours.scopes.html) {
+            "It shows its own HTML pages, so look at what changed first."
+        } else if ours.as_ref().is_some_and(|ours| ours.account.is_some()) {
+            "It uses your sign-in, so look at what changed first."
         } else {
             "What it asks for has changed."
         };

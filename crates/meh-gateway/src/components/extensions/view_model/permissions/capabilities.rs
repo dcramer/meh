@@ -19,6 +19,7 @@ pub enum Capability {
     Artifact,
     Page,
     AccountPage,
+    Widgets,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +56,7 @@ impl Capability {
             artifact,
             page,
             page_of_account,
+            widgets,
         } = brings;
         let tools = tools.map(|ToolServer { server, host }| Self::Tools {
             server,
@@ -72,6 +74,7 @@ impl Capability {
         all.extend(artifact.then_some(Self::Artifact));
         all.extend(page.then_some(Self::Page));
         all.extend(page_of_account.then_some(Self::AccountPage));
+        all.extend(widgets.then_some(Self::Widgets));
         all
     }
 }
@@ -106,6 +109,11 @@ impl Capability {
             Self::Artifact => ("globe", "Artifact actions", "In each artifact"),
             Self::Page => ("layout-dashboard", "A page", "For each project"),
             Self::AccountPage => ("layout-dashboard", "A page", "Across all your projects"),
+            Self::Widgets => (
+                "layout-dashboard",
+                "Cards in the conversation",
+                "Shows tool results inline",
+            ),
         };
         append_detail(permission_line(icon, words), detail)
     }
@@ -139,6 +147,7 @@ mod tests {
             artifact: false,
             page: true,
             page_of_account: true,
+            widgets: false,
         };
         let pays = "A way to pay: One key, in any agent that can use it";
         let mac = "Tools for your agents: The MCP server phone, only on a Mac";

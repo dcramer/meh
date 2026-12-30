@@ -200,10 +200,17 @@ pub fn offers(state: &State, settings: &shared::State) -> Vec<Offer> {
 }
 
 fn needs_a_review(offer: &Offer, had: &InstalledExtension) -> bool {
-    let may_say =
-        |kept: &InstalledExtension| ours_in(&kept.manifest).is_ok_and(|ours| ours.scopes.say);
+    let asks_review = |kept: &InstalledExtension| {
+        ours_in(&kept.manifest).is_ok_and(|ours| {
+            ours.scopes.say
+                || ours.scopes.html
+                || ours.settings_write()
+                || ours.exports_threads()
+                || ours.account.is_some()
+        })
+    };
     offer.kept.runs_a_program()
-        || may_say(&offer.kept)
+        || asks_review(&offer.kept)
         || !RequestedPermissions::allows_update(&offer.id, had, &offer.kept)
 }
 

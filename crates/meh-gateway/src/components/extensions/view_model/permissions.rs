@@ -8,8 +8,8 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{
-        Account, Agent, Command, Commands, InstalledExtension, Provider, Reads, Scopes, name_of,
-        ours_in,
+        Account, Agent, Command, Commands, InstalledExtension, Provider, Reads, RequiredProgram,
+        Scopes, name_of, ours_in,
     },
     formatting,
     profile::{AuthMethods, Harness, OAuthSite},
@@ -21,6 +21,8 @@ const RUN_PROGRAM_LABEL: &str = "Run a program on your devices";
 struct ProgramSpec {
     command: String,
     runs_on_host: bool,
+    checks: bool,
+    requires: Vec<RequiredProgram>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +63,7 @@ pub struct RequestedPermissions {
     agent: Option<AgentCapabilities>,
     provider: Option<ProviderHosts>,
     scopes: Scopes,
+    panel_opens: Option<String>,
     program: Option<ProgramSpec>,
     account: Option<Account>,
     hosts: Vec<String>,
@@ -82,14 +85,18 @@ impl RequestedPermissions {
                 .clone()
                 .map_or_default(|program| program.command),
             runs_on_host: ours.server.runs_on.is_some(),
+            checks: ours.server.check,
+            requires: ours.server.requires.clone(),
         });
         let name = kept.name().unwrap_or_else(|| name_of(id).to_owned());
+        let panel_opens = ours.panel.as_ref().and_then(|panel| panel.opens.clone());
         Some(Self {
             capabilities: capabilities
                 .chain(agent.as_ref().and_then(Capability::plan_for))
                 .collect(),
             agent,
             program,
+            panel_opens,
             exports_threads: ours.exports_threads(),
             writes_settings: ours.settings_write(),
             shares_repository_with: (!ours.resources.is_empty())
@@ -129,7 +136,15 @@ impl RequestedPermissions {
     pub fn is_within(&self, current: &Self) -> bool {
         let existing = Permission::collect(current);
         let is_covered = |next: &Permission| existing.iter().any(|cur| next.is_within(cur));
-        self.scopes.is_within(&current.scopes) && Permission::collect(self).iter().all(is_covered)
+        let caps_within = self
+            .capabilities
+            .iter()
+            .all(|cap| current.capabilities.contains(cap));
+        let opens_within = self.panel_opens.is_none() || self.panel_opens == current.panel_opens;
+        caps_within
+            && opens_within
+            && self.scopes.is_within(&current.scopes)
+            && Permission::collect(self).iter().all(is_covered)
     }
 
     pub fn to_asked(&self, state: &State, previous: Option<&Self>) -> Asked {
@@ -179,6 +194,7 @@ impl Permission {
             agent,
             provider,
             scopes,
+            panel_opens: _,
             program,
             account,
             hosts,
@@ -253,7 +269,13 @@ impl Permission {
         match (self, current) {
             (Self::AccountSignIn(next), Self::AccountSignIn(current)) => next.is_within(current),
             (Self::Program(next), Self::Program(current)) => {
-                next.command == current.command && (!next.runs_on_host || current.runs_on_host)
+                next.command == current.command
+                    && (!next.runs_on_host || current.runs_on_host)
+                    && (!next.checks || current.checks)
+                    && next
+                        .requires
+                        .iter()
+                        .all(|req| current.requires.contains(req))
             }
             (Self::ReadPaths(_), Self::ReadPaths(_) | Self::ReadAll)
             | (Self::SharesRepository(_), Self::SharesRepository(_)) => true,
@@ -302,11 +324,18 @@ impl Permission {
                 "link",
                 format!("Tell {host} which GitHub repository a thread is in"),
             ),
-            Self::Program(ProgramSpec { runs_on_host, .. }) => {
+            Self::Program(ProgramSpec {
+                runs_on_host,
+                checks,
+                ..
+            }) => {
                 let line = program_line();
-                match runs_on_host {
-                    true => append_detail(line, "Apps your agents run on it aren't sandboxed"),
-                    false => line,
+                match (*runs_on_host, *checks) {
+                    (true, _) => append_detail(line, "Apps your agents run on it aren't sandboxed"),
+                    (false, true) => {
+                        append_detail(line, "Runs outside the sandbox to check your devices")
+                    }
+                    (false, false) => line,
                 }
             }
             Self::ReadAll => permission_line("file-text", "Read any file in a thread's worktree"),
@@ -400,6 +429,8 @@ mod tests {
         Some(ProgramSpec {
             command: command.to_owned(),
             runs_on_host: false,
+            checks: false,
+            requires: vec![],
         })
     }
 
@@ -529,6 +560,9 @@ mod tests {
         let plain = toy(json!({}));
         for extra in [
             json!({"server": {"runs_on": "host"}}),
+            json!({"server": {"check": true}}),
+            json!({"server": {"screens": {"name": "Toy"}}}),
+            json!({"panel": {"name": "Toy", "opens": "file"}}),
             json!({"provider": provider("acme.dev")}),
             json!({"agent": {"in_meh": "codex"}}),
             json!({"scopes": {"read": ["src"]}}),
@@ -601,12 +635,14 @@ mod tests {
             artifact: false,
             page: true,
             page_of_account: true,
+            widgets: true,
         };
         let asked = describe(&RequestedPermissions {
             agent: None,
             provider: None,
             capabilities: Capability::from_brings(brings, None),
             scopes,
+            panel_opens: None,
             program: program("node server.mjs"),
             account: Some(acme(&["mcp.acme.dev", "eu.acme.dev"])),
             hosts: vec![],

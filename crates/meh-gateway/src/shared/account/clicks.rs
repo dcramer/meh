@@ -42,7 +42,13 @@ impl State {
     pub(super) fn takes_its_place(&mut self, asked: &WriteToAccount) -> Result<()> {
         let known = self.clicks.iter().position(|its| its.click == asked.click);
         let its = match known {
-            Some(at) => &mut self.clicks[at],
+            Some(at) => {
+                let its = &mut self.clicks[at];
+                if its.extension != asked.extension || its.mark != asked.mark {
+                    return Err(changed_meanwhile());
+                }
+                its
+            }
             None => self.begins(asked.click, asked.extension, &asked.mark),
         };
         match std::mem::replace(&mut its.has_written, true) {

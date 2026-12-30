@@ -266,10 +266,7 @@ pub fn keep_tried(
     }
     let settings = step.settings();
     let from_elsewhere = settings.same_name_from_elsewhere(&extension, Origin::Own);
-    let mut unasked = from_elsewhere
-        .iter()
-        .filter(|id| **id != extension || settings.extensions[*id].origin() != Origin::Meh);
-    if agrees_to.is_none() && unasked.next().is_some() {
+    if agrees_to.is_none() && !from_elsewhere.is_empty() {
         return Err(refused(HAS_ANOTHER));
     }
     remove_same_name_from_elsewhere(step, &extension, Origin::Own)?;

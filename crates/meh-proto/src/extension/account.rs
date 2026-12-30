@@ -229,7 +229,9 @@ impl Account {
 
     pub fn is_within(&self, had: &Self) -> bool {
         let is_had = |(host, word): (&String, &String)| had.hosts.get(host) == Some(word);
+        let who_ok = self.who.is_none() || self.who == had.who;
         (&self.authorize, &self.token, &self.client) == (&had.authorize, &had.token, &had.client)
+            && who_ok
             && self.scopes.is_subset(&had.scopes)
             && self.hosts.iter().all(is_had)
     }

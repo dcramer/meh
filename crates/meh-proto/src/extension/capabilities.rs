@@ -12,6 +12,8 @@ pub struct ExtensionCapabilities {
     pub artifact: bool,
     pub page: bool,
     pub page_of_account: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub widgets: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +47,7 @@ impl ExtensionCapabilities {
             artifact: ours.artifact.is_some(),
             page: ours.has_any_project_page(),
             page_of_account: ours.has_any_account_page(),
+            widgets: !ours.widgets.is_empty(),
         }
     }
 }
@@ -109,6 +112,7 @@ mod tests {
             artifact: false,
             page: false,
             page_of_account: false,
+            widgets: false,
         };
         assert_eq!(it.brings(), all);
         assert_eq!(InstalledExtension::without_files(&it).brings(), all);
