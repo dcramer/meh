@@ -30,7 +30,7 @@ object Size {
     val project = 40.dp
     val betweenThreads = 1.dp
     val aboveProject = 14.dp
-    val aboveBlock = 20.dp
+    val aboveSection = 4.dp
     val projectTile = 24.dp
     val bar = 52.dp
     val icon = 16.dp

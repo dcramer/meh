@@ -74,6 +74,14 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         ask("other_threads", "open" to open)
     }
 
+    var foldedSections by mutableStateOf(preferences.getStringSet("folded_sections", null).orEmpty().toSet())
+        private set
+
+    fun foldSection(group: String, folded: Boolean) {
+        foldedSections = if (folded) foldedSections + group else foldedSections - group
+        preferences.edit { putStringSet("folded_sections", foldedSections) }
+    }
+
     var lastProject: String
         get() = preferences.getString("lastProject", "").orEmpty()
         set(value) { preferences.edit { putString("lastProject", value) } }
@@ -714,7 +722,13 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "left_gateway" -> {
                 clearGatewayState()
                 ProjectIcons.clear()
-                preferences.edit { remove("lastProject") }
+                foldedSections = emptySet()
+                otherThreadsOpen = false
+                preferences.edit {
+                    remove("lastProject")
+                    remove("folded_sections")
+                    remove("other_threads_open")
+                }
                 java.io.File(context.cacheDir, "copies").deleteRecursively()
                 java.io.File(context.cacheDir, "camera").deleteRecursively()
                 gatewayEpoch++

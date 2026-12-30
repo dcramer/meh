@@ -56,6 +56,7 @@ struct Sidebar: View {
     @State private var showsReachability = false
     @State private var visibleFound: Set<String> = []
     @AppStorage("other_threads_open") private var otherThreadsOpen = false
+    @AppStorage(FoldedSections.key) private var foldedSections = FoldedSections()
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
     @Environment(\.bottomLine) private var bottomLine
@@ -164,13 +165,8 @@ struct Sidebar: View {
                             .padding(.top, 4)
                         }
                         ForEach(Array(gateway.sections.enumerated()), id: \.element.id) { index, section in
-                            let previous = index > 0 ? gateway.sections[index - 1].group : ""
-                            let isPinned = section.group == "pinned"
                             if index > 0 || !gateway.pinnedPages.isEmpty || !gateway.pinnedArtifacts.isEmpty {
-                                let isClose = isPinned || previous == "pinned" || previous == "spaces"
-                                Color.clear.frame(height: isClose ? 12 : Size.aboveBlock)
-                            } else if isPinned {
-                                Color.clear.frame(height: 6)
+                                Color.clear.frame(height: Size.aboveSection)
                             }
                             rows(of: section)
                         }
@@ -272,148 +268,117 @@ struct Sidebar: View {
     @ViewBuilder
     private func rows(of section: SidebarSection) -> some View {
         let selected = selectedThread
-        if section.group == "pinned" {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(section.rows) { row in
-                    RowView(
-                        row: row,
-                        isOpen: selected == row.thread,
-                        isPinned: true
-                    ) {
-                        go(.thread(row.thread))
-                    }
+        SectionToggle(section: section) { toggle(section) }
+        ForEach(section.rows) { row in
+            let isRowOpen = selected == row.thread
+            let rowArtifacts = row.artifacts ?? []
+            let totalArtifacts = row.totalArtifacts ?? rowArtifacts.count
+            let hasArtifacts = section.group == "spaces" && totalArtifacts > 0
+            let isExpanded = hasArtifacts && (row.artifactsExpanded ?? false)
+            HStack(spacing: 0) {
+                RowView(
+                    row: row,
+                    isOpen: isRowOpen
+                ) {
+                    go(.thread(row.thread))
                 }
-            }
-            .padding(4)
-            .background(look.hover, in: RoundedRectangle(cornerRadius: 10))
-            .padding(.horizontal, -4)
-        } else {
-            if section.group == "other" {
-                let isFolded = section.folded ?? true
-                Button {
-                    otherThreadsOpen = isFolded
-                    gateway.tell(["ask": "other_threads", "open": isFolded])
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(section.name)
-                            .font(.sans(Size.control, .regular))
-                            .foregroundStyle(look.quiet)
-                            .lineLimit(1)
-                        Icon(name: isFolded ? "chevron-right" : "chevron-down", size: 13)
+                if hasArtifacts, let spaceId = row.spaceId {
+                    Button {
+                        gateway.tell(["ask": "toggle_space_artifacts", "space": spaceId])
+                    } label: {
+                        Icon(name: isExpanded ? "chevron-down" : "chevron-right", size: 13)
                             .foregroundStyle(look.faint)
-                        Spacer(minLength: 0)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, Self.toIcon)
-                    .holdsText(Size.project)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(isExpanded ? "Collapse" : "Expand") \(row.title) artifacts")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(isFolded ? "Expand" : "Collapse") \(section.name)")
-                .named(section.name)
             }
-            ForEach(section.rows) { row in
-                let isRowOpen = selected == row.thread
-                let rowArtifacts = row.artifacts ?? []
-                let totalArtifacts = row.totalArtifacts ?? rowArtifacts.count
-                let hasArtifacts = section.group == "spaces" && totalArtifacts > 0
-                let isExpanded = hasArtifacts && (row.artifactsExpanded ?? false)
-                HStack(spacing: 0) {
-                    RowView(
-                        row: row,
-                        isOpen: isRowOpen,
-                        isPinned: false
-                    ) {
-                        go(.thread(row.thread))
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(rowArtifacts) { art in
+                        let isArtOpen = selectedArtifact == art.id
+                        HStack(spacing: 0) {
+                            Button {
+                                go(.artifact(art.id, art.name))
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Icon(name: art.icon, size: 14)
+                                        .foregroundStyle(isArtOpen ? look.text : look.quiet)
+                                        .frame(width: 16, height: 16)
+                                    Text(art.name)
+                                        .font(.control)
+                                        .foregroundStyle(isArtOpen ? look.text : look.quiet)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    if art.hasErrors {
+                                        Circle()
+                                            .fill(look.failed)
+                                            .frame(width: 6, height: 6)
+                                    }
+                                }
+                                .padding(.leading, 8)
+                                .padding(.trailing, 4)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            Menu {
+                                Button("Open") { go(.artifact(art.id, art.name)) }
+                                Button("Archive") {
+                                    gateway.tell(["ask": "archive_artifact", "artifact": art.id])
+                                }
+                            } label: {
+                                Icon(name: "ellipsis", size: 14)
+                                    .foregroundStyle(look.faint)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("More for \(art.name)")
+                        }
+                        .background(
+                            isArtOpen ? look.pick : Color.clear,
+                            in: RoundedRectangle(cornerRadius: Rounded.control)
+                        )
                     }
-                    if hasArtifacts, let spaceId = row.spaceId {
+                    let extra = max(0, totalArtifacts - rowArtifacts.count)
+                    if extra > 0 {
                         Button {
-                            gateway.tell(["ask": "toggle_space_artifacts", "space": spaceId])
+                            if let openThreadOverview {
+                                openThreadOverview(row.thread)
+                            } else {
+                                go(.thread(row.thread))
+                            }
                         } label: {
-                            Icon(name: isExpanded ? "chevron-down" : "chevron-right", size: 13)
+                            Text("\(extra) more…")
+                                .font(.note)
                                 .foregroundStyle(look.faint)
-                                .frame(width: 44, height: 44)
+                                .padding(.horizontal, 8)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("\(isExpanded ? "Collapse" : "Expand") \(row.title) artifacts")
                     }
                 }
-                if isExpanded {
-                    VStack(alignment: .leading, spacing: 1) {
-                        ForEach(rowArtifacts) { art in
-                            let isArtOpen = selectedArtifact == art.id
-                            HStack(spacing: 0) {
-                                Button {
-                                    go(.artifact(art.id, art.name))
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        Icon(name: art.icon, size: 14)
-                                            .foregroundStyle(isArtOpen ? look.text : look.quiet)
-                                            .frame(width: 16, height: 16)
-                                        Text(art.name)
-                                            .font(.control)
-                                            .foregroundStyle(isArtOpen ? look.text : look.quiet)
-                                            .lineLimit(1)
-                                        Spacer(minLength: 4)
-                                        if art.hasErrors {
-                                            Circle()
-                                                .fill(look.failed)
-                                                .frame(width: 6, height: 6)
-                                        }
-                                    }
-                                    .padding(.leading, 8)
-                                    .padding(.trailing, 4)
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                Menu {
-                                    Button("Open") { go(.artifact(art.id, art.name)) }
-                                    Button("Archive") {
-                                        gateway.tell(["ask": "archive_artifact", "artifact": art.id])
-                                    }
-                                } label: {
-                                    Icon(name: "ellipsis", size: 14)
-                                        .foregroundStyle(look.faint)
-                                        .frame(width: 44, height: 44)
-                                        .contentShape(Rectangle())
-                                }
-                                .accessibilityLabel("More for \(art.name)")
-                            }
-                            .background(
-                                isArtOpen ? look.pick : Color.clear,
-                                in: RoundedRectangle(cornerRadius: Rounded.control)
-                            )
-                        }
-                        let extra = max(0, totalArtifacts - rowArtifacts.count)
-                        if extra > 0 {
-                            Button {
-                                if let openThreadOverview {
-                                    openThreadOverview(row.thread)
-                                } else {
-                                    go(.thread(row.thread))
-                                }
-                            } label: {
-                                Text("\(extra) more…")
-                                    .font(.note)
-                                    .foregroundStyle(look.faint)
-                                    .padding(.horizontal, 8)
-                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.leading, 10)
-                    .overlay(alignment: .leading) {
-                        Rectangle()
-                            .fill(look.line)
-                            .frame(width: 1)
-                    }
-                    .padding(.leading, 17)
-                    .padding(.vertical, 2)
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(look.line)
+                        .frame(width: 1)
                 }
+                .padding(.leading, 17)
+                .padding(.vertical, 2)
             }
+        }
+    }
+
+    private func toggle(_ section: SidebarSection) {
+        let isFolded = section.folded ?? false
+        if section.group == "other" {
+            otherThreadsOpen = isFolded
+        } else {
+            foldedSections.set(section.group, isFolded: !isFolded)
         }
     }
 
@@ -667,6 +632,56 @@ struct Sidebar: View {
         }
         .padding(.top, 8)
         .padding(.bottom, bottomLine ?? (isLooking ? 8 : 0))
+    }
+}
+
+struct FoldedSections: RawRepresentable, Equatable {
+    static let key = "folded_sections"
+
+    private(set) var groups: Set<String> = []
+
+    init() {}
+    init(rawValue: String) { groups = Set(rawValue.split(separator: ",").map(String.init)) }
+
+    var rawValue: String { groups.sorted().joined(separator: ",") }
+
+    mutating func set(_ group: String, isFolded: Bool) {
+        if isFolded { groups.insert(group) } else { groups.remove(group) }
+    }
+}
+
+private struct SectionToggle: View {
+    let section: SidebarSection
+    let action: () -> Void
+    @Environment(\.look) private var look
+
+    private var isFolded: Bool { section.folded ?? false }
+
+    private var says: String {
+        let does = "\(isFolded ? "Expand" : "Collapse") \(section.name)"
+        guard let hides = section.hides, !hides.says.isEmpty else { return does }
+        return "\(does), \(hides.says)"
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(section.name)
+                    .font(.sans(Size.besideTitle, .medium))
+                    .foregroundStyle(look.quiet)
+                    .lineLimit(1)
+                Icon(name: isFolded ? "chevron-right" : "chevron-down", size: 13)
+                    .foregroundStyle(look.faint)
+                if let hides = section.hides { StateMark(state: hides.state) }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Sidebar.toIcon)
+            .holdsText(Size.thread)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(says)
+        .named(section.name)
     }
 }
 
@@ -966,10 +981,9 @@ private struct ProjectTile: View {
     let state: RowState
     let working: Bool
     let isOpen: Bool
-    let isPinned: Bool
     @Environment(\.look) private var look
 
-    private var cutout: Color { isOpen ? look.pick : (isPinned ? look.hover : look.rail) }
+    private var cutout: Color { isOpen ? look.pick : look.rail }
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -1008,7 +1022,6 @@ private struct ProjectTile: View {
 private struct RowView: View {
     let row: SidebarRow
     let isOpen: Bool
-    let isPinned: Bool
     let action: () -> Void
     @Environment(\.look) private var look
 
@@ -1027,8 +1040,7 @@ private struct RowView: View {
                     icon: row.projectIcon,
                     state: row.state,
                     working: row.working,
-                    isOpen: isOpen,
-                    isPinned: isPinned
+                    isOpen: isOpen
                 )
                 .padding(.top, isTwoLine ? 2 : 0)
                 VStack(alignment: .leading, spacing: 2) {

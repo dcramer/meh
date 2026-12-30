@@ -117,7 +117,13 @@ struct SidebarSection: Codable, Identifiable, Equatable, Sendable {
     let name: String
     let group: String
     let folded: Bool?
+    let hides: HiddenRows?
     let rows: [SidebarRow]
+}
+
+struct HiddenRows: Codable, Equatable, Sendable {
+    let state: RowState
+    let says: String
 }
 
 struct PullRequest: Codable, Hashable, Sendable {
@@ -1305,6 +1311,8 @@ final class Gateway {
             leavesItsGateway()
             ProjectIcons.shared.clear()
             UserDefaults.standard.removeObject(forKey: NewThreadScreen.lastProject)
+            UserDefaults.standard.removeObject(forKey: FoldedSections.key)
+            UserDefaults.standard.removeObject(forKey: "other_threads_open")
             PushRegistration.shared.clearGatewayCache()
             Notifications.shared.clearAll()
             gatewayEpoch += 1

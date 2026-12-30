@@ -96,6 +96,7 @@ struct Root: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("theme") private var chosen = Theme.system
     @AppStorage("other_threads_open") private var otherThreadsOpen = false
+    @AppStorage(FoldedSections.key) private var foldedSections = FoldedSections()
     @State private var host: PageHost?
     @State private var acts: Acts?
     @State private var choosing = Choosing()
@@ -136,6 +137,7 @@ struct Root: View {
         .preferredColorScheme(theme == .system ? shot?.scheme : look.isDark ? .dark : .light)
         .onChange(of: look) { tellLook(look) }
         .onChange(of: otherThreadsOpen) { gateway.tell(["ask": "other_threads", "open": otherThreadsOpen]) }
+        .onChange(of: foldedSections) { tellFolded() }
         .onChange(of: gateway.hasView) { placeFirst() }
         .onChange(of: gateway.profiles.isEmpty) { placeFirst() }
         .onChange(of: gateway.threads.isEmpty) { placeFirst() }
@@ -182,6 +184,7 @@ struct Root: View {
         .task {
             tellLook(look)
             gateway.tell(["ask": "other_threads", "open": otherThreadsOpen])
+            tellFolded()
             host = PageHost(gateway: gateway)
             acts = Acts(gateway: gateway)
             for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
@@ -194,6 +197,10 @@ struct Root: View {
             }
             await shot?.take(when: { isReady }, saying: { state })
         }
+    }
+
+    private func tellFolded() {
+        gateway.tell(["ask": "folded_sections", "sections": foldedSections.groups.sorted()])
     }
 
     private func tellLook(_ look: Look) {

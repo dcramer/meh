@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.delay
+import org.json.JSONArray
 
 fun Window.bars(look: Look) {
     WindowCompat.getInsetsController(this, decorView).apply {
@@ -56,6 +57,9 @@ class MainActivity : FragmentActivity() {
             }
             LaunchedEffect(gateway.otherThreadsOpen) {
                 gateway.ask("other_threads", "open" to gateway.otherThreadsOpen)
+            }
+            LaunchedEffect(gateway.foldedSections) {
+                gateway.ask("folded_sections", "sections" to JSONArray(gateway.foldedSections))
             }
             CompositionLocalProvider(
                 LocalLook provides look,

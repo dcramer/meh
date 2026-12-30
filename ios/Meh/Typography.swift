@@ -18,7 +18,7 @@ enum Size {
     static let project: CGFloat = 40
     static let betweenThreads: CGFloat = 1
     static let aboveProject: CGFloat = 14
-    static let aboveBlock: CGFloat = 20
+    static let aboveSection: CGFloat = 4
     static let projectTile: CGFloat = 24
     static let bar: CGFloat = 52
     static let icon: CGFloat = 16

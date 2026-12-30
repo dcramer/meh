@@ -438,6 +438,7 @@ struct Actor {
     prefs: Prefs,
     look: ThemePalette,
     other_threads_open: bool,
+    folded_groups: BTreeSet<sidebar::Group>,
     expanded_spaces: BTreeSet<SpaceId>,
     collapsed_spaces: BTreeSet<SpaceId>,
     project_icons: ProjectIcons,
@@ -563,6 +564,7 @@ impl Actor {
             prefs,
             look: ThemePalette::of(Theme::System, true),
             other_threads_open: false,
+            folded_groups: BTreeSet::new(),
             expanded_spaces: BTreeSet::new(),
             collapsed_spaces: BTreeSet::new(),
             project_icons: ProjectIcons::default(),
@@ -861,10 +863,10 @@ impl Actor {
             open: self.page.thread(),
             open_artifact: self.artifact.active().map(|(_, id)| id),
             other_expanded: self.other_threads_open,
+            folded_groups: self.folded_groups.clone(),
             expanded_spaces: self.expanded_spaces.clone(),
             collapsed_spaces: self.collapsed_spaces.clone(),
             unsent: self.board.not_sent(),
-            ..sidebar::Showing::default()
         }
     }
 
@@ -1295,6 +1297,13 @@ impl Actor {
             }
             Ask::OtherThreads { open } => {
                 self.other_threads_open = open;
+                self.dirty = true;
+            }
+            Ask::FoldedSections { sections } => {
+                self.folded_groups = sections
+                    .iter()
+                    .filter_map(|id| sidebar::Group::from_id(id))
+                    .collect();
                 self.dirty = true;
             }
             Ask::SetConversationView { view } => {

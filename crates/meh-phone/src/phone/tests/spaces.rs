@@ -227,6 +227,30 @@ fn deleting_spaces_hide_everything_of_a_space() {
 }
 
 #[test]
+fn a_folded_section_hides_its_rows_and_says_what_waits_in_them() {
+    let mut its = visit();
+    let launch = its.space("Launch");
+    let mut index = its.index.clone();
+    let listed = index.threads.get_mut(&launch).expect("a thread");
+    listed.changes(|its| its.question = Some(QuestionId::made_at(1)));
+    its.told(index);
+
+    let section = its.view()["sections"][0].clone();
+    assert_eq!(section["name"], "Spaces");
+    assert_eq!(section["folded"], false);
+    assert_eq!(section["hides"], Value::Null);
+
+    its.ask(json!({"ask": "folded_sections", "sections": ["spaces", "unknown"]}));
+    let section = its.view()["sections"][0].clone();
+    assert_eq!(section["folded"], true);
+    assert_eq!(section["rows"], json!([]));
+    assert_eq!(section["hides"]["state"], "needs_you");
+
+    its.ask(json!({"ask": "folded_sections", "sections": []}));
+    assert_ne!(its.view()["sections"][0]["rows"], json!([]));
+}
+
+#[test]
 fn a_space_you_left_open_isnt_opened_again_while_theyre_hidden() {
     let mut its = visit();
     let home = its.opens("Home");

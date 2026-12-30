@@ -461,11 +461,13 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                     })
                 })
                 .collect();
+            let hides = section.hides.filter(|hidden| hidden.state.is_for_you());
             json!({
                 "id": group,
                 "name": section.name,
                 "group": group,
                 "folded": section.is_folded,
+                "hides": hides.map(|hidden| json!({"state": hidden.state, "says": hidden.says})),
                 "rows": rows,
             })
         })

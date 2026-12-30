@@ -234,155 +234,127 @@ fun Sidebar(
                     threadSections.forEachIndexed { index, section ->
                         val sid = section.str("id")
                         val group = section.str("group")
-                        val isPinned = group == "pinned"
-                        val previous = threadSections.getOrNull(index - 1)?.str("group")
                         if (index > 0 || pages.isNotEmpty() || pinnedArtifacts.isNotEmpty()) {
-                            val isClose = isPinned || previous == "pinned" || previous == "spaces"
-                            val gap = if (isClose) 12.dp else Size.aboveBlock
-                            item(key = "gap:$sid") { Spacer(Modifier.height(gap)) }
-                        } else if (isPinned) {
-                            item(key = "gap:$sid") { Spacer(Modifier.height(6.dp)) }
+                            item(key = "gap:$sid") { Spacer(Modifier.height(Size.aboveSection)) }
                         }
-                        if (isPinned) {
-                            val pinnedRows = section.rows("rows")
-                            item(key = "pinned:$sid") {
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .background(look.hover, RoundedCornerShape(10.dp))
-                                        .padding(vertical = 4.dp)
+                        item(key = "head:$sid") {
+                            val folded = section.bool("folded")
+                            SectionToggle(section.str("name"), folded, section.obj("hides")) {
+                                if (group == "other") gateway.chooseOtherThreadsOpen(folded)
+                                else gateway.foldSection(group, !folded)
+                            }
+                        }
+                        items(section.rows("rows"), key = { it.str("id") }) { row ->
+                            val thread = row.str("thread")
+                            val place = Place.Thread(thread)
+                            val isRowOpen = selectedThread == thread
+                            val spaceId = row.str("space_id")
+                            val rowArtifacts = row.rows("artifacts")
+                            val totalArtifacts = row.optInt("total_artifacts", rowArtifacts.size)
+                            val hasArtifacts = group == "spaces" && totalArtifacts > 0
+                            val isExpanded = hasArtifacts && row.bool("artifacts_expanded")
+                            Column(Modifier.fillMaxWidth()) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    for (row in pinnedRows) {
-                                        val thread = row.str("thread")
-                                        val place = Place.Thread(thread)
+                                    Box(Modifier.weight(1f)) {
                                         ThreadRow(
-                                            gateway, acts, row, selectedThread == thread, isPinned = true
+                                            gateway, acts, row, isRowOpen
                                         ) { go(place) }
                                     }
-                                }
-                            }
-                        } else {
-                            if (group == "other") {
-                                val isFolded = section.optBoolean("folded", true)
-                                val name = section.str("name")
-                                item(key = "other:$sid") {
-                                    OtherThreadsToggle(name, isFolded) {
-                                        gateway.chooseOtherThreadsOpen(isFolded)
-                                    }
-                                }
-                            }
-                            items(section.rows("rows"), key = { it.str("id") }) { row ->
-                                val thread = row.str("thread")
-                                val place = Place.Thread(thread)
-                                val isRowOpen = selectedThread == thread
-                                val spaceId = row.str("space_id")
-                                val rowArtifacts = row.rows("artifacts")
-                                val totalArtifacts = row.optInt("total_artifacts", rowArtifacts.size)
-                                val hasArtifacts = group == "spaces" && totalArtifacts > 0
-                                val isExpanded = hasArtifacts && row.bool("artifacts_expanded")
-                                Column(Modifier.fillMaxWidth()) {
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(Modifier.weight(1f)) {
-                                            ThreadRow(
-                                                gateway, acts, row, isRowOpen
-                                            ) { go(place) }
-                                        }
-                                        if (hasArtifacts && spaceId.isNotEmpty()) {
-                                            IconButton(
-                                                if (isExpanded) "chevron-down" else "chevron-right",
-                                                "${if (isExpanded) "Collapse" else "Expand"} ${row.str("title")} artifacts"
-                                            ) {
-                                                gateway.ask("toggle_space_artifacts", "space" to spaceId)
-                                            }
-                                        }
-                                    }
-                                    if (isExpanded) {
-                                        Column(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 17.dp, top = 2.dp, bottom = 2.dp)
-                                                .drawBehind {
-                                                    drawLine(
-                                                        color = look.line,
-                                                        start = androidx.compose.ui.geometry.Offset(0f, 0f),
-                                                        end = androidx.compose.ui.geometry.Offset(0f, size.height),
-                                                        strokeWidth = 1.dp.toPx()
-                                                    )
-                                                }
-                                                .padding(start = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                                    if (hasArtifacts && spaceId.isNotEmpty()) {
+                                        IconButton(
+                                            if (isExpanded) "chevron-down" else "chevron-right",
+                                            "${if (isExpanded) "Collapse" else "Expand"} ${row.str("title")} artifacts"
                                         ) {
-                                            for (art in rowArtifacts) {
-                                                val artId = art.str("id")
-                                                val artName = art.str("name").ifEmpty { "Artifact" }
-                                                val artIcon = art.str("icon").ifEmpty { "layout-grid" }
-                                                val hasErrors = art.bool("has_errors")
-                                                val isArtOpen = (trail.place as? Place.Artifact)?.id == artId
-                                                var artMenuOpen by remember(artId) { mutableStateOf(false) }
-                                                Row(
-                                                    Modifier
-                                                        .fillMaxWidth()
-                                                        .heightIn(min = 44.dp)
-                                                        .pick(isArtOpen, look, Rounded.control)
-                                                        .press { go(Place.Artifact(artId, artName)) }
-                                                        .padding(start = 8.dp, end = 2.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    Icon(artIcon, size = 14.dp, color = if (isArtOpen) look.text else look.quiet)
-                                                    Text(
-                                                        artName,
-                                                        Modifier.weight(1f),
-                                                        style = Type.control,
-                                                        color = if (isArtOpen) look.text else look.quiet,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    if (hasErrors) {
-                                                        Box(Modifier.size(6.dp).clip(CircleShape).background(look.failed))
-                                                    }
-                                                    Box {
-                                                        IconButton("ellipsis", "More for $artName") { artMenuOpen = true }
-                                                        DropdownMenu(
-                                                            expanded = artMenuOpen,
-                                                            onDismissRequest = { artMenuOpen = false }
-                                                        ) {
-                                                            DropdownMenuItem(
-                                                                text = { Text("Open", style = Type.control, color = look.text) },
-                                                                onClick = {
-                                                                    artMenuOpen = false
-                                                                    go(Place.Artifact(artId, artName))
-                                                                }
-                                                            )
-                                                            DropdownMenuItem(
-                                                                text = { Text("Archive", style = Type.control, color = look.text) },
-                                                                onClick = {
-                                                                    artMenuOpen = false
-                                                                    gateway.ask("archive_artifact", "artifact" to artId)
-                                                                }
-                                                            )
-                                                        }
+                                            gateway.ask("toggle_space_artifacts", "space" to spaceId)
+                                        }
+                                    }
+                                }
+                                if (isExpanded) {
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 17.dp, top = 2.dp, bottom = 2.dp)
+                                            .drawBehind {
+                                                drawLine(
+                                                    color = look.line,
+                                                    start = androidx.compose.ui.geometry.Offset(0f, 0f),
+                                                    end = androidx.compose.ui.geometry.Offset(0f, size.height),
+                                                    strokeWidth = 1.dp.toPx()
+                                                )
+                                            }
+                                            .padding(start = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                    ) {
+                                        for (art in rowArtifacts) {
+                                            val artId = art.str("id")
+                                            val artName = art.str("name").ifEmpty { "Artifact" }
+                                            val artIcon = art.str("icon").ifEmpty { "layout-grid" }
+                                            val hasErrors = art.bool("has_errors")
+                                            val isArtOpen = (trail.place as? Place.Artifact)?.id == artId
+                                            var artMenuOpen by remember(artId) { mutableStateOf(false) }
+                                            Row(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 44.dp)
+                                                    .pick(isArtOpen, look, Rounded.control)
+                                                    .press { go(Place.Artifact(artId, artName)) }
+                                                    .padding(start = 8.dp, end = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(artIcon, size = 14.dp, color = if (isArtOpen) look.text else look.quiet)
+                                                Text(
+                                                    artName,
+                                                    Modifier.weight(1f),
+                                                    style = Type.control,
+                                                    color = if (isArtOpen) look.text else look.quiet,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (hasErrors) {
+                                                    Box(Modifier.size(6.dp).clip(CircleShape).background(look.failed))
+                                                }
+                                                Box {
+                                                    IconButton("ellipsis", "More for $artName") { artMenuOpen = true }
+                                                    DropdownMenu(
+                                                        expanded = artMenuOpen,
+                                                        onDismissRequest = { artMenuOpen = false }
+                                                    ) {
+                                                        DropdownMenuItem(
+                                                            text = { Text("Open", style = Type.control, color = look.text) },
+                                                            onClick = {
+                                                                artMenuOpen = false
+                                                                go(Place.Artifact(artId, artName))
+                                                            }
+                                                        )
+                                                        DropdownMenuItem(
+                                                            text = { Text("Archive", style = Type.control, color = look.text) },
+                                                            onClick = {
+                                                                artMenuOpen = false
+                                                                gateway.ask("archive_artifact", "artifact" to artId)
+                                                            }
+                                                        )
                                                     }
                                                 }
                                             }
-                                            val extra = (totalArtifacts - rowArtifacts.size).coerceAtLeast(0)
-                                            if (extra > 0) {
-                                                Row(
-                                                    Modifier
-                                                        .fillMaxWidth()
-                                                        .heightIn(min = 44.dp)
-                                                        .press {
-                                                            go(place)
-                                                            trail.lists()
-                                                        }
-                                                        .padding(horizontal = 8.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text("$extra more…", style = Type.note, color = look.faint)
-                                                }
+                                        }
+                                        val extra = (totalArtifacts - rowArtifacts.size).coerceAtLeast(0)
+                                        if (extra > 0) {
+                                            Row(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 44.dp)
+                                                    .press {
+                                                        go(place)
+                                                        trail.lists()
+                                                    }
+                                                    .padding(horizontal = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text("$extra more…", style = Type.note, color = look.faint)
                                             }
                                         }
                                     }
@@ -627,24 +599,27 @@ private fun Modifier.pick(active: Boolean, look: Look, corner: Dp = Rounded.card
 } else this
 
 @Composable
-private fun OtherThreadsToggle(name: String, folded: Boolean, action: () -> Unit) {
+private fun SectionToggle(name: String, folded: Boolean, hides: JSONObject?, action: () -> Unit) {
     val look = LocalLook.current
+    val does = "${if (folded) "Expand" else "Collapse"} $name"
+    val says = listOf(does, hides?.str("says").orEmpty()).filter { it.isNotEmpty() }.joinToString(", ")
     Row(
-        Modifier.fillMaxWidth().height(Size.project.grown)
+        Modifier.fillMaxWidth().heightIn(min = Size.thread.grown)
             .press(action = action)
             .padding(horizontal = Edge.icon)
-            .semantics { contentDescription = "${if (folded) "Expand" else "Collapse"} $name" },
+            .semantics { contentDescription = says },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text(
             name,
             color = look.quiet,
-            style = Type.control,
+            style = Type.besideTitle.copy(fontWeight = FontWeight.Medium),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Icon(if (folded) "chevron-right" else "chevron-down", 13.dp, look.faint)
+        hides?.let { StateMark(it.str("state")) }
     }
 }
 
@@ -653,11 +628,10 @@ private fun ProjectTile(
     icon: JSONObject?,
     state: String,
     working: Boolean,
-    active: Boolean,
-    isPinned: Boolean = false
+    active: Boolean
 ) {
     val look = LocalLook.current
-    val cutout = if (active) look.pick else if (isPinned) look.hover else look.rail
+    val cutout = if (active) look.pick else look.rail
     Box(Modifier.size(Size.projectTile)) {
         ProjectIconView(icon, Size.projectTile)
         if (state != "quiet") {
@@ -707,7 +681,6 @@ private fun ThreadRow(
     acts: Acts,
     row: JSONObject,
     active: Boolean,
-    isPinned: Boolean = false,
     choose: () -> Unit
 ) {
     val look = LocalLook.current
@@ -734,7 +707,7 @@ private fun ThreadRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(Modifier.padding(top = if (isTwoLine) 2.dp else 0.dp)) {
-                ProjectTile(row.obj("project_icon"), state, row.bool("working"), active, isPinned)
+                ProjectTile(row.obj("project_icon"), state, row.bool("working"), active)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(

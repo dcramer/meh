@@ -158,6 +158,9 @@ pub enum Ask {
     OtherThreads {
         open: bool,
     },
+    FoldedSections {
+        sections: Vec<String>,
+    },
     SetConversationView {
         view: ConversationView,
     },
@@ -559,6 +562,7 @@ impl Ask {
                 | Self::ChooseLock { .. }
                 | Self::Theme { .. }
                 | Self::OtherThreads { .. }
+                | Self::FoldedSections { .. }
                 | Self::SetConversationView { .. }
                 | Self::ToggleSpaceArtifacts { .. }
                 | Self::PageSaid { .. }
@@ -593,6 +597,7 @@ impl Ask {
                 | Self::ChooseLock { .. }
                 | Self::Theme { .. }
                 | Self::OtherThreads { .. }
+                | Self::FoldedSections { .. }
                 | Self::SetConversationView { .. }
                 | Self::ToggleSpaceArtifacts { .. }
                 | Self::Draft { .. }
@@ -622,6 +627,7 @@ impl Ask {
             | Self::Chose { .. }
             | Self::Theme { .. }
             | Self::OtherThreads { .. }
+            | Self::FoldedSections { .. }
             | Self::SetConversationView { .. }
             | Self::ToggleSpaceArtifacts { .. }
             | Self::Zone { .. }
