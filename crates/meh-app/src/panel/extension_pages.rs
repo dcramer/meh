@@ -14,7 +14,7 @@ use meh_client::{
     connectors,
     query::{Fresh, LiveQuery, SAYS_LOADING_AFTER, Shows},
     sidebar::Page,
-    views::{Clicks, place, places},
+    views::{Clicks, PageHistory, place, places},
 };
 use meh_link::api::{
     exports::SetExport,
@@ -26,6 +26,23 @@ use meh_proto::{
 };
 use serde_json::Value;
 use std::{rc::Rc, sync::Arc};
+
+#[derive(Default)]
+pub struct AccountPageNav {
+    pub(crate) history: PageHistory<f32>,
+    pub(crate) pending_at: Option<Option<Value>>,
+    pub(crate) pending_step: Option<bool>,
+    pub(crate) pending_scroll: Option<f32>,
+}
+
+impl AccountPageNav {
+    pub fn clear(&mut self) {
+        self.history.clear();
+        self.pending_at = None;
+        self.pending_step = None;
+        self.pending_scroll = None;
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -588,10 +605,10 @@ impl Shell {
         if self.fields.its_view.starts_over_for(its.as_ref()) {
             self.fields.in_view.clear();
             if let At::PageOfAccount(..) = self.at {
-                if let Some(at) = self.in_projects.pending_account_at.take() {
+                if let Some(at) = self.fields.account_nav.pending_at.take() {
                     self.fields.its_view.looking = at;
                 }
-                if let Some(takes_a_step) = self.in_projects.pending_account_step.take() {
+                if let Some(takes_a_step) = self.fields.account_nav.pending_step.take() {
                     self.fields.its_view.set_takes_a_step(takes_a_step);
                 }
                 self.fields.scroll.set_offset(Point::default());
@@ -663,7 +680,7 @@ impl Shell {
                 .its_view
                 .good
                 .as_ref()
-                .and_then(|_| self.in_projects.pending_account_scroll.take())
+                .and_then(|_| self.fields.account_nav.pending_scroll.take())
             {
                 self.fields.scroll.set_offset(point(px(0.), px(scroll)));
             } else if was_at.is_some() && was_at != is_at {

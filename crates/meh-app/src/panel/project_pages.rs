@@ -59,10 +59,6 @@ pub struct InProjects {
     look: Option<LiveQuery<LookAtPage>>,
     picked: Option<PickedProject>,
     pub(super) project_history: PageHistory<f32>,
-    pub(super) account_history: PageHistory<f32>,
-    pub(super) pending_account_at: Option<Option<Value>>,
-    pub(super) pending_account_step: Option<bool>,
-    pub(super) pending_account_scroll: Option<f32>,
 }
 
 impl InProjects {
@@ -109,10 +105,6 @@ impl InProjects {
 
     pub(crate) fn clear_history(&mut self) {
         self.project_history.clear();
-        self.account_history.clear();
-        self.pending_account_at = None;
-        self.pending_account_step = None;
-        self.pending_account_scroll = None;
     }
 
     pub(super) fn waits(&self) -> bool {
@@ -415,22 +407,20 @@ impl Shell {
             is_before,
             is_failed,
         );
-        let has_history = !self.in_projects.project_history.is_empty();
-        let at_landing = self
-            .in_projects
-            .project_history
-            .matches_landing(page, Some(&looking));
-        let pops_history = at_landing || (!has_step && has_history);
-        let from_label = pops_history
-            .then(|| {
-                self.in_projects
-                    .project_history
-                    .last()
-                    .and_then(|entry| entry.label.clone())
-            })
-            .flatten();
+        let history_back = history_back_state(
+            &self.in_projects.project_history,
+            page,
+            Some(&looking),
+            has_step,
+        );
         let html_step = self.html_back(up.as_ref(), cx).map(|to| to.is_some());
-        let back_kind = resolve_page_back(html_step, has_step, at_landing, pops_history);
+        let back_kind = resolve_page_back(
+            html_step,
+            has_step,
+            history_back.at_landing,
+            history_back.pops_history,
+        );
+        let from_label = history_back.from_label;
         let back = match back_kind {
             PageBackKind::Html => Some(self.back_in_html(up, cx)),
             PageBackKind::History => Some(Self::render_back(
@@ -600,7 +590,7 @@ impl Shell {
                 let landed_at = Some(dest.at.clone()).filter(|at| !at.is_null());
                 let label = self.name_of_page(cx);
                 let takes_a_step = self.fields.its_view.is_taking_a_step();
-                self.in_projects.account_history.push(PageHistoryEntry {
+                self.fields.account_nav.history.push(PageHistoryEntry {
                     page: current_page,
                     at: origin_at,
                     scroll: origin_scroll,
@@ -612,9 +602,9 @@ impl Shell {
                 if dest.page == current_page {
                     self.look_in_its_view(landed_at, window, cx);
                 } else {
-                    self.in_projects.pending_account_at = Some(landed_at);
-                    self.in_projects.pending_account_step = None;
-                    self.in_projects.pending_account_scroll = None;
+                    self.fields.account_nav.pending_at = Some(landed_at);
+                    self.fields.account_nav.pending_step = None;
+                    self.fields.account_nav.pending_scroll = None;
                     self.move_to_page_destination(At::PageOfAccount(ext_id, dest.page), window, cx);
                 }
             }
@@ -652,16 +642,16 @@ impl Shell {
         let At::PageOfAccount(ext_id, current_page) = self.at else {
             return false;
         };
-        let Some(entry) = self.in_projects.account_history.pop() else {
+        let Some(entry) = self.fields.account_nav.history.pop() else {
             return false;
         };
-        self.in_projects.pending_account_scroll = Some(entry.scroll);
+        self.fields.account_nav.pending_scroll = Some(entry.scroll);
         if entry.page == current_page {
             self.fields.its_view.set_takes_a_step(entry.takes_a_step);
             self.look_in_its_view(entry.at, window, cx);
         } else {
-            self.in_projects.pending_account_at = Some(entry.at);
-            self.in_projects.pending_account_step = Some(entry.takes_a_step);
+            self.fields.account_nav.pending_at = Some(entry.at);
+            self.fields.account_nav.pending_step = Some(entry.takes_a_step);
             self.move_to_page_destination(At::PageOfAccount(ext_id, entry.page), window, cx);
         }
         true
@@ -783,13 +773,13 @@ impl Shell {
                     matches!(now, Shows::Before { .. }),
                     matches!(now, Shows::Not { .. }),
                 );
-                let has_history = !self.in_projects.project_history.is_empty();
-                let pops_history = self
-                    .in_projects
-                    .project_history
-                    .matches_landing(page, Some(&looking))
-                    || (!has_step && has_history);
-                if pops_history {
+                let history_back = history_back_state(
+                    &self.in_projects.project_history,
+                    page,
+                    Some(&looking),
+                    has_step,
+                );
+                if history_back.pops_history {
                     return self.pop_project_history(window, cx);
                 }
                 if has_step {
@@ -802,13 +792,13 @@ impl Shell {
             At::PageOfAccount(_, page) => {
                 let looking = self.fields.its_view.looking_at().cloned();
                 let up = self.fields.its_view.current_up();
-                let has_history = !self.in_projects.account_history.is_empty();
-                let pops_history = self
-                    .in_projects
-                    .account_history
-                    .matches_landing(page, looking.as_ref())
-                    || (up.is_none() && has_history);
-                if pops_history {
+                let history_back = history_back_state(
+                    &self.fields.account_nav.history,
+                    page,
+                    looking.as_ref(),
+                    up.is_some(),
+                );
+                if history_back.pops_history {
                     return self.pop_account_history(window, cx);
                 }
                 if let Some(up) = up {
@@ -1406,20 +1396,15 @@ impl Shell {
         let why_old = self.why_page_is_old();
         let shown = self.fields.its_view.shown().map(|(looked, _)| looked);
         let looking = self.fields.its_view.looking_at();
-        let has_history = !self.in_projects.account_history.is_empty();
-        let at_landing = self
-            .in_projects
-            .account_history
-            .matches_landing(page, looking);
-        let pops_history = at_landing || (up.is_none() && has_history);
-        let from_label = pops_history
-            .then(|| {
-                self.in_projects
-                    .account_history
-                    .last()
-                    .and_then(|entry| entry.label.clone())
-            })
-            .flatten();
+        let history_back = history_back_state(
+            &self.fields.account_nav.history,
+            page,
+            looking,
+            up.is_some(),
+        );
+        let at_landing = history_back.at_landing;
+        let pops_history = history_back.pops_history;
+        let from_label = history_back.from_label;
         if Self::is_html_page(shown.as_ref()) {
             let page_up = shown.as_ref().and_then(|its| its.around.up.clone());
             let html_step = self.html_back(page_up.as_ref(), cx).map(|to| to.is_some());
@@ -1532,6 +1517,31 @@ struct DetailHead {
     title: String,
     subtitle: Option<String>,
     buttons: Option<Vec<Button>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct HistoryBack {
+    at_landing: bool,
+    pops_history: bool,
+    from_label: Option<String>,
+}
+
+fn history_back_state(
+    history: &PageHistory<f32>,
+    page: Option<PageId>,
+    looking: Option<&Value>,
+    has_step: bool,
+) -> HistoryBack {
+    let at_landing = history.matches_landing(page, looking);
+    let pops_history = at_landing || (!has_step && !history.is_empty());
+    let from_label = pops_history
+        .then(|| history.last().and_then(|entry| entry.label.clone()))
+        .flatten();
+    HistoryBack {
+        at_landing,
+        pops_history,
+        from_label,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

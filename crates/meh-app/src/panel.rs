@@ -21,7 +21,11 @@ pub(crate) mod view;
 
 pub(crate) use self::charts::meter;
 use self::subthreads::AllSubthreads;
-pub use self::{extension_pages::ItsView, host::InputsInView, project_pages::InProjects};
+pub use self::{
+    extension_pages::{AccountPageNav, ItsView},
+    host::InputsInView,
+    project_pages::InProjects,
+};
 use crate::{
     app_state::Status,
     cards::{self, CardCtx, CardEvent, OpenCardArgs, RenderCardCtx},

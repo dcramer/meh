@@ -30,7 +30,7 @@ mod warnings;
 use crate::{
     app_state::AppState,
     notifications::AllNotifications,
-    panel::{InputsInView, ItsView},
+    panel::{AccountPageNav, InputsInView, ItsView},
     rows::{Standing, needs_you},
     shell::{At, Shell},
     ui,
@@ -74,6 +74,7 @@ pub struct Fields {
     pub extensions: extensions::Shown,
     pub project_icons: BTreeMap<meh_proto::id::ProjectId, ProjectIconWork>,
     pub its_view: ItsView,
+    pub account_nav: AccountPageNav,
     pub in_view: InputsInView,
     pub asks_load: Option<Task<()>>,
     pub meter: Option<(DeviceId, ResourcePressure)>,
@@ -101,6 +102,7 @@ impl Fields {
         Self {
             connectors: self.connectors.start_over(),
             extensions: self.extensions.start_over(),
+            account_nav: self.account_nav,
             meter: self.meter,
             searches: self.searches,
             ..Self::default()
@@ -278,5 +280,46 @@ impl Shell {
         });
         let gap = if at == At::Credits { px(14.) } else { px(32.) };
         page(format!("{at:?}"), gap, content, &self.fields.scroll)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_client::views::PageHistoryEntry;
+    use serde_json::json;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn start_over_preserves_account_page_navigation_across_page_arrival() {
+        let mut fields = Fields::default();
+        fields.account_nav.history.push(PageHistoryEntry {
+            page: None,
+            at: Some(json!({"view": "investigation"})),
+            scroll: -120.0,
+            label: Some("Investigations".into()),
+            takes_a_step: true,
+            landed_page: Some("traces".parse().unwrap()),
+            landed_at: Some(json!({"traceId": "abc"})),
+        });
+        fields.account_nav.pending_at = Some(Some(json!({"traceId": "abc"})));
+        fields.account_nav.pending_step = Some(true);
+        fields.account_nav.pending_scroll = Some(-48.0);
+
+        let after = fields.start_over();
+        assert!(!after.account_nav.history.is_empty());
+        assert_eq!(
+            after.account_nav.pending_at,
+            Some(Some(json!({"traceId": "abc"})))
+        );
+        assert_eq!(after.account_nav.pending_step, Some(true));
+        assert_eq!(after.account_nav.pending_scroll, Some(-48.0));
+
+        let mut cleared = after;
+        cleared.account_nav.clear();
+        assert!(cleared.account_nav.history.is_empty());
+        assert_eq!(cleared.account_nav.pending_at, None);
+        assert_eq!(cleared.account_nav.pending_step, None);
+        assert_eq!(cleared.account_nav.pending_scroll, None);
     }
 }

@@ -1140,6 +1140,7 @@ impl Shell {
         }
         let (at, focus) = self.resolve_thread_target(at, focus, cx);
         self.in_projects.clear_history();
+        self.fields.account_nav.clear();
         self.chooses(at, cx);
         self.moves_to_resolved(at, None, focus, window, cx);
     }
