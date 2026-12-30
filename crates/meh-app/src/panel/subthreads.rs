@@ -84,7 +84,7 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn render_subthreads(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_subthreads(&self, cx: &mut Context<Self>) -> Option<Div> {
         if self.space_shown(cx).is_some() {
             return self.render_space_subthreads(cx);
         }
@@ -123,7 +123,7 @@ impl Shell {
         ))
     }
 
-    fn render_space_subthreads(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_space_subthreads(&self, cx: &mut Context<Self>) -> Option<Div> {
         let thread = self.side.thread?;
         let sec = {
             let hub = self.hub.read(cx);

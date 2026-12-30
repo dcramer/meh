@@ -117,39 +117,62 @@ impl Shell {
         let body = div()
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .gap(px(12.))
             .px(px(AROUND))
             .pt(host.top_inset())
             .pb(px(18.))
             .map(|body| {
+                let line = look(cx).line;
+                let mut items: Vec<AnyElement> = Vec::new();
+                let push_section = |items: &mut Vec<AnyElement>, item: Option<Div>| {
+                    if let Some(sec) = item {
+                        let sec = if items.is_empty() {
+                            sec
+                        } else {
+                            sec.pt(px(12.)).border_t_1().border_color(line)
+                        };
+                        items.push(sec.into_any_element());
+                    }
+                };
                 if is_a_space {
-                    body.children(tools.or(only_its_own))
-                        .children(space_docs)
-                        .when(is_heard, |body| {
-                            body.children(artifacts).children(work).children(running)
-                        })
-                        .children(subthreads)
-                        .children(space_automations)
-                        .children(space_files)
-                        .when(is_heard, |body| {
-                            body.children(made)
-                                .when(!say.is_empty(), |body| body.child(list(say)))
-                        })
-                } else {
-                    body.when(is_heard, |body| {
-                        body.children(tools)
-                            .children(artifacts)
-                            .children(work)
-                            .children(running)
-                            .children(subthreads)
-                            .children(made)
-                            .when(!say.is_empty(), |body| body.child(list(say)))
-                            .when(is_empty, |body| {
-                                let nothing = ui::quiet(NOTHING_YET, cx);
-                                body.child(nothing.py(px(36.)).flex().justify_center())
-                            })
-                    })
+                    items.extend(tools.or(only_its_own).map(IntoElement::into_any_element));
+                    items.extend(space_docs);
+                    if is_heard {
+                        push_section(&mut items, artifacts);
+                        items.extend(work);
+                        push_section(&mut items, running);
+                    }
+                    push_section(&mut items, subthreads);
+                    push_section(&mut items, space_automations);
+                    push_section(&mut items, space_files);
+                    if is_heard {
+                        push_section(&mut items, made);
+                        if !say.is_empty() {
+                            items.push(list(say).into_any_element());
+                        }
+                    }
+                } else if is_heard {
+                    items.extend(tools.map(IntoElement::into_any_element));
+                    push_section(&mut items, artifacts);
+                    items.extend(work);
+                    push_section(&mut items, running);
+                    push_section(&mut items, subthreads);
+                    push_section(&mut items, made);
+                    if !say.is_empty() {
+                        items.push(list(say).into_any_element());
+                    }
+                    if is_empty {
+                        let nothing = ui::quiet(NOTHING_YET, cx);
+                        items.push(
+                            nothing
+                                .py(px(36.))
+                                .flex()
+                                .justify_center()
+                                .into_any_element(),
+                        );
+                    }
                 }
+                body.children(items)
             })
             .children(trouble.map(|trouble| ui::quiet(trouble, cx)));
         div()
@@ -494,11 +517,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_space_automations(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    fn render_space_automations(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let (space, _) = self.space_shown(cx)?;
         let owner = meh_proto::thread::ThreadTarget::Space(space);
         let (shown, items) = {
@@ -566,23 +585,27 @@ impl Shell {
             cx,
         )
         .h(px(22.))
+        .my(px(-3.))
         .px(px(6.))
+        .mr(px(-6.))
         .text_size(px(12.))
         .text_color(look.quiet)
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.open_create_automation(Some(owner), window, cx);
-        }));
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(ui::label("Automations", cx))
-            .child(add);
+        }))
+        .into_any_element();
+        let header = section_header(
+            "Automations",
+            (!items.is_empty()).then_some(items.len()),
+            Some(add),
+            cx,
+        );
 
         let rows: Vec<AnyElement> = if items.is_empty() {
             vec![
                 div()
-                    .px(px(4.))
+                    .px(px(BESIDE_A_ROW))
+                    .py(px(4.))
                     .text_size(px(12.))
                     .text_color(look.faint)
                     .child("No automations yet.")
@@ -661,18 +684,10 @@ impl Shell {
                 .collect()
         };
 
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(header)
-                .children(rows)
-                .into_any_element(),
-        )
+        Some(section(header, rows))
     }
 
-    fn render_space_files(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_space_files(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let (_, its) = self.space_shown(cx)?;
         if its.unavailable {
             return None;
@@ -861,7 +876,7 @@ impl Shell {
         lines.collect()
     }
 
-    fn render_artifacts(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_artifacts(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let thread = self.side.thread?;
         let show_archived = self.side.show_archived_artifacts;
         let (summaries, archived_count): (
@@ -1111,11 +1126,17 @@ impl Shell {
             div()
                 .id("overview-toggle-archived-artifacts")
                 .named(label.clone())
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(22.))
+                .my(px(-3.))
                 .px(px(6.))
-                .py(px(2.))
+                .mr(px(-6.))
                 .rounded(px(5.))
                 .cursor_pointer()
                 .text_size(px(11.5))
+                .line_height(px(16.))
                 .text_color(look.quiet)
                 .hover(move |s| s.bg(look.raise_2).text_color(look.text))
                 .on_click(cx.listener(|shell, _, _, cx| {
@@ -1129,15 +1150,14 @@ impl Shell {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(6.))
+                .gap(px(8.))
                 .child(section_header(
                     "Artifacts",
                     (total > 0).then_some(total),
                     toggle_archived,
                     cx,
                 ))
-                .when(total > 0, |el| el.child(grid))
-                .into_any_element(),
+                .when(total > 0, |el| el.child(grid)),
         )
     }
 
@@ -1147,7 +1167,7 @@ impl Shell {
         new_items: &[Tab],
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<Div> {
         let is_up = |thing: &ShownItem| {
             up.iter().any(|up| {
                 up.opens
@@ -1447,10 +1467,7 @@ pub(super) fn section_header(
         .flex()
         .items_center()
         .gap(px(6.))
-        .pt(px(12.))
-        .pb(px(4.))
-        .border_t_1()
-        .border_color(look.line)
+        .h(px(16.))
         .child(
             div()
                 .text_size(px(11.5))
@@ -1486,13 +1503,16 @@ pub(super) fn section_action(
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(4.))
+        .gap(px(2.))
         .h(px(22.))
-        .px(px(6.))
+        .my(px(-3.))
+        .pl(px(6.))
+        .pr(px(3.))
         .mr(px(-6.))
         .rounded(px(5.))
         .cursor_pointer()
         .text_size(px(12.))
+        .line_height(px(16.))
         .text_color(look.faint)
         .hover(move |style| style.bg(look.raise_2).text_color(look.text))
         .ring(look.focus)
@@ -1507,14 +1527,12 @@ pub(super) fn section_action(
         )
 }
 
-pub(super) fn section(head: impl IntoElement, rows: Vec<AnyElement>) -> AnyElement {
+pub(super) fn section(head: impl IntoElement, rows: Vec<AnyElement>) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(2.))
         .child(head)
-        .when(!rows.is_empty(), |sec| sec.child(list(rows)))
-        .into_any_element()
+        .when(!rows.is_empty(), |sec| sec.child(list(rows).mb(px(-4.))))
 }
 
 fn list(rows: Vec<AnyElement>) -> Div {
@@ -1559,7 +1577,7 @@ fn row(id: impl Into<ElementId>) -> Stateful<Div> {
         .id(id.into())
         .flex()
         .gap(px(12.))
-        .px(px(7.))
+        .px(px(BESIDE_A_ROW))
         .rounded(px(6.))
         .text_size(ui::CONTROL)
         .line_height(px(20.))

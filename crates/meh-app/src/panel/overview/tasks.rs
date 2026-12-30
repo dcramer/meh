@@ -1,6 +1,6 @@
 use super::{
-    OpenRow, added_and_removed, arrow, has_new_key, line, name, note, quietly, row, section,
-    section_header,
+    BESIDE_A_ROW, OpenRow, added_and_removed, arrow, has_new_key, line, name, note, quietly, row,
+    section, section_header,
 };
 use crate::{
     overlays::then,
@@ -122,7 +122,9 @@ impl Shell {
         let (id, name) = (("stop", at), format!("Stop {}", up.name));
         let task = up.task.clone();
         ui::icon_button_with(mark, id, name, &self.holes, cx)
-            .mr(px(-4.))
+            .size(px(24.))
+            .ml(px(-4.))
+            .mr(px(-6.))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |shell, _, window, cx| {
@@ -140,7 +142,7 @@ impl Shell {
         new_items: &[Tab],
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<Div> {
         if up.is_empty() {
             return None;
         }
@@ -149,8 +151,12 @@ impl Shell {
         let head = section_header(
             "Running",
             Some(up.len()),
-            self.memory()
-                .map(|memory| note(memory, &look).into_any_element()),
+            self.memory().map(|memory| {
+                note(memory, &look)
+                    .line_height(px(16.))
+                    .font_features(ui::even_digits())
+                    .into_any_element()
+            }),
             cx,
         );
         let rows = up.iter().enumerate().map(|(at, up)| {
@@ -265,7 +271,7 @@ impl Shell {
             .child(mark)
             .child(words)
             .child(note(since, &look))
-            .child(self.render_stop_running(at, up, cx).my(px(-4.)));
+            .child(self.render_stop_running(at, up, cx).my(px(-2.)));
         div().child(row).children(output).into_any_element()
     }
 
@@ -322,8 +328,13 @@ impl Shell {
             let next = self.render_next(next, cx);
             div().flex().pl(px(36.)).pt(px(6.)).pb(px(8.)).child(next)
         });
-        let between = (prs.is_some() && changed.is_some())
-            .then(|| div().h(px(1.)).mx(px(7.)).my(px(6.)).bg(look.line));
+        let between = (prs.is_some() && changed.is_some()).then(|| {
+            div()
+                .h(px(1.))
+                .mx(px(BESIDE_A_ROW))
+                .my(px(6.))
+                .bg(look.line)
+        });
         let card = div()
             .flex()
             .flex_col()
