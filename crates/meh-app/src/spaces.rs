@@ -244,7 +244,7 @@ impl Shell {
         let rename = Line::new("Rename", move |shell: &mut Self, window, cx| {
             shell.rename_space(space, &name, window, cx)
         });
-        let settings = Line::new("Space settings", move |shell: &mut Self, window, cx| {
+        let settings = Line::new("Settings", move |shell: &mut Self, window, cx| {
             shell.show_space_settings(space, window, cx)
         });
         let copy = Line::new("Copy link", move |shell: &mut Self, _, cx| {
