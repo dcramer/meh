@@ -1,11 +1,15 @@
 use crate::{
     app_state::AppState,
     cards::CardEvent,
-    panel::{AROUND, image_format, overview},
-    theme::look,
+    panel::{AROUND, image_format, overview, reply_menu},
+    theme::{MONO, look},
     ui,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    base::{ElementExt as _, SelectableText, TextSelection, TextSelectionHandle},
+    component::text::TextViewState,
+    *,
+};
 use meh_client::{
     formatting,
     query::{Fresh, LiveQuery, Shows},
@@ -18,9 +22,9 @@ use meh_link::{
     },
     icons::sum_of,
 };
-use meh_proto::id::SpaceId;
+use meh_proto::id::{SpaceId, ThreadId};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 pub(crate) fn entry_icon_and_size(entry: &SpaceEntry) -> (&'static str, String) {
     match entry.is_folder {
@@ -38,12 +42,22 @@ fn files_note(index: &Index, space: SpaceId, is_up_to_date: bool, is: Fresh) -> 
     super::document::query_note(is)
 }
 
+struct ParsedFileMarkdown {
+    key: String,
+    source: String,
+    view: Entity<TextViewState>,
+    _watching: Subscription,
+}
+
 pub(super) struct FilesView {
+    thread: ThreadId,
     space: SpaceId,
     hub: Entity<AppState>,
     path: String,
     live: Option<LiveQuery<GetSpaceFiles>>,
     picture: Option<(String, Arc<Image>)>,
+    markdown: Option<ParsedFileMarkdown>,
+    text_selection: Option<(String, TextSelectionHandle, Subscription)>,
     scroll: ScrollHandle,
 }
 
@@ -51,6 +65,7 @@ impl EventEmitter<CardEvent> for FilesView {}
 
 impl FilesView {
     pub(super) fn new(
+        thread: ThreadId,
         space: SpaceId,
         hub: Entity<AppState>,
         saved: Option<&Value>,
@@ -60,13 +75,26 @@ impl FilesView {
         cx.on_release(|view, cx| view.clear_picture(cx)).detach();
         let path = saved.and_then(|it| it.get("path")?.as_str());
         Self {
+            thread,
             space,
             hub,
             path: path.unwrap_or_default().to_owned(),
             live: None,
             picture: None,
+            markdown: None,
+            text_selection: None,
             scroll: ScrollHandle::new(),
         }
+    }
+
+    pub(super) fn open_file_path(&self) -> Option<String> {
+        if self.path.is_empty() {
+            return None;
+        }
+        let Shows::Here { answer, .. } = self.live.as_ref()?.now() else {
+            return None;
+        };
+        matches!(&*answer, SpaceFiles::File { .. }).then(|| self.path.clone())
     }
 
     pub(super) fn saved_state(&self) -> Value {
@@ -97,6 +125,8 @@ impl FilesView {
     pub(super) fn hidden(&mut self, cx: &mut Context<Self>) {
         self.live = None;
         self.clear_picture(cx);
+        self.markdown = None;
+        self.text_selection = None;
     }
 
     pub(super) fn asks_again(&self) {
@@ -111,6 +141,8 @@ impl FilesView {
         }
         self.path = path;
         self.clear_picture(cx);
+        self.markdown = None;
+        self.text_selection = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
         if self.live.is_some() {
             self.shown(cx);
@@ -122,6 +154,8 @@ impl FilesView {
     fn goes_to(&mut self, path: String, cx: &mut Context<Self>) {
         self.path = path;
         self.clear_picture(cx);
+        self.markdown = None;
+        self.text_selection = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
         self.shown(cx);
     }
@@ -162,8 +196,16 @@ impl FilesView {
         .into_any_element()
     }
 
-    fn render_file(&mut self, bytes: &[u8], hash: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_file(
+        &mut self,
+        bytes: &[u8],
+        hash: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if let Some(format) = image_format(bytes) {
+            self.markdown = None;
+            self.text_selection = None;
             let key = match hash.is_empty() {
                 true => sum_of(bytes),
                 false => hash.to_owned(),
@@ -184,19 +226,177 @@ impl FilesView {
         }
         self.clear_picture(cx);
         match std::str::from_utf8(bytes) {
-            Ok("") => ui::quiet("There's nothing in it", cx).into_any_element(),
-            Ok(text) if !text.contains('\0') => ui::mono(text.to_owned())
-                .whitespace_normal()
-                .text_color(look(cx).text)
-                .into_any_element(),
+            Ok("") => {
+                self.markdown = None;
+                self.text_selection = None;
+                ui::quiet("There's nothing in it", cx).into_any_element()
+            }
+            Ok(text) if !text.contains('\0') && reply_menu::is_markdown_path(&self.path) => {
+                self.text_selection = None;
+                let key = match hash.is_empty() {
+                    true => format!("{}:{}", self.path, sum_of(bytes)),
+                    false => format!("{}:{hash}", self.path),
+                };
+                let is_same = self
+                    .markdown
+                    .as_ref()
+                    .is_some_and(|parsed| parsed.key == key && parsed.source == text);
+                if !is_same {
+                    let view = cx.new(|cx| TextViewState::markdown(text, cx));
+                    let watching = cx.observe(&view, |_, _, cx| cx.notify());
+                    self.markdown = Some(ParsedFileMarkdown {
+                        key,
+                        source: text.to_owned(),
+                        view,
+                        _watching: watching,
+                    });
+                }
+                let parsed = self.markdown.as_ref().unwrap();
+                let link_entity = cx.weak_entity();
+                let follow = move |url: &str, _: &mut Window, cx: &mut App| {
+                    let url = url.to_owned();
+                    let _ = link_entity.update(cx, |_, cx| cx.emit(CardEvent::OpenLink(url)));
+                };
+                let heading = |level: u8| match level {
+                    1 => px(18.),
+                    2 => px(16.),
+                    _ => ui::CONTROL,
+                };
+                let ground = Some(look(cx).raise_2);
+                let rendered = ui::parsed_markdown(&parsed.view, heading, ground, cx, follow);
+                let parsed_view = parsed.view.clone();
+                let source = parsed.source.clone();
+                let path = self.path.clone();
+                let thread = self.thread;
+                let entity = cx.entity();
+                div()
+                    .child(rendered)
+                    .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                        let (selected, source_range) = {
+                            let state = parsed_view.read(cx);
+                            (state.selected_text(), state.selected_source_range())
+                        };
+                        let Some((reply_to, copy)) = reply_menu::build_markdown_reply(
+                            &path,
+                            &source,
+                            &selected,
+                            source_range,
+                        ) else {
+                            return;
+                        };
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        let reply_entity = entity.clone();
+                        let copy_entity = entity.clone();
+                        let lines = reply_menu::menu_lines(
+                            reply_to,
+                            copy,
+                            move |reply_to, _, cx| {
+                                reply_entity.update(cx, |_, cx| {
+                                    cx.emit(CardEvent::ReplyTo { thread, reply_to });
+                                });
+                            },
+                            move |text, _, cx| {
+                                copy_entity.update(cx, |_, cx| {
+                                    cx.emit(CardEvent::Copy(text));
+                                });
+                            },
+                        );
+                        entity.update(cx, |_, cx| {
+                            cx.emit(CardEvent::ShowMenu {
+                                title: "",
+                                at: event.position,
+                                lines,
+                            });
+                        });
+                    })
+                    .into_any_element()
+            }
+            Ok(text) if !text.contains('\0') => {
+                self.markdown = None;
+                let key = match hash.is_empty() {
+                    true => format!("{}:{}", self.path, sum_of(bytes)),
+                    false => format!("{}:{hash}", self.path),
+                };
+                let is_same = self
+                    .text_selection
+                    .as_ref()
+                    .is_some_and(|(cached, ..)| *cached == key);
+                if !is_same {
+                    let handle = TextSelectionHandle::new(text.to_owned(), cx);
+                    let refresh = handle.refresh_window_on_change(window, cx);
+                    self.text_selection = Some((key, handle, refresh));
+                }
+                let handle = self.text_selection.as_ref().unwrap().1.clone();
+                let look = look(cx);
+                let raw_text = Rc::new(text.to_owned());
+                let path = Rc::new(self.path.clone());
+                let thread = self.thread;
+                let entity = cx.entity();
+                let menu_handle = handle.clone();
+                div()
+                    .font_family(MONO)
+                    .text_size(px(12.))
+                    .line_height(px(20.))
+                    .text_color(look.text)
+                    .child(SelectableText::with_handle(
+                        "space-file-text",
+                        handle,
+                        text.to_owned(),
+                    ))
+                    .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                        let selected = if menu_handle.snapshot(cx).is_some()
+                            || menu_handle.has_local_selection(cx)
+                        {
+                            TextSelection::selected_text(window, cx)
+                        } else {
+                            String::new()
+                        };
+                        let refs: Vec<&str> = raw_text.lines().collect();
+                        let Some((reply_to, copy)) =
+                            reply_menu::build_code_reply(&path, &refs, &selected, None)
+                        else {
+                            return;
+                        };
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        let reply_entity = entity.clone();
+                        let copy_entity = entity.clone();
+                        let lines = reply_menu::menu_lines(
+                            reply_to,
+                            copy,
+                            move |reply_to, _, cx| {
+                                reply_entity.update(cx, |_, cx| {
+                                    cx.emit(CardEvent::ReplyTo { thread, reply_to });
+                                });
+                            },
+                            move |text, _, cx| {
+                                copy_entity.update(cx, |_, cx| {
+                                    cx.emit(CardEvent::Copy(text));
+                                });
+                            },
+                        );
+                        entity.update(cx, |_, cx| {
+                            cx.emit(CardEvent::ShowMenu {
+                                title: "",
+                                at: event.position,
+                                lines,
+                            });
+                        });
+                    })
+                    .contain_text_selection("space-file-sel")
+                    .into_any_element()
+            }
             _ => {
+                self.markdown = None;
+                self.text_selection = None;
                 let size = formatting::bytes(bytes.len() as u64);
                 ui::quiet(format!("It can't be shown here. It's {size}."), cx).into_any_element()
             }
         }
     }
 
-    pub(super) fn render_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_body(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let now = self.live.as_ref().map(LiveQuery::now);
         let mut lines = vec![];
         lines.extend(self.render_up(cx));
@@ -223,7 +423,7 @@ impl FilesView {
                     content_hash,
                     ..
                 } => {
-                    let file = self.render_file(&bytes.0, content_hash, cx);
+                    let file = self.render_file(&bytes.0, content_hash, window, cx);
                     lines.push(
                         div()
                             .px(px(overview::BESIDE_A_ROW))
@@ -326,22 +526,23 @@ mod tests {
             Scenario::Spaces,
             async |shell: Entity<Shell>, window: AnyWindowHandle, cx: &mut AsyncApp| {
                 let hub = cx.update(|cx| shell.read(cx).hub.clone());
-                let (space, link) = cx.update(|cx| {
+                let (space, thread, link) = cx.update(|cx| {
                     let read = hub.read(cx);
-                    let (&space, _) = read
+                    let (&space, its) = read
                         .index
                         .spaces
                         .iter()
                         .find(|(_, its)| its.name == "Home")
                         .unwrap();
-                    (space, read.link.clone().unwrap())
+                    (space, its.thread_id, read.link.clone().unwrap())
                 });
 
                 let view = window
                     .update(cx, |_, _, cx| {
                         cx.new(|cx| {
                             let saved = json!({ "path": "shopping.md" });
-                            let mut view = FilesView::new(space, hub.clone(), Some(&saved), cx);
+                            let mut view =
+                                FilesView::new(thread, space, hub.clone(), Some(&saved), cx);
                             view.shown(cx);
                             view
                         })
@@ -349,15 +550,12 @@ mod tests {
                     .unwrap();
 
                 let current_bytes = |cx: &mut App| -> Option<Vec<u8>> {
-                    view.update(cx, |view, cx| {
-                        let _ = view.render_body(cx);
-                        match view.live.as_ref()?.now() {
-                            Shows::Here { answer, .. } => match &*answer {
-                                SpaceFiles::File { bytes, .. } => Some(bytes.0.clone()),
-                                SpaceFiles::Folder { .. } => None,
-                            },
-                            _ => None,
-                        }
+                    view.update(cx, |view, _| match view.live.as_ref()?.now() {
+                        Shows::Here { answer, .. } => match &*answer {
+                            SpaceFiles::File { bytes, .. } => Some(bytes.0.clone()),
+                            SpaceFiles::Folder { .. } => None,
+                        },
+                        _ => None,
                     })
                 };
 
@@ -412,10 +610,15 @@ mod tests {
                     .unwrap();
 
                 let first_picture = until(cx, "initial space-icon.png", |cx| {
-                    view.update(cx, |view, cx| {
-                        let _ = view.render_body(cx);
-                        view.picture.clone()
-                    })
+                    window
+                        .update(cx, |_, window, cx| {
+                            view.update(cx, |view, cx| {
+                                let _ = view.render_body(window, cx);
+                                view.picture.clone()
+                            })
+                        })
+                        .ok()
+                        .flatten()
                 })
                 .await;
                 assert_eq!(first_picture.1.bytes, png1);
@@ -440,12 +643,17 @@ mod tests {
                 .unwrap();
 
                 let second_picture = until(cx, "updated space-icon.png without reopening", |cx| {
-                    view.update(cx, |view, cx| {
-                        let _ = view.render_body(cx);
-                        view.picture
-                            .clone()
-                            .filter(|(sum, _)| *sum != first_picture.0)
-                    })
+                    window
+                        .update(cx, |_, window, cx| {
+                            view.update(cx, |view, cx| {
+                                let _ = view.render_body(window, cx);
+                                view.picture
+                                    .clone()
+                                    .filter(|(sum, _)| *sum != first_picture.0)
+                            })
+                        })
+                        .ok()
+                        .flatten()
                 })
                 .await;
                 assert_eq!(second_picture.1.bytes, png2);
@@ -456,9 +664,9 @@ mod tests {
                 );
 
                 window
-                    .update(cx, |_, _, cx| {
+                    .update(cx, |_, window, cx| {
                         view.update(cx, |view, cx| {
-                            let _ = view.render_file(&png1, "", cx);
+                            let _ = view.render_file(&png1, "", window, cx);
                             let after_empty_hash = view.picture.as_ref().unwrap();
                             assert_eq!(after_empty_hash.1.bytes, png1);
                             assert_eq!(after_empty_hash.0, sum_of(&png1));

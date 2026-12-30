@@ -5,7 +5,7 @@ use crate::{
         AROUND,
         code::{self, PreparedDiff},
         host::Seen,
-        view,
+        reply_menu, view,
     },
     rows::scrolls_by_page,
     theme::{MONO, look},
@@ -13,7 +13,7 @@ use crate::{
     ui_inspector::{self, Named as _},
 };
 use gpui_kit::{
-    base::ElementExt as _,
+    base::{ElementExt as _, TextSelection},
     component::scroll::{ScrollableElement as _, ScrollbarHandle},
     prelude::FluentBuilder as _,
     *,
@@ -1737,6 +1737,12 @@ impl PanelView {
                     scroll_x,
                     &look,
                 );
+                let diff_for_menu = diff.clone();
+                let left_path = diff.path.clone();
+                let left_owner = entity.entity_id();
+                let menu_entity = entity.clone();
+                let hunk_ix = *hunk_idx as usize;
+                let line_ix = *line_idx as usize;
                 div()
                     .w_full()
                     .px(px(AROUND))
@@ -1746,7 +1752,52 @@ impl PanelView {
                             .bg(look.panel)
                             .when(*is_first_in_hunk, |el| el.pt(px(4.)))
                             .when(*is_last_in_hunk, |el| el.pb(px(4.)))
-                            .child(line),
+                            .child(line)
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                reply_menu::set_active_code_selection(left_owner, &left_path, cx);
+                            })
+                            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                                let selected = if reply_menu::is_active_code_selection(
+                                    menu_entity.entity_id(),
+                                    &diff_for_menu.path,
+                                    cx,
+                                ) {
+                                    TextSelection::selected_text(window, cx)
+                                } else {
+                                    String::new()
+                                };
+                                let Some((reply_to, copy)) =
+                                    diff_for_menu.build_reply(&selected, hunk_ix, line_ix)
+                                else {
+                                    return;
+                                };
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                let thread = menu_entity.read(cx).thread;
+                                let reply_entity = menu_entity.clone();
+                                let copy_entity = menu_entity.clone();
+                                let lines = reply_menu::menu_lines(
+                                    reply_to,
+                                    copy,
+                                    move |reply_to, _, cx| {
+                                        reply_entity.update(cx, |_, cx| {
+                                            cx.emit(CardEvent::ReplyTo { thread, reply_to });
+                                        });
+                                    },
+                                    move |text, _, cx| {
+                                        copy_entity.update(cx, |_, cx| {
+                                            cx.emit(CardEvent::Copy(text));
+                                        });
+                                    },
+                                );
+                                menu_entity.update(cx, |_, cx| {
+                                    cx.emit(CardEvent::ShowMenu {
+                                        title: "",
+                                        at: event.position,
+                                        lines,
+                                    });
+                                });
+                            }),
                     )
                     .into_any_element()
             }

@@ -18,6 +18,7 @@ use crate::{
     ui_inspector::{self, Named as _},
 };
 use confirmation::Confirmation;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{
     FocusTrapElement as _,
     scroll::{Scrollbar, ScrollbarMode},
@@ -1556,7 +1557,10 @@ impl Shell {
                 if !inside || !shell.spots.has("inside", event.position) {
                     shell.dismiss(window, cx);
                 }
-            }));
+            }))
+            .when(matches!(list.kind, Kind::Menu { .. }), |popup| {
+                popup.keep_text_selection("menu-sel")
+            });
         let box_ = ui::float(box_, ("list", list.opened), &self.holes, cx);
         match &list.kind {
             Kind::Menu { at, .. } => anchored()

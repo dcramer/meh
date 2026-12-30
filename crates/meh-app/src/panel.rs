@@ -12,6 +12,7 @@ pub(crate) mod line_scroll;
 pub(crate) mod overview;
 mod project_pages;
 pub(crate) mod prompts;
+pub(crate) mod reply_menu;
 mod routing;
 mod select;
 mod split_bar;
@@ -585,6 +586,9 @@ impl Shell {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             }
             CardEvent::Done(message) => self.done_unseen(message.clone(), cx),
+            CardEvent::ReplyTo { thread, reply_to } => {
+                self.set_explicit_reply(*thread, reply_to.clone(), None, window, cx);
+            }
             CardEvent::Toast { title, body } => self.failed(title.clone(), body, cx),
             CardEvent::Cant(message) => self.cant(message.clone(), cx),
             CardEvent::ShowMenu { title, at, lines } => {

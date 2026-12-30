@@ -1887,25 +1887,34 @@ impl Shell {
                 cx.notify();
             }
             Wants::ReplyTo(reply_to, snapshot) => {
-                let reply_to = reply_to.clone();
-                let snapshot = snapshot.clone();
-                self.suppressed_ambient
-                    .remove(&(thread, reply_to.to.clone()));
-                self.hub.update(cx, |hub, cx| {
-                    hub.set_reply_to_with_snapshot(
-                        &meh_client::drafts::Of::Thread(thread),
-                        Some(reply_to),
-                        snapshot,
-                        cx,
-                    );
-                });
-                self.composer.focus(window, cx);
-                cx.notify();
+                self.set_explicit_reply(thread, reply_to.clone(), snapshot.clone(), window, cx);
             }
             Wants::GalleryAt(_) => {
                 cx.notify();
             }
         }
+    }
+
+    pub(crate) fn set_explicit_reply(
+        &mut self,
+        thread: ThreadId,
+        reply_to: meh_proto::event::ReplyTo,
+        snapshot: Option<Vec<u8>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.suppressed_ambient
+            .remove(&(thread, reply_to.to.clone()));
+        self.hub.update(cx, |hub, cx| {
+            hub.set_reply_to_with_snapshot(
+                &meh_client::drafts::Of::Thread(thread),
+                Some(reply_to),
+                snapshot,
+                cx,
+            );
+        });
+        self.composer.focus(window, cx);
+        cx.notify();
     }
 
     pub fn is_used_in_a_page(&mut self, cx: &mut Context<Self>) {
@@ -2983,7 +2992,10 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|shell, _: &Confirm, window, cx| shell.take_choice(window, cx)))
             .on_action(cx.listener(|shell, _: &Complete, window, cx| shell.complete(window, cx)))
-            .capture_any_mouse_down(cx.listener(|shell, _, _, cx| {
+            .capture_any_mouse_down(cx.listener(|shell, event: &MouseDownEvent, _, cx| {
+                if event.button == MouseButton::Left && shell.over.is_none() {
+                    crate::panel::reply_menu::clear_active_code_selection(cx);
+                }
                 shell.is_used(cx);
                 shell.prompt_enter_guard.on_mouse_down();
                 shell.let_go_of_page(cx);

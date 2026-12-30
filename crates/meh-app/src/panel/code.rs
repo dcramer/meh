@@ -1,19 +1,27 @@
-use super::line_scroll::{self, Line};
+use super::{
+    line_scroll::{self, Line},
+    reply_menu,
+};
 use crate::{
     theme::{AppTheme, MONO, mix},
     ui::{self, Holes, Ring as _, mono},
     ui_inspector::Named as _,
 };
 use gpui_kit::{
-    base::{ElementExt as _, SelectableText},
+    base::{ElementExt as _, SelectableText, TextSelection},
     component::scroll::ScrollableElement as _,
     prelude::FluentBuilder as _,
     *,
 };
 use meh_client::{
     diff::{self, LineKind, ParsedDiff, Span},
+    files,
     syntax::{self, Language, State as SyntaxState, Token, TokenKind},
     theme::{Colour, Syntax},
+};
+use meh_proto::{
+    event::{ReplyPart, ReplyTo},
+    excerpt,
 };
 use std::{
     cell::RefCell,
@@ -98,8 +106,18 @@ struct PreparedDiffInner {
     hunk_caches: Vec<HunkCache>,
 }
 
+pub(crate) type ReplyMenuHandler =
+    Rc<dyn Fn(Point<Pixels>, ReplyTo, Option<(String, String)>, &mut Window, &mut App)>;
+
+#[derive(Clone)]
+pub(crate) struct ReplyMenuTarget {
+    pub owner: EntityId,
+    pub on_reply: ReplyMenuHandler,
+}
+
 pub(crate) struct PreparedDiff {
     inner: RefCell<PreparedDiffInner>,
+    pub path: String,
     pub language: Language,
     pub added: u32,
     pub removed: u32,
@@ -148,6 +166,7 @@ impl PreparedDiff {
                 parsed,
                 hunk_caches,
             }),
+            path: path.to_owned(),
             language,
             added,
             removed,
@@ -168,6 +187,79 @@ impl PreparedDiff {
         } else {
             NO_CHANGES
         }
+    }
+
+    pub(crate) fn build_reply(
+        &self,
+        selected: &str,
+        clicked_hunk: usize,
+        clicked_line: usize,
+    ) -> Option<(ReplyTo, Option<(String, String)>)> {
+        if self.path.is_empty() {
+            return None;
+        }
+        let name = files::name_of(&self.path);
+        let inner = self.inner.borrow();
+        let clicked = inner
+            .parsed
+            .hunks
+            .get(clicked_hunk)
+            .and_then(|hunk| hunk.lines.get(clicked_line));
+        let clicked_num = clicked.and_then(|l| l.new_number.or(l.old_number));
+        let trimmed_sel = selected.trim();
+        if !trimmed_sel.is_empty() {
+            let mut all_lines: Vec<(&str, Option<u32>)> = Vec::new();
+            let mut clicked_flat: Option<u32> = None;
+            for (hi, hunk) in inner.parsed.hunks.iter().enumerate() {
+                for (li, line) in hunk.lines.iter().enumerate() {
+                    if hi == clicked_hunk && li == clicked_line {
+                        clicked_flat = Some(all_lines.len() as u32 + 1);
+                    }
+                    all_lines.push((line.text.as_str(), line.new_number.or(line.old_number)));
+                }
+            }
+            let raw_texts: Vec<&str> = all_lines.iter().map(|(text, _)| *text).collect();
+            if let Some((start_ix, end_ix)) =
+                reply_menu::selection_line_range(&raw_texts, selected, clicked_flat)
+                && clicked_flat.is_none_or(|clicked| clicked >= start_ix && clicked <= end_ix)
+            {
+                let slice = &all_lines
+                    [(start_ix as usize).saturating_sub(1)..(end_ix as usize).min(all_lines.len())];
+                let (from, to) = slice
+                    .iter()
+                    .find_map(|(_, num)| *num)
+                    .map(|first| {
+                        let last = slice
+                            .iter()
+                            .rev()
+                            .find_map(|(_, num)| *num)
+                            .unwrap_or(first);
+                        (Some(first.min(last)), Some(first.max(last)))
+                    })
+                    .unwrap_or((clicked_num, clicked_num));
+                let reply_excerpt =
+                    excerpt::reply_selection(trimmed_sel).unwrap_or_else(|| trimmed_sel.to_owned());
+                let reply = ReplyTo::file(
+                    self.path.clone(),
+                    name,
+                    Some(ReplyPart::Selection {
+                        section: None,
+                        from,
+                        to,
+                    }),
+                    reply_excerpt,
+                );
+                return Some((reply, Some(("Copy".to_owned(), selected.to_owned()))));
+            }
+        }
+
+        let line = clicked?;
+        let line_text = line.text.trim();
+        let reply_excerpt = excerpt::reply_selection(line_text).unwrap_or_default();
+        let part = clicked_num.map(|num| ReplyPart::Lines { from: num, to: num });
+        let copy = (!line_text.is_empty()).then(|| ("Copy line".to_owned(), line.text.clone()));
+        let reply = ReplyTo::file(self.path.clone(), name, part, reply_excerpt);
+        Some((reply, copy))
     }
 
     pub(crate) fn gutter_width(&self) -> Pixels {
@@ -397,6 +489,7 @@ pub(crate) struct StandaloneDiff<'a> {
     pub on_toggle_wrap: ClickHandler,
     pub on_open_file: Option<ClickHandler>,
     pub on_show_more: ClickHandler,
+    pub on_reply: Option<ReplyMenuTarget>,
     pub holes: &'a Holes,
 }
 
@@ -751,6 +844,7 @@ pub(crate) struct DiffBody<'a> {
     pub wrap: bool,
     pub limit: usize,
     pub on_show_more: ClickHandler,
+    pub on_reply: Option<ReplyMenuTarget>,
     pub holes: &'a Holes,
 }
 
@@ -762,6 +856,7 @@ pub(crate) fn diff_body(body: DiffBody<'_>, look: &AppTheme) -> AnyElement {
         body.wrap,
         body.limit,
         body.on_show_more,
+        body.on_reply,
         body.holes,
         look,
     )
@@ -777,6 +872,7 @@ pub(crate) fn diff(spec: StandaloneDiff<'_>, look: &AppTheme) -> AnyElement {
         on_toggle_wrap,
         on_open_file,
         on_show_more,
+        on_reply,
         holes,
     } = spec;
     let prepared = prepared_diff(path, text);
@@ -795,7 +891,16 @@ pub(crate) fn diff(spec: StandaloneDiff<'_>, look: &AppTheme) -> AnyElement {
         },
         look,
     );
-    let body = render_prepared_diff(&prepared, key, wrap, limit, on_show_more, holes, look);
+    let body = render_prepared_diff(
+        &prepared,
+        key,
+        wrap,
+        limit,
+        on_show_more,
+        on_reply,
+        holes,
+        look,
+    );
     div()
         .id(SharedString::from(format!("diff-card-{key}")))
         .flex()
@@ -808,12 +913,14 @@ pub(crate) fn diff(spec: StandaloneDiff<'_>, look: &AppTheme) -> AnyElement {
         .into_any_element()
 }
 
+#[expect(clippy::too_many_arguments, reason = "internal render helper")]
 fn render_prepared_diff(
-    prepared: &PreparedDiff,
+    prepared: &Rc<PreparedDiff>,
     key: &str,
     wrap: bool,
     limit: usize,
     on_show_more: ClickHandler,
+    on_reply: Option<ReplyMenuTarget>,
     holes: &Holes,
     look: &AppTheme,
 ) -> AnyElement {
@@ -867,7 +974,30 @@ fn render_prepared_diff(
                 )
             } else {
                 render_unwrapped_inline_line(prepared, hunk_idx, line_idx, line_id, order, look)
-            };
+            }
+            .when_some(on_reply.clone(), |row, target| {
+                let left_path = prepared.path.clone();
+                let left_owner = target.owner;
+                let prepared = prepared.clone();
+                row.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    reply_menu::set_active_code_selection(left_owner, &left_path, cx);
+                })
+                .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                    let selected =
+                        if reply_menu::is_active_code_selection(target.owner, &prepared.path, cx) {
+                            TextSelection::selected_text(window, cx)
+                        } else {
+                            String::new()
+                        };
+                    if let Some((reply_to, copy)) =
+                        prepared.build_reply(&selected, hunk_idx, line_idx)
+                    {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        (target.on_reply)(event.position, reply_to, copy, window, cx);
+                    }
+                })
+            });
             line_rows.push(row);
         }
 
@@ -1144,10 +1274,12 @@ fn merge_highlights(
 }
 
 pub(super) fn code(
-    path: Option<&str>,
+    path: &str,
+    show_header: bool,
     text: &str,
     line: Option<(u32, Option<(&Line, &ScrollHandle)>)>,
     key: &str,
+    on_reply: Option<ReplyMenuTarget>,
     look: &AppTheme,
 ) -> AnyElement {
     let marked = line.map(|(line, _)| line as usize);
@@ -1160,15 +1292,22 @@ pub(super) fn code(
                 true => (Some(look.raise_2), look.text),
                 false => (None, look.code),
             };
-            (line.replace('\t', "    "), back, front)
+            let expanded = line.replace('\t', "    ");
+            let display = if expanded.is_empty() {
+                SharedString::new_static(" ")
+            } else {
+                SharedString::from(expanded)
+            };
+            (display, line.to_owned(), back, front)
         })
         .collect();
     let shown = line.and_then(|(_, shown)| shown);
     let goes = shown.and_then(|(line, panel)| line.brings_into_view(lines.len(), panel));
-    let list =
-        line_list(key, lines).when_some(shown, |list, (line, _)| list.track_scroll(&line.list));
-    code_box(path, key, look)
+    let list = line_list(key, path, lines, on_reply)
+        .when_some(shown, |list, (line, _)| list.track_scroll(&line.list));
+    code_box(show_header.then_some(path), key, look)
         .child(div().relative().children(goes).child(list))
+        .contain_text_selection(SharedString::from(format!("code-sel-{key}")))
         .into_any_element()
 }
 
@@ -1186,10 +1325,17 @@ fn code_box(path: Option<&str>, key: &str, look: &AppTheme) -> Stateful<Div> {
         }))
 }
 
-fn line_list(key: &str, lines: Vec<(String, Option<Rgba>, Rgba)>) -> UniformList {
+fn line_list(
+    key: &str,
+    path: &str,
+    lines: Vec<(SharedString, String, Option<Rgba>, Rgba)>,
+    on_reply: Option<ReplyMenuTarget>,
+) -> UniformList {
     let count = lines.len();
-    let longest = longest(lines.iter().map(|(text, ..)| text.as_str()));
+    let longest = longest(lines.iter().map(|(text, ..)| text.as_ref()));
     let lines = Rc::new(lines);
+    let reply_path = Rc::new(path.to_owned());
+    let key_owned = Rc::new(key.to_owned());
     let height = px((count as f32 * line_scroll::HEIGHT).min(2400.));
     uniform_list(
         SharedString::from(format!("lines-{key}")),
@@ -1197,7 +1343,13 @@ fn line_list(key: &str, lines: Vec<(String, Option<Rgba>, Rgba)>) -> UniformList
         move |range, _, _| {
             range
                 .map(|at| {
-                    let (text, back, front) = &lines[at];
+                    let (display, _, back, front) = &lines[at];
+                    let line_id = ElementId::Name(SharedString::from(format!(
+                        "code-line-{}-{at}",
+                        key_owned
+                    )));
+                    let selectable =
+                        SelectableText::new(line_id, display.clone()).document_order(at as u64 + 1);
                     div()
                         .h(px(line_scroll::HEIGHT))
                         .line_height(px(line_scroll::HEIGHT))
@@ -1207,7 +1359,51 @@ fn line_list(key: &str, lines: Vec<(String, Option<Rgba>, Rgba)>) -> UniformList
                         .text_size(px(12.))
                         .text_color(*front)
                         .when_some(*back, |line, back| line.bg(back))
-                        .child(text.clone())
+                        .child(selectable)
+                        .when_some(on_reply.clone(), |row, target| {
+                            let lines = lines.clone();
+                            let left_path = reply_path.clone();
+                            let left_owner = target.owner;
+                            let reply_path = reply_path.clone();
+                            row.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                reply_menu::set_active_code_selection(left_owner, &left_path, cx);
+                            })
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                move |event, window, cx| {
+                                    let selected = if reply_menu::is_active_code_selection(
+                                        target.owner,
+                                        &reply_path,
+                                        cx,
+                                    ) {
+                                        TextSelection::selected_text(window, cx)
+                                    } else {
+                                        String::new()
+                                    };
+                                    let raw_lines: Vec<&str> =
+                                        lines.iter().map(|(_, raw, ..)| raw.as_str()).collect();
+                                    let clicked = lines
+                                        .get(at)
+                                        .map(|(_, raw, ..)| (at as u32 + 1, raw.as_str()));
+                                    if let Some((reply_to, copy)) = reply_menu::build_code_reply(
+                                        &reply_path,
+                                        &raw_lines,
+                                        &selected,
+                                        clicked,
+                                    ) {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                        (target.on_reply)(
+                                            event.position,
+                                            reply_to,
+                                            copy,
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                },
+                            )
+                        })
                 })
                 .collect()
         },
@@ -1243,6 +1439,39 @@ mod tests {
         ];
         assert_eq!(longest(diff.into_iter()), Some(2));
         assert_eq!(longest([].into_iter()), None);
+    }
+
+    #[test]
+    fn prepared_diff_build_reply_resolves_selection_and_line_numbers() {
+        let raw = "@@ -10,3 +10,4 @@ fn demo()\n context();\n-old_call();\n+new_call();\n+extra_call();\n";
+        let prepared = PreparedDiff::new("src/demo.rs", raw);
+        let (sel_reply, sel_copy) = prepared
+            .build_reply("new_call();\nextra_call();", 0, 2)
+            .unwrap();
+        assert_eq!(
+            sel_reply.part.as_deref(),
+            Some(&meh_proto::event::ReplyPart::Selection {
+                section: None,
+                from: Some(11),
+                to: Some(12),
+            })
+        );
+        assert_eq!(sel_reply.excerpt, "new_call();\nextra_call();");
+        assert_eq!(
+            sel_copy,
+            Some(("Copy".into(), "new_call();\nextra_call();".into()))
+        );
+
+        let (line_reply, line_copy) = prepared.build_reply("", 0, 3).unwrap();
+        assert_eq!(
+            line_reply.part.as_deref(),
+            Some(&meh_proto::event::ReplyPart::Lines { from: 12, to: 12 })
+        );
+        assert_eq!(line_reply.excerpt, "extra_call();");
+        assert_eq!(
+            line_copy,
+            Some(("Copy line".into(), "extra_call();".into()))
+        );
     }
 
     #[test]

@@ -23,7 +23,7 @@ export interface ReplyHit {
 }
 
 export type TargetResolver = (at: Element, event?: MouseEvent) => ReplyHit | null;
-export type SelectionResolver = (selection: Selection, range: Range) => ReplyHit | null;
+export type SelectionResolver = (text: string, range: Range) => ReplyHit | null;
 
 const targetResolvers = new WeakMap<Element, TargetResolver>();
 const selectionResolvers = new WeakMap<Element, SelectionResolver>();
@@ -51,21 +51,107 @@ export function registeredTargetAt(at: Element | null, event?: MouseEvent): Repl
 
 export function registeredSelectionTarget(selection: Selection | null): ReplyHit | null {
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
-  const range = selection.getRangeAt(0);
-  const start =
-    range.commonAncestorContainer instanceof Element
-      ? range.commonAncestorContainer
-      : range.commonAncestorContainer.parentElement;
-  let cursor = start;
+  return registeredSelectionRange(selection.getRangeAt(0), selection.toString());
+}
+
+export function registeredSelectionRange(range: Range | null, rawText?: string): ReplyHit | null {
+  return registeredSelectionMatch(range, rawText)?.hit ?? null;
+}
+
+export function registeredSelectionMatch(
+  range: Range | null,
+  rawText?: string,
+): { container: Element; hit: ReplyHit } | null {
+  if (!range || range.collapsed) return null;
+  const fullText = rawText ?? range.toString();
+  if (!fullText.trim()) return null;
+  const ancestor = elementOfNode(range.commonAncestorContainer);
+  let cursor = ancestor;
   while (cursor) {
     const resolver = selectionResolvers.get(cursor);
     if (resolver) {
-      const hit = resolver(selection, range);
-      if (hit) return hit;
+      const hit = resolver(fullText, range);
+      if (hit) return { container: cursor, hit };
     }
     cursor = cursor.parentElement;
   }
+  const container =
+    nearestSelectionContainer(range.startContainer) ??
+    nearestSelectionContainer(range.endContainer) ??
+    uniqueSelectionContainerInside(ancestor, range);
+  if (!container || !ancestor?.contains(container)) return null;
+  const resolver = selectionResolvers.get(container);
+  if (!resolver) return null;
+  const clamped = clampRangeTo(range, container);
+  if (!clamped) return null;
+  if (clamped.toString().trim() !== range.toString().trim()) return null;
+  const hit = resolver(fullText, clamped);
+  return hit ? { container, hit } : null;
+}
+
+function elementOfNode(node: Node | null): Element | null {
+  if (!node) return null;
+  return node instanceof Element ? node : node.parentElement;
+}
+
+function nearestSelectionContainer(node: Node | null): Element | null {
+  let cursor = elementOfNode(node);
+  while (cursor) {
+    if (selectionResolvers.has(cursor)) return cursor;
+    cursor = cursor.parentElement;
+  }
   return null;
+}
+
+function uniqueSelectionContainerInside(root: Element | null, range: Range): Element | null {
+  if (!root) return null;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+  let found: Element | null = null;
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Element;
+    if (!selectionResolvers.has(node) || !range.intersectsNode(node)) continue;
+    if (found && !found.contains(node) && !node.contains(found)) return null;
+    if (!found || found.contains(node)) found = node;
+  }
+  return found;
+}
+
+function firstTextNode(container: Element): Text | null {
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const text = walker.currentNode as Text;
+    if ((text.nodeValue ?? "").trim()) return text;
+  }
+  return null;
+}
+
+function lastTextNode(container: Element): Text | null {
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  let last: Text | null = null;
+  while (walker.nextNode()) {
+    const text = walker.currentNode as Text;
+    if ((text.nodeValue ?? "").trim()) last = text;
+  }
+  return last;
+}
+
+function clampRangeTo(range: Range, container: Element): Range | null {
+  try {
+    const clamped = range.cloneRange();
+    if (!container.contains(clamped.startContainer)) {
+      const first = firstTextNode(container);
+      if (first) clamped.setStart(first, 0);
+      else clamped.setStart(container, 0);
+    }
+    if (!container.contains(clamped.endContainer)) {
+      const last = lastTextNode(container);
+      if (last) clamped.setEnd(last, last.length);
+      else clamped.setEnd(container, container.childNodes.length);
+    }
+    return clamped.collapsed ? null : clamped;
+  } catch {
+    return null;
+  }
 }
 
 export function clampChars(text: string, limit: number): string {

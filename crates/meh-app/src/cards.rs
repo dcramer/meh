@@ -151,6 +151,10 @@ pub enum CardEvent {
     },
     Copy(String),
     Done(String),
+    ReplyTo {
+        thread: ThreadId,
+        reply_to: ReplyTo,
+    },
     Toast {
         title: String,
         body: String,

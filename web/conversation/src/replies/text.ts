@@ -19,9 +19,9 @@ export function registerCardTarget(node: Element, source: SourceRef) {
 }
 
 export function registerProseTarget(container: HTMLElement, source: SourceRef) {
-  registerReplySelection(container, (selection, range) => {
+  registerReplySelection(container, (rawText, range) => {
     if (!container.contains(range.commonAncestorContainer)) return null;
-    const selected = selection.toString().trim();
+    const selected = rawText.trim();
     if (!selected) return null;
     const startEl = elementOf(range.startContainer);
     const endEl = elementOf(range.endContainer);
@@ -70,9 +70,9 @@ export function registerCodeTarget(
   options: { includeLines?: boolean } = {},
 ) {
   const includeLines = options.includeLines ?? true;
-  registerReplySelection(container, (selection, range) => {
+  registerReplySelection(container, (rawText, range) => {
     if (!container.contains(range.commonAncestorContainer)) return null;
-    const selected = selection.toString().trim();
+    const selected = rawText.trim();
     if (!selected) return null;
     const from = includeLines ? codeLineAtBoundary(container, range.startContainer, range.startOffset) : undefined;
     const to = includeLines ? (codeLineAtBoundary(container, range.endContainer, range.endOffset) ?? from) : undefined;
@@ -102,9 +102,9 @@ export function registerCodeTarget(
 }
 
 export function registerTableTarget(container: HTMLElement, source: SourceRef) {
-  registerReplySelection(container, (selection, range) => {
+  registerReplySelection(container, (rawText, range) => {
     if (!container.contains(range.commonAncestorContainer)) return null;
-    const selected = selection.toString().trim();
+    const selected = rawText.trim();
     if (!selected) return null;
     return {
       replyTo: sourceReplyTo(source, { is: "selection" }, replySelection(selected)),

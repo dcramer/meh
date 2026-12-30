@@ -518,3 +518,123 @@ test("HTML frame annotate is parent-mediated, ignores forged guest posts, and 3D
   assert.deepEqual(htmlTab.errors, []);
   assert.deepEqual(modelTab.errors, []);
 });
+
+test("right-clicking selected text preserves the selection in messages and markdown files", async () => {
+  const { tab } = await host.open("replies");
+
+  await tab.run(`
+    posted.length = 0;
+    const p = document.querySelectorAll('[data-key="m2"] .words p')[1];
+    const node = p.firstChild;
+    const start = node.textContent.indexOf("On timeout");
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, node.textContent.length);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  `);
+  await tab.rightClick('[data-key="m2"] .words p:nth-of-type(2)');
+  const afterMessageRightClick = await tab.run<{ menu: string[]; selected: string }>(`
+    return {
+      menu: [...document.querySelectorAll(".menu:not([hidden]) button")].map((b) => b.textContent?.trim() ?? ""),
+      selected: getSelection()?.toString() ?? "",
+    };
+  `);
+  assert.deepEqual(afterMessageRightClick.menu, ["Reply", "Copy", "Copy message"]);
+  assert.equal(afterMessageRightClick.selected, "On timeout, each waiter falls back to a fresh attempt.");
+
+  await tab.run(`document.querySelector(".menu button").click();`);
+  const afterReply = await tab.run<{ replies: ReplyCall[]; selected: string }>(`
+    return {
+      replies: posted.filter((m) => m.call === "replyTo"),
+      selected: getSelection()?.toString() ?? "",
+    };
+  `);
+  assert.equal(afterReply.replies.length, 1);
+  assert.deepEqual(afterReply.replies[0]!.replyTo.part, { is: "selection" });
+  assert.equal(afterReply.selected, "");
+
+  await tab.run(`
+    const p = document.querySelector('[data-key="m4"] .words p');
+    const node = p.firstChild;
+    const range = document.createRange();
+    range.setStart(node, 0);
+    range.setEnd(node, 10);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const rect = range.getBoundingClientRect();
+    p.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 2 }));
+    sel.removeAllRanges();
+    p.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left + 4, clientY: rect.top + 4 }));
+  `);
+  const restored = await tab.run<{ menu: string[]; selected: string }>(`
+    return {
+      menu: [...document.querySelectorAll(".menu:not([hidden]) button")].map((b) => b.textContent?.trim() ?? ""),
+      selected: getSelection()?.toString() ?? "",
+    };
+  `);
+  assert.deepEqual(restored.menu, ["Reply", "Copy", "Copy message"]);
+  assert.equal(restored.selected, "Good catch");
+
+  await tab.run(`
+    posted.length = 0;
+    meh.hear({
+      tell: "only",
+      thread: "t1",
+      hasExpired: false,
+      at: { seq: 0, index: 0 },
+      path: "docs/notes.md",
+      block: {
+        type: "resource",
+        uri: "file:///docs/notes.md",
+        mime: "text/markdown",
+        data: { text: "# Plan\\n\\nFirst paragraph.\\n\\n## Details\\n\\nSecond paragraph with [a link](https://example.com)." },
+      },
+    });
+    ${atRest}
+  `);
+  await tab.run(`
+    const first = [...document.querySelectorAll(".prose p")].find((el) => el.textContent.includes("First paragraph"));
+    const range = document.createRange();
+    range.setStart(first.firstChild, 0);
+    range.setEnd(first.firstChild, 5);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  `);
+  await tab.rightClick(".prose a");
+  assert.equal(await tab.run(`return document.querySelectorAll(".menu:not([hidden]) button").length`), 0);
+
+  await tab.run(`
+    posted.length = 0;
+    const first = [...document.querySelectorAll(".prose p")].find((el) => el.textContent.includes("First paragraph"));
+    const range = document.createRange();
+    range.setStart(first.firstChild, 0);
+    range.setEndAfter(document.querySelector(".prose"));
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  `);
+  await tab.rightClick(".prose a");
+  const mdRightClick = await tab.run<{ menu: string[]; selected: string }>(`
+    return {
+      menu: [...document.querySelectorAll(".menu:not([hidden]) button")].map((b) => b.textContent?.trim() ?? ""),
+      selected: getSelection()?.toString() ?? "",
+    };
+  `);
+  assert.deepEqual(mdRightClick.menu, ["Reply", "Copy"]);
+  assert.ok(mdRightClick.selected.includes("First paragraph."), mdRightClick.selected);
+  assert.ok(mdRightClick.selected.includes("Second paragraph with a link"), mdRightClick.selected);
+  await tab.key("ArrowDown");
+  assert.ok((await tab.run<string>(`return getSelection()?.toString() ?? ""`)).includes("Second paragraph"));
+  await tab.key("ArrowUp");
+  await tab.run(`document.querySelector(".menu button").click();`);
+  const mdReplies = await tab.run<ReplyCall[]>(`return posted.filter((m) => m.call === "replyTo")`);
+  assert.equal(mdReplies.length, 1);
+  assert.deepEqual(mdReplies[0]!.replyTo.to, { is: "file", path: "docs/notes.md", name: "notes.md" });
+  assert.deepEqual(mdReplies[0]!.replyTo.part, { is: "selection", section: "Plan", from: 3, to: 7 });
+
+  assert.deepEqual(tab.errors, []);
+});

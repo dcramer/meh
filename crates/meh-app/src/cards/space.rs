@@ -7,10 +7,11 @@ use super::{OpenCard, OpenCardArgs, RenderCardCtx, watch};
 use crate::{panel::AROUND, shell::Shell, spaces::SpaceForm, ui};
 use gpui_kit::*;
 use meh_client::{
+    files as client_files,
     spaces::{self, Document},
     tabs::SpacePanel,
 };
-use meh_proto::id::ThreadId;
+use meh_proto::{event::ReplyTo, id::ThreadId};
 use serde_json::Value;
 
 enum View {
@@ -63,8 +64,9 @@ impl SpaceCard {
                     .as_ref()
                     .and_then(|at| at.get("path")?.as_str())
                     .map(|path| serde_json::json!({ "path": path }));
-                let view = cx
-                    .new(|cx| FilesView::new(space, hub, initial.as_ref().or(saved.as_ref()), cx));
+                let view = cx.new(|cx| {
+                    FilesView::new(thread, space, hub, initial.as_ref().or(saved.as_ref()), cx)
+                });
                 (watch(&view, window, cx), View::Files(view))
             }
             SpacePanel::Settings => {
@@ -108,7 +110,7 @@ impl OpenCard for SpaceCard {
     fn render(&mut self, _: &RenderCardCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
         match &self.view {
             View::Document(view) => view.update(cx, |view, cx| view.render_body(window, cx)),
-            View::Files(view) => view.update(cx, |view, cx| view.render_body(cx)),
+            View::Files(view) => view.update(cx, |view, cx| view.render_body(window, cx)),
             View::Settings { form, scroll } => {
                 let form = div()
                     .max_w(px(560.))
@@ -119,6 +121,25 @@ impl OpenCard for SpaceCard {
                     .size_full()
                     .into_any_element()
             }
+        }
+    }
+
+    fn ambient_reply(&self, cx: &App) -> Option<ReplyTo> {
+        match &self.view {
+            View::Document(view) => {
+                let doc = view.read(cx);
+                if !doc.has_content() {
+                    return None;
+                }
+                let name = doc.file_name();
+                Some(ReplyTo::open_file(name.to_owned(), name.to_owned()))
+            }
+            View::Files(view) => {
+                let path = view.read(cx).open_file_path()?;
+                let name = client_files::name_of(&path);
+                Some(ReplyTo::open_file(path, name))
+            }
+            View::Settings { .. } => None,
         }
     }
 

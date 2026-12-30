@@ -1,7 +1,7 @@
 use crate::{
     app_state::AppState,
     cards::CardEvent,
-    panel::AROUND,
+    panel::{AROUND, reply_menu},
     rows::{segment, segments},
     theme::look,
     ui::{self, Weight},
@@ -154,6 +154,17 @@ impl DocumentView {
             trouble: None,
             scroll: ScrollHandle::new(),
         }
+    }
+
+    pub(super) fn file_name(&self) -> &'static str {
+        match self.is {
+            Document::Brief => "BRIEF.md",
+            Document::Memory => MEMORY_FILE,
+        }
+    }
+
+    pub(super) fn has_content(&self) -> bool {
+        self.stands.saved().is_some()
     }
 
     pub(super) fn set_editing(&mut self, edit: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -643,6 +654,49 @@ impl DocumentView {
         };
         let ground = Some(look(cx).raise_2);
         let text = ui::parsed_markdown(&parsed.view, heading, ground, cx, follow);
+        let parsed_view = parsed.view.clone();
+        let source = parsed.text.clone();
+        let path = self.file_name();
+        let thread = self.thread;
+        let entity = cx.entity();
+        let text = div()
+            .child(text)
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                let (selected, source_range) = {
+                    let state = parsed_view.read(cx);
+                    (state.selected_text(), state.selected_source_range())
+                };
+                let Some((reply_to, copy)) =
+                    reply_menu::build_markdown_reply(path, &source, &selected, source_range)
+                else {
+                    return;
+                };
+                window.prevent_default();
+                cx.stop_propagation();
+                let reply_entity = entity.clone();
+                let copy_entity = entity.clone();
+                let lines = reply_menu::menu_lines(
+                    reply_to,
+                    copy,
+                    move |reply_to, _, cx| {
+                        reply_entity.update(cx, |_, cx| {
+                            cx.emit(CardEvent::ReplyTo { thread, reply_to });
+                        });
+                    },
+                    move |text, _, cx| {
+                        copy_entity.update(cx, |_, cx| {
+                            cx.emit(CardEvent::Copy(text));
+                        });
+                    },
+                );
+                entity.update(cx, |_, cx| {
+                    cx.emit(CardEvent::ShowMenu {
+                        title: "",
+                        at: event.position,
+                        lines,
+                    });
+                });
+            });
         let scroll_id = match (self.is, self.shows_preview) {
             (Document::Brief, true) => "brief-preview",
             (Document::Brief, false) => "brief-markdown",

@@ -1511,6 +1511,7 @@ impl ViewHost for PanelViewHost<'_> {
         let limit = self.panel.diff_limit_for(key);
         let expand_key = key.to_owned();
         let entity = self.entity.clone();
+        let on_reply = self.reply_menu_handler();
         if self.panel.unfolded_seen.is_some() {
             return Some(code::diff_body(
                 code::DiffBody {
@@ -1525,6 +1526,7 @@ impl ViewHost for PanelViewHost<'_> {
                             cx.notify();
                         });
                     }),
+                    on_reply,
                     holes: &self.holes,
                 },
                 &look,
@@ -1560,6 +1562,7 @@ impl ViewHost for PanelViewHost<'_> {
                         cx.notify();
                     });
                 }),
+                on_reply,
                 holes: &self.holes,
             },
             &look,
@@ -1587,6 +1590,40 @@ impl ViewHost for PanelViewHost<'_> {
 
     fn render_file(&self, path: &str, cx: &App) -> AnyElement {
         self.panel.render_file(path, cx)
+    }
+
+    fn reply_menu_handler(&self) -> Option<code::ReplyMenuTarget> {
+        let entity = self.entity.clone();
+        let owner = entity.entity_id();
+        let thread = self.panel.thread;
+        Some(code::ReplyMenuTarget {
+            owner,
+            on_reply: Rc::new(move |at, reply_to, copy, _, cx| {
+                let reply_entity = entity.clone();
+                let copy_entity = entity.clone();
+                let lines = crate::panel::reply_menu::menu_lines(
+                    reply_to,
+                    copy,
+                    move |reply_to, _, cx| {
+                        reply_entity.update(cx, |_, cx| {
+                            cx.emit(CardEvent::ReplyTo { thread, reply_to });
+                        });
+                    },
+                    move |text, _, cx| {
+                        copy_entity.update(cx, |_, cx| {
+                            cx.emit(CardEvent::Copy(text));
+                        });
+                    },
+                );
+                entity.update(cx, |_, cx| {
+                    cx.emit(CardEvent::ShowMenu {
+                        title: "",
+                        at,
+                        lines,
+                    });
+                });
+            }),
+        })
     }
 }
 
@@ -1841,11 +1878,13 @@ impl OpenCard for PanelCard {
         }
         let path = match view.view()? {
             View::File { path } | View::Diff { path, .. } => path.as_str(),
-            View::Code { .. } => view
+            View::Code { path, .. } => view
                 .looking
                 .get("file")
                 .or_else(|| view.looking.get("change"))
-                .and_then(Value::as_str)?,
+                .and_then(Value::as_str)
+                .filter(|p| !p.is_empty())
+                .unwrap_or(path.as_str()),
             _ => return None,
         };
         (!path.is_empty()).then(|| ReplyTo::open_file(path.to_owned(), files::name_of(path)))

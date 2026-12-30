@@ -126,6 +126,7 @@ pub(crate) fn render_view<H: ViewHost>(
                     on_toggle_wrap: Box::new(|_, _, _| {}),
                     on_open_file: None,
                     on_show_more: Box::new(|_, _, _| {}),
+                    on_reply: host.reply_menu_handler(),
                     holes: &holes,
                 },
                 &card_look,
@@ -137,8 +138,15 @@ pub(crate) fn render_view<H: ViewHost>(
             let line = line.map(|line| (line, host.code_highlight(path, line)));
             let name = path.rsplit('/').next();
             let is_said_above = host.trail_last_label() == name && name.is_some();
-            let path = (!is_said_above).then_some(path.as_str());
-            code::code(path, text, line, &key, &card_look)
+            code::code(
+                path,
+                !is_said_above,
+                text,
+                line,
+                &key,
+                host.reply_menu_handler(),
+                &card_look,
+            )
         }
         View::Buttons { buttons } => div()
             .flex()

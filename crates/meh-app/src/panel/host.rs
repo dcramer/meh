@@ -1,4 +1,4 @@
-use super::{line_scroll::Line, prompts::Typed};
+use super::{code, line_scroll::Line, prompts::Typed};
 use crate::{
     app_state::AppState,
     overlays::{Line as MenuLine, Sits},
@@ -112,6 +112,10 @@ pub(crate) trait ViewHost {
 
     fn render_file(&self, _path: &str, _cx: &App) -> AnyElement {
         div().into_any_element()
+    }
+
+    fn reply_menu_handler(&self) -> Option<code::ReplyMenuTarget> {
+        None
     }
 }
 

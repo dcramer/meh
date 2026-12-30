@@ -3,14 +3,16 @@ use crate::shell::{At, Shell};
 use gpui_kit::*;
 use meh_client::{
     cards::CardId,
-    files::Opened,
+    files::{self, Opened},
     replies::ReplyDestination,
-    tabs::{Key, Tab},
+    spaces::{self, MEMORY_FILE},
+    tabs::{Key, SpacePanel, Tab},
     views::{CHANGE, FILE, what_opens},
     webview_inbound::{BlockRef, GalleryItem, Opens},
 };
 use meh_proto::{
     cards::{self, Kind},
+    event::ReplyPart,
     id::ThreadId,
 };
 use serde_json::{Value, json};
@@ -243,11 +245,36 @@ impl Shell {
                     cx,
                 );
             }
-            ReplyDestination::File { path, .. } => {
+            ReplyDestination::File { path, part, .. } => {
                 if self.at != At::Thread(thread) {
                     self.go(At::Thread(thread), window, cx);
                 }
-                self.open_file(thread, path, true, window, cx);
+                if spaces::of_thread(&self.hub.read(cx).index, thread).is_some() {
+                    if path == "BRIEF.md" {
+                        self.open_space_document(SpacePanel::Brief, false, true, window, cx);
+                        return;
+                    }
+                    if path == MEMORY_FILE {
+                        self.open_space_document(SpacePanel::Memory, false, true, window, cx);
+                        return;
+                    }
+                    self.open_space_files(Some(path), true, window, cx);
+                    return;
+                }
+                let line = match part {
+                    Some(ReplyPart::Lines { from, .. }) => Some(from),
+                    Some(ReplyPart::Selection { from, .. }) => from,
+                    _ => None,
+                };
+                let is_plain_code =
+                    files::viewed_kind(&path).is_none_or(|(kind, _)| matches!(kind, Kind::Code));
+                let link = match line {
+                    Some(line) if line > 0 && is_plain_code => {
+                        format!("{path}:{line}")
+                    }
+                    _ => path,
+                };
+                self.open_file(thread, link, true, window, cx);
             }
             ReplyDestination::None => {}
         }
