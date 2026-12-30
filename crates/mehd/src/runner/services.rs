@@ -127,7 +127,7 @@ impl LocalServices {
             Some(by) => {
                 let listening = self
                     .screens
-                    .listen(spec.thread, by)
+                    .listen_with(spec.thread, by, !spec.screen_works_only)
                     .map_err(|error| Refusal::from(hidden.out_of(&error.to_string())))?;
                 environment.insert(SCREEN.to_owned(), listening.at.display().to_string());
                 Some(listening)

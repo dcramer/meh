@@ -65,7 +65,7 @@ impl LocalDevice {
             return Ok(());
         };
         let used = self.used_by_extensions(&state)?;
-        let waiting = self.let_extensions_clean_up(&used, backoff).await?;
+        let waiting = self.let_extensions_clean_up(&state, &used, backoff).await?;
         let (all, code) = (self.home().extensions(), self.home().code_of_extensions());
         let local_device = self.clone();
         let tidying = meh_telemetry::blocking(move || {
@@ -108,14 +108,19 @@ impl LocalDevice {
 
     async fn let_extensions_clean_up(
         &self,
+        state: &State,
         used: &Used,
         backoff: &mut RetryBackoff<Leftover>,
     ) -> Result<BTreeSet<Leftover>, WorkerError> {
         let data = self.home().extensions().join(DATA);
         let mut waiting = BTreeSet::new();
         for left in to_clean_up(&data, |thread, folder| used.is_at_work(thread, folder))? {
+            if left.folder.starts_with("trial_") {
+                let _ = private::remove(&data.join(&left.thread).join(&left.folder).join(CLEAN_UP));
+                continue;
+            }
             if !backoff.is_backing_off(&left, Instant::now()) {
-                let cleaned = self.clean_up(&left).await;
+                let cleaned = self.clean_up(state, &left).await;
                 match log_error("couldn't let an extension clean up", cleaned) {
                     Some(()) => backoff.clear(&left),
                     None => backoff.record_failure(left.clone(), Instant::now()),
@@ -128,14 +133,19 @@ impl LocalDevice {
         Ok(waiting)
     }
 
-    async fn clean_up(&self, left: &Leftover) -> Result<(), String> {
+    async fn clean_up(&self, state: &State, left: &Leftover) -> Result<(), String> {
         let (home, folder) = (self.home(), &left.folder);
         let (all, name) = (home.extensions(), installed::name_in(folder));
-        let code = within(&self.home().code_of_extensions().join(name)).map_err(error_string)?;
-        let mut code = code.into_iter().map(|(_, root)| root);
-        let root = code.find(|root| root.join(SERVERS).is_file());
+        let root = active_code_root(state, &self.home().code_of_extensions(), folder)
+            .or_else(|| {
+                let code = within(&self.home().code_of_extensions().join(name)).ok()?;
+                code.into_iter()
+                    .map(|(_, root)| root)
+                    .find(|root| root.join(SERVERS).is_file())
+            })
+            .ok_or("its files are gone")?;
         let ready = Ready {
-            root: root.ok_or("its files are gone")?,
+            root,
             data: all.join(DATA).join(&left.thread).join(folder),
             cache: all.join(CACHE).join(folder),
             node: self.0.catalog.node().await?,
@@ -152,11 +162,61 @@ impl LocalDevice {
     }
 }
 
+const FORBIDDEN_CLEANUP_ROOTS: [&str; 12] = [
+    "/etc",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib64",
+    "/boot",
+    "/proc",
+    "/sys",
+    "/System",
+    "/Library",
+    "/private/etc",
+];
+
+fn active_code_root(state: &State, code_dir: &Path, folder: &str) -> Option<PathBuf> {
+    let (id, kept) = state
+        .extensions
+        .iter()
+        .find(|(id, _)| installed::folder_of(state, id) == folder)?;
+    let mark = kept.package()?.mark();
+    let root = code_dir.join(installed::code_of(id)).join(mark);
+    root.join(SERVERS).is_file().then_some(root)
+}
+
+fn is_safe_made_path(path: &Path, home: &Path) -> bool {
+    if !path.is_absolute() {
+        return false;
+    }
+    if path
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    if home.starts_with(path) || path.starts_with(home) {
+        return false;
+    }
+    if path.starts_with("/dev") && !(path.starts_with("/dev/shm") && path != Path::new("/dev/shm"))
+    {
+        return false;
+    }
+    if FORBIDDEN_CLEANUP_ROOTS
+        .iter()
+        .any(|root| path.starts_with(Path::new(root)))
+    {
+        return false;
+    }
+    true
+}
+
 fn made_by(data: &Path, home: &Path) -> Vec<PathBuf> {
     let made = fs::read_to_string(data.join(CLEAN_UP)).unwrap_or_default();
     let made = made.lines().map(|line| PathBuf::from(line.trim()));
-    made.filter(|path| path.is_absolute() && !home.starts_with(path))
-        .collect()
+    made.filter(|path| is_safe_made_path(path, home)).collect()
 }
 
 fn to_clean_up(folder: &Path, stays: impl Fn(&str, &str) -> bool) -> io::Result<Vec<Leftover>> {

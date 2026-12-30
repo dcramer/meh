@@ -252,6 +252,15 @@ impl Screens {
     }
 
     pub fn listen(&self, thread: ThreadId, by: &str) -> io::Result<Listening> {
+        self.listen_with(thread, by, true)
+    }
+
+    pub fn listen_with(
+        &self,
+        thread: ThreadId,
+        by: &str,
+        allow_screens: bool,
+    ) -> io::Result<Listening> {
         std::fs::create_dir_all(&self.folder)?;
         std::fs::set_permissions(&self.folder, std::fs::Permissions::from_mode(0o700))?;
         let number = self.next_socket.fetch_add(1, Ordering::Relaxed) + 1;
@@ -261,8 +270,18 @@ impl Screens {
         std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600))?;
         let (all, key) = (self.all.clone(), (thread, by.to_owned()));
         let accepting = tokio::spawn(async move {
+            let mut active: Option<JoinHandle<()>> = None;
             while let Ok((stream, _)) = listener.accept().await {
-                serve(stream, &all, &key).await;
+                if let Some(prev) = active.take() {
+                    prev.abort();
+                }
+                let (all, key) = (all.clone(), key.clone());
+                active = Some(tokio::spawn(async move {
+                    serve(stream, &all, &key, allow_screens).await;
+                }));
+            }
+            if let Some(prev) = active {
+                prev.abort();
             }
         });
         Ok(Listening { at, accepting })
@@ -338,7 +357,7 @@ impl Screens {
     }
 }
 
-async fn serve(stream: UnixStream, all: &Arc<All>, key: &Key) {
+async fn serve(stream: UnixStream, all: &Arc<All>, key: &Key, allow_screens: bool) {
     let (reader, mut writer) = stream.into_split();
     let (to, mut telling) = mpsc::channel::<ToProgram>(MOST_WAITING);
     let program = Program {
@@ -369,7 +388,7 @@ async fn serve(stream: UnixStream, all: &Arc<All>, key: &Key) {
     };
     tokio::select! {
         () = writing => {}
-        read = read(reader, all, key, &to) => {
+        read = read(reader, all, key, &to, allow_screens) => {
             if let Err(why) = read {
                 tracing::warn!(extension = key.1, "a screen was closed: {why}");
             }
@@ -382,6 +401,7 @@ async fn read(
     all: &Arc<All>,
     key: &Key,
     to: &mpsc::Sender<ToProgram>,
+    allow_screens: bool,
 ) -> Result<(), String> {
     let mut reader = BufReader::new(reader);
     let mut told = vec![];
@@ -409,6 +429,12 @@ async fn read(
                 width,
                 height,
             }) => {
+                if !allow_screens {
+                    continue;
+                }
+                if !program::valid_dimensions(width, height) {
+                    continue;
+                }
                 if mime_of(&picture.0).is_none() {
                     return Err("it sent a picture that isn't a PNG or JPEG".to_owned());
                 }
@@ -430,6 +456,9 @@ async fn read(
                 width,
                 height,
             }) => {
+                if !allow_screens || !program::valid_dimensions(width, height) {
+                    continue;
+                }
                 if let Some((_, screen)) = all.of(key, &screen) {
                     screen.shows(Frame {
                         picture: Picture::H264,
@@ -446,12 +475,15 @@ async fn read(
                 copied,
                 ask,
             }) => {
+                if !allow_screens {
+                    continue;
+                }
                 if let Some((_, screen)) = all.of(key, &screen) {
                     screen.says(Answer {
                         ask,
                         to: Asks::Copy,
                         said: Pointed {
-                            said: copied,
+                            said: program::as_copied(&copied),
                             ..Pointed::default()
                         },
                     });
@@ -464,6 +496,9 @@ async fn read(
                 shape,
                 ask,
             }) => {
+                if !allow_screens {
+                    continue;
+                }
                 if let Some((_, screen)) = all.of(key, &screen) {
                     let said = as_said(&pointed);
                     screen.says(Answer {
@@ -471,13 +506,18 @@ async fn read(
                         to: Asks::Point,
                         said: Pointed {
                             said,
-                            area,
+                            area: area.filter(program::valid_area),
                             shape: as_drawn(shape),
                         },
                     });
                 }
             }
-            Ok(FromProgram::Open { open }) => all.opens(key, to, open),
+            Ok(FromProgram::Open { open }) => {
+                if !allow_screens {
+                    continue;
+                }
+                all.opens(key, to, open);
+            }
             Ok(FromProgram::Works(answer)) => match answer.works() {
                 Ok(works) => {
                     if let Some(on_works) = &all.on_works {
@@ -485,6 +525,16 @@ async fn read(
                     }
                 }
                 Err(_) => {
+                    let is_unknown_message = serde_json::from_slice::<serde_json::Value>(&told)
+                        .ok()
+                        .and_then(|value| value.as_object().cloned())
+                        .is_some_and(|map| {
+                            !map.contains_key("ready") && !map.contains_key("missing")
+                        });
+                    if is_unknown_message {
+                        tracing::debug!(extension = key.1, "ignoring unknown screen message");
+                        continue;
+                    }
                     return Err("it sent something meh doesn't know".to_owned());
                 }
             },

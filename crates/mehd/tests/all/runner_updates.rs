@@ -913,6 +913,7 @@ async fn local_mcp_server_and_terminal_survive_mehd_detach_and_reattach() {
             secret_values: vec![],
             era: None,
             screen_by: None,
+            screen_works_only: false,
         })
         .await
         .unwrap();
@@ -2507,6 +2508,7 @@ async fn a_long_meh_home_fails_a_turn_with_too_long_a_path_and_max_length_works(
             secret_values: vec![],
             era: None,
             screen_by: Some("toy".to_owned()),
+            screen_works_only: false,
         })
         .await
         .unwrap();
@@ -2671,6 +2673,7 @@ async fn who_watches_a_screen_slowly_skips_ahead_and_holds_nobody_up() {
         secret_values: vec![],
         era: None,
         screen_by: Some("toy".to_owned()),
+        screen_works_only: false,
     };
     runtime.start_local_server(toy).await.unwrap();
     let calls = async |name: &str, about: Value| {

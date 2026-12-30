@@ -512,6 +512,7 @@ async fn the_program_of_a_removed_connector_ends_in_threads_that_go_on() {
             secret_values: vec![],
             era: None,
             screen_by: None,
+            screen_works_only: false,
         };
         let inventory = ServerInventory {
             slot: spec.slot.clone(),

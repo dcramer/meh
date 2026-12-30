@@ -174,14 +174,12 @@ impl SandboxLauncher {
         reads.extend([config.program.clone(), self.store.clone(), files]);
         reads.push(config.home.code_of_extensions());
         reads.extend(config.agents.iter().cloned());
-        let holds_everything = |path: &PathBuf| {
-            let really = path.canonicalize().unwrap_or_default();
-            [&config.user_home, &config.home.0]
-                .iter()
-                .any(|it| it.canonicalize().is_ok_and(|it| it.starts_with(&really)))
-        };
-        let more = config.context.extension_read_paths().into_iter();
-        reads.extend(more.filter(|path| !holds_everything(path)));
+        let user_home = config.user_home.canonicalize().ok();
+        let meh_home = config.home.0.canonicalize().ok();
+        let more = config.context.extension_read_paths(self.thread).into_iter();
+        reads.extend(more.filter(|path| {
+            !is_forbidden_extension_read_path(path, user_home.as_deref(), meh_home.as_deref())
+        }));
         reads.retain(|path| path.exists());
         reads
     }
@@ -377,5 +375,75 @@ impl SandboxHandle for SandboxLauncher {
             let fits = meh_telemetry::blocking(move || self.configure_session(spec)).await;
             fits.map_err(|error| error.to_string())?
         })
+    }
+}
+
+const FORBIDDEN_READ_ROOTS: [&str; 5] = ["/etc", "/private/etc", "/proc", "/sys", "/boot"];
+
+fn is_forbidden_device_path(path: &Path) -> bool {
+    if !path.starts_with("/dev") {
+        return false;
+    }
+    !(path.starts_with("/dev/shm") && path != Path::new("/dev/shm"))
+}
+
+fn is_forbidden_extension_read_path(
+    path: &Path,
+    user_home: Option<&Path>,
+    meh_home: Option<&Path>,
+) -> bool {
+    let Ok(really) = path.canonicalize() else {
+        return true;
+    };
+    if let Some(meh) = meh_home
+        && (meh.starts_with(&really) || really.starts_with(meh))
+    {
+        return true;
+    }
+    if let Some(home) = user_home {
+        if home.starts_with(&really) {
+            return true;
+        }
+        if let Ok(rel) = really.strip_prefix(home) {
+            let first = rel
+                .components()
+                .next()
+                .and_then(|part| part.as_os_str().to_str());
+            if first.is_some_and(|name| name.starts_with('.') && name != ".local") {
+                return true;
+            }
+        }
+    }
+    is_forbidden_device_path(&really)
+        || FORBIDDEN_READ_ROOTS
+            .iter()
+            .any(|root| really.starts_with(Path::new(root)))
+}
+
+#[cfg(test)]
+mod extension_read_tests {
+    use super::*;
+
+    #[test]
+    fn forbidden_extension_read_paths_block_home_secrets_and_meh_home() {
+        let root = meh_testing::TestDir::new();
+        let home = root.join("home");
+        let meh = home.join(".meh");
+        let ssh = home.join(".ssh");
+        let local_tool = home.join(".local/share/tool");
+        let app_dir = root.join("opt/tool");
+        for dir in [&meh, &ssh, &local_tool, &app_dir] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let home_c = home.canonicalize().unwrap();
+        let meh_c = meh.canonicalize().unwrap();
+        let blocked =
+            |path: &Path| is_forbidden_extension_read_path(path, Some(&home_c), Some(&meh_c));
+        assert!(blocked(&root));
+        assert!(blocked(&home));
+        assert!(blocked(&meh));
+        assert!(blocked(&ssh));
+        assert!(!blocked(&local_tool));
+        assert!(!blocked(&app_dir));
     }
 }

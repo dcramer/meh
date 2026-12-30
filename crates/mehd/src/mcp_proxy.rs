@@ -188,9 +188,25 @@ impl ServerSetup {
         let start = self
             .build_start(local_device, thread, Run::default())
             .await?;
-        let screen_by = match &self.config.source {
-            ServerSource::Extension { id, .. } => Some(id.to_string()),
-            _ => None,
+        let (screen_by, screen_works_only) = match &self.config.source {
+            ServerSource::Extension { id, mark } => {
+                let state = local_device.state();
+                let package = state
+                    .extensions
+                    .get(id.as_ref())
+                    .and_then(|kept| kept.package())
+                    .filter(|pkg| pkg.mark() == mark.as_ref())
+                    .or_else(|| local_device.trial_package(thread, mark.as_ref()));
+                let ours = package
+                    .as_ref()
+                    .and_then(|pkg| meh_proto::extension::ours_in(&pkg.manifest).ok());
+                match ours {
+                    Some(ours) if ours.server.screens.is_some() => (Some(id.to_string()), false),
+                    Some(ours) if ours.server.check => (Some(id.to_string()), true),
+                    _ => (None, false),
+                }
+            }
+            _ => (None, false),
         };
         Ok(LocalServerSpec {
             slot,
@@ -208,6 +224,7 @@ impl ServerSetup {
                 .era(&self.config)
                 .map(|era| format_era(era).to_owned()),
             screen_by,
+            screen_works_only,
         })
     }
 

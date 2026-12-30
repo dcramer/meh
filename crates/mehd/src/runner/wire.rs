@@ -414,6 +414,8 @@ pub struct LocalServerSpec {
     pub era: Option<String>,
     #[serde(default)]
     pub screen_by: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub screen_works_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1178,6 +1180,7 @@ mod tests {
                     secret_values: vec!["s".to_owned()],
                     era: Some("e1".to_owned()),
                     screen_by: Some("own:gh".to_owned()),
+                    screen_works_only: false,
                 }),
             },
         );

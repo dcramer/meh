@@ -26,7 +26,7 @@ const TOOLS: usize = 10;
 pub(super) fn package(server: &str) -> Package {
     let its = json!({"command": "node", "args": ["${PLUGIN_ROOT}/toy.mjs"]});
     let servers = json!({"mcpServers": {"toy": its}}).to_string();
-    let its_api = json!({"tools.meh": {"api": 11, "name": "Toy", "icon": "box"}});
+    let its_api = json!({"tools.meh": {"api": 11, "name": "Toy", "icon": "box", "server": {"screens": {"name": "Toy", "icon": "box"}}}});
     let manifest = json!({"name": "toy", "description": "A toy", "extensions": its_api});
     Package {
         files: [
@@ -917,11 +917,11 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
 
     let sandbox_host = Arc::<SandboxHost>::default();
     sandbox_host.connect(remote.local_device.clone());
-    assert!(sandbox_host.extension_read_paths().is_empty());
+    assert!(sandbox_host.extension_read_paths(thread).is_empty());
     remote.answers(r#"{"ready": true, "reads": ["/opt/toy"]}"#);
     remote.checks_again(Works::READY, true).await;
     assert_eq!(
-        sandbox_host.extension_read_paths(),
+        sandbox_host.extension_read_paths(thread),
         [PathBuf::from("/opt/toy")]
     );
     remote.is_tagged(true).await;
@@ -1256,10 +1256,14 @@ async fn a_tried_server_starts_only_once_somebody_at_the_app_agreed_to_exactly_t
 async fn a_tried_one_has_no_server_at_an_address_until_its_kept() {
     let trial = Trial::new().await;
     let (remote, thread) = (&trial.remote, trial.thread);
-    let mut package = package("");
+    let its_api = json!({"tools.meh": {"api": 11, "name": "Toy", "icon": "box"}});
+    let manifest = json!({"name": "toy", "description": "A toy", "extensions": its_api});
     let at = json!({"mcpServers": {"toy": {"type": "http", "url": "https://mcp.toy.dev/mcp"}}});
     let servers = at.to_string().into();
-    package.files = [(SERVERS.to_owned(), servers)].into();
+    let package = Package {
+        files: [(SERVERS.to_owned(), servers)].into(),
+        ..Package::new(manifest.to_string(), "")
+    };
     trial.writes(&package);
     let said = trial.says_it_works().await;
     assert!(said.contains("only have them once it's kept"), "{said}");

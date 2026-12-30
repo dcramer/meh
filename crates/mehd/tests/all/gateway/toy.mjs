@@ -18,8 +18,8 @@ if (MEH_FOR === "check") {
 
 appendFileSync(join(process.env.PLUGIN_DATA, "started"), `${process.pid}\n`);
 
-const screen = connect(process.env.MEH_SCREEN);
-const send = (message) => screen.write(`${JSON.stringify(message)}\n`);
+const screen = process.env.MEH_SCREEN ? connect(process.env.MEH_SCREEN) : null;
+const send = (message) => screen?.write(`${JSON.stringify(message)}\n`);
 const heard = [];
 const open = new Map();
 let waiting = () => {};
@@ -34,7 +34,7 @@ const drawsNext = () => {
     send({ screen: "a", picture, width: 1280, height: 800 });
   }, takes);
 };
-createInterface({ input: screen }).on("line", (line) => {
+if (screen) createInterface({ input: screen }).on("line", (line) => {
   const said = JSON.parse(line);
   heard.push(said);
   if (said.do === "copy") send({ screen: said.screen, copied: said.cut ? "" : "words" });

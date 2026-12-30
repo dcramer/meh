@@ -422,7 +422,8 @@ impl CommandProxy {
         let (mut parts, body) = response.into_parts();
         remove_hop_by_hop(&mut parts.headers);
         if parts.headers.remove(FROM_THE_SERVICE).is_none() {
-            let why = axum::body::to_bytes(body, usize::MAX).await;
+            const MAX_ERROR_BYTES: usize = 64 * 1024;
+            let why = axum::body::to_bytes(body, MAX_ERROR_BYTES).await;
             let why = String::from_utf8_lossy(&why.unwrap_or_default())
                 .trim()
                 .to_owned();

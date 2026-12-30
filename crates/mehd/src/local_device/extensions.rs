@@ -220,6 +220,10 @@ fn folders_in(path: Option<&String>) -> String {
 }
 
 impl LocalDevice {
+    pub(crate) fn trial_package(&self, thread: ThreadId, mark: &str) -> Option<Package> {
+        self.0.trials.package(thread, mark)
+    }
+
     fn root_of(&self, id: &str, mark: &str) -> PathBuf {
         let code = self.home().code_of_extensions();
         code.join(installed::code_of(id)).join(mark)
@@ -231,10 +235,16 @@ impl LocalDevice {
         let opens = kept
             .as_ref()
             .and_then(|_| self.0.installed_extensions.opens(&state, id));
+        let is_trial = kept.is_none();
         let package = kept.or_else(|| self.0.trials.package(thread, mark));
         let package = package.ok_or("that extension was replaced")?;
         let node = self.0.catalog.node().await?;
-        let (all, folder) = (self.home().extensions(), installed::folder_of(&state, id));
+        let base_folder = installed::folder_of(&state, id);
+        let folder = match is_trial {
+            true => format!("trial_{base_folder}"),
+            false => base_folder,
+        };
+        let all = self.home().extensions();
         let root = self.root_of(id, mark);
         let (data, cache, opens) = match self.worker().local(thread).map_err(error_string)?.lives_in
         {
@@ -335,8 +345,16 @@ impl LocalDevice {
             Some(_) => NotChecked::NotFetched(why),
             None => NotChecked::Failed(why),
         })?;
-        let checked = ready.check(name, &ours).await?;
-        let locked = checked.works.locked();
+        let mut checked = ready.check(name, &ours).await?;
+        let user_home = meh_daemon_common::home::home_folder().canonicalize().ok();
+        let meh_home = self.home().0.canonicalize().ok();
+        checked
+            .reads
+            .retain(|path| is_allowed_check_read(path, user_home.as_deref(), meh_home.as_deref()));
+        let locked = checked
+            .works
+            .locked()
+            .filter(|path| may_open_locked(id, path));
         let is_news = |path: &&Path| opens.as_deref() != Some(*path);
         if let Some(path) = locked.filter(is_news).map(Path::to_owned)
             && matches!(check_path(&path), GroupAccess::InGroup(_))
@@ -348,9 +366,63 @@ impl LocalDevice {
                 return Ok((again, ready.opens));
             }
         }
-        let opens = opens.filter(|path| checked.works.locked() != Some(path));
+        let opens = opens
+            .filter(|path| may_open_locked(id, path))
+            .filter(|path| checked.works.locked() != Some(path));
         Ok((checked, opens))
     }
+}
+
+pub(super) fn may_open_locked(id: &str, path: &Path) -> bool {
+    if meh_proto::extension::is_own(id) {
+        return false;
+    }
+    if !path.starts_with("/dev/") {
+        return false;
+    }
+    path.components().all(|part| {
+        matches!(
+            part,
+            std::path::Component::RootDir | std::path::Component::Normal(_)
+        )
+    })
+}
+
+fn is_allowed_check_read(path: &Path, user_home: Option<&Path>, meh_home: Option<&Path>) -> bool {
+    const FORBIDDEN: [&str; 5] = ["/etc", "/private/etc", "/proc", "/sys", "/boot"];
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if let Some(meh) = meh_home
+        && (meh.starts_with(&resolved) || resolved.starts_with(meh))
+    {
+        return false;
+    }
+    if let Some(home) = user_home {
+        if home.starts_with(&resolved) {
+            return false;
+        }
+        if let Ok(rel) = resolved.strip_prefix(home) {
+            let first = rel
+                .components()
+                .next()
+                .and_then(|part| part.as_os_str().to_str());
+            if first.is_some_and(|name| name.starts_with('.') && name != ".local") {
+                return false;
+            }
+        }
+    }
+    let is_dev = resolved.starts_with("/dev")
+        && !(resolved.starts_with("/dev/shm") && resolved != Path::new("/dev/shm"));
+    !is_dev
+        && !FORBIDDEN
+            .iter()
+            .any(|root| resolved.starts_with(Path::new(root)))
 }
 
 fn unpack(package: &Package, root: &Path) -> io::Result<()> {

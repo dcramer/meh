@@ -143,13 +143,23 @@ impl SandboxContext for SandboxHost {
             .proxy_config(thread)
     }
 
-    fn extension_read_paths(&self) -> Vec<PathBuf> {
-        let local_device = self.local_device.get();
-        local_device.map_or_else(Vec::new, |local_device| {
-            local_device
-                .0
-                .installed_extensions
-                .read_in_sandboxes(&local_device.state())
-        })
+    fn extension_read_paths(&self, thread: ThreadId) -> Vec<PathBuf> {
+        let Some(local_device) = self.local_device.get() else {
+            return vec![];
+        };
+        let active: std::collections::BTreeSet<String> = local_device
+            .servers(thread)
+            .into_iter()
+            .filter_map(|serving| match serving.source {
+                meh_daemon_common::mcp_servers::ServerSource::Extension { id, .. } => {
+                    Some(id.to_string())
+                }
+                _ => None,
+            })
+            .collect();
+        local_device
+            .0
+            .installed_extensions
+            .read_in_sandboxes(&local_device.state(), &active)
     }
 }

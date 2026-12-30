@@ -26,7 +26,7 @@ pub trait SandboxLookup: Send + Sync {
 pub trait SandboxContext: ProxyHost {
     fn proxy_config(&self, thread: ThreadId) -> Result<EgressProxyConfig, String>;
 
-    fn extension_read_paths(&self) -> Vec<PathBuf> {
+    fn extension_read_paths(&self, _thread: ThreadId) -> Vec<PathBuf> {
         vec![]
     }
 }

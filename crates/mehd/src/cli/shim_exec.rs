@@ -53,6 +53,11 @@ fn runs_its_own(name: &str, args: &[OsString], or_why: String) -> Result<()> {
 
 fn started(run: Run, args: Vec<OsString>) -> Command {
     let mut program = Command::new(run.program);
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("MEH_") {
+            program.env_remove(&name);
+        }
+    }
     for name in proxies() {
         program.env_remove(name);
     }
@@ -76,10 +81,16 @@ mod tests {
             key: "key".to_owned(),
         };
         let program = started(run, vec![]);
-        let set: BTreeMap<_, _> = program
+        let mut set: BTreeMap<_, _> = program
             .get_envs()
             .map(|(name, value)| (name.to_str().unwrap(), value.and_then(|it| it.to_str())))
             .collect();
+        for (name, value) in &set {
+            if name.starts_with("MEH_") {
+                assert_eq!(*value, None, "{name} should be stripped");
+            }
+        }
+        set.retain(|name, _| !name.starts_with("MEH_"));
         let expected = [
             ("ALL_PROXY", None),
             ("HTTPS_PROXY", None),

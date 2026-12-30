@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 const ROOT: &str = "${PLUGIN_ROOT}";
 const LONGEST: usize = 200;
 const THAT_FETCH: [&str; 4] = ["npx", "bunx", "pnpx", "uvx"];
+const PAIR_FETCH: [(&str, &str); 3] = [("npm", "exec"), ("pnpm", "dlx"), ("bun", "x")];
+const PACKAGE_FLAGS: [&str; 4] = ["-p", "--package", "--from", "--with"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
@@ -114,8 +116,28 @@ impl Service {
     }
 
     pub(super) fn is_above(&self, url: &str) -> bool {
-        let below = url.strip_prefix(&self.url);
-        below.is_some_and(|below| below.starts_with('/') && below.len() > 1)
+        if url.contains('#') {
+            return false;
+        }
+        let path_part = url.split_once('?').map_or(url, |(before, _)| before);
+        let Some(below) = path_part.strip_prefix(&self.url) else {
+            return false;
+        };
+        let Some(rest) = below.strip_prefix('/') else {
+            return false;
+        };
+        if rest.is_empty() {
+            return false;
+        }
+        rest.split('/').all(|segment| {
+            !segment.is_empty()
+                && segment != "."
+                && segment != ".."
+                && !segment.eq_ignore_ascii_case("%2e")
+                && !segment.eq_ignore_ascii_case("%2e%2e")
+                && !segment.to_ascii_lowercase().contains("%2f")
+                && !segment.to_ascii_lowercase().contains("%5c")
+        })
     }
 }
 
@@ -169,14 +191,70 @@ impl Program {
     }
 
     fn fetched(&self) -> Vec<&str> {
-        let fetches = |word: &str| THAT_FETCH.contains(&word.rsplit('/').next().unwrap_or(word));
+        fn base(word: &str) -> &str {
+            word.rsplit('/').next().unwrap_or(word)
+        }
         let words: Vec<_> = self.all().collect();
-        let after = words.iter().enumerate().filter(|(_, word)| fetches(word));
-        let packages = after.map(|(at, word)| {
-            let mut rest = words[at + 1..].iter();
-            *rest.find(|word| !word.starts_with('-')).unwrap_or(word)
-        });
-        packages.collect()
+        let mut packages = Vec::new();
+        let mut at = 0;
+        while at < words.len() {
+            let start = if THAT_FETCH.contains(&base(words[at])) {
+                Some(at + 1)
+            } else if at + 1 < words.len() && PAIR_FETCH.contains(&(base(words[at]), words[at + 1]))
+            {
+                Some(at + 2)
+            } else {
+                None
+            };
+            let Some(mut idx) = start else {
+                at += 1;
+                continue;
+            };
+            let mut found_any = false;
+            let mut found_positional = false;
+            while idx < words.len() {
+                let word = words[idx];
+                if word == "--" {
+                    break;
+                }
+                if let Some(pkg) = PACKAGE_FLAGS.iter().find_map(|flag| {
+                    flag.starts_with("--")
+                        .then(|| word.strip_prefix(&format!("{flag}=")))
+                        .flatten()
+                }) {
+                    packages.push(pkg);
+                    found_any = true;
+                    idx += 1;
+                    continue;
+                }
+                if PACKAGE_FLAGS.contains(&word) {
+                    if let Some(pkg) = words.get(idx + 1) {
+                        packages.push(pkg);
+                        found_any = true;
+                        idx += 2;
+                        continue;
+                    }
+                    packages.push(words[at]);
+                    found_any = true;
+                    break;
+                }
+                if word.starts_with('-') {
+                    idx += 1;
+                    continue;
+                }
+                if !found_positional {
+                    packages.push(word);
+                    found_any = true;
+                    found_positional = true;
+                }
+                idx += 1;
+            }
+            if !found_any {
+                packages.push(words[at]);
+            }
+            at += 1;
+        }
+        packages
     }
 
     pub fn files(&self) -> impl Iterator<Item = &str> {
@@ -331,18 +409,77 @@ mod tests {
                 "exact version",
             ),
             (json!({"command": "uvx", "args": ["mcp"]}), "exact version"),
+            (
+                json!({"command": "npx", "args": ["-y", "--package=evil@latest", "benign@1.2.3"]}),
+                "exact version",
+            ),
+            (
+                json!({"command": "npx", "args": ["-y", "-p", "benign@1.2.3", "-p", "evil@latest", "evil"]}),
+                "exact version",
+            ),
+            (
+                json!({"command": "uvx", "args": ["--with=evil", "benign==1.2.3"]}),
+                "exact version",
+            ),
+            (
+                json!({"command": "uvx", "args": ["--from", "evil", "benign==1.2.3"]}),
+                "exact version",
+            ),
+            (
+                json!({"command": "npm", "args": ["exec", "-y", "evil"]}),
+                "exact version",
+            ),
+            (
+                json!({"command": "pnpm", "args": ["dlx", "evil"]}),
+                "exact version",
+            ),
+            (
+                json!({"command": "bun", "args": ["x", "evil"]}),
+                "exact version",
+            ),
         ] {
             let said = read(server.clone()).unwrap_err();
             assert!(said.contains(why), "{server}: {said}");
         }
-        for args in [json!(["mcp@1.2.3"]), json!(["-y", "@a/mcp@1.2.3-beta.1"])] {
+        for args in [
+            json!(["mcp@1.2.3"]),
+            json!(["-y", "@a/mcp@1.2.3-beta.1"]),
+            json!(["-y", "-p", "a@1.2.3", "-p", "b@4.5.6", "c@7.8.9"]),
+        ] {
             assert!(
                 read(json!({"command": "npx", "args": args})).is_ok(),
                 "{args}"
             );
         }
+        assert!(read(json!({"command": "npm", "args": ["exec", "mcp@1.2.3"]})).is_ok());
         assert!(read(json!({"command": "uvx", "args": ["mcp==1.2.3"]})).is_ok());
+        assert!(read(json!({"command": "uvx", "args": ["--with=a==1.0.0", "mcp==1.2.3"]})).is_ok());
         let two = json!({"mcpServers": {"a": {"command": "a"}, "b": {"command": "b"}}});
         assert!(Server::read(&two.to_string()).is_err());
+    }
+
+    #[test]
+    fn service_is_above_rejects_fragments_queries_and_encoded_traversal() {
+        let svc = Service {
+            name: "acme".into(),
+            url: "https://acme.dev/mcp".into(),
+        };
+        assert!(svc.is_above("https://acme.dev/mcp/boards"));
+        assert!(svc.is_above("https://acme.dev/mcp/boards?limit=10"));
+        for blocked in [
+            "https://acme.dev/mcp",
+            "https://acme.dev/mcp/",
+            "https://acme.dev/mcp/#x",
+            "https://acme.dev/mcp/?foo=1",
+            "https://acme.dev/mcp//",
+            "https://acme.dev/mcp/boards#frag",
+            "https://acme.dev/mcp/../secret",
+            "https://acme.dev/mcp/%2e%2e/secret",
+            "https://acme.dev/mcp/%2E%2E/secret",
+            "https://acme.dev/mcp/a%2fb",
+            "https://acme.dev/mcp/a//b",
+        ] {
+            assert!(!svc.is_above(blocked), "{blocked}");
+        }
     }
 }

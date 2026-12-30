@@ -678,11 +678,23 @@ impl LocalDevice {
         let harness_denied = Harness::IN_MEH
             .into_iter()
             .flat_map(|harness| on_device(harness).denied_home_paths().iter().copied());
-        DENIED_HOME_PATHS
+        if DENIED_HOME_PATHS
             .iter()
             .copied()
             .chain(harness_denied)
             .any(|denied| is_under(path, &user.join(denied)))
+        {
+            return true;
+        }
+        let state = self.state();
+        state.extensions.values().any(|kept| {
+            let Ok(ours) = ours_in(&kept.manifest) else {
+                return false;
+            };
+            ours.agent
+                .and_then(|agent| agent.local)
+                .is_some_and(|local| is_under(path, &user.join(&local.home)))
+        })
     }
 
     pub(super) fn file_at(

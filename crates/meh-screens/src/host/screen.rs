@@ -450,7 +450,10 @@ impl Screen {
         }
         let is_ours = |answer: &Answer| match answer.ask {
             Some(_) => answer.ask == ask,
-            None => asks.contains(&answer.to),
+            None => {
+                asks.contains(&answer.to)
+                    || (answer.to == Asks::Point && asks.contains(&Asks::Over))
+            }
         };
         let answered = async {
             loop {

@@ -138,9 +138,9 @@ impl InstalledExtensions {
         self.record(state, id)?.opens
     }
 
-    pub fn read_in_sandboxes(&self, state: &State) -> Vec<PathBuf> {
+    pub fn read_in_sandboxes(&self, state: &State, active: &BTreeSet<String>) -> Vec<PathBuf> {
         let used = self.in_use(state).into_iter();
-        used.filter(|(_, package)| !package.runs_on_the_device())
+        used.filter(|(id, package)| active.contains(id) && !package.runs_on_the_device())
             .filter_map(|(id, _)| self.record(state, &id))
             .flat_map(|record| record.reads)
             .collect()
@@ -489,10 +489,21 @@ impl LocalDevice {
 
     async fn hear_if_it_works(&self, id: &str, works: Works) {
         let state = self.state();
-        if !state.has_on(id) || self.0.installed_extensions.record(&state, id).is_none() {
+        let Some(record) = state
+            .has_on(id)
+            .then(|| self.0.installed_extensions.record(&state, id))
+            .flatten()
+        else {
+            return;
+        };
+        let declares_check = ours_in(&record.package.manifest).is_ok_and(|ours| ours.server.check);
+        if !declares_check {
             return;
         }
-        let locked = works.locked().map(Path::to_owned);
+        let locked = works
+            .locked()
+            .filter(|path| super::may_open_locked(id, path))
+            .map(Path::to_owned);
         let can_launch_with_group = match &locked {
             Some(path) => {
                 let environment = search_path::now().await.into_iter().collect();

@@ -11,7 +11,10 @@ const MOST_BUTTONS: usize = 8;
 const MOST_CHOICES: usize = 100;
 const LONGEST_ADDRESS: usize = 4000;
 const LONGEST_SAID: usize = 4000;
+const LONGEST_COPIED: usize = 256 * 1024;
 const MOST_CORNERS: usize = 4000;
+const MAX_DIMENSION: u32 = 16_384;
+const MAX_COORD: f32 = 1_000_000.0;
 
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -92,9 +95,27 @@ pub fn as_said(words: &str) -> String {
     up_to(LONGEST_SAID, words)
 }
 
+pub fn as_copied(words: &str) -> String {
+    up_to(LONGEST_COPIED, words)
+}
+
+pub fn valid_dimensions(width: u32, height: u32) -> bool {
+    (1..=MAX_DIMENSION).contains(&width) && (1..=MAX_DIMENSION).contains(&height)
+}
+
+pub fn valid_area(area: &Area) -> bool {
+    let ok_coord = |v: f32| v.is_finite() && v.abs() <= MAX_COORD;
+    let ok_size = |v: f32| v.is_finite() && (0.0..=MAX_COORD).contains(&v);
+    ok_coord(area.x) && ok_coord(area.y) && ok_size(area.width) && ok_size(area.height)
+}
+
 pub fn as_drawn(shape: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
     let corners: usize = shape.iter().map(Vec::len).sum();
-    match corners <= MOST_CORNERS * 2 {
+    let finite = shape
+        .iter()
+        .flatten()
+        .all(|v| v.is_finite() && v.abs() <= MAX_COORD);
+    match corners <= MOST_CORNERS * 2 && finite {
         true => shape,
         false => vec![],
     }
@@ -107,8 +128,9 @@ impl About {
         let choices = |all: Vec<Choice>| {
             let all = all.into_iter().take(MOST_CHOICES);
             let all = all.map(|choice| Choice {
+                id: short(choice.id),
+                name: short(choice.name),
                 say: said(choice.say),
-                ..choice
             });
             all.collect()
         };
@@ -116,6 +138,7 @@ impl About {
         let (follow, whole) = (self.follow.filter(has), self.whole.filter(has));
         let buttons = self.buttons.into_iter().take(MOST_BUTTONS);
         let buttons = buttons.map(|button| Button {
+            id: short(button.id),
             name: short(button.name),
             icon: short(button.icon),
             choices: choices(button.choices),

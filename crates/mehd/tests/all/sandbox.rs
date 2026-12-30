@@ -103,7 +103,7 @@ impl SandboxContext for Owner {
         })
     }
 
-    fn extension_read_paths(&self) -> Vec<PathBuf> {
+    fn extension_read_paths(&self, _thread: ThreadId) -> Vec<PathBuf> {
         self.reads.clone()
     }
 }
