@@ -27,3 +27,8 @@ export type Remote<T> = {
 
 export const CALLS_A_MINUTE = { strangers: 60, viewers: 600, callers: 120, registrations: 10 };
 export type Limit = keyof typeof CALLS_A_MINUTE;
+
+export interface Core {
+  alarm(): Promise<void>;
+  reload(): void;
+}

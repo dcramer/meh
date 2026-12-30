@@ -1,7 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { createServer } from "node:http";
-import { readPublicFiles } from "../src/hosts/node/files.ts";
-import { readSettings } from "../src/hosts/node/settings.ts";
+import { readPublicFiles } from "../src/hosts/files.ts";
+import { readSettings } from "../src/hosts/settings.ts";
 import { createPostgresListener } from "../src/hosts/postgres/listener.ts";
 import { createTables, type Query } from "../src/hosts/postgres/query.ts";
 

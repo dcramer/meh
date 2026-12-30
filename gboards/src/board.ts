@@ -1,6 +1,6 @@
 import { type Access, AccessControl, type Refusal, type Role } from "./access.ts";
 import { credentials, type Env, installUrl, type Person } from "./env.ts";
-import type { Storage } from "./host.ts";
+import type { Core, Storage } from "./host.ts";
 import { type Commit, GitHubUnavailable, NotInstalled, type PullRequest, type Repository, RepositoryApp } from "./github.ts";
 import { type Counts, isOverLimit } from "./limits.ts";
 import type { BoardView } from "./view.ts";
@@ -66,7 +66,7 @@ export type Reply = { text: string; isError?: boolean; repository?: Repository; 
 
 class Mistake extends Error {}
 
-export class Board {
+export class Board implements Core {
   private readonly sql;
   private readonly access: AccessControl;
   private readonly app: RepositoryApp;

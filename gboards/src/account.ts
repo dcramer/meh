@@ -1,6 +1,6 @@
 import { credentials, type Env, type Person } from "./env.ts";
 import { findRepository, GitHubUnavailable, type Listing, type Repository, type User } from "./github.ts";
-import type { Storage } from "./host.ts";
+import type { Core, Storage } from "./host.ts";
 import { type Counts, isOverLimit } from "./limits.ts";
 import { sha256 } from "./text.ts";
 
@@ -22,7 +22,7 @@ const MOST_REPOSITORIES = 500;
 type Lookup = { startedAt: number; until: number; found: Promise<Repository | null>; id?: number };
 export type Session = { person: Person; login: string; isFresh: boolean };
 
-export class Account {
+export class Account implements Core {
   private readonly sql;
   private readonly lookups = new Map<string, Lookup>();
   private readonly calls: Counts = new Map();

@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { serve } from "./node/serve.ts";
-import { readSettings } from "./node/settings.ts";
+import { readSettings } from "./settings.ts";
 
 process.umask(0o077);
 
