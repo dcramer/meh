@@ -192,14 +192,14 @@ impl FailureTracker {
         now: &PrFailure,
         (at_ms, fixes_itself): (Option<u64>, bool),
     ) -> bool {
-        let Some(at_ms) = at_ms else {
-            return false;
-        };
-        self.told.forgets_whats_over(pr);
-        self.person_told.forgets_whats_over(pr);
         let has_changed = known.is_none_or(|known| stands(known) != stands(pr));
         let is_the_same_commit = known.is_some_and(|known| known.head == pr.head);
         let was_settled = self.unsettled.is_none() && !has_changed && is_the_same_commit;
+        let Some(at_ms) = at_ms else {
+            return was_settled && self.has_told(now);
+        };
+        self.told.forgets_whats_over(pr);
+        self.person_told.forgets_whats_over(pr);
         if !now.is_any() || (was_settled && self.has_told(now)) {
             self.unsettled = None;
             return true;

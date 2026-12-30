@@ -591,3 +591,47 @@ fn a_failure_from_before_a_push_ends_no_wait_that_came_after_it() {
     let did = its.reconcile(None, 2 * 60_000);
     assert!(did.ends_a_wait[0].starts_with("Still nothing"), "{did:?}");
 }
+
+#[test]
+fn a_second_wait_for_checks_takes_in_an_unheard_settled_failure() {
+    let mut its = Thread::new(true);
+    let lint = at("a1", &["lint"], &[]);
+    its.waits_for_checks(60 * 60_000);
+    its.sees(1, &lint);
+    let first = its.sees(4, &lint);
+    assert_eq!(first.ends_a_wait, ["Checks failed on #1: lint."]);
+
+    its.waiting.push((
+        Unheard {
+            id: "wait:1".into(),
+            ends_a_wait: true,
+            is: News::ItsPullRequest(vec![PrNews::result_of(&lint)]),
+        },
+        true,
+    ));
+    its.waits_for_checks(60 * 60_000);
+    let seen = PrSnapshot {
+        pr: Box::new(lint.clone()),
+        outdated: None,
+        at_ms: None,
+        looked: None,
+    };
+    let decided = reconcile(
+        ThreadContext {
+            thread: thread(99),
+            summary: &its.summary,
+            hold: &its.hold,
+            waits: &its.summary.waits,
+            its: its.its.clone(),
+            approvals: &[],
+            fixes_itself: its.is_on,
+            tries: &its.tries,
+            unheard: its.waiting.iter().map(|(item, _)| item.clone()).collect(),
+            now_ms: 4 * 60_000,
+        },
+        Some(&ExternalUpdate::PullRequests(vec![seen])),
+    );
+    assert_eq!(decided.over.len(), 1, "{decided:?}");
+    assert_eq!(decided.over[0].takes_in, ["wait:1"]);
+    assert_eq!(decided.over[0].note, "Checks failed on #1: lint.");
+}
