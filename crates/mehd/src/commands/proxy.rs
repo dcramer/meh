@@ -423,10 +423,22 @@ impl CommandProxy {
         remove_hop_by_hop(&mut parts.headers);
         if parts.headers.remove(FROM_THE_SERVICE).is_none() {
             const MAX_ERROR_BYTES: usize = 64 * 1024;
-            let why = axum::body::to_bytes(body, MAX_ERROR_BYTES).await;
-            let why = String::from_utf8_lossy(&why.unwrap_or_default())
-                .trim()
-                .to_owned();
+            let mut body = body;
+            let mut buf = Vec::new();
+            while buf.len() < MAX_ERROR_BYTES {
+                let frame = std::future::poll_fn(|cx| {
+                    hyper::body::Body::poll_frame(Pin::new(&mut body), cx)
+                })
+                .await;
+                let Some(Ok(frame)) = frame else {
+                    break;
+                };
+                if let Ok(data) = frame.into_data() {
+                    let take = (MAX_ERROR_BYTES - buf.len()).min(data.len());
+                    buf.extend_from_slice(&data[..take]);
+                }
+            }
+            let why = String::from_utf8_lossy(&buf).trim().to_owned();
             return json_error(parts.status, &why);
         }
         Response::from_parts(parts, body)

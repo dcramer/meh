@@ -693,6 +693,7 @@ impl LocalDevice {
             };
             ours.agent
                 .and_then(|agent| agent.local)
+                .filter(|local| !local.home.is_empty())
                 .is_some_and(|local| is_under(path, &user.join(&local.home)))
         })
     }

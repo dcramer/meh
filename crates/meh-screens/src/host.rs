@@ -270,18 +270,13 @@ impl Screens {
         std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600))?;
         let (all, key) = (self.all.clone(), (thread, by.to_owned()));
         let accepting = tokio::spawn(async move {
-            let mut active: Option<JoinHandle<()>> = None;
+            let mut active = tokio::task::JoinSet::new();
             while let Ok((stream, _)) = listener.accept().await {
-                if let Some(prev) = active.take() {
-                    prev.abort();
-                }
+                active.abort_all();
                 let (all, key) = (all.clone(), key.clone());
-                active = Some(tokio::spawn(async move {
+                active.spawn(async move {
                     serve(stream, &all, &key, allow_screens).await;
-                }));
-            }
-            if let Some(prev) = active {
-                prev.abort();
+                });
             }
         });
         Ok(Listening { at, accepting })
@@ -525,12 +520,13 @@ async fn read(
                     }
                 }
                 Err(_) => {
+                    const KNOWN_KEYS: [&str; 7] = [
+                        "picture", "video", "copied", "pointed", "open", "ready", "missing",
+                    ];
                     let is_unknown_message = serde_json::from_slice::<serde_json::Value>(&told)
                         .ok()
                         .and_then(|value| value.as_object().cloned())
-                        .is_some_and(|map| {
-                            !map.contains_key("ready") && !map.contains_key("missing")
-                        });
+                        .is_some_and(|map| KNOWN_KEYS.iter().all(|k| !map.contains_key(*k)));
                     if is_unknown_message {
                         tracing::debug!(extension = key.1, "ignoring unknown screen message");
                         continue;

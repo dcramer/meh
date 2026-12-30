@@ -4,7 +4,7 @@ use super::manifest_compat::display;
 #[derive(schemars::JsonSchema)]
 #[schemars(rename = "Display")]
 pub(super) struct Said {
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "schema-only shape")]
     experimental: Option<bool>,
 }
 

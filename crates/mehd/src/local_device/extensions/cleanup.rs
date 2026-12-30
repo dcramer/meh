@@ -77,12 +77,17 @@ impl LocalDevice {
 
     fn used_by_extensions(&self, state: &State) -> Result<Used, WorkerError> {
         let tried = self.0.trials.all_serving();
-        let ids = tried.iter().filter_map(|serving| match &serving.source {
-            mcp_servers::ServerSource::Extension { id, .. } => Some(&**id),
+        let trial_folders = tried.iter().filter_map(|serving| match &serving.source {
+            mcp_servers::ServerSource::Extension { id, .. } => {
+                Some(format!("trial_{}", installed::folder_of(state, id)))
+            }
             _ => None,
         });
-        let kept = state.extensions.keys().map(String::as_str).chain(ids);
-        let folders = kept.map(|id| installed::folder_of(state, id)).collect();
+        let kept_folders = state
+            .extensions
+            .keys()
+            .map(|id| installed::folder_of(state, id));
+        let folders = kept_folders.chain(trial_folders).collect();
         let newest = state.extensions.iter();
         let newest = newest.filter_map(|(id, kept)| {
             let mark = kept.package()?.mark();
@@ -197,16 +202,33 @@ fn is_safe_made_path(path: &Path, home: &Path) -> bool {
     {
         return false;
     }
-    if home.starts_with(path) || path.starts_with(home) {
+    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let home_resolved = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    if home_resolved.starts_with(&resolved) || resolved.starts_with(&home_resolved) {
         return false;
     }
-    if path.starts_with("/dev") && !(path.starts_with("/dev/shm") && path != Path::new("/dev/shm"))
+    if let Some(user_home) = super::resolved_home(meh_daemon_common::home::home_folder()) {
+        if user_home.starts_with(&resolved) {
+            return false;
+        }
+        if let Ok(rel) = resolved.strip_prefix(&user_home) {
+            let first = rel
+                .components()
+                .next()
+                .and_then(|part| part.as_os_str().to_str());
+            if first.is_some_and(|name| name.starts_with('.') && name != ".local") {
+                return false;
+            }
+        }
+    }
+    if resolved.starts_with("/dev")
+        && !(resolved.starts_with("/dev/shm") && resolved != Path::new("/dev/shm"))
     {
         return false;
     }
     if FORBIDDEN_CLEANUP_ROOTS
         .iter()
-        .any(|root| path.starts_with(Path::new(root)))
+        .any(|root| resolved.starts_with(Path::new(root)))
     {
         return false;
     }

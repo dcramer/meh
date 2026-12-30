@@ -814,7 +814,7 @@ impl<V: View> PageHost<V> {
                 if !matches!(loaded.page.key.location, PageLocation::Thread(_)) {
                     return Err((id, NO_ACTIONS));
                 }
-                if is_full {
+                if is_full || !admit_privileged_burst(&mut loaded.privileged_burst) {
                     return Err((id, TOO_MANY_PENDING));
                 }
                 loaded.pending.insert(id);

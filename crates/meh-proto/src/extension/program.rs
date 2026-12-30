@@ -7,7 +7,14 @@ const ROOT: &str = "${PLUGIN_ROOT}";
 const LONGEST: usize = 200;
 const THAT_FETCH: [&str; 4] = ["npx", "bunx", "pnpx", "uvx"];
 const PAIR_FETCH: [(&str, &str); 3] = [("npm", "exec"), ("pnpm", "dlx"), ("bun", "x")];
-const PACKAGE_FLAGS: [&str; 4] = ["-p", "--package", "--from", "--with"];
+const PACKAGE_FLAGS: [&str; 6] = [
+    "-p",
+    "--package",
+    "--from",
+    "--with",
+    "-w",
+    "--with-editable",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
@@ -116,6 +123,25 @@ impl Service {
     }
 
     pub(super) fn is_above(&self, url: &str) -> bool {
+        fn decode_once(input: &str) -> String {
+            let bytes = input.as_bytes();
+            let mut out = String::with_capacity(input.len());
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] == b'%'
+                    && i + 2 < bytes.len()
+                    && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+                    && let Ok(byte) = u8::from_str_radix(hex, 16)
+                {
+                    out.push(byte as char);
+                    i += 3;
+                    continue;
+                }
+                out.push(bytes[i] as char);
+                i += 1;
+            }
+            out
+        }
         if url.contains('#') {
             return false;
         }
@@ -126,17 +152,34 @@ impl Service {
         let Some(rest) = below.strip_prefix('/') else {
             return false;
         };
-        if rest.is_empty() {
+        if rest.is_empty() || rest.contains('\\') || rest.contains(';') {
             return false;
         }
         rest.split('/').all(|segment| {
-            !segment.is_empty()
-                && segment != "."
-                && segment != ".."
-                && !segment.eq_ignore_ascii_case("%2e")
-                && !segment.eq_ignore_ascii_case("%2e%2e")
-                && !segment.to_ascii_lowercase().contains("%2f")
-                && !segment.to_ascii_lowercase().contains("%5c")
+            if segment.is_empty() {
+                return false;
+            }
+            let mut decoded = segment.to_owned();
+            for _ in 0..3 {
+                if decoded == "."
+                    || decoded == ".."
+                    || decoded.contains('/')
+                    || decoded.contains('\\')
+                    || decoded.contains(';')
+                {
+                    return false;
+                }
+                let next = decode_once(&decoded);
+                if next == decoded {
+                    break;
+                }
+                decoded = next;
+            }
+            decoded != "."
+                && decoded != ".."
+                && !decoded.contains('/')
+                && !decoded.contains('\\')
+                && !decoded.contains(';')
         })
     }
 }
@@ -200,11 +243,11 @@ impl Program {
         while at < words.len() {
             let start = if THAT_FETCH.contains(&base(words[at])) {
                 Some(at + 1)
-            } else if at + 1 < words.len() && PAIR_FETCH.contains(&(base(words[at]), words[at + 1]))
-            {
-                Some(at + 2)
             } else {
-                None
+                let runner = base(words[at]);
+                ((at + 1)..words.len())
+                    .find(|&j| PAIR_FETCH.contains(&(runner, words[j])))
+                    .map(|j| j + 1)
             };
             let Some(mut idx) = start else {
                 at += 1;
@@ -215,13 +258,26 @@ impl Program {
             while idx < words.len() {
                 let word = words[idx];
                 if word == "--" {
-                    break;
+                    if found_any {
+                        break;
+                    }
+                    idx += 1;
+                    continue;
                 }
                 if let Some(pkg) = PACKAGE_FLAGS.iter().find_map(|flag| {
                     flag.starts_with("--")
                         .then(|| word.strip_prefix(&format!("{flag}=")))
                         .flatten()
                 }) {
+                    packages.push(pkg);
+                    found_any = true;
+                    idx += 1;
+                    continue;
+                }
+                if let Some(pkg) = ["-p", "-w"]
+                    .into_iter()
+                    .find_map(|flag| word.strip_prefix(flag).filter(|rest| !rest.is_empty()))
+                {
                     packages.push(pkg);
                     found_any = true;
                     idx += 1;
@@ -437,6 +493,34 @@ mod tests {
                 json!({"command": "bun", "args": ["x", "evil"]}),
                 "exact version",
             ),
+            (
+                json!({"command": "npm", "args": ["-y", "exec", "evil"]}),
+                "exact version",
+            ),
+            (
+                json!({"command": "npm", "args": ["--prefix", "/tmp", "exec", "evil"]}),
+                "exact version",
+            ),
+            (
+                json!({"command": "pnpm", "args": ["-s", "dlx", "evil"]}),
+                "exact version",
+            ),
+            (
+                json!({"command": "bun", "args": ["--bun", "x", "evil"]}),
+                "exact version",
+            ),
+            (
+                json!({"command": "npx", "args": ["-pevil@latest", "benign@1.2.3"]}),
+                "exact version",
+            ),
+            (
+                json!({"command": "uvx", "args": ["-w", "evil", "benign==1.2.3"]}),
+                "exact version",
+            ),
+            (
+                json!({"command": "npx", "args": ["--", "evil"]}),
+                "exact version",
+            ),
         ] {
             let said = read(server.clone()).unwrap_err();
             assert!(said.contains(why), "{server}: {said}");
@@ -476,6 +560,11 @@ mod tests {
             "https://acme.dev/mcp/../secret",
             "https://acme.dev/mcp/%2e%2e/secret",
             "https://acme.dev/mcp/%2E%2E/secret",
+            "https://acme.dev/mcp/.%2e/secret",
+            "https://acme.dev/mcp/%2e./secret",
+            "https://acme.dev/mcp/%252e%252e/secret",
+            "https://acme.dev/mcp/..\\secret",
+            "https://acme.dev/mcp/..;/secret",
             "https://acme.dev/mcp/a%2fb",
             "https://acme.dev/mcp/a//b",
         ] {

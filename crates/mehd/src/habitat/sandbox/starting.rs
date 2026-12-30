@@ -174,8 +174,8 @@ impl SandboxLauncher {
         reads.extend([config.program.clone(), self.store.clone(), files]);
         reads.push(config.home.code_of_extensions());
         reads.extend(config.agents.iter().cloned());
-        let user_home = config.user_home.canonicalize().ok();
-        let meh_home = config.home.0.canonicalize().ok();
+        let user_home = crate::local_device::extensions::resolved_home(config.user_home.clone());
+        let meh_home = crate::local_device::extensions::resolved_home(config.home.0.clone());
         let more = config.context.extension_read_paths(self.thread).into_iter();
         reads.extend(more.filter(|path| {
             !is_forbidden_extension_read_path(path, user_home.as_deref(), meh_home.as_deref())
@@ -378,46 +378,14 @@ impl SandboxHandle for SandboxLauncher {
     }
 }
 
-const FORBIDDEN_READ_ROOTS: [&str; 5] = ["/etc", "/private/etc", "/proc", "/sys", "/boot"];
-
-fn is_forbidden_device_path(path: &Path) -> bool {
-    if !path.starts_with("/dev") {
-        return false;
-    }
-    !(path.starts_with("/dev/shm") && path != Path::new("/dev/shm"))
-}
-
 fn is_forbidden_extension_read_path(
     path: &Path,
     user_home: Option<&Path>,
     meh_home: Option<&Path>,
 ) -> bool {
-    let Ok(really) = path.canonicalize() else {
-        return true;
-    };
-    if let Some(meh) = meh_home
-        && (meh.starts_with(&really) || really.starts_with(meh))
-    {
-        return true;
-    }
-    if let Some(home) = user_home {
-        if home.starts_with(&really) {
-            return true;
-        }
-        if let Ok(rel) = really.strip_prefix(home) {
-            let first = rel
-                .components()
-                .next()
-                .and_then(|part| part.as_os_str().to_str());
-            if first.is_some_and(|name| name.starts_with('.') && name != ".local") {
-                return true;
-            }
-        }
-    }
-    is_forbidden_device_path(&really)
-        || FORBIDDEN_READ_ROOTS
-            .iter()
-            .any(|root| really.starts_with(Path::new(root)))
+    !crate::local_device::extensions::is_allowed_extension_read_path(
+        path, user_home, meh_home, true,
+    )
 }
 
 #[cfg(test)]

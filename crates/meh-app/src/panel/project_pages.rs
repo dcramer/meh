@@ -461,6 +461,7 @@ impl Shell {
                 window,
                 cx,
             );
+            self.sync_freshness_tick(false, cx);
             return fills_a_page(header, self.render_html_page(cx));
         }
         self.render_native_extension_page(
@@ -1474,6 +1475,7 @@ impl Shell {
             let row = row.map(|row| div().px(px(PAGE_SIDES)).pb(px(16.)).child(group([row])));
             let above = (nav.is_some() || row.is_some())
                 .then(|| div().flex().flex_col().children(nav).children(row));
+            self.sync_freshness_tick(false, cx);
             return fills_a_page(above, self.render_html_page(cx));
         }
         let back = if pops_history {

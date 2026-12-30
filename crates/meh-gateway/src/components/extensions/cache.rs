@@ -25,7 +25,10 @@ use std::{
     collections::BTreeSet,
     fmt::Write as _,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -197,6 +200,7 @@ struct Inner {
 #[derive(Clone)]
 pub struct ExtensionCache {
     inner: Arc<Mutex<Inner>>,
+    pending_prune: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for ExtensionCache {
@@ -306,6 +310,7 @@ impl ExtensionCache {
                 pending_prune: false,
                 closed: false,
             })),
+            pending_prune: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -315,17 +320,23 @@ impl ExtensionCache {
         inner.live = live;
         if !allow_prune {
             inner.pending_prune = false;
+            self.pending_prune.store(false, Ordering::Release);
         } else if changed || !inner.has_pruned {
             inner.pending_prune = true;
+            if !inner.closed {
+                self.pending_prune.store(true, Ordering::Release);
+            }
         }
     }
 
     pub fn take_pending_prune(&self) -> Option<Self> {
-        let inner = self.inner.lock().unwrap();
-        (inner.pending_prune && !inner.closed).then(|| self.clone())
+        self.pending_prune
+            .swap(false, Ordering::AcqRel)
+            .then(|| self.clone())
     }
 
     pub fn close(&self) {
+        self.pending_prune.store(false, Ordering::Release);
         let mut inner = self.inner.lock().unwrap();
         inner.closed = true;
         inner.pending_prune = false;

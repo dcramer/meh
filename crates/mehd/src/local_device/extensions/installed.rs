@@ -468,13 +468,14 @@ impl LocalDevice {
         &self,
         wanted: &Wanted,
         package: Package,
-        (Checked { works, reads }, opens): (Checked, Option<PathBuf>),
+        (Checked { mut works, reads }, opens): (Checked, Option<PathBuf>),
     ) -> Result<(), String> {
-        let works = group_access_fix::with_group_access_fix(works);
         let state = self.state();
         if !state.has_on(&wanted.id) || state.installation(&wanted.id) != wanted.installation {
             return Ok(());
         }
+        super::sanitize_works_locked(&state, &wanted.id, &mut works);
+        let works = group_access_fix::with_group_access_fix(works);
         let record = Record {
             installation: wanted.installation.clone(),
             package,
@@ -487,7 +488,7 @@ impl LocalDevice {
         kept.map_err(|why| why.to_string())
     }
 
-    async fn hear_if_it_works(&self, id: &str, works: Works) {
+    async fn hear_if_it_works(&self, id: &str, mut works: Works) {
         let state = self.state();
         let Some(record) = state
             .has_on(id)
@@ -500,9 +501,10 @@ impl LocalDevice {
         if !declares_check {
             return;
         }
+        super::sanitize_works_locked(&state, id, &mut works);
         let locked = works
             .locked()
-            .filter(|path| super::may_open_locked(id, path))
+            .filter(|path| super::may_open_locked(&state, id, path))
             .map(Path::to_owned);
         let can_launch_with_group = match &locked {
             Some(path) => {

@@ -89,15 +89,35 @@ impl State {
         let sign_in = its.and_then(|id| self.drawn_for(id));
         let to = its.and_then(|id| self.destinations.get(&id));
         let to = to.map(|to| (to.since_ms, &to.label, &to.value));
+        let options = its
+            .and_then(|id| self.options_on.get(&id))
+            .filter(|its| !its.is_empty());
         let it = (id, &kept.installation, kept.on_since_ms, &kept.mark);
-        match (inside, page) {
-            (Inside::Thread, None) if !ours.resources.is_empty() => mark_of(&(it, sign_in)),
-            (Inside::Thread | Inside::Artifact | Inside::Project, None) => mark_of(&it),
-            (Inside::Account | Inside::Settings, None) => mark_of(&(it, sign_in, to)),
-            (Inside::Thread | Inside::Artifact | Inside::Project, Some(page)) => {
+        match (inside, page, options) {
+            (Inside::Thread, None, None) if !ours.resources.is_empty() => mark_of(&(it, sign_in)),
+            (Inside::Thread, None, Some(options)) if !ours.resources.is_empty() => {
+                mark_of(&(it, sign_in, options))
+            }
+            (Inside::Thread | Inside::Artifact | Inside::Project, None, None) => mark_of(&it),
+            (Inside::Account | Inside::Settings, None, None) => mark_of(&(it, sign_in, to)),
+            (Inside::Thread | Inside::Artifact | Inside::Project, Some(page), None) => {
                 mark_of(&(it, page))
             }
-            (Inside::Account | Inside::Settings, Some(page)) => mark_of(&(it, sign_in, to, page)),
+            (Inside::Account | Inside::Settings, Some(page), None) => {
+                mark_of(&(it, sign_in, to, page))
+            }
+            (Inside::Thread | Inside::Artifact | Inside::Project, None, Some(options)) => {
+                mark_of(&(it, options))
+            }
+            (Inside::Account | Inside::Settings, None, Some(options)) => {
+                mark_of(&(it, sign_in, to, options))
+            }
+            (Inside::Thread | Inside::Artifact | Inside::Project, Some(page), Some(options)) => {
+                mark_of(&(it, page, options))
+            }
+            (Inside::Account | Inside::Settings, Some(page), Some(options)) => {
+                mark_of(&(it, sign_in, to, page, options))
+            }
         }
     }
 

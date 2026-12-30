@@ -221,17 +221,33 @@ impl Given {
         if !self.keeps_apart(view) {
             return self;
         }
-        if let About::Thread(its) = &mut self.about {
-            let kept = &trial.kept;
-            for (all, value) in [
-                (&mut its.notes, &kept.note),
-                (&mut its.choices, &kept.choice),
-            ] {
-                match value {
-                    Some(value) => drop(all.insert(self.id.clone(), value.clone())),
-                    None => drop(all.remove(&self.id)),
+        match &mut self.about {
+            About::Thread(its) => {
+                let kept = &trial.kept;
+                for (all, value) in [
+                    (&mut its.notes, &kept.note),
+                    (&mut its.choices, &kept.choice),
+                ] {
+                    match value {
+                        Some(value) => drop(all.insert(self.id.clone(), value.clone())),
+                        None => drop(all.remove(&self.id)),
+                    }
+                }
+                for value in its.options.values_mut() {
+                    *value = false;
                 }
             }
+            About::Project(its) => {
+                for value in its.options.values_mut() {
+                    *value = false;
+                }
+            }
+            About::Account(its) => {
+                for value in its.options.values_mut() {
+                    *value = false;
+                }
+            }
+            About::Artifact(_) => {}
         }
         self
     }

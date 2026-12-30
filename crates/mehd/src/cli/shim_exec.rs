@@ -48,7 +48,13 @@ pub fn run(name: String, args: Vec<OsString>) -> Result<()> {
 fn runs_its_own(name: &str, args: &[OsString], or_why: String) -> Result<()> {
     let path = std::env::var("PATH").unwrap_or_default();
     let its = shim::find_non_shim(&path, name).ok_or_else(|| CliError::usage(or_why))?;
-    Err(Command::new(its).args(args).exec().into())
+    let mut program = Command::new(its);
+    for (var, _) in std::env::vars_os() {
+        if var.to_string_lossy().starts_with("MEH_") {
+            program.env_remove(&var);
+        }
+    }
+    Err(program.args(args).exec().into())
 }
 
 fn started(run: Run, args: Vec<OsString>) -> Command {

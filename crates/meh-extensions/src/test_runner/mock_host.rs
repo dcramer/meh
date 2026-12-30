@@ -308,16 +308,12 @@ fn resolved_options(
     extension: &Extension,
     given: &BTreeMap<String, bool>,
 ) -> BTreeMap<String, bool> {
-    let mut out: BTreeMap<String, bool> = extension
+    extension
         .is
         .options
         .keys()
         .map(|key| (key.clone(), given.get(key).copied().unwrap_or(false)))
-        .collect();
-    for (key, value) in given {
-        out.entry(key.clone()).or_insert(*value);
-    }
-    out
+        .collect()
 }
 
 impl MockThread {

@@ -346,35 +346,57 @@ impl LocalDevice {
             None => NotChecked::Failed(why),
         })?;
         let mut checked = ready.check(name, &ours).await?;
-        let user_home = meh_daemon_common::home::home_folder().canonicalize().ok();
-        let meh_home = self.home().0.canonicalize().ok();
-        checked
-            .reads
-            .retain(|path| is_allowed_check_read(path, user_home.as_deref(), meh_home.as_deref()));
+        let state = self.state();
+        let user_home = resolved_home(meh_daemon_common::home::home_folder());
+        let meh_home = resolved_home(self.home().0.clone());
+        let filter_reads = |reads: &mut Vec<PathBuf>| {
+            reads.retain(|path| {
+                is_allowed_extension_read_path(
+                    path,
+                    user_home.as_deref(),
+                    meh_home.as_deref(),
+                    false,
+                )
+            });
+        };
+        filter_reads(&mut checked.reads);
+        sanitize_works_locked(&state, id, &mut checked.works);
         let locked = checked
             .works
             .locked()
-            .filter(|path| may_open_locked(id, path));
+            .filter(|path| may_open_locked(&state, id, path));
         let is_news = |path: &&Path| opens.as_deref() != Some(*path);
         if let Some(path) = locked.filter(is_news).map(Path::to_owned)
             && matches!(check_path(&path), GroupAccess::InGroup(_))
         {
             ready.opens = Some(path);
-            if let Ok(again) = ready.check(name, &ours).await
+            if let Ok(mut again) = ready.check(name, &ours).await
                 && again.works.locked() != ready.opens.as_deref()
             {
+                filter_reads(&mut again.reads);
+                sanitize_works_locked(&state, id, &mut again.works);
                 return Ok((again, ready.opens));
             }
         }
         let opens = opens
-            .filter(|path| may_open_locked(id, path))
+            .filter(|path| may_open_locked(&state, id, path))
             .filter(|path| checked.works.locked() != Some(path));
         Ok((checked, opens))
     }
 }
 
-pub(super) fn may_open_locked(id: &str, path: &Path) -> bool {
-    if meh_proto::extension::is_own(id) {
+pub(crate) fn resolved_home(path: PathBuf) -> Option<PathBuf> {
+    path.canonicalize()
+        .ok()
+        .or_else(|| path.is_absolute().then_some(path))
+}
+
+pub(super) fn may_open_locked(state: &meh_link::shared::State, id: &str, path: &Path) -> bool {
+    let is_from_meh = state
+        .extensions
+        .get(id)
+        .is_some_and(|kept| kept.origin() == meh_proto::extension::Origin::Meh);
+    if !is_from_meh {
         return false;
     }
     if !path.starts_with("/dev/") {
@@ -388,8 +410,32 @@ pub(super) fn may_open_locked(id: &str, path: &Path) -> bool {
     })
 }
 
-fn is_allowed_check_read(path: &Path, user_home: Option<&Path>, meh_home: Option<&Path>) -> bool {
-    const FORBIDDEN: [&str; 5] = ["/etc", "/private/etc", "/proc", "/sys", "/boot"];
+pub(super) fn sanitize_works_locked(state: &meh_link::shared::State, id: &str, works: &mut Works) {
+    if let Some(path) = works.locked()
+        && !may_open_locked(state, id, path)
+    {
+        match works {
+            Works::Ready { but: Some(lack) } => {
+                lack.fix.locked = None;
+            }
+            Works::Missing { fix, .. } => {
+                fix.locked = None;
+            }
+            Works::Ready { but: None } | Works::Unknown => {}
+        }
+    }
+}
+
+pub(crate) fn is_allowed_extension_read_path(
+    path: &Path,
+    user_home: Option<&Path>,
+    meh_home: Option<&Path>,
+    require_existing: bool,
+) -> bool {
+    const FORBIDDEN: [&str; 6] = ["/etc", "/private/etc", "/proc", "/sys", "/boot", "/run"];
+    let (Some(home), Some(meh)) = (user_home, meh_home) else {
+        return false;
+    };
     if !path.is_absolute()
         || path
             .components()
@@ -397,24 +443,24 @@ fn is_allowed_check_read(path: &Path, user_home: Option<&Path>, meh_home: Option
     {
         return false;
     }
-    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    if let Some(meh) = meh_home
-        && (meh.starts_with(&resolved) || resolved.starts_with(meh))
-    {
+    let resolved = match path.canonicalize() {
+        Ok(canonical) => canonical,
+        Err(_) if require_existing => return false,
+        Err(_) => path.to_path_buf(),
+    };
+    if meh.starts_with(&resolved) || resolved.starts_with(meh) {
         return false;
     }
-    if let Some(home) = user_home {
-        if home.starts_with(&resolved) {
+    if home.starts_with(&resolved) {
+        return false;
+    }
+    if let Ok(rel) = resolved.strip_prefix(home) {
+        let first = rel
+            .components()
+            .next()
+            .and_then(|part| part.as_os_str().to_str());
+        if first.is_some_and(|name| name.starts_with('.') && name != ".local") {
             return false;
-        }
-        if let Ok(rel) = resolved.strip_prefix(home) {
-            let first = rel
-                .components()
-                .next()
-                .and_then(|part| part.as_os_str().to_str());
-            if first.is_some_and(|name| name.starts_with('.') && name != ".local") {
-                return false;
-            }
         }
     }
     let is_dev = resolved.starts_with("/dev")
@@ -540,5 +586,55 @@ mod tests {
             let its = fs::read_to_string(root.join("server.mjs")).unwrap();
             assert_eq!(its.len(), 1 << 16);
         }
+    }
+
+    #[test]
+    fn may_open_locked_allows_bundled_dev_paths_and_rejects_third_party_or_non_dev() {
+        let mut state = meh_link::shared::State::default();
+        let bundled_pkg = Package {
+            release: Some("0.5.0".to_owned()),
+            ..Package::new(
+                r#"{"name":"android-emulator","description":"A","extensions":{"tools.meh":{"api":21,"name":"Android"}}}"#,
+                "",
+            )
+        };
+        let third_party_pkg = Package::new(
+            r#"{"name":"third","description":"T","extensions":{"tools.meh":{"api":21,"name":"Third"}}}"#,
+            "",
+        );
+        state.extensions.insert(
+            "own:android-emulator".to_owned(),
+            meh_proto::extension::InstalledExtension::without_files(&bundled_pkg),
+        );
+        state.extensions.insert(
+            "own:third".to_owned(),
+            meh_proto::extension::InstalledExtension::without_files(&third_party_pkg),
+        );
+        assert!(may_open_locked(
+            &state,
+            "own:android-emulator",
+            Path::new("/dev/kvm")
+        ));
+        assert!(!may_open_locked(
+            &state,
+            "own:android-emulator",
+            Path::new("/var/run/docker.sock")
+        ));
+        assert!(!may_open_locked(
+            &state,
+            "own:android-emulator",
+            Path::new("/dev/../etc/shadow")
+        ));
+        assert!(!may_open_locked(&state, "own:third", Path::new("/dev/kvm")));
+        let mut works = Works::Missing {
+            what: "docker".to_owned(),
+            fix: meh_proto::extension::Fix {
+                setup: None,
+                command: None,
+                locked: Some(PathBuf::from("/var/run/docker.sock")),
+            },
+        };
+        sanitize_works_locked(&state, "own:third", &mut works);
+        assert_eq!(works.locked(), None);
     }
 }

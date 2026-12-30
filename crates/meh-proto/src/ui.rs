@@ -850,7 +850,6 @@ impl View {
             }
             Self::Rows { rows, .. } => {
                 for row in rows {
-                    row.destination = None;
                     row.buttons.retain(keep);
                 }
             }
@@ -1618,6 +1617,9 @@ mod tests {
         };
         assert_eq!(view.mistake(), None);
         assert_eq!(view.destinations().len(), 3);
+        let mut prompts_only = view.clone();
+        prompts_only.strip_prompts();
+        assert_eq!(prompts_only.destinations().len(), 3);
         view.strip_destinations();
         assert_eq!(view.destinations().len(), 0);
 

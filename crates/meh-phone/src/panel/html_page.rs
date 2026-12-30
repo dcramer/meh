@@ -150,18 +150,22 @@ impl HtmlView {
 
     fn close(&mut self) -> Option<Value> {
         self.source = None;
-        self.host.set_covered(false);
         self.host.unload();
-        self.confirmation
+        let dismissed = self
+            .confirmation
             .take_if(|its| its.from_html)
-            .map(|_| json!({"heard": "confirm_html_action"}))
+            .map(|_| json!({"heard": "confirm_html_action"}));
+        self.host.set_covered(self.confirmation.is_some());
+        dismissed
     }
 
     pub fn dismiss_native_confirmation(&mut self) -> Option<Value> {
-        self.host.set_covered(false);
-        self.confirmation
+        let dismissed = self
+            .confirmation
             .take_if(|its| !its.from_html)
-            .map(|_| json!({"heard": "confirm_html_action"}))
+            .map(|_| json!({"heard": "confirm_html_action"}));
+        self.host.set_covered(self.confirmation.is_some());
+        dismissed
     }
 
     pub fn confirm(
