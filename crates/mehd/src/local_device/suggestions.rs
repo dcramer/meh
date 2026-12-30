@@ -6,7 +6,7 @@ use crate::{
 use meh_daemon_common::{formatting::error_string, thread_validation::ThreadValidationError};
 use meh_link::{
     api::{StartThread, SuggestionAct, ancestors, threads::MOST_LEVELS_BELOW, worker_rpc},
-    habitat::{HabitatKind, Wanted},
+    habitat::{HabitatKind, HabitatRequirement},
     placement,
     rpc::RpcError,
     shared::Where,
@@ -142,7 +142,8 @@ impl LocalDevice {
             true => HabitatKind::Sandbox,
             false => HabitatKind::Worktree,
         };
-        let habitat = Wanted::AtLeast(least).on(&self.state(), target, self.own());
+        let habitat =
+            HabitatRequirement::AtLeast(least).resolve_for(&self.state(), target, self.own());
         let id = worker
             .planned_start(thread, &key, person)
             .await

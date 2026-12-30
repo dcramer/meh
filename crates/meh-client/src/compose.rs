@@ -15,7 +15,7 @@ use meh_link::{
         agents::{self, Presence},
         profiles::Room,
     },
-    habitat::{HabitatKind, Wanted},
+    habitat::{HabitatKind, HabitatRequirement},
     placement, recent_defaults,
     shared::{PromptSource, State, Where},
 };
@@ -560,7 +560,7 @@ pub fn starts_in(index: &Index, target: impl Into<ThreadTarget>) -> String {
 
 pub fn signs_in_on(
     index: &Index,
-    placing: (ThreadTarget, Wanted),
+    placing: (ThreadTarget, HabitatRequirement),
     profile: ProfileId,
     model: &str,
     on: &Where,
@@ -632,7 +632,7 @@ pub fn notice(
         }
     }
     if placement::has_checkout(info?, target) {
-        let is_in_one = index.state.habitat_on(target, worker?) == HabitatKind::Sandbox;
+        let is_in_one = index.state.effective_habitat(target, worker?) == HabitatKind::Sandbox;
         return is_in_one.then(|| "Runs in a sandbox.".to_owned());
     }
     Some(match on {
@@ -851,7 +851,7 @@ mod tests {
             threads::ThreadsThere,
         },
         disruption::would_stop,
-        habitat::Sandboxes,
+        habitat::SandboxAvailability,
         keys::DeviceKey,
         pairing::DeviceKind,
         placement::PlacementErrorKind,
@@ -1592,7 +1592,7 @@ mod tests {
         info.agents.profiles.insert(claude);
         info.agents.installed = vec![Harness::ClaudeCode.name().into()];
         let mac = add_computer(&mut bench, "mac", info.clone());
-        info.habitats.sandboxes = Some(Sandboxes::Ready);
+        info.habitats.sandboxes = Some(SandboxAvailability::Ready);
         info.habitats.signed_in_for_sandboxes.insert(claude);
         info.tags.insert("gpu".into());
         let linux = add_computer(&mut bench, "linux", info);
@@ -1681,7 +1681,7 @@ mod tests {
                 profile: Some(claude),
                 ..Start::default()
             };
-            let as_picked = (project.into(), Wanted::AS_PICKED);
+            let as_picked = (project.into(), HabitatRequirement::DEFAULT);
             let refused = signs_in_on(&bench.index, as_picked, claude, "", &on).err();
             (notice(&bench.index, project, &start), refused)
         };

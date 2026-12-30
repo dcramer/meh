@@ -16,7 +16,7 @@ use super::{
     updates::UpdateThere,
 };
 use crate::{
-    habitat::HabitatsThere, hardware::Hardware, release::BuildNumber, system_load::LoadReport,
+    habitat::WorkerHabitats, hardware::Hardware, release::BuildNumber, system_load::LoadReport,
 };
 use meh_proto::{
     extension::API,
@@ -173,7 +173,7 @@ pub struct WorkerInfo {
     #[serde(flatten)]
     pub update: UpdateThere,
     #[serde(flatten)]
-    pub habitats: HabitatsThere,
+    pub habitats: WorkerHabitats,
     #[serde(flatten)]
     pub spaces: SpacesThere,
 }

@@ -70,8 +70,8 @@ fn starts_like(
         return Err(refused(NOT_IN_A_PROJECT));
     }
     let choice = listed.summary.choice.clone();
-    let wanted = index.split_off_from(thread);
-    let habitat = wanted.on(&index.state, target, listed.worker);
+    let wanted = index.inherited_habitat(thread);
+    let habitat = wanted.resolve_for(&index.state, target, listed.worker);
     let picked = placement::pick_in_or_wait_for_a_sign_in(
         index,
         (target, wanted),

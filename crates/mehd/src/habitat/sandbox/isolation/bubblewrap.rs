@@ -9,7 +9,7 @@ use crate::{
     timed_command::output_within,
 };
 use meh_daemon_common::{host_environment, private, temp_dir::TempDir};
-use meh_link::habitat::WhyNot;
+use meh_link::habitat::SandboxUnavailable;
 use meh_proto::id::ThreadId;
 use rustix::{
     fs::{MemfdFlags, memfd_create},
@@ -71,18 +71,18 @@ const INSTALL_COMMANDS: [(&str, &str); 4] = [
     ("/usr/bin/zypper", "sudo zypper install -y bubblewrap"),
 ];
 
-fn lacks_userns_permission() -> WhyNot {
-    WhyNot {
-        why: "Run this there once. It needs your password".to_owned(),
+fn lacks_userns_permission() -> SandboxUnavailable {
+    SandboxUnavailable {
+        reason: "Run this there once. It needs your password".to_owned(),
         command: Some(APPARMOR_FIX_COMMAND.to_owned()),
     }
 }
 
-fn lacks_bubblewrap_binary() -> WhyNot {
+fn lacks_bubblewrap_binary() -> SandboxUnavailable {
     let mut installers = INSTALL_COMMANDS.iter();
     let installer = installers.find(|(bin, _)| Path::new(bin).exists());
-    WhyNot {
-        why: "It needs bubblewrap, which installs with your password".to_owned(),
+    SandboxUnavailable {
+        reason: "It needs bubblewrap, which installs with your password".to_owned(),
         command: installer.map(|(_, command)| (*command).to_owned()),
     }
 }
@@ -318,14 +318,14 @@ impl IsolationBackend for Bubblewrap {
         "--room"
     }
 
-    fn check_available(&self) -> Reply<'_, (), WhyNot> {
+    fn check_available(&self) -> Reply<'_, (), SandboxUnavailable> {
         Box::pin(async {
             if host_environment::is_wsl() {
                 return Err("Sandboxes don't work in WSL yet".into());
             }
-            let to_why_not = |error: io::Error| WhyNot::from(error.to_string());
-            let temp_dir = TempDir::new().map_err(to_why_not)?;
-            let spec = minimal_sandbox_spec(&temp_dir).map_err(to_why_not)?;
+            let to_unavailable = |error: io::Error| SandboxUnavailable::from(error.to_string());
+            let temp_dir = TempDir::new().map_err(to_unavailable)?;
+            let spec = minimal_sandbox_spec(&temp_dir).map_err(to_unavailable)?;
             let mut command = std::process::Command::new(BWRAP_BIN);
             command
                 .args(build_bwrap_args(&spec, &self.home))
@@ -333,7 +333,7 @@ impl IsolationBackend for Bubblewrap {
                 .stdin(Stdio::null());
             let probe = move || output_within(BWRAP_TIMEOUT, &mut command);
             let output = meh_telemetry::blocking(probe).await;
-            let output = output.map_err(|error| WhyNot::from(error.to_string()))?;
+            let output = output.map_err(|error| SandboxUnavailable::from(error.to_string()))?;
             let output = output.ok_or("bubblewrap doesn't answer")?;
             let output = output.map_err(|_| lacks_bubblewrap_binary())?;
             if output.status.code().is_none() {

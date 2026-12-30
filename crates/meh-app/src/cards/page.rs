@@ -226,7 +226,7 @@ impl PageCard {
         cx: &mut Context<Shell>,
     ) -> Option<Self> {
         let live = args.hub.read(cx).live()?;
-        let lives_in = args.hub.read(cx).index.lives_in(thread);
+        let lives_in = args.hub.read(cx).index.thread_habitat(thread);
         let only_leads_out = lives_in != Some(HabitatKind::Worktree);
         let entity =
             cx.new(|cx| PageView::new(live, args.hub, thread, url, only_leads_out, window, cx));

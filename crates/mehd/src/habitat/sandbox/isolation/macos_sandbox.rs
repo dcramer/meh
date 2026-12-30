@@ -17,7 +17,7 @@ use crate::{
 use guard::GuardState;
 use macos_paths::MacosPaths;
 use meh_daemon_common::ports::takes_connections;
-use meh_link::habitat::WhyNot;
+use meh_link::habitat::SandboxUnavailable;
 use port_block::PortBlock;
 use state::MacosSandboxState;
 use std::{
@@ -189,7 +189,7 @@ impl IsolationBackend for MacosSandbox {
         "--on-stdin"
     }
 
-    fn check_available(&self) -> Reply<'_, (), WhyNot> {
+    fn check_available(&self) -> Reply<'_, (), SandboxUnavailable> {
         Box::pin(async { Ok(self.run_self_test().await?) })
     }
 

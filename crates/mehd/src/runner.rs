@@ -31,7 +31,7 @@ use meh_daemon_common::{formatting::error_string, ports::takes_connections};
 use meh_harness::OnDevice;
 use meh_link::{
     api::{Drew, InTurn, Input, Open, Said, ScreenRef, Takes},
-    habitat::WhyNot,
+    habitat::SandboxUnavailable,
     pairing::Bytes,
     release::Version,
 };
@@ -294,7 +294,7 @@ pub trait Runtime: Send + Sync {
     fn probe_local_port(&self, _thread: ThreadId, port: u16) -> Result<bool, String> {
         Ok(takes_connections(port))
     }
-    fn check_sandboxes_available(&self) -> Reply<'_, (), WhyNot> {
+    fn check_sandboxes_available(&self) -> Reply<'_, (), SandboxUnavailable> {
         Box::pin(async { Err("this device can't make sandboxes".into()) })
     }
     fn sandbox_request(

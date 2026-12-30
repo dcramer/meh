@@ -314,7 +314,7 @@ pub async fn start(
         let is = Asked {
             device,
             harness,
-            habitat: habitat.unwrap_or_else(|| index.sign_in_lacks(device, profile)),
+            habitat: habitat.unwrap_or_else(|| index.missing_sign_in_habitat(device, profile)),
         };
         let has_it = index
             .workers

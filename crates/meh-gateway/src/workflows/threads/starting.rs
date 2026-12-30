@@ -24,7 +24,7 @@ use meh_link::{
         Commits, GatewayRequest, HeldMessage, Index, StartThread, Starting, WorkerInfo, agents,
         file_transfer::FileBundle, gateway_rpc, threads::StartedThread,
     },
-    habitat::{HabitatKind, Wanted},
+    habitat::{HabitatKind, HabitatRequirement},
     placement::{self, PlacementError, PlacementErrorKind, PlacementRequest},
     rpc::{RpcError, RpcErrorKind, read},
     shared::Where,
@@ -56,19 +56,23 @@ fn placing(view: &View, start: &StartThread) -> Result<PlacementRequest> {
     })
 }
 
-fn wanted(view: &View, start: &StartThread) -> Result<Wanted> {
+fn wanted(view: &View, start: &StartThread) -> Result<HabitatRequirement> {
     let (index, starts) = (view.index(), &view.mine::<threads::State>().starts);
-    let its = |thread| index.lives_in(thread).or_else(|| starts.lives_in(thread));
+    let its = |thread| {
+        index
+            .thread_habitat(thread)
+            .or_else(|| starts.lives_in(thread))
+    };
     if let Some(known) = its(start.id) {
-        return Ok(Wanted::Exactly(known));
+        return Ok(HabitatRequirement::Exactly(known));
     }
     match start.parent {
-        Some(_) if is_below_another_project(index, start) => Ok(Wanted::AS_PICKED),
+        Some(_) if is_below_another_project(index, start) => Ok(HabitatRequirement::DEFAULT),
         Some(above) => {
-            let its = its(above).map(Wanted::Exactly);
+            let its = its(above).map(HabitatRequirement::Exactly);
             its.ok_or_else(|| RpcError::from(NOT_THERE_YET).into())
         }
-        None => Ok(start.wants()),
+        None => Ok(start.habitat_requirement()),
     }
 }
 
@@ -99,7 +103,11 @@ fn places(
         }
     };
     let placing = placing(&view, &start)?;
-    let habitat_on = |device| placing.habitat.on(&index.state, start.target, device);
+    let habitat_on = |device| {
+        placing
+            .habitat
+            .resolve_for(&index.state, start.target, device)
+    };
     let (device, habitat) = match known {
         Some(device) => {
             if listed.is_none() {
@@ -253,7 +261,7 @@ async fn starts_or_waits(
             return Ok(None);
         }
         let least = placement::surely_lives_in(view.index(), start.target, &start.on);
-        Ok::<_, GatewayError>(Some(wanted(&view, &start)?.given(least)))
+        Ok::<_, GatewayError>(Some(wanted(&view, &start)?.resolve(least)))
     })?;
     let Some(habitat) = habitat else {
         return Ok(None);
@@ -346,7 +354,8 @@ pub fn waits_for_a_check(view: &View, start: &StartThread) -> bool {
         return false;
     };
     let state = &view.index().state;
-    let is_for_one = |id: &DeviceId| wanted.on(state, start.target, *id) == HabitatKind::Sandbox;
+    let is_for_one =
+        |id: &DeviceId| wanted.resolve_for(state, start.target, *id) == HabitatKind::Sandbox;
     let mut workers = view.index().workers.iter();
     let is_checking = |(id, info): (&DeviceId, &WorkerInfo)| {
         let checks_for_sandboxes = info.is_checking_for_sandboxes() && is_for_one(id);

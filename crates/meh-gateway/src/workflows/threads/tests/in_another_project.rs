@@ -2,7 +2,7 @@ use super::{habitats::says, *};
 use crate::workflows::for_agents::{self, AgentGateway};
 use meh_link::{
     api::{Finished, WorkerRequest, worker_rpc},
-    habitat::{HabitatKind, Sandboxes},
+    habitat::{HabitatKind, SandboxAvailability},
     rpc::read,
 };
 use meh_proto::event::Sender;
@@ -153,7 +153,7 @@ async fn it_gets_the_sandbox_that_its_project_uses() {
         profiles.next().unwrap().account = Account::key("sk-1234");
     });
     keyed.unwrap();
-    says(&its.home, &its.home.near, Sandboxes::Ready);
+    says(&its.home, &its.home.near, SandboxAvailability::Ready);
     let _started = its.starts();
     let is_in_one = |what: &GatewayRequest| {
         let GatewayRequest::StartInSandbox(gateway_rpc::StartInSandbox { start }) = what else {

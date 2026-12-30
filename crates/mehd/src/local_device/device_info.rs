@@ -8,7 +8,7 @@ use meh_link::{
         extensions::{ExtensionThere, ExtensionsThere},
         spaces::SpacesThere,
     },
-    habitat::{HabitatsThere, Sandboxes},
+    habitat::{SandboxAvailability, WorkerHabitats},
     hardware::Hardware,
 };
 use std::collections::BTreeMap;
@@ -38,9 +38,9 @@ impl DeviceInfo {
             wsl: host_environment::wsl_info(),
             hardware: Some(hardware),
             to_stay_on: service::to_stay_on(),
-            habitats: HabitatsThere {
-                sandboxes: Some(Sandboxes::Checking),
-                ..HabitatsThere::default()
+            habitats: WorkerHabitats {
+                sandboxes: Some(SandboxAvailability::Checking),
+                ..WorkerHabitats::default()
             },
             projects: ProjectsThere {
                 clones_to: Some(clones_to),

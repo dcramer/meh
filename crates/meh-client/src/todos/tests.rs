@@ -7,7 +7,7 @@ use meh_link::{
         skill_sources::{Review, SkillSource, SourceSkill, ToReview},
         updates::{Act, UpdateState},
     },
-    habitat::{HabitatKind, Sandboxes},
+    habitat::{HabitatKind, SandboxAvailability},
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{Connector, Device, McpServer, Profile, ProjectScope, SkillOrigin, Skills},
@@ -175,7 +175,7 @@ fn an_account_is_one_row_that_only_says_where_if_that_isnt_clear() {
     inside.index.state.habitat = HabitatKind::Sandbox;
     let atlas = inside.devices[0];
     let info = inside.index.workers.get_mut(&atlas).unwrap();
-    info.habitats.sandboxes = Some(Sandboxes::Ready);
+    info.habitats.sandboxes = Some(SandboxAvailability::Ready);
     info.agents.profiles = inside.index.state.profiles.keys().copied().collect();
     let words = "Claude isn't signed in for sandboxes on atlas";
     assert_eq!(inside.says(), said(&[(words, "Sign in")]));

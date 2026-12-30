@@ -1293,7 +1293,7 @@ impl ClientState {
     ) -> Option<MessageId> {
         let gateway = self.link.as_ref()?.paired().gateway;
         let shown = shown_to_live_in(&self.index, &start);
-        start.habitat = Some(start.wants().given(shown));
+        start.habitat = Some(start.habitat_requirement().resolve(shown));
         self.has_changed = true;
         let written = written.into();
         let origin = written.origin.clone();

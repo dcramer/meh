@@ -1,7 +1,7 @@
 use crate::{connectors, formatting, harness::shown};
 use meh_link::{
     api::{Index, profiles::SignedInAccount, sign_ins::SignInTo},
-    habitat::{HabitatKind, is_signed_in_on, suits_device},
+    habitat::{HabitatKind, is_signed_in_on, validate_device_habitat},
     placement,
     shared::Profile,
 };
@@ -81,7 +81,7 @@ pub fn not_signed_in(index: &Index, to: SignInTo) -> String {
     match to {
         SignInTo::Profile { profile, .. } if let Some(why) = key_refused(index, profile) => why,
         SignInTo::Profile { profile, on } => {
-            let what = match on.map(|on| index.sign_in_lacks(on, profile)) {
+            let what = match on.map(|on| index.missing_sign_in_habitat(on, profile)) {
                 Some(HabitatKind::Sandbox) => " for sandboxes",
                 _ => "",
             };
@@ -107,7 +107,7 @@ pub fn lacks(
     device: DeviceId,
     profile: ProfileId,
 ) -> Option<HabitatKind> {
-    suits_device(index, kind, device).ok()?;
+    validate_device_habitat(index, kind, device).ok()?;
     (!is_signed_in_on(index, kind, device, profile)).then_some(kind)
 }
 
@@ -115,7 +115,8 @@ pub fn lacks(
 mod tests {
     use super::*;
     use meh_link::{
-        api::WorkerInfo, habitat::Sandboxes, keys::DeviceKey, pairing::DeviceKind, shared::Device,
+        api::WorkerInfo, habitat::SandboxAvailability, keys::DeviceKey, pairing::DeviceKind,
+        shared::Device,
     };
     use meh_proto::profile::Harness;
 
@@ -157,7 +158,7 @@ mod tests {
         assert_eq!(not_signed_in(&index, to), "Not signed in on atlas");
         index.state.habitat = HabitatKind::Sandbox;
         let info = index.workers.get_mut(&on).unwrap();
-        info.habitats.sandboxes = Some(Sandboxes::Ready);
+        info.habitats.sandboxes = Some(SandboxAvailability::Ready);
         info.agents.profiles.insert(profile);
         let words = not_signed_in(&index, to);
         assert_eq!(words, "Not signed in for sandboxes on atlas");

@@ -8,7 +8,7 @@ use crate::{
     habitat::{LivesIn, Worktree, measured},
     runner::multi_runtime::{SandboxHandle, SandboxProvider},
 };
-use meh_link::habitat::WhyNot;
+use meh_link::habitat::SandboxUnavailable;
 use meh_proto::id::ThreadId;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -68,7 +68,7 @@ impl LocalSandboxProvider {
 }
 
 impl SandboxProvider for LocalSandboxProvider {
-    fn check_available(&self) -> Reply<'_, (), WhyNot> {
+    fn check_available(&self) -> Reply<'_, (), SandboxUnavailable> {
         self.config.isolation.check_available()
     }
 

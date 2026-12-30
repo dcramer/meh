@@ -55,8 +55,8 @@ impl Shell {
     ) -> Option<HabitatKind> {
         let index = &self.hub.read(cx).index;
         let kind = match self.at {
-            At::Thread(thread) => index.lives_in(thread)?,
-            At::New(Some(project)) => index.state.habitat_on(project, device),
+            At::Thread(thread) => index.thread_habitat(thread)?,
+            At::New(Some(project)) => index.state.effective_habitat(project, device),
             _ => return None,
         };
         sign_ins::lacks(index, kind, device, profile)

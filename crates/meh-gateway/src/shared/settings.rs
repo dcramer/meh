@@ -649,8 +649,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
     let basic_telemetry = state
         .no_basic_telemetry
         .then(|| only(BASIC_TELEMETRY, json(&BasicTelemetry { off: true })));
-    let habitat =
-        (!habitat.is_the_usual()).then(|| only(HABITAT, json(&Habitat { kind: *habitat })));
+    let habitat = (!habitat.is_default()).then(|| only(HABITAT, json(&Habitat { kind: *habitat })));
     let is_set = state.diagnostics != Diagnostics::default();
     let diagnostics = is_set.then(|| only(DIAGNOSTICS, json(&state.diagnostics)));
     let agents_wanted =

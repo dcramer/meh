@@ -17,7 +17,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{StartThread, sign_ins::SignInTo},
-    habitat::{self, Wanted},
+    habitat::{self, HabitatRequirement},
     placement,
     shared::PromptSource,
 };
@@ -226,9 +226,9 @@ impl Shell {
             );
             return false;
         }
-        let kind = hub.index.lives_in(thread).unwrap_or_default();
+        let kind = hub.index.thread_habitat(thread).unwrap_or_default();
         if !waits_on_the_gateway && !habitat::is_signed_in_on(&hub.index, kind, worker, profile) {
-            if let Err(why) = habitat::suits_device(&hub.index, kind, worker) {
+            if let Err(why) = habitat::validate_device_habitat(&hub.index, kind, worker) {
                 self.cant(sentence(&why), cx);
                 return false;
             }
@@ -341,7 +341,7 @@ impl Shell {
             return self.cant("Choose a device to run this on.", cx);
         };
         let index = &self.hub.read(cx).index;
-        let wanted = (target, Wanted::AS_PICKED);
+        let wanted = (target, HabitatRequirement::DEFAULT);
         let signs_in_on = compose::signs_in_on(index, wanted, profile, &choice.model, &on);
         let signs_in_on = match signs_in_on {
             Ok(signs_in_on) => signs_in_on,

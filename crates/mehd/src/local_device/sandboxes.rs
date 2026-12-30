@@ -6,7 +6,7 @@ use crate::{
 };
 use meh_daemon_common::{files::ONLY_YOU, formatting::error_string, native_agents::uses_adapter};
 use meh_link::{
-    habitat::{HabitatsThere, Sandboxes},
+    habitat::{SandboxAvailability, WorkerHabitats},
     shared::{Profile, State},
 };
 use meh_proto::{
@@ -166,8 +166,8 @@ impl LocalDevice {
         Ok((restrict_macos_keychain_lookups(command), environment))
     }
 
-    pub(super) fn habitats(&self, held: &Held) -> HabitatsThere {
-        HabitatsThere {
+    pub(super) fn habitats(&self, held: &Held) -> WorkerHabitats {
+        WorkerHabitats {
             signed_in_for_sandboxes: self.signed_in_for_sandboxes(held),
             ..held.device_info.current().habitats.clone()
         }
@@ -175,8 +175,10 @@ impl LocalDevice {
 
     async fn sees_if_it_can_run_sandboxes(&self) -> bool {
         let can = self.0.runtime.check_sandboxes_available().await;
-        let can = can.map_or_else(Sandboxes::Refused, |()| Sandboxes::Ready);
-        let is_ready = can == Sandboxes::Ready;
+        let can = can.map_or_else(SandboxAvailability::Unavailable, |()| {
+            SandboxAvailability::Ready
+        });
+        let is_ready = can == SandboxAvailability::Ready;
         self.set_info(|info| info.habitats.sandboxes = Some(can));
         is_ready
     }
@@ -338,10 +340,10 @@ mod tests {
         let local_device = test_worker::local_device(&folder);
         assert_eq!(
             local_device.info().habitats.sandboxes,
-            Some(Sandboxes::Checking)
+            Some(SandboxAvailability::Checking)
         );
         assert!(!local_device.sees_if_it_can_run_sandboxes().await);
-        let refused = Sandboxes::Refused("this device can't make sandboxes".into());
+        let refused = SandboxAvailability::Unavailable("this device can't make sandboxes".into());
         assert_eq!(local_device.info().habitats.sandboxes, Some(refused));
     }
 }

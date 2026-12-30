@@ -13,7 +13,7 @@ use meh_link::{
         Index, LastHere, News, OnScreen, Why,
         profiles::{AgentSignIn as Listed, AgentSignInIs},
     },
-    habitat::Sandboxes,
+    habitat::SandboxAvailability,
     tls::GatewayCertificate,
 };
 use meh_proto::{
@@ -747,7 +747,7 @@ fn a_new_thread_starts_and_asks_for_the_sign_in_it_waits_for() {
         index.workers.get_mut(&own).expect("atlas").online = false;
         index.workers.get_mut(&first).expect("first").online = false;
         for info in index.workers.values_mut() {
-            info.habitats.sandboxes = Some(Sandboxes::Ready);
+            info.habitats.sandboxes = Some(SandboxAvailability::Ready);
         }
     });
     bench.ask(json!({"ask": "compose", "project": project}));

@@ -203,7 +203,7 @@ impl ExtensionViewModel {
             let mut workers = index.workers.iter();
             workers.any(|(device, info)| {
                 could_run(index, *device, *id)
-                    && (info.is_signed_in_somehow(*id) || gets_its_key(index, *device, *id))
+                    && (info.is_signed_in_any_habitat(*id) || gets_its_key(index, *device, *id))
             })
         });
         let first = ready

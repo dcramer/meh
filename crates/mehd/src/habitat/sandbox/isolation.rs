@@ -12,7 +12,7 @@ pub use toolchains::{host_toolchain_dirs, rustup_home_env};
 
 use super::{egress_proxy::ProxyListener, layout::SandboxLayout};
 use crate::{adapter::Reply, processes::Environment};
-use meh_link::habitat::WhyNot;
+use meh_link::habitat::SandboxUnavailable;
 use std::{ffi::OsString, io, os::fd::OwnedFd, path::PathBuf, sync::Arc};
 
 pub struct SandboxSpec {
@@ -57,7 +57,7 @@ pub fn restrict_macos_keychain_lookups(command: Vec<String>) -> Vec<String> {
 
 pub trait IsolationBackend: Send + Sync {
     fn runner_mode_flag(&self) -> &'static str;
-    fn check_available(&self) -> Reply<'_, (), WhyNot>;
+    fn check_available(&self) -> Reply<'_, (), SandboxUnavailable>;
     fn bind_proxy(&self, layout: &SandboxLayout) -> io::Result<ProxyBinding>;
     fn rewrite_path(&self, layout: &SandboxLayout, read_paths: &[PathBuf], path: String) -> String;
     fn temp_dir(&self, layout: &SandboxLayout) -> PathBuf;

@@ -14,7 +14,7 @@ use meh_link::api::{
     threads::{PinThread, StartedThread},
 };
 use meh_link::{
-    habitat::{HabitatKind, Sandboxes},
+    habitat::{HabitatKind, SandboxAvailability},
     hardware::Hardware,
 };
 use meh_proto::{content::words, extension::SINCE_AGENTS};
@@ -679,7 +679,7 @@ async fn a_thread_that_waits_keeps_the_habitat_it_was_written_for() {
     let mut queue = Queue::while_all_are_off();
     uses_sandboxes(&queue.home);
     queue.near_is_back();
-    says(&queue.home, &queue.home.near, Sandboxes::Checking);
+    says(&queue.home, &queue.home.near, SandboxAvailability::Checking);
     queue.home.is_off();
     assert_eq!(queue.starts_it().await.unwrap().device, None);
     let its = |queue: &Queue| queue.starting().and_then(|its| its.start.habitat);
@@ -695,7 +695,7 @@ async fn a_thread_that_waits_keeps_the_habitat_it_was_written_for() {
     meh_testing::comes_to_rest().await;
     assert!(queue.home.near.wasnt_asked(is_about_it));
     assert_eq!(its(&queue), Some(HabitatKind::Sandbox), "it still waits");
-    says(&queue.home, &queue.home.near, Sandboxes::Ready);
+    says(&queue.home, &queue.home.near, SandboxAvailability::Ready);
     let came = start_comes(&mut queue.home.near).await;
     assert_eq!(came.start.habitat, Some(HabitatKind::Sandbox));
 }

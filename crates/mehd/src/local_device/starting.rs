@@ -9,7 +9,7 @@ use crate::{
 use meh_daemon_common::{files::CanSee, formatting::error_string};
 use meh_link::{
     api::{Commits, StartThread, file_transfer::FileBundle, gateway_rpc},
-    habitat::{HabitatKind, could_be_in, could_be_without_code},
+    habitat::{HabitatKind, validate_non_code_habitat, validate_project_habitat},
     placement::{self, NOT_IN_A_PROJECT},
     rpc::RpcError,
     shared::shares,
@@ -100,8 +100,8 @@ impl LocalDevice {
         self.may_run_in(group)?;
         let habitat = start.habitat.ok_or(NOBODY_SAID_WHERE)?;
         match project {
-            Some(project) => could_be_in(habitat, project)?,
-            None => could_be_without_code(habitat, "a chat")?,
+            Some(project) => validate_project_habitat(habitat, project)?,
+            None => validate_non_code_habitat(habitat, "a chat")?,
         }
         if let Some(harness) = self.0.catalog.harness(start.profile)
             && self.0.catalog.agents().is_some()
@@ -231,7 +231,7 @@ impl LocalDevice {
     ) -> Result<NewSandbox, String> {
         self.model_service_for_profile(profile)?;
         let can = self.0.runtime.check_sandboxes_available().await;
-        can.map_err(|its| its.why)?;
+        can.map_err(|its| its.reason)?;
         let home = &self.0.home;
         Ok(NewSandbox {
             layout: SandboxLayout::for_thread(&home.sandboxes(), thread),

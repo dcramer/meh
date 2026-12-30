@@ -95,7 +95,7 @@ impl Shell {
                 target.project().map(At::Project),
             )
         });
-        let is_in_one = index.lives_in(thread) == Some(HabitatKind::Sandbox);
+        let is_in_one = index.thread_habitat(thread) == Some(HabitatKind::Sandbox);
         let room = is_in_one.then(|| {
             div()
                 .id("in-a-sandbox")

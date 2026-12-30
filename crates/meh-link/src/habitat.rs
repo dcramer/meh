@@ -25,7 +25,7 @@ pub enum HabitatKind {
 impl HabitatKind {
     pub const ALL: [Self; 2] = [Self::Worktree, Self::Sandbox];
 
-    pub fn is_the_usual(&self) -> bool {
+    pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
 
@@ -37,7 +37,7 @@ impl HabitatKind {
         }
     }
 
-    pub fn about(self) -> &'static str {
+    pub fn description(self) -> &'static str {
         match self {
             Self::Worktree => "It can reach everything you can.",
             Self::Sandbox => "Only its own files, and the internet.",
@@ -52,72 +52,77 @@ impl HabitatKind {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
-pub enum Sandboxes {
+pub enum SandboxAvailability {
     Checking,
     Ready,
-    Refused(WhyNot),
+    #[serde(rename = "refused")]
+    Unavailable(SandboxUnavailable),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyNot {
-    pub why: String,
+pub struct SandboxUnavailable {
+    #[serde(rename = "why")]
+    pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
 }
 
-impl From<String> for WhyNot {
-    fn from(why: String) -> Self {
-        Self { why, command: None }
+impl From<String> for SandboxUnavailable {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            command: None,
+        }
     }
 }
 
-impl From<&str> for WhyNot {
-    fn from(why: &str) -> Self {
-        why.to_owned().into()
+impl From<&str> for SandboxUnavailable {
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct HabitatsThere {
+pub struct WorkerHabitats {
     #[serde(
         deserialize_with = "lenient_de::if_known",
         skip_serializing_if = "Option::is_none"
     )]
-    pub sandboxes: Option<Sandboxes>,
+    pub sandboxes: Option<SandboxAvailability>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub signed_in_for_sandboxes: BTreeSet<ProfileId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wanted {
+pub enum HabitatRequirement {
     Exactly(HabitatKind),
     AtLeast(HabitatKind),
 }
 
-impl Wanted {
-    pub const AS_PICKED: Self = Self::AtLeast(HabitatKind::Worktree);
+impl HabitatRequirement {
+    pub const DEFAULT: Self = Self::AtLeast(HabitatKind::Worktree);
 
-    pub fn given(self, picked: HabitatKind) -> HabitatKind {
+    pub fn resolve(self, picked: HabitatKind) -> HabitatKind {
         match self {
             Self::Exactly(kind) => kind,
             Self::AtLeast(kind) => kind.max(picked),
         }
     }
 
-    pub fn on(
+    pub fn resolve_for(
         self,
         state: &State,
         target: impl Into<ThreadTarget>,
         device: DeviceId,
     ) -> HabitatKind {
-        self.given(state.habitat_on(target, device))
+        self.resolve(state.effective_habitat(target, device))
     }
 }
 
 impl StartThread {
-    pub fn wants(&self) -> Wanted {
-        Wanted::AtLeast(self.habitat.unwrap_or_default())
+    pub fn habitat_requirement(&self) -> HabitatRequirement {
+        HabitatRequirement::AtLeast(self.habitat.unwrap_or_default())
     }
 }
 
@@ -126,7 +131,11 @@ impl State {
         self.devices.get(&device)?.habitat
     }
 
-    pub fn habitat_on(&self, target: impl Into<ThreadTarget>, device: DeviceId) -> HabitatKind {
+    pub fn effective_habitat(
+        &self,
+        target: impl Into<ThreadTarget>,
+        device: DeviceId,
+    ) -> HabitatKind {
         let project = match target.into() {
             ThreadTarget::Project(id) => id,
             ThreadTarget::Space(_) | ThreadTarget::Chat(_) => return HabitatKind::Worktree,
@@ -154,12 +163,12 @@ impl State {
 }
 
 impl Index {
-    pub fn lives_in(&self, thread: ThreadId) -> Option<HabitatKind> {
+    pub fn thread_habitat(&self, thread: ThreadId) -> Option<HabitatKind> {
         self.threads.get(&thread).map(kind_of)
     }
 
-    pub fn split_off_from(&self, thread: ThreadId) -> Wanted {
-        Wanted::AtLeast(self.lives_in(thread).unwrap_or_default())
+    pub fn inherited_habitat(&self, thread: ThreadId) -> HabitatRequirement {
+        HabitatRequirement::AtLeast(self.thread_habitat(thread).unwrap_or_default())
     }
 
     fn has_sandboxes_on(&self, device: DeviceId) -> bool {
@@ -168,7 +177,7 @@ impl Index {
             || there.any(|its| kind_of(its) == HabitatKind::Sandbox)
     }
 
-    pub fn sign_in_lacks(&self, device: DeviceId, profile: ProfileId) -> HabitatKind {
+    pub fn missing_sign_in_habitat(&self, device: DeviceId, profile: ProfileId) -> HabitatKind {
         let its = self.state.profiles.get(&profile);
         let Some((its, info)) = its.zip(self.workers.get(&device)) else {
             return HabitatKind::Worktree;
@@ -178,7 +187,7 @@ impl Index {
             == SandboxAuth::SignsInApart
             && matches!(
                 info.habitats.sandboxes,
-                Some(Sandboxes::Ready | Sandboxes::Checking)
+                Some(SandboxAvailability::Ready | SandboxAvailability::Checking)
             );
         if !could || has(HabitatKind::Sandbox) {
             return HabitatKind::Worktree;
@@ -212,7 +221,7 @@ fn kind_of(listed: &Listed) -> HabitatKind {
     }
 }
 
-pub fn could_be_in(kind: HabitatKind, project: &Project) -> Result<(), String> {
+pub fn validate_project_habitat(kind: HabitatKind, project: &Project) -> Result<(), String> {
     let name = &project.name;
     match kind {
         HabitatKind::Worktree => Ok(()),
@@ -224,20 +233,30 @@ pub fn could_be_in(kind: HabitatKind, project: &Project) -> Result<(), String> {
     }
 }
 
-pub fn suits_target(index: &Index, kind: HabitatKind, target: ThreadTarget) -> Result<(), String> {
+pub fn validate_target_habitat(
+    index: &Index,
+    kind: HabitatKind,
+    target: ThreadTarget,
+) -> Result<(), String> {
     match target {
-        ThreadTarget::Project(id) => suits_project(index, kind, id),
-        ThreadTarget::Space(_) | ThreadTarget::Chat(_) => suits_no_code(index, kind, target),
+        ThreadTarget::Project(id) => validate_project_id_habitat(index, kind, id),
+        ThreadTarget::Space(_) | ThreadTarget::Chat(_) => {
+            validate_non_code_target_habitat(index, kind, target)
+        }
     }
 }
 
-fn suits_no_code(index: &Index, kind: HabitatKind, target: ThreadTarget) -> Result<(), String> {
+fn validate_non_code_target_habitat(
+    index: &Index,
+    kind: HabitatKind,
+    target: ThreadTarget,
+) -> Result<(), String> {
     let name = index.state.target_name(target);
     let name = name.ok_or_else(|| placement::was_removed(target))?;
-    could_be_without_code(kind, &name)
+    validate_non_code_habitat(kind, &name)
 }
 
-pub fn could_be_without_code(kind: HabitatKind, name: &str) -> Result<(), String> {
+pub fn validate_non_code_habitat(kind: HabitatKind, name: &str) -> Result<(), String> {
     match kind {
         HabitatKind::Worktree => Ok(()),
         HabitatKind::Unknown => Err(format!("{name} needs a newer meh to start here")),
@@ -245,10 +264,14 @@ pub fn could_be_without_code(kind: HabitatKind, name: &str) -> Result<(), String
     }
 }
 
-pub fn suits_project(index: &Index, kind: HabitatKind, project: ProjectId) -> Result<(), String> {
+pub fn validate_project_id_habitat(
+    index: &Index,
+    kind: HabitatKind,
+    project: ProjectId,
+) -> Result<(), String> {
     let its = index.state.projects.get(&project);
     let its = its.ok_or("That project was removed")?;
-    could_be_in(kind, its)?;
+    validate_project_habitat(kind, its)?;
     if kind == HabitatKind::Sandbox && its.on_github().is_none() {
         let name = &its.name;
         return Err(format!(
@@ -258,7 +281,11 @@ pub fn suits_project(index: &Index, kind: HabitatKind, project: ProjectId) -> Re
     Ok(())
 }
 
-pub fn suits_device(index: &Index, kind: HabitatKind, id: DeviceId) -> Result<(), String> {
+pub fn validate_device_habitat(
+    index: &Index,
+    kind: HabitatKind,
+    id: DeviceId,
+) -> Result<(), String> {
     let device = || index.state.device_name(id);
     match kind {
         HabitatKind::Worktree => return Ok(()),
@@ -267,9 +294,11 @@ pub fn suits_device(index: &Index, kind: HabitatKind, id: DeviceId) -> Result<()
     }
     let info = index.workers.get(&id);
     match info.and_then(|info| info.habitats.sandboxes.as_ref()) {
-        Some(Sandboxes::Ready) => Ok(()),
-        Some(Sandboxes::Refused(_)) => Err(format!("{} can't run sandboxes yet", device())),
-        Some(Sandboxes::Checking) => {
+        Some(SandboxAvailability::Ready) => Ok(()),
+        Some(SandboxAvailability::Unavailable(_)) => {
+            Err(format!("{} can't run sandboxes yet", device()))
+        }
+        Some(SandboxAvailability::Checking) => {
             let device = device();
             Err(format!(
                 "{device} is still checking if it can run sandboxes"
@@ -279,7 +308,7 @@ pub fn suits_device(index: &Index, kind: HabitatKind, id: DeviceId) -> Result<()
     }
 }
 
-pub fn suits_agent(
+pub fn validate_agent_habitat(
     state: &State,
     kind: HabitatKind,
     of: Harness,
@@ -297,18 +326,18 @@ pub fn suits_agent(
 
 impl WorkerInfo {
     pub fn is_checking_for_sandboxes(&self) -> bool {
-        self.habitats.sandboxes == Some(Sandboxes::Checking)
+        self.habitats.sandboxes == Some(SandboxAvailability::Checking)
     }
 
-    pub fn is_signed_in_somehow(&self, profile: ProfileId) -> bool {
+    pub fn is_signed_in_any_habitat(&self, profile: ProfileId) -> bool {
         let inside = &self.habitats.signed_in_for_sandboxes;
         self.agents.profiles.contains(&profile) || inside.contains(&profile)
     }
 
-    pub fn why_no_sandboxes(&self) -> Option<&WhyNot> {
+    pub fn sandbox_unavailable_reason(&self) -> Option<&SandboxUnavailable> {
         match self.habitats.sandboxes.as_ref()? {
-            Sandboxes::Refused(why) => Some(why),
-            Sandboxes::Ready | Sandboxes::Checking => None,
+            SandboxAvailability::Unavailable(reason) => Some(reason),
+            SandboxAvailability::Ready | SandboxAvailability::Checking => None,
         }
     }
 }
@@ -371,14 +400,14 @@ mod tests {
         let mut index = Index::default();
         index.state.profiles.insert(profile, claude);
         index.workers.insert(device, WorkerInfo::default());
-        let lacks = |index: &Index| index.sign_in_lacks(device, profile);
+        let lacks = |index: &Index| index.missing_sign_in_habitat(device, profile);
         let info = |index: &mut Index, change: fn(&mut WorkerInfo, ProfileId)| {
             change(index.workers.get_mut(&device).unwrap(), profile);
         };
         index.state.habitat = HabitatKind::Sandbox;
         assert_eq!(lacks(&index), HabitatKind::Worktree, "it can't run one");
         info(&mut index, |its, _| {
-            its.habitats.sandboxes = Some(Sandboxes::Checking);
+            its.habitats.sandboxes = Some(SandboxAvailability::Checking);
         });
         assert_eq!(
             lacks(&index),
@@ -386,7 +415,7 @@ mod tests {
             "it may once it has checked"
         );
         info(&mut index, |its, _| {
-            its.habitats.sandboxes = Some(Sandboxes::Ready)
+            its.habitats.sandboxes = Some(SandboxAvailability::Ready)
         });
         assert_eq!(lacks(&index), HabitatKind::Sandbox);
         index.state.habitat = HabitatKind::Worktree;
@@ -433,10 +462,18 @@ mod tests {
             };
             state.devices.insert(device, its);
             let case = (everywhere, of_project, of_device);
-            assert_eq!(state.habitat_on(project, device), lives_in, "{case:?}");
+            assert_eq!(
+                state.effective_habitat(project, device),
+                lives_in,
+                "{case:?}"
+            );
             assert_eq!(state.uses_sandboxes_on(device), uses_them, "{case:?}");
-            let shown = Wanted::AtLeast(sandbox);
-            assert_eq!(shown.on(&state, project, device), sandbox, "{case:?}");
+            let shown = HabitatRequirement::AtLeast(sandbox);
+            assert_eq!(
+                shown.resolve_for(&state, project, device),
+                sandbox,
+                "{case:?}"
+            );
         }
     }
 
@@ -455,19 +492,19 @@ mod tests {
         );
         let device = DeviceId::made_at(1);
         assert_eq!(
-            index.state.habitat_on(project, device),
+            index.state.effective_habitat(project, device),
             HabitatKind::Worktree
         );
-        assert!(suits_project(&index, HabitatKind::Worktree, project).is_ok());
+        assert!(validate_project_id_habitat(&index, HabitatKind::Worktree, project).is_ok());
         assert!(
-            suits_project(&index, HabitatKind::Sandbox, project)
+            validate_project_id_habitat(&index, HabitatKind::Sandbox, project)
                 .unwrap_err()
                 .contains("is a folder")
         );
         let its = index.state.projects.get_mut(&project).unwrap();
         its.is_folder = false;
-        assert!(suits_project(&index, HabitatKind::Sandbox, project).is_err());
-        let could = could_be_in(HabitatKind::Sandbox, &index.state.projects[&project]);
+        assert!(validate_project_id_habitat(&index, HabitatKind::Sandbox, project).is_err());
+        let could = validate_project_habitat(HabitatKind::Sandbox, &index.state.projects[&project]);
         assert!(could.is_ok(), "only its checkout knows for sure");
     }
 }

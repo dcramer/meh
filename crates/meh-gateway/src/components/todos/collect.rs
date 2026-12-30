@@ -93,7 +93,7 @@ fn of_profiles(index: &Index, found: &mut Found) {
             && index
                 .workers
                 .values()
-                .all(|info| !info.is_signed_in_somehow(*id));
+                .all(|info| !info.is_signed_in_any_habitat(*id));
         if nobody_has_it && !is_elsewhere && !is_listed(*id) {
             let to = SignInTo::Profile {
                 profile: *id,

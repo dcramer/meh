@@ -43,7 +43,7 @@ impl Shell {
         };
         let index = &self.hub.read(cx).index;
         let project = index.state.projects.get(&id);
-        let is_in_one = |device| index.state.habitat_on(id, device) == HabitatKind::Sandbox;
+        let is_in_one = |device| index.state.effective_habitat(id, device) == HabitatKind::Sandbox;
         project.is_some_and(|its| its.on_github().is_none())
             && index.workers.keys().copied().any(is_in_one)
     }
@@ -88,7 +88,7 @@ impl Shell {
         };
         let has_a_rest = of != HabitatOf::Everything;
         let as_the_rest = has_a_rest.then(|| line(None, AS_THE_REST, everywhere.name()));
-        let kinds = HabitatKind::ALL.map(|kind| line(Some(kind), kind.name(), kind.about()));
+        let kinds = HabitatKind::ALL.map(|kind| line(Some(kind), kind.name(), kind.description()));
         as_the_rest.into_iter().chain(kinds).collect()
     }
 }

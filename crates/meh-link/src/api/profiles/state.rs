@@ -115,7 +115,7 @@ fn needs_sign_in(index: &Index, profile: ProfileId) -> bool {
     let mut could = workers
         .filter(|(id, _)| placement::could_run(index, **id, profile))
         .peekable();
-    could.peek().is_some() && could.all(|(_, info)| !info.is_signed_in_somehow(profile))
+    could.peek().is_some() && could.all(|(_, info)| !info.is_signed_in_any_habitat(profile))
 }
 
 impl ProfileState {

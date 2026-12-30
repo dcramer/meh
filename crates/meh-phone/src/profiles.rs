@@ -311,7 +311,7 @@ fn devices_for(
         .map(|(device_id, device)| {
             let its = index.device(device_id);
             let online = its.is_online();
-            let lacks = index.sign_in_lacks(device_id, id);
+            let lacks = index.missing_sign_in_habitat(device_id, id);
             let signed_in = is_signed_in_on(index, lacks, device_id, id);
             let agent = its.agent(profile.harness);
             let is = agent.map(|agent| agent.is).unwrap_or_default();
@@ -347,7 +347,9 @@ fn remove_summary(index: &Index, id: ProfileId, profile: &Profile) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{api::WorkerInfo, habitat::Sandboxes, keys::DeviceKey, shared::Device};
+    use meh_link::{
+        api::WorkerInfo, habitat::SandboxAvailability, keys::DeviceKey, shared::Device,
+    };
     use meh_proto::{extension::InstalledExtension, quota::Reading};
 
     #[test]
@@ -401,7 +403,7 @@ mod tests {
         assert_eq!(all[0]["devices_say"], "1 of 2 signed in");
 
         let info = index.workers.get_mut(&workstation).unwrap();
-        info.habitats.sandboxes = Some(Sandboxes::Ready);
+        info.habitats.sandboxes = Some(SandboxAvailability::Ready);
         let its = index.state.profiles.get_mut(&profile).unwrap();
         its.harness = Harness::ClaudeCode;
         index.state.habitat = HabitatKind::Sandbox;

@@ -19,7 +19,7 @@ use meh_link::{
         gateway_rpc,
         profiles::Room,
     },
-    habitat::{HabitatKind, Wanted},
+    habitat::{HabitatKind, HabitatRequirement},
     placement::{self, PlacementRequest},
     rpc::{RpcError, read},
     shared::Where,
@@ -812,7 +812,7 @@ fn pick_unattended_device(
     let index = view.index();
     let placing = PlacementRequest {
         target: exec_target,
-        habitat: Wanted::AS_PICKED,
+        habitat: HabitatRequirement::DEFAULT,
         is_below_another_project: false,
     };
     let check_worker = |device: DeviceId| -> std::result::Result<(DeviceId, HabitatKind), String> {
@@ -826,7 +826,9 @@ fn pick_unattended_device(
         if index.device(device).is_short_of(ResourcePressure::Disk) {
             return Err("worker is under disk pressure".to_owned());
         }
-        let habitat = placing.habitat.on(&index.state, exec_target, device);
+        let habitat = placing
+            .habitat
+            .resolve_for(&index.state, exec_target, device);
         Ok((device, habitat))
     };
 

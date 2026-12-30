@@ -66,7 +66,7 @@ struct SingleSandboxProvider {
 }
 
 impl SandboxProvider for SingleSandboxProvider {
-    fn check_available(&self) -> Reply<'_, (), WhyNot> {
+    fn check_available(&self) -> Reply<'_, (), SandboxUnavailable> {
         Box::pin(async { Ok(()) })
     }
 

@@ -12,7 +12,7 @@ use crate::{
 use meh_daemon_common::{mcp_servers::ServerLifetime, ports::takes_connections};
 use meh_link::{
     api::{Drew, InTurn, Input, OnScreen, Open, Said, ScreenRef, Takes},
-    habitat::WhyNot,
+    habitat::SandboxUnavailable,
     pairing::Bytes,
     release::Version,
 };
@@ -44,7 +44,7 @@ pub trait SandboxHandle: Starts {
 }
 
 pub trait SandboxProvider: Send + Sync {
-    fn check_available(&self) -> Reply<'_, (), WhyNot>;
+    fn check_available(&self) -> Reply<'_, (), SandboxUnavailable>;
     fn existing_threads(&self) -> BTreeSet<ThreadId>;
     fn sandbox_for(&self, thread: ThreadId) -> Result<Option<Arc<dyn SandboxHandle>>, String>;
     fn forget_thread(&self, thread: ThreadId);
@@ -499,7 +499,7 @@ impl Runtime for Arc<MultiRuntime> {
         }
     }
 
-    fn check_sandboxes_available(&self) -> Reply<'_, (), WhyNot> {
+    fn check_sandboxes_available(&self) -> Reply<'_, (), SandboxUnavailable> {
         self.sandboxes.check_available()
     }
 

@@ -2,7 +2,7 @@ use super::super::{start_thread, waits_for_a_check};
 use super::*;
 use meh_link::{
     api::{WorkerRequest, worker_rpc},
-    habitat::{HabitatKind, HabitatsThere, Sandboxes},
+    habitat::{HabitatKind, SandboxAvailability, WorkerHabitats},
     hardware::Hardware,
 };
 
@@ -19,11 +19,11 @@ fn starts_in(kind: HabitatKind) -> impl Fn(&GatewayRequest) -> bool {
     }
 }
 
-pub(super) fn says(home: &Home, on: &Worker, sandboxes: impl Into<Option<Sandboxes>>) {
+pub(super) fn says(home: &Home, on: &Worker, sandboxes: impl Into<Option<SandboxAvailability>>) {
     let mut info = home.gateway.index().workers[&on.id].clone();
-    info.habitats = HabitatsThere {
+    info.habitats = WorkerHabitats {
         sandboxes: sandboxes.into(),
-        ..HabitatsThere::default()
+        ..WorkerHabitats::default()
     };
     on.reports(&home.gateway, Report::Info { info });
 }
@@ -49,8 +49,12 @@ async fn a_thread_starts_in_the_projects_habitat_where_that_can_be() {
     home.start.id = ThreadId::made_at(2);
     let refused = home.starts().await.unwrap().unwrap_err();
     assert_eq!(refused.to_string(), "No device can run sandboxes yet");
-    says(&home, &home.near, Sandboxes::Refused("no".into()));
-    says(&home, &home.far, Sandboxes::Ready);
+    says(
+        &home,
+        &home.near,
+        SandboxAvailability::Unavailable("no".into()),
+    );
+    says(&home, &home.far, SandboxAvailability::Ready);
     let _started = home.starts();
     home.far.is_asked(starts_in(HabitatKind::Sandbox)).await;
 }
@@ -66,7 +70,7 @@ async fn a_subthread_lives_as_the_thread_above_it_whatever_was_picked_since() {
     let _started = home.starts();
     home.near.is_asked(starts_in(HabitatKind::Worktree)).await;
 
-    says(&home, &home.near, Sandboxes::Ready);
+    says(&home, &home.near, SandboxAvailability::Ready);
     let mut sandboxed = home.its();
     sandboxed.is_sandboxed = true;
     home.has(&home.near, &[(above, sandboxed)]);
@@ -92,7 +96,7 @@ async fn a_device_can_keep_to_worktrees_while_the_others_have_sandboxes() {
     let mut home = Home::new();
     uses_sandboxes(&home);
     keeps_to_worktrees(&home, &home.near);
-    says(&home, &home.far, Sandboxes::Ready);
+    says(&home, &home.far, SandboxAvailability::Ready);
     home.start.on = Where::Computer { id: home.near.id };
     let _started = home.starts();
     home.near.is_asked(starts_in(HabitatKind::Worktree)).await;
@@ -101,7 +105,7 @@ async fn a_device_can_keep_to_worktrees_while_the_others_have_sandboxes() {
     let _started = home.starts();
     home.far.is_asked(starts_in(HabitatKind::Sandbox)).await;
 
-    says(&home, &home.near, Sandboxes::Ready);
+    says(&home, &home.near, SandboxAvailability::Ready);
     home.start.id = ThreadId::made_at(3);
     home.start.on = Where::Computer { id: home.near.id };
     home.start.habitat = Some(HabitatKind::Sandbox);
@@ -115,7 +119,7 @@ async fn a_device_that_keeps_to_worktrees_is_no_way_out_of_a_sandbox() {
     let mut home = Home::new();
     uses_sandboxes(&home);
     keeps_to_worktrees(&home, &home.near);
-    says(&home, &home.far, Sandboxes::Ready);
+    says(&home, &home.far, SandboxAvailability::Ready);
     let above = home.start.id;
     let mut sandboxed = home.its();
     sandboxed.is_sandboxed = true;
@@ -126,7 +130,7 @@ async fn a_device_that_keeps_to_worktrees_is_no_way_out_of_a_sandbox() {
     home.start.habitat = Some(HabitatKind::Worktree);
     let refused = home.starts().await.unwrap().unwrap_err();
     assert_eq!(refused.to_string(), "gpu-2 has to update to run sandboxes");
-    says(&home, &home.near, Sandboxes::Ready);
+    says(&home, &home.near, SandboxAvailability::Ready);
     let _started = home.starts();
     home.near.is_asked(starts_in(HabitatKind::Sandbox)).await;
 }
@@ -135,7 +139,7 @@ async fn a_device_that_keeps_to_worktrees_is_no_way_out_of_a_sandbox() {
 async fn a_thread_goes_on_starting_in_the_habitat_it_was_sent_with() {
     let mut home = Home::new();
     uses_sandboxes(&home);
-    says(&home, &home.near, Sandboxes::Ready);
+    says(&home, &home.near, SandboxAvailability::Ready);
     let _lost = home.starts();
     home.near.is_asked(starts_in(HabitatKind::Sandbox)).await;
     let back = home
@@ -156,7 +160,7 @@ async fn a_thread_starts_as_the_app_showed_it_or_in_what_was_picked_since() {
         picked.unwrap();
     };
     uses_sandboxes(&home);
-    says(&home, &home.near, Sandboxes::Ready);
+    says(&home, &home.near, SandboxAvailability::Ready);
     for (at, shown, picked) in [
         (2, Some(HabitatKind::Sandbox), HabitatKind::Worktree),
         (3, Some(HabitatKind::Worktree), HabitatKind::Sandbox),
@@ -197,11 +201,11 @@ fn a_subthread_waits_until_its_device_knows_if_it_has_a_gpu() {
 async fn a_subthread_waits_until_its_device_knows_if_it_can_run_sandboxes() {
     let mut home = Home::new();
     uses_sandboxes(&home);
-    says(&home, &home.near, Sandboxes::Ready);
+    says(&home, &home.near, SandboxAvailability::Ready);
     let mut sandboxed = home.its();
     sandboxed.is_sandboxed = true;
     home.has(&home.near, &[(home.start.id, sandboxed)]);
-    says(&home, &home.near, Sandboxes::Checking);
+    says(&home, &home.near, SandboxAvailability::Checking);
     let below = StartThread {
         id: ThreadId::made_at(2),
         parent: Some(home.start.id),
@@ -220,6 +224,6 @@ async fn a_subthread_waits_until_its_device_knows_if_it_can_run_sandboxes() {
         matches!(what, GatewayRequest::Answered(_)) || starts_in(HabitatKind::Sandbox)(what)
     };
     assert!(home.near.wasnt_asked(is_settled), "it waits");
-    says(&home, &home.near, Sandboxes::Ready);
+    says(&home, &home.near, SandboxAvailability::Ready);
     home.near.is_asked(starts_in(HabitatKind::Sandbox)).await;
 }

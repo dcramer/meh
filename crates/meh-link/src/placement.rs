@@ -6,7 +6,7 @@ use crate::{
         extensions::{DeviceScope, ExtensionThere, TagMatch},
         worker_rpc::ProjectBeside,
     },
-    habitat::{self, HabitatKind, Sandboxes, Wanted},
+    habitat::{self, HabitatKind, HabitatRequirement, SandboxAvailability},
     hardware::{self, Hardware},
     pairing::DeviceKind,
     rpc::{RpcError, RpcErrorKind},
@@ -349,9 +349,9 @@ pub fn can_start(
     target: impl Into<ThreadTarget>,
 ) -> Result<(), String> {
     let target = target.into();
-    let kind = index.state.habitat_on(target, id);
+    let kind = index.state.effective_habitat(target, id);
     can_have(index, id, target)?;
-    habitat::suits_device(index, kind, id)
+    habitat::validate_device_habitat(index, kind, id)
 }
 
 pub fn gets_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bool {
@@ -618,7 +618,7 @@ pub(crate) fn sign_in_wanted(index: &Index, id: DeviceId, info: &WorkerInfo) -> 
     let is_sure = installed.iter().all(|agent| asked.contains_key(agent))
         && info.agents.installing.iter().flatten().next().is_none();
     let runs_sandboxes = index.state.uses_sandboxes_on(id)
-        && info.habitats.sandboxes == Some(Sandboxes::Ready)
+        && info.habitats.sandboxes == Some(SandboxAvailability::Ready)
         && !info.habitats.signed_in_for_sandboxes.is_empty();
     let could_run_one = runs_sandboxes || !info.agents.profiles.is_empty();
     if !takes_threads || !is_sure || could_run_one {
@@ -642,7 +642,13 @@ pub fn pick(
     model: Option<&str>,
     on: &Where,
 ) -> Result<DeviceId, PlacementError> {
-    pick_in(index, (target, Wanted::AS_PICKED), profile, model, on)
+    pick_in(
+        index,
+        (target, HabitatRequirement::DEFAULT),
+        profile,
+        model,
+        on,
+    )
 }
 
 pub fn pick_in(
@@ -662,7 +668,13 @@ pub fn pick_or_wait_for_a_sign_in(
     model: Option<&str>,
     on: &Where,
 ) -> Result<DeviceId, PlacementError> {
-    pick_in_or_wait_for_a_sign_in(index, (target, Wanted::AS_PICKED), profile, model, on)
+    pick_in_or_wait_for_a_sign_in(
+        index,
+        (target, HabitatRequirement::DEFAULT),
+        profile,
+        model,
+        on,
+    )
 }
 
 pub fn pick_in_or_wait_for_a_sign_in(
@@ -678,7 +690,7 @@ pub fn pick_in_or_wait_for_a_sign_in(
 
 pub fn surely_lives_in(index: &Index, target: impl Into<ThreadTarget>, on: &Where) -> HabitatKind {
     let target = target.into();
-    let its = |id| index.state.habitat_on(target, id);
+    let its = |id| index.state.effective_habitat(target, id);
     if let Where::Computer { id } = on {
         return its(*id);
     }
@@ -690,7 +702,7 @@ pub fn shown_to_live_in(index: &Index, start: &StartThread) -> HabitatKind {
     let (target, on) = (start.target, &start.on);
     let model = Some(&*start.choice.model);
     match pick_or_wait_for_a_sign_in(index, target, start.profile, model, on) {
-        Ok(device) => index.state.habitat_on(target, device),
+        Ok(device) => index.state.effective_habitat(target, device),
         Err(_) => surely_lives_in(index, target, on),
     }
 }
@@ -792,12 +804,12 @@ fn lacks_model(index: &Index, profile: ProfileId, model: &str, place: &str) -> P
 #[derive(Clone, Copy, Debug)]
 pub struct PlacementRequest {
     pub target: ThreadTarget,
-    pub habitat: Wanted,
+    pub habitat: HabitatRequirement,
     pub is_below_another_project: bool,
 }
 
-impl<T: Into<ThreadTarget>> From<(T, Wanted)> for PlacementRequest {
-    fn from((target, habitat): (T, Wanted)) -> Self {
+impl<T: Into<ThreadTarget>> From<(T, HabitatRequirement)> for PlacementRequest {
+    fn from((target, habitat): (T, HabitatRequirement)) -> Self {
         Self {
             target: target.into(),
             habitat,
@@ -858,7 +870,7 @@ fn choose_among(
         return Err(format!("{} is only for {group} projects", shared.name).into());
     }
     its_provider_has(index, profile, model.unwrap_or_default())?;
-    let kind = |id| wanted.on(&index.state, target, id);
+    let kind = |id| wanted.resolve_for(&index.state, target, id);
     let is_later = |id: DeviceId| {
         counts == Counts::WhatMayCome
             && kind(id) == HabitatKind::Sandbox
@@ -899,8 +911,8 @@ fn choose_among(
         }
     }
     let could_be_in_one = |id| {
-        habitat::suits_agent(&index.state, kind(id), shared.harness, &shared.account)?;
-        habitat::suits_target(index, kind(id), target)
+        habitat::validate_agent_habitat(&index.state, kind(id), shared.harness, &shared.account)?;
+        habitat::validate_target_habitat(index, kind(id), target)
     };
     let first = left[0];
     left.retain(|id| {
@@ -921,9 +933,11 @@ fn choose_among(
         could_be_in_one(first)?;
     }
     let first = left[0];
-    left.retain(|id| habitat::suits_device(index, kind(*id), *id).is_ok() || is_later(*id));
+    left.retain(|id| {
+        habitat::validate_device_habitat(index, kind(*id), *id).is_ok() || is_later(*id)
+    });
     if left.is_empty() {
-        let why = habitat::suits_device(index, kind(first), first).err();
+        let why = habitat::validate_device_habitat(index, kind(first), first).err();
         let none = || format!("{} can run sandboxes yet", kind_of(on, "No"));
         return Err(why.filter(|_| one).unwrap_or_else(none).into());
     }
@@ -1042,7 +1056,7 @@ pub fn is_ready(
     device: DeviceId,
     profile: ProfileId,
 ) -> bool {
-    let kind = index.state.habitat_on(target, device);
+    let kind = index.state.effective_habitat(target, device);
     habitat::is_signed_in_on(index, kind, device, profile)
         && why_off(index, Some(device), profile).is_none()
 }
@@ -1448,7 +1462,7 @@ mod tests {
             agents.own_sign_ins = Some(BTreeMap::new());
         }
         let can = |bench: &mut Bench, id| {
-            bench.info(id).habitats.sandboxes = Some(Sandboxes::Ready);
+            bench.info(id).habitats.sandboxes = Some(SandboxAvailability::Ready);
         };
         bench.index.state.habitat = HabitatKind::Sandbox;
         let project = bench.project;
@@ -1457,7 +1471,7 @@ mod tests {
             bench.pick(codex, "near"),
             words("near has to update to run sandboxes")
         );
-        bench.info(far).habitats.sandboxes = Some(Sandboxes::Checking);
+        bench.info(far).habitats.sandboxes = Some(SandboxAvailability::Checking);
         let later = pick(&bench.index, project, codex, None, &Where::Anywhere);
         assert!(later.unwrap_err().may_be_later(), "once far has checked");
         bench.info(far).agents.profiles.remove(&codex);
@@ -1478,12 +1492,12 @@ mod tests {
         bench.info(far).agents.profiles.remove(&codex);
         assert!(wants(&bench).may_be_later(), "it just started too");
         bench.info(far).agents.profiles.insert(codex);
-        bench.info(far).habitats.sandboxes = Some(Sandboxes::Refused("no".into()));
+        bench.info(far).habitats.sandboxes = Some(SandboxAvailability::Unavailable("no".into()));
         assert!(!wants(&bench).may_be_later());
         bench.index.models.clear();
         bench.index.state.habitat = HabitatKind::Worktree;
         for id in [near, far] {
-            bench.info(id).habitats.sandboxes = Some(Sandboxes::Checking);
+            bench.info(id).habitats.sandboxes = Some(SandboxAvailability::Checking);
             bench.info(id).agents.profiles.remove(&codex);
         }
         let on = Where::Anywhere;
@@ -1570,12 +1584,12 @@ mod tests {
         }
         bench.index.state.habitat = HabitatKind::Sandbox;
         bench.device(mac).habitat = Some(HabitatKind::Worktree);
-        bench.info(linux).habitats.sandboxes = Some(Sandboxes::Checking);
+        bench.info(linux).habitats.sandboxes = Some(SandboxAvailability::Checking);
         assert_eq!(bench.pick(claude, "mac"), Ok(mac), "it needs no sandboxes");
         assert_eq!(bench.pick(claude, "anywhere"), Ok(mac));
 
         let there = &mut bench.info(linux).habitats;
-        there.sandboxes = Some(Sandboxes::Ready);
+        there.sandboxes = Some(SandboxAvailability::Ready);
         assert_eq!(
             bench.pick(claude, "linux"),
             refused("Claude isn't signed in for sandboxes on linux")
@@ -1612,7 +1626,10 @@ mod tests {
         assert_eq!(bench.pick(claude, "anywhere"), Ok(mac));
         assert_eq!(shown(&bench, &anywhere), HabitatKind::Worktree);
 
-        let sandboxed = (bench.project, Wanted::Exactly(HabitatKind::Sandbox));
+        let sandboxed = (
+            bench.project,
+            HabitatRequirement::Exactly(HabitatKind::Sandbox),
+        );
         let anywhere = Where::Anywhere;
         let picked = pick_in(&bench.index, sandboxed, claude, None, &anywhere);
         assert_eq!(picked, Ok(linux), "the Mac can't run one");
@@ -2005,7 +2022,7 @@ mod tests {
         assert!(sign_ins_wanted(&bench.index).is_empty(), "something runs");
         bench.info(mac).agents.profiles.clear();
         let habitats = &mut bench.info(mac).habitats;
-        habitats.sandboxes = Some(Sandboxes::Ready);
+        habitats.sandboxes = Some(SandboxAvailability::Ready);
         habitats.signed_in_for_sandboxes.insert(claude);
         assert_eq!(sign_ins_wanted(&bench.index), wanted, "nothing uses one");
         bench.index.state.habitat = HabitatKind::Sandbox;

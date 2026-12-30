@@ -26,7 +26,7 @@ use meh_link::{
             RestoreThread,
         },
     },
-    habitat::Wanted,
+    habitat::HabitatRequirement,
     shared::Where,
 };
 use meh_proto::{
@@ -258,7 +258,7 @@ impl Actor {
                 let index = &self.board.index;
                 if let Some(listed) = index.threads.get(&thread) {
                     let (profile, device) = (listed.summary.profile, listed.worker);
-                    self.asks_to_sign_in(profile, Some(device), index.lives_in(thread));
+                    self.asks_to_sign_in(profile, Some(device), index.thread_habitat(thread));
                 }
             }
             Wants::TurnOn => {
@@ -522,13 +522,13 @@ impl Actor {
             return self.reply(id, Err(why.into()));
         };
         let on = start.on.unwrap_or(Where::Anywhere);
-        let wanted = (target, Wanted::AS_PICKED);
+        let wanted = (target, HabitatRequirement::DEFAULT);
         let signs_in_on = compose::signs_in_on(index, wanted, profile, &choice.model, &on);
         let signs_in_on = match signs_in_on {
             Ok(signs_in_on) => signs_in_on,
             Err(why) => return self.reply(id, Err(why)),
         };
-        let habitat = signs_in_on.map(|device| index.state.habitat_on(target, device));
+        let habitat = signs_in_on.map(|device| index.state.effective_habitat(target, device));
         let written = match self.board.drafts().written(&Of::New, text, files) {
             Ok(written) => written,
             Err(why) => return self.reply(id, Err(why)),

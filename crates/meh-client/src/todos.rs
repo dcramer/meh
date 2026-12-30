@@ -178,7 +178,8 @@ pub fn signed_out(index: &Index, profile: ProfileId, on: &[DeviceId]) -> Option<
     if sign_ins::has_key(&its.account) {
         return Some(format!("{}'s key stopped working", its.name));
     }
-    let lacks_one_for_sandboxes = |on| index.sign_in_lacks(on, profile) == HabitatKind::Sandbox;
+    let lacks_one_for_sandboxes =
+        |on| index.missing_sign_in_habitat(on, profile) == HabitatKind::Sandbox;
     let is = match !on.is_empty() && on.iter().all(|on| lacks_one_for_sandboxes(*on)) {
         true => "isn't signed in for sandboxes",
         false => "is signed out",

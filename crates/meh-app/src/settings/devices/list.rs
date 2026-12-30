@@ -233,7 +233,7 @@ impl Shell {
         if info.is_some_and(|info| info.to_stay_on.is_some()) {
             warnings.add(Tone::Note, "No autostart");
         }
-        let refused = info.is_some_and(|info| info.why_no_sandboxes().is_some());
+        let refused = info.is_some_and(|info| info.sandbox_unavailable_reason().is_some());
         if refused && index.state.uses_sandboxes_on(id) {
             warnings.add(Tone::Note, "Can't run sandboxes");
         }

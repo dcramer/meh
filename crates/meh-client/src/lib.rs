@@ -211,7 +211,7 @@ pub fn target_icon(target: impl Into<ThreadTarget>) -> &'static str {
 
 pub fn icon_within(index: &Index, thread: ThreadId) -> &'static str {
     let target = index.threads.get(&thread).map(|listed| listed.target);
-    match index.lives_in(thread) {
+    match index.thread_habitat(thread) {
         Some(HabitatKind::Sandbox) => "box",
         _ => target.map_or("folder", |target| target_icon(target)),
     }

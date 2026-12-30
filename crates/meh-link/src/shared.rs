@@ -937,7 +937,7 @@ pub struct State {
     pub words: BTreeMap<String, vocabulary::VocabularyEntry>,
     #[serde(default)]
     pub install: Option<Uuid>,
-    #[serde(default, skip_serializing_if = "HabitatKind::is_the_usual")]
+    #[serde(default, skip_serializing_if = "HabitatKind::is_default")]
     pub habitat: HabitatKind,
 }
 
