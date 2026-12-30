@@ -40,11 +40,11 @@ impl Actor {
 
     pub(super) fn close_artifact(&mut self) {
         if let Some((_, artifact)) = self.artifact.active() {
-            if let Some((eval_id, _)) = self.artifact.take_active_eval() {
+            if let Some(active) = self.artifact.take_active_eval() {
                 self.artifact.cancel_eval();
                 self.send_artifact_eval_reply(
                     artifact,
-                    eval_id,
+                    active.eval_id,
                     ClientEvalReply::Indeterminate {
                         reason: "artifact closed while script was running".to_owned(),
                     },
@@ -71,13 +71,13 @@ impl Actor {
         self.artifact.set_visible(on);
         if !on
             && let Some((_, artifact)) = self.artifact.active()
-            && let Some((eval_id, _)) = self.artifact.take_active_eval()
+            && let Some(active) = self.artifact.take_active_eval()
         {
             self.artifact.set_eval_timeout_abort(None);
             self.artifact.cancel_eval();
             self.send_artifact_eval_reply(
                 artifact,
-                eval_id,
+                active.eval_id,
                 ClientEvalReply::Indeterminate {
                     reason: "frame hidden while script was running".to_owned(),
                 },
@@ -145,11 +145,11 @@ impl Actor {
 
     fn clear_active_eval_for_reload(&mut self, artifact: LivingArtifactId, reason: &str) {
         self.artifact.set_eval_timeout_abort(None);
-        if let Some((eval_id, _)) = self.artifact.take_active_eval() {
+        if let Some(active) = self.artifact.take_active_eval() {
             self.artifact.cancel_eval();
             self.send_artifact_eval_reply(
                 artifact,
-                eval_id,
+                active.eval_id,
                 ClientEvalReply::Indeterminate {
                     reason: reason.to_owned(),
                 },
@@ -275,10 +275,40 @@ impl Actor {
             );
             return;
         }
+        if reply.script.trim().is_empty() && reply.screenshot {
+            self.artifact
+                .set_active_eval(Some(crate::panel::artifact_view::ActiveArtifactEval {
+                    eval_id: eval_id.clone(),
+                    agent_name,
+                    wants_screenshot: true,
+                    pending_value: Some(Value::Null),
+                }));
+            let done = self.done.clone();
+            let timeout_eval = eval_id.clone();
+            let handle = self.runtime.spawn(async move {
+                tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                let _ = done.send(Done::ArtifactEvalTimedOut(
+                    generation,
+                    artifact,
+                    timeout_eval,
+                ));
+            });
+            self.artifact
+                .set_eval_timeout_abort(Some(handle.abort_handle()));
+            self.tell_artifact();
+            self.tell(json!({"heard": "snapshot_artifact", "eval_id": eval_id}));
+            return;
+        }
         match self.artifact.start_eval(eval_id.clone(), reply.script) {
             Ok(()) => {
-                self.artifact
-                    .set_active_eval(Some((eval_id.clone(), agent_name)));
+                self.artifact.set_active_eval(Some(
+                    crate::panel::artifact_view::ActiveArtifactEval {
+                        eval_id: eval_id.clone(),
+                        agent_name,
+                        wants_screenshot: reply.screenshot,
+                        pending_value: None,
+                    },
+                ));
                 let done = self.done.clone();
                 let handle = self.runtime.spawn(async move {
                     tokio::time::sleep(Duration::from_millis(wait_ms)).await;
@@ -300,6 +330,49 @@ impl Actor {
         }
     }
 
+    pub(super) fn finish_artifact_snapshot(
+        &mut self,
+        eval_id: String,
+        png_base64: Option<String>,
+        error: Option<String>,
+    ) {
+        let Some((_, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let matches = self
+            .artifact
+            .active_eval()
+            .is_some_and(|a| a.eval_id == eval_id && a.wants_screenshot);
+        if !matches {
+            return;
+        }
+        self.artifact.set_eval_timeout_abort(None);
+        let Some(active) = self.artifact.take_active_eval() else {
+            return;
+        };
+        let value = active.pending_value.unwrap_or(Value::Null);
+        let reply = if let Some(err) = error.filter(|e| !e.is_empty()) {
+            ClientEvalReply::Error { message: err }
+        } else if let Some(data) = png_base64.filter(|s| !s.is_empty()) {
+            if data.len() > meh_link::api::living_artifacts::MAX_EVAL_SCREENSHOT_BASE64_BYTES {
+                ClientEvalReply::Error {
+                    message: "captured artifact screenshot exceeds maximum size".to_owned(),
+                }
+            } else {
+                ClientEvalReply::Ok {
+                    value,
+                    screenshot_png_base64: Some(data),
+                }
+            }
+        } else {
+            ClientEvalReply::Error {
+                message: "artifact screenshot capture returned empty image".to_owned(),
+            }
+        };
+        self.send_artifact_eval_reply(artifact, eval_id, reply);
+        self.tell_artifact();
+    }
+
     pub(super) fn finish_artifact_eval_timeout(
         &mut self,
         generation: u64,
@@ -314,7 +387,7 @@ impl Actor {
         if self
             .artifact
             .active_eval()
-            .is_some_and(|(active, _)| active == &eval_id)
+            .is_some_and(|active| active.eval_id == eval_id)
         {
             self.artifact.set_active_eval(None);
             self.artifact.set_eval_timeout_abort(None);
@@ -323,7 +396,7 @@ impl Actor {
                 artifact,
                 eval_id,
                 ClientEvalReply::Indeterminate {
-                    reason: "frame timed out while running script".to_owned(),
+                    reason: "frame timed out while running inspection".to_owned(),
                 },
             );
             self.artifact.reset_for_recreate();
@@ -342,9 +415,9 @@ impl Actor {
         self.artifact.set_eval_timeout_abort(None);
         let running = self.artifact.take_active_eval();
         self.push_artifact_inspect_state();
-        if let Some((eval_id, _)) = running {
+        if let Some(active) = running {
             self.artifact.cancel_eval();
-            self.send_artifact_eval_reply(artifact, eval_id, ClientEvalReply::StoppedByUser);
+            self.send_artifact_eval_reply(artifact, active.eval_id, ClientEvalReply::StoppedByUser);
             self.artifact.reset_for_recreate();
             self.tell(json!({"heard": "recreate_artifact_web"}));
             self.push_artifact_inspect_state();
@@ -711,11 +784,22 @@ impl Actor {
                 self.tell_artifact();
             }
             ArtifactAction::EvalFinished { eval_id, reply } => {
+                let wants_screenshot = self
+                    .artifact
+                    .active_eval()
+                    .is_some_and(|a| a.eval_id == eval_id && a.wants_screenshot);
+                if wants_screenshot && let ClientEvalReply::Ok { value, .. } = reply {
+                    if let Some(active) = self.artifact.active_eval_mut() {
+                        active.pending_value = Some(value);
+                    }
+                    self.tell(json!({"heard": "snapshot_artifact", "eval_id": eval_id}));
+                    return;
+                }
                 self.artifact.set_eval_timeout_abort(None);
                 if self
                     .artifact
                     .active_eval()
-                    .is_some_and(|(active, _)| active == &eval_id)
+                    .is_some_and(|active| active.eval_id == eval_id)
                 {
                     self.artifact.set_active_eval(None);
                 }

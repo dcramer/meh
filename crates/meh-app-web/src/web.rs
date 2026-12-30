@@ -141,6 +141,16 @@ impl Web {
         }
     }
 
+    pub fn snapshot_png(&self) -> futures_channel::oneshot::Receiver<Result<Vec<u8>, String>> {
+        let (tx, rx) = futures_channel::oneshot::channel();
+        let Some(made) = self.made.get() else {
+            let _ = tx.send(Err("webview is not ready".to_owned()));
+            return rx;
+        };
+        native::snapshot_png(&made.view, tx);
+        rx
+    }
+
     #[cfg(target_os = "linux")]
     pub fn view(&self) -> Option<&WebView> {
         self.made.get().map(|made| &*made.view)
@@ -223,4 +233,40 @@ impl Web {
             cutter.show(view, shape.visible, &shape.holes);
         }
     }
+}
+
+const MAX_SNAPSHOT_BYTES: usize = 512 * 1024;
+const MAX_SNAPSHOT_WIDTH: u32 = 1280;
+
+pub(crate) fn cap_png_bytes(png: Vec<u8>) -> Result<Vec<u8>, String> {
+    use image::{ImageFormat, imageops::FilterType};
+    use std::io::Cursor;
+
+    let decoded = image::load_from_memory_with_format(&png, ImageFormat::Png)
+        .map_err(|e| format!("invalid PNG snapshot: {e}"))?;
+    if png.len() <= MAX_SNAPSHOT_BYTES && decoded.width() <= MAX_SNAPSHOT_WIDTH {
+        return Ok(png);
+    }
+    let mut target_w = decoded.width().min(MAX_SNAPSHOT_WIDTH);
+    for _ in 0..5 {
+        let resized = if target_w < decoded.width() {
+            let target_h = ((u64::from(decoded.height()) * u64::from(target_w))
+                / u64::from(decoded.width().max(1)))
+            .max(1) as u32;
+            decoded.resize_exact(target_w, target_h, FilterType::Triangle)
+        } else {
+            decoded.clone()
+        };
+        let mut out = Vec::new();
+        resized
+            .write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
+            .map_err(|e| format!("failed to re-encode PNG snapshot: {e}"))?;
+        if out.len() <= MAX_SNAPSHOT_BYTES {
+            return Ok(out);
+        }
+        target_w = (target_w * 3 / 4).max(320);
+    }
+    Err(format!(
+        "PNG snapshot exceeds maximum size of {MAX_SNAPSHOT_BYTES} bytes"
+    ))
 }

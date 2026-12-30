@@ -400,6 +400,8 @@ pub struct WorkerManageLivingArtifactRequest {
 
 pub const MAX_EVAL_SCRIPT_BYTES: usize = 32 * 1024;
 pub const MAX_EVAL_RESULT_BYTES: usize = 64 * 1024;
+pub const MAX_EVAL_SCREENSHOT_BYTES: usize = 512 * 1024;
+pub const MAX_EVAL_SCREENSHOT_BASE64_BYTES: usize = 720 * 1024;
 pub const DEFAULT_EVAL_TIMEOUT_MS: u64 = 5_000;
 pub const MAX_EVAL_TIMEOUT_MS: u64 = 15_000;
 
@@ -455,7 +457,10 @@ pub struct ClaimArtifactEval {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClaimArtifactEvalReply {
+    #[serde(default)]
     pub script: String,
+    #[serde(default)]
+    pub screenshot: bool,
     pub deadline_ms: u64,
     #[serde(default)]
     pub remaining_ms: u64,
@@ -466,9 +471,17 @@ endpoint!(ClaimArtifactEval: POST "/v2/living-artifacts/{artifact}/eval/{eval_id
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ClientEvalReply {
-    Ok { value: Value },
-    Error { message: String },
-    Indeterminate { reason: String },
+    Ok {
+        value: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screenshot_png_base64: Option<String>,
+    },
+    Error {
+        message: String,
+    },
+    Indeterminate {
+        reason: String,
+    },
     StoppedByUser,
 }
 
@@ -482,14 +495,17 @@ pub struct ReplyArtifactEval {
 }
 
 endpoint!(ReplyArtifactEval: POST "/v2/living-artifacts/{artifact}/eval/{eval_id}/reply" (artifact, eval_id), Operate => () {
-    const MOST: usize = MAX_EVAL_RESULT_BYTES + 16 * 1024;
+    const MOST: usize = MAX_EVAL_RESULT_BYTES + MAX_EVAL_SCREENSHOT_BASE64_BYTES + 32 * 1024;
 });
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkerEvalLivingArtifactRequest {
     pub thread: ThreadId,
     pub artifact: LivingArtifactId,
+    #[serde(default)]
     pub script: String,
+    #[serde(default)]
+    pub screenshot: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -503,6 +519,8 @@ pub enum EvalLivingArtifactOutcome {
         frame_id: String,
         device_name: String,
         value: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screenshot_png_base64: Option<String>,
     },
     Error {
         frame_id: String,
@@ -609,6 +627,7 @@ mod tests {
             frame_id: "frame_1".to_owned(),
             reply: ClientEvalReply::Ok {
                 value: serde_json::json!({"ok": true}),
+                screenshot_png_base64: Some("iVBORw0KGgo=".to_owned()),
             },
         };
         let written = endpoint::write(&reply).unwrap();

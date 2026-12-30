@@ -61,6 +61,7 @@ impl MockHost {
                 frame_id: "frame-1".to_owned(),
                 device_name: "MacBook".to_owned(),
                 value: json!({"rows": 12}),
+                screenshot_png_base64: None,
             }),
         }
     }
@@ -665,4 +666,33 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
     .await
     .unwrap();
     assert_eq!(empty_eval["isError"], true);
+
+    *host.eval_outcome.lock().unwrap() = EvalLivingArtifactOutcome::Ok {
+        frame_id: "frame-1".to_owned(),
+        device_name: "Linux".to_owned(),
+        value: Value::Null,
+        screenshot_png_base64: Some("iVBORw0KGgo=".to_owned()),
+    };
+    let eval_shot = handle_request(
+        &host,
+        "tools/call",
+        json!({
+            "name": "artifact_eval",
+            "arguments": {
+                "id": id,
+                "screenshot": true
+            }
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(eval_shot["isError"], false);
+    let content = eval_shot["content"].as_array().unwrap();
+    assert_eq!(content.len(), 2);
+    assert_eq!(content[1]["type"], "image");
+    assert_eq!(content[1]["mimeType"], "image/png");
+    assert_eq!(content[1]["data"], "iVBORw0KGgo=");
+    let shot_req = host.last_eval.lock().unwrap().clone().unwrap();
+    assert!(shot_req.screenshot);
+    assert!(shot_req.script.is_empty());
 }

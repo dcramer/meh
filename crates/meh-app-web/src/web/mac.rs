@@ -100,3 +100,57 @@ pub fn start(_: &App) -> anyhow::Result<()> {
 pub fn copied_in_a_page() -> Option<Option<ClipboardItem>> {
     None
 }
+
+pub fn snapshot_png(
+    view: &WebView,
+    done: futures_channel::oneshot::Sender<Result<Vec<u8>, String>>,
+) {
+    use block2::RcBlock;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
+    use objc2_foundation::{NSDictionary, NSError, NSNumber};
+    use objc2_web_kit::WKSnapshotConfiguration;
+    use std::cell::RefCell;
+
+    let page = view.webview();
+    let cfg = unsafe { WKSnapshotConfiguration::new() };
+    let width = page.bounds().size.width;
+    if width > 1280.0 {
+        unsafe { cfg.setSnapshotWidth(Some(&NSNumber::new_f64(1280.0))) };
+    }
+    let tx = RefCell::new(Some(done));
+    let block = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+        let Some(tx) = tx.borrow_mut().take() else {
+            return;
+        };
+        if !error.is_null() {
+            let err = unsafe { &*error };
+            let _ = tx.send(Err(err.localizedDescription().to_string()));
+            return;
+        }
+        if image.is_null() {
+            let _ = tx.send(Err("snapshot returned no image".to_owned()));
+            return;
+        }
+        let image = unsafe { &*image };
+        let Some(tiff) = image.TIFFRepresentation() else {
+            let _ = tx.send(Err("failed to read snapshot TIFF data".to_owned()));
+            return;
+        };
+        let Some(rep) = NSBitmapImageRep::imageRepWithData(&tiff) else {
+            let _ = tx.send(Err("failed to decode snapshot bitmap".to_owned()));
+            return;
+        };
+        let props: Retained<NSDictionary<_, AnyObject>> = NSDictionary::new();
+        let png =
+            unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &props) };
+        let res = match png {
+            Some(data) => cap_png_bytes(data.to_vec()),
+            None => Err("failed to encode snapshot PNG".to_owned()),
+        };
+        let _ = tx.send(res);
+    });
+    unsafe {
+        page.takeSnapshotWithConfiguration_completionHandler(Some(&cfg), &block);
+    }
+}

@@ -618,6 +618,7 @@ fn next(
                 thread: parent(),
                 artifact,
                 script: "return document.title;".into(),
+                screenshot: false,
                 frame_id: None,
                 timeout_ms: Some(1_000),
             }),

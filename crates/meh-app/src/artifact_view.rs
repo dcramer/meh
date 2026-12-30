@@ -287,6 +287,14 @@ impl ArtifactView {
             .update(cx, |frame, _| frame.host.cancel_eval())
     }
 
+    pub fn snapshot_png(
+        &self,
+        cx: &App,
+    ) -> Option<futures_channel::oneshot::Receiver<Result<Vec<u8>, String>>> {
+        let mounted = self.mounted.as_ref()?;
+        Some(mounted.frame.read(cx).web().snapshot_png())
+    }
+
     pub fn show(
         &mut self,
         input: ArtifactViewInput,

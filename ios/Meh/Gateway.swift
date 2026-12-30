@@ -1066,6 +1066,10 @@ final class Gateway {
         case "confirm_html_action": html.handle(confirm: said)
         case "artifact": artifact.handle(data: data)
         case "recreate_artifact_web": artifact.recreateWeb()
+        case "snapshot_artifact":
+            if let evalId = said["eval_id"] as? String {
+                artifact.snapshot(evalId: evalId)
+            }
         case "artifact_origin":
             guard let key = said["key"] as? String else { return }
             if let raw = said["artifact_origin"] as? [String: Any],

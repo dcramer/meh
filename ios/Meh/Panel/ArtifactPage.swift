@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import WebKit
 
 struct ArtifactOrigin: Equatable, Sendable {
     let artifact: String
@@ -94,6 +95,56 @@ final class ArtifactPageController {
 
     func resumeEval() {
         gateway?.tell(["ask": "artifact_resume_eval"])
+    }
+
+    func snapshot(evalId: String) {
+        guard let webView = host?.webView else {
+            gateway?.tell(["ask": "artifact_snapshot", "eval_id": evalId, "error": "artifact webview is not mounted"])
+            return
+        }
+        let cfg = WKSnapshotConfiguration()
+        let width = webView.bounds.width
+        if width > 1280 {
+            cfg.snapshotWidth = NSNumber(value: 1280.0)
+        }
+        webView.takeSnapshot(with: cfg) { [weak self] image, error in
+            guard let self else { return }
+            if let error {
+                self.gateway?.tell(["ask": "artifact_snapshot", "eval_id": evalId, "error": error.localizedDescription])
+                return
+            }
+            guard let image else {
+                self.gateway?.tell(["ask": "artifact_snapshot", "eval_id": evalId, "error": "snapshot returned no image"])
+                return
+            }
+            let maxBytes = 512 * 1024
+            var current = image
+            var data = current.pngData()
+            var attempts = 0
+            while let bytes = data, bytes.count > maxBytes, attempts < 4 {
+                let nextSize = CGSize(
+                    width: max(320, floor(current.size.width * 0.75)),
+                    height: max(180, floor(current.size.height * 0.75))
+                )
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                let renderer = UIGraphicsImageRenderer(size: nextSize, format: format)
+                current = renderer.image { _ in
+                    current.draw(in: CGRect(origin: .zero, size: nextSize))
+                }
+                data = current.pngData()
+                attempts += 1
+            }
+            guard let png = data, png.count <= maxBytes else {
+                self.gateway?.tell(["ask": "artifact_snapshot", "eval_id": evalId, "error": "artifact screenshot exceeds maximum size"])
+                return
+            }
+            self.gateway?.tell([
+                "ask": "artifact_snapshot",
+                "eval_id": evalId,
+                "png_base64": png.base64EncodedString(),
+            ])
+        }
     }
 
     func recreateWeb() {

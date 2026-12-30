@@ -8,10 +8,11 @@ use serde_json::{Map, Value, json};
 
 pub const TOOL_NAME: &str = "artifact_eval";
 
-const DESCRIPTION: &str = "Run an async JavaScript function body inside a live, currently visible \
-Artifact frame on a connected device to inspect live UI state or verify interactive behavior. \
-Fails cleanly when no frame is visible or when the user stops inspection; prefer artifact_read \
-for stored files/state and artifact_check for headless testing.";
+const DESCRIPTION: &str = "Inspect a live, currently visible Artifact frame on a connected device \
+by running an async JavaScript function body and/or capturing a PNG screenshot of what the user \
+currently sees (ideal for maps, canvases, charts, and viewport questions). Fails cleanly when no \
+frame is visible or when the user pauses inspection; prefer artifact_read for stored files/state \
+and artifact_check for headless testing.";
 
 pub fn definition(meta: Option<Map<String, Value>>) -> Value {
     let schema = json!({
@@ -24,7 +25,12 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
             },
             "script": {
                 "type": "string",
-                "description": "Async JavaScript function body to execute inside the live artifact iframe and return a JSON-serializable value",
+                "description": "Optional async JavaScript function body to execute inside the live artifact iframe and return a JSON-serializable value (required unless screenshot is true)",
+            },
+            "screenshot": {
+                "type": "boolean",
+                "default": false,
+                "description": "Capture a PNG screenshot of the currently visible Artifact viewport as rendered on the user's screen (runs after script if both are provided)",
             },
             "frame_id": {
                 "type": "string",
@@ -38,7 +44,7 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
                 "description": "Evaluation timeout in milliseconds (500-15000, default: 5000)",
             },
         },
-        "required": ["id", "script"],
+        "required": ["id"],
     });
     let mut tool = json!({
         "name": TOOL_NAME,
@@ -61,7 +67,10 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
 #[serde(deny_unknown_fields)]
 struct EvalInput {
     id: String,
-    script: String,
+    #[serde(default)]
+    script: Option<String>,
+    #[serde(default)]
+    screenshot: bool,
     frame_id: Option<String>,
     timeout_ms: Option<u64>,
 }
@@ -73,10 +82,11 @@ pub(crate) async fn execute(
     let input: EvalInput =
         serde_json::from_value(arguments).map_err(|e| format!("invalid arguments: {e}"))?;
     let artifact = parse_artifact_id(&input.id)?;
-    if input.script.trim().is_empty() {
-        return Err("script cannot be empty".to_owned());
+    let script = input.script.unwrap_or_default();
+    if script.trim().is_empty() && !input.screenshot {
+        return Err("provide script, screenshot: true, or both".to_owned());
     }
-    if input.script.len() > MAX_EVAL_SCRIPT_BYTES {
+    if script.len() > MAX_EVAL_SCRIPT_BYTES {
         return Err(format!(
             "script exceeds maximum size of {MAX_EVAL_SCRIPT_BYTES} bytes"
         ));
@@ -85,22 +95,30 @@ pub(crate) async fn execute(
         .eval_artifact(WorkerEvalLivingArtifactRequest {
             thread: host.thread(),
             artifact,
-            script: input.script,
+            script,
+            screenshot: input.screenshot,
             frame_id: input.frame_id,
             timeout_ms: input.timeout_ms,
         })
         .await?;
+    let mut screenshot_png = None;
     let payload = match outcome {
         EvalLivingArtifactOutcome::Ok {
             frame_id,
             device_name,
             value,
-        } => json!({
-            "status": "ok",
-            "frame_id": frame_id,
-            "device_name": device_name,
-            "value": value,
-        }),
+            screenshot_png_base64,
+        } => {
+            let has_screenshot = screenshot_png_base64.is_some();
+            screenshot_png = screenshot_png_base64;
+            json!({
+                "status": "ok",
+                "frame_id": frame_id,
+                "device_name": device_name,
+                "value": value,
+                "has_screenshot": has_screenshot,
+            })
+        }
         EvalLivingArtifactOutcome::Error {
             frame_id,
             device_name,
@@ -143,7 +161,12 @@ pub(crate) async fn execute(
             "reason": "The user paused live inspection for this frame.",
         }),
     };
-    Ok(ToolOutput::text(
-        serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?,
-    ))
+    let text = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
+    if let Some(data) = screenshot_png {
+        return Ok(ToolOutput::content(vec![
+            json!({"type": "text", "text": text}),
+            json!({"type": "image", "data": data, "mimeType": "image/png"}),
+        ]));
+    }
+    Ok(ToolOutput::text(text))
 }

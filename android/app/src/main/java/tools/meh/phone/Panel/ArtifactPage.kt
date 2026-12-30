@@ -2,8 +2,15 @@ package tools.meh.phone
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.util.Base64
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import java.io.ByteArrayOutputStream
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,6 +58,46 @@ class ArtifactPageController(private val gateway: Gateway) {
                 page = null
                 recreations += 1
             }
+            "snapshot_artifact" -> {
+                val evalId = event.str("eval_id")
+                if (evalId.isNotEmpty()) captureSnapshot(evalId)
+            }
+        }
+    }
+
+    private fun captureSnapshot(evalId: String) {
+        val view = page
+        if (view == null || view.width <= 0 || view.height <= 0) {
+            gateway.ask("artifact_snapshot", "eval_id" to evalId, "error" to "artifact webview is not ready for screenshot")
+            return
+        }
+        val maxBytes = 512 * 1024
+        var scale = min(1f, 1280f / view.width.toFloat())
+        var encoded: String? = null
+        for (attempt in 0 until 5) {
+            val w = max(1, (view.width * scale).roundToInt())
+            val h = max(1, (view.height * scale).roundToInt())
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(bmp)
+                canvas.scale(scale, scale)
+                view.draw(canvas)
+                val out = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                val bytes = out.toByteArray()
+                if (bytes.size <= maxBytes) {
+                    encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    break
+                }
+            } finally {
+                bmp.recycle()
+            }
+            scale *= 0.75f
+        }
+        if (encoded != null) {
+            gateway.ask("artifact_snapshot", "eval_id" to evalId, "png_base64" to encoded)
+        } else {
+            gateway.ask("artifact_snapshot", "eval_id" to evalId, "error" to "artifact screenshot exceeds maximum size")
         }
     }
 

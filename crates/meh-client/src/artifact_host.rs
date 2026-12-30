@@ -544,7 +544,10 @@ impl<V: View> ArtifactHost<V> {
                         ),
                     }
                 } else {
-                    ClientEvalReply::Ok { value: val }
+                    ClientEvalReply::Ok {
+                        value: val,
+                        screenshot_png_base64: None,
+                    }
                 }
             } else {
                 ClientEvalReply::Error {
@@ -1052,7 +1055,8 @@ mod tests {
             Some(ArtifactAction::EvalFinished {
                 eval_id: "eval-7".into(),
                 reply: ClientEvalReply::Ok {
-                    value: json!({"rows": 3})
+                    value: json!({"rows": 3}),
+                    screenshot_png_base64: None,
                 }
             })
         );

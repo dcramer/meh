@@ -7,6 +7,7 @@ use crate::{
     ui,
     ui_inspector::Named as _,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     artifact_host::{ArtifactAction, ArtifactRequestRef, ArtifactViewInput},
@@ -29,6 +30,12 @@ use tokio::sync::watch;
 
 const MENU_SPOT: &str = "artifact-menu";
 
+struct ActiveEval {
+    eval_id: String,
+    agent_name: Option<String>,
+    wants_screenshot: bool,
+}
+
 struct LivingArtifactView {
     thread: Option<ThreadId>,
     artifact: LivingArtifactId,
@@ -47,11 +54,12 @@ struct LivingArtifactView {
     eval_allowed: bool,
     inspect_seq: u64,
     inspect_state: watch::Sender<ArtifactInspectState>,
-    active_eval: Option<(String, Option<String>)>,
+    active_eval: Option<ActiveEval>,
     _fetch_task: Option<Task<()>>,
     _follow_task: Option<Task<()>>,
     _inspect_task: Option<Task<()>>,
     _eval_timeout_task: Option<Task<()>>,
+    _eval_snapshot_task: Option<Task<()>>,
     _drain_task: Option<Task<()>>,
 }
 
@@ -137,6 +145,7 @@ impl LivingArtifactView {
             _follow_task: None,
             _inspect_task: None,
             _eval_timeout_task: None,
+            _eval_snapshot_task: None,
             _drain_task: None,
         }
     }
@@ -204,12 +213,13 @@ impl LivingArtifactView {
         self._follow_task = None;
         self._inspect_task = None;
         self._eval_timeout_task = None;
+        self._eval_snapshot_task = None;
         self._drain_task = None;
         self.draining = false;
-        if let Some((eval_id, _)) = self.active_eval.take() {
+        if let Some(active) = self.active_eval.take() {
             self.view.update(cx, |view, cx| view.cancel_eval(cx));
             self.send_eval_reply(
-                eval_id,
+                active.eval_id,
                 ClientEvalReply::Indeterminate {
                     reason: "frame hidden while script was running".to_owned(),
                 },
@@ -246,10 +256,11 @@ impl LivingArtifactView {
 
     fn clear_active_eval_for_reload(&mut self, reason: &str, cx: &mut Context<Self>) {
         self._eval_timeout_task = None;
-        if let Some((eval_id, _)) = self.active_eval.take() {
+        self._eval_snapshot_task = None;
+        if let Some(active) = self.active_eval.take() {
             self.view.update(cx, |view, cx| view.cancel_eval(cx));
             self.send_eval_reply(
-                eval_id,
+                active.eval_id,
                 ClientEvalReply::Indeterminate {
                     reason: reason.to_owned(),
                 },
@@ -394,12 +405,11 @@ impl LivingArtifactView {
                     );
                     return;
                 }
-                match this.view.update(cx, |view, cx| {
-                    view.start_eval(eval_id.clone(), reply.script, cx)
-                }) {
-                    Ok(()) => {
-                        this.active_eval = Some((eval_id.clone(), agent_name));
-                        let timed_eval = eval_id;
+                let start_timeout =
+                    |this: &mut LivingArtifactView,
+                     timed_eval: String,
+                     window: &mut Window,
+                     cx: &mut Context<LivingArtifactView>| {
                         this._eval_timeout_task =
                             Some(cx.spawn_in(window, async move |this, cx| {
                                 cx.background_executor()
@@ -409,14 +419,15 @@ impl LivingArtifactView {
                                     if this
                                         .active_eval
                                         .as_ref()
-                                        .is_some_and(|(id, _)| id == &timed_eval)
+                                        .is_some_and(|a| a.eval_id == timed_eval)
                                     {
                                         this.active_eval = None;
+                                        this._eval_snapshot_task = None;
                                         this.view.update(cx, |v, cx| v.cancel_eval(cx));
                                         this.send_eval_reply(
                                             timed_eval,
                                             ClientEvalReply::Indeterminate {
-                                                reason: "frame timed out while running script"
+                                                reason: "frame timed out while running inspection"
                                                     .to_owned(),
                                             },
                                             cx,
@@ -428,6 +439,28 @@ impl LivingArtifactView {
                                     }
                                 });
                             }));
+                    };
+                if reply.script.trim().is_empty() && reply.screenshot {
+                    this.active_eval = Some(ActiveEval {
+                        eval_id: eval_id.clone(),
+                        agent_name,
+                        wants_screenshot: true,
+                    });
+                    start_timeout(this, eval_id.clone(), window, cx);
+                    this.capture_eval_snapshot(eval_id, serde_json::Value::Null, window, cx);
+                    cx.notify();
+                    return;
+                }
+                match this.view.update(cx, |view, cx| {
+                    view.start_eval(eval_id.clone(), reply.script, cx)
+                }) {
+                    Ok(()) => {
+                        this.active_eval = Some(ActiveEval {
+                            eval_id: eval_id.clone(),
+                            agent_name,
+                            wants_screenshot: reply.screenshot,
+                        });
+                        start_timeout(this, eval_id, window, cx);
                         cx.notify();
                     }
                     Err(why) => {
@@ -445,6 +478,62 @@ impl LivingArtifactView {
         .detach();
     }
 
+    fn capture_eval_snapshot(
+        &mut self,
+        eval_id: String,
+        value: serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(rx) = self.view.read(cx).snapshot_png(cx) else {
+            self._eval_timeout_task = None;
+            self._eval_snapshot_task = None;
+            if self
+                .active_eval
+                .as_ref()
+                .is_some_and(|a| a.eval_id == eval_id)
+            {
+                self.active_eval = None;
+            }
+            self.send_eval_reply(
+                eval_id,
+                ClientEvalReply::Error {
+                    message: "artifact webview is not mounted for screenshot".to_owned(),
+                },
+                cx,
+            );
+            cx.notify();
+            return;
+        };
+        self._eval_snapshot_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let captured = rx.await;
+            let _ = this.update(cx, |this, cx| {
+                if !this
+                    .active_eval
+                    .as_ref()
+                    .is_some_and(|a| a.eval_id == eval_id)
+                {
+                    return;
+                }
+                this._eval_timeout_task = None;
+                this._eval_snapshot_task = None;
+                this.active_eval = None;
+                let reply = match captured {
+                    Ok(Ok(png)) => ClientEvalReply::Ok {
+                        value,
+                        screenshot_png_base64: Some(STANDARD.encode(png)),
+                    },
+                    Ok(Err(message)) => ClientEvalReply::Error { message },
+                    Err(_) => ClientEvalReply::Error {
+                        message: "screenshot capture was cancelled".to_owned(),
+                    },
+                };
+                this.send_eval_reply(eval_id, reply, cx);
+                cx.notify();
+            });
+        }));
+    }
+
     fn stop_inspection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.eval_allowed = false;
         let artifact = self.artifact;
@@ -452,11 +541,12 @@ impl LivingArtifactView {
             hub.board.artifacts_mut().set_eval_paused(artifact, true);
         });
         self._eval_timeout_task = None;
+        self._eval_snapshot_task = None;
         let running = self.active_eval.take();
         self.push_inspect_state(cx);
-        if let Some((eval_id, _)) = running {
+        if let Some(active) = running {
             self.view.update(cx, |view, cx| view.cancel_eval(cx));
-            self.send_eval_reply(eval_id, ClientEvalReply::StoppedByUser, cx);
+            self.send_eval_reply(active.eval_id, ClientEvalReply::StoppedByUser, cx);
             self.view.update(cx, |view, cx| view.recreate_web(cx));
             self.sync_host_from_store(window, cx);
             self.push_inspect_state(cx);
@@ -828,11 +918,20 @@ impl LivingArtifactView {
                 cx.notify();
             }
             ArtifactAction::EvalFinished { eval_id, reply } => {
+                let wants_screenshot = self
+                    .active_eval
+                    .as_ref()
+                    .is_some_and(|active| active.eval_id == eval_id && active.wants_screenshot);
+                if wants_screenshot && let ClientEvalReply::Ok { value, .. } = reply {
+                    self.capture_eval_snapshot(eval_id, value, window, cx);
+                    return;
+                }
                 self._eval_timeout_task = None;
+                self._eval_snapshot_task = None;
                 if self
                     .active_eval
                     .as_ref()
-                    .is_some_and(|(active, _)| active == &eval_id)
+                    .is_some_and(|active| active.eval_id == eval_id)
                 {
                     self.active_eval = None;
                 }
@@ -1178,8 +1277,8 @@ impl LivingArtifactView {
     fn render_inspect_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let look_now = look(cx);
         let colours = look_now.its.colours;
-        if let Some((_, agent_name)) = &self.active_eval {
-            let label = match agent_name.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(active) = &self.active_eval {
+            let label = match active.agent_name.as_deref().filter(|s| !s.is_empty()) {
                 Some(name) => format!("{name} inspecting"),
                 None => "Agent inspecting".to_owned(),
             };

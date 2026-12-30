@@ -1,6 +1,7 @@
 use meh_link::api::living_artifacts::{
     ArtifactInspectEvent, ClaimArtifactEval, ClaimArtifactEvalReply, ClientEvalReply,
-    EvalLivingArtifactOutcome, MAX_EVAL_RESULT_BYTES, ReplyArtifactEval, UpdateArtifactFrame,
+    EvalLivingArtifactOutcome, MAX_EVAL_RESULT_BYTES, MAX_EVAL_SCREENSHOT_BASE64_BYTES,
+    ReplyArtifactEval, UpdateArtifactFrame,
 };
 use meh_proto::id::{DeviceId, LivingArtifactId, ThreadId};
 use rand::RngExt as _;
@@ -33,6 +34,7 @@ pub struct RegisteredFrame {
 pub struct PendingEval {
     pub eval_id: String,
     pub script: String,
+    pub screenshot: bool,
     pub deadline_ms: u64,
     pub caller_sandboxed: bool,
     pub claimed: bool,
@@ -60,6 +62,7 @@ pub struct ReserveEval<'a> {
     pub requested_frame: Option<&'a str>,
     pub current_version: u64,
     pub script: String,
+    pub screenshot: bool,
     pub agent_name: Option<String>,
     pub now_ms: u64,
     pub deadline_ms: u64,
@@ -189,7 +192,7 @@ impl InspectRegistry {
         req: ReserveEval<'_>,
     ) -> Result<
         (String, String, oneshot::Receiver<EvalLivingArtifactOutcome>),
-        EvalLivingArtifactOutcome,
+        Box<EvalLivingArtifactOutcome>,
     > {
         let ReserveEval {
             artifact,
@@ -198,6 +201,7 @@ impl InspectRegistry {
             requested_frame,
             current_version,
             script,
+            screenshot,
             agent_name,
             now_ms,
             deadline_ms,
@@ -206,31 +210,31 @@ impl InspectRegistry {
             let key = (artifact, wanted.to_owned());
             match self.frames.get(&key) {
                 None => {
-                    return Err(EvalLivingArtifactOutcome::NoVisibleFrame {
+                    return Err(Box::new(EvalLivingArtifactOutcome::NoVisibleFrame {
                         reason: format!("frame '{wanted}' is not connected"),
-                    });
+                    }));
                 }
                 Some(f) if !f.eval_allowed => {
-                    return Err(EvalLivingArtifactOutcome::StoppedByUser {
+                    return Err(Box::new(EvalLivingArtifactOutcome::StoppedByUser {
                         frame_id: wanted.to_owned(),
-                    });
+                    }));
                 }
                 Some(f) if !f.visible => {
-                    return Err(EvalLivingArtifactOutcome::NoVisibleFrame {
+                    return Err(Box::new(EvalLivingArtifactOutcome::NoVisibleFrame {
                         reason: format!("frame '{wanted}' is not currently visible"),
-                    });
+                    }));
                 }
                 Some(f) if f.version != current_version => {
-                    return Err(EvalLivingArtifactOutcome::FrameOutdated {
+                    return Err(Box::new(EvalLivingArtifactOutcome::FrameOutdated {
                         frame_id: wanted.to_owned(),
                         frame_version: f.version,
                         current_version,
-                    });
+                    }));
                 }
                 Some(f) if f.pending.is_some() => {
-                    return Err(EvalLivingArtifactOutcome::Busy {
+                    return Err(Box::new(EvalLivingArtifactOutcome::Busy {
                         frame_id: wanted.to_owned(),
-                    });
+                    }));
                 }
                 Some(_) => key,
             }
@@ -273,19 +277,21 @@ impl InspectRegistry {
             if let Some(key) = picked {
                 key
             } else if let Some(frame_id) = first_busy {
-                return Err(EvalLivingArtifactOutcome::Busy { frame_id });
+                return Err(Box::new(EvalLivingArtifactOutcome::Busy { frame_id }));
             } else if let Some((frame_id, frame_version)) = first_outdated {
-                return Err(EvalLivingArtifactOutcome::FrameOutdated {
+                return Err(Box::new(EvalLivingArtifactOutcome::FrameOutdated {
                     frame_id,
                     frame_version,
                     current_version,
-                });
+                }));
             } else if let Some(frame_id) = first_stopped {
-                return Err(EvalLivingArtifactOutcome::StoppedByUser { frame_id });
+                return Err(Box::new(EvalLivingArtifactOutcome::StoppedByUser {
+                    frame_id,
+                }));
             } else {
-                return Err(EvalLivingArtifactOutcome::NoVisibleFrame {
+                return Err(Box::new(EvalLivingArtifactOutcome::NoVisibleFrame {
                     reason: "artifact is not open and visible on any device; use artifact_read or artifact_check instead".to_owned(),
-                });
+                }));
             }
         };
 
@@ -304,13 +310,14 @@ impl InspectRegistry {
             agent_name,
         });
         if sent.is_err() {
-            return Err(EvalLivingArtifactOutcome::NoVisibleFrame {
+            return Err(Box::new(EvalLivingArtifactOutcome::NoVisibleFrame {
                 reason: "live inspection channel is full or closed".to_owned(),
-            });
+            }));
         }
         frame.pending = Some(PendingEval {
             eval_id: eval_id.clone(),
             script,
+            screenshot,
             deadline_ms,
             caller_sandboxed,
             claimed: false,
@@ -373,6 +380,7 @@ impl InspectRegistry {
         pending.claimed_conn_gen = Some(conn_gen);
         Ok(ClaimArtifactEvalReply {
             script: pending.script.clone(),
+            screenshot: pending.screenshot,
             deadline_ms: pending.deadline_ms,
             remaining_ms: pending.deadline_ms.saturating_sub(now_ms),
         })
@@ -399,8 +407,16 @@ impl InspectRegistry {
         };
         let device_name = frame.device_name.clone();
         let outcome = match req.reply {
-            ClientEvalReply::Ok { value } => {
+            ClientEvalReply::Ok {
+                value,
+                screenshot_png_base64,
+            } => {
                 let bytes = serde_json::to_string(&value).unwrap_or_default().len();
+                let screenshot_png_base64 = if pending.screenshot {
+                    screenshot_png_base64.filter(|s| !s.is_empty())
+                } else {
+                    None
+                };
                 if bytes > MAX_EVAL_RESULT_BYTES {
                     EvalLivingArtifactOutcome::Error {
                         frame_id: req.frame_id,
@@ -409,11 +425,23 @@ impl InspectRegistry {
                             "eval result exceeds maximum size of {MAX_EVAL_RESULT_BYTES} bytes"
                         ),
                     }
+                } else if screenshot_png_base64
+                    .as_ref()
+                    .is_some_and(|s| s.len() > MAX_EVAL_SCREENSHOT_BASE64_BYTES)
+                {
+                    EvalLivingArtifactOutcome::Error {
+                        frame_id: req.frame_id,
+                        device_name,
+                        message: format!(
+                            "eval screenshot exceeds maximum size of {MAX_EVAL_SCREENSHOT_BASE64_BYTES} bytes"
+                        ),
+                    }
                 } else {
                     EvalLivingArtifactOutcome::Ok {
                         frame_id: req.frame_id,
                         device_name,
                         value,
+                        screenshot_png_base64,
                     }
                 }
             }

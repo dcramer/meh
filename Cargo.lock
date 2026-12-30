@@ -5940,6 +5940,7 @@ dependencies = [
  "gdkx11",
  "gpui-kit",
  "gtk",
+ "image",
  "libc",
  "meh-client",
  "meh-proto",

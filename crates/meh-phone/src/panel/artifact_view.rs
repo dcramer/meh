@@ -15,6 +15,13 @@ use serde_json::{Value, json};
 use std::ops::{Deref, DerefMut};
 use tokio::{sync::watch, task::AbortHandle};
 
+pub struct ActiveArtifactEval {
+    pub eval_id: String,
+    pub agent_name: Option<String>,
+    pub wants_screenshot: bool,
+    pub pending_value: Option<Value>,
+}
+
 pub struct ArtifactView {
     host: ArtifactHost<ToApp>,
     active: Option<(Option<ThreadId>, LivingArtifactId)>,
@@ -30,7 +37,7 @@ pub struct ArtifactView {
     eval_allowed: bool,
     inspect_seq: u64,
     inspect_state: watch::Sender<ArtifactInspectState>,
-    active_eval: Option<(String, Option<String>)>,
+    active_eval: Option<ActiveArtifactEval>,
     fetch_abort: Option<AbortHandle>,
     follow_abort: Option<AbortHandle>,
     inspect_abort: Option<AbortHandle>,
@@ -159,15 +166,19 @@ impl ArtifactView {
         self.eval_allowed = allowed;
     }
 
-    pub fn active_eval(&self) -> Option<&(String, Option<String>)> {
+    pub fn active_eval(&self) -> Option<&ActiveArtifactEval> {
         self.active_eval.as_ref()
     }
 
-    pub fn set_active_eval(&mut self, eval: Option<(String, Option<String>)>) {
+    pub fn active_eval_mut(&mut self) -> Option<&mut ActiveArtifactEval> {
+        self.active_eval.as_mut()
+    }
+
+    pub fn set_active_eval(&mut self, eval: Option<ActiveArtifactEval>) {
         self.active_eval = eval;
     }
 
-    pub fn take_active_eval(&mut self) -> Option<(String, Option<String>)> {
+    pub fn take_active_eval(&mut self) -> Option<ActiveArtifactEval> {
         self.active_eval.take()
     }
 
@@ -425,7 +436,7 @@ impl ArtifactView {
             "loading": self.loading && !self.host.is_visible(),
             "error": self.error.as_deref().or_else(|| self.host.problem()),
             "inspecting": self.active_eval.is_some(),
-            "inspecting_agent": self.active_eval.as_ref().and_then(|(_, a)| a.as_deref()),
+            "inspecting_agent": self.active_eval.as_ref().and_then(|a| a.agent_name.as_deref()),
             "eval_paused": !self.eval_allowed,
             "conflict": conflict,
             "promote": promote.map(|(label, kind, id)| json!({

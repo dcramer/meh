@@ -469,8 +469,8 @@ pub async fn eval_for_worker(
     req: &WorkerEvalLivingArtifactRequest,
     authorize: impl FnOnce(&Index) -> Result<()>,
 ) -> Result<EvalLivingArtifactOutcome> {
-    if req.script.trim().is_empty() {
-        return Err(RpcError::from("script cannot be empty").into());
+    if req.script.trim().is_empty() && !req.screenshot {
+        return Err(RpcError::from("either script or screenshot: true is required").into());
     }
     if req.script.len() > MAX_EVAL_SCRIPT_BYTES {
         return Err(RpcError::from(format!(
@@ -523,6 +523,7 @@ pub async fn eval_for_worker(
                 requested_frame: req.frame_id.as_deref(),
                 current_version: summary.latest_version,
                 script: req.script.clone(),
+                screenshot: req.screenshot,
                 agent_name,
                 now_ms: now,
                 deadline_ms,
@@ -530,7 +531,7 @@ pub async fn eval_for_worker(
     })?;
     let (frame_id, eval_id, rx) = match reserved {
         Ok(pair) => pair,
-        Err(outcome) => return Ok(outcome),
+        Err(outcome) => return Ok(*outcome),
     };
     match tokio::time::timeout(Duration::from_millis(timeout_ms), rx).await {
         Ok(Ok(outcome)) => Ok(outcome),

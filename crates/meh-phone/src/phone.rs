@@ -1459,6 +1459,11 @@ impl Actor {
             Ask::ArtifactReload => self.reload_artifact(),
             Ask::ArtifactStopEval => self.stop_artifact_eval(),
             Ask::ArtifactResumeEval => self.resume_artifact_eval(),
+            Ask::ArtifactSnapshot {
+                eval_id,
+                png_base64,
+                error,
+            } => self.finish_artifact_snapshot(eval_id, png_base64, error),
             Ask::ArtifactManage {
                 action,
                 version,

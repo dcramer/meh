@@ -1128,6 +1128,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
             thread: clean_thread,
             artifact: tainted_art,
             script: "return 1;".into(),
+            screenshot: false,
             frame_id: None,
             timeout_ms: Some(1000),
         },
@@ -1143,6 +1144,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
             thread: sandbox_thread,
             artifact: clean_art,
             script: "return 1;".into(),
+            screenshot: false,
             frame_id: None,
             timeout_ms: Some(1000),
         },
@@ -1179,6 +1181,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
                 thread: clean_thread,
                 artifact: clean_art,
                 script: "return 42;".into(),
+                screenshot: true,
                 frame_id: None,
                 timeout_ms: Some(3000),
             },
@@ -1223,6 +1226,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
             .unwrap()
     });
     assert_eq!(claimed.script, "return 42;");
+    assert!(claimed.screenshot);
     assert!(claimed.remaining_ms > 0);
 
     bench.gateway.with(|core| {
@@ -1237,6 +1241,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
                     frame_id: "frame_a".into(),
                     reply: ClientEvalReply::Ok {
                         value: serde_json::json!(42),
+                        screenshot_png_base64: Some("iVBORw0KGgo=".into()),
                     },
                 },
             )
@@ -1250,6 +1255,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
             frame_id: "frame_a".into(),
             device_name: "Laptop".into(),
             value: serde_json::json!(42),
+            screenshot_png_base64: Some("iVBORw0KGgo=".into()),
         }
     );
 
@@ -1292,6 +1298,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
             thread: clean_thread,
             artifact: clean_art,
             script: "return 1;".into(),
+            screenshot: false,
             frame_id: None,
             timeout_ms: Some(1000),
         },
@@ -1333,6 +1340,7 @@ async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() 
                 thread: clean_thread,
                 artifact: clean_art,
                 script: "while(true){}".into(),
+                screenshot: false,
                 frame_id: None,
                 timeout_ms: Some(3000),
             },

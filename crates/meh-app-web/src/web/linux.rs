@@ -266,3 +266,97 @@ fn read_what_gtk_has(selection: &Atom) -> Option<ClipboardItem> {
         None => Some(ClipboardItem::new_string(copied.wait_for_text()?.into())),
     }
 }
+
+pub fn snapshot_png(
+    view: &WebView,
+    done: futures_channel::oneshot::Sender<Result<Vec<u8>, String>>,
+) {
+    use gtk::glib::object::ObjectType as _;
+    use std::ffi::{c_int, c_uint, c_void};
+
+    type CairoWriteFunc =
+        unsafe extern "C" fn(closure: *mut c_void, data: *const u8, length: c_uint) -> c_int;
+
+    unsafe extern "C" {
+        fn cairo_surface_write_to_png_stream(
+            surface: *mut c_void,
+            write_func: CairoWriteFunc,
+            closure: *mut c_void,
+        ) -> c_int;
+        fn cairo_surface_destroy(surface: *mut c_void);
+    }
+
+    unsafe extern "C" fn write_png_chunk(
+        closure: *mut c_void,
+        data: *const u8,
+        length: c_uint,
+    ) -> c_int {
+        let buf = unsafe { &mut *closure.cast::<Vec<u8>>() };
+        let slice = unsafe { std::slice::from_raw_parts(data, length as usize) };
+        buf.extend_from_slice(slice);
+        0
+    }
+
+    unsafe extern "C" fn on_snapshot(
+        source: *mut gtk::glib::gobject_ffi::GObject,
+        result: *mut gtk::gio::ffi::GAsyncResult,
+        user_data: *mut c_void,
+    ) {
+        let tx = unsafe {
+            Box::from_raw(
+                user_data.cast::<futures_channel::oneshot::Sender<Result<Vec<u8>, String>>>(),
+            )
+        };
+        let mut err: *mut gtk::glib::ffi::GError = std::ptr::null_mut();
+        let raw = unsafe {
+            webkit2gtk_sys::webkit_web_view_get_snapshot_finish(
+                source.cast(),
+                result.cast(),
+                &mut err,
+            )
+        };
+        if raw.is_null() {
+            let msg = if !err.is_null() {
+                let text = unsafe {
+                    std::ffi::CStr::from_ptr((*err).message)
+                        .to_string_lossy()
+                        .into_owned()
+                };
+                unsafe { gtk::glib::ffi::g_error_free(err) };
+                text
+            } else {
+                "snapshot returned null surface".to_owned()
+            };
+            let _ = tx.send(Err(msg));
+            return;
+        }
+        let mut buf = Vec::new();
+        let status = unsafe {
+            cairo_surface_write_to_png_stream(
+                raw.cast(),
+                write_png_chunk,
+                (&raw mut buf).cast::<c_void>(),
+            )
+        };
+        unsafe { cairo_surface_destroy(raw.cast()) };
+        let encoded = if status == 0 {
+            cap_png_bytes(buf)
+        } else {
+            Err(format!("cairo PNG write failed with status {status}"))
+        };
+        let _ = tx.send(encoded);
+    }
+
+    let raw_view: *mut webkit2gtk_sys::WebKitWebView = view.webview().as_ptr().cast();
+    let user_data = Box::into_raw(Box::new(done)).cast::<c_void>();
+    unsafe {
+        webkit2gtk_sys::webkit_web_view_get_snapshot(
+            raw_view,
+            webkit2gtk_sys::WEBKIT_SNAPSHOT_REGION_VISIBLE,
+            webkit2gtk_sys::WEBKIT_SNAPSHOT_OPTIONS_NONE,
+            std::ptr::null_mut(),
+            Some(on_snapshot),
+            user_data,
+        );
+    }
+}

@@ -241,6 +241,13 @@ pub enum Ask {
     ArtifactReload,
     ArtifactStopEval,
     ArtifactResumeEval,
+    ArtifactSnapshot {
+        eval_id: String,
+        #[serde(default)]
+        png_base64: Option<String>,
+        #[serde(default)]
+        error: Option<String>,
+    },
     ArtifactManage {
         action: String,
         #[serde(default)]
@@ -559,6 +566,7 @@ impl Ask {
             | Self::ArtifactReload
             | Self::ArtifactStopEval
             | Self::ArtifactResumeEval
+            | Self::ArtifactSnapshot { .. }
             | Self::ArtifactManage { .. }
             | Self::SendArtifactMessage { .. }
             | Self::Open { .. }
