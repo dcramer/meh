@@ -14,7 +14,7 @@ const sidebar = [
   { label: "Apps", items: ["desktop", "mobile", "speech"].map(page) },
   { label: "Threads", items: ["threads", "new-thread", "placement", "conversation", "spaces", "artifacts", "search", "janitor"].map(page) },
   { label: "Projects and code", items: ["projects", "habitats", "worktrees", "sandbox", "pull-requests"].map(page) },
-  { label: "Agents", items: ["agents", "subthreads", "profiles", "groups", "mcp", "skills"].map(page) },
+  { label: "Agents", items: ["agents", "subthreads", "profiles", "groups", "mcp", "dibs", "skills"].map(page) },
   { label: "Extensions", items: ["extensions", ...["browser", "ios-simulator", "android-emulator", "blender", "sentry", "building"].map((name) => `extensions/${name}`)].map(page) },
   { label: "Reference", items: ["command", "agent-tools", "api"].map(page) },
   { label: "Help and legal", items: [page("trouble"), "support", "privacy", "terms"] },
