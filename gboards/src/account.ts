@@ -1,6 +1,6 @@
-import { DurableObject } from "cloudflare:workers";
 import { credentials, type Env, type Person } from "./env.ts";
 import { findRepository, GitHubUnavailable, type Listing, type Repository, type User } from "./github.ts";
+import type { Storage } from "./host.ts";
 import { type Counts, isOverLimit } from "./limits.ts";
 import { sha256 } from "./text.ts";
 
@@ -22,11 +22,19 @@ const MOST_REPOSITORIES = 500;
 type Lookup = { startedAt: number; until: number; found: Promise<Repository | null>; id?: number };
 export type Session = { person: Person; login: string; isFresh: boolean };
 
-export class Account extends DurableObject<Env> {
-  private readonly sql = this.ctx.storage.sql;
+export class Account {
+  private readonly sql;
   private readonly lookups = new Map<string, Lookup>();
   private readonly calls: Counts = new Map();
-  private isKept = this.sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'account'").toArray().length > 0;
+  private isKept: boolean;
+
+  constructor(
+    private readonly storage: Storage,
+    private readonly env: Env,
+  ) {
+    this.sql = storage.sql;
+    this.isKept = this.sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'account'").toArray().length > 0;
+  }
 
   async signIn(user: User, { repositories, isComplete }: Listing, startedAt: number): Promise<Person | undefined> {
     this.keep();
@@ -42,7 +50,7 @@ export class Account extends DurableObject<Env> {
     if (isComplete) this.sql.exec("UPDATE repositories SET is_listed = 0");
     for (const { id, name } of repositories.slice(0, MOST_REPOSITORIES)) this.keepRepository(id, name, true);
     this.sql.exec("DELETE FROM repositories WHERE is_listed = 0 AND used_at = 0");
-    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(now + DAY);
+    if ((await this.storage.alarm()) === null) await this.storage.setAlarm(now + DAY);
     return { id: user.id, generation: this.find()!.generation };
   }
 
@@ -60,7 +68,7 @@ export class Account extends DurableObject<Env> {
   }
 
   async openSession(generation: number): Promise<string | undefined> {
-    const token = `${this.ctx.id.name}.${crypto.randomUUID()}${crypto.randomUUID()}`;
+    const token = `${this.storage.id}.${crypto.randomUUID()}${crypto.randomUUID()}`;
     const hash = await sha256(token);
     if (this.find()?.generation !== generation) return undefined;
     this.sql.exec("INSERT INTO sessions (hash, opened_at) VALUES (?, ?)", hash, Date.now());
@@ -131,16 +139,16 @@ export class Account extends DurableObject<Env> {
     if (this.isKept) this.sql.exec("DELETE FROM repositories WHERE id = ?", id);
   }
 
-  override async alarm() {
+  async alarm() {
     const account = this.find();
     if (!account || Date.now() - account.used_at > UNUSED_MS) {
-      await this.ctx.storage.deleteAll();
+      await this.storage.clear();
       this.isKept = false;
       return;
     }
     this.sql.exec("DELETE FROM sessions WHERE opened_at < ?", Date.now() - SESSION_MS);
     this.sql.exec("DELETE FROM repositories WHERE is_listed = 0 AND used_at < ?", Date.now() - UNUSED_MS);
-    await this.ctx.storage.setAlarm(Date.now() + DAY);
+    await this.storage.setAlarm(Date.now() + DAY);
   }
 
   private keep() {

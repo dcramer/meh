@@ -261,9 +261,8 @@ it("sends a code only to an address the app registered", async () => {
 it("keeps no token readable in its storage, and none of GitHub's at all", async () => {
   const { app } = await signedIn(board, ada);
   expect(tokensOf(ada)).toBe(0);
-  const kv = (await board.runtime.getKVNamespace("OAUTH_KV")) as any;
-  let kept = JSON.stringify(await board.sql("SELECT * FROM people"));
-  for (const { name } of (await kv.list()).keys) kept += name + (await kv.get(name));
+  const kept = JSON.stringify(await board.sql("SELECT * FROM people")) + (await board.keyValues());
+  expect(kept).toContain("grant:");
   expect(kept).not.toMatch(/gh[os]_/);
   expect(kept.includes(app.saved.access_token)).toBe(false);
   expect(kept.includes(app.saved.refresh_token)).toBe(false);

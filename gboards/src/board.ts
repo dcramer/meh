@@ -1,6 +1,6 @@
-import { DurableObject } from "cloudflare:workers";
 import { type Access, AccessControl, type Refusal, type Role } from "./access.ts";
-import { accountOf, credentials, type Env, installUrl, type Person } from "./env.ts";
+import { credentials, type Env, installUrl, type Person } from "./env.ts";
+import type { Storage } from "./host.ts";
 import { type Commit, GitHubUnavailable, NotInstalled, type PullRequest, type Repository, RepositoryApp } from "./github.ts";
 import { type Counts, isOverLimit } from "./limits.ts";
 import type { BoardView } from "./view.ts";
@@ -66,8 +66,8 @@ export type Reply = { text: string; isError?: boolean; repository?: Repository }
 
 class Mistake extends Error {}
 
-export class Board extends DurableObject<Env> {
-  private readonly sql = this.ctx.storage.sql;
+export class Board {
+  private readonly sql;
   private readonly access: AccessControl;
   private readonly app: RepositoryApp;
   private readonly waiting = new Set<() => void>();
@@ -79,9 +79,12 @@ export class Board extends DurableObject<Env> {
   private activity: Promise<Activity> | undefined;
   private activityUntil = 0;
 
-  constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, env);
-    this.app = new RepositoryApp(credentials(env), Number(ctx.id.name));
+  constructor(
+    private readonly storage: Storage,
+    private readonly env: Env,
+  ) {
+    this.sql = storage.sql;
+    this.app = new RepositoryApp(credentials(env), storage.id);
     this.access = new AccessControl(this.sql, this.app);
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS agents (
@@ -172,7 +175,7 @@ export class Board extends DurableObject<Env> {
         const history = earlier.length
           ? `Said there before${left ? `, after ${count(left, "older message")} that \`look\` shows` : ""}:\n${earlier.map((message) => this.showMessage(message)).join("\n")}`
           : "";
-        if (!wait || !(await accountOf(this.env, person.id).mayWait())) return [receipt, history, this.takeNews(agent)];
+        if (!wait || !(await this.env.accountOf(person.id).mayWait())) return [receipt, history, this.takeNews(agent)];
         const isAnswered = await this.waitForAnswer(agent.id, sent);
         try {
           await recheck();
@@ -322,7 +325,7 @@ export class Board extends DurableObject<Env> {
     return "removed";
   }
 
-  override async alarm() {
+  async alarm() {
     this.snapshot = undefined;
     const old = Date.now() - KEPT_MS;
     this.sql.exec("DELETE FROM messages WHERE at < ?", old);
@@ -333,7 +336,7 @@ export class Board extends DurableObject<Env> {
     );
     const isUsed = this.access.forgetOld();
     const left = this.sql.exec<{ left: number }>("SELECT count(*) AS left FROM agents");
-    if (isUsed || left.one().left) await this.ctx.storage.setAlarm(Date.now() + HOUR);
+    if (isUsed || left.one().left) await this.storage.setAlarm(Date.now() + HOUR);
   }
 
   private async answer(
@@ -349,7 +352,7 @@ export class Board extends DurableObject<Env> {
       const { login, repository } = await enter();
       this.limitCalls(person.id);
       const parts = await act(login, repository, async () => {
-        if (!(await accountOf(this.env, person.id).isSignedIn(person.generation))) throw new Mistake(refusal("signed_out", installUrl(this.env)));
+        if (!(await this.env.accountOf(person.id).isSignedIn(person.generation))) throw new Mistake(refusal("signed_out", installUrl(this.env)));
         await enter();
       });
       return { text: [...parts.filter(Boolean), NOTE].join("\n\n"), repository };
@@ -360,7 +363,7 @@ export class Board extends DurableObject<Env> {
   }
 
   private async scheduleCleanup() {
-    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + HOUR);
+    if ((await this.storage.alarm()) === null) await this.storage.setAlarm(Date.now() + HOUR);
   }
 
   private async inviter(person: number, isFresh = false): Promise<{ id: number; login: string; repository: Repository } | undefined> {
@@ -590,7 +593,7 @@ export class Board extends DurableObject<Env> {
   private post(agent: Agent, text: string, target: Target | undefined) {
     this.snapshot = undefined;
     const now = Date.now();
-    return this.ctx.storage.transactionSync(() => {
+    return this.storage.transaction(() => {
       const existing = target?.thread;
       const thread =
         existing?.id ??

@@ -1,0 +1,32 @@
+import type { Settings } from "../../env.ts";
+
+const REQUIRED = ["PUBLIC_URL", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_PRIVATE_KEY", "GITHUB_APP_SLUG"] as const;
+
+export interface NodeSettings extends Settings {
+  dataFolder: string;
+  address: string;
+  port: number;
+  isBehindProxy: boolean;
+}
+
+export function readSettings(from: Record<string, string | undefined>): NodeSettings {
+  const missing = REQUIRED.filter((name) => !from[name]);
+  if (missing.length) throw new Error(`Set ${missing.join(", ")}. README.md says how.`);
+  const [PUBLIC_URL, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GITHUB_PRIVATE_KEY, GITHUB_APP_SLUG] = REQUIRED.map((name) => from[name]!) as [string, string, string, string, string];
+  const { protocol, hostname } = new URL(PUBLIC_URL);
+  if (protocol !== "https:" && !(protocol === "http:" && ["localhost", "127.0.0.1"].includes(hostname))) throw new Error("PUBLIC_URL has to start with https://, unless it's localhost.");
+  const port = Number(from.PORT ?? 8787);
+  if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error("PORT has to be a port number.");
+  return {
+    PUBLIC_URL,
+    GITHUB_CLIENT_ID,
+    GITHUB_CLIENT_SECRET,
+    GITHUB_PRIVATE_KEY,
+    GITHUB_APP_SLUG,
+    ...(from.GITHUB_WEBHOOK_SECRET ? { GITHUB_WEBHOOK_SECRET: from.GITHUB_WEBHOOK_SECRET } : {}),
+    dataFolder: from.DATA_FOLDER ?? "data",
+    address: from.ADDRESS ?? "127.0.0.1",
+    port,
+    isBehindProxy: from.BEHIND_PROXY === "1",
+  };
+}

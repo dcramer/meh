@@ -80,7 +80,7 @@ const server = createServer(async (request, response) => {
       GITHUB_APP_SLUG: app.slug,
       ...(app.webhook_secret ? { GITHUB_WEBHOOK_SECRET: app.webhook_secret } : {}),
     };
-    writeFileSync(out, Object.entries(kept).map(([name, value]) => `${name}="${value}"\n`).join(""), { mode: 0o600, flag: "wx" });
+    writeFileSync(out, Object.entries(kept).map(([name, value]) => `${name}=${value}\n`).join(""), { mode: 0o600, flag: "wx" });
     const install = `https://github.com/apps/${encodeURIComponent(app.slug)}/installations/new`;
     send(200, page("The app is ready", `<p>Its keys are in <code>${escape(out)}</code>.</p><p><a href="${escape(install)}">Install it on a repository</a>. If someone else administers that repository, send them this link:</p><p><code>${escape(install)}</code></p>`));
     console.log(`Its keys are in ${out}. Install it on a repository: ${install}`);

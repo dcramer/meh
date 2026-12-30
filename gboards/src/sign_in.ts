@@ -6,7 +6,7 @@ import {
 } from "@cloudflare/workers-oauth-provider";
 import type { Refusal } from "./access.ts";
 import { type Session, SESSION_MS } from "./account.ts";
-import { accountOf, boardOf, credentials, type Env, installUrl, type Person } from "./env.ts";
+import { credentials, type Env, installUrl, type Person } from "./env.ts";
 import { authorizeUrl, base64url, GitHubUnavailable, identify, type Repository, SignInExpired } from "./github.ts";
 import { landingPage } from "./landing.ts";
 import { askToSignOut, boardPage, consentPage, guestsPage, homePage, invitationPage, message, missingPage, type Project, welcomePage } from "./pages.ts";
@@ -75,12 +75,12 @@ export async function comeBack(request: Request, env: Env): Promise<Response> {
 export async function home(request: Request, env: Env): Promise<Response> {
   const session = await sessionOf(request, env);
   if (!session) return welcome(request, env);
-  const account = accountOf(env, session.person.id);
+  const account = env.accountOf(session.person.id);
   const repositories = await account.repositories();
   const projects = await Promise.all(
     repositories.slice(0, MOST_LISTED).map(async (repository, at): Promise<Project | undefined> => {
       if (at >= MOST_PEEKED) return { name: repository.name };
-      const seen = await boardOf(env, repository.id).peek(session.person.id);
+      const seen = await env.boardOf(repository.id).peek(session.person.id);
       if (!("refused" in seen)) return { name: repository.name, ...seen };
       if (seen.refused === "github_unavailable") return { name: repository.name };
       if (seen.refused === "not_accepted") return undefined;
@@ -102,11 +102,11 @@ export async function board(request: Request, env: Env, name: string): Promise<R
   if (!visit) return welcome(request, env, `/${name}`);
   const { session, found } = visit;
   if ("refused" in found) return refuse(env, session.login, name, found.refused);
-  const answer = await boardOf(env, found.id).view(session.person.id);
-  const invitation = "refused" in answer && answer.refused === "not_accepted" ? await boardOf(env, found.id).invitation(session.person.id) : undefined;
+  const answer = await env.boardOf(found.id).view(session.person.id);
+  const invitation = "refused" in answer && answer.refused === "not_accepted" ? await env.boardOf(found.id).invitation(session.person.id) : undefined;
   if (invitation) return invitationPage(session.login, invitation);
   if ("refused" in answer) return refuse(env, session.login, name, answer.refused);
-  await accountOf(env, session.person.id).useRepository(found.id, answer.view.repository);
+  await env.accountOf(session.person.id).useRepository(found.id, answer.view.repository);
   return boardPage(answer.view);
 }
 
@@ -116,7 +116,7 @@ export async function boardData(request: Request, env: Env, name: string): Promi
   const visit = await visitOf(request, env, name);
   if (!visit) return refused(401);
   const { session, found } = visit;
-  const answer = "refused" in found ? found : await boardOf(env, found.id).view(session.person.id);
+  const answer = "refused" in found ? found : await env.boardOf(found.id).view(session.person.id);
   if ("refused" in answer) return refused({ signed_out: 401, no_access: 404, not_accepted: 404, not_installed: 404, too_often: 429, github_unavailable: 503 }[answer.refused]);
   const text = JSON.stringify(answer.view);
   const version = `"${await sha256(text)}"`;
@@ -132,7 +132,7 @@ export async function guests(request: Request, env: Env, name: string): Promise<
   if (!visit?.session.isFresh) return request.method === "GET" ? goToGitHub(env, PAGE_STATE, here) : redirect(new Headers(), here, 303);
   const { session, found } = visit;
   if ("refused" in found) return refuse(env, session.login, name, found.refused);
-  const board = boardOf(env, found.id);
+  const board = env.boardOf(found.id);
   const person = session.person.id;
   let notice = "";
   let isDone = false;
@@ -165,7 +165,7 @@ export async function guests(request: Request, env: Env, name: string): Promise<
 export async function join(request: Request, env: Env, name: string): Promise<Response> {
   if (!isFromHere(request, env)) return notFromHere();
   const visit = await visitOf(request, env, name);
-  if (visit && !("refused" in visit.found)) await boardOf(env, visit.found.id).acceptInvitation(visit.session.person.id);
+  if (visit && !("refused" in visit.found)) await env.boardOf(visit.found.id).acceptInvitation(visit.session.person.id);
   return redirect(new Headers(), `/${name}`, 303);
 }
 
@@ -183,7 +183,7 @@ export async function leave(request: Request, env: Env): Promise<Response> {
 async function visitOf(request: Request, env: Env, name: string) {
   const token = cookie(request, SESSION_COOKIE);
   const owner = ownerOf(token);
-  const visit = token && owner ? await accountOf(env, owner).sessionAt(token, name) : undefined;
+  const visit = token && owner ? await env.accountOf(owner).sessionAt(token, name) : undefined;
   if (!visit) return undefined;
   const found: Repository | { refused: Refusal | "too_often" } =
     visit.found === "unavailable" ? { refused: "github_unavailable" } : visit.found === "too_often" ? { refused: "too_often" } : (visit.found ?? { refused: "not_installed" });
@@ -205,13 +205,13 @@ function welcome(request: Request, env: Env, to?: string): Response {
 async function sessionOf(request: Request, env: Env): Promise<Session | undefined> {
   const token = cookie(request, SESSION_COOKIE);
   const owner = ownerOf(token);
-  return token && owner ? accountOf(env, owner).session(token) : undefined;
+  return token && owner ? env.accountOf(owner).session(token) : undefined;
 }
 
 async function closeSession(request: Request, env: Env) {
   const token = cookie(request, SESSION_COOKIE);
   const owner = ownerOf(token);
-  if (token && owner) await accountOf(env, owner).closeSession(token);
+  if (token && owner) await env.accountOf(owner).closeSession(token);
 }
 
 const ownerOf = (token = "") => Number(/^([1-9]\d{0,14})\.[0-9a-f-]{72}$/.exec(token)?.[1] ?? 0);
@@ -233,7 +233,7 @@ async function finishPageSignIn(request: Request, env: Env, answer: URLSearchPar
   if (!code) return message("Not signed in", "GitHub didn't sign you in. Open the page to try again.", 403, headers);
   try {
     const person = await signIn(env, code, started.verifier);
-    const token = person && (await accountOf(env, person.id).openSession(person.generation));
+    const token = person && (await env.accountOf(person.id).openSession(person.generation));
     if (!token) return signedOutMeanwhile(headers);
     await closeSession(request, env);
     headers.append("Set-Cookie", setCookie(SESSION_COOKIE, token, SESSION_MS / 1000));
@@ -257,7 +257,7 @@ async function finishSignOut(request: Request, env: Env, answer: URLSearchParams
   if (!started || !code) return message("You're still signed in", "GitHub didn't confirm who you are. Open the page again.", 400, headers);
   try {
     const { user } = await identify(credentials(env), callback(env), code, started.verifier);
-    await accountOf(env, user.id).signOut();
+    await env.accountOf(user.id).signOut();
     return message("You're signed out", `Every app and browser that used gboards as ${user.login} has to sign in again.`, 200, headers);
   } catch (error) {
     return explain(error);
@@ -272,7 +272,7 @@ function startedBy(request: Request, answer: URLSearchParams): { verifier: strin
 async function signIn(env: Env, code: string, verifier: string): Promise<Person | undefined> {
   const startedAt = Date.now();
   const { user, listing } = await identify(credentials(env), callback(env), code, verifier);
-  return accountOf(env, user.id).signIn(user, listing, startedAt);
+  return env.accountOf(user.id).signIn(user, listing, startedAt);
 }
 
 const signedOutMeanwhile = (headers: Headers) => message("Start again", "You signed out everywhere just now.", 400, headers);

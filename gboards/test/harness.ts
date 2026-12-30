@@ -1,16 +1,53 @@
 import { Client, StreamableHTTPClientTransport, UnauthorizedError } from "@modelcontextprotocol/client";
 import { convertV4MiniflareOptions, Log, LogLevel, Miniflare, Response as WorkerResponse } from "miniflare";
-import { createServer } from "node:net";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
+import { type AddressInfo, createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { Board } from "../src/board.ts";
+import type { Env } from "../src/env.ts";
+import type { Storage } from "../src/host.ts";
+import { Database } from "../src/hosts/node/database.ts";
 import { CLIENT_ID, CLIENT_SECRET, FakeGitHub, PRIVATE_KEY, REPOSITORY } from "./fake_github.ts";
 
 export type Account = ReturnType<FakeGitHub["account"]>;
 export const WEBHOOK_SECRET = "webhook-secret";
 export const APP_CALLBACK = "http://127.0.0.1:3456/callback";
 
-export async function startBoard(strangersLimit = 10_000) {
+const HOST = process.env.GBOARDS_HOST ?? "cloudflare";
+const MANY = 10_000;
+
+interface Running {
+  storageOf(kind: "Board" | "Account", id: number): Promise<(query: string, ...values: unknown[]) => Promise<any[]>>;
+  keyValues(): Promise<string>;
+  stop(): Promise<void>;
+}
+
+export async function startBoard(strangersLimit = MANY) {
   const github = new FakeGitHub();
   const port = await freePort();
   const url = `http://localhost:${port}`;
+  const settings = { PUBLIC_URL: url, GITHUB_CLIENT_ID: CLIENT_ID, GITHUB_CLIENT_SECRET: CLIENT_SECRET, GITHUB_PRIVATE_KEY: PRIVATE_KEY, GITHUB_APP_SLUG: "gboards-test", GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET };
+  const limits = { strangers: strangersLimit, viewers: 600, callers: MANY, registrations: MANY };
+  const running = await (HOST === "node" ? startNode : startCloudflare)(github, port, settings, limits);
+  const sqlOf = async (kind: "Board" | "Account", id: number, query: string, ...values: unknown[]) => (await running.storageOf(kind, id))(query, ...values);
+  return {
+    url,
+    github,
+    sqlOf,
+    sql: (query: string, ...values: unknown[]) => sqlOf("Board", 42, query, ...values),
+    recheckNow: () => sqlOf("Board", 42, "UPDATE people SET checked_at = 0"),
+    keyValues: running.keyValues,
+    stop: running.stop,
+  };
+}
+
+async function startCloudflare(github: FakeGitHub, port: number, settings: Record<string, string>, limits: Record<string, number>): Promise<Running> {
   const runtime = new Miniflare(
     convertV4MiniflareOptions({
       name: "gboards",
@@ -19,13 +56,13 @@ export async function startBoard(strangersLimit = 10_000) {
       port,
       log: new Log(LogLevel.ERROR),
       modules: true,
-      scriptPath: "dist/index.js",
+      scriptPath: "dist/cloudflare.js",
       compatibilityDate: "2026-12-01",
       compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
-      bindings: { PUBLIC_URL: url, GITHUB_CLIENT_ID: CLIENT_ID, GITHUB_CLIENT_SECRET: CLIENT_SECRET, GITHUB_PRIVATE_KEY: PRIVATE_KEY, GITHUB_APP_SLUG: "gboards-test", GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET },
+      bindings: settings,
       kvNamespaces: ["OAUTH_KV"],
       durableObjects: { BOARD: { className: "Board", useSQLite: true }, ACCOUNT: { className: "Account", useSQLite: true } },
-      ratelimits: { STRANGERS: { namespace_id: "1", simple: { limit: strangersLimit, period: 60 } }, VIEWERS: { namespace_id: "2", simple: { limit: 600, period: 60 } }, CALLERS: { namespace_id: "3", simple: { limit: 10_000, period: 60 } }, REGISTRATIONS: { namespace_id: "4", simple: { limit: 10_000, period: 60 } } },
+      ratelimits: Object.fromEntries(Object.entries(limits).map(([name, limit], at) => [name.toUpperCase(), { namespace_id: String(at + 1), simple: { limit, period: 60 as const } }])),
       outboundService: async (request) => {
         const { body, status, location } = await github.answer(request as any);
         return new WorkerResponse(body, { status, headers: { "Content-Type": "application/json", ...(location ? { Location: location } : {}) } });
@@ -33,16 +70,65 @@ export async function startBoard(strangersLimit = 10_000) {
     }),
   );
   await runtime.ready;
-  const storageOf = (kind: string, id: number) => runtime.unsafeGetDurableObjectStorage("gboards", kind, { name: String(id) });
-  const storage = await storageOf("Board", 42);
   return {
-    url,
-    github,
-    runtime,
-    sql: (query: string, ...values: unknown[]) => storage.exec(query, ...(values as any[])) as Promise<any[]>,
-    sqlOf: async (kind: "Board" | "Account", id: number, query: string, ...values: unknown[]) => (await storageOf(kind, id)).exec(query, ...(values as any[])) as Promise<any[]>,
-    recheckNow: () => storage.exec("UPDATE people SET checked_at = 0"),
+    async storageOf(kind, id) {
+      const storage = await runtime.unsafeGetDurableObjectStorage("gboards", kind, { name: String(id) });
+      return (query, ...values) => storage.exec(query, ...(values as any[])) as Promise<any[]>;
+    },
+    async keyValues() {
+      const kept = (await runtime.getKVNamespace("OAUTH_KV")) as any;
+      const { keys } = await kept.list();
+      return JSON.stringify(await Promise.all(keys.map(async ({ name }: { name: string }) => [name, await kept.get(name)])));
+    },
     stop: () => runtime.dispose(),
+  };
+}
+
+function createBoard(file: string, id: number) {
+  const database = new Database(file);
+  new Board({ id, sql: database } as unknown as Storage, {} as Env);
+  database.close();
+}
+
+async function startNode(github: FakeGitHub, port: number, settings: Record<string, string>, limits: Record<string, number>): Promise<Running> {
+  const fake = createHttpServer(async (request, response) => {
+    const parts: Buffer[] = [];
+    for await (const part of request) parts.push(part);
+    const headers = new Headers(request.headers as Record<string, string>);
+    const { body, status, location } = await github.answer({ url: headers.get("X-Asked-Url")!, method: request.method!, headers, text: async () => Buffer.concat(parts).toString() });
+    response.writeHead(status, { "Content-Type": "application/json", ...(location ? { Location: location } : {}) }).end(body);
+  }).listen(0, "127.0.0.1");
+  await once(fake, "listening");
+  const folder = mkdtempSync(join(tmpdir(), "gboards-"));
+  const child = spawn(process.execPath, ["--no-warnings", "--experimental-transform-types", "--import", "./test/node_preload.mjs", "test/node_host.ts"], {
+    env: { PATH: process.env.PATH, ...settings, PORT: String(port), DATA_FOLDER: folder, LIMITS: JSON.stringify(limits), FAKE_GITHUB: `http://127.0.0.1:${(fake.address() as AddressInfo).port}` },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const ended = once(child, "exit");
+  await Promise.race([once(child.stdout, "data"), ended.then(([code]) => Promise.reject(new Error(`The Node host ended with ${code}`)))]);
+  const open = async <T>(file: string, use: (database: DatabaseSync) => T): Promise<T> => {
+    await nextTurn();
+    const database = new DatabaseSync(join(folder, file), { timeout: 5_000 });
+    try {
+      return use(database);
+    } finally {
+      database.close();
+    }
+  };
+  mkdirSync(join(folder, "boards"), { recursive: true });
+  return {
+    storageOf: async (kind, id) => async (query, ...values) => {
+      if (kind === "Board" && !existsSync(join(folder, `boards/${id}.sqlite`))) createBoard(join(folder, `boards/${id}.sqlite`), id);
+      return open(`${kind.toLowerCase()}s/${id}.sqlite`, (database) => database.prepare(query).all(...(values as any[])).map((row) => ({ ...row })));
+    },
+    keyValues: async () => open("gboards.sqlite", (database) => JSON.stringify(database.prepare("SELECT key, value, metadata FROM key_values").all())),
+    async stop() {
+      child.kill("SIGTERM");
+      await ended;
+      fake.closeAllConnections();
+      fake.close();
+      rmSync(folder, { recursive: true, force: true });
+    },
   };
 }
 

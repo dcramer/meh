@@ -1,4 +1,4 @@
-import { accountOf, type Env } from "./env.ts";
+import type { Env } from "./env.ts";
 
 const LARGEST = 1_000_000;
 
@@ -10,7 +10,7 @@ export async function receiveWebhook(request: Request, env: Env): Promise<Respon
     return new Response(null, { status: 401 });
   if (request.headers.get("X-GitHub-Event") === "github_app_authorization") {
     const { action, sender } = JSON.parse(new TextDecoder().decode(body)) as { action?: string; sender?: { id?: unknown } };
-    if (action === "revoked" && typeof sender?.id === "number") await accountOf(env, sender.id).signOut();
+    if (action === "revoked" && typeof sender?.id === "number") await env.accountOf(sender.id).signOut();
   }
   return new Response(null, { status: 204 });
 }
