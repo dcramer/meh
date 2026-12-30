@@ -129,6 +129,7 @@ struct Now {
     is_told: bool,
     is_changed: bool,
     had_gone_before: bool,
+    has_left: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -722,7 +723,7 @@ impl Outbox {
         let Some(unsent) = its.filter(is_all) else {
             return;
         };
-        unsent.now.arrived_ms = Some(now_ms);
+        (unsent.now.arrived_ms, unsent.not_sent) = (Some(now_ms), None);
         let thread = unsent.thread();
         shelf.forget(id);
         self.let_go_what_was_held(id, thread);
@@ -763,15 +764,28 @@ impl Outbox {
     fn take_away(&mut self, id: MessageId, owed: Owed, now_ms: u64) {
         let shelf = self.shelf.clone();
         let generation = self.shelf_generation;
-        let Some(thread) = self.find(id).map(|unsent| unsent.thread()) else {
+        let Some((thread, was_blocking)) = self.find(id).map(|unsent| {
+            let was_blocking = unsent
+                .not_sent
+                .as_ref()
+                .is_some_and(|why| *why != NotSent::Held);
+            (unsent.thread(), was_blocking)
+        }) else {
             return;
         };
-        let after = self.all.iter_mut().skip_while(|unsent| unsent.id != id);
-        let mut after = after.skip(1).filter(|unsent| unsent.thread() == thread);
-        let next = after.next();
-        if let Some(next) = next.filter(|next| next.not_sent == Some(NotSent::Held)) {
-            next.not_sent = Some(NotSent::Alone);
-            enqueue_save(&shelf, generation, next);
+        let mut has_pending_before = false;
+        let mut has_blocker_before = false;
+        for unsent in pending_before(&self.all, id, thread) {
+            has_pending_before = true;
+            has_blocker_before |= unsent.not_sent.is_some();
+        }
+        if !has_blocker_before && (was_blocking || !has_pending_before) {
+            let next =
+                pending_after(&mut self.all, id, thread).find(|unsent| unsent.not_sent.is_some());
+            if let Some(next) = next.filter(|next| next.not_sent == Some(NotSent::Held)) {
+                next.not_sent = Some(NotSent::Alone);
+                enqueue_save(&shelf, generation, next);
+            }
         }
         let Some(unsent) = self.find(id) else { return };
         if unsent.may_be_there {
@@ -930,7 +944,7 @@ impl Outbox {
             }
             unsent.now.had_gone_before = unsent.may_be_there;
             unsent.may_be_there = true;
-            unsent.now.is_going = true;
+            (unsent.now.is_going, unsent.now.has_left) = (true, true);
             errands.push(Errand {
                 id: unsent.id,
                 to: unsent.to.clone(),
@@ -970,6 +984,7 @@ impl Outbox {
             Outcome::NotSent(why) => {
                 let may_be_there = unsent.now.had_gone_before;
                 (unsent.not_sent, unsent.now.is_new) = (Some(why.clone()), false);
+                unsent.now.has_left = false;
                 unsent.may_be_there = may_be_there;
                 unsent.is_reworded &= may_be_there;
                 enqueue_save(&shelf, generation, unsent);
@@ -1000,20 +1015,23 @@ impl Outbox {
     }
 
     fn let_go_what_was_held(&mut self, id: MessageId, thread: ThreadId) {
-        let after = self.all.iter_mut().skip_while(|unsent| unsent.id != id);
-        let after = after.skip(1).filter(|unsent| unsent.thread() == thread);
-        for unsent in after.take_while(|unsent| unsent.not_sent == Some(NotSent::Held)) {
-            unsent.not_sent = None;
-            enqueue_save(&self.shelf, self.shelf_generation, unsent);
+        if pending_before(&self.all, id, thread).any(|unsent| unsent.not_sent.is_some()) {
+            return;
+        }
+        let after = pending_after(&mut self.all, id, thread);
+        for unsent in
+            after.take_while(|unsent| matches!(unsent.not_sent, None | Some(NotSent::Held)))
+        {
+            if unsent.not_sent == Some(NotSent::Held) {
+                unsent.not_sent = None;
+                enqueue_save(&self.shelf, self.shelf_generation, unsent);
+            }
         }
     }
 
     fn hold_what_follows(&mut self, id: MessageId, thread: ThreadId) {
-        let after = self.all.iter_mut().skip_while(|unsent| unsent.id != id);
-        let its = after.filter(|unsent| {
-            unsent.thread() == thread && unsent.is_waiting() && unsent.owed.is_none()
-        });
-        for unsent in its {
+        let after = pending_after(&mut self.all, id, thread);
+        for unsent in after.filter(|unsent| unsent.is_waiting() && !unsent.now.has_left) {
             unsent.not_sent = Some(NotSent::Held);
             enqueue_save(&self.shelf, self.shelf_generation, unsent);
         }
@@ -1543,6 +1561,31 @@ fn enqueue_prepare(
         unsent.now.is_kept = false;
         unsent.now.unsaved = Some("the outbox writer stopped".into());
     }
+}
+
+fn is_pending_in(unsent: &Unsent, thread: ThreadId) -> bool {
+    unsent.thread() == thread && unsent.now.arrived_ms.is_none() && !unsent.is_taken_away()
+}
+
+fn pending_before(
+    all: &[Unsent],
+    id: MessageId,
+    thread: ThreadId,
+) -> impl Iterator<Item = &Unsent> {
+    all.iter()
+        .take_while(move |unsent| unsent.id != id)
+        .filter(move |unsent| is_pending_in(unsent, thread))
+}
+
+fn pending_after(
+    all: &mut [Unsent],
+    id: MessageId,
+    thread: ThreadId,
+) -> impl Iterator<Item = &mut Unsent> {
+    let after = all.iter_mut().skip_while(move |unsent| unsent.id != id);
+    after
+        .skip(1)
+        .filter(move |unsent| is_pending_in(unsent, thread))
 }
 
 fn was_typed_as_new(start: &StartThread) -> bool {
