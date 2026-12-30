@@ -106,6 +106,11 @@ impl Spots {
         self.of(id).size.width
     }
 
+    #[cfg(test)]
+    pub fn bounds_of(&self, id: impl Into<ElementId>) -> Bounds<Pixels> {
+        self.of(id)
+    }
+
     pub fn beside(
         &self,
         row: impl Into<ElementId>,

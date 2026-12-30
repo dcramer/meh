@@ -38,6 +38,7 @@ use meh_link::{
         Endpoint, ErrorCode, Index, Listed, News, PutAway, StartThread, ThreadNews, Threads,
         TurnPage, Why,
         activity::GetActivity,
+        artifacts::PinArtifact,
         connectors::{FinishSignIn, SignInStarted, StartSignIn},
         devices::{GetIndex, GetLoad},
         endpoint::File,
@@ -764,6 +765,7 @@ impl Mock {
             SetWord::NAME => self.changes_setting::<SetWord>(&mut world, body),
             SetHeardAs::NAME => self.changes_setting::<SetHeardAs>(&mut world, body),
             PinPage::NAME => self.changes_setting::<PinPage>(&mut world, body),
+            PinArtifact::NAME => self.changes_setting::<PinArtifact>(&mut world, body),
             AddProject::NAME => {
                 let asked: AddProject = parse(body)?;
                 let (name, remote) = match &asked.from {

@@ -448,6 +448,7 @@ impl Shell {
             cx.observe_window_activation(window, |shell, window, cx| {
                 if !window.is_window_active() {
                     shell.talk_key_lifted(cx);
+                    shell.cancel_tab_drag(window, cx);
                 } else {
                     shell.is_minimized = false;
                     shell.has_to_be_read_again();

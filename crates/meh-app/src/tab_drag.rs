@@ -33,6 +33,7 @@ pub enum DragFrom {
     TopTab,
     SplitTab,
     Overview,
+    Sidebar,
 }
 
 #[derive(Clone, Debug)]
@@ -77,7 +78,10 @@ impl DraggedTab {
 
     pub fn can_drop_side(&self, current_thread: Option<ThreadId>, has_room_for_both: bool) -> bool {
         has_room_for_both
-            && matches!(self.from, DragFrom::Overview | DragFrom::TopTab)
+            && matches!(
+                self.from,
+                DragFrom::Overview | DragFrom::TopTab | DragFrom::Sidebar
+            )
             && matches!(&self.kind, DragKind::Tab { owner, .. } if Some(*owner) == current_thread)
     }
 
@@ -104,6 +108,7 @@ pub struct ActiveTabDrag {
     pub drag: DraggedTab,
     pub target: Option<DropTarget>,
     pub ghost: WeakEntity<DragGhost>,
+    was_active: bool,
 }
 
 enum GhostLeading {
@@ -277,11 +282,49 @@ impl Shell {
         self.active_tab_drag(cx).and_then(|active| active.target)
     }
 
+    fn drop_thread_for(&self, drag: &DraggedTab) -> Option<ThreadId> {
+        if drag.from == DragFrom::Sidebar && self.at != At::Thread(drag.thread) {
+            return None;
+        }
+        self.side.thread
+    }
+
     pub(crate) fn is_side_drop_lit(&self, window: &Window, cx: &App) -> bool {
         let has_room = !self.is_narrow_workspace(window);
         self.active_tab_drag(cx).is_some_and(|active| {
-            active.drag.can_drop_side(self.side.thread, has_room)
+            active
+                .drag
+                .can_drop_side(self.drop_thread_for(&active.drag), has_room)
                 && active.target == Some(DropTarget::Side)
+        })
+    }
+
+    pub(crate) fn make_sidebar_artifact_drag(
+        &self,
+        owner: ThreadId,
+        artifact: meh_proto::id::ArtifactId,
+        window: &Window,
+        cx: &App,
+    ) -> Option<DraggedTab> {
+        let index = &self.hub.read(cx).index;
+        let summary = index.artifacts.get(&artifact)?;
+        if summary.archived_at_ms.is_some() {
+            return None;
+        }
+        let tab = Tab::artifact(summary);
+        let root = root_of(index, owner);
+        let title = self.tab_title(&tab);
+        let draft_name = draft_name_for(&tab, &title);
+        Some(DraggedTab {
+            window: window.window_handle().window_id(),
+            root,
+            thread: owner,
+            kind: DragKind::Tab { owner, tab },
+            from: DragFrom::Sidebar,
+            initial_at: None,
+            title,
+            draft_name,
+            pr: None,
         })
     }
 
@@ -407,29 +450,37 @@ impl Shell {
             drag,
             target,
             ghost,
+            was_active: window.is_window_active(),
         });
         cx.notify();
     }
 
     pub(crate) fn sync_tab_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(active) = &self.tab_drag else {
+        let Some(active) = &mut self.tab_drag else {
             return;
         };
         if !cx.has_active_drag() || active.ghost.upgrade().is_none() {
             self.tab_drag = None;
             return;
         }
+        let is_active = window.is_window_active();
+        if is_active {
+            active.was_active = true;
+        }
+        let lost_focus = active.was_active && !is_active;
         let drag = active.drag.clone();
-        if !window.is_window_active() || !self.is_tab_drag_valid(&drag, cx) {
+        if lost_focus || !self.is_tab_drag_valid(&drag, cx) {
             self.tab_drag = None;
             cx.stop_active_drag(window);
             return;
         }
-        if !drag.can_drop_side(self.side.thread, !self.is_narrow_workspace(window))
-            && self
-                .tab_drag
-                .as_ref()
-                .is_some_and(|it| it.target == Some(DropTarget::Side))
+        if !drag.can_drop_side(
+            self.drop_thread_for(&drag),
+            !self.is_narrow_workspace(window),
+        ) && self
+            .tab_drag
+            .as_ref()
+            .is_some_and(|it| it.target == Some(DropTarget::Side))
             && let Some(active) = &mut self.tab_drag
         {
             active.target = None;
@@ -489,14 +540,29 @@ impl Shell {
     }
 
     fn is_tab_drag_valid(&self, drag: &DraggedTab, cx: &App) -> bool {
-        if self.at != At::Thread(drag.thread)
-            || self.side.thread != Some(drag.thread)
-            || self.shows_trouble
-            || self.is_covered(cx)
-        {
+        if self.shows_trouble || self.is_covered(cx) {
             return false;
         }
         let hub = self.hub.read(cx);
+        if drag.from == DragFrom::Sidebar {
+            return matches!(
+                &drag.kind,
+                DragKind::Tab {
+                    tab: Tab {
+                        key: Key::Artifact(id),
+                        ..
+                    },
+                    ..
+                } if hub
+                    .index
+                    .artifacts
+                    .get(id)
+                    .is_some_and(|s| s.archived_at_ms.is_none())
+            );
+        }
+        if self.at != At::Thread(drag.thread) || self.side.thread != Some(drag.thread) {
+            return false;
+        }
         if root_of(&hub.index, drag.thread) != drag.root {
             return false;
         }
@@ -595,9 +661,13 @@ impl Shell {
             .unwrap_or_default();
         drop(rects);
 
-        let composer = (!self.is_side_alone(window) && self.expired(cx).is_none())
-            .then(|| self.composer_bounds.get())
-            .flatten();
+        let drop_thread = self.drop_thread_for(drag);
+        let allow_thread_targets =
+            drag.from != DragFrom::Sidebar || drop_thread == Some(drag.thread);
+        let composer =
+            (allow_thread_targets && !self.is_side_alone(window) && self.expired(cx).is_none())
+                .then(|| self.composer_bounds.get())
+                .flatten();
         let sidebar_pin = matches!(
             &drag.kind,
             DragKind::Tab {
@@ -611,8 +681,8 @@ impl Shell {
         .then(|| self.sidebar_pin_bounds.get())
         .flatten();
         let pane_open = self.is_right_pane_visible(window);
-        let allow_split_bar = drag.can_drop_split_bar(self.side.thread, !narrow);
-        let allow_side = drag.can_drop_side(self.side.thread, !narrow);
+        let allow_split_bar = drag.can_drop_split_bar(drop_thread, !narrow);
+        let allow_side = drag.can_drop_side(drop_thread, !narrow);
         let side_zone = allow_side.then(|| {
             let viewport = window.viewport_size();
             let width = px(self.widths(window).side_drop_width(pane_open));
@@ -625,8 +695,13 @@ impl Shell {
         compute_drop_target(
             pos,
             &DropGeometry {
-                top_row: (!narrow).then(|| self.tab_drag_row.get()).flatten(),
-                strict_top_row: matches!(drag.from, DragFrom::SplitTab | DragFrom::Overview),
+                top_row: (!narrow && allow_thread_targets)
+                    .then(|| self.tab_drag_row.get())
+                    .flatten(),
+                strict_top_row: matches!(
+                    drag.from,
+                    DragFrom::SplitTab | DragFrom::Overview | DragFrom::Sidebar
+                ),
                 split_row: allow_split_bar.then(|| self.split_drag_row.get()).flatten(),
                 row_mids,
                 split_mids,
@@ -653,7 +728,7 @@ impl Shell {
                 let DragKind::Tab { owner, tab } = &drag.kind else {
                     return;
                 };
-                if Some(*owner) != self.side.thread {
+                if Some(*owner) != self.drop_thread_for(drag) {
                     return;
                 }
                 let scope = DragScope::Split(*owner);
@@ -677,7 +752,7 @@ impl Shell {
                     DragFrom::TopTab => {
                         self.move_main_tab_to_split(&tab.key, Some(dest), window, cx);
                     }
-                    DragFrom::Overview => {
+                    DragFrom::Overview | DragFrom::Sidebar => {
                         if let Some(existing) = self.existing_sibling_tab(&tab.key, cx) {
                             self.activate_sibling_tab(existing, None, window, cx);
                             return;
@@ -741,8 +816,8 @@ impl Shell {
                                 }
                                 self.finish_open_dropped_main(drag, key, window, cx);
                             }
-                            DragFrom::Overview => {
-                                if Some(*owner) != self.side.thread {
+                            DragFrom::Overview | DragFrom::Sidebar => {
+                                if Some(*owner) != self.drop_thread_for(drag) {
                                     return;
                                 }
                                 if let Some(existing) = self.existing_sibling_tab(&tab.key, cx) {
@@ -762,7 +837,10 @@ impl Shell {
                 }
             }
             DropTarget::Side => {
-                if !drag.can_drop_side(self.side.thread, !self.is_narrow_workspace(window)) {
+                if !drag.can_drop_side(
+                    self.drop_thread_for(drag),
+                    !self.is_narrow_workspace(window),
+                ) {
                     return;
                 }
                 let DragKind::Tab { tab, .. } = &drag.kind else {
@@ -772,7 +850,7 @@ impl Shell {
                     DragFrom::TopTab => {
                         self.move_main_tab_to_split(&tab.key, None, window, cx);
                     }
-                    DragFrom::Overview => {
+                    DragFrom::Overview | DragFrom::Sidebar => {
                         if let Some(existing) = self.existing_sibling_tab(&tab.key, cx) {
                             self.activate_sibling_tab(existing, None, window, cx);
                             return;
@@ -789,7 +867,11 @@ impl Shell {
                 }
             }
             DropTarget::Composer => {
-                if !self.is_side_alone(window) && self.expired(cx).is_none() {
+                if (drag.from != DragFrom::Sidebar
+                    || self.drop_thread_for(drag) == Some(drag.thread))
+                    && !self.is_side_alone(window)
+                    && self.expired(cx).is_none()
+                {
                     self.append_to_composer(&drag.draft_name, window, cx);
                 }
             }
@@ -983,5 +1065,33 @@ mod tests {
         );
         assert_eq!(append_to_draft("Check\n", "Terminal"), "Check\nTerminal");
         assert_eq!(append_to_draft("Check", ""), "Check");
+    }
+
+    #[test]
+    fn sidebar_artifact_drag_only_drops_into_its_owning_thread() {
+        let owner = ThreadId::made_at(1);
+        let other = ThreadId::made_at(2);
+        let tab = Tab::new(
+            Key::Artifact(meh_proto::id::ArtifactId::made_at(3)),
+            "Budget",
+            "layout-grid",
+        );
+        let drag = DraggedTab {
+            window: WindowId::from(1u64),
+            root: owner,
+            thread: owner,
+            kind: DragKind::Tab { owner, tab },
+            from: DragFrom::Sidebar,
+            initial_at: None,
+            title: "Budget".to_owned(),
+            draft_name: "Budget".to_owned(),
+            pr: None,
+        };
+        assert!(drag.can_drop_side(Some(owner), true));
+        assert!(!drag.can_drop_side(Some(other), true));
+        assert!(!drag.can_drop_side(None, true));
+        assert!(drag.can_drop_split_bar(Some(owner), true));
+        assert!(!drag.can_drop_split_bar(Some(other), true));
+        assert!(!drag.can_drop_split_bar(None, true));
     }
 }
