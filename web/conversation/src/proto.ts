@@ -237,9 +237,9 @@ export type File = { mime: string, data: Data, size?: Size, thumbhash?: string, 
 export type FileChange = { path: string, added: number, removed: number };
 
 export type FrameCommand =
-  | { "type": "start", token: string }
+  | { "type": "start", token: string, max_message_bytes?: number }
   | { "type": "set_theme", theme: Theme, background: string }
-  | { "type": "load", document: number, url: string, title: string, swap: boolean }
+  | { "type": "load", document: number, url: string, title: string, swap: boolean, allow_forms?: boolean }
   | { "type": "post", document: number, message: string }
   | { "type": "set_covered", is_covered: boolean }
   | { "type": "focus" };

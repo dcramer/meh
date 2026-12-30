@@ -45,13 +45,22 @@ impl Actor {
                 self.html.accept(request);
                 self.open_thread_from_html(thread);
             }
-            Some(PageAction::OpenLink(request, url)) => {
-                self.html.accept(request);
-                match meh_client::read_link(&url) {
-                    Some(thread) => self.open_thread_from_html(thread),
-                    None => self.open_link(&url),
+            Some(PageAction::OpenLink(request, url)) => match meh_client::read_link(&url) {
+                Some(thread) => {
+                    self.html.accept(request);
+                    self.open_thread_from_html(thread);
                 }
-            }
+                None if meh_client::webview_inbound::opens_outside(&url) => {
+                    self.html.accept(request);
+                    self.open_link(&url);
+                }
+                None => {
+                    self.html.settle(
+                        request,
+                        Err("That address only opens on a computer".to_owned()),
+                    );
+                }
+            },
             Some(PageAction::Copy(request, text)) => {
                 self.html.accept(request);
                 self.tell(json!({"heard": "copy", "text": text}));

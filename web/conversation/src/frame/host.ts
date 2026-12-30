@@ -14,6 +14,7 @@ const SWAP_READY_TIMEOUT_MS = 1500;
 const encoder = new TextEncoder();
 const ipc = (window as unknown as { ipc: { postMessage(message: string): void } }).ipc;
 let token = "";
+let maxMessageBytes = MAX_FRAME_MESSAGE_BYTES;
 let loaded: LoadedPage | null = null;
 let pending: LoadedPage | null = null;
 
@@ -37,10 +38,10 @@ function unload() {
   loaded = null;
 }
 
-function makeFrame(url: string, title: string, isPending: boolean): HTMLIFrameElement {
+function makeFrame(url: string, title: string, isPending: boolean, allowForms: boolean): HTMLIFrameElement {
   const frame = document.createElement("iframe");
   frame.title = title;
-  frame.setAttribute("sandbox", "allow-scripts allow-forms");
+  frame.setAttribute("sandbox", allowForms ? "allow-scripts allow-forms" : "allow-scripts");
   frame.referrerPolicy = "no-referrer";
   if (isPending) frame.setAttribute("data-pending", "");
   frame.src = url;
@@ -65,16 +66,16 @@ function promotePending(incoming: LoadedPage) {
   }
 }
 
-function load(documentId: number, url: string, title: string, swap: boolean) {
+function load(documentId: number, url: string, title: string, swap: boolean, allowForms: boolean) {
   if (swap && loaded?.port) {
     removePage(pending);
-    const frame = makeFrame(url, title, true);
+    const frame = makeFrame(url, title, true, allowForms);
     pending = { document: documentId, frame, port: null, readyTimer: null, queued: [] };
     document.body.append(frame);
     return;
   }
   unload();
-  const frame = makeFrame(url, title, false);
+  const frame = makeFrame(url, title, false, allowForms);
   loaded = { document: documentId, frame, port: null, readyTimer: null, queued: [] };
   document.body.append(frame);
 }
@@ -83,13 +84,17 @@ function receive(command: FrameCommand) {
   switch (command.type) {
     case "start":
       token = command.token;
+      maxMessageBytes =
+        typeof command.max_message_bytes === "number" && command.max_message_bytes > 0
+          ? Math.min(command.max_message_bytes, MAX_FRAME_MESSAGE_BYTES)
+          : MAX_FRAME_MESSAGE_BYTES;
       break;
     case "set_theme":
       document.documentElement.style.colorScheme = command.theme;
       document.documentElement.style.background = command.background;
       break;
     case "load":
-      load(command.document, command.url, command.title, command.swap === true);
+      load(command.document, command.url, command.title, command.swap === true, command.allow_forms === true);
       break;
     case "set_covered":
       document.documentElement.toggleAttribute("data-covered", command.is_covered);
@@ -121,7 +126,7 @@ addEventListener("message", ({ source, data, ports }: MessageEvent<unknown>) => 
       if (
         !incoming.port ||
         typeof message !== "string" ||
-        encoder.encode(message).length > MAX_FRAME_MESSAGE_BYTES ||
+        encoder.encode(message).length > maxMessageBytes ||
         incoming.queued.length >= MAX_PENDING_QUEUED_REQUESTS
       ) {
         return;
@@ -140,7 +145,7 @@ addEventListener("message", ({ source, data, ports }: MessageEvent<unknown>) => 
   if ("left" in data) return send({ type: "navigated_away", document: from });
   if ("request" in data) {
     const { request: message } = data;
-    if (!loaded.port || typeof message !== "string" || encoder.encode(message).length > MAX_FRAME_MESSAGE_BYTES) return;
+    if (!loaded.port || typeof message !== "string" || encoder.encode(message).length > maxMessageBytes) return;
     return send({ type: "message", document: from, message, user_activation: hasActivation() });
   }
   const [port] = ports;

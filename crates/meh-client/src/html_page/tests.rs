@@ -934,3 +934,53 @@ fn a_press_beside_what_covers_a_page_comes_only_from_the_page_around_it() {
     harness.host.set_covered(false);
     assert_eq!(harness.receive(pressed), None);
 }
+
+#[test]
+fn covered_page_rejects_privileged_requests_and_enforces_frame_limits() {
+    let mut harness = Harness::new();
+    harness.show(in_a_panel("strict"));
+    let mut host = PageHost::new(
+        Recorded::default(),
+        "meh-app://frame/".into(),
+        HEAD,
+        Platform::Desktop,
+    );
+    host.set_look(&ThemePalette::of(Choice::System, true));
+    host.handle_message(&json!({"type": "ready"}));
+    host.show(in_a_panel("strict"));
+    let cmds = host.view().0.take();
+    let start = cmds.iter().find(|it| it["type"] == "start").unwrap();
+    assert_eq!(start["max_message_bytes"], json!(MAX_MESSAGE_BYTES));
+    let load = cmds.iter().find(|it| it["type"] == "load").unwrap();
+    assert!(load.get("allow_forms").is_none());
+
+    harness.host.set_covered(true);
+    let _ = harness.commands();
+    for request in [
+        json!({"type": "run_action", "name": "asks", "user_activation": true}),
+        json!({"type": "copy", "text": "hello"}),
+        json!({"type": "open", "target": {"kind": "link", "link": "https://acme.dev"}}),
+    ] {
+        assert_eq!(harness.request(request), None);
+        let events = harness.events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["type"], "rejected");
+        assert_eq!(events[0]["reason"], PAGE_IS_COVERED);
+    }
+    harness.host.set_covered(false);
+    let _ = harness.commands();
+    for _ in 0..PRIVILEGED_BURST_LIMIT {
+        let action = harness
+            .request(json!({"type": "copy", "text": "ok"}))
+            .unwrap();
+        let req = action.refused_when_covered().unwrap();
+        harness.host.accept(req);
+        let _ = harness.events();
+    }
+    assert_eq!(
+        harness.request(json!({"type": "copy", "text": "too-many"})),
+        None
+    );
+    let events = harness.events();
+    assert_eq!(events[0]["reason"], TOO_MANY_PENDING);
+}

@@ -169,6 +169,11 @@ pub async fn read_thread_details(
         let view = core.view();
         let installed = view.index().state.extensions.get(&given.id);
         let scopes = installed.and_then(|its| scopes_in(&its.manifest).ok());
+        if !scopes.as_ref().is_some_and(|scopes| scopes.html) {
+            return Err(refused(
+                "it didn't say in plugin.json that it does that: scopes.html",
+            ));
+        }
         if !scopes.is_some_and(|scopes| scopes.thread_activity) {
             return Err(refused(
                 "it didn't say in plugin.json that it does that: scopes.thread_activity",

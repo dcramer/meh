@@ -24,19 +24,20 @@ use meh_proto::{
     extension::{ExtensionId, PageId},
     id::{DeviceId, ProjectId, ThreadId},
     ui::html_page::{
-        MAX_PENDING_REQUESTS, NO_ACTIONS, NO_THREADS, NO_USER_ACTIVATION, OpenTarget, PageEvent,
-        PageRequest, Platform, Theme, UNKNOWN_THREAD, sanitize_prompt,
+        MAX_MESSAGE_BYTES, MAX_PENDING_REQUESTS, NO_ACTIONS, NO_THREADS, NO_USER_ACTIVATION,
+        OpenTarget, PageEvent, PageRequest, Platform, Theme, UNKNOWN_THREAD, sanitize_prompt,
     },
 };
 use rand::RngExt as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, VecDeque},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 pub const CONTINUE: &str = "Continue";
@@ -45,6 +46,8 @@ pub const PAGE_IS_COVERED: &str = "Something is open over the page";
 pub const GATEWAY_IS_AWAY: &str = "The gateway is away";
 const MAX_SAVED_STATES: usize = 64;
 const MAX_RELOADS: u8 = 1;
+const PRIVILEGED_BURST_LIMIT: usize = 8;
+const PRIVILEGED_BURST_WINDOW: Duration = Duration::from_secs(5);
 const KEEPS_CRASHING: &str = "It keeps crashing";
 const KEEPS_LEAVING: &str = "It went to another address, so meh closed it";
 const INVALID_THREAD: &str = "There's no such thread";
@@ -163,6 +166,9 @@ impl PageAction {
 pub enum FrameCommand<'a> {
     Start {
         token: &'a str,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional, type = "number"))]
+        max_message_bytes: Option<usize>,
     },
     SetTheme {
         theme: Theme,
@@ -175,6 +181,9 @@ pub enum FrameCommand<'a> {
         title: &'a str,
         #[serde(default)]
         swap: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+        allow_forms: bool,
     },
     Post {
         #[cfg_attr(test, ts(type = "number"))]
@@ -243,6 +252,33 @@ fn needs_activation(request: &PageRequest) -> Option<u64> {
         | PageRequest::Copy { id, .. } => Some(*id),
         _ => None,
     }
+}
+
+fn refused_when_covered_id(request: &PageRequest) -> Option<u64> {
+    match request {
+        PageRequest::Open {
+            id,
+            target: OpenTarget::Thread { .. } | OpenTarget::Link { .. } | OpenTarget::Prompt { .. },
+        }
+        | PageRequest::RunAction { id, .. }
+        | PageRequest::Copy { id, .. } => Some(*id),
+        _ => None,
+    }
+}
+
+fn admit_privileged_burst(burst: &mut VecDeque<Instant>) -> bool {
+    let now = Instant::now();
+    while burst
+        .front()
+        .is_some_and(|at| now.saturating_duration_since(*at) >= PRIVILEGED_BURST_WINDOW)
+    {
+        burst.pop_front();
+    }
+    if burst.len() >= PRIVILEGED_BURST_LIMIT {
+        return false;
+    }
+    burst.push_back(now);
+    true
 }
 
 static SAVED_STATES: Mutex<Vec<(PageKey, Value)>> = Mutex::new(vec![]);
@@ -340,6 +376,7 @@ struct LoadedPage {
     opening: Option<(u64, Option<Value>)>,
     refreshing: Option<u64>,
     pending: BTreeSet<u64>,
+    privileged_burst: VecDeque<Instant>,
 }
 
 pub struct PageHost<V> {
@@ -551,6 +588,7 @@ impl<V: View> PageHost<V> {
                     opening: None,
                     refreshing: None,
                     pending: BTreeSet::new(),
+                    privileged_burst: VecDeque::new(),
                 });
                 self.load();
             }
@@ -593,6 +631,7 @@ impl<V: View> PageHost<V> {
             url: format!("{}{path}", self.origin),
             title: &title,
             swap: false,
+            allow_forms: false,
         });
     }
 
@@ -657,7 +696,10 @@ impl<V: View> PageHost<V> {
     pub fn handle_message(&mut self, message: &Value) -> Option<PageAction> {
         if message["type"] == "ready" {
             self.is_ready = true;
-            self.send(&FrameCommand::Start { token: &self.token });
+            self.send(&FrameCommand::Start {
+                token: &self.token,
+                max_message_bytes: Some(MAX_MESSAGE_BYTES),
+            });
             self.send_theme();
             if self.is_covered {
                 self.send(&FrameCommand::SetCovered { is_covered: true });
@@ -740,6 +782,11 @@ impl<V: View> PageHost<V> {
         request: PageRequest,
         has_activation: bool,
     ) -> Result<Option<PageAction>, (u64, &'static str)> {
+        if self.is_covered
+            && let Some(id) = refused_when_covered_id(&request)
+        {
+            return Err((id, PAGE_IS_COVERED));
+        }
         if let Some(id) = needs_activation(&request).filter(|_| !has_activation) {
             return Err((id, NO_USER_ACTIVATION));
         }
@@ -753,7 +800,9 @@ impl<V: View> PageHost<V> {
         let is_full = loaded.pending.len() >= MAX_PENDING_REQUESTS;
         Ok(Some(match request {
             PageRequest::Open { id, target } => {
-                return self.open(id, target).map_err(|reason| (id, reason));
+                return self
+                    .open(id, target, has_activation)
+                    .map_err(|reason| (id, reason));
             }
             PageRequest::RunAction {
                 id,
@@ -808,6 +857,9 @@ impl<V: View> PageHost<V> {
                 }
             }
             PageRequest::Copy { id, text } => {
+                if is_full || !admit_privileged_burst(&mut loaded.privileged_burst) {
+                    return Err((id, TOO_MANY_PENDING));
+                }
                 loaded.pending.insert(id);
                 PageAction::Copy(RequestRef { document, id }, text)
             }
@@ -842,12 +894,24 @@ impl<V: View> PageHost<V> {
         }))
     }
 
-    fn open(&mut self, id: u64, target: OpenTarget) -> Result<Option<PageAction>, &'static str> {
+    fn open(
+        &mut self,
+        id: u64,
+        target: OpenTarget,
+        has_activation: bool,
+    ) -> Result<Option<PageAction>, &'static str> {
         let Some(loaded) = &mut self.loaded else {
             return Ok(None);
         };
         let document = loaded.document;
         let request = RequestRef { document, id };
+        let is_privileged = !matches!(target, OpenTarget::At { .. });
+        if is_privileged
+            && (loaded.pending.len() >= MAX_PENDING_REQUESTS
+                || !admit_privileged_burst(&mut loaded.privileged_burst))
+        {
+            return Err(TOO_MANY_PENDING);
+        }
         let action = match target {
             OpenTarget::Thread { thread } => {
                 PageAction::OpenThread(request, thread.parse().map_err(|_| INVALID_THREAD)?)
@@ -864,7 +928,7 @@ impl<V: View> PageHost<V> {
                 source,
                 user_activation,
             } => {
-                if !user_activation {
+                if !has_activation || !user_activation {
                     return Err(NO_USER_ACTIVATION);
                 }
                 let text = sanitize_prompt(&text);

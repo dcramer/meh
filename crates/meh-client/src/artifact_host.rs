@@ -657,7 +657,10 @@ impl<V: View> ArtifactHost<V> {
     pub fn handle_message(&mut self, message: &Value) -> Option<ArtifactAction> {
         if message["type"] == "ready" {
             self.is_ready = true;
-            self.send(&FrameCommand::Start { token: &self.token });
+            self.send(&FrameCommand::Start {
+                token: &self.token,
+                max_message_bytes: None,
+            });
             self.send_theme();
             if self.is_covered {
                 self.send(&FrameCommand::SetCovered { is_covered: true });
@@ -1315,6 +1318,7 @@ impl<V: View> ArtifactHost<V> {
             url,
             title: &title,
             swap: true,
+            allow_forms: true,
         });
     }
 
@@ -1376,6 +1380,7 @@ impl<V: View> ArtifactHost<V> {
             url,
             title: &title,
             swap: false,
+            allow_forms: true,
         });
     }
 
