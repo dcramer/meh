@@ -49,18 +49,24 @@ export function createPostgresListener(settings: Settings, query: Query, { clean
       outgoing.writeHead(401).end();
       return;
     }
-    const until = Date.now() + CLEANUP_MS;
-    try {
-      await boards.runAlarms(until);
-      await accounts.runAlarms(until);
-      await keyValues.forgetExpired();
-      await rateLimits.forgetOld();
-      await purgeExpired();
-      outgoing.writeHead(204).end();
-    } catch (error) {
-      console.error("cleanup_failed", error);
-      outgoing.writeHead(500).end();
+    const began = Date.now();
+    const share = (part: number) => began + CLEANUP_MS * part;
+    let hasFailed = false;
+    const steps = [
+      () => boards.runAlarms(share(1 / 2)),
+      () => accounts.runAlarms(share(3 / 4)),
+      () => keyValues.forgetExpired(),
+      () => rateLimits.forgetOld(),
+      () => purgeExpired(share(1)),
+    ];
+    for (const step of steps) {
+      await step().catch((error) => {
+        hasFailed = true;
+        console.error("cleanup_failed", error);
+      });
     }
+    console.log("cleaned_up", `${Date.now() - began} ms`);
+    outgoing.writeHead(hasFailed ? 500 : 204).end();
   };
 }
 

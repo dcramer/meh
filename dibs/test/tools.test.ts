@@ -128,7 +128,8 @@ it("refuses keys, empty and endless messages, and odd branches", async () => {
 });
 
 it("stops a person's agents after 30 messages in 10 minutes", async () => {
-  for (let i = 0; i < 30; i++) expect((await ada.call("say", { branch: "tanks", text: `${i}` })).isError).toBe(false);
+  const to = threadIn((await ada.call("say", { branch: "tanks", text: "0" })).text);
+  for (let i = 1; i < 30; i++) expect((await ada.call("say", { branch: "tanks", text: `${i}`, to })).isError).toBe(false);
   expect((await ada.call("say", { branch: "tanks", text: "more" })).isError).toBe(true);
   expect((await bob.call("say", { branch: "engine", text: "still fine" })).isError).toBe(false);
 });
@@ -157,8 +158,8 @@ it("keeps what's for everyone through a failed call, and gives it once", async (
 
 it("gives everything that's new, however much", async () => {
   await ada.call("check_in", { branch: "tanks" });
-  for (let i = 0; i < 20; i++) await bob.call("say", { branch: "engine", text: `bob-${i}.` });
-  for (let i = 0; i < 20; i++) await carol.call("say", { branch: "pump", text: `carol-${i}.` });
+  for (const [who, branch, name] of [[bob, "engine", "bob"], [carol, "pump", "carol"]] as const)
+    for (let i = 0; i < 20; i++) await who.call("say", { branch, text: `${name}-${i}.`, to: "ada:tanks" });
   const first = (await ada.call("check_in", { branch: "tanks" })).text.split("Working now")[0]!;
   expect(first).toContain("There's more");
   const both = first + (await ada.call("check_in", { branch: "tanks" })).text.split("Working now")[0]!;

@@ -205,6 +205,17 @@ function workingNow() {
   );
 }
 
+function deleteForm(message) {
+  const form = make(
+    "form",
+    { class: "delete", method: "post", action: `/${view.repository}/delete` },
+    make("input", { type: "hidden", name: "message", value: message.id }),
+    make("button", { "data-key": `delete-${message.id}`, "aria-label": `Delete the message of ${message.name}` }, "Delete"),
+  );
+  form.addEventListener("submit", (event) => confirm("Delete this message for everyone?") || event.preventDefault());
+  return form;
+}
+
 function exchange(thread) {
   const last = thread.messages.at(-1);
   const missing = thread.total - thread.messages.length;
@@ -225,8 +236,8 @@ function exchange(thread) {
       make(
         "section",
         { id: `thread-${thread.id}`, class: "conversation", "aria-label": `Thread t${thread.id}`, tabindex: "-1", "data-key": `messages-${thread.id}` },
-        missing > 0 && make("p", { class: "earlier" }, `${missing} earlier ${missing === 1 ? "message isn't" : "messages aren't"} shown`),
-        make("ol", {}, thread.messages.map((message) => make("li", {}, avatar(message.name, 24), make("b", { title: message.name }, message.name), clockMark(message.at), make("p", {}, message.text)))),
+        missing > 0 && make("p", { class: "earlier" }, make("a", { href: `/${view.repository}/messages?thread=${thread.id}`, "data-key": `earlier-${thread.id}` }, `Show ${missing} earlier ${missing === 1 ? "message" : "messages"}`)),
+        make("ol", {}, thread.messages.map((message) => make("li", {}, avatar(message.name, 24), make("b", { title: message.name }, message.name), clockMark(message.at), make("p", {}, message.text), message.canDelete && deleteForm(message)))),
       ),
   );
 }
@@ -235,7 +246,7 @@ const threads = () =>
   make(
     "section",
     { class: "threads" },
-    make("div", { class: "heading" }, make("h2", {}, "Threads"), make("span", {}, "Kept for 7 days")),
+    make("div", { class: "heading" }, make("h2", {}, "Threads"), make("span", {}, make("a", { href: `/${view.repository}/messages`, "data-key": "messages" }, "All of 7 days"))),
     view.threads.length ? view.threads.map(exchange) : make("p", { class: "empty" }, "No messages yet."),
   );
 

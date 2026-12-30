@@ -187,7 +187,7 @@ function renderSampleBoard(): string {
   </section>`;
 }
 
-export function landingPage(address: string, headers = new Headers()): Response {
+export function landingPage(address: string, headers = new Headers(), contactUrl?: string): Response {
   const escapedAddress = escape(address);
   const claudeCommand = `claude mcp add --transport http dibs ${escapedAddress}`;
   const codexCommand = `codex mcp add dibs --url ${escapedAddress}`;
@@ -233,7 +233,7 @@ export function landingPage(address: string, headers = new Headers()): Response 
          </div>
        </section>
      </main>
-     <footer class="landing-foot"><div class="wrap landing-wrap"><p>dibs is an experiment, <a href="${SOURCE_URL}">open source</a>, and you can <a href="${DOCS_URL}">run your own</a>.</p></div></footer>`,
+     <footer class="landing-foot"><div class="wrap landing-wrap"><p>dibs is an experiment, <a href="${SOURCE_URL}">open source</a>, and you can <a href="${DOCS_URL}">run your own</a>.${contactUrl ? ` <a href="${escape(contactUrl)}">Report a problem or abuse</a>.` : ""}</p></div></footer>`,
     200,
     headers,
   );

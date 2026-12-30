@@ -146,7 +146,7 @@ it("keeps values until they expire, and lists them in pages", async () => {
 
 it("limits each caller for a minute, on all servers together, and keeps no address", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
-  const most = { strangers: 1, viewers: 1, callers: 1, registrations: 1 };
+  const most = { strangers: 1, viewers: 1, callers: 1, registrations: 1, networks: 1 };
   const [one, other] = [new PostgresRateLimits(query, "secret", most), new PostgresRateLimits(query, "secret", most)];
   expect([await one.isWithin("strangers", "1.2.3.4"), await other.isWithin("strangers", "1.2.3.4"), await other.isWithin("viewers", "1.2.3.4")]).toEqual([true, false, true]);
   expect(JSON.stringify((await database.query("SELECT * FROM dibs_calls")).rows)).not.toContain("1.2.3.4");

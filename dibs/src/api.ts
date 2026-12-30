@@ -33,5 +33,5 @@ export async function serveApi(request: Request, env: Env, person: Person): Prom
   if (!found) return refuse("not_installed");
   const seen = await env.boardOf(found.id).view(person.id);
   if ("refused" in seen) return refuse(seen.refused);
-  return answer(200, { ...seen.view, threads: seen.view.threads.map((thread) => ({ ...thread, messages: newest(thread.messages) })) });
+  return answer(200, { ...seen.view, threads: seen.view.threads.map((thread) => ({ ...thread, messages: newest(thread.messages).map(({ canDelete, ...message }) => message) })) });
 }

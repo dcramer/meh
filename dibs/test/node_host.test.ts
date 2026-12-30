@@ -182,7 +182,7 @@ it("keeps values until they expire, and lists them in pages", async () => {
 
 it("limits each caller on their own, for a minute", () => {
   vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
-  const limits = new RateLimits({ strangers: 1, viewers: 1, callers: 1, registrations: 1 });
+  const limits = new RateLimits({ strangers: 1, viewers: 1, callers: 1, registrations: 1, networks: 1 });
   expect(["a", "a", "b"].map((caller) => limits.isWithin("strangers", caller))).toEqual([true, false, true]);
   expect(limits.isWithin("viewers", "a")).toBe(true);
   vi.setSystemTime(1_060_000);

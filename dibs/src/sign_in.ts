@@ -6,19 +6,23 @@ import {
 } from "@cloudflare/workers-oauth-provider";
 import { type Refusal, STATUS_OF_REFUSAL } from "./access.ts";
 import { type Session, SESSION_MS } from "./account.ts";
-import { credentials, type Env, installUrl, type Person } from "./env.ts";
+import { credentials, type Env, installUrl, isBlockedAccount, type Person } from "./env.ts";
 import { authorizeUrl, base64url, GitHubUnavailable, identify, type Repository, SignInExpired } from "./github.ts";
 import { isKnownApp } from "./known_apps.ts";
 import { landingPage } from "./landing.ts";
-import { askToSignOut, boardPage, consentPage, guestsPage, homePage, invitationPage, message, missingPage, welcomePage } from "./pages.ts";
+import { askToSignOut, boardPage, consentPage, guestsPage, homePage, invitationPage, message, messagesPage, missingPage, welcomePage } from "./pages.ts";
 import { listProjects } from "./projects.ts";
-import { sha256 } from "./text.ts";
+import { oneLine, sha256 } from "./text.ts";
 
 const STATE_COOKIE = "__Host-github-state";
 const SESSION_COOKIE = "__Host-dibs";
 const PAGE_STATE = "page.";
 const SIGN_OUT_STATE = "signout.";
 const TEN_MINUTES = 600;
+const MOST_APPS = 50;
+const LONGEST_PLACE = 60;
+
+class Blocked extends Error {}
 const RETURN_PATH = /^\/[A-Za-z0-9][A-Za-z0-9_-]*\/[A-Za-z0-9._-]+(?:\/guests)?$/;
 
 const callback = (env: Env) => new URL("/callback", env.PUBLIC_URL).toString();
@@ -62,7 +66,7 @@ export async function comeBack(request: Request, env: Env): Promise<Response> {
     const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
       request: resumed.request,
       userId: String(person.id),
-      metadata: {},
+      metadata: { place: placeOf(resumed.request.redirectUri) },
       scope: [],
       props: person,
       revokeExistingGrants: !isKnownApp(resumed.request.clientId),
@@ -81,7 +85,58 @@ export async function home(request: Request, env: Env): Promise<Response> {
     ...(await listProjects(env, session.person.id)),
     installUrl: installUrl(env),
     toolsUrl: toolsUrl(env),
+    ...(await appsOf(env, session.person.id)),
+    contactUrl: env.CONTACT_URL,
   });
+}
+
+async function appsOf(env: Env, person: number) {
+  const { items, cursor } = await env.OAUTH_PROVIDER.listUserGrants(String(person), { limit: MOST_APPS });
+  const apps = await Promise.all(
+    items.map(async ({ id, clientId, createdAt, metadata }) => {
+      const app = await env.OAUTH_PROVIDER.lookupClient(clientId).catch(() => null);
+      const place = isKnownApp(clientId) ? undefined : ((metadata as { place?: string } | undefined)?.place ?? "somewhere unknown");
+      return { id, name: oneLine(app?.clientName ?? "", 40) || "An app without a name", since: createdAt * 1000, place };
+    }),
+  );
+  return { apps, hasMoreApps: cursor !== undefined };
+}
+
+function placeOf(redirectUri: string): string {
+  if (!URL.canParse(redirectUri)) return "somewhere unknown";
+  const { protocol, hostname, host } = new URL(redirectUri);
+  if (/^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(hostname)) return "on this computer";
+  const place = host || protocol;
+  return `at ${place.length > LONGEST_PLACE ? `…${place.slice(-LONGEST_PLACE)}` : place}`;
+}
+
+export async function removeApp(request: Request, env: Env): Promise<Response> {
+  if (!isFromHere(request, env)) return notFromHere();
+  const session = await sessionOf(request, env);
+  const id = String((await request.formData()).get("id") ?? "");
+  if (session && /^[A-Za-z0-9_-]{1,100}$/.test(id)) await env.OAUTH_PROVIDER.revokeGrant(id, String(session.person.id));
+  return redirect(new Headers(), "/", 303);
+}
+
+export async function deleteMessage(request: Request, env: Env, name: string): Promise<Response> {
+  if (!isFromHere(request, env)) return notFromHere();
+  const visit = await visitOf(request, env, name);
+  const form = await request.formData();
+  const id = Number(form.get("message"));
+  if (visit && !("refused" in visit.found) && Number.isSafeInteger(id)) await env.boardOf(visit.found.id).deleteMessage(visit.session.person.id, id);
+  return redirect(new Headers(), form.has("list") ? `/${name}/messages` : `/${name}`, 303);
+}
+
+export async function messages(request: Request, env: Env, name: string): Promise<Response> {
+  const visit = await visitOf(request, env, name);
+  if (!visit) return welcome(request, env, `/${name}`);
+  const { session, found } = visit;
+  if ("refused" in found) return refuse(env, session.login, name, found.refused);
+  const asked = new URL(request.url).searchParams;
+  const numbered = (part: string) => (/^\d{1,12}$/.test(asked.get(part) ?? "") ? Number(asked.get(part)) : undefined);
+  const thread = numbered("thread");
+  const answer = await env.boardOf(found.id).messages(session.person.id, thread, numbered("before"));
+  return "refused" in answer ? refuse(env, session.login, name, answer.refused) : messagesPage(answer, thread);
 }
 
 export async function board(request: Request, env: Env, name: string): Promise<Response> {
@@ -125,17 +180,23 @@ export async function guests(request: Request, env: Env, name: string): Promise<
   let isDone = false;
   if (request.method === "POST") {
     const form = await request.formData();
-    const adding = String(form.get("add") ?? "").trim().replace(/^@/, "");
-    if (form.has("remove")) {
-      const id = Number(form.get("remove"));
-      isDone = Number.isSafeInteger(id) && (await board.removeGuest(person, id)) === "removed";
-    } else if (!/^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,99})$/.test(adding)) {
+    const isBlocking = form.has("block") || form.has("person");
+    const known = Number(form.get("person"));
+    const adding = String(form.get(isBlocking ? "block" : "add") ?? "").trim().replace(/^@/, "");
+    if (form.has("remove") || form.has("unblock")) {
+      const id = Number(form.get("remove") ?? form.get("unblock"));
+      isDone = Number.isSafeInteger(id) && (form.has("remove") ? (await board.removeGuest(person, id)) === "removed" : (await board.unblock(person, id)) === "unblocked");
+    } else if (form.has("person") ? !Number.isSafeInteger(known) : !/^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,99})$/.test(adding)) {
       notice = "That isn't a GitHub name.";
     } else {
       try {
-        const outcome = await board.addGuest(person, adding);
-        isDone = outcome === "added";
-        if (outcome === "unknown_user") notice = `GitHub has no person called ${adding}.`;
+        const outcome = await (isBlocking ? board.block(person, form.has("person") ? known : adding) : board.addGuest(person, adding));
+        isDone = outcome === "added" || outcome === "blocked";
+        if (outcome === "unknown_user") notice = adding ? `GitHub has no person called ${adding}.${isBlocking ? " If they're in the list of who was here, choose them there." : ""}` : "They're gone from this board already.";
+        if (outcome === "too_many") notice = "There are too many guests already. Remove one first.";
+        if (outcome === "is_blocked") notice = `${adding} is blocked here. Someone who administers the repository can change that.`;
+        if (outcome === "is_admin") notice = `${adding || "This person"} administers the repository, so they can't be blocked.`;
+        if (outcome === "unavailable") notice = "GitHub isn't answering. Try again in a minute.";
       } catch {
         notice = "GitHub isn't answering. Try again in a minute.";
       }
@@ -143,7 +204,7 @@ export async function guests(request: Request, env: Env, name: string): Promise<
     if (isDone) return redirect(new Headers(), here, 303);
   }
   const known = await board.guests(person);
-  if (known) return guestsPage(known.repository, new URL(`/${known.repository}`, env.PUBLIC_URL).toString(), known.login, known.guests, notice);
+  if (known) return guestsPage(known.repository, new URL(`/${known.repository}`, env.PUBLIC_URL).toString(), known.login, known.guests, known.blocking, notice);
   const access = await board.peek(person);
   if ("refused" in access) return refuse(env, session.login, name, access.refused);
   return message("Only people who can push invite others", `You're a guest of ${name} yourself.`, 403);
@@ -186,7 +247,7 @@ function refuse(env: Env, login: string, name: string, reason: Refusal | "too_of
 
 function welcome(request: Request, env: Env, to?: string): Response {
   const headers = cookie(request, SESSION_COOKIE) ? new Headers({ "Set-Cookie": setCookie(SESSION_COOKIE, "", 0) }) : new Headers();
-  return to ? welcomePage(toolsUrl(env), to, headers) : landingPage(toolsUrl(env), headers);
+  return to ? welcomePage(toolsUrl(env), to, headers) : landingPage(toolsUrl(env), headers, env.CONTACT_URL);
 }
 
 async function sessionOf(request: Request, env: Env): Promise<Session | undefined> {
@@ -259,6 +320,7 @@ function startedBy(request: Request, answer: URLSearchParams): { verifier: strin
 async function signIn(env: Env, code: string, verifier: string): Promise<Person | undefined> {
   const startedAt = Date.now();
   const { user, listing } = await identify(credentials(env), callback(env), code, verifier);
+  if (isBlockedAccount(env, user.id)) throw new Blocked();
   return env.accountOf(user.id).signIn(user, listing, startedAt);
 }
 
@@ -271,6 +333,7 @@ function explain(error: unknown): Response {
       : message("This sign-in can't go on", `${error.description}. Start again from your app.`, 400);
   if (error instanceof CimdFetchError)
     return message("This app couldn't be checked", "The page that says who it is can't be read. Try again from your app.", 400);
+  if (error instanceof Blocked) return message("This account can't use dibs", "Whoever runs this server blocked it.", 403);
   if (error instanceof SignInExpired) return message("Start again", "GitHub's answer expired. Start again from your app.", 400);
   if (error instanceof GitHubUnavailable) {
     console.error("github_unavailable", error.message);
