@@ -2,7 +2,9 @@ use crate::motion;
 use gpui_kit::*;
 
 pub const STEP: f32 = 4.;
-const DOT: f32 = 2.6;
+const CAP: f32 = 2.;
+const SEGMENT_GAP: f32 = 1.;
+const SHADE_DEPTH: f32 = 76.;
 
 #[derive(Clone, Copy, Debug)]
 pub struct TimelineSlice {
@@ -11,27 +13,12 @@ pub struct TimelineSlice {
     pub priority: u8,
 }
 
-fn dot_grid(bounds: Bounds<Pixels>) -> Option<(f32, f32, f32, usize, usize)> {
-    let w = f32::from(bounds.size.width);
-    let h = f32::from(bounds.size.height);
-    let d = w.min(h).min(DOT);
-    if d < 1. {
-        return None;
-    }
-    let cols = if w < STEP {
-        1
-    } else {
-        ((w + (STEP - d)) / STEP).floor().max(1.) as usize
-    };
-    let rows = if h < STEP {
-        1
-    } else {
-        ((h + (STEP - d)) / STEP).floor().max(1.) as usize
-    };
-    let grid_h = (rows as f32 - 1.) * STEP + d;
-    let ox = f32::from(bounds.origin.x);
-    let oy = f32::from(bounds.origin.y) + ((h - grid_h) * 0.5).max(0.);
-    Some((ox, oy, d, cols, rows))
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TimelineSpan {
+    left: f32,
+    right: f32,
+    colour: Rgba,
+    is_active: bool,
 }
 
 fn hatch_strip(
@@ -91,8 +78,22 @@ pub fn shade(
     colour: Rgba,
     window: &mut Window,
 ) {
+    shade_depth(origin, points, bottom, SHADE_DEPTH, colour, window);
+}
+
+pub fn shade_depth(
+    origin: Point<Pixels>,
+    points: &[Option<[f32; 2]>],
+    bottom: f32,
+    depth_px: f32,
+    colour: Rgba,
+    window: &mut Window,
+) {
+    if depth_px <= 0. {
+        return;
+    }
     const BANDS: usize = 10;
-    const BAND: f32 = 76. / BANDS as f32;
+    let band = depth_px / BANDS as f32;
     let mut bands: [Vec<_>; BANDS] = Default::default();
     for pair in points.windows(2) {
         let [Some(a), Some(b)] = pair else { continue };
@@ -104,8 +105,8 @@ pub fn shade(
             let low = depth(start);
             let high = depth(end);
             let mut last = start;
-            for (i, lines) in bands.iter_mut().enumerate().skip((low / BAND) as usize) {
-                let limit = (i + 1) as f32 * BAND;
+            for (i, lines) in bands.iter_mut().enumerate().skip((low / band) as usize) {
+                let limit = (i + 1) as f32 * band;
                 if high <= limit {
                     lines.push((last, end));
                     break;
@@ -131,29 +132,89 @@ pub fn shade(
     }
 }
 
-fn paint_bar(bounds: Bounds<Pixels>, colour: Rgba, vertical: bool, window: &mut Window) {
+fn stroke_clipped(
+    clip_bounds: Bounds<Pixels>,
+    origin: Point<Pixels>,
+    lines: &[([f32; 2], [f32; 2])],
+    colour: Rgba,
+    window: &mut Window,
+) {
+    if lines.is_empty() {
+        return;
+    }
+    let clip = clip_bounds.intersect(&window.content_mask().bounds);
+    if clip.is_empty() {
+        return;
+    }
+    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+        stroke(origin, lines, colour, window);
+    });
+}
+
+pub fn paint_horizontal_bar_anchored(
+    anchor_x: Pixels,
+    bounds: Bounds<Pixels>,
+    colour: Rgba,
+    window: &mut Window,
+) {
     let w = f32::from(bounds.size.width);
     let h = f32::from(bounds.size.height);
     if w <= 0. || h <= 0. {
         return;
     }
-    let mut lines = Vec::new();
-    let origin = if vertical {
-        let x = f32::from(bounds.origin.x);
-        hatch_strip([x, -h], [x + w, -h], 0., |a, b| lines.push((a, b)));
-        point(px(0.), bounds.origin.y + bounds.size.height)
-    } else {
-        hatch_strip([0., 0.], [w, 0.], h, |a, b| lines.push((a, b)));
-        bounds.origin
-    };
-    stroke(origin, &lines, colour, window);
-    let mut cap = bounds;
-    if vertical {
-        cap.size.height = px(h.min(2.));
-    } else {
-        cap.size.width = px(w.min(2.));
-        cap.origin.x += bounds.size.width - cap.size.width;
+    let cap_w = w.min(CAP);
+    if w > cap_w {
+        let left = f32::from(bounds.origin.x - anchor_x);
+        let mut lines = Vec::new();
+        hatch_strip([left, 0.], [left + w - cap_w, 0.], h, |a, b| {
+            lines.push((a, b))
+        });
+        let body = Bounds::new(bounds.origin, size(px(w - cap_w), bounds.size.height));
+        stroke_clipped(
+            body,
+            point(anchor_x, bounds.origin.y),
+            &lines,
+            colour,
+            window,
+        );
     }
+    let mut cap = bounds;
+    cap.size.width = px(cap_w);
+    cap.origin.x += bounds.size.width - cap.size.width;
+    window.paint_quad(fill(cap, colour));
+}
+
+fn paint_bar(bounds: Bounds<Pixels>, colour: Rgba, vertical: bool, window: &mut Window) {
+    if !vertical {
+        paint_horizontal_bar_anchored(bounds.origin.x, bounds, colour, window);
+        return;
+    }
+    let w = f32::from(bounds.size.width);
+    let h = f32::from(bounds.size.height);
+    if w <= 0. || h <= 0. {
+        return;
+    }
+    let cap_h = h.min(CAP);
+    if h > cap_h {
+        let x = f32::from(bounds.origin.x);
+        let mut lines = Vec::new();
+        hatch_strip([x, -(h - cap_h)], [x + w, -(h - cap_h)], 0., |a, b| {
+            lines.push((a, b))
+        });
+        let body = Bounds::new(
+            bounds.origin + point(px(0.), px(cap_h)),
+            size(bounds.size.width, px(h - cap_h)),
+        );
+        stroke_clipped(
+            body,
+            point(px(0.), bounds.origin.y + bounds.size.height),
+            &lines,
+            colour,
+            window,
+        );
+    }
+    let mut cap = bounds;
+    cap.size.height = px(cap_h);
     window.paint_quad(fill(cap, colour));
 }
 
@@ -222,104 +283,182 @@ pub fn meter_static(share: f32, filled: Rgba, track: Rgba, rows: usize) -> Div {
         .child(meter_canvas(share, filled, track).size_full())
 }
 
-fn assign_timeline_columns(slices: &[TimelineSlice], cols: usize, track: Rgba) -> Vec<Rgba> {
-    if cols == 0 {
-        return Vec::new();
+pub fn meter_vertical_static(share: f32, filled: Rgba, track: Rgba) -> Div {
+    let share = share.clamp(0., 1.);
+    div().size_full().child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let filled_h = meter_width(f32::from(bounds.size.height), share);
+                let rest_h = (f32::from(bounds.size.height) - filled_h).max(0.);
+                if rest_h > 0. {
+                    let mut rest = bounds;
+                    rest.size.height = px(rest_h);
+                    window.paint_quad(fill(rest, track));
+                }
+                if filled_h > 0. {
+                    let mut level = bounds;
+                    level.origin.y += px(rest_h);
+                    level.size.height = px(filled_h);
+                    paint_bar(level, filled, true, window);
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
+fn allocate_timeline_widths(entries: &[(f32, u8, Rgba)], width: f32) -> (f32, Vec<f32>) {
+    let active_count = entries.iter().filter(|e| e.1 > 0).count();
+    let active_gaps = entries
+        .windows(2)
+        .filter(|pair| pair[0].1 > 0 && pair[1].1 > 0)
+        .count();
+    let gap = if active_count as f32 * CAP + active_gaps as f32 * SEGMENT_GAP <= width {
+        SEGMENT_GAP
+    } else {
+        0.
+    };
+    let available = (width - active_gaps as f32 * gap).max(0.);
+    if available <= 0. {
+        return (gap, Vec::new());
     }
-    let total: f32 = slices.iter().map(|s| s.share.max(0.)).sum();
-    if total <= 0. {
-        return vec![track; cols];
-    }
-    let mut intervals: Vec<(f32, f32, usize, TimelineSlice)> = Vec::with_capacity(slices.len());
-    let mut cursor = 0.;
-    for (idx, &slice) in slices.iter().enumerate() {
-        let width = slice.share.max(0.) / total;
-        if width <= 0. {
+
+    let mut priorities: Vec<u8> = entries.iter().map(|e| e.1).collect();
+    priorities.sort_unstable();
+    priorities.dedup();
+
+    let floors: Vec<f32> = entries
+        .iter()
+        .map(|&(_, prio, _)| {
+            if prio == 0 {
+                return 0.;
+            }
+            let higher = entries.iter().filter(|e| e.1 > prio).count() as f32;
+            let same = entries.iter().filter(|e| e.1 == prio).count() as f32;
+            if (higher + same) * CAP <= available {
+                CAP
+            } else {
+                let rem = (available - higher * CAP).max(0.);
+                (rem / same).min(CAP)
+            }
+        })
+        .collect();
+
+    let mut widths: Vec<f32> = entries
+        .iter()
+        .zip(&floors)
+        .map(|(&(share, _, _), &floor)| (share * available).max(floor))
+        .collect();
+
+    let mut excess = widths.iter().sum::<f32>() - available;
+    for prio in priorities {
+        if excess <= 1e-4 {
+            break;
+        }
+        let spare: f32 = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.1 == prio)
+            .map(|(i, _)| (widths[i] - floors[i]).max(0.))
+            .sum();
+        if spare <= 0. {
             continue;
         }
-        let next = (cursor + width).min(1.);
-        intervals.push((cursor, next, idx, slice));
-        cursor = next;
-    }
-
-    let mut owner: Vec<Option<usize>> = vec![None; cols];
-    let mut priority: Vec<u8> = vec![0; cols];
-    let mut colours: Vec<Rgba> = vec![track; cols];
-    let inv_cols = 1. / cols as f32;
-
-    for col in 0..cols {
-        let c0 = col as f32 * inv_cols;
-        let c1 = (col + 1) as f32 * inv_cols;
-        let mut best: Option<(u8, f32, usize, Rgba)> = None;
-        for &(s0, s1, idx, slice) in &intervals {
-            if s1 <= c0 {
-                continue;
-            }
-            if s0 >= c1 {
-                break;
-            }
-            let overlap = s1.min(c1) - s0.max(c0);
-            if overlap <= 0. {
-                continue;
-            }
-            let better = match best {
-                None => true,
-                Some((best_prio, best_overlap, _, _)) => {
-                    slice.priority > best_prio
-                        || (slice.priority == best_prio && overlap > best_overlap)
-                }
-            };
-            if better {
-                best = Some((slice.priority, overlap, idx, slice.colour));
+        let take = excess.min(spare);
+        let ratio = take / spare;
+        for (i, e) in entries.iter().enumerate() {
+            if e.1 == prio {
+                widths[i] -= (widths[i] - floors[i]).max(0.) * ratio;
             }
         }
-        if let Some((prio, _, idx, colour)) = best {
-            owner[col] = Some(idx);
-            priority[col] = prio;
-            colours[col] = colour;
-        }
+        excess -= take;
     }
 
-    let active_count = intervals
+    (gap, widths)
+}
+
+fn layout_timeline_spans(slices: &[TimelineSlice], width: f32, track: Rgba) -> Vec<TimelineSpan> {
+    if !width.is_finite() || width <= 0. {
+        return Vec::new();
+    }
+    let total: f32 = slices
         .iter()
-        .filter(|(_, _, _, s)| s.priority > 0)
-        .count();
-    if active_count <= cols {
-        let mut counts = vec![0usize; slices.len()];
-        for idx in owner.iter().flatten() {
-            counts[*idx] += 1;
+        .filter(|s| s.share.is_finite() && s.share > 0.)
+        .map(|s| s.share)
+        .sum();
+    if !total.is_finite() || total <= 0. {
+        return vec![TimelineSpan {
+            left: 0.,
+            right: width,
+            colour: track,
+            is_active: false,
+        }];
+    }
+    let mut entries: Vec<(f32, u8, Rgba)> = slices
+        .iter()
+        .filter_map(|s| {
+            (s.share.is_finite() && s.share > 0.).then_some((s.share / total, s.priority, s.colour))
+        })
+        .collect();
+    if entries.is_empty() {
+        return vec![TimelineSpan {
+            left: 0.,
+            right: width,
+            colour: track,
+            is_active: false,
+        }];
+    }
+
+    let (mut gap, mut widths) = allocate_timeline_widths(&entries, width);
+    if widths.is_empty() {
+        return Vec::new();
+    }
+
+    let squeezed_track = entries
+        .iter()
+        .zip(&widths)
+        .any(|(&(_, prio, _), &w)| prio == 0 && w <= 1e-4);
+    if squeezed_track {
+        entries = entries
+            .into_iter()
+            .zip(&widths)
+            .filter_map(|(entry, &w)| (!(entry.1 == 0 && w <= 1e-4)).then_some(entry))
+            .collect();
+        let remaining_total: f32 = entries.iter().map(|e| e.0).sum();
+        if remaining_total > 0. {
+            for entry in &mut entries {
+                entry.0 /= remaining_total;
+            }
         }
-        for &(s0, s1, idx, slice) in &intervals {
-            if slice.priority == 0 || counts[idx] > 0 {
-                continue;
-            }
-            let center = (((s0 + s1) * 0.5) * cols as f32)
-                .floor()
-                .clamp(0., (cols - 1) as f32) as usize;
-            let chosen = (0..cols)
-                .filter(|&col| {
-                    if priority[col] > slice.priority {
-                        return false;
-                    }
-                    match owner[col] {
-                        None => true,
-                        Some(other) => priority[col] < slice.priority || counts[other] > 1,
-                    }
-                })
-                .min_by_key(|&col| col.abs_diff(center));
-            if let Some(col) = chosen {
-                if let Some(prev) = owner[col] {
-                    counts[prev] = counts[prev].saturating_sub(1);
-                }
-                owner[col] = Some(idx);
-                priority[col] = slice.priority;
-                colours[col] = slice.colour;
-                counts[idx] += 1;
-            }
+        (gap, widths) = allocate_timeline_widths(&entries, width);
+        if widths.is_empty() {
+            return Vec::new();
         }
     }
 
-    colours
+    let mut spans = Vec::with_capacity(entries.len());
+    let mut cursor = 0.;
+    for (i, (&(_, prio, colour), &w)) in entries.iter().zip(&widths).enumerate() {
+        if i > 0 && entries[i - 1].1 > 0 && prio > 0 {
+            cursor = (cursor + gap).min(width);
+        }
+        if w <= 1e-4 {
+            continue;
+        }
+        let left = cursor;
+        let right = (cursor + w).min(width);
+        if right > left {
+            spans.push(TimelineSpan {
+                left,
+                right,
+                colour,
+                is_active: prio > 0,
+            });
+        }
+        cursor = right;
+    }
+    spans
 }
 
 pub fn timeline(slices: Vec<TimelineSlice>, track: Rgba) -> Div {
@@ -327,17 +466,21 @@ pub fn timeline(slices: Vec<TimelineSlice>, track: Rgba) -> Div {
         canvas(
             |_, _, _| (),
             move |bounds, (), window, _| {
-                let Some((ox, oy, d, cols, rows)) = dot_grid(bounds) else {
+                let width = f32::from(bounds.size.width);
+                let height = f32::from(bounds.size.height);
+                if width <= 0. || height <= 0. {
                     return;
-                };
-                let column_colours = assign_timeline_columns(&slices, cols, track);
-                let radius = px(d / 2.);
-                for (col, colour) in column_colours.into_iter().enumerate() {
-                    let x = ox + col as f32 * STEP;
-                    for row in 0..rows {
-                        let y = oy + row as f32 * STEP;
-                        let dot = Bounds::new(point(px(x), px(y)), size(px(d), px(d)));
-                        window.paint_quad(fill(dot, colour).corner_radii(radius));
+                }
+                let spans = layout_timeline_spans(&slices, width, track);
+                for span in spans {
+                    let rect = Bounds::new(
+                        bounds.origin + point(px(span.left), px(0.)),
+                        size(px(span.right - span.left), bounds.size.height),
+                    );
+                    if span.is_active {
+                        paint_horizontal_bar_anchored(bounds.origin.x, rect, span.colour, window);
+                    } else {
+                        window.paint_quad(fill(rect, span.colour));
                     }
                 }
             },
@@ -417,8 +560,12 @@ mod tests {
                 colour: work,
                 priority: 1,
             };
-            let cols = assign_timeline_columns(&slices, 33, track);
-            assert!(cols.contains(&work), "work slice {at} vanished");
+            let spans = layout_timeline_spans(&slices, 132., track);
+            let shown = spans.iter().find(|s| s.colour == work);
+            assert!(shown.is_some(), "work slice {at} vanished");
+            let span = shown.unwrap();
+            assert!(span.is_active);
+            assert!(span.right - span.left >= CAP - 0.01);
         }
         let mut slices = vec![
             TimelineSlice {
@@ -433,12 +580,16 @@ mod tests {
             colour: amber,
             priority: 2,
         };
-        let cols = assign_timeline_columns(&slices, 75, track);
-        assert_eq!(cols.last(), Some(&amber));
+        let spans = layout_timeline_spans(&slices, 300., track);
+        let last = spans.last().expect("trailing slice");
+        assert_eq!(last.colour, amber);
+        assert!(last.is_active);
+        assert!((last.right - 300.).abs() < 0.01);
+        assert!(last.right - last.left >= CAP - 0.01);
     }
 
     #[test]
-    fn tiny_token_segment_claims_a_column() {
+    fn tiny_token_segment_claims_a_cap_with_a_gap() {
         let track = colour(0.1);
         let cache = colour(0.4);
         let input = colour(0.8);
@@ -454,8 +605,66 @@ mod tests {
                 priority: 1,
             },
         ];
-        let cols = assign_timeline_columns(&slices, 80, track);
-        assert!(cols.contains(&input));
-        assert!(cols.contains(&cache));
+        let spans = layout_timeline_spans(&slices, 320., track);
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0].colour, cache);
+        assert_eq!(spans[1].colour, input);
+        assert!((spans[1].left - spans[0].right - SEGMENT_GAP).abs() < 0.01);
+        assert!(spans[1].right - spans[1].left >= CAP - 0.01);
+        assert!((spans[1].right - 320.).abs() < 0.01);
+    }
+
+    #[test]
+    fn squeezed_inactive_slice_still_leaves_gap_between_active_spans() {
+        let track = colour(0.1);
+        let work = colour(0.5);
+        let amber = colour(0.9);
+        let slices = vec![
+            TimelineSlice {
+                share: 0.01,
+                colour: work,
+                priority: 1,
+            },
+            TimelineSlice {
+                share: 0.0001,
+                colour: track,
+                priority: 0,
+            },
+            TimelineSlice {
+                share: 0.9899,
+                colour: amber,
+                priority: 2,
+            },
+        ];
+        let spans = layout_timeline_spans(&slices, 100., track);
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0].colour, work);
+        assert_eq!(spans[1].colour, amber);
+        assert!((spans[1].left - spans[0].right - SEGMENT_GAP).abs() < 0.01);
+        assert!((spans[1].right - 100.).abs() < 0.01);
+    }
+
+    #[test]
+    fn non_finite_timeline_inputs_do_not_produce_nan_spans() {
+        let track = colour(0.1);
+        let work = colour(0.5);
+        assert!(layout_timeline_spans(&[], f32::NAN, track).is_empty());
+        let slices = vec![
+            TimelineSlice {
+                share: f32::INFINITY,
+                colour: work,
+                priority: 1,
+            },
+            TimelineSlice {
+                share: f32::NAN,
+                colour: track,
+                priority: 0,
+            },
+        ];
+        let spans = layout_timeline_spans(&slices, 100., track);
+        assert_eq!(spans.len(), 1);
+        assert!(!spans[0].is_active);
+        assert_eq!(spans[0].left, 0.);
+        assert_eq!(spans[0].right, 100.);
     }
 }

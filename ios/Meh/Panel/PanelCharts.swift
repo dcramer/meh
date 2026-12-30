@@ -1,27 +1,10 @@
 import SwiftUI
 import UIKit
 
-private struct Trend: Shape {
-    let points: [TrendPoint]
-
-    static func placed(_ points: [TrendPoint], _ index: Int, in size: CGSize) -> CGPoint? {
-        guard points.indices.contains(index), let share = points[index].share else { return nil }
-        let between = size.width / CGFloat(points.count)
-        return CGPoint(x: between * (CGFloat(index) + 0.5), y: size.height - 4 - share * (size.height - 9))
-    }
-
-    func path(in rect: CGRect) -> Path {
-        var (path, isOn) = (Path(), false)
-        for index in points.indices {
-            let at = Self.placed(points, index, in: rect.size)
-            if let at {
-                if !isOn { path.move(to: at) }
-                path.addLine(to: isOn ? at : CGPoint(x: at.x + 0.01, y: at.y))
-            }
-            isOn = at != nil
-        }
-        return path
-    }
+private func trendPoint(_ points: [TrendPoint], _ index: Int, in size: CGSize) -> CGPoint? {
+    guard points.indices.contains(index), let share = points[index].share else { return nil }
+    let between = size.width / CGFloat(points.count)
+    return CGPoint(x: between * (CGFloat(index) + 0.5), y: size.height - 4 - share * (size.height - 9))
 }
 
 private struct DrawnTrend: View {
@@ -32,15 +15,32 @@ private struct DrawnTrend: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        Trend(points: points)
-            .stroke(look.quiet, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-            .overlay {
-                GeometryReader { space in
-                    if let at = Trend.placed(points, dot, in: space.size) {
-                        Circle().fill(colour).frame(width: size, height: size).position(at)
-                    }
+        Canvas { context, space in
+            var line = Path()
+            var previous: CGPoint?
+            let fade = min(space.height, 76)
+            for index in points.indices {
+                guard let pt = trendPoint(points, index, in: space) else {
+                    previous = nil
+                    continue
                 }
+                if let previous {
+                    context.hatchBelow(from: previous, to: pt, bottom: space.height, colour: look.quiet, fade: fade)
+                    line.addLine(to: pt)
+                } else {
+                    line.move(to: pt)
+                    line.addLine(to: CGPoint(x: pt.x + 0.01, y: pt.y))
+                }
+                previous = pt
             }
+            context.stroke(line, with: .color(look.quiet), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            if let at = trendPoint(points, dot, in: space) {
+                context.fill(
+                    Path(ellipseIn: CGRect(x: at.x - size / 2, y: at.y - size / 2, width: size, height: size)),
+                    with: .color(colour)
+                )
+            }
+        }
     }
 }
 

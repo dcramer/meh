@@ -113,6 +113,12 @@ pub fn trend(trend: &[Told], key: &str, holes: &Holes, cx: &App) -> AnyElement {
     let line = canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
+            let bottom = f32::from(TREND.height);
+            let points: Vec<_> = all
+                .iter()
+                .map(|at| at.map(|Placed { x, y }| [x, y]))
+                .collect();
+            chart_marks::shade_depth(bounds.origin, &points, bottom, bottom, look.quiet, window);
             for part in all.split(Option::is_none) {
                 let mut path = PathBuilder::stroke(px(THICK));
                 let part = part.iter().flatten().enumerate();

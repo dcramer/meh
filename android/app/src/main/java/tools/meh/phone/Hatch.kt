@@ -49,8 +49,14 @@ internal fun HatchMeter(share: Float, color: Color, track: Color, modifier: Modi
     })
 }
 
-internal fun DrawScope.hatchBelow(a: Offset, b: Offset, bottom: Float, color: Color) {
-    if (b.x <= a.x) return
+internal fun DrawScope.hatchBelow(
+    a: Offset,
+    b: Offset,
+    bottom: Float,
+    color: Color,
+    fadePx: Float = 76.dp.toPx()
+) {
+    if (b.x <= a.x || fadePx <= 0f) return
     val area = Path().apply {
         moveTo(a.x, a.y)
         lineTo(b.x, b.y)
@@ -59,7 +65,7 @@ internal fun DrawScope.hatchBelow(a: Offset, b: Offset, bottom: Float, color: Co
         close()
     }
     val slope = (b.y - a.y) / (b.x - a.x)
-    val dy = 76.dp.toPx() / (1f + slope * slope)
+    val dy = fadePx / (1f + slope * slope)
     val end = a + Offset(-slope * dy, dy)
     val gradient = Brush.linearGradient(listOf(color.copy(alpha = color.alpha * 0.65f), color.copy(alpha = 0f)), a, end)
     clipPath(area) { hatch(area.getBounds(), gradient) }

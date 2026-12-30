@@ -21,15 +21,15 @@ extension GraphicsContext {
         context.hatch(in: body, with: .color(colour))
     }
 
-    func hatchBelow(from a: CGPoint, to b: CGPoint, bottom: CGFloat, colour: Color) {
-        guard b.x > a.x else { return }
+    func hatchBelow(from a: CGPoint, to b: CGPoint, bottom: CGFloat, colour: Color, fade: CGFloat = 76) {
+        guard b.x > a.x, fade > 0 else { return }
         var area = Path()
         area.addLines([a, b, CGPoint(x: b.x, y: bottom), CGPoint(x: a.x, y: bottom)])
         area.closeSubpath()
         var context = self
         context.clip(to: area, style: FillStyle(antialiased: false))
         let slope = (b.y - a.y) / (b.x - a.x)
-        let dy = 76 / (1 + slope * slope)
+        let dy = fade / (1 + slope * slope)
         let end = CGPoint(x: a.x - slope * dy, y: a.y + dy)
         let gradient = Gradient(colors: [colour.opacity(0.65), colour.opacity(0)])
         context.hatch(in: area.boundingRect, with: .linearGradient(gradient, startPoint: a, endPoint: end))

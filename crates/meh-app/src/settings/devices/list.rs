@@ -382,16 +382,16 @@ impl Shell {
         let says = says(load, what);
         let share = f32::from(says.percent_used) / 100.;
         let gauge = div()
-            .flex()
             .flex_none()
-            .flex_col()
-            .justify_end()
             .w(px(4.))
             .h(px(16.))
             .rounded(px(2.))
             .overflow_hidden()
-            .bg(look.raise_3)
-            .child(div().w_full().h(relative(share)).bg(level));
+            .child(crate::chart_marks::meter_vertical_static(
+                share,
+                level,
+                look.raise_3,
+            ));
         let number = has_number.then(|| {
             small(says.number.clone(), cx)
                 .whitespace_nowrap()

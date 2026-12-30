@@ -52,16 +52,21 @@ private fun DrawScope.placed(points: List<Point>, index: Int): Offset? {
 
 private fun DrawScope.trend(points: List<Point>, color: Color) {
     val line = Path()
-    var isOn = false
+    val fade = minOf(size.height, 76.dp.toPx())
+    var previous: Offset? = null
     for (index in points.indices) {
         val at = placed(points, index)
         if (at != null) {
-            if (isOn) line.lineTo(at.x, at.y) else {
-                line.moveTo(at.x, at.y)
+            val start = previous
+            if (start != null) {
+                hatchBelow(start, at, size.height, color, fade)
                 line.lineTo(at.x, at.y)
+            } else {
+                line.moveTo(at.x, at.y)
+                line.lineTo(at.x + 0.01f, at.y)
             }
         }
-        isOn = at != null
+        previous = at
     }
     drawPath(line, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
 }

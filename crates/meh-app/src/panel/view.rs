@@ -516,7 +516,7 @@ fn render_waterfall_header(total_ms: f64, cx: &App) -> AnyElement {
 fn waterfall_bar_track(bar: Option<TimingBar>, tone: Option<Tone>, look: &AppTheme) -> Div {
     let bar_colour = match tone.filter(|tone| *tone != Tone::Unknown) {
         Some(tone) => charts::tone_colour(tone, look),
-        None => look.bar,
+        None => look.ring,
     };
     let grid_colour = Rgba {
         a: 0.35,
@@ -550,7 +550,12 @@ fn waterfall_bar_track(bar: Option<TimingBar>, tone: Option<Tone>, look: &AppThe
                 bounds.origin + point(px(bar_x), px(y)),
                 size(px(bar_w), px(bar_h)),
             );
-            window.paint_quad(fill(quad, bar_colour).corner_radii(px(3.)));
+            crate::chart_marks::paint_horizontal_bar_anchored(
+                bounds.origin.x,
+                quad,
+                bar_colour,
+                window,
+            );
         },
     );
     div()

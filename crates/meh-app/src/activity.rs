@@ -1022,10 +1022,10 @@ impl Render for ActivityView {
 
 fn token_tone_color(tone: TokenTone, look: &crate::theme::AppTheme) -> Rgba {
     match tone {
-        TokenTone::CacheRead => mix(look.ink, look.text, 0.52),
-        TokenTone::CacheWrite => mix(look.ink, look.text, 0.36),
-        TokenTone::Output => mix(look.ink, look.text, 0.88),
-        TokenTone::NewInput => mix(look.ink, look.text, 0.24),
+        TokenTone::CacheRead => mix(look.ring, look.text, 0.58),
+        TokenTone::CacheWrite => mix(look.ring, look.text, 0.30),
+        TokenTone::Output => look.text,
+        TokenTone::NewInput => look.ring,
     }
 }
 
@@ -1053,6 +1053,59 @@ fn render_agent_facts(facts: Vec<Fact>, cx: &App) -> impl IntoElement + use<> {
         .min_w_0()
         .child(title("Agents").mb(px(6.)))
         .children(rows)
+}
+
+#[cfg(test)]
+mod tone_tests {
+    use super::*;
+    use crate::theme::AppTheme;
+    use meh_client::theme::{Theme, ThemePalette};
+    use std::prelude::v1::test;
+
+    fn luminance(c: Rgba) -> f32 {
+        let lin = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+    }
+
+    fn contrast(a: Rgba, b: Rgba) -> f32 {
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    #[test]
+    fn token_tones_clear_mark_contrast_on_every_theme() {
+        let tones = [
+            TokenTone::NewInput,
+            TokenTone::CacheWrite,
+            TokenTone::CacheRead,
+            TokenTone::Output,
+        ];
+        for dark in [false, true] {
+            for theme in Theme::ALL {
+                let look = AppTheme::from(ThemePalette::of(theme, dark));
+                let colours: Vec<Rgba> = tones
+                    .iter()
+                    .map(|&tone| token_tone_color(tone, &look))
+                    .collect();
+                for (&tone, &colour) in tones.iter().zip(&colours) {
+                    let ratio = contrast(colour, look.ink);
+                    assert!(
+                        ratio >= 3.0,
+                        "{theme:?} dark={dark} {tone:?} contrast {ratio:.2} < 3.0"
+                    );
+                }
+                for pair in colours.windows(2) {
+                    assert_ne!(pair[0], pair[1], "{theme:?} dark={dark} duplicate tone");
+                }
+            }
+        }
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

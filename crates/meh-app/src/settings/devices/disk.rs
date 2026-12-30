@@ -1,5 +1,5 @@
 use super::load::{PANE, thread_list};
-use crate::{rows::section_with, shell::Shell, theme::look, ui};
+use crate::{chart_marks, rows::section_with, shell::Shell, theme::look, ui};
 use gpui_kit::*;
 use meh_client::{
     disk::{self, Breakdown, NAMED},
@@ -26,9 +26,8 @@ impl Shell {
             let bar = div()
                 .h(px(BAR))
                 .w(relative(share))
-                .min_w(px(SMALLEST))
-                .rounded(px(2.))
-                .bg(look.quiet);
+                .min_w(px(SMALLEST.max(chart_marks::STEP)))
+                .child(chart_marks::horizontal_bar(look.quiet));
             let name = div().flex_none().w(px(NAMES)).truncate();
             let size = ui::quiet(bytes(part.bytes), cx).flex_none().w(px(SIZES));
             div()

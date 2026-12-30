@@ -112,29 +112,28 @@ private struct WaterfallBar: View {
 
     private var barColour: Color {
         if let tone, tone != .unknown { return panelToneColour(tone, look) }
-        return look.bar
+        return look.ring
     }
 
     var body: some View {
-        GeometryReader { space in
-            let trackWidth = max(space.size.width, 0)
+        Canvas { context, space in
+            let trackWidth = max(space.width, 0)
+            guard trackWidth > 0, space.height > 0 else { return }
             let clampedLeft = min(max(timing.left, 0), 1)
             let clampedWidth = min(max(timing.width, 0), 1 - clampedLeft)
             let barWidth = min(max(trackWidth * clampedWidth, 2), trackWidth)
             let barX = min(trackWidth * clampedLeft, max(trackWidth - barWidth, 0))
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(look.raise2)
-                Rectangle()
-                    .fill(look.line.opacity(0.45))
-                    .frame(width: 1)
-                    .offset(x: trackWidth * 0.5)
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(barColour)
-                    .frame(width: barWidth)
-                    .offset(x: barX)
+            let barEnd = barX + barWidth
+            if barX > 0 {
+                context.fill(Path(CGRect(x: 0, y: 0, width: barX, height: space.height)), with: .color(look.raise2))
             }
+            if barEnd < trackWidth {
+                context.fill(Path(CGRect(x: barEnd, y: 0, width: trackWidth - barEnd, height: space.height)), with: .color(look.raise2))
+            }
+            context.fill(Path(CGRect(x: trackWidth * 0.5, y: 0, width: 1, height: space.height)), with: .color(look.line.opacity(0.45)))
+            context.hatchBar(in: CGRect(x: barX, y: 0, width: barWidth, height: space.height), colour: barColour)
         }
+        .clipShape(RoundedRectangle(cornerRadius: 3))
         .frame(height: 6)
         .accessibilityHidden(true)
     }
