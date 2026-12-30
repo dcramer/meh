@@ -269,6 +269,12 @@ pub struct Index {
     pub permissions: BTreeMap<PermissionId, permissions::PermissionRequest>,
     #[serde(
         default,
+        deserialize_with = "lenient_de::those_known_of_each",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub awaited_sign_ins: BTreeMap<ThreadId, Vec<permissions::AwaitedSignIn>>,
+    #[serde(
+        default,
         deserialize_with = "known",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
@@ -696,6 +702,7 @@ impl Index {
                 self.threads.remove(&thread);
                 self.held_messages.remove(&thread);
                 self.held_answers.remove(&thread);
+                self.awaited_sign_ins.remove(&thread);
                 self.permissions.retain(|_, its| its.thread != thread);
             }
             News::HeldMessages { thread, messages } => match messages.is_empty() {
@@ -705,6 +712,10 @@ impl Index {
             News::HeldAnswers { thread, answers } => match answers.is_empty() {
                 true => drop(self.held_answers.remove(&thread)),
                 false => drop(self.held_answers.insert(thread, answers)),
+            },
+            News::AwaitedSignIns { thread, awaited } => match awaited.is_empty() {
+                true => drop(self.awaited_sign_ins.remove(&thread)),
+                false => drop(self.awaited_sign_ins.insert(thread, awaited)),
             },
             News::Permission {
                 permission,
@@ -874,6 +885,11 @@ pub enum News {
     Permission {
         permission: PermissionId,
         request: Option<Box<permissions::PermissionRequest>>,
+    },
+    AwaitedSignIns {
+        thread: ThreadId,
+        #[serde(deserialize_with = "those_known")]
+        awaited: Vec<permissions::AwaitedSignIn>,
     },
     Starting {
         thread: ThreadId,

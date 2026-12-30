@@ -166,6 +166,7 @@ impl ExtensionViewModel {
         let asks = Question {
             title,
             text,
+            caution: None,
             is_experimental: entry.summary.is_experimental,
             button: action_label.to_owned(),
             adds_an_agent: entry.summary.kind == ExtensionKind::Agent,

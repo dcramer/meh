@@ -4,6 +4,7 @@ use super::{
     connector_skills::{SkillFile, SkillToReview},
     endpoint::endpoint,
 };
+use crate::shared::ToolOwner;
 use meh_proto::{
     event::PermissionEnd,
     id::{PermissionId, ThreadId},
@@ -12,7 +13,26 @@ use meh_proto::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const FORMAT: u32 = 3;
+pub const FORMAT: u32 = 4;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AwaitedAuth {
+    #[default]
+    SignIn,
+    Key,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedSignIn {
+    pub whose: ToolOwner,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<PermissionId>,
+    #[serde(default)]
+    pub needs: AwaitedAuth,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -209,6 +229,8 @@ endpoint!(
 pub struct Question {
     pub title: String,
     pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caution: Option<String>,
     pub is_experimental: bool,
     pub button: String,
     pub adds_an_agent: bool,
@@ -256,6 +278,8 @@ pub struct Line {
     pub more: Option<String>,
     pub is_new: bool,
     pub is_program: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_mono: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,7 +291,7 @@ pub struct Source {
     pub url: String,
 }
 
-pub const ICONS: [&str; 17] = [
+pub const ICONS: [&str; 18] = [
     "app-window",
     "bot",
     "code-xml",
@@ -275,6 +299,7 @@ pub const ICONS: [&str; 17] = [
     "file-text",
     "key",
     "layout-dashboard",
+    "link",
     "log-in",
     "message-square",
     "network",
@@ -292,6 +317,7 @@ impl Question {
         let Self {
             title: _,
             text: _,
+            caution,
             is_experimental: _,
             button: _,
             adds_an_agent: _,
@@ -301,12 +327,14 @@ impl Question {
             skills,
             automation,
         } = self;
+        let caution = caution.iter().map(|_| 4);
         let extensions = extensions.iter().map(Asked::format);
         let source = source.iter().map(Source::format);
         let asker = asker.iter().map(Asker::format);
         let skills = skills.iter().map(RequestedSkill::format);
         let automation = automation.iter().map(|_| 3);
-        let parts = extensions
+        let parts = caution
+            .chain(extensions)
             .chain(source)
             .chain(asker)
             .chain(skills)
@@ -358,6 +386,7 @@ impl Line {
             more: _,
             is_new: _,
             is_program: _,
+            is_mono: _,
         } = self;
         1
     }
@@ -509,6 +538,13 @@ mod tests {
         its["format"] = json!(question.format());
         let its: PermissionRequest = serde_json::from_value(its).unwrap();
         assert_eq!(its.may_approve(|_| true), MayApprove::Yes);
+
+        let cautioned = Question {
+            caution: Some("Unverified server.".to_owned()),
+            ..Question::default()
+        };
+        assert_eq!(cautioned.format(), 4);
+        assert_eq!(Question::default().format(), 1);
     }
 
     #[test]
@@ -545,6 +581,7 @@ mod tests {
         use meh_proto::{id::SpaceId, thread::ThreadTarget};
         let line = Line::default();
         let question = Question {
+            caution: Some("Unverified server.".to_owned()),
             extensions: vec![Asked {
                 brings: vec![line.clone()],
                 may: vec![line],
@@ -589,7 +626,7 @@ mod tests {
         };
         use crate::shared::Where;
         use meh_proto::{id::SpaceId, thread::ThreadTarget};
-        assert_eq!(FORMAT, 3);
+        assert_eq!(FORMAT, 4);
         let question = Question {
             automation: Some(Box::new(AutomationQuestion {
                 kind: AutomationQuestionKind::Create,
@@ -621,5 +658,12 @@ mod tests {
         its["format"] = json!(question.format());
         let its: PermissionRequest = serde_json::from_value(its).unwrap();
         assert_eq!(its.may_approve(|_| true), MayApprove::Yes);
+
+        let cautioned = Question {
+            caution: Some("Unverified server.".to_owned()),
+            ..Question::default()
+        };
+        assert_eq!(cautioned.format(), 4);
+        assert_eq!(Question::default().format(), 1);
     }
 }

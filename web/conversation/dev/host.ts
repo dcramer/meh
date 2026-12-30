@@ -28,6 +28,7 @@ function show(name: string) {
   page.meh.hear({ tell: "subthreads", thread: scene.thread, now: scene.subthreads ?? {} });
   page.meh.hear({ tell: "held", thread: scene.thread, held: scene.held ?? null });
   page.meh.hear({ tell: "permissions", thread: scene.thread, rows: scene.permissions ?? [] });
+  page.meh.hear({ tell: "awaitedSignIns", thread: scene.thread, rows: scene.awaitedSignIns ?? [] });
   page.meh.hear({ tell: "automationFindings", thread: scene.thread, rows: scene.automationFindings ?? [] });
   page.meh.hear({ tell: "load", thread: scene.thread, summary: scene.summary, events: scene.events.map(inBrief), place: null, sending: [], picturesHere: [] });
   const { live, then, workflow } = scene;

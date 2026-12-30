@@ -910,3 +910,118 @@ fn a_request_that_changes_while_it_waits_is_looked_at_again() {
         },
     );
 }
+
+#[test]
+fn approving_a_connector_that_needs_sign_in_transitions_to_step_2_and_closes_once_signed_in() {
+    use meh_link::{
+        api::{
+            News,
+            connectors::{ConnectorState, WayIn},
+            permissions::{AwaitedAuth, AwaitedSignIn},
+        },
+        shared::{Connector, McpServer, ProjectScope, ToolOwner},
+    };
+    use meh_proto::id::ConnectorId;
+
+    runs(
+        "approving_a_connector_that_needs_sign_in_transitions_to_step_2",
+        Shows::Dialog,
+        async |its, window, cx| {
+            let permission = its.reviews("Postgres", cx).await;
+            its.shows("Add Postgres?", cx).await;
+            its.has_read_it(cx);
+
+            let connector = ConnectorId::made_at(99);
+            let owner = ToolOwner::Connector(connector);
+            let thread = its.does(cx, |shell, _, cx| {
+                shell.hub.read(cx).index.permissions[&permission].thread
+            });
+
+            its.does(cx, |shell, window, cx| {
+                let opened = shell
+                    .over
+                    .as_ref()
+                    .and_then(Overlay::confirmation)
+                    .unwrap()
+                    .opened;
+                if let Some(conf) = shell.confirmation_of_review(opened) {
+                    if let Some(rev) = &mut conf.review {
+                        rev.asked = Asked::CarryingOut { saw_approved: true };
+                    }
+                    conf.waits = true;
+                }
+                shell.hub.update(cx, |hub, cx| {
+                    let mut state = hub.board.index.state.clone();
+                    state.connectors.insert(
+                        connector,
+                        Connector {
+                            name: "Fal".into(),
+                            server: McpServer::Http {
+                                url: "https://mcp.fal.ai/mcp-relay".into(),
+                                secrets: Default::default(),
+                                sign_in: true,
+                            },
+                            used_in: ProjectScope::default(),
+                        },
+                    );
+                    hub.board.index.beneath(|index| {
+                        index.apply(News::AwaitedSignIns {
+                            thread,
+                            awaited: vec![AwaitedSignIn {
+                                whose: owner,
+                                permission: Some(permission),
+                                needs: AwaitedAuth::SignIn,
+                            }],
+                        });
+                        index.state = state;
+                        index.apply(News::Permission {
+                            permission,
+                            request: None,
+                        });
+                    });
+                    cx.notify();
+                });
+                shell.follow_review(window, cx);
+            });
+            draws(2, window, cx).await;
+
+            its.does(cx, |shell, _, _| {
+                let rev = review(shell).expect("dialog stayed open for step 2");
+                let step = rev.connect_step().expect("transitioned to connect step");
+                assert_eq!(step.title(), "Sign in to Fal");
+                assert_eq!(step.button(), "Sign in");
+                assert!(
+                    !shell.has_just_opened_over(),
+                    "step 2 should be clickable at once"
+                );
+            });
+
+            its.does(cx, |shell, window, cx| {
+                shell.hub.update(cx, |hub, cx| {
+                    hub.board.index.beneath(|index| {
+                        index.apply(News::Connector {
+                            connector,
+                            state: Some(Box::new(ConnectorState {
+                                way_in: WayIn::SignedIn {
+                                    who: None,
+                                    since_ms: Some(1),
+                                },
+                                ..ConnectorState::default()
+                            })),
+                        });
+                        index.apply(News::AwaitedSignIns {
+                            thread,
+                            awaited: vec![],
+                        });
+                    });
+                    cx.notify();
+                });
+                shell.follow_review(window, cx);
+            });
+            draws(2, window, cx).await;
+            its.does(cx, |shell, _, _| {
+                assert!(shell.over.is_none(), "dialog auto-closed once signed in");
+            });
+        },
+    );
+}

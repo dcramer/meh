@@ -5,7 +5,7 @@ use crate::{
     display_names::Names,
     hold_reason::Held,
     outbox::Item,
-    permissions::PermissionRow,
+    permissions::{AwaitedSignInRow, PermissionRow},
     subthreads,
     task_output::Printed,
     theme::ThemePalette,
@@ -217,6 +217,10 @@ pub enum WebviewMessage<'a> {
     Permissions {
         thread: ThreadId,
         rows: &'a [PermissionRow],
+    },
+    AwaitedSignIns {
+        thread: ThreadId,
+        rows: &'a [AwaitedSignInRow],
     },
     AutomationFindings {
         thread: ThreadId,

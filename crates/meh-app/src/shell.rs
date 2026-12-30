@@ -1692,6 +1692,23 @@ impl Shell {
             Wants::ReviewPermission(permission) => {
                 self.review_permission(thread, *permission, window, cx);
             }
+            Wants::ConnectAwaited(owner, kind) => {
+                match kind {
+                    meh_client::permissions::AwaitedSignInKind::SignIn => {
+                        self.sign_in_to_connector(*owner, window, cx);
+                    }
+                    meh_client::permissions::AwaitedSignInKind::Key => {
+                        if let Some(connector) = owner.connector() {
+                            self.open_connector_key_dialog(thread, connector, window, cx);
+                        }
+                    }
+                }
+                cx.notify();
+            }
+            Wants::CancelAwaited(owner) => {
+                self.stop_waiting_for(*owner, cx);
+                cx.notify();
+            }
             Wants::DiscussAutomationFinding(run) => {
                 let quote = self
                     .hub

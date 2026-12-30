@@ -1,4 +1,5 @@
 use crate::{
+    actions::SignsIn,
     addresses::{self, Addresses},
     automations::{self, AutomationFindingRow},
     blocks::{self, decode},
@@ -18,7 +19,7 @@ use crate::{
     now_ms,
     outbox::is_starting,
     pending_messages::{ReadBlob, Sending},
-    permissions::{self, PermissionRow, PermissionStage},
+    permissions::{self, AwaitedSignInKind, AwaitedSignInRow, PermissionRow, PermissionStage},
     read_link,
     send_trace::SendTrace,
     subthreads,
@@ -168,6 +169,8 @@ pub enum Wants {
         typed: String,
     },
     ReviewPermission(PermissionId),
+    ConnectAwaited(meh_link::shared::ToolOwner, AwaitedSignInKind),
+    CancelAwaited(meh_link::shared::ToolOwner),
     DiscussAutomationFinding(AutomationRunId),
     DismissAutomationFinding(AutomationRunId),
     PauseAutomation(AutomationId),
@@ -725,6 +728,7 @@ pub struct Conversation<V> {
     awaited_threads: BTreeMap<ThreadId, AwaitedThread>,
     held: Option<(ThreadId, Option<Held>)>,
     permissions: Option<(ThreadId, Vec<PermissionRow>)>,
+    awaited_sign_ins: Option<(ThreadId, Vec<AwaitedSignInRow>)>,
     automation_findings: Option<(ThreadId, Vec<AutomationFindingRow>)>,
     absent: Option<(ThreadId, Option<Absent>)>,
     only: Option<(BlockRef, Block)>,
@@ -842,6 +846,7 @@ impl<V: View> Conversation<V> {
             awaited_threads: BTreeMap::new(),
             held: None,
             permissions: None,
+            awaited_sign_ins: None,
             automation_findings: None,
             absent: None,
             only: None,
@@ -1043,6 +1048,7 @@ impl<V: View> Conversation<V> {
         self.tell_subthreads();
         self.tell_held();
         self.tell_permissions();
+        self.tell_awaited_sign_ins();
         self.tell_automation_findings();
         self.tell_absent();
         self.tell_answering();
@@ -1167,6 +1173,13 @@ impl<V: View> Conversation<V> {
         }
     }
 
+    fn tell_awaited_sign_ins(&self) {
+        if let Some((thread, rows)) = &self.awaited_sign_ins {
+            let thread = *thread;
+            self.tell(&WebviewMessage::AwaitedSignIns { thread, rows });
+        }
+    }
+
     fn tell_automation_findings(&self) {
         if let Some((thread, rows)) = &self.automation_findings {
             let thread = *thread;
@@ -1252,6 +1265,16 @@ impl<V: View> Conversation<V> {
         if self.permissions != permissions {
             self.permissions = permissions;
             self.tell_permissions();
+        }
+        let awaited_rows = permissions::awaited_rows(index, board.this_app(), thread, |owner| {
+            board
+                .is_doing(|its: &SignsIn| its.connector == owner)
+                .then(|| "Finish in your browser".to_owned())
+        });
+        let awaited_sign_ins = Some((thread, awaited_rows));
+        if self.awaited_sign_ins != awaited_sign_ins {
+            self.awaited_sign_ins = awaited_sign_ins;
+            self.tell_awaited_sign_ins();
         }
         let finding_rows = automations::findings_for_thread(index, board.this_app(), thread);
         let automation_findings = Some((thread, finding_rows));
@@ -1344,7 +1367,11 @@ impl<V: View> Conversation<V> {
             let mut waiting = rows.iter().map(|row| row.stage);
             self.thread() == Some(*thread) && waiting.any(|it| it == PermissionStage::Waiting)
         });
-        if !asks || self.shown || self.waiting != Waiting::Offline {
+        let awaits = self
+            .awaited_sign_ins
+            .as_ref()
+            .is_some_and(|(thread, rows)| self.thread() == Some(*thread) && !rows.is_empty());
+        if (!asks && !awaits) || self.shown || self.waiting != Waiting::Offline {
             return;
         }
         let Some(listed) = &self.listed else { return };
@@ -2696,7 +2723,10 @@ impl<V: View> Conversation<V> {
                 self.write(board, thread, content?);
                 return None;
             }
-            WebviewCall::ReviewPermission { .. } | WebviewCall::DeclinePermission { .. }
+            WebviewCall::ReviewPermission { .. }
+            | WebviewCall::DeclinePermission { .. }
+            | WebviewCall::ConnectAwaited { .. }
+            | WebviewCall::CancelAwaited { .. }
                 if !self.shows_a_thread() =>
             {
                 return None;
@@ -2715,6 +2745,29 @@ impl<V: View> Conversation<V> {
                     self.shows(board);
                 }
                 return None;
+            }
+            WebviewCall::ConnectAwaited { owner } => {
+                let rows =
+                    permissions::awaited_rows(&board.index, board.this_app(), thread, |its| {
+                        board
+                            .is_doing(|doing: &SignsIn| doing.connector == its)
+                            .then(|| "Finish in your browser".to_owned())
+                    });
+                let row = rows
+                    .into_iter()
+                    .find(|row| row.id == owner && row.can_act)?;
+                Wants::ConnectAwaited(owner, row.kind)
+            }
+            WebviewCall::CancelAwaited { owner } => {
+                let rows =
+                    permissions::awaited_rows(&board.index, board.this_app(), thread, |its| {
+                        board
+                            .is_doing(|doing: &SignsIn| doing.connector == its)
+                            .then(|| "Finish in your browser".to_owned())
+                    });
+                rows.into_iter()
+                    .find(|row| row.id == owner && row.in_progress.is_some())?;
+                Wants::CancelAwaited(owner)
             }
             WebviewCall::OpenAutomationRun { run_thread } => Wants::Thread(run_thread),
             WebviewCall::DiscussAutomationFinding { run } => Wants::DiscussAutomationFinding(run),

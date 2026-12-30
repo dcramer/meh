@@ -46,6 +46,7 @@ impl HiddenSpaces {
         index.held_answers.retain(|thread, _| is_shown(thread));
         index.starting.retain(|thread, _| is_shown(thread));
         index.permissions.retain(|_, its| is_shown(&its.thread));
+        index.awaited_sign_ins.retain(|thread, _| is_shown(thread));
         let unread = &mut index.notifications.unread;
         unread.retain(|thread, _| is_shown(thread));
         index.last_here = index.last_here.take().filter(|its| is_shown(&its.thread));
@@ -110,6 +111,7 @@ impl HiddenSpaces {
             News::ThreadGone { thread }
             | News::HeldMessages { thread, .. }
             | News::HeldAnswers { thread, .. }
+            | News::AwaitedSignIns { thread, .. }
             | News::Starting { thread, .. }
             | News::Notified { thread, .. } => self.threads.contains(thread),
             News::Permission {

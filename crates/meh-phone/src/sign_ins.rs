@@ -79,6 +79,19 @@ impl SignIns {
         board.stops(|_: &SignsIn| true);
     }
 
+    pub fn stop_connector(
+        &mut self,
+        board: &mut ClientState,
+        connector: ToolOwner,
+    ) -> Option<Value> {
+        board.stops(|its: &SignsIn| its.connector == connector);
+        if self.in_browser == Some(connector) {
+            self.in_browser = None;
+            return Some(json!({"heard": "sign_in_page", "url": null}));
+        }
+        None
+    }
+
     pub fn starts(&mut self, state: &State, asked: &SignInToAgent) -> Option<Value> {
         self.agent = Some(AgentSignIn::new(asked.profile, asked.harness));
         self.said(state)

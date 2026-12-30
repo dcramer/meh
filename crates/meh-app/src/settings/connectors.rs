@@ -415,7 +415,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let is_there = connectors::row_of(&self.hub.read(cx).index, id).is_some();
-        if !is_there || self.is_busy_with(id, cx) {
+        if !is_there {
+            return;
+        }
+        self.stops(|its: &TryConnector| its.connector == id, cx);
+        if self.is_busy_with(id, cx) {
             return;
         }
         self.sign_in(id, window, cx);

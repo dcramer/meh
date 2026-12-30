@@ -45,7 +45,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 66] = [
+pub const STEPS: [Step; 67] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -174,6 +174,7 @@ pub const STEPS: [Step; 66] = [
     Step::Sql(living_artifacts::TABLES),
     Step::Sql(living_artifacts::SANDBOX_AND_EDITOR),
     Step::Sql(automations::TABLES),
+    Step::Sql(permissions::AWAITED_DETAILS),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -1462,7 +1463,7 @@ mod tests {
         let version: u32 = db
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 66);
+        assert_eq!(version, STEPS.len() as u32);
         let loaded_spaces = spaces::all(&db).unwrap();
         assert_eq!(loaded_spaces[&space].name, "Launch");
         assert_eq!(loaded_spaces[&space].thread_id, space_thread);
@@ -1479,7 +1480,6 @@ mod tests {
         assert_eq!(decoded_perm.thread, thread);
         assert_eq!(decoded_perm.format, 2);
         assert_eq!(decoded_perm.title, "Add connector");
-
         let auto_count: i64 = db
             .query_row("SELECT COUNT(*) FROM automations", [], |row| row.get(0))
             .unwrap();
@@ -1511,6 +1511,45 @@ mod tests {
         assert!(
             dup.is_err(),
             "automation_runs_one_active unique partial index must enforce concurrency=1 after upgrade"
+        );
+    }
+
+    #[test]
+    fn a_gateway_from_before_awaited_details_keeps_existing_awaited_sign_ins() {
+        use meh_link::{
+            api::permissions::{AwaitedAuth, AwaitedSignIn},
+            shared::ToolOwner,
+        };
+        use meh_proto::id::{ConnectorId, ThreadId};
+
+        const BEFORE: usize = 66;
+        let folder = meh_testing::TestDir::new();
+        let path = folder.join("gateway.db");
+        let thread = ThreadId::made_at(1);
+        let connector = ToolOwner::Connector(ConnectorId::made_at(2));
+        let mut old = Connection::open(&path).unwrap();
+        migrate(&mut old, None, &STEPS[..BEFORE]).unwrap();
+        old.execute(
+            "INSERT INTO awaited_sign_ins (thread, whose) VALUES (?1, ?2)",
+            [thread.to_string(), connector.to_string()],
+        )
+        .unwrap();
+        drop(old);
+
+        let store = Store::open(&path).unwrap();
+        drop(store);
+        let db = Connection::open(&path).unwrap();
+        let all = permissions::awaited(&db).unwrap();
+        assert_eq!(
+            all,
+            vec![(
+                thread,
+                AwaitedSignIn {
+                    whose: connector,
+                    permission: None,
+                    needs: AwaitedAuth::SignIn,
+                },
+            )]
         );
     }
 }

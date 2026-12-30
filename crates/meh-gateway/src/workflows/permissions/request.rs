@@ -15,7 +15,7 @@ use crate::{
 use meh_link::{
     api::{
         background_jobs::JobKind,
-        permissions::{PermissionAnswer, PermissionOutcome, PermissionState},
+        permissions::{AwaitedSignIn, PermissionAnswer, PermissionOutcome, PermissionState},
         worker_rpc,
     },
     placement::NOT_IN_A_PROJECT,
@@ -76,9 +76,17 @@ fn is_done_already(
     thread: ThreadId,
     outcome: Outcome,
 ) -> Result<PermissionAnswer> {
-    if let Some(whose) = outcome.awaits {
+    if let Some((whose, needs)) = outcome.awaits {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            Ok(await_sign_in(step.tx(), thread, whose)?)
+            await_sign_in(
+                step,
+                thread,
+                AwaitedSignIn {
+                    whose,
+                    permission: None,
+                    needs,
+                },
+            )
         })?;
     }
     let says = sentence(&outcome.says);

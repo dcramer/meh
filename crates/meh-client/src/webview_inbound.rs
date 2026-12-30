@@ -1,11 +1,14 @@
 use crate::thread_commands::ToThread;
-use meh_link::api::{
-    HeldMessage, Hidden, ScreenRef, SuggestionAct,
-    threads::{
-        ActOnSuggestion, BeginEdit, CancelWait, ClearGoal, DismissQuestion, DontResume, EditGoal,
-        EditMessage, InterruptThread, LeaveEdit, MoveMessage, RemoveMessage, ResumeGoal,
-        SendPaused, StopTask,
+use meh_link::{
+    api::{
+        HeldMessage, Hidden, ScreenRef, SuggestionAct,
+        threads::{
+            ActOnSuggestion, BeginEdit, CancelWait, ClearGoal, DismissQuestion, DontResume,
+            EditGoal, EditMessage, InterruptThread, LeaveEdit, MoveMessage, RemoveMessage,
+            ResumeGoal, SendPaused, StopTask,
+        },
     },
+    shared::ToolOwner,
 };
 use meh_proto::{
     content::{Block, reworded},
@@ -116,6 +119,14 @@ pub enum WebviewCall {
     },
     DeclinePermission {
         permission: PermissionId,
+    },
+    ConnectAwaited {
+        #[cfg_attr(test, ts(type = "string"))]
+        owner: ToolOwner,
+    },
+    CancelAwaited {
+        #[cfg_attr(test, ts(type = "string"))]
+        owner: ToolOwner,
     },
     OpenAutomationRun {
         run_thread: ThreadId,
@@ -400,6 +411,8 @@ impl WebviewCall {
             | Self::StopTask { .. }
             | Self::AskToFix { .. } => true,
             Self::ReviewPermission { .. }
+            | Self::ConnectAwaited { .. }
+            | Self::CancelAwaited { .. }
             | Self::OpenAutomationRun { .. }
             | Self::DiscussAutomationFinding { .. }
             | Self::EditAutomation { .. }

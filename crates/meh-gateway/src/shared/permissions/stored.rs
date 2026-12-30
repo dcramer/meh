@@ -8,7 +8,9 @@ use crate::{
 };
 use meh_link::api::{
     News,
-    permissions::{ApprovePermission, PermissionOutcome, PermissionRequest, PermissionState},
+    permissions::{
+        ApprovePermission, AwaitedSignIn, PermissionOutcome, PermissionRequest, PermissionState,
+    },
 };
 use meh_proto::{
     event::PermissionEnd,
@@ -627,11 +629,19 @@ impl ApprovedRequest {
 
 pub(super) fn is_done(step: &mut Step, id: PermissionId, outcome: &Outcome) -> Result<()> {
     if let Some(mut request) = one(step.tx(), id)? {
+        if let Some((whose, needs)) = outcome.awaits {
+            await_sign_in(
+                step,
+                request.thread(),
+                AwaitedSignIn {
+                    whose,
+                    permission: Some(request.id()),
+                    needs,
+                },
+            )?;
+        }
         request.is_done(outcome);
         request.save(step)?;
-        if let Some(whose) = outcome.awaits {
-            await_sign_in(step.tx(), request.thread(), whose)?;
-        }
     }
     Ok(())
 }

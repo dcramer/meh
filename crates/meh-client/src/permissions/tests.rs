@@ -175,3 +175,149 @@ fn a_yes_names_what_is_left_out_and_there_is_none_to_nothing() {
     );
     assert_eq!(yes(&["a", "b"]), None);
 }
+
+#[test]
+fn awaited_rows_respect_live_state_scopes_and_device_kind() {
+    use meh_link::{
+        api::{
+            Listed,
+            connectors::{ConnectorState, Key, WayIn},
+            permissions::{AwaitedAuth, AwaitedSignIn},
+        },
+        shared::{Connector, McpServer, Project, ProjectScope, ToolOwner},
+    };
+    use meh_proto::id::{ConnectorId, ProfileId, ProjectId};
+    use meh_testing::thread_summary;
+
+    let (app, phone) = (DeviceId::made_at(1), DeviceId::made_at(2));
+    let (project, thread) = (ProjectId::made_at(1), ThreadId::made_at(1));
+    let [oauth_id, key_id] = [10, 11].map(ConnectorId::made_at);
+    let mut index = Index::default();
+    index.state.devices.insert(
+        app,
+        Device::new(
+            "desk".into(),
+            DeviceKind::App,
+            DeviceKey::generate().public(),
+        ),
+    );
+    index.state.devices.insert(
+        phone,
+        Device::new(
+            "phone".into(),
+            DeviceKind::Phone,
+            DeviceKey::generate().public(),
+        ),
+    );
+    index.state.projects.insert(
+        project,
+        Project {
+            name: "meh".into(),
+            ..Project::default()
+        },
+    );
+    index.threads.insert(
+        thread,
+        Listed::new(
+            app,
+            project,
+            thread_summary("add fal", ProfileId::made_at(1), 1),
+        ),
+    );
+    index.state.connectors.insert(
+        oauth_id,
+        Connector {
+            name: "Fal".into(),
+            server: McpServer::Http {
+                url: "https://mcp.fal.ai/mcp-relay".into(),
+                secrets: Default::default(),
+                sign_in: true,
+            },
+            used_in: ProjectScope::default(),
+        },
+    );
+    index.state.connectors.insert(
+        key_id,
+        Connector {
+            name: "Acme".into(),
+            server: McpServer::Http {
+                url: "https://mcp.acme.dev/mcp".into(),
+                secrets: Default::default(),
+                sign_in: false,
+            },
+            used_in: ProjectScope::default(),
+        },
+    );
+    index.connectors.insert(
+        key_id,
+        ConnectorState {
+            way_in: WayIn::WantsKey {
+                name: "acme_key".into(),
+                shown_as: "X-API-Key".into(),
+            },
+            ..ConnectorState::default()
+        },
+    );
+    index.awaited_sign_ins.insert(
+        thread,
+        vec![
+            AwaitedSignIn {
+                whose: oauth_id.into(),
+                permission: None,
+                needs: AwaitedAuth::SignIn,
+            },
+            AwaitedSignIn {
+                whose: key_id.into(),
+                permission: None,
+                needs: AwaitedAuth::SignIn,
+            },
+        ],
+    );
+
+    assert_eq!(awaited_key_header(&index, key_id.into()), "X-API-Key");
+    assert_eq!(awaited_key_header(&index, oauth_id.into()), "Authorization");
+
+    let desk_rows = awaited_rows(&index, Some(app), thread, |owner| {
+        (owner == ToolOwner::Connector(oauth_id)).then(|| "Finish in your browser".to_owned())
+    });
+    assert_eq!(desk_rows.len(), 2);
+    assert_eq!(desk_rows[0].kind, AwaitedSignInKind::SignIn);
+    assert_eq!(
+        desk_rows[0].in_progress.as_deref(),
+        Some("Finish in your browser")
+    );
+    assert!(desk_rows[0].can_act);
+    assert_eq!(desk_rows[1].kind, AwaitedSignInKind::Key);
+    assert!(desk_rows[1].can_act);
+    assert_eq!(desk_rows[1].button, "Add a key…");
+
+    let phone_rows = awaited_rows(&index, Some(phone), thread, |_| None);
+    assert_eq!(phone_rows.len(), 2);
+    assert!(phone_rows[0].can_act, "mobile can sign in");
+    assert!(!phone_rows[1].can_act, "mobile cannot add a key");
+    assert_eq!(
+        phone_rows[1].elsewhere.as_deref(),
+        Some("Add a key in the desktop app.")
+    );
+
+    index.connectors.insert(
+        oauth_id,
+        ConnectorState {
+            way_in: WayIn::SignedIn {
+                who: None,
+                since_ms: Some(1),
+            },
+            ..ConnectorState::default()
+        },
+    );
+    index.connectors.insert(
+        key_id,
+        ConnectorState {
+            way_in: WayIn::Keys {
+                each: vec![Key::default()],
+            },
+            ..ConnectorState::default()
+        },
+    );
+    assert!(awaited_rows(&index, Some(app), thread, |_| None).is_empty());
+}

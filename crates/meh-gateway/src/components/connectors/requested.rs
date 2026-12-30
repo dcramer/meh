@@ -16,8 +16,8 @@ use crate::{
 use meh_link::{
     api::{
         Index,
-        connectors::{ConnectorState, Needs, NewConnector, WayIn},
-        permissions::{Asked, Line, Question},
+        connectors::{ConnectorState, NewConnector, WayIn},
+        permissions::{Asked, AwaitedAuth, Line, Question},
     },
     legacy_chats::as_project,
     placement::NOT_IN_A_PROJECT,
@@ -269,60 +269,45 @@ impl<'a> Requested<'a> {
     }
 
     fn question(&self, title: &str, name: &str) -> Question {
-        let line = |icon: &str, words: String, more: &str| Line {
-            icon: icon.to_owned(),
-            words,
-            more: Some(more.to_owned()).filter(|more| !more.is_empty()),
+        let goes_to = self.goes_to();
+        let text = match name != title {
+            true => format!("Only in {goes_to} · Saved as {name}"),
+            false => format!("Only in {goes_to}"),
+        };
+        let unverified = self
+            .known
+            .is_none()
+            .then_some("Unverified server. Tools have not been checked.");
+        let caution = match (self.warning(), unverified) {
+            (Some(warning), Some(unverified)) => Some(format!("{warning} {unverified}")),
+            (Some(warning), None) => Some(warning),
+            (None, Some(unverified)) => Some(unverified.to_owned()),
+            (None, None) => None,
+        };
+        let endpoint = Line {
+            icon: "link".to_owned(),
+            words: self.address.to_owned(),
+            more: Some("Remote MCP endpoint".to_owned()),
+            is_mono: true,
             ..Line::default()
         };
-        let goes_to = self.goes_to();
-        let called = (name != title).then(|| format!("Settings lists it as {name}."));
-        let unknown = self.known.is_none().then(|| {
-            "meh doesn't know this server and hasn't checked what tools it offers.".to_owned()
-        });
-        let text = [
-            self.warning(),
-            Some(format!("Only for {goes_to}.")),
-            called,
-            unknown,
-        ];
-        let text: Vec<_> = text.into_iter().flatten().collect();
-        let brings = match self.known {
-            Some(it) => line("plug", format!("{}'s tools", it.name), it.about),
-            None => line("plug", "Its tools".to_owned(), ""),
+        let tool_more = match self.known {
+            Some(it) => format!("{} · Tool inputs are sent to {}", it.about, self.host),
+            None => format!("Tool inputs are sent to {}", self.host),
         };
-        let sends_from = match self.target.chat().is_some() {
-            true => format!("From all {goes_to}"),
-            false => format!("From every thread in {goes_to}"),
+        let tools = Line {
+            icon: "plug".to_owned(),
+            words: format!("Agents in {goes_to} can call its tools"),
+            more: Some(tool_more),
+            ..Line::default()
         };
-        let connects = format!("Connect to {}", self.host);
-        let sends = "Send it what agents give its tools".to_owned();
-        let signs_in = match self.known.map(|it| &it.needs) {
-            Some(Needs::Nothing) => None,
-            Some(_) => Some(line(
-                "log-in",
-                "Act with your account there".to_owned(),
-                "Once you sign in, under Settings > Connectors",
-            )),
-            None => Some(line(
-                "log-in",
-                "Act with your account there, if it needs one".to_owned(),
-                "You'd sign in or add a key under Settings > Connectors. If it needs neither, \
-                 agents can use it right away",
-            )),
-        };
-        let may = [
-            Some(line("network", connects, self.address)),
-            Some(line("send", sends, &sends_from)),
-            signs_in,
-        ];
         Question {
             title: format!("Add {title}?"),
-            text: text.join(" "),
+            text,
+            caution,
             button: "Add".to_owned(),
             extensions: vec![Asked {
-                brings: vec![brings],
-                may: may.into_iter().flatten().collect(),
+                may: vec![endpoint, tools],
                 ..Asked::default()
             }],
             ..Question::default()
@@ -379,10 +364,13 @@ fn state_for_agents(missing: Option<&str>) -> String {
     }
 }
 
-fn awaits(id: ConnectorId, missing: Option<&str>) -> Option<ToolOwner> {
-    let is_for_them = [NEEDS_SIGN_IN, NEEDS_KEY, WAS_REFUSED];
-    let missing = missing.filter(|its| is_for_them.contains(its));
-    missing.map(|_| ToolOwner::Connector(id))
+fn awaits(id: ConnectorId, missing: Option<&str>) -> Option<(ToolOwner, AwaitedAuth)> {
+    let needs = match missing? {
+        NEEDS_SIGN_IN => AwaitedAuth::SignIn,
+        NEEDS_KEY | WAS_REFUSED => AwaitedAuth::Key,
+        _ => return None,
+    };
+    Some((ToolOwner::Connector(id), needs))
 }
 
 pub(super) fn prompt(

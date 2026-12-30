@@ -38,6 +38,20 @@ export type Awaited =
   | { "what": "time" }
   | { "what": "unknown" };
 
+export type AwaitedSignInKind = "sign_in" | "key";
+
+export type AwaitedSignInRow = {
+  id: string;
+  name: string;
+  title: string;
+  says: string;
+  kind: AwaitedSignInKind;
+  button: string;
+  inProgress: string | null;
+  canAct: boolean;
+  elsewhere: string | null;
+};
+
 export type BackgroundTask = { id: string, subject: string, since_ms?: number, is_left?: boolean, helper?: string };
 
 export type BesideBlock = { path: string, at: BlockRef };
@@ -62,6 +76,8 @@ export type Call =
   | { "call": "dismissQuestion", question: Id }
   | { "call": "reviewPermission", permission: Id }
   | { "call": "declinePermission", permission: Id }
+  | { "call": "connectAwaited", owner: string }
+  | { "call": "cancelAwaited", owner: string }
   | { "call": "openAutomationRun", runThread: Id }
   | { "call": "discussAutomationFinding", run: Id }
   | { "call": "dismissAutomationFinding", run: Id }
@@ -566,6 +582,7 @@ export type Tell =
   | { "tell": "absent", thread: Id, absent: Absent | null }
   | { "tell": "held", thread: Id, held: Held | null }
   | { "tell": "permissions", thread: Id, rows: Array<PermissionRow> }
+  | { "tell": "awaitedSignIns", thread: Id, rows: Array<AwaitedSignInRow> }
   | { "tell": "automationFindings", thread: Id, rows: Array<AutomationFindingRow> }
   | { "tell": "look", look: Look }
   | { "tell": "names", names: Names }

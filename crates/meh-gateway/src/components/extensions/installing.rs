@@ -25,7 +25,7 @@ use meh_link::{
     api::{
         Scope,
         extensions::{AddExtension, AddFromRepository, ExtensionFrom},
-        permissions::Question,
+        permissions::{AwaitedAuth, Question},
     },
     shared::{self, SignInUse, ToolOwner},
 };
@@ -135,7 +135,9 @@ fn is_on(step: &Step, extension: &str, name: &str, by: Option<AskedBy>) -> Outco
     let has_it = by.is_none_or(|by| has_it_there(step.index(), step.settings(), by, extension));
     let renews_agent = has_it && kept.is_some_and(InstalledExtension::brings_tools);
     let whose = extension.parse().ok().map(ToolOwner::Extension);
-    let awaits = whose.filter(|_| renews_agent && missing == Some(NEEDS_SIGN_IN));
+    let awaits = whose
+        .filter(|_| renews_agent && missing == Some(NEEDS_SIGN_IN))
+        .map(|whose| (whose, AwaitedAuth::SignIn));
     Outcome {
         says: match missing {
             Some(missing) if awaits.is_some() => {
@@ -157,7 +159,9 @@ pub fn is_there(view: &View, by: AskedBy, extension: &str, says: String) -> Outc
         && kept.is_some_and(InstalledExtension::brings_tools);
     let missing = whats_missing(index, settings, extension, Some(by));
     let whose = extension.parse().ok().map(ToolOwner::Extension);
-    let awaits = whose.filter(|_| renews_agent && missing == Some(NEEDS_SIGN_IN));
+    let awaits = whose
+        .filter(|_| renews_agent && missing == Some(NEEDS_SIGN_IN))
+        .map(|whose| (whose, AwaitedAuth::SignIn));
     Outcome {
         says: match awaits {
             Some(_) => format!("{says} {HEARS_OF_IT}"),

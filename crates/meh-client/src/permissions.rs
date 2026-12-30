@@ -1,16 +1,21 @@
+use crate::connectors;
 use meh_link::{
     api::{
         Index, Scope,
         automations::AutomationApprovalEdit,
+        connectors::{Act as ConnectorAct, CANT_SIGN_IN, WayIn},
         permissions::{
-            ApprovePermission, FORMAT, MayApprove, PermissionQuestion, PermissionRequest,
-            PermissionState, Question,
+            ApprovePermission, AwaitedAuth, AwaitedSignIn, FORMAT, MayApprove, PermissionQuestion,
+            PermissionRequest, PermissionState, Question,
         },
     },
     pairing::DeviceKind,
-    shared::Device,
+    shared::{Device, ProjectAccess, ToolOwner},
 };
-use meh_proto::id::{DeviceId, PermissionId, ThreadId};
+use meh_proto::{
+    id::{DeviceId, PermissionId, ThreadId},
+    thread::ThreadTarget,
+};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -165,4 +170,174 @@ pub fn approval_with_automation(
         leaves_out: leaves_out.clone(),
         automation: automation.map(Box::new),
     })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum AwaitedSignInKind {
+    SignIn,
+    Key,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AwaitedSignInRow {
+    #[cfg_attr(test, ts(type = "string"))]
+    pub id: ToolOwner,
+    pub name: String,
+    pub title: String,
+    pub says: String,
+    pub kind: AwaitedSignInKind,
+    pub button: String,
+    pub in_progress: Option<String>,
+    pub can_act: bool,
+    pub elsewhere: Option<String>,
+}
+
+fn is_enabled_for_target(index: &Index, whose: ToolOwner, target: ThreadTarget) -> bool {
+    match whose {
+        ToolOwner::Connector(id) => {
+            index.state.connectors.contains_key(&id)
+                && index.state.connector_access(id, target) == ProjectAccess::On
+        }
+        ToolOwner::Extension(id) => {
+            index.state.has_on(id.as_str())
+                && index.state.used_in(whose).is_none_or(|used_in| {
+                    index.state.access_of(used_in, target) == ProjectAccess::On
+                })
+        }
+    }
+}
+
+pub fn awaited_auth_kind(
+    index: &Index,
+    target: ThreadTarget,
+    entry: &AwaitedSignIn,
+) -> Option<AwaitedSignInKind> {
+    if !is_enabled_for_target(index, entry.whose, target) {
+        return None;
+    }
+    let state = connectors::state(index, entry.whose);
+    if let Some(state) = state {
+        match &state.way_in {
+            WayIn::Keys { .. } => return None,
+            WayIn::SignedIn { .. } if !state.can.contains(&ConnectorAct::SignIn) => return None,
+            WayIn::WantsKey { .. } => return Some(AwaitedSignInKind::Key),
+            WayIn::NotSignedIn | WayIn::SignedOut | WayIn::Expired { .. } => {
+                return Some(AwaitedSignInKind::SignIn);
+            }
+            WayIn::SignedIn { .. } | WayIn::TurnedAway | WayIn::Nothing | WayIn::Unknown => {}
+        }
+    }
+    match entry.needs {
+        AwaitedAuth::SignIn => Some(AwaitedSignInKind::SignIn),
+        AwaitedAuth::Key => Some(AwaitedSignInKind::Key),
+        AwaitedAuth::Unknown => None,
+    }
+}
+
+pub fn awaited_host(index: &Index, whose: ToolOwner) -> Option<String> {
+    if let ToolOwner::Extension(id) = whose
+        && let Some(at) = index
+            .state
+            .about(id.as_str())
+            .and_then(|about| about.account.as_ref().map(|account| account.at.clone()))
+    {
+        return Some(at);
+    }
+    connectors::row_of(index, whose)?.host
+}
+
+pub fn awaited_required_key(index: &Index, whose: ToolOwner) -> Option<(String, String)> {
+    if let Some(state) = connectors::state(index, whose)
+        && let WayIn::WantsKey { name, shown_as } = &state.way_in
+    {
+        return Some((name.clone(), shown_as.clone()));
+    }
+    None
+}
+
+pub fn awaited_key_header(index: &Index, whose: ToolOwner) -> String {
+    awaited_required_key(index, whose)
+        .map(|(_, shown_as)| shown_as)
+        .unwrap_or_else(|| "Authorization".to_owned())
+}
+
+pub fn awaited_rows(
+    index: &Index,
+    app: Option<DeviceId>,
+    thread: ThreadId,
+    in_progress: impl Fn(ToolOwner) -> Option<String>,
+) -> Vec<AwaitedSignInRow> {
+    let Some(listed) = index.threads.get(&thread) else {
+        return vec![];
+    };
+    if listed.summary.archived.is_some() {
+        return vec![];
+    }
+    let Some(entries) = index.awaited_sign_ins.get(&thread) else {
+        return vec![];
+    };
+    let app = device(index, app);
+    let has = |scope| app.is_some_and(|app| app.may(scope));
+    let is_desktop = app.is_some_and(|app| app.kind == DeviceKind::App);
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let kind = awaited_auth_kind(index, listed.target, entry)?;
+            let row = connectors::row_of(index, entry.whose)?;
+            let host = awaited_host(index, entry.whose);
+            let name = row.name;
+            let (title, button, can_act, elsewhere) = match kind {
+                AwaitedSignInKind::SignIn => {
+                    let cant = row.wants_sign_in == Some(CANT_SIGN_IN);
+                    let (can_act, elsewhere) = if cant {
+                        (false, Some("This build of meh can't sign in.".to_owned()))
+                    } else if has(Scope::Manage) {
+                        (true, None)
+                    } else if is_desktop {
+                        (
+                            false,
+                            Some("You don't have permission to sign in.".to_owned()),
+                        )
+                    } else {
+                        (false, Some("Sign in on your computer.".to_owned()))
+                    };
+                    (format!("Sign in to {name}"), "Sign in", can_act, elsewhere)
+                }
+                AwaitedSignInKind::Key => {
+                    let can_act = is_desktop && has(Scope::Admin);
+                    let elsewhere = (!can_act).then(|| "Add a key in the desktop app.".to_owned());
+                    (
+                        format!("Add a key for {name}"),
+                        "Add a key…",
+                        can_act,
+                        elsewhere,
+                    )
+                }
+            };
+            let says = match (host.as_deref(), row.only_for.as_deref()) {
+                (Some(host), Some(only_for)) => format!("{host} · Only in {only_for}"),
+                (Some(host), None) => host.to_owned(),
+                (None, Some(only_for)) => format!("Only in {only_for}"),
+                (None, None) => String::new(),
+            };
+            let in_progress = (kind == AwaitedSignInKind::SignIn)
+                .then(|| in_progress(entry.whose))
+                .flatten();
+            Some(AwaitedSignInRow {
+                id: entry.whose,
+                name,
+                title,
+                says,
+                kind,
+                button: button.to_owned(),
+                in_progress,
+                can_act,
+                elsewhere,
+            })
+        })
+        .collect()
 }

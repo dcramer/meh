@@ -36,8 +36,8 @@ use meh_link::{
     api::{
         Listed, News,
         permissions::{
-            ApprovalAnswer, ApprovePermission, ChangedPermission, DeclinePermission, GetPermission,
-            PermissionQuestion, PermissionState,
+            ApprovalAnswer, ApprovePermission, AwaitedAuth, AwaitedSignIn, ChangedPermission,
+            DeclinePermission, GetPermission, PermissionQuestion, PermissionState,
         },
     },
     rpc::RpcError,
@@ -102,14 +102,21 @@ fn saves(core: &mut Core, request: &StoredRequest) -> Result<()> {
 fn saves_and_awaits(
     core: &mut Core,
     request: &StoredRequest,
-    its: Option<ToolOwner>,
+    its: Option<(ToolOwner, AwaitedAuth)>,
 ) -> Result<()> {
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-        save(step, request)?;
-        if let Some(whose) = its {
-            permissions::await_sign_in(step.tx(), request.thread(), whose)?;
+        if let Some((whose, needs)) = its {
+            permissions::await_sign_in(
+                step,
+                request.thread(),
+                AwaitedSignIn {
+                    whose,
+                    permission: Some(request.id()),
+                    needs,
+                },
+            )?;
         }
-        Ok(())
+        save(step, request)
     })?;
     if request.outcome().is_some() {
         delivers(&mut core.view(), request);
@@ -344,6 +351,28 @@ pub fn show(view: &mut View) {
             permission: its.id(),
             request: Some(Box::new(request)),
         });
+    }
+    let awaited = match view.read(permissions::awaited) {
+        Ok(all) => all,
+        Err(error) => {
+            meh_telemetry::report!(error, "couldn't read awaited sign-ins");
+            vec![]
+        }
+    };
+    let mut by_thread: std::collections::BTreeMap<ThreadId, Vec<AwaitedSignIn>> =
+        std::collections::BTreeMap::new();
+    for (thread, entry) in awaited {
+        let is_live = view
+            .index()
+            .threads
+            .get(&thread)
+            .is_some_and(|its| its.summary.archived.is_none());
+        if is_live {
+            by_thread.entry(thread).or_default().push(entry);
+        }
+    }
+    for (thread, awaited) in by_thread {
+        view.show(News::AwaitedSignIns { thread, awaited });
     }
     follow(view);
 }

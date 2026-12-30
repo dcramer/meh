@@ -129,7 +129,7 @@ pub struct Phone {
 }
 
 const LEFT: &str = "This phone left its gateway";
-const DOESNT_MANAGE: &str = "Sign in on your computer";
+pub(super) const DOESNT_MANAGE: &str = "Sign in on your computer";
 const ON_YOUR_COMPUTER: &str = "Open that in meh on your computer";
 const ISNT_PAIRED: &str = "This phone isn't paired with a gateway yet";
 const ISNT_THERE: &str = "That isn't open any more";

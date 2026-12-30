@@ -411,11 +411,24 @@ impl Shell {
                 let DrawnQuestion {
                     heading,
                     text,
+                    provenance,
+                    caution,
                     details,
                     button,
+                    badge: _,
                 } = DrawnQuestion::of(asks, None, window, cx);
                 let text = text.map(|text| text.pb(px(10.)).into_any_element());
-                (heading, text.into_iter().chain(details).collect(), button)
+                let provenance = provenance.map(IntoElement::into_any_element);
+                let caution = caution.map(IntoElement::into_any_element);
+                (
+                    heading,
+                    text.into_iter()
+                        .chain(provenance)
+                        .chain(caution)
+                        .chain(details)
+                        .collect(),
+                    button,
+                )
             }
             Step::SetUp { .. } => {
                 let its = DrawnQuestion::plain(&title, "", "", window, cx);

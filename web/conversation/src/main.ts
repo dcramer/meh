@@ -17,13 +17,14 @@ import { messageNear } from "./message-view.ts";
 import { cancelActiveImageAnnotator, isImageAnnotating, setImageAnnotateChangeListener } from "./replies/image.ts";
 import { registeredSelectionTarget, registeredTargetAt } from "./replies/targets.ts";
 import { AutomationFindings } from "./automation-findings-view.ts";
+import { AwaitedSignIns } from "./awaited-sign-in-view.ts";
 import { Permissions } from "./permission-view.ts";
 import { onSystemMotion } from "./motion.ts";
 import { openAround } from "./markdown-view.ts";
 import { setComputer } from "./remote-host.ts";
 import { ContextMenu } from "./context-menu.ts";
 import { redrawsWith, setExpired, setThread, triesAgain } from "./media-store.ts";
-import type { Absent, AppReply, AutomationFindingRow, BlockRef, Call, Event, GalleryEntry, GalleryItem, Held, Host, Id, Look, Names, Made, PermissionRow, Place, ScreenRef, Sending, SubthreadNow, Summary, Tell, Widget } from "./proto.ts";
+import type { Absent, AppReply, AutomationFindingRow, AwaitedSignInRow, BlockRef, Call, Event, GalleryEntry, GalleryItem, Held, Host, Id, Look, Names, Made, PermissionRow, Place, ScreenRef, Sending, SubthreadNow, Summary, Tell, Widget } from "./proto.ts";
 import { lineWith, pointOut } from "./search-highlight.ts";
 import { Scroll } from "./scroll.ts";
 import { SendingView, goesInTray, inTray } from "./pending-messages.ts";
@@ -63,6 +64,7 @@ let made: { of: Id; all: Made[] } | null = null;
 let screens: { of: Id; open: ScreenRef[] } | null = null;
 let subthreads: { of: Id; now: Record<Id, SubthreadNow> } | null = null;
 let permissions: { of: Id; rows: PermissionRow[] } | null = null;
+let awaitedSignIns: { of: Id; rows: AwaitedSignInRow[] } | null = null;
 let automationFindings: { of: Id; rows: AutomationFindingRow[] } | null = null;
 let held: { of: Id; now: Held | null } | null = null;
 let absent: { of: Id; now: Absent | null } | null = null;
@@ -228,6 +230,8 @@ const onItsWay = new SendingView(context);
 
 const permissionsWithoutNote = new Permissions(send);
 const permissionsInStrip = new Permissions(send);
+const awaitedWithoutNote = new AwaitedSignIns(send);
+const awaitedInStrip = new AwaitedSignIns(send);
 const findingsShelf = new AutomationFindings(send);
 const waits = new Waits(context);
 const heldLine = new HeldLine(send);
@@ -248,7 +252,7 @@ const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("div", {}, "Catching up."));
 const earlier = el("div", { class: "entry line", hidden: true }, el("div", { class: "on-its-way" }, "Loading."));
 const outOfReach = el("div", { class: "entry line out-of-reach", hidden: true }, el("div"));
-const column = el("main", {}, earlier, outOfReach, conversation.el, permissionsWithoutNote.el, findingsShelf.el, onItsWay.el, going.el, waits.el, heldLine.el, startingLine, catchingUp);
+const column = el("main", {}, earlier, outOfReach, conversation.el, permissionsWithoutNote.el, awaitedWithoutNote.el, findingsShelf.el, onItsWay.el, going.el, waits.el, heldLine.el, startingLine, catchingUp);
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
 const fade = el("div", { class: "fade" });
 const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, fade);
@@ -298,22 +302,25 @@ function reportStripHeight() {
 }
 
 const permissionRows = () => (permissions?.of === thread ? permissions.rows : []);
+const awaitedSignInRows = () => (awaitedSignIns?.of === thread ? awaitedSignIns.rows : []);
 const automationFindingRows = () => (automationFindings?.of === thread ? automationFindings.rows : []);
 
 function syncStrip() {
   if (!inStrip) return;
   const card = asking.card?.el ?? null;
   for (const child of [...stripInner.children]) {
-    if (child !== tray.el && child !== card && child !== permissionsInStrip.el) child.remove();
+    if (child !== tray.el && child !== card && child !== permissionsInStrip.el && child !== awaitedInStrip.el) child.remove();
   }
   permissionsInStrip.update(permissionRows().filter(({ id, stage }) => stage === "waiting" && !turns.isPermissionOver(id)));
+  awaitedInStrip.update(awaitedSignInRows());
+  if (awaitedInStrip.el.parentElement !== stripInner) stripInner.prepend(awaitedInStrip.el);
   if (permissionsInStrip.el.parentElement !== stripInner) stripInner.prepend(permissionsInStrip.el);
   if (card && card.parentElement !== stripInner) {
     if (card.parentElement?.classList.contains("entry")) askHost = card.parentElement;
     stripInner.prepend(card);
   }
   if (tray.el.parentElement !== stripInner) stripInner.append(tray.el);
-  strip.hidden = !card && permissionsInStrip.el.hidden && tray.el.hidden;
+  strip.hidden = !card && permissionsInStrip.el.hidden && awaitedInStrip.el.hidden && tray.el.hidden;
   reportStripHeight();
 }
 
@@ -485,6 +492,7 @@ function drawNow() {
     asking.update((turns.question ?? turns.secret)?.item ?? null, agentName(names, summary!.profile));
     conversation.update(hasLanded);
     permissionsWithoutNote.update(turns.permissionsWithoutNote, !opening);
+    awaitedWithoutNote.update(awaitedSignInRows(), !opening);
     findingsShelf.update(automationFindingRows(), !opening);
     drawOutOfReach();
     drawSending();
@@ -582,7 +590,7 @@ function drawAside() {
 
 function drawOutOfReach() {
   const its = absent?.of === thread ? absent.now : null;
-  outOfReach.hidden = !its || log.events.length > 0 || summary!.is_about_to_start || !permissionRows().length;
+  outOfReach.hidden = !its || log.events.length > 0 || summary!.is_about_to_start || (!permissionRows().length && !awaitedSignInRows().length);
   if (its) outOfReach.firstElementChild!.textContent = `${its.name} is offline, and this conversation lives there. It'll open once ${its.name} is back.`;
 }
 
@@ -1077,6 +1085,11 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     if (id !== thread || !summary) return;
     if (before) aloud.hearPermissions(before, rows);
     turns.showPermissions(rows);
+    draw();
+  },
+  awaitedSignIns({ thread: id, rows }) {
+    awaitedSignIns = { of: id, rows };
+    if (id !== thread || !summary) return;
     draw();
   },
   automationFindings({ thread: id, rows }) {

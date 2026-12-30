@@ -1,4 +1,4 @@
-use super::{Actor, Done, ON_YOUR_COMPUTER, ToastKind, ToastWords};
+use super::{Actor, DOESNT_MANAGE, Done, ON_YOUR_COMPUTER, ToastKind, ToastWords};
 use crate::{
     commands::Does, draft_migration, menu::Pick, new_thread::Starting,
     notification_reply::FromOutside, panel::expanded_item::ShownId,
@@ -12,6 +12,7 @@ use meh_client::{
     files::Linked,
     id_across_versions, now_ms,
     outbox::why_cant_write_to,
+    permissions::AwaitedSignInKind,
     sidebar,
     tabs::Key,
     thread_commands::ToThread,
@@ -322,6 +323,24 @@ impl Actor {
             }
             Wants::PauseAutomation(_) | Wants::EditAutomation(_) => {
                 self.toast_cant(ON_YOUR_COMPUTER);
+            }
+            Wants::ConnectAwaited(owner, AwaitedSignInKind::SignIn) => {
+                if !self.manages() {
+                    return self.toast_cant(DOESNT_MANAGE);
+                }
+                let page = self.sign_ins.opens_its_page(&mut self.board, owner);
+                self.tell_each(page);
+                self.dirty = true;
+                self.page.shows(&self.board);
+            }
+            Wants::ConnectAwaited(_, AwaitedSignInKind::Key) => {
+                self.toast_cant("Add a key in the desktop app.");
+            }
+            Wants::CancelAwaited(owner) => {
+                let closed = self.sign_ins.stop_connector(&mut self.board, owner);
+                self.tell_each(closed);
+                self.dirty = true;
+                self.page.shows(&self.board);
             }
             Wants::Released(_)
             | Wants::Closable

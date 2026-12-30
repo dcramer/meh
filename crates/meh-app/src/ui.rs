@@ -687,6 +687,7 @@ pub(crate) const PRESSED: f32 = 0.7;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Weight {
     Main,
+    Danger,
     Plain,
     Quiet,
 }
@@ -741,6 +742,13 @@ pub fn button_on(
             .ring_outside(look)
             .px(px(BUTTON_SIDES + BUTTON_EDGE))
             .bg(look.text)
+            .text_color(look.ink)
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(|style| style.opacity(0.9)),
+        Weight::Danger => base
+            .ring_outside(look)
+            .px(px(BUTTON_SIDES + BUTTON_EDGE))
+            .bg(look.failed)
             .text_color(look.ink)
             .font_weight(FontWeight::SEMIBOLD)
             .hover(|style| style.opacity(0.9)),
@@ -1013,7 +1021,9 @@ pub fn popup(cx: &App) -> Div {
         .occlude()
         .flex()
         .flex_col()
-        .rounded(px(10.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(look.line)
         .bg(look.pop)
         .text_color(look.text)
         .text_size(CONTROL)
@@ -1328,7 +1338,7 @@ pub fn stop_mark(colour: Rgba) -> Div {
 pub fn working(is: bool, on: Weight, cx: &App) -> Option<AnyElement> {
     let look = look(cx);
     let colour = match on {
-        Weight::Main => look.ink,
+        Weight::Main | Weight::Danger => look.ink,
         Weight::Plain | Weight::Quiet => look.text,
     };
     let ring = icon("loader-circle").size(px(13.));

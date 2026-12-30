@@ -5,22 +5,31 @@ use crate::{
     question::only_skill,
     rows::{self, Row},
     shell::Shell,
+    theme::look,
     ui::{self, sentence},
 };
-use gpui_kit::{prelude::FluentBuilder as _, *};
+use gpui_kit::{component::input::InputState, prelude::FluentBuilder as _, *};
 use meh_client::{
-    automations,
-    permissions::{self, NEEDS_A_NEWER_APP, PermissionRow, PermissionStage},
+    automations, connectors,
+    permissions::{
+        self, AwaitedSignInKind, NEEDS_A_NEWER_APP, PermissionRow, PermissionStage,
+        awaited_auth_kind, awaited_host, awaited_key_header, awaited_required_key, awaited_rows,
+    },
     skills::details::Which,
 };
-use meh_link::api::{
-    automations::AutomationQuestionKind,
-    permissions::{
-        GetPermission, PermissionQuestion, PermissionRequest, PermissionState, Question,
-        RequestedSkill,
+use meh_link::{
+    api::{
+        Hidden,
+        automations::AutomationQuestionKind,
+        connectors::SetConnectorKey,
+        permissions::{
+            GetPermission, PermissionQuestion, PermissionRequest, PermissionState, Question,
+            RequestedSkill,
+        },
     },
+    shared::ToolOwner,
 };
-use meh_proto::id::{PermissionId, ThreadId};
+use meh_proto::id::{ConnectorId, PermissionId, ThreadId};
 use std::{collections::BTreeSet, time::Instant};
 
 #[cfg(all(test, target_os = "linux"))]
@@ -31,7 +40,8 @@ const HAS_CHANGED: &str = "This changed while it was open, so look at it again."
 const COULDNT: &str = "Couldn't allow that";
 
 pub struct Review {
-    permission: PermissionId,
+    thread: ThreadId,
+    permission: Option<PermissionId>,
     load: usize,
     asked: Asked,
     leaves_out: BTreeSet<String>,
@@ -39,9 +49,77 @@ pub struct Review {
     last_hash: Option<String>,
 }
 
+pub enum ConnectStep {
+    SignIn {
+        whose: ToolOwner,
+        name: String,
+        host: Option<String>,
+        scope: Option<String>,
+    },
+    Key {
+        connector: ConnectorId,
+        name: String,
+        host: Option<String>,
+        scope: Option<String>,
+        fixed_key: Option<(String, String)>,
+        header: Option<Entity<InputState>>,
+        secret: Entity<InputState>,
+    },
+}
+
+impl ConnectStep {
+    pub fn whose(&self) -> ToolOwner {
+        match self {
+            Self::SignIn { whose, .. } => *whose,
+            Self::Key { connector, .. } => (*connector).into(),
+        }
+    }
+
+    pub fn title(&self) -> String {
+        match self {
+            Self::SignIn { name, .. } => format!("Sign in to {name}"),
+            Self::Key { name, .. } => format!("Add a key for {name}"),
+        }
+    }
+
+    pub fn subtitle(&self) -> String {
+        let (host, scope, what) = match self {
+            Self::SignIn { host, scope, .. } => (host.as_deref(), scope.as_deref(), "an account"),
+            Self::Key { host, scope, .. } => (host.as_deref(), scope.as_deref(), "an API key"),
+        };
+        match (host, scope) {
+            (Some(host), Some(scope)) if scope.to_ascii_lowercase().starts_with("chats") => {
+                format!("{host} requires {what} before {scope} can call its tools.")
+            }
+            (Some(host), Some(scope)) => {
+                format!("{host} requires {what} before threads in {scope} can call its tools.")
+            }
+            (Some(host), None) => {
+                format!("{host} requires {what} before agents can call its tools.")
+            }
+            (None, Some(scope)) if scope.to_ascii_lowercase().starts_with("chats") => {
+                format!("Requires {what} before {scope} can call its tools.")
+            }
+            (None, Some(scope)) => {
+                format!("Requires {what} before threads in {scope} can call its tools.")
+            }
+            (None, None) => format!("Requires {what} before agents can call its tools."),
+        }
+    }
+
+    pub fn button(&self) -> &'static str {
+        match self {
+            Self::SignIn { .. } => "Sign in",
+            Self::Key { .. } => "Save key",
+        }
+    }
+}
+
 enum Asked {
     Loading,
     Shown(Box<PermissionQuestion>),
+    CarryingOut { saw_approved: bool },
+    Connect(ConnectStep),
     Failed,
     Away,
     Over { words: String, has_ended: bool },
@@ -51,7 +129,12 @@ impl Review {
     pub(super) fn can_approve(&self) -> bool {
         match &self.asked {
             Asked::Shown(asked) => permissions::can_show(asked),
-            Asked::Loading | Asked::Failed | Asked::Away | Asked::Over { .. } => false,
+            Asked::Connect(_) => true,
+            Asked::Loading
+            | Asked::CarryingOut { .. }
+            | Asked::Failed
+            | Asked::Away
+            | Asked::Over { .. } => false,
         }
     }
 
@@ -61,6 +144,7 @@ impl Review {
                 self.can_approve()
                     && !permissions::leaves_all_out(&asked.question, &self.leaves_out)
             }
+            Asked::Connect(_) => true,
             _ => false,
         }
     }
@@ -71,6 +155,58 @@ impl Review {
 
     pub(super) fn has_failed(&self) -> bool {
         matches!(self.asked, Asked::Failed)
+    }
+
+    pub(super) fn is_connect(&self) -> bool {
+        matches!(self.asked, Asked::Connect(_))
+    }
+
+    pub(super) fn is_carrying_out(&self) -> bool {
+        matches!(self.asked, Asked::CarryingOut { .. })
+    }
+
+    pub(super) fn connect_step(&self) -> Option<&ConnectStep> {
+        match &self.asked {
+            Asked::Connect(step) => Some(step),
+            _ => None,
+        }
+    }
+
+    pub(super) fn connect_button(&self) -> Option<String> {
+        self.connect_step().map(|step| step.button().to_owned())
+    }
+
+    pub(super) fn connect_is_ready(&self, shell: &Shell, cx: &App) -> bool {
+        match &self.asked {
+            Asked::Connect(ConnectStep::SignIn { whose, .. }) => {
+                shell.how_far_it_is(*whose, cx).is_none()
+            }
+            Asked::Connect(ConnectStep::Key {
+                fixed_key,
+                header,
+                secret,
+                ..
+            }) => {
+                let has_header = fixed_key.is_some()
+                    || header
+                        .as_ref()
+                        .is_some_and(|field| !field.read(cx).value().trim().is_empty());
+                has_header && !secret.read(cx).value().trim().is_empty()
+            }
+            _ => true,
+        }
+    }
+
+    pub(super) fn has_focused_field(&self, window: &Window, cx: &App) -> bool {
+        match &self.asked {
+            Asked::Connect(ConnectStep::Key { header, secret, .. }) => {
+                header
+                    .as_ref()
+                    .is_some_and(|field| field.focus_handle(cx).is_focused(window))
+                    || secret.focus_handle(cx).is_focused(window)
+            }
+            _ => false,
+        }
     }
 
     fn has_ended(&self) -> bool {
@@ -87,7 +223,11 @@ impl Review {
         let words = match &self.asked {
             Asked::Loading => "Loading.".to_owned(),
             Asked::Shown(asked) if !permissions::can_show(asked) => NEEDS_A_NEWER_APP.to_owned(),
-            Asked::Shown(_) | Asked::Failed | Asked::Away => return None,
+            Asked::Shown(_)
+            | Asked::CarryingOut { .. }
+            | Asked::Connect(_)
+            | Asked::Failed
+            | Asked::Away => return None,
             Asked::Over { words, .. } => words.clone(),
         };
         Some(ui::quiet(words, cx).flex_none().line_height(px(20.)))
@@ -163,7 +303,8 @@ impl Shell {
         let opened = self.next_opened();
         let mut its = Confirmation::new(opened);
         its.review = Some(Review {
-            permission,
+            thread,
+            permission: Some(permission),
             load: 0,
             asked: Asked::Loading,
             leaves_out: BTreeSet::new(),
@@ -177,10 +318,61 @@ impl Shell {
         self.follow_review(window, cx);
     }
 
+    pub fn open_connector_key_dialog(
+        &mut self,
+        thread: ThreadId,
+        connector: ConnectorId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (name, host, scope, fixed_key, default_header) = {
+            let index = &self.hub.read(cx).index;
+            let Some(row) = connectors::row_of(index, connector.into()) else {
+                return;
+            };
+            let host = awaited_host(index, connector.into());
+            let fixed_key = awaited_required_key(index, connector.into());
+            let default_header = awaited_key_header(index, connector.into());
+            (row.name, host, row.only_for, fixed_key, default_header)
+        };
+        self.make_way(window, cx);
+        let opened = self.next_opened();
+        let header = fixed_key
+            .is_none()
+            .then(|| self.new_field("Header name", &default_header, window, cx));
+        let secret = self.new_field("Paste API key", "", window, cx);
+        secret.update(cx, |field, cx| {
+            field.set_masked(true, window, cx);
+            field.focus(window, cx);
+        });
+        let step = ConnectStep::Key {
+            connector,
+            name,
+            host,
+            scope,
+            fixed_key,
+            header,
+            secret,
+        };
+        let title = step.title();
+        let mut its = Confirmation::new(opened);
+        its.review = Some(Review {
+            thread,
+            permission: None,
+            load: 0,
+            asked: Asked::Connect(step),
+            leaves_out: BTreeSet::new(),
+            request: None,
+            last_hash: None,
+        });
+        self.over = Some(Overlay::Dialog(Dialog::new(its, title)));
+        cx.notify();
+    }
+
     fn load_permission(&mut self, opened: usize, window: &mut Window, cx: &mut Context<Self>) {
         let link = self.link(cx);
         let its = self.confirmation_of_review(opened);
-        let Some(permission) = its.and_then(|its| Some(its.review.as_ref()?.permission)) else {
+        let Some(permission) = its.and_then(|its| its.review.as_ref()?.permission) else {
             return;
         };
         let index = &self.hub.read(cx).index;
@@ -274,7 +466,9 @@ impl Shell {
         if last_hash.is_some() && !is_the_same && its.trouble.is_none() {
             its.trouble = Some(HAS_CHANGED.to_owned());
         }
-        let permission = review.permission;
+        let Some(permission) = review.permission else {
+            return;
+        };
         its.starts_reading();
         let Some(its) = self.over.take().and_then(Overlay::into_confirmation) else {
             return;
@@ -315,6 +509,75 @@ impl Shell {
         }
     }
 
+    fn shows_connect_step(
+        &mut self,
+        opened: usize,
+        whose: ToolOwner,
+        kind: AwaitedSignInKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (name, host, scope, fixed_key, default_header) = {
+            let index = &self.hub.read(cx).index;
+            let Some(row) = connectors::row_of(index, whose) else {
+                return;
+            };
+            let host = awaited_host(index, whose);
+            let fixed_key = awaited_required_key(index, whose);
+            let default_header = awaited_key_header(index, whose);
+            (row.name, host, row.only_for, fixed_key, default_header)
+        };
+        let step = match (kind, whose.connector()) {
+            (AwaitedSignInKind::Key, Some(connector)) => {
+                let header = fixed_key
+                    .is_none()
+                    .then(|| self.new_field("Header name", &default_header, window, cx));
+                let secret = self.new_field("Paste API key", "", window, cx);
+                secret.update(cx, |field, cx| {
+                    field.set_masked(true, window, cx);
+                    field.focus(window, cx);
+                });
+                ConnectStep::Key {
+                    connector,
+                    name,
+                    host,
+                    scope,
+                    fixed_key,
+                    header,
+                    secret,
+                }
+            }
+            _ => ConnectStep::SignIn {
+                whose,
+                name,
+                host,
+                scope,
+            },
+        };
+        let title = step.title();
+        let is_sign_in = matches!(step, ConnectStep::SignIn { .. });
+        let Some(over) = self.over.take() else {
+            return;
+        };
+        let Some(mut its) = over.into_confirmation() else {
+            return;
+        };
+        if its.opened != opened {
+            return;
+        }
+        its.waits = false;
+        its.trouble = None;
+        its.read_first = None;
+        if let Some(review) = &mut its.review {
+            review.asked = Asked::Connect(step);
+        }
+        self.over = Some(Overlay::Dialog(Dialog::new(its, title)));
+        if is_sign_in {
+            self.list_focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
     pub fn returns_to_request(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(Overlay::Skill(skill)) = &mut self.over else {
             return false;
@@ -339,11 +602,14 @@ impl Shell {
         let Some(review) = review.filter(|_| !dialog.confirmation.waits) else {
             return;
         };
+        let Some(permission) = review.permission else {
+            return;
+        };
         let Asked::Shown(asked) = &review.asked else {
             return;
         };
         let skill = asked.question.skills.iter().find(|skill| skill.id == id);
-        let of = skill.map(|skill| requested(review.permission, skill));
+        let of = skill.map(|skill| requested(permission, skill));
         let Some((link, of)) = link.zip(of) else {
             return;
         };
@@ -440,14 +706,86 @@ impl Shell {
             .render(cx)
     }
 
+    pub(super) fn render_connect_step(
+        &self,
+        its: &Confirmation,
+        step: &ConnectStep,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let look = look(cx);
+        match step {
+            ConnectStep::SignIn { whose, host, .. } => {
+                if let Some(words) = self.how_far_it_is(*whose, cx) {
+                    let row =
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(10.))
+                            .px(px(12.))
+                            .py(px(10.))
+                            .rounded(px(9.))
+                            .bg(look.ink)
+                            .child(ui::spinner(&look))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(look.text)
+                                            .child(words),
+                                    )
+                                    .children(host.clone().map(|host| {
+                                        ui::quiet(host, cx).text_size(px(12.)).mt(px(1.))
+                                    })),
+                            );
+                    return vec![row.into_any_element()];
+                }
+                vec![]
+            }
+            ConnectStep::Key {
+                fixed_key,
+                header,
+                secret,
+                ..
+            } => {
+                let labeled = |label: String, field: &Entity<InputState>| {
+                    let input = ui::input(field).disabled(its.waits);
+                    let wrapped = crate::ui_inspector::field(label.clone(), input);
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .gap(px(4.))
+                        .child(ui::quiet(label, cx).text_size(px(12.)))
+                        .child(wrapped)
+                        .into_any_element()
+                };
+                let key_label = match fixed_key {
+                    Some((_, shown_as)) => shown_as.clone(),
+                    None => "Key".to_owned(),
+                };
+                header
+                    .as_ref()
+                    .map(|header| labeled("Header".to_owned(), header))
+                    .into_iter()
+                    .chain([labeled(key_label, secret)])
+                    .collect()
+            }
+        }
+    }
+
     pub fn decline_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let permission = self
             .over
             .as_ref()
             .and_then(Overlay::confirmation)
             .and_then(|c| c.review.as_ref())
-            .filter(|r| !r.is_over())
-            .map(|r| r.permission);
+            .filter(|r| !r.is_over() && !r.is_connect() && !r.is_carrying_out())
+            .and_then(|r| r.permission);
         if let Some(permission) = permission {
             self.hub.update(cx, |hub, cx| {
                 if hub.board.decline_permission(permission) {
@@ -459,17 +797,78 @@ impl Shell {
     }
 
     pub fn answer_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let link = self.link(cx);
-        let (opened, has_failed) = match &self.over {
+        let (opened, has_failed, connect_action) = match &self.over {
             Some(over) => match over.confirmation() {
                 Some(its) => match &its.review {
-                    Some(review) => (its.opened, review.has_failed()),
+                    Some(review) => {
+                        let connect = match &review.asked {
+                            Asked::Connect(ConnectStep::SignIn { whose, .. }) => {
+                                Some(ConnectAction::SignIn(*whose))
+                            }
+                            Asked::Connect(ConnectStep::Key {
+                                connector,
+                                fixed_key,
+                                header,
+                                secret,
+                                ..
+                            }) => Some(ConnectAction::Key {
+                                connector: *connector,
+                                header: match fixed_key {
+                                    Some((name, _)) => name.clone(),
+                                    None => header
+                                        .as_ref()
+                                        .map(|field| field.read(cx).value().trim().to_owned())
+                                        .unwrap_or_default(),
+                                },
+                                secret: secret.read(cx).value().trim().to_owned(),
+                            }),
+                            _ => None,
+                        };
+                        (its.opened, review.has_failed(), connect)
+                    }
                     None => return,
                 },
                 None => return,
             },
             None => return,
         };
+        if let Some(action) = connect_action {
+            match action {
+                ConnectAction::SignIn(whose) => {
+                    if self.how_far_it_is(whose, cx).is_none() {
+                        self.sign_in_to_connector(whose, window, cx);
+                        cx.notify();
+                    }
+                }
+                ConnectAction::Key {
+                    connector,
+                    header,
+                    secret,
+                } => {
+                    if header.is_empty() || secret.is_empty() {
+                        return;
+                    }
+                    if let Some(its) = self.confirmation_of_review(opened) {
+                        its.waits = true;
+                        its.trouble = None;
+                    }
+                    cx.notify();
+                    let asked = SetConnectorKey {
+                        connector,
+                        name: header,
+                        value: Hidden(secret),
+                    };
+                    self.does_then(asked, window, cx, move |shell, ended, window, cx| {
+                        let not_done = ended.and_then(Result::err);
+                        let why = not_done.as_ref().map(|its| its.words());
+                        let is_open = shell.closes(opened, why.as_deref(), window, cx);
+                        not_done.filter(|_| !is_open).map_or(Ok(()), Err)
+                    });
+                }
+            }
+            return;
+        }
+        let link = self.link(cx);
         if has_failed {
             if let Some(over) = &mut self.over {
                 if let Some(its) = over.confirmation_mut() {
@@ -504,11 +903,14 @@ impl Shell {
         let Some(review) = &its.review else {
             return;
         };
+        let Some(permission) = review.permission else {
+            return;
+        };
         let Asked::Shown(asked) = &review.asked else {
             return;
         };
         let approval = permissions::approval_with_automation(
-            review.permission,
+            permission,
             asked,
             &review.leaves_out,
             automation_edit,
@@ -534,14 +936,28 @@ impl Shell {
             let Some(its) = over.confirmation_mut() else {
                 return;
             };
-            its.waits = false;
             match answer.map(|its| its.changed) {
-                Ok(None) => return shell.dismiss(window, cx),
+                Ok(None) => {
+                    if let Some(review) = &mut its.review {
+                        review.asked = Asked::CarryingOut {
+                            saw_approved: false,
+                        };
+                    }
+                    its.waits = true;
+                    its.trouble = None;
+                    cx.notify();
+                    shell.follow_review(window, cx);
+                    return;
+                }
                 Ok(Some(changed)) => {
+                    its.waits = false;
                     its.trouble = Some(sentence(&changed.why));
                     shell.shows_question(changed.now, window, cx);
                 }
-                Err(why) => its.trouble = Some(sentence(&why)),
+                Err(why) => {
+                    its.waits = false;
+                    its.trouble = Some(sentence(&why));
+                }
             }
             shell.list_focus.focus(window, cx);
             shell.follow_review(window, cx);
@@ -556,9 +972,12 @@ impl Shell {
         let Some(review) = list.and_then(|list| list.confirmation.review.as_ref()) else {
             return true;
         };
+        let Some(permission) = review.permission else {
+            return true;
+        };
         let hub = self.hub.read(cx);
-        let row = hub.board.permission(review.permission);
-        let request = hub.board.index.permissions.get(&review.permission);
+        let row = hub.board.permission(permission);
+        let request = hub.board.index.permissions.get(&permission);
         hub.why_not_online().is_none()
             && row.is_some_and(|row| row.can_review)
             && request == review.request.as_ref()
@@ -568,6 +987,179 @@ impl Shell {
         if !self.can_still_review_list(cx) {
             self.returns_to_request(window, cx);
         }
+        let step_check = match self.over.as_ref().and_then(Overlay::confirmation) {
+            Some(its) => match its.review.as_ref() {
+                Some(review) => match &review.asked {
+                    Asked::Connect(step) => Some(FollowMode::Connect {
+                        thread: review.thread,
+                        whose: step.whose(),
+                    }),
+                    Asked::CarryingOut { saw_approved } => {
+                        review.permission.map(|permission| FollowMode::CarryingOut {
+                            opened: its.opened,
+                            thread: review.thread,
+                            permission,
+                            saw_approved: *saw_approved,
+                            request: review.request.clone(),
+                        })
+                    }
+                    _ => None,
+                },
+                None => None,
+            },
+            None => None,
+        };
+        if let Some(mode) = step_check {
+            match mode {
+                FollowMode::Connect { thread, whose } => {
+                    let still_awaited = {
+                        let index = &self.hub.read(cx).index;
+                        let listed = index.threads.get(&thread);
+                        let entries = index.awaited_sign_ins.get(&thread);
+                        listed.zip(entries).is_some_and(|(listed, entries)| {
+                            entries.iter().any(|entry| {
+                                entry.whose == whose
+                                    && awaited_auth_kind(index, listed.target, entry).is_some()
+                            })
+                        })
+                    };
+                    if !still_awaited {
+                        self.dismiss(window, cx);
+                    }
+                    return;
+                }
+                FollowMode::CarryingOut {
+                    opened,
+                    thread,
+                    permission,
+                    saw_approved,
+                    request: before_request,
+                } => {
+                    enum Next {
+                        Wait {
+                            mark_approved: bool,
+                            away: Option<String>,
+                        },
+                        Connect(ToolOwner, AwaitedSignInKind),
+                        Reload(Option<String>),
+                        ShowOver(String),
+                        Dismiss,
+                    }
+                    let next = {
+                        let hub = self.hub.read(cx);
+                        let index = &hub.board.index;
+                        let matched = index.awaited_sign_ins.get(&thread).and_then(|entries| {
+                            entries
+                                .iter()
+                                .find(|entry| entry.permission == Some(permission))
+                                .cloned()
+                        });
+                        if let Some(entry) = matched {
+                            if connectors::row_of(index, entry.whose).is_none() {
+                                Next::Wait {
+                                    mark_approved: saw_approved,
+                                    away: hub.why_not_online(),
+                                }
+                            } else {
+                                let row =
+                                    awaited_rows(index, hub.board.this_app(), thread, |_| None)
+                                        .into_iter()
+                                        .find(|row| row.id == entry.whose);
+                                match row.filter(|row| row.can_act) {
+                                    Some(row) => Next::Connect(entry.whose, row.kind),
+                                    None => Next::Dismiss,
+                                }
+                            }
+                        } else if let Some(away) = hub.why_not_online() {
+                            Next::Wait {
+                                mark_approved: saw_approved,
+                                away: Some(away),
+                            }
+                        } else if let Some(req) = index.permissions.get(&permission) {
+                            match req.state {
+                                PermissionState::Approved => Next::Wait {
+                                    mark_approved: true,
+                                    away: None,
+                                },
+                                PermissionState::Waiting => {
+                                    if saw_approved
+                                        || req.trouble.is_some()
+                                        || Some(req) != before_request.as_ref()
+                                    {
+                                        Next::Reload(req.trouble.clone())
+                                    } else {
+                                        Next::Wait {
+                                            mark_approved: false,
+                                            away: None,
+                                        }
+                                    }
+                                }
+                                PermissionState::Over if self.at.thread() != Some(thread) => {
+                                    let row = hub.board.permission(permission);
+                                    Next::ShowOver(why_over(row.as_ref()))
+                                }
+                                PermissionState::Done
+                                | PermissionState::Declined
+                                | PermissionState::Over
+                                | PermissionState::Unknown => Next::Dismiss,
+                            }
+                        } else {
+                            Next::Dismiss
+                        }
+                    };
+                    match next {
+                        Next::Wait {
+                            mark_approved,
+                            away,
+                        } => {
+                            if let Some(its) = self.confirmation_of_review(opened) {
+                                let trouble = away.as_deref().map(sentence);
+                                let changed =
+                                    its.trouble != trouble || (mark_approved && !saw_approved);
+                                its.trouble = trouble;
+                                if mark_approved
+                                    && !saw_approved
+                                    && let Some(review) = &mut its.review
+                                {
+                                    review.asked = Asked::CarryingOut { saw_approved: true };
+                                }
+                                if changed {
+                                    cx.notify();
+                                }
+                            }
+                        }
+                        Next::Connect(whose, kind) => {
+                            self.shows_connect_step(opened, whose, kind, window, cx);
+                        }
+                        Next::Reload(trouble) => {
+                            if let Some(over) = self.over_of_review(opened) {
+                                if let Some(its) = over.confirmation_mut() {
+                                    its.waits = false;
+                                    its.trouble = trouble.as_deref().map(sentence);
+                                }
+                                over.needs_a_new_look();
+                            }
+                            self.load_permission(opened, window, cx);
+                        }
+                        Next::ShowOver(words) => {
+                            if let Some(its) = self.confirmation_of_review(opened) {
+                                its.waits = false;
+                                its.trouble = None;
+                                if let Some(review) = &mut its.review {
+                                    review.asked = Asked::Over {
+                                        words,
+                                        has_ended: true,
+                                    };
+                                }
+                                cx.notify();
+                            }
+                        }
+                        Next::Dismiss => self.dismiss(window, cx),
+                    }
+                    return;
+                }
+            }
+        }
         let Some(over) = &mut self.over else { return };
         let Some(its) = over.confirmation_mut() else {
             return;
@@ -576,8 +1168,11 @@ impl Shell {
         let Some(review) = its.review.as_mut().filter(|_| !waits) else {
             return;
         };
+        let Some(permission) = review.permission else {
+            return;
+        };
         let hub = self.hub.read(cx);
-        let row = hub.board.permission(review.permission);
+        let row = hub.board.permission(permission);
         if let Some(away) = hub.why_not_online() {
             if !review.is_over() {
                 review.asked = Asked::Away;
@@ -585,7 +1180,7 @@ impl Shell {
                 cx.notify();
             }
         } else if row.as_ref().is_some_and(|row| row.can_review) {
-            let request = hub.board.index.permissions.get(&review.permission);
+            let request = hub.board.index.permissions.get(&permission);
             let has_changed = request != review.request.as_ref();
             if matches!(review.asked, Asked::Over { .. } | Asked::Away) {
                 its.trouble = row.and_then(|row| row.trouble);
@@ -597,7 +1192,7 @@ impl Shell {
                 self.load_permission(opened, window, cx);
             }
         } else if row.is_some() || !review.has_ended() {
-            let request = hub.board.index.permissions.get(&review.permission);
+            let request = hub.board.index.permissions.get(&permission);
             let is_on_its_way = request
                 .is_some_and(|it| it.state == PermissionState::Declined && it.says.is_empty());
             let row = row.filter(|_| !is_on_its_way);
@@ -609,4 +1204,27 @@ impl Shell {
             cx.notify();
         }
     }
+}
+
+enum ConnectAction {
+    SignIn(ToolOwner),
+    Key {
+        connector: ConnectorId,
+        header: String,
+        secret: String,
+    },
+}
+
+enum FollowMode {
+    Connect {
+        thread: ThreadId,
+        whose: ToolOwner,
+    },
+    CarryingOut {
+        opened: usize,
+        thread: ThreadId,
+        permission: PermissionId,
+        saw_approved: bool,
+        request: Option<PermissionRequest>,
+    },
 }

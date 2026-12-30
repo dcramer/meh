@@ -181,7 +181,7 @@ pub(super) fn set(step: &mut Step, connector: ConnectorId, name: &str, value: &s
     keep(step, connector, key)
 }
 
-pub(super) async fn set_connector_key(
+pub(crate) async fn set_connector_key(
     gateway: Gateway,
     caller: Caller,
     asked: SetConnectorKey,

@@ -33,6 +33,8 @@ pub use add_server::AddServer;
 #[cfg(test)]
 pub use discovery::get_offers;
 pub use icons::icon_png;
+#[cfg(test)]
+pub(crate) use keys::set_connector_key;
 pub use probe::looks_for_skills_now;
 pub use requested::{add, listed_for_agents, names_a_known_one};
 pub use requests::routes;

@@ -1,4 +1,4 @@
-import type { AgentActivity, AutomationFindingRow, Data, Block, Card, Event, EventKind, Held, Made, Names, PermissionRow, ScreenRef, SubthreadNow, Summary, Usage, WaitingItem, Widget, WorkflowAgent, WorkflowProgress, WorkflowStep } from "../src/proto.ts";
+import type { AgentActivity, AutomationFindingRow, AwaitedSignInRow, Data, Block, Card, Event, EventKind, Held, Made, Names, PermissionRow, ScreenRef, SubthreadNow, Summary, Usage, WaitingItem, Widget, WorkflowAgent, WorkflowProgress, WorkflowStep } from "../src/proto.ts";
 import { boardPage, boardStill, layers } from "./board.ts";
 import { pawn } from "./model.ts";
 import { HOSTILE_APP, HOSTILE_MARKDOWN } from "./hostile.ts";
@@ -13,6 +13,7 @@ export interface Scene {
   subthreads?: Record<string, SubthreadNow>;
   held?: Held;
   permissions?: PermissionRow[];
+  awaitedSignIns?: AwaitedSignInRow[];
   automationFindings?: AutomationFindingRow[];
   widgets?: Record<string, Widget>;
   workflow?: { task: string; progress: WorkflowProgress };
@@ -946,6 +947,49 @@ export function scenes(now: number): Record<string, Scene> {
         [6, { kind: "turn_finished", outcome: "finished", usage }],
       ], now),
       permissions: [],
+    },
+    awaitedSignIn: {
+      ...scene("Add Fal", [
+        [9, { kind: "user_message", id: "m1", device: DESK, content: text("Can you add the Fal MCP server?") }],
+        [9, { kind: "turn_started" }],
+        [8, { kind: "note", text: "You added Fal for meh", permission: { id: "p1", end: "done" } }],
+        [7, { kind: "agent_message", id: "m2", content: text("Fal has been added. Sign in when ready and its tools will be available here.") }],
+        [7, { kind: "turn_finished", outcome: "finished", usage }],
+      ] as Line[], now),
+      awaitedSignIns: [
+        {
+          id: "connector:01JCONNECTOR00000000000001",
+          name: "Fal",
+          title: "Sign in to Fal",
+          says: "mcp.fal.ai · Only in meh",
+          kind: "sign_in",
+          button: "Sign in",
+          inProgress: null,
+          canAct: true,
+          elsewhere: null,
+        },
+      ],
+    },
+    awaitedKey: {
+      ...scene("Add Acme", [
+        [9, { kind: "user_message", id: "m1", device: DESK, content: text("Add https://mcp.acme.dev/mcp") }],
+        [9, { kind: "turn_started" }],
+        [8, { kind: "note", text: "You added mcp.acme.dev for meh", permission: { id: "p1", end: "done" } }],
+        [7, { kind: "turn_finished", outcome: "finished", usage }],
+      ] as Line[], now),
+      awaitedSignIns: [
+        {
+          id: "connector:01JCONNECTOR00000000000002",
+          name: "acme",
+          title: "Add a key for acme",
+          says: "mcp.acme.dev · Only in meh",
+          kind: "key",
+          button: "Add a key…",
+          inProgress: null,
+          canAct: true,
+          elsewhere: null,
+        },
+      ],
     },
     automationFindings: {
       ...scene("Launch", [

@@ -92,3 +92,23 @@ test("a request can be answered while its conversation is out of reach", async (
   assert.match(asks!, /Add Postgres from acme\/tools\? Not now Review$/);
   assert.deepEqual(more, []);
 });
+
+test("an awaited sign-in card sends connectAwaited and cancelAwaited, and shows in strip", async () => {
+  const { tab, scene } = await host.open("awaitedSignIn", { width: 900, height: 600 });
+  const [row] = scene.awaitedSignIns!;
+  await tab.run(`document.querySelector(".permission button.main").click()`);
+  const first = (await calls(tab)).filter((it) => it.call === "connectAwaited");
+  assert.deepEqual(first.map((it) => it.owner), [row!.id]);
+
+  await tab.run(`meh.hear({ tell: "awaitedSignIns", thread: ${JSON.stringify(scene.thread)}, rows: ${JSON.stringify([{ ...row!, inProgress: "Finish in your browser" }])} }); ${frame}`);
+  assert.equal(await tab.run("return document.querySelector('.permission [role=status]').textContent"), "Finish in your browser");
+  await tab.run(`document.querySelector(".permission button:not([hidden])").click()`);
+  const canceled = (await calls(tab)).filter((it) => it.call === "cancelAwaited");
+  assert.deepEqual(canceled.map((it) => it.owner), [row!.id]);
+
+  await tab.run(`meh.hear({ tell: "strip", on: true }); ${frame}`);
+  assert.equal(await tab.run("return document.querySelectorAll('.strip .permission').length"), 1);
+  await tab.run(`meh.hear({ tell: "awaitedSignIns", thread: ${JSON.stringify(scene.thread)}, rows: [] }); ${frame}`);
+  assert.equal(await tab.run("return document.querySelectorAll('.strip .permission').length"), 0);
+  assert.deepEqual(tab.errors, []);
+});

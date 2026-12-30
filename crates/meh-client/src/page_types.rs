@@ -909,6 +909,20 @@ fn tells() -> String {
             thread,
             rows: &permissions,
         },
+        WebviewMessage::AwaitedSignIns {
+            thread,
+            rows: &[crate::permissions::AwaitedSignInRow {
+                id: meh_link::shared::ToolOwner::Connector(id(1)),
+                name: "Fal".into(),
+                title: "Sign in to Fal".into(),
+                says: "mcp.fal.ai · Only in meh".into(),
+                kind: crate::permissions::AwaitedSignInKind::SignIn,
+                button: "Sign in".into(),
+                in_progress: None,
+                can_act: true,
+                elsewhere: None,
+            }],
+        },
         WebviewMessage::AutomationFindings {
             thread,
             rows: &automation_findings,

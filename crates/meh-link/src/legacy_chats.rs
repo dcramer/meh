@@ -516,6 +516,7 @@ impl News {
             | Self::HeldMessages { .. }
             | Self::HeldAnswers { .. }
             | Self::Permission { .. }
+            | Self::AwaitedSignIns { .. }
             | Self::LeftTheList { .. }
             | Self::App { .. }
             | Self::Load { .. }
@@ -574,6 +575,7 @@ impl News {
             | Self::HeldMessages { .. }
             | Self::HeldAnswers { .. }
             | Self::Permission { .. }
+            | Self::AwaitedSignIns { .. }
             | Self::LeftTheList { .. }
             | Self::App { .. }
             | Self::Load { .. }

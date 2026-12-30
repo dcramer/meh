@@ -197,7 +197,7 @@ fn two_desktop_conflicting_edits_revise_validation_and_format_guard() {
         "{second_err}"
     );
 
-    assert_eq!(FORMAT, 3);
+    const { assert!(FORMAT >= 3) };
     let idx = gw.index();
     let req = &idx.permissions[&permission];
     assert_eq!(req.format, 3);

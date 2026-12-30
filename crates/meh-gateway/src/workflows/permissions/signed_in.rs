@@ -72,8 +72,8 @@ pub(super) fn follow_sign_ins(view: &mut View) {
         meh_telemetry::report!(error, "couldn't read which sign-ins agents wait for");
         vec![]
     });
-    let is_over = |(thread, whose): &(ThreadId, ToolOwner)| {
-        !matches!(sign_in_of(view, *thread, *whose), SignIn::Missing)
+    let is_over = |(thread, entry): &(ThreadId, meh_link::api::permissions::AwaitedSignIn)| {
+        !matches!(sign_in_of(view, *thread, entry.whose), SignIn::Missing)
     };
     if !all.iter().any(is_over) {
         return;
@@ -87,8 +87,8 @@ pub(super) fn follow_sign_ins(view: &mut View) {
 
 fn tells_all_who_wait(core: &mut Core) -> Result<()> {
     let mut failed = Ok(());
-    for (thread, whose) in core.view().read(awaited)? {
-        let told = tells(core, thread, whose);
+    for (thread, entry) in core.view().read(awaited)? {
+        let told = tells(core, thread, entry.whose);
         failed = failed.and(told);
     }
     failed
@@ -111,7 +111,7 @@ fn tells(core: &mut Core, thread: ThreadId, whose: ToolOwner) -> Result<()> {
         }
     };
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-        forget_awaited(step.tx(), thread, whose)?;
+        forget_awaited(step, thread, whose)?;
         match &request {
             Some(request) => save(step, request),
             None => Ok(()),

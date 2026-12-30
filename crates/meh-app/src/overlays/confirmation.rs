@@ -74,6 +74,8 @@ impl Confirmation {
     pub fn agree(&self, button: String) -> Option<String> {
         match &self.review {
             Some(review) if review.has_failed() => Some("Try again".to_owned()),
+            Some(review) if review.is_carrying_out() => Some(button),
+            Some(review) if review.is_connect() => review.connect_button(),
             Some(review) if !review.can_approve() => None,
             _ => Some(button),
         }

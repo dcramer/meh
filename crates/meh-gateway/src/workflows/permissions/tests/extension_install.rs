@@ -1019,6 +1019,9 @@ async fn tools_that_work_without_the_missing_sign_in_reach_the_agent() {
         let gateway = &shop.office.gateway;
         let all = gateway.with(|core| core.view().read(crate::shared::permissions::awaited));
         all.unwrap()
+            .into_iter()
+            .map(|(thread, entry)| (thread, entry.whose))
+            .collect::<Vec<_>>()
     };
     assert_eq!(
         awaits(),

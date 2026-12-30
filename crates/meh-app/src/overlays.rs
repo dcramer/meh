@@ -6,7 +6,7 @@ use crate::{
     automations::form::AutomationForm,
     icon_tiles, keys, notifications,
     picker::{self, Picking},
-    question::DrawnQuestion,
+    question::{BadgeTone, DrawnQuestion, dialog_badge},
     quick_open::{self, Search},
     rows::needs_you,
     settings::{habitat::HabitatOf, themes},
@@ -1218,7 +1218,12 @@ impl Shell {
                 let typing = dialog
                     .field
                     .as_ref()
-                    .is_some_and(|field| field.focus_handle(cx).is_focused(window));
+                    .is_some_and(|field| field.focus_handle(cx).is_focused(window))
+                    || dialog
+                        .confirmation
+                        .review
+                        .as_ref()
+                        .is_some_and(|review| review.has_focused_field(window, cx));
                 let on_a_button = !typing && !self.list_focus.is_focused(window);
                 if on_a_button || dialog.removes {
                     cx.propagate();
@@ -1260,7 +1265,13 @@ impl Shell {
             .field
             .as_ref()
             .map(|field| field.read(cx).value().trim().to_owned());
-        if !dialog.confirmation.is_ready()
+        let is_ready = dialog.confirmation.is_ready()
+            && dialog
+                .confirmation
+                .review
+                .as_ref()
+                .is_none_or(|review| review.connect_is_ready(self, cx));
+        if !is_ready
             || dialog.confirmation.just_opened()
             || typed.as_ref().is_some_and(String::is_empty)
         {
@@ -1985,11 +1996,13 @@ impl Shell {
     ) -> AnyElement {
         let its = &dialog.confirmation;
         its.is_drawn();
+        let look = look(cx);
+        let connect_step = its.review.as_ref().and_then(|review| review.connect_step());
         let is_automation = dialog.automation_form.is_some();
         let width = if is_automation {
             px(460.)
-        } else if dialog.question.is_some() || its.is_review() {
-            px(480.)
+        } else if connect_step.is_some() || dialog.question.is_some() || its.is_review() {
+            px(440.)
         } else {
             px(400.)
         };
@@ -1999,10 +2012,49 @@ impl Shell {
         } else {
             px(120.)
         };
-        let (heading, body, agree) = if let Some(form) = &dialog.automation_form {
-            let look = look(cx);
+        let signing_in_owner = connect_step.and_then(|step| match step {
+            permission::ConnectStep::SignIn { whose, .. }
+                if self.how_far_it_is(*whose, cx).is_some() =>
+            {
+                Some(*whose)
+            }
+            _ => None,
+        });
+        let (header, caution, body, agree) = if let Some(step) = connect_step {
+            let title = step.title();
+            let subtitle = step.subtitle();
+            let head_text = div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(16.))
+                        .line_height(px(22.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(look.text)
+                        .child(title),
+                )
+                .child(
+                    ui::quiet(subtitle, cx)
+                        .text_size(px(13.))
+                        .line_height(px(19.)),
+                );
+            let header = div()
+                .flex()
+                .flex_none()
+                .items_start()
+                .gap(px(12.))
+                .child(dialog_badge("key-round", BadgeTone::Plain, cx))
+                .child(head_text);
+            let body = self.render_connect_step(its, step, cx);
+            let agree = signing_in_owner.is_none().then(|| step.button().to_owned());
+            (header, None, body, agree)
+        } else if let Some(form) = &dialog.automation_form {
             let title_text = dialog.title.clone();
-            let heading = div()
+            let header = div()
                 .flex()
                 .flex_col()
                 .gap(px(2.))
@@ -2014,7 +2066,8 @@ impl Shell {
                 }))
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(px(16.))
+                        .line_height(px(22.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(look.text)
                         .child(title_text),
@@ -2030,7 +2083,8 @@ impl Shell {
                 dialog.button.clone()
             };
             (
-                heading,
+                header,
+                None,
                 vec![form.clone().into_any_element()],
                 its.agree(button),
             )
@@ -2038,8 +2092,11 @@ impl Shell {
             let DrawnQuestion {
                 heading,
                 text,
+                provenance,
+                caution,
                 details,
                 button,
+                badge,
             } = match dialog.question.as_deref() {
                 Some(question) => {
                     let skills = self.requested_skills(its, question, cx);
@@ -2049,6 +2106,29 @@ impl Shell {
                     DrawnQuestion::plain(&dialog.title, &dialog.text, &dialog.button, window, cx)
                 }
             };
+            let badge = badge.or_else(|| dialog.removes.then_some(("trash", BadgeTone::Danger)));
+            let head_text = div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .flex_col()
+                .gap(px(2.))
+                .child(heading)
+                .children(text);
+            let head_row = div()
+                .flex()
+                .flex_none()
+                .items_start()
+                .gap(px(12.))
+                .children(badge.map(|(icon, tone)| dialog_badge(icon, tone, cx)))
+                .child(head_text);
+            let header = div()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .gap(px(10.))
+                .child(head_row)
+                .children(provenance);
             let commands = dialog.commands.iter().map(|(label, command)| {
                 div()
                     .flex()
@@ -2063,13 +2143,20 @@ impl Shell {
             });
             let agree = its.agree(button);
             let details: Vec<_> = details.into_iter().chain(commands).collect();
-            let has_details = !details.is_empty();
-            let text = text.map(|text| text.when(has_details, |text| text.pb(px(8.))));
-            let text = text.map(IntoElement::into_any_element);
-            let body: Vec<_> = text.into_iter().chain(details).collect();
-            (heading.gap(px(8.)), body, agree)
+            (header, caution, details, agree)
         };
+        let is_ready = its.is_ready()
+            && its
+                .review
+                .as_ref()
+                .is_none_or(|review| review.connect_is_ready(self, cx));
         let is_automation_review = is_automation && its.is_review();
+        let has_middle = !body.is_empty()
+            || dialog.field.is_some()
+            || dialog.option.is_some()
+            || its.trouble.is_some()
+            || its.review.as_ref().and_then(|it| it.says(cx)).is_some();
+        let footer_bg = look.pop.blend(look.ink.opacity(0.45));
         let box_ = ui::popup(cx)
             .focus_trap("over", &self.list_focus)
             .key_context("List Dialog")
@@ -2079,20 +2166,44 @@ impl Shell {
                 shell.submit_overlay_dialog(window, cx);
             }))
             .w(width)
-            .p(px(18.))
-            .gap(px(8.))
+            .p_0()
+            .overflow_hidden()
             .max_h(tallest_dialog(top, height))
-            .child(heading)
-            .when(!body.is_empty(), |popup| {
-                popup.child(dialog_body("details", body, &dialog.scroll, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .flex_col()
+                    .px(px(20.))
+                    .pt(px(18.))
+                    .pb(px(14.))
+                    .child(header),
+            )
+            .when_some(caution, |popup, caution| {
+                popup.child(div().flex_none().px(px(20.)).pb(px(12.)).child(caution))
             })
-            .when_some(dialog.field.as_ref(), |popup, field| {
-                let input = ui::input(field).disabled(its.waits);
-                let field = ui_inspector::field(dialog.title.clone(), input);
-                popup.child(field.flex_none().py(px(4.)))
+            .when(has_middle, |popup| {
+                popup.child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .flex_col()
+                        .gap(px(10.))
+                        .px(px(20.))
+                        .pb(px(16.))
+                        .when(!body.is_empty(), |section| {
+                            section.child(dialog_body("details", body, &dialog.scroll, cx))
+                        })
+                        .when_some(dialog.field.as_ref(), |section, field| {
+                            let input = ui::input(field).disabled(its.waits);
+                            let field = ui_inspector::field(dialog.title.clone(), input);
+                            section.child(field.flex_none())
+                        })
+                        .children(dialog.option.as_ref().map(|option| option.render(cx)))
+                        .children(confirmation_says(its, cx)),
+                )
             })
-            .children(dialog.option.as_ref().map(|option| option.render(cx)))
-            .children(confirmation_says(its, cx))
             .child({
                 let suggest = dialog.suggest.as_ref().map(|suggest| {
                     let label = if suggest.waits {
@@ -2110,47 +2221,66 @@ impl Shell {
                         }))
                 });
                 let cancel =
-                    match dialog.other.clone() {
-                        Other::Cancel if is_automation_review => {
-                            let leave = if its.waits || its.is_over() {
-                                "Close"
-                            } else {
-                                "Not now"
-                            };
-                            Some(ui::button("cancel", leave, Weight::Quiet, cx).on_click(
-                                cx.listener(move |shell, _, window, cx| {
-                                    if leave == "Not now" {
-                                        shell.decline_review(window, cx);
-                                    } else {
+                    if let Some(owner) = signing_in_owner {
+                        Some(ui::button("cancel", "Cancel", Weight::Plain, cx).on_click(
+                            cx.listener(move |shell, _, _, cx| {
+                                shell.stop_waiting_for(owner, cx);
+                                cx.notify();
+                            }),
+                        ))
+                    } else {
+                        match dialog.other.clone() {
+                            Other::Cancel if connect_step.is_some() => {
+                                Some(ui::button("cancel", "Later", Weight::Plain, cx).on_click(
+                                    cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
+                                ))
+                            }
+                            Other::Cancel if is_automation_review => {
+                                let leave = if its.waits || its.is_over() {
+                                    "Close"
+                                } else {
+                                    "Not now"
+                                };
+                                Some(ui::button("cancel", leave, Weight::Quiet, cx).on_click(
+                                    cx.listener(move |shell, _, window, cx| {
+                                        if leave == "Not now" {
+                                            shell.decline_review(window, cx);
+                                        } else {
+                                            shell.dismiss(window, cx);
+                                        }
+                                    }),
+                                ))
+                            }
+                            Other::Cancel => {
+                                let leave = if its.waits || its.is_over() {
+                                    "Close"
+                                } else {
+                                    "Cancel"
+                                };
+                                Some(ui::button("cancel", leave, Weight::Plain, cx).on_click(
+                                    cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
+                                ))
+                            }
+                            Other::Page { name, url } => {
+                                Some(ui::button("page", name, Weight::Plain, cx).on_click(
+                                    cx.listener(move |shell, _, window, cx| {
+                                        cx.open_url(url);
                                         shell.dismiss(window, cx);
-                                    }
-                                }),
-                            ))
+                                    }),
+                                ))
+                            }
                         }
-                        Other::Cancel => {
-                            let leave = if its.waits || its.is_over() {
-                                "Close"
-                            } else {
-                                "Cancel"
-                            };
-                            Some(ui::button("cancel", leave, Weight::Plain, cx).on_click(
-                                cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
-                            ))
-                        }
-                        Other::Page { name, url } => Some(
-                            ui::button("page", name, Weight::Plain, cx).on_click(cx.listener(
-                                move |shell, _, window, cx| {
-                                    cx.open_url(url);
-                                    shell.dismiss(window, cx);
-                                },
-                            )),
-                        ),
                     };
                 let confirm = agree.map(|button| {
-                    ui::button("agree", button, Weight::Main, cx)
-                        .when(!its.is_ready(), |button| button.opacity(0.5))
-                        .children(ui_inspector::off(!its.is_ready()))
-                        .children(ui::working(its.waits, Weight::Main, cx))
+                    let weight = if dialog.removes {
+                        Weight::Danger
+                    } else {
+                        Weight::Main
+                    };
+                    ui::button("agree", button, weight, cx)
+                        .when(!is_ready, |button| button.opacity(0.5))
+                        .children(ui_inspector::off(!is_ready))
+                        .children(ui::working(its.waits, weight, cx))
                         .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx)))
                 });
                 let has_suggest = suggest.is_some();
@@ -2164,7 +2294,11 @@ impl Shell {
                         row.justify_end()
                     })
                     .gap(px(8.))
-                    .pt(px(8.));
+                    .px(px(16.))
+                    .py(px(12.))
+                    .border_t_1()
+                    .border_color(look.line)
+                    .bg(footer_bg);
                 if has_suggest {
                     row.children(suggest).child(
                         div()
@@ -2271,6 +2405,7 @@ pub fn dialog_body(
         .id(id)
         .flex()
         .flex_col()
+        .gap(px(10.))
         .flex_grow(1.)
         .min_h_0()
         .mr(-gutter)

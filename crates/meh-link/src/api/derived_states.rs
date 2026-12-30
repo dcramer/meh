@@ -64,6 +64,7 @@ fn could_change_any(news: &News) -> bool {
         | News::HeldMessages { .. }
         | News::HeldAnswers { .. }
         | News::Permission { .. }
+        | News::AwaitedSignIns { .. }
         | News::Starting { .. }
         | News::LeftTheList { .. }
         | News::NotOnTheList { .. }

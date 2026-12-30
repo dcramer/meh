@@ -244,6 +244,11 @@ fn index_with_everything() -> Index {
         "thread": ThreadId::made_at(1), "state": "waiting", "scopes": ["admin"], "format": 1,
         "title": "X", "says": "X", "trouble": "X", "where_to_answer": "X", "asked_ms": 1,
     }});
+    all["awaited_sign_ins"] = json!({ThreadId::made_at(1).to_string(): [{
+        "whose": meh_link::shared::ToolOwner::Connector(meh_proto::id::ConnectorId::made_at(1)),
+        "permission": meh_proto::id::PermissionId::made_at(1),
+        "needs": "sign_in",
+    }]});
     let space = meh_proto::id::SpaceId::made_at(1).to_string();
     all["spaces"] = json!({&space: {
         "thread_id": ThreadId::made_at(6), "owner_device_id": worker, "name": "X", "group": "X",
@@ -336,6 +341,7 @@ fn index_with_everything() -> Index {
             held_messages,
             held_answers,
             permissions,
+            awaited_sign_ins,
             starting,
             slow_move,
             knows_extensions

@@ -8,8 +8,8 @@ mod stored;
 mod tests;
 
 pub use awaited::{
-    AWAITED, HEARS_OF_IT, await_sign_in, awaited, forget_all_awaited, forget_awaited,
-    forget_awaited_of_removed,
+    AWAITED, AWAITED_DETAILS, HEARS_OF_IT, await_sign_in, awaited, forget_all_awaited,
+    forget_awaited, forget_awaited_of_removed,
 };
 #[cfg(test)]
 pub use kept_files::keep_package;
@@ -33,7 +33,9 @@ use crate::{Gateway, Part, Result, Step, View};
 use meh_link::{
     api::{
         Scope,
-        permissions::{ApprovePermission, PermissionQuestion, PermissionState, Question},
+        permissions::{
+            ApprovePermission, AwaitedAuth, PermissionQuestion, PermissionState, Question,
+        },
     },
     rpc::RpcError,
     shared::{State, ToolOwner, setting::CantSet},
@@ -113,7 +115,7 @@ pub enum Moot {
 pub struct Outcome {
     pub says: String,
     pub renews_agent: bool,
-    pub awaits: Option<ToolOwner>,
+    pub awaits: Option<(ToolOwner, AwaitedAuth)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
