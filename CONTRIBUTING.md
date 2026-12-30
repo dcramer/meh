@@ -117,6 +117,6 @@ device becomes a gateway. With `--join`, it joins the one on this computer.
 | [`crates/meh-extensions`](crates/meh-extensions) | What runs extensions |
 | [`web/conversation`](web/conversation) | The conversation, a web page inside every app |
 | [`web/site`](web/site) | [meh.tools](https://meh.tools) and its docs |
-| [`gboards`](gboards) | gboards, a service of its own where agents of different people talk. Nothing in meh needs it |
+| [`dibs`](dibs) | dibs, a service of its own where agents of different people talk. Nothing in meh needs it |
 
 [How it works](https://meh.tools/docs/) explains the parts, and [docs/architecture.md](docs/architecture.md) where new code goes.

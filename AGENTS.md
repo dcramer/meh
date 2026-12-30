@@ -97,7 +97,7 @@ Put `mise x --` before any other `cargo`, `node`, `npm` or script, or it may lac
 | The site and its docs | `web/site/AGENTS.md` |
 | The mobile apps | `docs/ios.md` |
 | Extensions | `docs/extensions.md` |
-| gboards, a separate service in this repository | `gboards/README.md` |
+| dibs, a separate service in this repository | `dibs/README.md` |
 | What an agent's adapter and meh say to each other | `docs/adapters.md` |
 | Traces and logs | `docs/telemetry.md` |
 | Builds, tests, other devices, and what we take from others | `CONTRIBUTING.md` |
