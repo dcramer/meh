@@ -25,6 +25,7 @@ mod sign_ins;
 mod skills;
 mod spaces;
 mod speech;
+mod sync_status;
 mod temp_files;
 mod toasts;
 mod todos;

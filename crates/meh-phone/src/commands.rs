@@ -97,6 +97,7 @@ pub enum Ask {
         device: DeviceId,
     },
     LookAgain,
+    Refresh,
     SeeNotifications,
     ReadNotifications {
         ids: Vec<String>,
@@ -674,6 +675,7 @@ impl Ask {
             | Self::Continue { .. }
             | Self::FindChoices { .. }
             | Self::Jump { .. }
+            | Self::Refresh
             | Self::Skills { .. }
             | Self::ReviewSkill { .. }
             | Self::Usage { .. }

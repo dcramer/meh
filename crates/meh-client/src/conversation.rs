@@ -802,6 +802,17 @@ async fn asks_until_it_answers(link: Link, older: ListTurns) -> Option<TurnPage>
     }
 }
 
+fn resume_from(copy: Option<&Copy>) -> Since {
+    let after = copy.map_or(0, Copy::goes_on_from);
+    let widgets_after = copy
+        .filter(|_| after > 0)
+        .map(|copy| copy.widgets_through.min(after));
+    Since::Newest {
+        after,
+        widgets_after,
+    }
+}
+
 impl<V: View> Conversation<V> {
     pub fn new(view: V, own: Own, copies: ThreadCache) -> (Self, UnboundedReceiver<Came>) {
         let (comes, came) = unbounded_channel();
@@ -1458,11 +1469,7 @@ impl<V: View> Conversation<V> {
         let (kept, saves) = self.serves.copies.open(thread);
         drop(reading);
         self.saves = Some(saves);
-        let after = kept.as_ref().map_or(0, Copy::goes_on_from);
-        let widgets_after = kept
-            .as_ref()
-            .filter(|_| after > 0)
-            .map(|copy| copy.widgets_through.min(after));
+        let since = resume_from(kept.as_ref());
         let was_here = kept.is_some();
         self.serve(link, thread, kept);
         self.waiting = Waiting::Loading;
@@ -1474,13 +1481,17 @@ impl<V: View> Conversation<V> {
         if was_here {
             self.load();
         }
-        self.follow(
-            thread,
-            Since::Newest {
-                after,
-                widgets_after,
-            },
-        );
+        self.follow(thread, since);
+    }
+
+    pub fn resubscribe(&mut self) {
+        let is_followed = self.following.is_some() && self.waiting != Waiting::Gone;
+        let Some(thread) = self.thread().filter(|_| is_followed) else {
+            return;
+        };
+        let since = resume_from(self.lock().copy.as_ref());
+        self.waiting = Waiting::Loading;
+        self.follow(thread, since);
     }
 
     fn serve(&self, link: &Link, thread: ThreadId, copy: Option<Copy>) {

@@ -202,6 +202,7 @@ impl Actor {
         match Link::new(paired, key, self.runtime.clone()) {
             Ok(link) => {
                 self.news = Some(link.follow());
+                self.sync.set_list_outdated(true);
                 self.board.connects(link);
                 if !self.shut_out.is_shut_out() {
                     self.board.recalls();
@@ -286,6 +287,7 @@ impl Actor {
     pub(super) fn told(&mut self, told: Told) {
         if !matches!(told, Told::Reached | Told::News(_)) {
             self.board.is_cut_off();
+            self.sync.set_list_outdated(true);
             self.dirty = true;
             self.sign_ins.is_cut_off();
         }
@@ -333,6 +335,7 @@ impl Actor {
                             self.hand_over_saved();
                         }
                         self.has_synced = true;
+                        self.sync.set_list_outdated(false);
                         self.you.has_a_fresh_list();
                         if self.standing == Standing::Online && was_shut_out {
                             self.tell_standing();

@@ -30,6 +30,7 @@ pub struct Says {
     to: Mutex<BTreeMap<&'static str, VecDeque<Result<Value>>>>,
     said: Notify,
     threads: Mutex<Vec<UnboundedSender<ThreadNews>>>,
+    news: Mutex<Vec<UnboundedSender<Told>>>,
 }
 
 impl Says {
@@ -89,6 +90,16 @@ impl Says {
         }
     }
 
+    pub fn threads_followed(&self) -> usize {
+        self.threads.lock().unwrap().len()
+    }
+
+    pub fn tells_the_thread(&self, news: ThreadNews) {
+        let threads = self.threads.lock().unwrap();
+        let newest = threads.last().expect("a thread is followed");
+        newest.send(news).expect("it's still followed");
+    }
+
     pub fn asked(&self) -> Vec<&'static str> {
         self.asked_for().into_iter().map(|(name, _)| name).collect()
     }
@@ -127,7 +138,9 @@ impl Fake for Gateway {
     }
 
     fn follow(&self) -> UnboundedReceiver<Told> {
-        unreachable!()
+        let (says, news) = unbounded_channel();
+        self.says.news.lock().unwrap().push(says);
+        news
     }
 
     fn follow_thread(&self, _: ThreadId, _: Since) -> UnboundedReceiver<ThreadNews> {
