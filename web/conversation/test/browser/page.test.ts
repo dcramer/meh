@@ -141,6 +141,25 @@ test("a key with several lines keeps them", async () => {
   assert.equal((await givenBy(tab))[0]!.value, lines);
 });
 
+test("a shown key keeps focus for replacement and Enter, then masks in place", async () => {
+  const { tab } = await host.open("needsKey");
+  await tab.run(`${types(KEY)} document.querySelector(".secret .icon-button").click(); typed.focus();`);
+  const paste = (value: string) => tab.run(`
+    const pasted = new DataTransfer();
+    pasted.setData("text/plain", ${JSON.stringify(value)});
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: pasted, cancelable: true }));
+    return document.activeElement.value;
+  `);
+  assert.equal(await paste("one\ntwo"), "one\ntwo");
+  assert.equal(await paste(KEY), KEY);
+  assert.equal(await paste("three\nfour"), "three\nfour");
+  const height = () => tab.run('return document.querySelector(".secret .field").offsetHeight');
+  const before = await height();
+  await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", windowsVirtualKeyCode: 13 });
+  assert.equal((await givenBy(tab))[0]!.value, "three\nfour");
+  assert.equal(await height(), before);
+});
+
 test("changing a key with several lines starts it over, so none are lost unseen", async () => {
   const { tab } = await host.open("needsKey");
   const typed = 'document.querySelector(".secret input")';
