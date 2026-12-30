@@ -3012,16 +3012,17 @@ test("investigations overview uses left-only status icons, age-only says, workfl
   assert.equal(nothingOf(noOrgs)?.title, "No Sentry organizations");
 
   const testDb = await db.open();
+  const current = Date.now();
   const activeItems = [
-    sampleInvItem({ id: "10", title: "Redis timeout storm", workflowStatus: "running", summary: "Tracing command queue", dateUpdated: new Date(now - 20_000).toISOString() }),
-    sampleInvItem({ id: "11", title: "Billing webhook 500s", workflowStatus: "failed", summary: "Unhandled null invoice", projectIds: [305], dateUpdated: new Date(now - 6 * 60_000).toISOString() }),
-    sampleInvItem({ id: "12", title: "Search index lag", workflowStatus: "awaiting_input", summary: "Confirm shard rebalance", dateUpdated: new Date(now - 3 * HOUR).toISOString() }),
-    sampleInvItem({ id: "13", title: "CDN cache miss rate", workflowStatus: "completed", summary: "Header fix verified", dateUpdated: new Date(now - 2 * DAY).toISOString() }),
-    sampleInvItem({ id: "14", title: "Empty input cue", workflowStatus: "awaiting_input", summary: "", summaryDescription: "", sourceType: "alert", trigger: "", dateUpdated: new Date(now - 2 * 60_000).toISOString() }),
-    sampleInvItem({ id: "15", title: "Cancelled check", workflowStatus: "cancelled", summary: "Superseded by newer deploy", dateUpdated: new Date(now - 10 * 60_000).toISOString() }),
+    sampleInvItem({ id: "10", title: "Redis timeout storm", workflowStatus: "running", summary: "Tracing command queue", dateUpdated: new Date(current - 20_000).toISOString() }),
+    sampleInvItem({ id: "11", title: "Billing webhook 500s", workflowStatus: "failed", summary: "Unhandled null invoice", projectIds: [305], dateUpdated: new Date(current - 6 * 60_000).toISOString() }),
+    sampleInvItem({ id: "12", title: "Search index lag", workflowStatus: "awaiting_input", summary: "Confirm shard rebalance", dateUpdated: new Date(current - 3 * HOUR).toISOString() }),
+    sampleInvItem({ id: "13", title: "CDN cache miss rate", workflowStatus: "completed", summary: "Header fix verified", dateUpdated: new Date(current - 2 * DAY).toISOString() }),
+    sampleInvItem({ id: "14", title: "Empty input cue", workflowStatus: "awaiting_input", summary: "", summaryDescription: "", sourceType: "alert", trigger: "", dateUpdated: new Date(current - 2 * 60_000).toISOString() }),
+    sampleInvItem({ id: "15", title: "Cancelled check", workflowStatus: "cancelled", summary: "Superseded by newer deploy", dateUpdated: new Date(current - 10 * 60_000).toISOString() }),
   ];
   const archivedItems = [
-    sampleInvItem({ id: "99", title: "Old migration alert", status: "archived", workflowStatus: "archived", summary: "Completed last week", dateUpdated: new Date(now - 3 * DAY).toISOString() }),
+    sampleInvItem({ id: "99", title: "Old migration alert", status: "archived", workflowStatus: "archived", summary: "Completed last week", dateUpdated: new Date(current - 3 * DAY).toISOString() }),
   ];
   const fixture: InvFixture = {
     orgs: [
