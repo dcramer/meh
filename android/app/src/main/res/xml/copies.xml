@@ -1,3 +1,4 @@
 <paths>
     <cache-path name="copies" path="copies/"/>
+    <cache-path name="camera" path="camera/"/>
 </paths>

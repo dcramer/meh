@@ -149,8 +149,15 @@ enum Thumbnail {
     }
 }
 
+private struct CameraTarget: Identifiable {
+    let id = UUID()
+    let draft: String
+}
+
 struct AttachButton: View {
     let draft: String
+    @State private var cameraTarget: CameraTarget?
+    @State private var asksCamera = false
     @State private var picksPhotos = false
     @State private var picksFiles = false
     @State private var photos: [PhotosPickerItem] = []
@@ -159,6 +166,7 @@ struct AttachButton: View {
 
     var body: some View {
         Menu {
+            if Camera.canTakePhoto { Button("Take photo", action: takePhoto) }
             Button("Photos") { picksPhotos = true }
             Button("Files") { picksFiles = true }
             if UIPasteboard.general.hasImages { Button("Paste picture", action: paste) }
@@ -173,6 +181,15 @@ struct AttachButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Attach files")
         .named("Attach files")
+        .fullScreenCover(item: $cameraTarget) { target in
+            CameraPicker { image in
+                cameraTarget = nil
+                gateway.attach([image], to: target.draft) { Brought.picture($0) }
+            } cancelled: {
+                cameraTarget = nil
+            }
+            .coversToasts()
+        }
         .photosPicker(isPresented: $picksPhotos, selection: $photos, matching: .any(of: [.images, .videos]))
         .fileImporter(isPresented: $picksFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { picked in
             do { take(try picked.get()) } catch { gateway.toast(.failed, error.localizedDescription) }
@@ -181,6 +198,26 @@ struct AttachButton: View {
             let picked = photos
             photos = []
             if !picked.isEmpty { take(picked) }
+        }
+    }
+
+    private func takePhoto() {
+        guard cameraTarget == nil, !asksCamera else { return }
+        if Camera.isDenied {
+            gateway.toast(
+                .cant,
+                "meh can't use the camera.",
+                more: "Check Camera in Settings, under Privacy & Security."
+            )
+            return
+        }
+        let targetDraft = draft
+        asksCamera = true
+        Task {
+            defer { asksCamera = false }
+            if await Camera.ask() == .allowed, draft == targetDraft {
+                cameraTarget = CameraTarget(draft: targetDraft)
+            }
         }
     }
 

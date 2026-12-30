@@ -1,5 +1,7 @@
 import AVFoundation
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 
 #if !targetEnvironment(macCatalyst)
     import VisionKit
@@ -17,6 +19,21 @@ enum Camera {
         #else
             DataScannerViewController.isSupported
         #endif
+    }
+
+    @MainActor
+    static var canTakePhoto: Bool {
+        #if targetEnvironment(macCatalyst)
+            false
+        #else
+            UIImagePickerController.isSourceTypeAvailable(.camera)
+                && UIImagePickerController.availableMediaTypes(for: .camera)?.contains(UTType.image.identifier) == true
+        #endif
+    }
+
+    static var isDenied: Bool {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        return status == .denied || status == .restricted
     }
 
     static func ask() async -> Camera {

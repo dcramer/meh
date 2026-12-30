@@ -586,6 +586,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 ProjectIcons.clear()
                 preferences.edit { remove("lastProject") }
                 java.io.File(context.cacheDir, "copies").deleteRecursively()
+                java.io.File(context.cacheDir, "camera").deleteRecursively()
                 gatewayEpoch++
             }
             "view" -> {

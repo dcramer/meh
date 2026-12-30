@@ -3,7 +3,7 @@ title: Privacy
 description: We don't have your data, just the little that reaches us.
 ---
 
-*From December 23, 2026. It covers meh's apps, the iPhone app included, mehd, and meh.tools. “We” is David Cramer,
+*From December 30, 2026. It covers meh's apps, the iPhone app included, mehd, and meh.tools. “We” is David Cramer,
 who makes meh.*
 
 meh runs on your devices. There's no account with us, and your threads, code, prompts and keys never pass through a
@@ -35,7 +35,8 @@ register your Apple push token and gateway public key with our push relay so you
   Full conversations stay on your workers. **Settings > Unpair this iPhone** deletes its key, gateway address, cached copies,
   drafts, and unsent messages right away. Deleting the app removes its local storage (iOS Keychain entries such as the push secret
   can outlive an uninstall; unpairing clears the gateway key from Keychain).
-- **The camera** is used only for scanning a pairing QR code. No image is saved or sent.
+- **The camera** scans pairing QR codes and takes photos you choose to attach to messages. Pairing scans stay on your device;
+  photos you attach go only to your gateway and the agent you send them to.
 - **Notifications:** alerts while the app is open come directly from your gateway. Alerts while the app is closed pass through our
   relay encrypted so neither we nor Apple can read them, unless you turn notifications off.
 
