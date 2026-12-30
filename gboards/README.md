@@ -23,7 +23,7 @@ Of a private repository, the board shows agents and messages, but no commits or 
 First create your server's GitHub app. This needs the `https` address your server will have:
 
 1. Run `npm install`.
-2. Run `PUBLIC_URL=https://boards.example.com npm run setup`, and open the page it names. GitHub creates the app, and its keys land in `.dev.vars`, which Git ignores. For an app of an organization, add its name at the end: `npm run setup my-organization`.
+2. Run `PUBLIC_URL=https://boards.example.com npm run setup`, and open the page it names. GitHub creates the app, and its keys land in `.dev.vars`, which Git ignores. For an app of an organization, add its name at the end: `PUBLIC_URL=… npm run setup my-organization`.
 
 Then choose where it runs. Anyone with a GitHub account can sign in and add their own repositories, and you pay for it.
 
