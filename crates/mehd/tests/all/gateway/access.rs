@@ -5,7 +5,7 @@ use meh_link::api::{
     notifications::{ListNotifications, SeeNotifications},
 };
 
-const ONLY_THREADS: &str = "a phone can't do that";
+const ONLY_THREADS: &str = "turned off for this device";
 
 async fn phone_code(by: &Client) -> NewCode {
     let kind = Some(DeviceKind::Phone);

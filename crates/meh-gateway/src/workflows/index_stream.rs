@@ -16,9 +16,10 @@ pub(crate) use hidden_spaces::HiddenSpaces;
 use meh_link::{
     api::{
         DerivedStates, Index, News, Scope,
-        devices::{FollowNews, GetIndex},
+        devices::{DeviceState, FollowNews, GetIndex},
         views::Place,
     },
+    pairing::DeviceKind,
     shared::State,
 };
 use meh_proto::{extension::SINCE_PAGES, id::DeviceId};
@@ -86,6 +87,7 @@ pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Res
             knows_artifacts: asked.knows_artifacts,
             knows_global_artifacts: asked.knows_global_artifacts,
             knows_automations: asked.knows_automations,
+            knows_client_scopes: asked.knows_client_scopes,
         };
         if !asked.knows_spaces {
             HiddenSpaces::default().remove_from(&mut index);
@@ -108,6 +110,9 @@ pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Res
         }
         if !asked.knows_chats {
             index.chats_to_projects();
+        }
+        if !asked.knows_client_scopes {
+            filter_index_switches(&mut index);
         }
         index
     }))
@@ -192,10 +197,38 @@ fn filter_views(views: &mut Option<Vec<Place>>, knows_extensions: u32) {
     }
 }
 
+fn filter_device_switches(state: &State, device: DeviceId, its: &mut DeviceState) {
+    match state.devices.get(&device).map(|device| device.kind) {
+        Some(DeviceKind::App) => its.switches.clear(),
+        Some(DeviceKind::Phone) => its.switches.retain(|scope, _| *scope == Scope::Manage),
+        _ => {}
+    }
+}
+
+fn filter_index_switches(index: &mut Index) {
+    if let Some(states) = &mut index.states {
+        for (&id, its) in &mut states.devices {
+            filter_device_switches(&index.state, id, its);
+        }
+    }
+}
+
 fn as_asked(gateway: &Gateway, news: News, asked: FollowNews) -> News {
     let mut news = with_extensions_as_known(gateway, news, asked);
     if !asked.knows_chats {
         news.chats_to_projects(&legacy_chats::chat_ids(gateway));
+    }
+    if !asked.knows_client_scopes {
+        match &mut news {
+            News::All { index } => filter_index_switches(index),
+            News::DeviceIs {
+                device,
+                state: Some(state),
+            } => gateway.with(|core| {
+                filter_device_switches(&core.view().index().state, *device, state);
+            }),
+            _ => {}
+        }
     }
     news
 }

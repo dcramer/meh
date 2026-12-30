@@ -1291,7 +1291,7 @@ pub struct LetTrialRun {
 }
 
 asks_a_thread!(
-    LetTrialRun: POST "/v2/threads/{thread}/trial/run" (thread), App => (),
+    LetTrialRun: POST "/v2/threads/{thread}/trial/run" (thread), Admin => (),
     ThreadCommand: |it| ThreadCommand::LetRun { mark: it.mark }
 );
 

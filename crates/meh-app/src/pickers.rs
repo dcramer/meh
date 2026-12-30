@@ -149,6 +149,9 @@ impl Shell {
             let any = any.into_iter();
             lines.extend(any.map(|line| line.sits(Sits::BelowUntilYouSearch)));
         }
+        if !hub.is_trusted_admin() {
+            return lines;
+        }
         let add = Line {
             icon: Some("plus"),
             ..Line::new("Add a device…", |shell, window, cx| {
@@ -225,13 +228,16 @@ impl Shell {
                 shell.go(At::Settings(Page::Devices), window, cx)
             })
         };
-        let add = Line {
-            icon: Some("plus"),
-            ..Line::new("Add a device", |shell, window, cx| {
-                shell.add_computer(window, cx)
-            })
-        };
-        below(lines, [manage, add])
+        let mut footer = vec![manage];
+        if hub.is_trusted_admin() {
+            footer.push(Line {
+                icon: Some("plus"),
+                ..Line::new("Add a device", |shell, window, cx| {
+                    shell.add_computer(window, cx)
+                })
+            });
+        }
+        below(lines, footer)
     }
 
     pub fn profile_lines(&self, cx: &App) -> Vec<Line> {

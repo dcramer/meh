@@ -214,7 +214,7 @@ async fn all_of_a_click_happens_or_nothing() {
     let desk = desk();
     let phone = desk.phone;
     let why = refused(desk.clicks(phone, &desk.click("chooses", 1)).await);
-    assert!(why.contains("in the desktop app"), "{why}");
+    assert!(why.contains("turned off for this device"), "{why}");
     let looked = desk.clicks(phone, &desk.click("looks", 5)).await;
     assert_eq!(looked.unwrap().did, Did::DID_NOTHING);
     let why = refused(desk.clicks(phone, &desk.click("breaks", 2)).await);

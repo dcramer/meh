@@ -1,5 +1,5 @@
 use super::{
-    join_requests, may_remove, may_settle, may_suspend, pairing, replace,
+    join_requests, may_remove, may_settle, may_suspend, may_turn_scope, pairing, replace,
     signing_in::{make_challenge, sign_in},
 };
 use crate::{
@@ -130,7 +130,7 @@ pub async fn resume_device(gateway: Gateway, caller: Caller, asked: ResumeDevice
 pub async fn turn_scope(gateway: Gateway, caller: Caller, asked: TurnScope) -> Result<()> {
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
-            step.beyond_doubt(&caller)?;
+            may_turn_scope(step, &caller, asked.device)?;
             step.set(&asked)
         })
     })

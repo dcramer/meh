@@ -26,8 +26,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let add = ui::button("add-project-here", "Add project", Weight::Main, cx)
-            .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx)));
+        let can_admin = self.hub.read(cx).may(meh_link::api::Scope::Admin);
+        let add = can_admin.then(|| {
+            ui::button("add-project-here", "Add project", Weight::Main, cx)
+                .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx)))
+        });
         let state = &self.hub.read(cx).index.state;
         let icons = project_icon::all(&state.projects);
         let projects = state.projects.iter();
@@ -76,7 +79,11 @@ impl Shell {
         } else {
             group(rows)
         };
-        let head = Head::new("Projects").action(add).render();
+        let mut head = Head::new("Projects");
+        if let Some(add) = add {
+            head = head.action(add);
+        }
+        let head = head.render();
         [Some(head), search.field, Some(list)]
             .into_iter()
             .flatten()

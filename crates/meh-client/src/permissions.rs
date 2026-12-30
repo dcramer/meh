@@ -86,7 +86,16 @@ impl PermissionRow {
         let has = |scope| app.is_some_and(|app| app.may(scope));
         let can_decline = is_waiting && has(Scope::Operate);
         let has_the_dialog = app.is_some_and(|app| app.kind == DeviceKind::App);
-        let may_approve = match request.may_approve(has) {
+        let scope_result = request.may_approve(has);
+        let has_scope_off = app.is_some_and(|device| {
+            request.scopes.iter().any(|name| {
+                Scope::ALL
+                    .iter()
+                    .find(|scope| scope.name() == name)
+                    .is_some_and(|scope| device.has_off(*scope))
+            })
+        });
+        let may_approve = match scope_result {
             MayApprove::Yes | MayApprove::NeedsANewerApp if !has_the_dialog => {
                 MayApprove::Elsewhere
             }
@@ -95,6 +104,9 @@ impl PermissionRow {
         let where_to_answer = match may_approve {
             MayApprove::Yes | MayApprove::NotNow => None,
             MayApprove::NeedsANewerApp => Some(NEEDS_A_NEWER_APP.to_owned()),
+            MayApprove::Elsewhere if has_the_dialog && has_scope_off => {
+                Some("That's turned off for this device.".to_owned())
+            }
             MayApprove::Elsewhere => Some(where_to_answer.clone()),
         };
         let stage = PermissionStage::from(*state);
@@ -297,19 +309,23 @@ pub fn awaited_rows(
                         (false, Some("This build of meh can't sign in.".to_owned()))
                     } else if has(Scope::Manage) {
                         (true, None)
-                    } else if is_desktop {
+                    } else {
                         (
                             false,
                             Some("You don't have permission to sign in.".to_owned()),
                         )
-                    } else {
-                        (false, Some("Sign in on your computer.".to_owned()))
                     };
                     (format!("Sign in to {name}"), "Sign in", can_act, elsewhere)
                 }
                 AwaitedSignInKind::Key => {
                     let can_act = is_desktop && has(Scope::Admin);
-                    let elsewhere = (!can_act).then(|| "Add a key in the desktop app.".to_owned());
+                    let elsewhere = if can_act {
+                        None
+                    } else if is_desktop {
+                        Some("You don't have permission to add a key.".to_owned())
+                    } else {
+                        Some("Add a key in the desktop app.".to_owned())
+                    };
                     (
                         format!("Add a key for {name}"),
                         "Add a key…",

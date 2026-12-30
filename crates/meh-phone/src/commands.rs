@@ -17,8 +17,9 @@ use meh_client::{
     webview_outbound::ConversationView,
 };
 use meh_link::{
-    api::{Input, ScreenRef, notifications::PushRegistration},
+    api::{Input, Scope, ScreenRef, notifications::PushRegistration},
     shared::{SkillOrigin, ToolOwner},
+    trust_alert::TrustAlert,
 };
 use meh_proto::{
     extension::{ExtensionId, PageId},
@@ -77,6 +78,24 @@ pub enum Ask {
         push: Option<PushRegistration>,
     },
     FallsAsleep,
+    TurnScope {
+        device: DeviceId,
+        scope: Scope,
+        on: bool,
+    },
+    SettleQuestion {
+        device: DeviceId,
+        question: TrustAlert,
+    },
+    SuspendDevice {
+        device: DeviceId,
+    },
+    ResumeDevice {
+        device: DeviceId,
+    },
+    RemoveDevice {
+        device: DeviceId,
+    },
     LookAgain,
     SeeNotifications,
     ReadNotifications {
@@ -725,7 +744,12 @@ impl Ask {
             | Self::OpenSpaceForm { .. }
             | Self::UpdateSpaceForm(_)
             | Self::CloseSpaceForm
-            | Self::CreateSpace => WhileLocked::IsRefused,
+            | Self::CreateSpace
+            | Self::TurnScope { .. }
+            | Self::SettleQuestion { .. }
+            | Self::SuspendDevice { .. }
+            | Self::ResumeDevice { .. }
+            | Self::RemoveDevice { .. } => WhileLocked::IsRefused,
         }
     }
 }

@@ -100,7 +100,7 @@ impl Shell {
         search: &Search,
         width: f32,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
         all.retain(|id| {
             let device = &hub.index.state.devices[id];
@@ -109,8 +109,8 @@ impl Shell {
             let also: Vec<_> = tags.chain([device.group.as_deref()]).collect();
             search.finds(&device.name, &also)
         });
-        if all.is_empty() && search.is_on() {
-            return ui::nothing_found(cx);
+        if all.is_empty() {
+            return None;
         }
         let columns = Columns::for_width(width);
         let mut rows = vec![];
@@ -128,14 +128,16 @@ impl Shell {
                 }
             }
         }
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(titles(columns, cx))
-            .child(group(rows))
-            .into_any_element()
+        Some(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(titles(columns, cx))
+                .child(group(rows))
+                .into_any_element(),
+        )
     }
 
     fn device_row(
@@ -168,8 +170,9 @@ impl Shell {
             about.push("Doesn't run threads".to_owned());
         }
         let about = joined(&about);
+        let can_admin = hub.may(meh_link::api::Scope::Admin);
         let group = device.group.clone().map(|group| ui::tag(group, true, cx));
-        let sign = self.sign(id, &update, cx);
+        let sign = can_admin.then(|| self.sign(id, &update, cx)).flatten();
         let sign = sign.map(|sign| {
             let keep = |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation();
             div()

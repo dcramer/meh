@@ -63,6 +63,7 @@ pub enum AlertKind {
     NeedsYou,
     ToSignIn,
     Finished,
+    AtTheDoor,
     AboutDevice(DeviceId),
 }
 
@@ -95,12 +96,13 @@ fn accepts_alert(
         AlertKind::NeedsYou => prefs.needs_you,
         AlertKind::ToSignIn => {
             let device = view.index().state.devices.get(&id);
-            prefs.needs_you && device.is_some_and(|device| !device.has_off(Scope::Manage))
+            prefs.needs_you && device.is_some_and(|device| device.may(Scope::Manage))
         }
         AlertKind::Finished => prefs.finished,
+        AlertKind::AtTheDoor => kind == DeviceKind::App && may_answer.contains(&id),
         AlertKind::AboutDevice(device) => {
             let is_own_device = may_answer.is_empty() && device == id;
-            kind == DeviceKind::App && (may_answer.contains(&id) || is_own_device)
+            has_screen(kind) && (may_answer.contains(&id) || is_own_device)
         }
     }
 }

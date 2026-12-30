@@ -288,6 +288,22 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun signIn(to: String) = ask("sign_in", "to" to to)
 
+    fun turnScope(device: String, scope: String, on: Boolean) =
+        ask("turn_scope", "device" to device, "scope" to scope, "on" to on)
+
+    fun deviceAction(action: JSONObject) {
+        val device = action.str("device")
+        when (action.str("action")) {
+            "settle" -> {
+                val question = action.str("question")
+                if (question.isNotEmpty()) ask("settle_question", "device" to device, "question" to question)
+            }
+            "suspend" -> ask("suspend_device", "device" to device)
+            "resume" -> ask("resume_device", "device" to device)
+            "remove" -> ask("remove_device", "device" to device)
+        }
+    }
+
     fun openSpaceForm(promote: String? = null) {
         if (promote != null) ask("open_space_form", "promote" to promote)
         else ask("open_space_form")
@@ -699,6 +715,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 pageAsked?.invoke(json("heard" to "open_link", "url" to event.str("url")))
             }
             "sign_in_alert" -> notifications.alertToSignIn(event)
+            "device_alert" -> notifications.alertAboutDevice(event)
             "chatgpt_callback" -> callback = event.str("back")
             "agent_sign_in" -> agentSignIn = event
             "start" -> start = event

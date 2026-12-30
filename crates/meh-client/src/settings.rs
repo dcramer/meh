@@ -13,7 +13,7 @@ use meh_link::{
         profiles::{GroupProfile, RemoveProfile, RenameProfile},
         projects::RemoveProject,
         provider_keys::{TurnKeysAgent, TurnKeysModels},
-        settings::{Change, ChangeSettings, SetHeardAs, SetWord},
+        settings::{Change, ChangeSettings, Grouped, Named, SetHeardAs, SetWord},
         updates::UseChannel,
     },
     shared::{State, setting::CantSet},
@@ -110,6 +110,14 @@ impl From<Change> for Wanted {
             }
             Change::Word { word, on } => Self::SetWord(SetWord { word, on }),
             Change::HeardAs { word, heard, on } => Self::SetHeardAs(SetHeardAs { word, heard, on }),
+            Change::Name {
+                of: Named::Profile(profile),
+                name,
+            } => Self::RenameProfile(RenameProfile { profile, name }),
+            Change::Group {
+                of: Grouped::Profile(profile),
+                group,
+            } => Self::GroupProfile(GroupProfile { profile, group }),
             change => Self::Changes(vec![change]),
         }
     }
@@ -170,8 +178,23 @@ mod tests {
     }
 
     #[test]
-    fn a_switch_shows_at_once_and_only_an_app_may_turn_it() {
-        assert_eq!(TurnScope::SCOPE, Scope::App);
+    fn profile_name_and_group_changes_use_manage_endpoints() {
+        let profile = meh_proto::id::ProfileId::made_at(1);
+        let renamed = Wanted::from(Change::Name {
+            of: Named::Profile(profile),
+            name: "Work".into(),
+        });
+        assert!(matches!(renamed, Wanted::RenameProfile(_)));
+        let grouped = Wanted::from(Change::Group {
+            of: Grouped::Profile(profile),
+            group: Some("eng".into()),
+        });
+        assert!(matches!(grouped, Wanted::GroupProfile(_)));
+    }
+
+    #[test]
+    fn a_switch_shows_at_once_and_only_an_admin_may_turn_it() {
+        assert_eq!(TurnScope::SCOPE, Scope::Admin);
         let device = DeviceId::made_at(1);
         let mut state = State::default();
         let phone = Device::new(
@@ -184,7 +207,15 @@ mod tests {
         for on in [false, true] {
             let turns = Wanted::from(TurnScope { device, scope, on });
             turns.show(&mut state, 1).unwrap();
-            assert_eq!(state.devices[&device].switches(), [(scope, on)].into());
+            assert_eq!(
+                state.devices[&device].switches(),
+                [
+                    (Scope::Operate, true),
+                    (Scope::Manage, on),
+                    (Scope::Admin, false)
+                ]
+                .into()
+            );
         }
     }
 }

@@ -4,11 +4,14 @@ import android.content.Intent
 import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -466,8 +469,9 @@ private fun DeviceScreen(
     openThread: (String) -> Unit
 ) {
     val id = one?.str("id").orEmpty()
-    LaunchedEffect(id) {
-        if (id.isEmpty()) return@LaunchedEffect
+    val isWorker = one?.bool("worker") == true
+    LaunchedEffect(id, isWorker) {
+        if (id.isEmpty() || !isWorker) return@LaunchedEffect
         while (true) {
             gateway.ask("device_load", "device" to id)
             delay(60_000)
@@ -477,9 +481,11 @@ private fun DeviceScreen(
         onDispose { gateway.ask("device_load", "device" to JSONObject.NULL) }
     }
     val state = one?.str("state").orEmpty()
+    val kind = one?.str("kind").orEmpty()
     val status = when {
         one?.bool("you") == true -> "This $device"
         one?.bool("gateway") == true -> "Gateway, ${state.replaceFirstChar { it.lowercase() }}"
+        !isWorker && kind.isNotEmpty() -> if (state.isEmpty()) kind else "$kind, ${state.replaceFirstChar { it.lowercase() }}"
         else -> state
     }
     val load = gateway.deviceLoad?.takeIf { it.str("device") == id }
@@ -499,6 +505,57 @@ private fun DeviceScreen(
         if (one.bool("worker") && load != null) {
             DeviceLoadSection(load, openThread)
         }
+        val switches = one.rows("switches")
+        if (switches.isNotEmpty()) {
+            val canEdit = one.bool("can_change_scopes") && !areOld
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                RowGroup("What it may do") {
+                    for (item in switches) {
+                        val scope = item.str("scope")
+                        val title = item.str("title")
+                        val detail = item.str("detail")
+                        val isOn = item.bool("on")
+                        Box(
+                            Modifier
+                                .then(
+                                    if (canEdit) Modifier.clickable { gateway.turnScope(id, scope, !isOn) }
+                                    else Modifier
+                                )
+                                .clearAndSetSemantics {
+                                    contentDescription = title
+                                    role = Role.Switch
+                                    toggleableState = ToggleableState(isOn)
+                                    stateDescription = if (isOn) "On" else "Off"
+                                }
+                        ) {
+                            Panel {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(title, style = Type.control, color = LocalLook.current.text)
+                                        Text(detail, style = Type.note, color = LocalLook.current.quiet)
+                                    }
+                                    Box(Modifier.alpha(if (canEdit) 1f else 0.5f)) {
+                                        Switch(isOn)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (one.bool("you")) {
+                    Text(
+                        "Change what this $device may do on another admin device.",
+                        Modifier.padding(horizontal = 4.dp),
+                        style = Type.note,
+                        color = LocalLook.current.quiet
+                    )
+                }
+            }
+        }
         val facts = listOf(
             "System" to one.str("system"), "Graphics" to one.str("graphics"), "Version" to one.str("release"),
             "Agents" to one.str("agent_names"), "Tags" to one.strings("tags").joinToString(", ")
@@ -515,12 +572,40 @@ private fun DeviceScreen(
 @Composable
 private fun NeedRow(gateway: Gateway, need: JSONObject, isOld: Boolean) {
     val (words, button) = need.str("words") to need.str("button")
+    val actions = need.rows("actions")
+    var confirmRemove by remember { mutableStateOf<JSONObject?>(null) }
+    confirmRemove?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { confirmRemove = null },
+            title = { Text("Remove this device?") },
+            text = { Text("It's cut off right away. You can add it again later.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    gateway.deviceAction(pending)
+                    confirmRemove = null
+                }) { Text("Remove", color = LocalLook.current.failed) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemove = null }) { Text("Cancel") }
+            }
+        )
+    }
     Panel {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             StateMark(need.str("state"))
             Text(words, Modifier.weight(1f), style = Type.control, color = LocalLook.current.text)
             if (button.isNotEmpty()) {
                 PlainButton(button, "$button, $words", isOn = !isOld) { gateway.signIn(need.str("sign_in")) }
+            } else if (actions.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (action in actions) {
+                        val label = action.str("label")
+                        PlainButton(label, "$label, $words", isOn = !isOld) {
+                            if (action.bool("danger")) confirmRemove = action
+                            else gateway.deviceAction(action)
+                        }
+                    }
+                }
             }
         }
     }

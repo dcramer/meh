@@ -53,12 +53,33 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
                 ..Preview::default()
             }
         }
-        Place::Device(id) => Preview {
-            facts: vec![("State", devices::in_a_word(index.device(id).is).into())],
-            near_is: "Latest threads",
-            near: latest(index, |its| its.worker == id, now),
-            ..Preview::default()
-        },
+        Place::Device(id) => {
+            let its = index.device(id);
+            let is_worker = index.workers.contains_key(&id)
+                || state
+                    .devices
+                    .get(&id)
+                    .is_some_and(|d| d.kind == meh_link::pairing::DeviceKind::Computer);
+            if is_worker {
+                Preview {
+                    facts: vec![("State", devices::in_a_word(its.is).into())],
+                    near_is: "Latest threads",
+                    near: latest(index, |its| its.worker == id, now),
+                    ..Preview::default()
+                }
+            } else {
+                let mut facts = vec![("State", devices::seen(&its, now))];
+                if let Some(info) = index.apps.get(&id)
+                    && !info.system.is_empty()
+                {
+                    facts.push(("System", devices::system_name(&info.system).to_owned()));
+                }
+                Preview {
+                    facts,
+                    ..Preview::default()
+                }
+            }
+        }
         Place::Connector(id) => {
             let connector = state.connectors.get(&id);
             let row = connector.map(|its| connectors::row(index, id, its));

@@ -11,7 +11,7 @@ use crate::{
     GatewayError, Result, Step, View,
     base::Tx,
     shared::{
-        access::{Caller, not_itself},
+        access::{Caller, may_answer, not_itself},
         devices::{is_on, is_the_same_computer, took_the_place_of},
         flags::{self, Raised},
     },
@@ -132,7 +132,18 @@ pub fn may_suspend(step: &Step, caller: &Caller, device: DeviceId) -> Result<()>
 
 pub fn may_settle(step: &Step, caller: &Caller, device: DeviceId) -> Result<()> {
     step.beyond_doubt(caller)?;
-    not_itself(caller.device(), device)
+    not_itself(caller.device(), device)?;
+    if caller.device() != step.own() && !may_answer(step.settings()).contains(&caller.device()) {
+        let why = "only a trusted app or phone with admin access can settle that";
+        return Err(GatewayError::Worker(why.into()));
+    }
+    Ok(())
+}
+
+pub fn may_turn_scope(step: &Step, caller: &Caller, device: DeviceId) -> Result<()> {
+    step.access().not_the_gateway(device)?;
+    not_itself(caller.device(), device)?;
+    step.beyond_doubt(caller)
 }
 
 pub fn may_remove(step: &Step, caller: &Caller, device: DeviceId) -> Result<()> {

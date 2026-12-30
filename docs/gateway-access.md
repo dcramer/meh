@@ -18,13 +18,13 @@ A new way to lock a device out needs a way back that fits these rules.
 
 Each request needs one scope. `Role::scopes` in `meh-gateway/src/shared/access.rs` is the table:
 
-| | `read` | `operate` | `manage` | `admin` | `work` | `app` | `install` | `member` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Desktop app** | Yes | Yes | Yes | Yes | | Yes | Yes | Yes |
-| **Script** | Yes | Can be off | Can be off | Can be off | | | | Yes |
-| **Phone** | Yes | Yes | Can be off | | | | | Yes |
-| **Worker** | | | | | Yes | | | Yes |
-| **The gateway's own device** | Yes | Yes | Yes | Yes | Yes | | Yes | Yes |
+| | `read` | `operate` | `manage` | `admin` | `work` | `install` | `member` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Desktop app** | Yes | Default on | Default on | Default on | | Yes | Yes |
+| **Script** | Yes | Default on | Default on | Default on | | | Yes |
+| **Phone** | Yes | Default on | Default on | Default off | | | Yes |
+| **Worker** | | | | | Yes | | Yes |
+| **The gateway's own device** | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 
 A request's scope goes by the worst it can lead to. Take the first that covers it:
 
@@ -33,19 +33,17 @@ A request's scope goes by the worst it can lead to. Take the first that covers i
 | **`read`** | Seeing what isn't a secret, and what a client says about itself, such as when it rings |
 | **`operate`** | What an agent could do in a thread, starting and cancelling included, and a new project or space. It loses no thread for good |
 | **`manage`** | The accounts, agents, skills and speech words that are there: signing in, installing and updating meh's agents, turning skills on, approving their new versions, and editing names and words for speech to text. It brings no command of its own |
-| **`admin`** | Everything else: whatever runs a command that somebody chose, sends data elsewhere, lets a device in or deletes a thread |
+| **`admin`** | Everything else: whatever runs a command that somebody chose, sends data elsewhere, lets a device in, changes what a client may do, moves the gateway, picks the update channel or deletes a thread |
 | **`work`** | Running threads, over `/link/`, and calling their connectors, over `/mcp` |
-| **`app`** | Choosing the gateway, picking the update channel, letting an extension's program run, and what a client may do. Only for somebody who sees the desktop app |
 | **`install`** | Uploading local builds over `/v2/builds*` |
 | **`member`** | Leaving, updating itself, and the index. A worker sees only its own threads there |
 
 - **The first four stay broad.** Each of the things in `admin` leads to all the others: a connector's command runs as you and can read every
   key. Splitting it would only look safer.
-- **What somebody changed is kept as a list** of these four in `Device.may`, and none that isn't in it is given. A fifth has to say in
+- **What somebody changed is kept as a list** of client scopes in `Device.may`, and none that isn't in it is given. A fifth has to say in
   a database step which of those devices get it. Without a list, a device has what its kind usually has.
 - **Which projects a client sees isn't a scope,** and would be a field of its own.
-- **A phone only manages accounts, approves skills, edits speech words and signs in to what's there,** not devices, files or other
-  settings, since it's easier to lose. It can't say whether a device is yours either.
+- **A phone starts with `admin` off** since it's easier to lose, and any client's `operate`, `manage` and `admin` scopes can be turned on or off. Only trusted interactive apps (desktop or phone) with `admin` on can vouch for new devices or settle trust questions.
 - **A request doesn't compile without a scope.**
 - **What also depends on how things stand** is `beyond_doubt`, `not_itself` or `not_the_gateway`, beside the table.
 - **`meh` is a client,** so on a worker it needs an app's or a script's key. `cli/gateway_client.rs` picks it.

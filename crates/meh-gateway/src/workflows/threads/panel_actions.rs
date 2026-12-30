@@ -139,7 +139,9 @@ fn wants(view: &View, caller: &Caller, (thread, by): (ThreadId, &str), say: Say)
         }
         Say::Choose { choice } => {
             if !view.may(caller, Scope::Admin) {
-                return Err(refused("choose that for the project in the desktop app"));
+                return Err(refused(
+                    "that's turned off for this device. Turn on admin access under Settings, then Devices",
+                ));
             }
             let by = by.to_owned();
             let choice = Some(choice).filter(|choice| *choice != Value::Null);

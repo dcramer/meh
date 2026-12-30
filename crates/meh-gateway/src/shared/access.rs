@@ -23,7 +23,7 @@ use tokio::sync::watch;
 
 const TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 const MOST_TOKENS: usize = 16;
-const TURNED_OFF: &str = "that's turned off for this device. Turn it on in the desktop app, under Settings, then Devices";
+const TURNED_OFF: &str = "that's turned off for this device. Turn it on under Settings, then Devices, on an admin device";
 const NAMES_NO_SCOPE: &str = "nobody may do that, since it doesn't say who may";
 const TICKET_LIFE: Duration = Duration::from_secs(10 * 60);
 
@@ -52,8 +52,10 @@ impl Role {
         match self {
             _ if scopes == [Scope::Work] => "only a worker can take orders",
             Self::Worker => "only a client can do that. This device just runs threads",
-            Self::Phone => "a phone can't do that. Do it in the desktop app",
-            Self::App | Self::Script | Self::Gateway => "only the desktop app can do that",
+            _ if scopes.iter().all(|scope| *scope == Scope::Install) => {
+                "only the desktop app or gateway can upload builds"
+            }
+            Self::Phone | Self::App | Self::Script | Self::Gateway => TURNED_OFF,
         }
     }
 }
@@ -279,7 +281,11 @@ impl Access {
 
     pub fn ends_for_who_is_out(&mut self, settings: &State) {
         let app = self.expecting.as_ref().map(|it| it.app);
-        let may_ask = |app| is_in(settings, app) && self.beyond_doubt(settings, app).is_ok();
+        let may_ask = |app| {
+            is_in(settings, app)
+                && self.beyond_doubt(settings, app).is_ok()
+                && self.may(settings, app, &[Scope::Admin]).is_ok()
+        };
         if !app.is_some_and(may_ask) {
             self.expecting = None;
         }
@@ -384,8 +390,8 @@ impl Access {
                 "a worker is let in with admits_worker"
             )
         };
-        let is_an_app = || self.may(settings, device, &[Scope::App]).is_ok();
-        if E::GOES_ON_IN_A_MOVE && matches!(self.moving, Moving::To(_)) && is_an_app() {
+        let is_an_admin = || self.may(settings, device, &[Scope::Admin]).is_ok();
+        if E::GOES_ON_IN_A_MOVE && matches!(self.moving, Moving::To(_)) && is_an_admin() {
             not_suspended(settings, device)?;
             self.may(settings, device, &[E::SCOPE])?;
         } else {
@@ -422,14 +428,21 @@ impl Access {
 
     pub fn may(&self, settings: &State, device: DeviceId, scopes: &[Scope]) -> Result<()> {
         let role = self.role(settings, device)?;
-        let of_its_kind = scopes.iter().filter(|scope| role.scopes().contains(scope));
-        let of_its_kind: Vec<_> = of_its_kind.collect();
-        let its = settings.devices.get(&device);
-        let is_off = |scope: &Scope| its.is_some_and(|its| its.has_off(*scope));
+        let effective: Vec<_> = scopes.iter().map(|scope| scope.effective()).collect();
+        let of_its_kind: Vec<_> = effective
+            .iter()
+            .copied()
+            .filter(|scope| role.scopes().contains(scope))
+            .collect();
         if of_its_kind.is_empty() {
-            return Err(GatewayError::Worker(role.why_not(scopes).into()));
+            return Err(GatewayError::Worker(role.why_not(&effective).into()));
         }
-        if of_its_kind.into_iter().all(is_off) {
+        if role == Role::Gateway || role == Role::Worker {
+            return Ok(());
+        }
+        let its = settings.devices.get(&device);
+        let is_allowed = |scope: Scope| its.is_some_and(|its| its.may(scope));
+        if !of_its_kind.into_iter().any(is_allowed) {
             return Err(GatewayError::Worker(TURNED_OFF.into()));
         }
         Ok(())
@@ -442,8 +455,12 @@ impl Access {
         self.is_the_gateway()?;
         not_suspended(settings, device)?;
         let role = self.role(settings, device)?;
-        if let Some(never) = scopes.iter().find(|its| !role.scopes().contains(its)) {
-            return Err(GatewayError::Worker(role.why_not(&[*never]).into()));
+        if let Some(never) = scopes
+            .iter()
+            .map(|its| its.effective())
+            .find(|its| !role.scopes().contains(its))
+        {
+            return Err(GatewayError::Worker(role.why_not(&[never]).into()));
         }
         let mut each = scopes.chunks(1);
         each.try_for_each(|scope| self.may(settings, device, scope))
@@ -485,10 +502,7 @@ impl Access {
 }
 
 pub fn may_answer(settings: &State) -> BTreeSet<DeviceId> {
-    let may = settings.devices.iter().filter(|(_, device)| {
-        device.kind == DeviceKind::App && device.concerns.is_empty() && device.suspended.is_none()
-    });
-    may.map(|(id, _)| *id).collect()
+    settings.may_answer()
 }
 
 pub fn not_known() -> GatewayError {

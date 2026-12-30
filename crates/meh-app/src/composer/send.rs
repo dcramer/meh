@@ -33,6 +33,9 @@ const LONG_PASTE: usize = 2_000;
 
 impl Shell {
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.hub.read(cx).may(meh_link::api::Scope::Operate) {
+            return;
+        }
         if self.talks_here().is_some() {
             return self.stop_talking(cx);
         }

@@ -82,8 +82,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let add = ui::button("add-profile", "Add profile", Weight::Main, cx)
-            .on_click(cx.listener(|shell, _, window, cx| shell.add_profile(window, cx)));
+        let can_manage = self.hub.read(cx).may(meh_link::api::Scope::Manage);
+        let add = can_manage.then(|| {
+            ui::button("add-profile", "Add profile", Weight::Main, cx)
+                .on_click(cx.listener(|shell, _, window, cx| shell.add_profile(window, cx)))
+        });
         let profiles = provider_keys::listed(&self.hub.read(cx).index.state).into_iter();
         let mut profiles: Vec<_> = profiles.map(|(id, its)| (id, its.clone())).collect();
         let search = self.search_page(Page::Profiles, profiles.len(), window, cx);
@@ -96,7 +99,11 @@ impl Shell {
             .into_iter()
             .map(|(id, profile)| self.profile_row(id, profile, columns, cx))
             .collect();
-        let mut content = vec![Head::new("Profiles").action(add).render()];
+        let mut head = Head::new("Profiles");
+        if let Some(add) = add {
+            head = head.action(add);
+        }
+        let mut content = vec![head.render()];
         let is_searched = search.is_on();
         content.extend(search.field);
         content.push(if rows.is_empty() && is_searched {

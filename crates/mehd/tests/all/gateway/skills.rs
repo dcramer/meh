@@ -667,7 +667,10 @@ async fn a_client_can_check_now_and_sees_when_skills_were_checked() {
     until(&mut news, &mut index, |index| has_changed(index, "ship")).await;
 
     let phone = access::phone(&remote.net, app).await;
-    for (by, why) in [(&phone, "a phone can't"), (&remote.client, "only a client")] {
+    for (by, why) in [
+        (&phone, "turned off for this device"),
+        (&remote.client, "only a client"),
+    ] {
         assert!(refusal(check(by, None).await).contains(why));
     }
     let trusts = SetSource {
@@ -678,7 +681,7 @@ async fn a_client_can_check_now_and_sees_when_skills_were_checked() {
         off: [].into(),
     };
     let why = refusal(phone.ask(trusts).await);
-    assert!(why.contains("a phone can't"), "{why}");
+    assert!(why.contains("turned off for this device"), "{why}");
 
     repository.how.lock().unwrap().is_gone = true;
     let before = last(&index);

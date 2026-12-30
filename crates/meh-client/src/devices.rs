@@ -194,6 +194,52 @@ pub fn seen(app: &DeviceState, now: u64) -> String {
     }
 }
 
+pub fn client_kind_label(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::App => "Desktop app",
+        DeviceKind::Phone => "Phone",
+        DeviceKind::Script => "Script",
+        DeviceKind::Computer => "Computer",
+        DeviceKind::Unknown => "Client",
+    }
+}
+
+pub fn system_name(system: &str) -> &str {
+    match system {
+        "linux" => "Linux",
+        "macos" => "macOS",
+        "windows" => "Windows",
+        "ios" => "iOS",
+        "android" => "Android",
+        other => other,
+    }
+}
+
+pub fn scope_words(scope: meh_link::api::Scope) -> Option<(&'static str, &'static str)> {
+    use meh_link::api::Scope;
+    match scope {
+        Scope::Operate => Some((
+            "Start and answer threads",
+            "Its agents can do what you can, unless they're in a sandbox",
+        )),
+        Scope::Manage => Some((
+            "Manage accounts and skills",
+            "Profiles, sign-ins, and which skills are on",
+        )),
+        Scope::Admin => Some((
+            "Change devices and settings",
+            "Also connectors and extensions. It can let in others that may do everything",
+        )),
+        Scope::Read
+        | Scope::Work
+        | Scope::App
+        | Scope::Install
+        | Scope::Member
+        | Scope::Ticket
+        | Scope::Anyone => None,
+    }
+}
+
 pub fn in_a_word(is: DeviceIs) -> &'static str {
     match is {
         DeviceIs::Online => "Online",

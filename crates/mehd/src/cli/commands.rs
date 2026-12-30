@@ -159,6 +159,14 @@ pub enum Device {
         #[arg(help = "Don't ask first", long)]
         yes: bool,
     },
+    #[command(about = "Turn a client scope (operate, manage, admin) on or off")]
+    Scope {
+        device: String,
+        #[arg(help = "Which scope: operate, manage or admin")]
+        scope: String,
+        #[arg(help = "on or off")]
+        state: String,
+    },
 }
 
 #[derive(Subcommand)]

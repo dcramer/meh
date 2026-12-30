@@ -73,6 +73,16 @@ impl Shell {
     }
 
     pub fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if !self.hub.read(cx).may(meh_link::api::Scope::Operate) {
+            return div()
+                .w_full()
+                .px(px(16.))
+                .py(px(12.))
+                .flex()
+                .justify_center()
+                .child(ui::quiet("This device can't start or answer threads.", cx))
+                .into_any_element();
+        }
         if let Some(thread) = self.expired(cx) {
             return self.render_goes_on(thread, cx);
         }

@@ -15,14 +15,14 @@ pub struct CouldBeAt {
     pub addresses: Vec<String>,
 }
 
-endpoint!(CheckGateway: POST "/v2/devices/{device}/check-gateway" (device), App => CouldBeAt);
+endpoint!(CheckGateway: POST "/v2/devices/{device}/check-gateway" (device), Admin => CouldBeAt);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MoveGateway {
     pub to: DeviceId,
 }
 
-endpoint!(MoveGateway: POST "/v2/gateway/move" (), App => Moved);
+endpoint!(MoveGateway: POST "/v2/gateway/move" (), Admin => Moved);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlowMove {
@@ -34,7 +34,7 @@ pub struct SlowMove {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CancelMove {}
 
-endpoint!(CancelMove: POST "/v2/gateway/cancel-move" (), App => () {
+endpoint!(CancelMove: POST "/v2/gateway/cancel-move" (), Admin => () {
     const GOES_ON_IN_A_MOVE: bool = true;
 });
 
@@ -52,14 +52,14 @@ pub struct Expected {
     pub ticket: Hidden,
 }
 
-endpoint!(ExpectGateway: POST "/v2/gateway/expect" (), App => Expected);
+endpoint!(ExpectGateway: POST "/v2/gateway/expect" (), Admin => Expected);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MoveOut {
     pub expected: Expected,
 }
 
-endpoint!(MoveOut: POST "/v2/gateway/out" (), App => Moved);
+endpoint!(MoveOut: POST "/v2/gateway/out" (), Admin => Moved);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendGateway {
@@ -80,7 +80,7 @@ pub struct JoinGateway {
     pub code: Hidden,
 }
 
-endpoint!(JoinGateway: POST "/v2/gateway/join" (), App => DeviceId);
+endpoint!(JoinGateway: POST "/v2/gateway/join" (), Admin => DeviceId);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettleMove {

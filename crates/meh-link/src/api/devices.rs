@@ -54,6 +54,8 @@ pub struct GetIndex {
     pub knows_global_artifacts: bool,
     #[serde(default)]
     pub knows_automations: bool,
+    #[serde(default)]
+    pub knows_client_scopes: bool,
 }
 
 impl GetIndex {
@@ -66,6 +68,7 @@ impl GetIndex {
         knows_artifacts: true,
         knows_global_artifacts: true,
         knows_automations: true,
+        knows_client_scopes: true,
     };
 }
 
@@ -89,6 +92,8 @@ pub struct FollowNews {
     pub knows_global_artifacts: bool,
     #[serde(default)]
     pub knows_automations: bool,
+    #[serde(default)]
+    pub knows_client_scopes: bool,
 }
 
 impl FollowNews {
@@ -101,6 +106,7 @@ impl FollowNews {
         knows_artifacts: true,
         knows_global_artifacts: true,
         knows_automations: true,
+        knows_client_scopes: true,
     };
 }
 

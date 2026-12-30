@@ -188,7 +188,11 @@ impl Shell {
         let rows = rows.map(|it| self.render_connector_line(it, window, cx));
         let rows: Vec<_> = rows.collect();
 
-        let mut head = Head::new("Connectors").action(self.add_your_own(cx));
+        let can_admin = self.hub.read(cx).may(meh_link::api::Scope::Admin);
+        let mut head = Head::new("Connectors");
+        if can_admin {
+            head = head.action(self.add_your_own(cx));
+        }
         if has_none {
             let words = "Give your agents more tools. Add a connector once, and they have it on every device.";
             head = head.about(ui::quiet(words, cx));

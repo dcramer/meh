@@ -41,7 +41,6 @@ relays![
     FetchFromPort,
     InterruptThread,
     KeepThread,
-    LetTrialRun,
     ListPanels,
     ListScreens waits FOR_SOMETHING_NEW,
     LookInFolder,
@@ -54,6 +53,12 @@ relays![
     UseScreen,
     WatchFolder waits FOR_SOMETHING_NEW,
 ];
+
+impl ThreadRelay for LetTrialRun {
+    fn needs_beyond_doubt(&self) -> bool {
+        true
+    }
+}
 
 impl ThreadRelay for GiveSecret {
     fn needs_its_agent(&self) -> bool {
@@ -71,6 +76,7 @@ impl ThreadRelay for ActOnSuggestion {
 
 pub fn routes() -> Routes {
     relays()
+        .relay::<LetTrialRun, _>()
         .relay::<ActOnSuggestion, _>()
         .relay::<GiveSecret, _>()
         .on(reading::list_threads)

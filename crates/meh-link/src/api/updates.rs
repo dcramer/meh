@@ -162,7 +162,7 @@ pub struct UseChannel {
     pub channel: Channel,
 }
 
-endpoint!(UseChannel: POST "/v2/updates/channel" (), App => ());
+endpoint!(UseChannel: POST "/v2/updates/channel" (), Admin => ());
 
 impl Setting for UseChannel {
     fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {

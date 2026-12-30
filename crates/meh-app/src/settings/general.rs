@@ -18,16 +18,17 @@ const DEBUG_REPORT: &str = "debug-report";
 
 impl Shell {
     pub fn render_general(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![
-            Head::new("General").render(),
-            self.render_this_app(cx),
-            section(
+        let can_admin = self.hub.read(cx).may(meh_link::api::Scope::Admin);
+        let mut content = vec![Head::new("General").render(), self.render_this_app(cx)];
+        if can_admin {
+            content.push(section(
                 "Your threads",
                 [self.habitat_row(HabitatOf::Everything, cx)],
-            ),
-            self.render_telemetry(cx),
-            self.render_about(cx),
-        ]
+            ));
+            content.push(self.render_telemetry(cx));
+        }
+        content.push(self.render_about(cx));
+        content
     }
 
     fn render_this_app(&self, cx: &mut Context<Self>) -> AnyElement {

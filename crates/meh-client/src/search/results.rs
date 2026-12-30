@@ -310,9 +310,16 @@ fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
         Place::AddComputer,
         Place::Keys,
     ];
-    let devices = index.workers.keys().copied();
-    let devices = devices.filter(|id| state.devices.contains_key(id));
-    let devices = devices.map(|id| (Place::Device(id), "Device", ""));
+    let devices = state.devices.iter().map(|(&id, device)| {
+        let label = if index.workers.contains_key(&id)
+            || device.kind == meh_link::pairing::DeviceKind::Computer
+        {
+            "Device"
+        } else {
+            crate::devices::client_kind_label(device.kind)
+        };
+        (Place::Device(id), label, "")
+    });
     let connectors = state.connectors.keys().copied();
     let connectors = connectors.map(|id| (Place::Connector(id), "Connector", ""));
     let skills = skills::sources(index).into_iter();

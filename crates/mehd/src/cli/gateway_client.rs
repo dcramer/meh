@@ -229,6 +229,10 @@ impl Reach {
         self.way.own
     }
 
+    pub fn caller(&self) -> DeviceId {
+        self.way.paired.device
+    }
+
     pub fn knows_every_device(&self) -> bool {
         !self.way.only_runs_threads
     }

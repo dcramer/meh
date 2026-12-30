@@ -11,9 +11,9 @@ use crate::{
 use meh_daemon_common::{config, formatting};
 use meh_link::{
     api::{
-        Diagnosis,
+        Diagnosis, Scope,
         devices::{DeviceIs, DeviceState, GetReport},
-        members::{RemoveDevice, ResumeDevice, SuspendDevice},
+        members::{RemoveDevice, ResumeDevice, SuspendDevice, TurnScope},
     },
     pairing::DeviceKind,
 };
@@ -82,7 +82,57 @@ pub async fn run(what: Option<Device>, out: Out) -> Result<()> {
             out.say(format!("Removed {name}. To use it again, {again}"));
             out.data(&json!({"device": id, "removed": true}));
         }
+        Some(Device::Scope {
+            device,
+            scope,
+            state,
+        }) => {
+            let on = parse_on_off(&state)?;
+            set_scope(&reach, &device, &scope, on, out).await?;
+        }
     }
+    Ok(())
+}
+
+fn parse_on_off(state: &str) -> Result<bool> {
+    match state.trim().to_ascii_lowercase().as_str() {
+        "on" | "true" => Ok(true),
+        "off" | "false" => Ok(false),
+        other => Err(CliError::usage(format!(
+            "expected 'on' or 'off', got '{other}'"
+        ))),
+    }
+}
+
+fn parse_scope(name: &str) -> Result<Scope> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "operate" => Ok(Scope::Operate),
+        "manage" => Ok(Scope::Manage),
+        "admin" => Ok(Scope::Admin),
+        other => Err(CliError::usage(format!(
+            "unknown scope '{other}'. Choose one of: operate, manage, admin"
+        ))),
+    }
+}
+
+async fn set_scope(reach: &Reach, wanted: &str, scope: &str, on: bool, out: Out) -> Result<()> {
+    let scope = parse_scope(scope)?;
+    let (id, device) = reach.any_device(wanted)?;
+    let name = &device.name;
+    if !device.kind.is_client() {
+        let why = format!("{name} runs threads, so it has no client permissions to change");
+        return Err(CliError::refused(why));
+    }
+    reach
+        .change(TurnScope {
+            device: id,
+            scope,
+            on,
+        })
+        .await?;
+    let state = if on { "on" } else { "off" };
+    out.say(format!("Turned {} {state} for {name}.", scope.name()));
+    out.data(&json!({"device": id, "scope": scope.name(), "on": on}));
     Ok(())
 }
 
@@ -99,9 +149,20 @@ pub fn say(its: &DeviceState, now: u64) -> String {
     }
 }
 
+fn kind_label(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::Computer => "computer",
+        DeviceKind::App => "app",
+        DeviceKind::Phone => "phone",
+        DeviceKind::Script => "script",
+        DeviceKind::Unknown => "unknown",
+    }
+}
+
 fn list(reach: &Reach, tag: Option<&str>, out: Out) {
     let (mut rows, mut data) = (vec![], vec![]);
     let tag = tag.map(str::to_lowercase);
+    let this = reach.own().unwrap_or_else(|| reach.caller());
     for (&id, info) in &reach.index.workers {
         let tags = reach.index.tags_of(id);
         if tag.as_ref().is_some_and(|tag| !tags.contains(tag)) {
@@ -134,13 +195,72 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
             group.clone().unwrap_or_default(),
         ]);
         data.push(json!({
-            "device": id, "name": name, "is": its.is, "online": its.is_online(),
+            "device": id, "name": name, "kind": "computer", "worker": true,
+            "is": its.is, "online": its.is_online(),
             "suspended": its.is == DeviceIs::Suspended, "gone_ms": its.seen_ms,
             "running": running, "tags": tags, "group": group, "gateway": is_gateway,
-            "this": reach.own() == Some(id), "release": info.update.release, "system": info.system,
+            "this": id == this,
+            "release": info.update.release, "system": info.system,
             "problems": its.problems, "update": info.update.next, "load": load,
             "short_of": its.short_of,
         }));
+    }
+    if tag.is_none() {
+        let mut clients: Vec<_> = reach
+            .index
+            .state
+            .devices
+            .iter()
+            .filter(|(id, device)| {
+                **id != reach.gateway()
+                    && device.kind != DeviceKind::Computer
+                    && !reach.index.workers.contains_key(id)
+            })
+            .collect();
+        clients.sort_by_key(|(_, device)| device.name.to_lowercase());
+        for (&id, device) in clients {
+            let its = reach.index.device(id);
+            let app = reach.index.apps.get(&id);
+            let status = match (its.is, its.seen_ms) {
+                (DeviceIs::Online, _) => "connected".to_owned(),
+                (DeviceIs::Suspended, _) => "blocked".to_owned(),
+                (DeviceIs::Offline, Some(ms)) => {
+                    format!("seen {}", formatting::relative_time(ms, now_ms()))
+                }
+                _ => String::new(),
+            };
+            let allowed: Vec<_> = Scope::CLIENT_SWITCHES
+                .into_iter()
+                .filter(|&scope| device.may(scope))
+                .map(Scope::name)
+                .collect();
+            let scopes = if allowed.is_empty() {
+                "read-only".to_owned()
+            } else {
+                allowed.join(", ")
+            };
+            let release = app.map(|info| info.release.clone()).unwrap_or_default();
+            let system = app.map(|info| info.system.clone()).unwrap_or_default();
+            rows.push(vec![
+                device.name.clone(),
+                status,
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                scopes,
+                kind_label(device.kind).to_owned(),
+                release.clone(),
+                String::new(),
+            ]);
+            data.push(json!({
+                "device": id, "name": device.name, "kind": kind_label(device.kind),
+                "worker": false, "is": its.is, "online": its.is_online(),
+                "suspended": its.is == DeviceIs::Suspended, "seen_ms": its.seen_ms,
+                "gateway": false, "this": id == this,
+                "release": release, "system": system, "switches": its.switches,
+            }));
+        }
     }
     match &tag {
         Some(tag) if rows.is_empty() => out.say(format!("No device is tagged {tag}.")),

@@ -236,7 +236,7 @@ pub fn findings_for_thread(
         return vec![];
     }
     let can_dismiss = device.may(Scope::Operate);
-    let can_manage = device.kind == DeviceKind::App && device.may(Scope::Admin);
+    let can_manage = device.may(Scope::Admin);
 
     all_findings(index)
         .into_iter()

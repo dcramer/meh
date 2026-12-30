@@ -280,6 +280,7 @@ async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
                 knows_artifacts: false,
                 knows_global_artifacts: false,
                 knows_automations: false,
+                knows_client_scopes: false,
             },
         )
         .await
@@ -313,6 +314,7 @@ async fn an_older_app_gets_only_default_pages_in_views_while_api_19_gets_all() {
                 knows_artifacts: false,
                 knows_global_artifacts: false,
                 knows_automations: false,
+                knows_client_scopes: false,
             },
         );
         let News::State {
@@ -962,4 +964,74 @@ async fn an_older_app_without_global_artifacts_capability_sees_global_omitted_an
             summary: None
         } if artifact == id
     ));
+}
+
+#[tokio::test]
+async fn older_clients_only_see_the_switches_they_expect() {
+    let bench = Bench::new();
+    let laptop = crate::test_harness::joins(&bench.gateway, 20, "macbook", DeviceKind::App);
+    let phone = crate::test_harness::joins(&bench.gateway, 21, "iphone", DeviceKind::Phone);
+    let caller = bench.gateway.lets_in(laptop, &[Scope::Member]).unwrap();
+
+    let old_index = get_index(
+        bench.gateway.clone(),
+        caller.clone(),
+        GetIndex {
+            knows_client_scopes: false,
+            ..GetIndex::OURS
+        },
+    )
+    .await
+    .unwrap();
+    assert!(old_index.device(laptop).switches.is_empty());
+    assert_eq!(
+        old_index
+            .device(phone)
+            .switches
+            .keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        [Scope::Manage]
+    );
+
+    let new_index = get_index(bench.gateway.clone(), caller, GetIndex::OURS)
+        .await
+        .unwrap();
+    assert_eq!(
+        new_index
+            .device(laptop)
+            .switches
+            .keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        [Scope::Operate, Scope::Manage, Scope::Admin]
+    );
+    assert_eq!(
+        new_index
+            .device(phone)
+            .switches
+            .keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        [Scope::Operate, Scope::Manage, Scope::Admin]
+    );
+
+    let news = News::DeviceIs {
+        device: laptop,
+        state: Some(Box::new(new_index.device(laptop).into_owned())),
+    };
+    let filtered = as_asked(
+        &bench.gateway,
+        news,
+        FollowNews {
+            knows_client_scopes: false,
+            ..FollowNews::OURS
+        },
+    );
+    match filtered {
+        News::DeviceIs {
+            state: Some(state), ..
+        } => assert!(state.switches.is_empty()),
+        other => panic!("unexpected news: {other:?}"),
+    }
 }

@@ -205,6 +205,8 @@ pub struct PushAlert {
     pub badge: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
 }
 
 impl PushAlert {

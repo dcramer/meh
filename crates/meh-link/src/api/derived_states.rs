@@ -164,7 +164,22 @@ impl Index {
 
     pub fn expect(&mut self, state: State, now_ms: u64) {
         let is_told = self.states.is_some();
-        let now = |index: &Self| DerivedStates::of(index, now_ms).with_marks_of(index);
+        let kept_switches: BTreeMap<_, _> = self
+            .states
+            .as_ref()
+            .into_iter()
+            .flat_map(|all| &all.devices)
+            .map(|(id, state)| (*id, state.switches.keys().copied().collect::<Vec<_>>()))
+            .collect();
+        let now = |index: &Self| {
+            let mut states = DerivedStates::of(index, now_ms).with_marks_of(index);
+            for (id, allowed) in &kept_switches {
+                if let Some(device) = states.devices.get_mut(id) {
+                    device.switches.retain(|scope, _| allowed.contains(scope));
+                }
+            }
+            states
+        };
         let before = is_told.then(|| now(self));
         self.state = state;
         let changes = before.map(|before| before.becomes(now(self)));

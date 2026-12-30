@@ -169,6 +169,7 @@ pub fn build_push_alert(
                 choices,
                 badge,
                 sign_in: None,
+                device: None,
             };
             Some((all, collapse_id, alert))
         }
@@ -195,6 +196,42 @@ pub fn build_push_alert(
                 choices: vec![],
                 badge,
                 sign_in: Some(id),
+                device: None,
+            };
+            Some((vec![], collapse_id, alert))
+        }
+        News::DeviceAlert { device, about } => {
+            let name = index.state.device_name(*device);
+            let (title, text) = match about {
+                meh_link::trust_alert::TrustAlert::Joined => (
+                    format!("{name} joined"),
+                    "If it isn't yours, remove it in Settings.".to_owned(),
+                ),
+                meh_link::trust_alert::TrustAlert::CopiedKey => (
+                    format!("{name}'s key is in two places"),
+                    "Two devices use it. Block it in Settings.".to_owned(),
+                ),
+                meh_link::trust_alert::TrustAlert::Outdated => (
+                    format!("{name} needs an update"),
+                    "It takes no new work until then.".to_owned(),
+                ),
+                meh_link::trust_alert::TrustAlert::Unknown => (
+                    format!("{name} needs a look"),
+                    "Open meh to see why.".to_owned(),
+                ),
+            };
+            let collapse_id = safe_collapse(&format!("device-{device}-{}", about.name()));
+            let alert = PushAlert {
+                thread: collapse_id.clone(),
+                why: "needs_you".to_owned(),
+                title: Some(title),
+                text,
+                threads: vec![],
+                question: None,
+                choices: vec![],
+                badge,
+                sign_in: None,
+                device: Some(device.to_string()),
             };
             Some((vec![], collapse_id, alert))
         }

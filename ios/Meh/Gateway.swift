@@ -218,10 +218,26 @@ struct SpeechWord: Codable, Identifiable, Equatable, Sendable {
     var id: String { word }
 }
 
+struct ClientSwitch: Codable, Hashable, Sendable {
+    let scope: String
+    let title: String
+    let detail: String
+    let on: Bool
+}
+
+struct DeviceAction: Codable, Hashable, Sendable {
+    let label: String
+    let action: String
+    let device: String
+    let question: String?
+    let danger: Bool?
+}
+
 struct DeviceInfo: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let icon: String
+    let kind: String?
     let gateway: Bool
     let you: Bool
     let state: String
@@ -229,6 +245,8 @@ struct DeviceInfo: Codable, Identifiable, Equatable, Sendable {
     let isShort: Bool
     let mark: RowState?
     let needs: [DeviceNeed]
+    let switches: [ClientSwitch]?
+    let canChangeScopes: Bool?
     let online: Bool
     let worker: Bool
     let agents: [String]
@@ -244,6 +262,7 @@ struct DeviceNeed: Codable, Hashable, Sendable {
     let state: RowState
     let signIn: String?
     let button: String?
+    let actions: [DeviceAction]?
 }
 
 struct ProfileDevice: Codable, Identifiable, Equatable, Sendable {
@@ -325,6 +344,8 @@ struct Todo: Codable, Identifiable, Equatable, Sendable {
     let signIn: String?
     let inBrowser: Bool
     let canWait: Bool
+    let actions: [DeviceAction]?
+    let openDevices: Bool?
     let proof: [Proof]?
     var id: String { key }
 }
@@ -609,6 +630,7 @@ final class Gateway {
     @ObservationIgnored var pageAsked: ((PageAsk) -> Void)?
     @ObservationIgnored var alerted: ((Alert) -> Void)?
     @ObservationIgnored var signInAlerted: ((_ to: String, _ title: String) -> Void)?
+    @ObservationIgnored var deviceAlerted: ((_ device: String, _ title: String, _ text: String) -> Void)?
 
     @ObservationIgnored private let exports = Exports()
     @ObservationIgnored private var phone: OpaquePointer?
@@ -1148,6 +1170,10 @@ final class Gateway {
             }
         case "sign_in_alert":
             if let to = said["to"] as? String, let title = said["title"] as? String { signInAlerted?(to, title) }
+        case "device_alert":
+            if let device = said["device"] as? String, let title = said["title"] as? String {
+                deviceAlerted?(device, title, said["text"] as? String ?? "")
+            }
         case "chatgpt_callback":
             if let back = said["back"] as? String {
                 chatGptCallback = back
@@ -1517,6 +1543,27 @@ final class Gateway {
 
     func putOff(_ key: String) {
         tell(["ask": "put_off", "key": key])
+    }
+
+    func turnScope(device: String, scope: String, on: Bool) {
+        tell(["ask": "turn_scope", "device": device, "scope": scope, "on": on])
+    }
+
+    func deviceAction(_ action: DeviceAction) {
+        switch action.action {
+        case "settle":
+            if let question = action.question {
+                tell(["ask": "settle_question", "device": action.device, "question": question])
+            }
+        case "suspend":
+            tell(["ask": "suspend_device", "device": action.device])
+        case "resume":
+            tell(["ask": "resume_device", "device": action.device])
+        case "remove":
+            tell(["ask": "remove_device", "device": action.device])
+        default:
+            break
+        }
     }
 
     func stopSignIn() {

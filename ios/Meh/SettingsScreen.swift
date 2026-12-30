@@ -332,6 +332,23 @@ struct DeviceScreen: View {
                         if device.worker, let load {
                             DeviceLoadSection(load: load, openThread: openThread)
                         }
+                        let switches = device.switches ?? []
+                        if !switches.isEmpty {
+                            let canEdit = (device.canChangeScopes ?? false) && !gateway.devicesAreOld
+                            VStack(alignment: .leading, spacing: 8) {
+                                RowGroup(title: "What it may do") {
+                                    ForEach(switches, id: \.scope) { item in
+                                        ClientSwitchRow(deviceId: device.id, item: item, canEdit: canEdit)
+                                    }
+                                }
+                                if device.you {
+                                    Text("Change what this \(Platform.device) may do on another admin device.")
+                                        .font(.note)
+                                        .foregroundStyle(look.quiet)
+                                        .padding(.horizontal, 4)
+                                }
+                            }
+                        }
                         let facts = self.facts(of: device)
                         if !facts.isEmpty {
                             RowGroup(title: "Details") {
@@ -350,13 +367,16 @@ struct DeviceScreen: View {
             }
         }
         .background(look.ink)
-        .task(id: id) {
+        .task(id: "\(id)-\(device?.worker ?? false)") {
+            guard device?.worker == true else { return }
             while !Task.isCancelled {
                 gateway.tell(["ask": "device_load", "device": id])
                 try? await Task.sleep(for: .seconds(60))
             }
         }
-        .onDisappear { gateway.tell(["ask": "device_load", "device": NSNull()]) }
+        .onDisappear {
+            gateway.tell(["ask": "device_load", "device": NSNull()])
+        }
     }
 
     private func note(of device: DeviceInfo) -> String {
@@ -368,8 +388,13 @@ struct DeviceScreen: View {
 
     private func status(of device: DeviceInfo) -> String {
         if device.you { return "This \(Platform.device)" }
-        guard device.gateway else { return device.state }
-        return "Gateway, \(device.state.prefix(1).lowercased() + device.state.dropFirst())"
+        if device.gateway {
+            return "Gateway, \(device.state.prefix(1).lowercased() + device.state.dropFirst())"
+        }
+        if !device.worker, let kind = device.kind, !kind.isEmpty {
+            return device.state.isEmpty ? kind : "\(kind), \(device.state.prefix(1).lowercased() + device.state.dropFirst())"
+        }
+        return device.state
     }
 
     private func facts(of device: DeviceInfo) -> [(label: String, value: String)] {
@@ -646,12 +671,55 @@ private struct ProfileRow: View {
     }
 }
 
-private struct NeedRow: View {
-    let need: DeviceNeed
+private struct ClientSwitchRow: View {
+    let deviceId: String
+    let item: ClientSwitch
+    let canEdit: Bool
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     var body: some View {
+        Button {
+            if canEdit {
+                gateway.turnScope(device: deviceId, scope: item.scope, on: !item.on)
+            }
+        } label: {
+            Panel {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title)
+                            .font(.control)
+                            .foregroundStyle(look.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(item.detail)
+                            .font(.note)
+                            .foregroundStyle(look.quiet)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Switch(isOn: item.on)
+                        .opacity(canEdit ? 1 : 0.5)
+                }
+            }
+        }
+        .buttonStyle(Press())
+        .disabled(!canEdit)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.title)
+        .accessibilityValue(item.on ? "On" : "Off")
+        .named(item.title)
+    }
+}
+
+private struct NeedRow: View {
+    let need: DeviceNeed
+    @State private var confirmRemove: DeviceAction?
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let actions = need.actions ?? []
         Panel {
             HStack(spacing: 12) {
                 StateMark(state: need.state)
@@ -665,9 +733,36 @@ private struct NeedRow: View {
                         PlainButton(words: button, name: "\(button), \(need.words)") { gateway.signIn(to) }
                             .accessibilityLabel("\(button), \(need.words)")
                             .disabled(gateway.devicesAreOld)
+                    } else if !actions.isEmpty {
+                        HStack(spacing: 8) {
+                            ForEach(actions, id: \.self) { action in
+                                PlainButton(words: action.label, name: "\(action.label), \(need.words)") {
+                                    if action.danger == true {
+                                        confirmRemove = action
+                                    } else {
+                                        gateway.deviceAction(action)
+                                    }
+                                }
+                                .disabled(gateway.devicesAreOld)
+                            }
+                        }
                     }
                 }
             }
+        }
+        .alert("Remove this device?", isPresented: Binding(
+            get: { confirmRemove != nil },
+            set: { if !$0 { confirmRemove = nil } }
+        )) {
+            Button("Remove", role: .destructive) {
+                if let action = confirmRemove {
+                    gateway.deviceAction(action)
+                }
+                confirmRemove = nil
+            }
+            Button("Cancel", role: .cancel) { confirmRemove = nil }
+        } message: {
+            Text("It's cut off right away. You can add it again later.")
         }
     }
 }

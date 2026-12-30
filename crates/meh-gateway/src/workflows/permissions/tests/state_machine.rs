@@ -259,7 +259,7 @@ async fn only_somebody_with_every_scope_may_say_yes_but_anybody_who_operates_may
     assert!(
         why.unwrap_err()
             .to_string()
-            .contains("a phone can't do that")
+            .contains("turned off for this device")
     );
     assert_eq!(office.state(id), Some(PermissionState::Waiting));
     office.says_no(id).unwrap();

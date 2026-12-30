@@ -65,14 +65,17 @@ fn what_each_kind_of_device_may() {
                 "read", "operate", "manage", "admin", "app", "install", "member",
             ][..],
         ),
-        (script, &["read", "operate", "manage", "admin", "member"]),
+        (
+            script,
+            &["read", "operate", "manage", "admin", "app", "member"],
+        ),
         (phone, &["read", "operate", "manage", "member"]),
         (worker, &["work", "member"]),
         (unknown, &[]),
         (
             access.own(),
             &[
-                "read", "operate", "manage", "admin", "work", "install", "member",
+                "read", "operate", "manage", "admin", "work", "app", "install", "member",
             ],
         ),
     ] {
@@ -125,12 +128,7 @@ fn while_it_moves_only_workers_links_and_the_gateway_before_get_in() {
     assert!(!is_in(&access, worker, Scope::Member));
     assert!(!is_in(&access, app, Scope::Read));
     let [script, phone] = [1, 2].map(|at| those[at]);
-    for (device, may) in [
-        (app, true),
-        (script, false),
-        (phone, false),
-        (worker, false),
-    ] {
+    for (device, may) in [(app, true), (script, true), (phone, false), (worker, false)] {
         let cancels = access.admits_to::<CancelMove>(&settings.0, Authenticated(device));
         assert_eq!(cancels.is_ok(), may);
         let follows = access.admits_to::<FollowNews>(&settings.0, Authenticated(device));
@@ -193,6 +191,12 @@ fn a_ticket_is_for_one_gateway_and_one_move() {
     access.ends_for_who_is_out(&settings.0);
     assert!(access.takes_from(before, &ticket).is_err(), "also halfway");
     settings.device(app).concerns.clear();
+
+    let ticket = access.expect(app, before);
+    settings.device(app).turn(Scope::Admin, false);
+    access.ends_for_who_is_out(&settings.0);
+    assert!(!access.expects(&ticket), "admin was turned off");
+    settings.device(app).turn(Scope::Admin, true);
 
     let ticket = access.expect(app, before);
     assert!(access.takes_from(before, &ticket).is_err(), "nothing came");
@@ -261,9 +265,14 @@ fn whats_turned_off_is_refused_until_its_on_again() {
     for (device, off, left) in [
         (phone, Scope::Manage, &["read", "operate", "member"][..]),
         (
+            app,
+            Scope::Admin,
+            &["read", "operate", "manage", "install", "member"],
+        ),
+        (
             script,
             Scope::Operate,
-            &["read", "manage", "admin", "member"],
+            &["read", "manage", "admin", "app", "member"],
         ),
         (
             script,
@@ -281,18 +290,27 @@ fn whats_turned_off_is_refused_until_its_on_again() {
         assert_eq!(settings.device(device).may, None, "as usual again");
         access.may(&settings.0, device, &[off]).unwrap();
     }
-    let kinds_own = why(access.may(&settings.0, phone, &[Scope::Admin]));
-    assert_ne!(kinds_own, TURNED_OFF, "a phone never has it");
+    let phone_admin = why(access.may(&settings.0, phone, &[Scope::Admin]));
+    assert_eq!(phone_admin, TURNED_OFF);
+    settings.device(phone).turn(Scope::Admin, true);
+    access.may(&settings.0, phone, &[Scope::Admin]).unwrap();
+    access.may(&settings.0, phone, &[Scope::App]).unwrap();
+    settings.device(phone).turn(Scope::Admin, false);
+    assert_eq!(
+        settings.device(phone).may,
+        None,
+        "phone defaults back to admin off"
+    );
     for (device, scope) in [
-        (app, Scope::Admin),
         (worker, Scope::Work),
         (access.own(), Scope::Admin),
+        (app, Scope::Member),
         (phone, Scope::Member),
         (script, Scope::Member),
     ] {
         settings.device(device).may = Some(BTreeSet::new());
         let may = access.may(&settings.0, device, &[scope]);
-        may.expect("a list says nothing about that");
+        may.expect("a list says nothing about fixed scopes");
     }
     let from_before = ["read", "operate"].map(str::to_owned);
     settings.device(script).may = Some(from_before.into());

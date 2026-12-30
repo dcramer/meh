@@ -1226,7 +1226,11 @@ async fn a_tried_server_starts_only_once_somebody_at_the_app_agreed_to_exactly_t
         assert!(trial.agrees_as(other, mark.clone()).await.is_err());
     }
     let by_nobody = remote.local_device.let_run(thread, &mark, None).await;
-    assert!(by_nobody.unwrap_err().contains("only you"));
+    assert!(
+        by_nobody
+            .unwrap_err()
+            .contains("only a trusted admin device")
+    );
     let why = trial.agrees_as(&remote.app, "0f".into()).await;
     assert!(why.unwrap_err().contains("it changed while you looked"));
     assert!(!trial.has_agreed() && trial.who().await.is_err());

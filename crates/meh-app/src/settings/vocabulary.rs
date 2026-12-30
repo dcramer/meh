@@ -39,6 +39,7 @@ impl Shell {
     }
 
     pub fn render_words(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let can_manage = self.hub.read(cx).may(meh_link::api::Scope::Manage);
         let words = self.hub.read(cx).index.state.words.clone();
         let mut words: Vec<_> = words.into_iter().collect();
         words.sort_by_key(|(word, _)| word.to_lowercase());
@@ -49,10 +50,15 @@ impl Shell {
                 cx,
             ))
             .render();
-        let adds = self.render_add_word(window, cx);
+        let adds = can_manage.then(|| self.render_add_word(window, cx));
         let words = words.iter().map(|(word, of)| self.word_row(word, of, cx));
-        let rows: Vec<_> = [adds].into_iter().chain(words).collect();
-        vec![head, group(rows)]
+        let rows: Vec<_> = adds.into_iter().chain(words).collect();
+        let body = if rows.is_empty() {
+            ui::quiet("No words added yet.", cx).into_any_element()
+        } else {
+            group(rows)
+        };
+        vec![head, body]
     }
 
     fn render_add_word(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -113,7 +119,12 @@ impl Shell {
     }
 
     fn word_row(&self, word: &str, of: &VocabularyEntry, cx: &mut Context<Self>) -> Stateful<Div> {
+        let can_manage = self.hub.read(cx).may(meh_link::api::Scope::Manage);
         let own = of.heard_as.iter().enumerate().map(|(n, heard)| {
+            let tag = ui::tag(heard.clone(), true, cx);
+            if !can_manage {
+                return tag;
+            }
             let id = SharedString::from(format!("stop-replacing-{word}-{n}"));
             let label = format!("Stop replacing {heard} with {word}");
             let change = Change::HeardAs {
@@ -123,30 +134,32 @@ impl Shell {
             };
             let off = ui::tag_off(id, label, cx)
                 .on_click(cx.listener(move |shell, _, _, cx| shell.change(change.clone(), cx)));
-            ui::tag(heard.clone(), true, cx).pr(px(3.)).child(off)
+            tag.pr(px(3.)).child(off)
         });
         let title = format!("What does it write instead of {word}?");
         let of_word = word.to_owned();
-        let add = ui::add_tag(
-            SharedString::from(format!("replace-{word}")),
-            format!("Replace something with {word}"),
-            cx,
-        )
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            let word = of_word.clone();
-            let run = move |shell: &mut Self, heard, _: &mut Window, cx: &mut Context<Self>| {
-                let word = word.clone();
-                shell.changes_words(
-                    Change::HeardAs {
-                        word,
-                        heard,
-                        on: true,
-                    },
-                    cx,
-                )
-            };
-            shell.ask_for(title.clone(), "", "Replace", run, window, cx);
-        }));
+        let add = can_manage.then(|| {
+            ui::add_tag(
+                SharedString::from(format!("replace-{word}")),
+                format!("Replace something with {word}"),
+                cx,
+            )
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                let word = of_word.clone();
+                let run = move |shell: &mut Self, heard, _: &mut Window, cx: &mut Context<Self>| {
+                    let word = word.clone();
+                    shell.changes_words(
+                        Change::HeardAs {
+                            word,
+                            heard,
+                            on: true,
+                        },
+                        cx,
+                    )
+                };
+                shell.ask_for(title.clone(), "", "Replace", run, window, cx);
+            }))
+        });
         let replaces = div()
             .flex()
             .flex_wrap()
@@ -154,19 +167,23 @@ impl Shell {
             .gap(px(4.))
             .child(ui::quiet("Replaces", cx).mr(px(4.)))
             .children(own)
-            .child(add);
+            .children(add);
         let label = format!("Remove {word}");
         let change = Change::Word {
             word: word.to_owned(),
             on: false,
         };
         let id = SharedString::from(format!("remove-{word}"));
-        let remove = ui::icon_button(id, "x", label, &self.holes, cx)
-            .on_click(cx.listener(move |shell, _, _, cx| shell.change(change.clone(), cx)));
-        Row::new(word.to_owned())
+        let remove = can_manage.then(|| {
+            ui::icon_button(id, "x", label, &self.holes, cx)
+                .on_click(cx.listener(move |shell, _, _, cx| shell.change(change.clone(), cx)))
+        });
+        let row = Row::new(word.to_owned())
             .a_thing()
-            .below([replaces.into_any_element()])
-            .control(remove)
-            .render(cx)
+            .below([replaces.into_any_element()]);
+        match remove {
+            Some(remove) => row.control(remove).render(cx),
+            None => row.render(cx),
+        }
     }
 }

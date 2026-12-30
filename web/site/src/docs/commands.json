@@ -57,6 +57,31 @@
       ]
     },
     {
+      "name": "device scope",
+      "about": "Turn a client scope (operate, manage, admin) on or off",
+      "args": [
+        {
+          "name": "device",
+          "required": true,
+          "multiple": false,
+          "help": ""
+        },
+        {
+          "name": "scope",
+          "required": true,
+          "multiple": false,
+          "help": "Which scope: operate, manage or admin"
+        },
+        {
+          "name": "state",
+          "required": true,
+          "multiple": false,
+          "help": "on or off"
+        }
+      ],
+      "flags": []
+    },
+    {
       "name": "status",
       "about": "See how this device is doing, and what's wrong. The same as meh alone",
       "args": [],

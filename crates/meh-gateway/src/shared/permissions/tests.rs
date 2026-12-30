@@ -156,7 +156,7 @@ fn a_yes_needs_every_scope_of_its_action() {
     };
     for refused in approvals(phone) {
         let why = refused.unwrap_err().to_string();
-        assert!(why.contains("a phone can't do that"), "{why}");
+        assert!(why.contains("turned off for this device"), "{why}");
     }
     assert_eq!(approvals(laptop).map(Result::unwrap), [laptop, laptop]);
 }
@@ -249,12 +249,20 @@ fn what_a_device_can_never_do_is_said_before_whats_turned_off() {
     };
     let caller = gateway.lets_in(phone, &[Scope::Operate]).unwrap();
     bench.edits(turns_off_manage).unwrap();
-    let whys = [[Scope::Manage, Scope::Admin], [Scope::Admin, Scope::Manage]].map(|scopes| {
+    let whys = [
+        [Scope::Manage, Scope::Install],
+        [Scope::Install, Scope::Manage],
+    ]
+    .map(|scopes| {
         let why = gateway.with(|core| core.view().admits_all(&caller, &scopes));
         why.unwrap_err().to_string()
     });
     assert_eq!(whys[0], whys[1]);
-    assert!(whys[0].contains("a phone can't do that"), "{}", whys[0]);
+    assert!(
+        whys[0].contains("only the desktop app or gateway"),
+        "{}",
+        whys[0]
+    );
 }
 
 #[test]

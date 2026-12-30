@@ -33,7 +33,7 @@ impl Shell {
     pub fn waiting_at_the_door<'a>(&self, cx: &'a App) -> &'a [Waiting] {
         let hub = self.hub.read(cx);
         match hub.status {
-            Status::Online => &hub.board.index.waiting,
+            Status::Online if hub.is_trusted_admin() => &hub.board.index.waiting,
             _ => &[],
         }
     }

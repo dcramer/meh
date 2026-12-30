@@ -88,6 +88,22 @@ class Notifications(private val gateway: Gateway) {
         center.notify("sign-in $to", 0, note.build())
     }
 
+    fun alertAboutDevice(event: JSONObject) {
+        if (!isAllowed || gateway.isShutOut || gateway.lock.active) return
+        val device = event.str("device")
+        val body = event.str("text")
+        val route = Intent(context, AnswerActivity::class.java).setData(Uri.parse("meh://notifications"))
+        val note = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(R.drawable.notification)
+            .setContentTitle(event.str("title").ifBlank { "meh" })
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(action(route))
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        center.notify("device $device ${event.str("title").hashCode()}", 0, note.build())
+    }
+
     fun alert(event: JSONObject) {
         if (!isAllowed || gateway.isShutOut) return
         val threads = event.strings("threads")

@@ -2,40 +2,17 @@ use super::joined;
 use crate::{
     rows::{Head, Row, group, section},
     shell::Shell,
-    ui,
+    ui, ui_inspector,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::devices;
 use meh_link::{
-    api::{Scope, devices::DeviceState, members::TurnScope},
-    pairing::DeviceKind,
+    api::{devices::DeviceState, members::TurnScope},
+    release::{self, BuildNumber},
     shared::Device,
 };
 use meh_proto::id::DeviceId;
-
-fn words(scope: Scope) -> Option<(&'static str, &'static str)> {
-    match scope {
-        Scope::Operate => Some((
-            "Start and answer threads",
-            "Its agents can do what you can, unless they're in a sandbox",
-        )),
-        Scope::Manage => Some((
-            "Manage accounts and skills",
-            "Profiles, sign-ins, and which skills are on",
-        )),
-        Scope::Admin => Some((
-            "Change devices and settings",
-            "Also connectors and extensions. It can let in others that may do everything",
-        )),
-        Scope::Read
-        | Scope::Work
-        | Scope::App
-        | Scope::Install
-        | Scope::Member
-        | Scope::Ticket
-        | Scope::Anyone => None,
-    }
-}
 
 impl Shell {
     pub(super) fn render_client(
@@ -43,41 +20,105 @@ impl Shell {
         id: DeviceId,
         device: &Device,
         its: &DeviceState,
-        more: Stateful<Div>,
+        more: Option<Stateful<Div>>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let hub = self.hub.read(cx);
+        let is_own = id == hub.device;
+        let can_edit_scopes = !is_own && hub.is_trusted_admin();
         let suspended = self.suspended(id, cx);
-        let kind = match device.kind {
-            DeviceKind::Script => "Script",
-            _ => "Phone",
-        };
-        let is_known = self.hub.read(cx).index.apps.contains_key(&id) && suspended.is_none();
+        let kind = devices::client_kind_label(device.kind);
+        let is_known = hub.index.apps.contains_key(&id) && suspended.is_none();
         let seen = is_known.then(|| devices::seen(its, meh_client::now_ms()));
-        let about = joined(&[kind.to_owned(), seen.unwrap_or_default()]);
+        let about = if is_own {
+            "This app".to_owned()
+        } else {
+            joined(&[kind.to_owned(), seen.unwrap_or_default()])
+        };
+        let app_info = hub.index.apps.get(&id).cloned();
         let head = Head::new(device.name.clone())
             .below(self.at, &cx.weak_entity(), cx)
-            .about(ui::quiet(about, cx))
-            .action(more);
+            .about(ui::quiet(about, cx));
+        let head = match more {
+            Some(more) => head.action(more),
+            None => head,
+        };
         let asks = self.asks_here(cx).into_iter().filter(|it| it.device == id);
         let mut waiting: Vec<_> = asks.map(|it| self.ask_row(it, cx)).collect();
         waiting.extend(suspended.map(|why| self.suspended_row(id, why, cx)));
-        let switches = its.switches.iter().filter_map(|(&scope, &on)| {
-            let (name, detail) = words(scope)?;
-            let switch =
-                ui::switch(name, name, on, cx).on_click(cx.listener(move |shell, _, _, cx| {
-                    let turned = TurnScope {
-                        device: id,
-                        scope,
-                        on: !on,
-                    };
-                    shell.change(turned, cx)
-                }));
-            Some(Row::new(name).detail(detail).control(switch).render(cx))
-        });
-        let switches: Vec<_> = switches.collect();
+        let switches: Vec<_> = its
+            .switches
+            .iter()
+            .filter_map(|(&scope, &on)| {
+                let (name, detail) = devices::scope_words(scope)?;
+                let switch = ui::switch(name, name, on, cx)
+                    .when(!can_edit_scopes, |switch| {
+                        switch
+                            .opacity(0.5)
+                            .cursor_default()
+                            .children(ui_inspector::off(true))
+                    })
+                    .when(can_edit_scopes, |switch| {
+                        switch.on_click(cx.listener(move |shell, _, _, cx| {
+                            let turned = TurnScope {
+                                device: id,
+                                scope,
+                                on: !on,
+                            };
+                            shell.change(turned, cx)
+                        }))
+                    });
+                Some(Row::new(name).detail(detail).control(switch).render(cx))
+            })
+            .collect();
+        let mut details = vec![];
+        let system = app_info
+            .as_ref()
+            .map(|info| info.system.as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| is_own.then_some(std::env::consts::OS));
+        if let Some(system) = system {
+            details.push(
+                Row::new("System")
+                    .state(devices::system_name(system).to_owned(), cx)
+                    .render(cx),
+            );
+        }
+        let (release, build) = match (is_own, app_info.as_ref()) {
+            (true, _) => (release::VERSION, Some(BuildNumber::own())),
+            (false, Some(info)) => (info.release.as_str(), info.number),
+            (false, None) => ("", None),
+        };
+        if !release.is_empty() {
+            details.push(
+                Row::new("Version")
+                    .state(release::title_and_build(release, build), cx)
+                    .render(cx),
+            );
+        }
         let mut content = vec![head.render()];
         content.extend((!waiting.is_empty()).then(|| group(waiting)));
-        content.extend((!switches.is_empty()).then(|| section("What it may do", switches)));
+        if !switches.is_empty() {
+            let section = section("What it may do", switches);
+            if is_own {
+                content.push(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(section)
+                        .child(ui::quiet(
+                            "Change what this app may do on another admin device.",
+                            cx,
+                        ))
+                        .into_any_element(),
+                );
+            } else {
+                content.push(section);
+            }
+        }
+        content.extend((!details.is_empty()).then(|| section("Details", details)));
         content
     }
 }

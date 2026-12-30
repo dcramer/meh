@@ -11,7 +11,7 @@ use meh_daemon_common::{
     formatting::error_string,
     mcp_servers::{self, ServerConfig},
 };
-use meh_link::{api::worker_rpc, pairing::DeviceKind};
+use meh_link::api::worker_rpc;
 use meh_proto::{
     event::EventKind,
     extension::{
@@ -355,8 +355,12 @@ impl LocalDevice {
     ) -> Result<(), String> {
         let state = self.state();
         let device = device.and_then(|device| state.devices.get(&device));
-        if device.is_none_or(|device| device.kind != DeviceKind::App) {
-            return Err("only you can agree to that, in the desktop app".to_owned());
+        if device.is_none_or(|device| {
+            device.suspended.is_some()
+                || !device.concerns.is_empty()
+                || (!device.may(meh_link::api::Scope::Admin) && device.gateway.is_none())
+        }) {
+            return Err("only a trusted admin device can agree to that".to_owned());
         }
         let _changing = self.0.trials.changing.lock().await;
         let trying = self.worker().summary(thread).map_err(error_string)?.trying;

@@ -18,7 +18,7 @@ use meh_client::{
     activity::Asked,
     link::Link,
     load_trace::{LoadTrace, Screen},
-    search::{Found, Is, Looking, Typed, groups},
+    search::{Found, Is, Looking, Typed},
     sidebar::Place,
     space_icon, spaces,
 };
@@ -224,11 +224,27 @@ impl Shell {
     }
 
     pub fn jump_lines(&self, typed: &str, cx: &App) -> Vec<Line> {
-        let index = &self.hub.read(cx).index;
+        let hub = self.hub.read(cx);
+        let index = &hub.index;
+        let can_operate = hub.may(meh_link::api::Scope::Operate);
+        let can_admin = hub.may(meh_link::api::Scope::Admin);
         let search = self.looking();
         let nothing = Looking::default();
         let looking = search.map_or(&nothing, |search| &search.looking);
-        let groups = groups(index, typed, looking, &self.pages(cx), meh_client::now_ms());
+        let groups = meh_client::search::groups_of(
+            index,
+            typed,
+            looking,
+            &self.pages(cx),
+            meh_client::now_ms(),
+            |place| match place {
+                Place::NewThread | Place::NewChat | Place::NewSpace | Place::NewProject => {
+                    can_operate
+                }
+                Place::AddProject | Place::AddComputer => can_admin,
+                _ => true,
+            },
+        );
         let lines = groups.into_iter().flat_map(|group| {
             let found = group.found.into_iter();
             let found = found.map(|found| self.found_line(found, cx));

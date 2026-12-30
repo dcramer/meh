@@ -47,6 +47,25 @@ pub fn view(
         let to = signs_in_to(&row);
         let there = in_browser.map(|connector| SignInTo::Connector { connector });
         let is_in_browser = to.is_some() && to == there;
+        let actions = match row.whats.as_slice() {
+            [What::Device { device, about }] => {
+                crate::devices::question_actions(index, own, *device, *about)
+            }
+            _ => vec![],
+        };
+        let can_answer_in_settings = actions.is_empty()
+            && !row.whats.is_empty()
+            && row.whats.iter().all(|what| {
+                matches!(
+                    what,
+                    What::Device {
+                        about: meh_link::trust_alert::TrustAlert::Joined
+                            | meh_link::trust_alert::TrustAlert::CopiedKey,
+                        ..
+                    }
+                )
+            })
+            && index.may_answer.contains(&own);
         json!({
             "key": row.key,
             "words": if is_in_browser { IN_THE_BROWSER } else { &row.words },
@@ -55,6 +74,8 @@ pub fn view(
             "sign_in": to.map(sign_ins::id),
             "in_browser": is_in_browser,
             "can_wait": row.can_wait(),
+            "actions": actions,
+            "open_devices": can_answer_in_settings,
             "proof": history.zip(row.copied_key()).map(|(all, of)| all.copied_key(of, now)),
         })
     });

@@ -33,6 +33,10 @@ pub trait Relay<To>: Endpoint {
         false
     }
 
+    fn needs_beyond_doubt(&self) -> bool {
+        false
+    }
+
     fn device(&self, view: &View) -> Result<DeviceId>;
 
     fn what(self) -> GatewayRequest;
@@ -74,6 +78,10 @@ pub trait ThreadRelay: AsksAThread<Command: Asks<Reply: Says<Self::Answer>>> {
     fn needs_its_agent(&self) -> bool {
         false
     }
+
+    fn needs_beyond_doubt(&self) -> bool {
+        false
+    }
 }
 
 pub struct ToThread;
@@ -83,6 +91,10 @@ impl<R: ThreadRelay> Relay<ToThread> for R {
 
     fn goes_again() -> bool {
         R::METHOD.is_idempotent()
+    }
+
+    fn needs_beyond_doubt(&self) -> bool {
+        ThreadRelay::needs_beyond_doubt(self)
     }
 
     fn device(&self, view: &View) -> Result<DeviceId> {
@@ -160,7 +172,13 @@ pub async fn relayed<R, To>(gateway: Gateway, caller: Caller, asked: R) -> Resul
 where
     R: Relay<To>,
 {
-    let device = gateway.with(|core| asked.device(&core.view()))?;
+    let device = gateway.with(|core| {
+        let view = core.view();
+        if asked.needs_beyond_doubt() {
+            view.beyond_doubt(caller.device())?;
+        }
+        asked.device(&view)
+    })?;
     let what = asked.what();
     let told = match R::goes_again() {
         true => tells_again_if_cut_off(&gateway, &caller, device, what, R::WAITS).await,

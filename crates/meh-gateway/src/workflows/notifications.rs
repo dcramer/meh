@@ -154,8 +154,7 @@ fn log_what_happened(core: &mut Core) {
 fn send_join_request_alerts(core: &mut Core, now_ms: u64) {
     let mut view = core.view();
     for device in members::unnotified_join_requests(&view) {
-        let about = AlertKind::AboutDevice(device);
-        if let Some(app) = notifications::pick_alert_target(&view, now_ms, about) {
+        if let Some(app) = notifications::pick_alert_target(&view, now_ms, AlertKind::AtTheDoor) {
             members::mark_join_request_notified(&mut view, device);
             tracing::info!(%app, "told an app to ring for a device at the door");
             view.tell(app, News::DoorAlert { device });

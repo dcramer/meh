@@ -96,7 +96,7 @@ fn place(index: Option<&Index>, of: sidebar::Place, can_operate: bool) -> Option
                 .unwrap_or("Artifact");
             json!({"artifact": id, "name": name})
         }
-        sidebar::Place::NewThread => json!({"new_thread": true}),
+        sidebar::Place::NewThread if can_operate => json!({"new_thread": true}),
         sidebar::Place::NewSpace if can_operate => json!({"new_space": true}),
         sidebar::Place::Settings(Page::General) => json!({"settings": "Settings"}),
         sidebar::Place::Settings(
@@ -477,11 +477,21 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         listed.is_some_and(|listed| spaces::is_hidden(index, listed.target))
     };
     let can_open: BTreeSet<_> = index.state.once_for_each_key().map(|(id, _)| *id).collect();
-    let can_operate = index
-        .state
-        .devices
-        .get(&own)
-        .is_some_and(|device| device.may(Scope::Operate));
+    let own_may = |scope: Scope| {
+        let scope = scope.effective();
+        index.state.devices.get(&own).map_or_else(
+            || {
+                meh_link::pairing::DeviceKind::Phone
+                    .default_scopes()
+                    .contains(&scope)
+                    || meh_link::pairing::DeviceKind::Phone
+                        .fixed_scopes()
+                        .contains(&scope)
+            },
+            |device| device.may(scope),
+        )
+    };
+    let can_operate = own_may(Scope::Operate);
     let can_create_space = can_operate && spaces::can_create(index);
     let threads: serde_json::Map<String, Value> = index
         .threads
@@ -551,7 +561,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     let projects: Vec<_> = projects
         .map(|(id, name)| json!({"id": id, "name": name}))
         .collect();
-    let manages = !index.device(own).has_off(Scope::Manage);
+    let manages = own_may(Scope::Manage);
     let profiles = profiles::list(index);
     let groups = placement::groups(&index.state);
     let agent_choices = profiles::agent_choices(&index.state);
@@ -700,6 +710,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         "devices_say": as_of.clone().unwrap_or_else(|| crate::devices::online(index)),
         "devices_are_old": as_of.is_some(),
         "manages": manages,
+        "can_operate": can_operate,
         "can_create_space": can_create_space,
         "words": words,
         "profiles": profiles,

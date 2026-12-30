@@ -169,6 +169,22 @@ pub fn alert(index: &Index, news: &News) -> Option<Value> {
             let to = sign_ins::id(*to);
             Some(json!({"heard": "sign_in_alert", "to": to, "title": row.words()}))
         }
+        News::DeviceAlert { device, about } => {
+            let name = index.state.device_name(*device);
+            let title = meh_client::device_alerts::line(
+                meh_client::device_alerts::About::Concern(*about),
+                &[name],
+            );
+            let text = meh_client::device_alerts::advice(
+                meh_client::device_alerts::About::Concern(*about),
+            );
+            Some(json!({
+                "heard": "device_alert",
+                "device": device,
+                "title": title,
+                "text": text,
+            }))
+        }
         _ => None,
     }
 }
@@ -203,5 +219,27 @@ mod tests {
             .next_rings_sync()
             .expect("resyncs after reconnect/unpair");
         assert_eq!(after_forget, quiet_sent);
+    }
+
+    #[test]
+    fn device_alert_emits_a_dedicated_device_alert_event() {
+        let mut index = Index::default();
+        let device = meh_proto::id::DeviceId::made_at(5);
+        index.state.devices.insert(
+            device,
+            meh_link::shared::Device::new(
+                "MacBook".into(),
+                meh_link::pairing::DeviceKind::App,
+                meh_link::keys::DeviceKey::generate().public(),
+            ),
+        );
+        let news = News::DeviceAlert {
+            device,
+            about: meh_link::trust_alert::TrustAlert::Joined,
+        };
+        let said = alert(&index, &news).unwrap();
+        assert_eq!(said["heard"], "device_alert");
+        assert_eq!(said["device"], json!(device));
+        assert_eq!(said["title"], "MacBook joined");
     }
 }

@@ -924,8 +924,35 @@ impl AppState {
         self.notified.insert(tag, vec![]);
     }
 
+    pub fn may(&self, scope: meh_link::api::Scope) -> bool {
+        let scope = scope.effective();
+        self.board
+            .index
+            .state
+            .devices
+            .get(&self.device)
+            .map_or_else(
+                || {
+                    DeviceKind::App.default_scopes().contains(&scope)
+                        || DeviceKind::App.fixed_scopes().contains(&scope)
+                },
+                |device| device.may(scope),
+            )
+    }
+
+    pub fn is_trusted_admin(&self) -> bool {
+        self.may(meh_link::api::Scope::Admin)
+            && self
+                .board
+                .index
+                .state
+                .devices
+                .get(&self.device)
+                .is_some_and(|device| device.concerns.is_empty() && device.suspended.is_none())
+    }
+
     fn alert_at_the_door(&mut self, device: DeviceId, cx: &mut Context<Self>) {
-        if self.shut_out().is_some() {
+        if self.shut_out().is_some() || !self.is_trusted_admin() {
             return;
         }
         let mut waiting = self.board.index.waiting.iter();
@@ -1407,7 +1434,7 @@ impl AppState {
                 prefs.no_basic_telemetry = no_basic;
             });
             self.board.index.state.apply_to_reports();
-        } else if !self.answered {
+        } else if !self.answered && self.may(meh_link::api::Scope::Admin) {
             let level = ours.level(self.prefs.no_basic_telemetry);
             self.answered = true;
             self.board.change_by_itself(Setting::Telemetry { level });

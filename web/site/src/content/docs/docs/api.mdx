@@ -116,8 +116,9 @@ Pass `Authorization: Bearer <token>` on subsequent requests. Tokens expire after
 The rotating `receipt` lets the gateway detect cloned keys. Persist each new receipt before using the token, send it on your next
 sign-in, and send `""` on the first sign-in. Processes sharing one key must serialize sign-ins and share the stored receipt.
 
-Permissions depend on your paired `kind`. A `script` has almost every desktop permission, a `phone` can read, start, and answer
-threads and manage profiles, and a `computer` runs threads as a worker. Disallowed calls return `refused`.
+Default permissions depend on your paired `kind`, and any client's `operate`, `manage`, and `admin` scopes can be turned on or
+off from an admin device. A `desktop` app or `script` starts with `operate`, `manage`, and `admin` on; a `phone` starts with
+`operate` and `manage` on and `admin` off; and a `computer` runs threads as a worker. Disallowed calls return `refused`.
 
 ## Reading state and streaming updates
 

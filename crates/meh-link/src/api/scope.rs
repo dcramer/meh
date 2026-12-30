@@ -31,9 +31,17 @@ pub enum Scope {
 
 impl Scope {
     pub const ALL: &[Self] = <Self as strum::VariantArray>::VARIANTS;
+    pub const CLIENT_SWITCHES: [Self; 3] = [Self::Operate, Self::Manage, Self::Admin];
 
     pub fn name(self) -> &'static str {
         self.into()
+    }
+
+    pub const fn effective(self) -> Self {
+        match self {
+            Self::App => Self::Admin,
+            other => other,
+        }
     }
 
     pub const fn is_for_a_device(self) -> bool {
@@ -42,12 +50,34 @@ impl Scope {
 }
 
 impl DeviceKind {
-    pub fn scopes(self) -> &'static [Scope] {
-        use Scope::{Admin, App, Install, Manage, Member, Operate, Read, Work};
+    pub const fn is_client(self) -> bool {
+        matches!(self, Self::App | Self::Phone | Self::Script)
+    }
+
+    pub fn default_scopes(self) -> &'static [Scope] {
+        use Scope::{Admin, Manage, Operate, Read};
         match self {
-            Self::App => &[Read, Operate, Manage, Admin, App, Install, Member],
-            Self::Script => &[Read, Operate, Manage, Admin, Member],
-            Self::Phone => &[Read, Operate, Manage, Member],
+            Self::App | Self::Script => &[Read, Operate, Manage, Admin],
+            Self::Phone => &[Read, Operate, Manage],
+            Self::Computer | Self::Unknown => &[],
+        }
+    }
+
+    pub fn fixed_scopes(self) -> &'static [Scope] {
+        use Scope::{Install, Member, Read, Work};
+        match self {
+            Self::App => &[Read, Install, Member],
+            Self::Script | Self::Phone => &[Read, Member],
+            Self::Computer => &[Work, Member],
+            Self::Unknown => &[],
+        }
+    }
+
+    pub fn scopes(self) -> &'static [Scope] {
+        use Scope::{Admin, Install, Manage, Member, Operate, Read, Work};
+        match self {
+            Self::App => &[Read, Operate, Manage, Admin, Install, Member],
+            Self::Script | Self::Phone => &[Read, Operate, Manage, Admin, Member],
             Self::Computer => &[Work, Member],
             Self::Unknown => &[],
         }

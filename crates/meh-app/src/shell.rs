@@ -1524,6 +1524,9 @@ impl Shell {
     }
 
     pub fn new_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.hub.read(cx).may(meh_link::api::Scope::Operate) {
+            return;
+        }
         self.chooses(At::New(None), cx);
         self.starts_with_a_new_thread(window, cx);
     }

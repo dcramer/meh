@@ -70,6 +70,16 @@ impl State {
         self.devices.insert(id, Device::new(name, kind, key));
     }
 
+    pub fn may_answer(&self) -> BTreeSet<DeviceId> {
+        let may = self.devices.iter().filter(|(_, device)| {
+            matches!(device.kind, DeviceKind::App | DeviceKind::Phone)
+                && device.may(Scope::Admin)
+                && device.concerns.is_empty()
+                && device.suspended.is_none()
+        });
+        may.map(|(id, _)| *id).collect()
+    }
+
     pub fn skills_for(&self, target: impl Into<ThreadTarget>) -> impl Iterator<Item = &str> {
         let group = self.group_of(target);
         let all = group.into_iter().flat_map(|group| {
@@ -521,38 +531,44 @@ pub struct Device {
 }
 
 impl Device {
-    fn usually_may(&self) -> &'static [Scope] {
-        match self.kind {
-            DeviceKind::Phone => &[Scope::Read, Scope::Operate, Scope::Manage],
-            DeviceKind::Script => &[Scope::Read, Scope::Operate, Scope::Manage, Scope::Admin],
-            DeviceKind::App | DeviceKind::Computer | DeviceKind::Unknown => &[],
-        }
-    }
-
     pub fn has_off(&self, scope: Scope) -> bool {
-        let its = self.may.as_ref();
-        self.usually_may().contains(&scope) && its.is_some_and(|its| !its.contains(scope.name()))
+        let scope = scope.effective();
+        self.kind.is_client() && Scope::CLIENT_SWITCHES.contains(&scope) && !self.may(scope)
     }
 
     pub fn may(&self, scope: Scope) -> bool {
-        self.kind.scopes().contains(&scope) && !self.has_off(scope)
+        let scope = scope.effective();
+        if self.kind.is_client() && Scope::CLIENT_SWITCHES.contains(&scope) {
+            match &self.may {
+                Some(its) => its.contains(scope.name()),
+                None => self.kind.default_scopes().contains(&scope),
+            }
+        } else {
+            self.kind.fixed_scopes().contains(&scope)
+        }
     }
 
     pub fn switches(&self) -> BTreeMap<Scope, bool> {
-        let can_be_off: &[Scope] = match self.kind {
-            DeviceKind::Phone => &[Scope::Manage],
-            DeviceKind::Script => &[Scope::Operate, Scope::Manage, Scope::Admin],
-            DeviceKind::App | DeviceKind::Computer | DeviceKind::Unknown => &[],
-        };
-        let switches = can_be_off.iter();
-        switches
-            .map(|scope| (*scope, !self.has_off(*scope)))
+        if !self.kind.is_client() {
+            return BTreeMap::new();
+        }
+        Scope::CLIENT_SWITCHES
+            .iter()
+            .map(|&scope| (scope, self.may(scope)))
             .collect()
     }
 
     pub fn turn(&mut self, scope: Scope, on: bool) {
-        let usual = self.usually_may().iter();
-        let usual: BTreeSet<_> = usual.map(|scope| scope.name().to_owned()).collect();
+        let scope = scope.effective();
+        if !self.kind.is_client() || !Scope::CLIENT_SWITCHES.contains(&scope) {
+            return;
+        }
+        let usual: BTreeSet<_> = self
+            .kind
+            .default_scopes()
+            .iter()
+            .map(|scope| scope.name().to_owned())
+            .collect();
         let mut may = self.may.take().unwrap_or_else(|| usual.clone());
         match on {
             true => may.insert(scope.name().to_owned()),

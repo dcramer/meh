@@ -424,10 +424,13 @@ impl View<'_> {
     }
 
     pub fn may(&self, caller: &Caller, scope: Scope) -> bool {
-        let may = self
-            .access
-            .may(&self.subscriptions.state, caller.device(), &[scope]);
-        may.is_ok()
+        self.device_may(caller.device(), scope)
+    }
+
+    pub fn device_may(&self, device: DeviceId, scope: Scope) -> bool {
+        self.access
+            .may(&self.subscriptions.state, device, &[scope])
+            .is_ok()
     }
 
     pub fn admits_all(&self, caller: &Caller, scopes: &[Scope]) -> Result<()> {

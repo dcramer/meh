@@ -169,6 +169,9 @@ impl Shell {
     }
 
     fn answers_here(&self, device: DeviceId, cx: &App) -> Option<Ask> {
+        if !self.hub.read(cx).is_trusted_admin() {
+            return None;
+        }
         let about = About::Concern(TrustAlert::CopiedKey);
         let mut asks = self.asks(cx).into_iter();
         let mut its = asks.find(|its| (its.device, its.about) == (device, about))?;
@@ -182,7 +185,7 @@ impl Shell {
     }
 
     fn has_a_page(&self, device: DeviceId, cx: &App) -> bool {
-        self.hub.read(cx).index.workers.contains_key(&device)
+        self.hub.read(cx).index.state.devices.contains_key(&device)
     }
 
     fn signing_in_to(&self, row: &Row, cx: &App) -> Option<ToolOwner> {

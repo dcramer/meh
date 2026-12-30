@@ -371,7 +371,7 @@ async fn keeping_one_again_leaves_the_trial_thats_there_now_alone() {
 }
 
 #[tokio::test]
-async fn only_an_app_is_offered_to_let_a_program_run() {
+async fn only_an_admin_is_offered_to_let_a_program_run() {
     let desk = Desk::with(shows("Kept"));
     let mut package = shows("One");
     desk.tries(&package);
@@ -396,10 +396,15 @@ async fn only_an_app_is_offered_to_let_a_program_run() {
 
     let script = joins(&desk.gateway, 7, "script", DeviceKind::Script);
     let by = desk.gateway.lets_in(script, &[Scope::Read]).unwrap();
-    let (thread, only) = (desk.thread, None);
-    let panels = get_panels(desk.gateway.clone(), by, GetPanels { thread, only });
+    let thread = desk.thread;
+    let panels = get_panels(desk.gateway.clone(), by, GetPanels { thread, only: None });
     let tried = meh_testing::soon(panels).await.unwrap().tried.unwrap();
-    assert!(tried.lets_run.is_none() && tried.keep.is_some());
+    assert!(tried.lets_run.is_some() && tried.keep.is_some());
+
+    let phone = joins(&desk.gateway, 8, "phone", DeviceKind::Phone);
+    let by = desk.gateway.lets_in(phone, &[Scope::Read]).unwrap();
+    let panels = get_panels(desk.gateway.clone(), by, GetPanels { thread, only: None });
+    assert!(meh_testing::soon(panels).await.unwrap().tried.is_none());
 
     desk.writes(&broken());
     let tried = desk.is_tried().await;

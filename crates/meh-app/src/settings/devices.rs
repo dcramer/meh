@@ -34,10 +34,10 @@ use meh_client::{
 use meh_desktop::gateway_migration;
 use meh_link::{
     api::{
-        WorkerInfo,
+        Scope, WorkerInfo,
         devices::{DeviceIs, DeviceState},
         gateway_migration::CancelMove,
-        members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
+        members::{Leave, RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         settings::{Change, Named},
         updates::{UpdateState, UpdateTarget},
     },
@@ -72,22 +72,34 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let can_admin = self.hub.read(cx).may(Scope::Admin);
         let listed = self.listed_devices(cx);
-        let search = self.search_page(Page::Devices, listed.len(), window, cx);
-        let add = ui::button("new-device", "Add device", Weight::Main, cx)
-            .on_click(cx.listener(|shell, _, window, cx| shell.add_computer(window, cx)));
-        let head = Head::new("Devices");
-        let head = match self.update_all(cx) {
-            Some(all) => head.action(all),
-            None => head,
-        };
-        let mut content = vec![head.action(add).render()];
+        let clients_count = self.listed_clients(cx).len();
+        let search = self.search_page(Page::Devices, listed.len() + clients_count, window, cx);
+        let mut head = Head::new("Devices");
+        if can_admin {
+            if let Some(all) = self.update_all(cx) {
+                head = head.action(all);
+            }
+            let add = ui::button("new-device", "Add device", Weight::Main, cx)
+                .on_click(cx.listener(|shell, _, window, cx| shell.add_computer(window, cx)));
+            head = head.action(add);
+        }
+        let mut content = vec![head.render()];
         let list = self.device_list(listed, &search, self.room_on_a_page(window), cx);
+        let clients = self.render_clients(&search, cx);
+        let is_searching = search.is_on();
         content.extend(self.render_asks_here(cx));
         content.extend(search.field);
-        content.push(list);
-        content.push(self.render_clients(cx));
-        content.push(self.render_updates(cx));
+        if list.is_none() && clients.is_none() && is_searching {
+            content.push(ui::nothing_found(cx));
+        } else {
+            content.extend(list);
+            content.extend(clients);
+        }
+        if can_admin {
+            content.push(self.render_updates(cx));
+        }
         content
     }
 
@@ -132,12 +144,26 @@ impl Shell {
     }
 
     pub(crate) fn answers_to(&self, ask: &Ask, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let hub = self.hub.read(cx);
         let (id, about) = (ask.device, ask.about);
+        let is_own = id == hub.device;
+        let can_admin = hub.may(Scope::Admin);
+        let can_trust_act = hub.is_trusted_admin();
+        let can_manage = hub.may(Scope::Manage);
         let update = self.update_of(id, cx);
         ask.answers
             .iter()
             .copied()
             .filter_map(|answer| {
+                let allowed = match answer {
+                    Answer::Remove if is_own => true,
+                    Answer::SignIn(_) => can_manage,
+                    Answer::Remove | Answer::Suspend | Answer::Settle(_) => can_trust_act,
+                    Answer::Update | Answer::RunNoThreads => can_admin,
+                };
+                if !allowed {
+                    return None;
+                }
                 if answer == Answer::Update {
                     let act = update.can?;
                     return Some(self.update_button(id, act, cx));
@@ -178,6 +204,13 @@ impl Shell {
         suspended: Suspended,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let can_trust_act = self.hub.read(cx).is_trusted_admin();
+        let since = formatting::when(suspended.since_ms, meh_client::now_ms());
+        let row =
+            Row::new(format!("Blocked {since}")).detail(device_alerts::why_suspended(&suspended));
+        if !can_trust_act {
+            return row.render(cx);
+        }
         let resume = ui::button("resume", "Unblock", Weight::Plain, cx)
             .on_click(cx.listener(move |shell, _, _, cx| shell.change(resumes(id), cx)));
         let is_copied = suspended.why == Some(TrustAlert::CopiedKey);
@@ -187,11 +220,7 @@ impl Shell {
             )
         });
         let controls = div().flex().gap(px(8.)).child(resume).children(remove);
-        let since = formatting::when(suspended.since_ms, meh_client::now_ms());
-        Row::new(format!("Blocked {since}"))
-            .detail(device_alerts::why_suspended(&suspended))
-            .control(controls)
-            .render(cx)
+        row.control(controls).render(cx)
     }
 
     fn update_all(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -209,8 +238,15 @@ impl Shell {
     }
 
     pub(super) fn is_a_client(&self, id: DeviceId, cx: &App) -> bool {
-        let its = self.hub.read(cx).index.state.devices.get(&id);
-        its.is_some_and(|its| matches!(its.kind, DeviceKind::Phone | DeviceKind::Script))
+        let hub = self.hub.read(cx);
+        self.gateway(cx) != Some(id)
+            && !hub.index.workers.contains_key(&id)
+            && hub
+                .index
+                .state
+                .devices
+                .get(&id)
+                .is_some_and(|its| its.kind != DeviceKind::Computer)
     }
 
     pub(crate) fn gateway(&self, cx: &App) -> Option<DeviceId> {
@@ -351,7 +387,6 @@ impl Shell {
         let device = hub.index.state.devices.get(&id)?;
         let (name, is_own) = (device.name.clone(), id == hub.device);
         let its = hub.index.device(id);
-        let has_a_page = !its.switches.is_empty();
         let is_suspended = its.is == DeviceIs::Suspended;
         let what = match device.kind {
             _ if is_suspended => "Blocked",
@@ -361,26 +396,30 @@ impl Shell {
         let icon = logos::device(hub, id);
         let is_known = hub.index.apps.contains_key(&id) && !is_suspended;
         let seen = is_known.then(|| devices::seen(&its, meh_client::now_ms()));
-        let more = ui::more(("app", at), &self.spots, &self.holes, cx).on_click(cx.listener(
-            move |shell, _, window, cx| {
-                let at = shell.spots.menu(("app", at));
-                shell.show_device_menu(id, at, window, cx)
-            },
-        ));
+        let has_menu = is_own || hub.may(Scope::Admin);
+        let more = has_menu.then(|| {
+            ui::more(("app", at), &self.spots, &self.holes, cx).on_click(cx.listener(
+                move |shell, _, window, cx| {
+                    let at = shell.spots.menu(("app", at));
+                    shell.show_device_menu(id, at, window, cx)
+                },
+            ))
+        });
         let row = Row::new(name).icon(icon, cx);
         let row = if is_own {
             row.detail("This app")
         } else {
             row.detail(joined(&[what.to_owned(), seen.unwrap_or_default()]))
         };
-        let row = row.control(more).on_one_line();
-        let row = match has_a_page {
-            true => row.opens(
-                SharedString::from(format!("client-{id}")),
-                cx.listener(move |shell, _, window, cx| shell.go(At::Device(id), window, cx)),
-            ),
-            false => row,
-        };
+        let row = match more {
+            Some(more) => row.control(more),
+            None => row,
+        }
+        .on_one_line()
+        .opens(
+            SharedString::from(format!("client-{id}")),
+            cx.listener(move |shell, _, window, cx| shell.go(At::Device(id), window, cx)),
+        );
         Some(row.render(cx))
     }
 
@@ -457,12 +496,16 @@ impl Shell {
             return vec![];
         };
         let its = hub.index.device(id).into_owned();
-        let more = ui::more("device", &self.spots, &self.holes, cx)
-            .bg(button_ground(&look(cx)))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                let at = shell.spots.menu("device");
-                shell.show_device_menu(id, at, window, cx)
-            }));
+        let can_admin = hub.may(Scope::Admin);
+        let has_menu = id == hub.device || Some(id) == self.gateway(cx) || can_admin;
+        let more = has_menu.then(|| {
+            ui::more("device", &self.spots, &self.holes, cx)
+                .bg(button_ground(&look(cx)))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    let at = shell.spots.menu("device");
+                    shell.show_device_menu(id, at, window, cx)
+                }))
+        });
         if self.is_a_client(id, cx) {
             return self.render_client(id, &device, &its, more, cx);
         }
@@ -502,19 +545,24 @@ impl Shell {
             .children(hardware);
         let head = Head::new(device.name.clone())
             .below(self.at, &cx.weak_entity(), cx)
-            .about(about)
-            .action(more);
+            .about(about);
+        let head = match more {
+            Some(more) => head.action(more),
+            None => head,
+        };
         let mut content = vec![head.render()];
         content.extend(self.moves_the_gateway(id, cx));
         let waiting = self.what_needs_you(id, &info, &its, &update, cx);
         content.extend((!waiting.is_empty()).then(|| group(waiting)));
         content.extend(self.render_load(id, cx));
         content.extend(self.render_threads(id, cx));
-        content.push(group(self.device_settings(id, &device, &info, cx)));
+        if can_admin {
+            content.push(group(self.device_settings(id, &device, &info, cx)));
+        }
         if gateway == Some(id) {
             content.push(self.render_addresses(device.gateway.as_ref(), cx));
         }
-        if let Some(row) = self.update_row(id, &update, cx) {
+        if can_admin && let Some(row) = self.update_row(id, &update, cx) {
             content.push(section("Updates", [row]));
         }
         content.extend(self.render_cleaned_up(id, cx));
@@ -668,19 +716,43 @@ impl Shell {
         )
     }
 
-    fn render_clients(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn listed_clients(&self, cx: &App) -> Vec<DeviceId> {
         let hub = self.hub.read(cx);
+        let gateway = self.gateway(cx);
         let mut apps: Vec<_> = hub.index.state.devices.iter().collect();
         apps.retain(|(id, device)| {
-            device.kind != DeviceKind::Computer && !hub.index.workers.contains_key(id)
+            Some(**id) != gateway
+                && device.kind != DeviceKind::Computer
+                && !hub.index.workers.contains_key(id)
         });
         apps.sort_by_key(|(id, device)| (**id != hub.device, device.name.to_lowercase()));
-        let apps: Vec<_> = apps.into_iter().map(|(id, _)| *id).collect();
-        let rows = apps.into_iter().enumerate();
-        section(
-            "Clients",
-            rows.filter_map(|(at, id)| self.app_row(at, id, cx)),
-        )
+        apps.into_iter().map(|(id, _)| *id).collect()
+    }
+
+    fn render_clients(
+        &self,
+        search: &super::search::Search,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let hub = self.hub.read(cx);
+        let mut apps = self.listed_clients(cx);
+        apps.retain(|id| {
+            let device = &hub.index.state.devices[id];
+            let kind = devices::client_kind_label(device.kind);
+            let system = hub
+                .index
+                .apps
+                .get(id)
+                .map(|info| devices::system_name(&info.system))
+                .filter(|system| !system.is_empty());
+            search.finds(&device.name, &[Some(kind), system])
+        });
+        let rows: Vec<_> = apps
+            .into_iter()
+            .enumerate()
+            .filter_map(|(at, id)| self.app_row(at, id, cx))
+            .collect();
+        (!rows.is_empty()).then(|| section("Clients", rows))
     }
 
     fn update_row(
@@ -881,42 +953,51 @@ impl Shell {
             .and_then(|gateway| devices::could_be_gateway(&hub.index, gateway))
             .is_some_and(|could| could.iter().any(|(other, _)| *other == id));
         let own = id == hub.device;
-        let mut lines = vec![Line::new("Rename", move |shell, window, cx| {
-            shell.ask_for(
-                "Rename this device",
-                &rename,
-                "Rename",
-                move |shell, name, _, cx| {
-                    let of = Named::Device(id);
-                    shell.change(Change::Name { of, name }, cx);
-                },
-                window,
-                cx,
-            );
-        })];
+        let can_admin = hub.may(Scope::Admin);
+        let can_trust_act = hub.is_trusted_admin();
+        let mut lines = vec![];
+        if can_admin {
+            lines.push(Line::new("Rename", move |shell, window, cx| {
+                shell.ask_for(
+                    "Rename this device",
+                    &rename,
+                    "Rename",
+                    move |shell, name, _, cx| {
+                        let of = Named::Device(id);
+                        shell.change(Change::Name { of, name }, cx);
+                    },
+                    window,
+                    cx,
+                );
+            }));
+        }
         if is_gateway {
-            lines.extend(self.move_line(id, at, cx));
+            if can_trust_act {
+                lines.extend(self.move_line(id, at, cx));
+            }
             lines.push(Line::new(
                 "Use another gateway…",
                 move |shell, window, cx| shell.use_another_gateway(window, cx),
             ));
-        } else if could_be_it {
+        } else if can_trust_act && could_be_it {
             lines.push(Line::new(
                 "Make it the gateway…",
                 move |shell, window, cx| shell.confirm_move(id, name.clone(), window, cx),
             ));
         }
         let is_suspended = hub.index.device(id).is == DeviceIs::Suspended;
-        if is_suspended {
-            lines.push(Line::new("Unblock", move |shell, _, cx| {
-                shell.change(resumes(id), cx);
-            }));
-        } else if !is_gateway && !own {
-            lines.push(Line::new("Block", move |shell, _, cx| {
-                shell.change(SuspendDevice { device: id }, cx);
-            }));
+        if can_trust_act {
+            if is_suspended {
+                lines.push(Line::new("Unblock", move |shell, _, cx| {
+                    shell.change(resumes(id), cx);
+                }));
+            } else if !is_gateway && !own {
+                lines.push(Line::new("Block", move |shell, _, cx| {
+                    shell.change(SuspendDevice { device: id }, cx);
+                }));
+            }
         }
-        if !is_gateway {
+        if !is_gateway && (own || can_trust_act) {
             lines.push(Line {
                 danger: true,
                 ..Line::new("Remove…", move |shell, window, cx| {
@@ -962,14 +1043,29 @@ impl Shell {
             sign_outs = compose::sign_outs_on(&hub.index, id);
             sign_outs.push(("meh".to_owned(), UNINSTALL.to_owned()));
         }
+        let is_own = id == hub.device;
         self.confirm_removal(
             format!("Remove {}?", device.name),
             what,
             sign_outs,
             "Remove device",
             then(move |shell, window, cx| {
-                shell.change(RemoveDevice { device: id }, cx);
-                shell.leave_removed(Page::Devices, window, cx);
+                if is_own {
+                    if let Some(link) = shell.link(cx) {
+                        shell.ask_either(
+                            link.tell(Leave {}),
+                            window,
+                            cx,
+                            |shell, did, window, cx| match did {
+                                Ok(()) => shell.leave_removed(Page::Devices, window, cx),
+                                Err(error) => shell.failed("Couldn't remove this app", &error, cx),
+                            },
+                        );
+                    }
+                } else {
+                    shell.change(RemoveDevice { device: id }, cx);
+                    shell.leave_removed(Page::Devices, window, cx);
+                }
             }),
             window,
             cx,

@@ -120,6 +120,24 @@ fn a_code_doesnt_count_once_who_opened_it_may_be_a_copy() {
 }
 
 #[test]
+fn a_code_doesnt_count_once_admin_is_turned_off() {
+    let its = Members::new();
+    let gateway = its.gateway();
+    gateway.with(|core| takes(&mut core.view(), its.laptop, code(), None, now_ms()));
+    starts_with_its_own(&gateway).unwrap();
+    its.bench
+        .edits(|state| {
+            state
+                .devices
+                .get_mut(&its.laptop)
+                .unwrap()
+                .turn(meh_link::api::Scope::Admin, false);
+        })
+        .unwrap();
+    assert!(is_over(starts_with_its_own(&gateway)));
+}
+
+#[test]
 fn the_log_is_read_a_page_at_a_time_and_none_is_missed() {
     let its = Members::new();
     let own = its.gateway().id();

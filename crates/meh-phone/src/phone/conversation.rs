@@ -488,6 +488,9 @@ impl Actor {
     }
 
     fn can_write_to(&self, thread: ThreadId) -> Result<(), String> {
+        if !self.can_operate() {
+            return Err("This device can't start or answer threads.".to_owned());
+        }
         why_cant_write_to(&self.board.index, thread).map_or(Ok(()), Err)
     }
 
@@ -563,6 +566,12 @@ impl Actor {
         text: &str,
         files: &[FileId],
     ) {
+        if !self.can_operate() {
+            return self.reply(
+                id,
+                Err("This device can't start or answer threads.".to_owned()),
+            );
+        }
         if self.board.drafts().needs_project() {
             return self.reply(id, Err("Choose a project first.".into()));
         }

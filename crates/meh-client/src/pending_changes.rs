@@ -313,7 +313,7 @@ impl Real {
             let its = is_in(&question.device);
             its.is_some_and(|its| its.concerns.contains_key(&question.about))
         });
-        index.may_answer.retain(|app| is_in(app).is_some());
+        index.may_answer = state.may_answer();
         if let Some(views) = &mut index.views {
             let is_there = |id: &str| state.has_extension(id) && state.shows(id);
             views.retain(|its| is_there(&its.extension));

@@ -299,20 +299,24 @@ pub struct TurnScope {
     pub on: bool,
 }
 
-endpoint!(TurnScope: PUT "/v2/devices/{device}/scopes" (device), App => ());
+endpoint!(TurnScope: PUT "/v2/devices/{device}/scopes" (device), Admin => ());
 
 impl Setting for TurnScope {
     fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
         let device = there(&mut state.devices, &self.device, "device")?;
-        if !device.switches().contains_key(&self.scope) {
+        let scope = self.scope.effective();
+        if !device.switches().contains_key(&scope) {
             return Err(CantSet::because("that can't be changed for this device"));
         }
-        device.turn(self.scope, self.on);
+        device.turn(scope, self.on);
         Ok(())
     }
 
     fn describe(&self, state: &State) -> String {
-        let (device, scope) = (state.device_name(self.device), self.scope.name());
+        let (device, scope) = (
+            state.device_name(self.device),
+            self.scope.effective().name(),
+        );
         let on = if self.on { "on" } else { "off" };
         format!("turned {scope} {on} for {device}")
     }

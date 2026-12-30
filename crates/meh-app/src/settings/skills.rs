@@ -41,15 +41,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let can_admin = self.hub.read(cx).may(meh_link::api::Scope::Admin);
         let all = skills::sources(&self.hub.read(cx).index);
         let is_empty = all.is_empty();
-        let add =
-            ui::button("add-skills", "Add repository", Weight::Main, cx).on_click(cx.listener(
-                |shell, _, window, cx| shell.add_repository(RepositoryFor::Skills, window, cx),
-            ));
         let mut head = Head::new("Skills");
-        if !is_empty {
-            head = head.action(self.check_all_button(&all, cx));
+        if can_admin {
+            if !is_empty {
+                head = head.action(self.check_all_button(&all, cx));
+            }
+            let add =
+                ui::button("add-skills", "Add repository", Weight::Main, cx).on_click(cx.listener(
+                    |shell, _, window, cx| shell.add_repository(RepositoryFor::Skills, window, cx),
+                ));
+            head = head.action(add);
         }
         let count = all.iter().map(|it| it.is.skills.len().max(1)).sum();
         let search = self.search_page(Page::Skills, count, window, cx);
@@ -60,7 +64,7 @@ impl Shell {
                 all.map(|it| self.source_line(it, window, cx)).collect()
             }
         };
-        let mut content = vec![head.action(add).render()];
+        let mut content = vec![head.render()];
         content.extend(search.field);
         content.push(match rows.is_empty() {
             false => group(rows),

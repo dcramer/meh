@@ -134,7 +134,7 @@ pub struct SetSource {
     pub off: BTreeSet<String>,
 }
 
-endpoint!(SetSource: PUT "/v2/skills/source" (), App => ());
+endpoint!(SetSource: PUT "/v2/skills/source" (), Admin => ());
 
 impl SourceSkill {
     pub fn was_ever_approved(&self) -> bool {

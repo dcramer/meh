@@ -49,6 +49,11 @@ final class NotificationService: UNNotificationServiceExtension {
             contentHandler(content)
             return
         }
+        if let device = alert.device {
+            content.userInfo = ["device": device]
+            contentHandler(content)
+            return
+        }
 
         let threads = (alert.threads?.isEmpty == false ? alert.threads : nil) ?? [alert.thread]
         content.threadIdentifier = alert.thread

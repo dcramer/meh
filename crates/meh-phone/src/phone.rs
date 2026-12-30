@@ -598,20 +598,29 @@ impl Actor {
         self.board.link.as_ref().map(|link| link.paired().device)
     }
 
+    fn own_may(&self, scope: Scope) -> bool {
+        let scope = scope.effective();
+        self.own()
+            .and_then(|own| self.board.index.state.devices.get(&own))
+            .map_or_else(
+                || {
+                    meh_link::pairing::DeviceKind::Phone
+                        .default_scopes()
+                        .contains(&scope)
+                        || meh_link::pairing::DeviceKind::Phone
+                            .fixed_scopes()
+                            .contains(&scope)
+                },
+                |device| device.may(scope),
+            )
+    }
+
     fn manages(&self) -> bool {
-        let own = self.own();
-        own.is_none_or(|own| !self.board.index.device(own).has_off(Scope::Manage))
+        self.own_may(Scope::Manage)
     }
 
     fn can_operate(&self) -> bool {
-        self.own().is_some_and(|own| {
-            self.board
-                .index
-                .state
-                .devices
-                .get(&own)
-                .is_some_and(|device| device.may(Scope::Operate))
-        })
+        self.own_may(Scope::Operate)
     }
 
     fn tell_standing(&mut self) {
@@ -1697,6 +1706,34 @@ impl Actor {
             Ask::DeviceLoad { device } => {
                 self.load.looks_at(&self.board, device);
                 self.dirty = true;
+            }
+            Ask::TurnScope { device, scope, on } => {
+                self.board
+                    .change(meh_link::api::members::TurnScope { device, scope, on });
+            }
+            Ask::SettleQuestion { device, question } => {
+                self.board.change(meh_link::api::members::SettleQuestion {
+                    device,
+                    question,
+                    since_ms: None,
+                });
+            }
+            Ask::SuspendDevice { device } => {
+                self.board
+                    .change(meh_link::api::members::SuspendDevice { device });
+            }
+            Ask::ResumeDevice { device } => {
+                self.board.change(meh_link::api::members::ResumeDevice {
+                    device,
+                    since_ms: None,
+                });
+            }
+            Ask::RemoveDevice { device } => {
+                if self.own() == Some(device) {
+                    return self.forgets(id);
+                }
+                self.board
+                    .change(meh_link::api::members::RemoveDevice { device });
             }
             Ask::LookAtKey { key } => {
                 self.keys.looks_at(&self.board, key);

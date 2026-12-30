@@ -24,6 +24,9 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     private func watch(_ gateway: Gateway) {
         gateway.alerted = { [weak self] alert in self?.post(alert) }
         gateway.signInAlerted = { [weak self] to, title in self?.post(signIn: to, title: title) }
+        gateway.deviceAlerted = { [weak self] device, title, text in
+            self?.post(device: device, title: title, text: text)
+        }
         withObservationTracking {
             _ = gateway.waiting
             _ = gateway.standing
@@ -105,8 +108,12 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
             guard !Task.isCancelled, let gateway = self.gateway, gateway.hasView else { return }
             let unread = Set(gateway.unread.map(\.thread))
             let signIns = Set(gateway.signIns)
+            let markedDevices = Set(gateway.devices.filter { $0.mark != nil }.map(\.id))
             let read = delivered.map(\.request).filter { request in
                 if let to = request.content.userInfo["sign_in"] as? String { return !signIns.contains(to) }
+                if let device = request.content.userInfo["device"] as? String {
+                    return !markedDevices.contains(device)
+                }
                 guard let threads = request.content.userInfo["threads"] as? [String] else { return false }
                 return unread.isDisjoint(with: threads)
             }
@@ -125,6 +132,18 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
         content.sound = .default
         UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: "sign-in \(to)", content: content, trigger: nil))
+    }
+
+    private func post(device: String, title: String, text: String) {
+        guard UIApplication.shared.applicationState != .active else { return }
+        reconciling?.cancel()
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = text
+        content.userInfo = ["device": device]
+        content.sound = .default
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "device \(device) \(title.hashValue)", content: content, trigger: nil))
     }
 
     private func post(_ alert: Alert) {
@@ -161,6 +180,10 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
         let info = response.notification.request.content.userInfo
         if let to = info["sign_in"] as? String {
             wantedSignIn = to
+            return
+        }
+        if info["device"] is String {
+            wanted = .notifications
             return
         }
         guard let threads = info["threads"] as? [String], let thread = threads.first else { return }

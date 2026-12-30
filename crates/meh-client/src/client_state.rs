@@ -576,8 +576,14 @@ impl ClientState {
         Notice::NotAnswered(answer, problem)
     }
 
+    pub fn can_operate(&self) -> bool {
+        self.this_app()
+            .and_then(|own| self.index.state.devices.get(&own))
+            .is_none_or(|device| device.may(meh_link::api::Scope::Operate))
+    }
+
     fn notifications_change(&mut self, change: Change) {
-        if self.link.is_some() {
+        if self.link.is_some() && self.can_operate() {
             self.waits(change, By::Someone, None);
         }
     }
@@ -637,7 +643,7 @@ impl ClientState {
     }
 
     pub fn read(&mut self, thread: ThreadId) -> bool {
-        if self.link.is_none() || read_with(&self.index, thread).is_empty() {
+        if self.link.is_none() || !self.can_operate() || read_with(&self.index, thread).is_empty() {
             return false;
         }
         let Some(listed) = self.index.threads.get(&thread) else {
@@ -649,6 +655,9 @@ impl ClientState {
     }
 
     pub fn see(&mut self, thread: ThreadId, key: &Key, tried: Option<&BeingTried>) -> bool {
+        if !self.can_operate() {
+            return false;
+        }
         let listed = self.index.threads.get(&thread);
         let new = listed.and_then(|its| key.new_in(its, tried));
         let is_new = new.is_some();

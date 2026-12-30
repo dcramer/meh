@@ -340,7 +340,7 @@ impl Actor {
                             self.set_standing(Standing::Online);
                         }
                     }
-                    News::Alert { .. } | News::SignInAlert { .. } => {
+                    News::Alert { .. } | News::SignInAlert { .. } | News::DeviceAlert { .. } => {
                         if self.dirty || self.board.has_changed() {
                             self.flush();
                         }

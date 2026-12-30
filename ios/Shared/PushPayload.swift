@@ -10,6 +10,7 @@ struct PushAlertPayload: Codable, Sendable {
     let choices: [String]?
     let badge: Int?
     let signIn: String?
+    let device: String?
 }
 
 enum PushCategories {

@@ -432,6 +432,7 @@ async fn older_and_newer_clients_exchange_index_without_breaking() {
             knows_artifacts: false,
             knows_global_artifacts: false,
             knows_automations: false,
+            knows_client_scopes: false,
         },
     )
     .await
@@ -452,6 +453,7 @@ async fn older_and_newer_clients_exchange_index_without_breaking() {
             knows_artifacts: true,
             knows_global_artifacts: true,
             knows_automations: true,
+            knows_client_scopes: true,
         },
     )
     .await

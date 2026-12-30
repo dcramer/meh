@@ -615,7 +615,7 @@ pub fn trial_prompts(
             }),
         )
     };
-    let can_run_program = kept.runs_a_program() && asker.may(view, Scope::App);
+    let can_run_program = kept.runs_a_program() && asker.may(view, Scope::Admin);
     TrialPrompts {
         run_button: asked_list(false)
             .filter(|_| can_run_program)

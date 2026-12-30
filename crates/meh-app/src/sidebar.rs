@@ -224,6 +224,8 @@ impl Shell {
         }
         let sections = self.listed(cx);
         let hub = self.hub.read(cx);
+        let can_operate = hub.may(meh_link::api::Scope::Operate);
+        let can_admin = hub.may(meh_link::api::Scope::Admin);
         let has_pinned = sections
             .iter()
             .any(|section| section.group == Group::Pinned);
@@ -255,7 +257,7 @@ impl Shell {
             let drop = div().child(self.render_drop_to_pin(cx));
             list = list.child(self.places.label("drop", drop, cx));
         }
-        if empty {
+        if empty && can_admin {
             list = list.child(
                 line("add-project", "folder-plus", "Add a project", "", false, cx)
                     .on_click(cx.listener(|shell, _, window, cx| shell.add_project(window, cx))),
@@ -276,7 +278,8 @@ impl Shell {
             .flex_col()
             .child(self.spots.record("threads".into()))
             .child(list);
-        let top_actions = self.render_new_action(new, can_create_a_space || automations_on, cx);
+        let top_actions = can_operate
+            .then(|| self.render_new_action(new, can_create_a_space || automations_on, cx));
         let frame = frame
             .child(
                 div()
@@ -284,7 +287,7 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap(BETWEEN)
-                    .child(top_actions)
+                    .children(top_actions)
                     .when(automations_on, |its| {
                         its.child(self.render_automations_rail(
                             on_automations,

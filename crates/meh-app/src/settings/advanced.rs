@@ -34,8 +34,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let can_admin = self.hub.read(cx).may(meh_link::api::Scope::Admin);
         let now = self.hub.read(cx).index.state.advanced;
         let mut content = vec![Head::new("Advanced").render()];
+        if !can_admin {
+            content.push(
+                ui::quiet(
+                    "Admin access is turned off for this device. Change it on another admin device to edit these settings.",
+                    cx,
+                )
+                .into_any_element(),
+            );
+            return content;
+        }
         content.extend(sections(&now).into_iter().map(|its| {
             let rows = its.rows.into_iter().map(|row| self.limit_row(row, cx));
             section(its.name, rows.collect::<Vec<_>>())

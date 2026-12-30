@@ -9,7 +9,7 @@ use crate::{
 use meh_daemon_common::random_token::random_token;
 use meh_link::{
     api::{
-        Hidden, Index, WorkerInfo,
+        Hidden, Index, Scope, WorkerInfo,
         members::{FinishPairing, NewCode, PairingFinished, PairingStarted, StartPairing},
     },
     pairing::{
@@ -65,7 +65,10 @@ fn what_counts<'a>(view: &'a mut View) -> Result<&'a mut Codes> {
     view.still_works()?;
     let open = view.mine::<State>().codes.open.as_ref();
     let by = open.ok_or(PairError::Expired)?.by;
-    let still_may = |by| is_in(&view.index().state, by) && view.beyond_doubt(by).is_ok();
+    let still_may = |by| {
+        let state = &view.index().state;
+        is_in(state, by) && view.beyond_doubt(by).is_ok() && view.device_may(by, Scope::Admin)
+    };
     if by.is_some_and(|by| !still_may(by)) {
         return Err(PairError::Expired.into());
     }
