@@ -145,6 +145,7 @@ impl Waiting {
 pub struct Shown {
     index: Index,
     last: u64,
+    generation: u64,
     waiting: Vec<Waiting>,
     real: Real,
 }
@@ -174,6 +175,7 @@ impl Default for Shown {
         Self {
             index,
             last: 0,
+            generation: 0,
             waiting: vec![],
             real: Real::default(),
         }
@@ -189,9 +191,14 @@ impl Deref for Shown {
 }
 
 impl Shown {
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn start_over(&mut self) {
         *self = Self {
             last: self.last,
+            generation: self.generation.wrapping_add(1),
             ..Self::default()
         };
     }
@@ -201,6 +208,7 @@ impl Shown {
             return None;
         }
         self.last += 1;
+        self.generation = self.generation.wrapping_add(1);
         self.waiting.push(Waiting {
             number: self.last,
             at_ms: now_ms,
@@ -224,6 +232,7 @@ impl Shown {
         }
         self.waiting
             .retain(|waiting| real.lay(index, &waiting.change, waiting.at_ms));
+        self.generation = self.generation.wrapping_add(1);
         learned
     }
 

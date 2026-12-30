@@ -123,7 +123,7 @@ pub struct Side {
     pub(crate) temp_right_open: bool,
     pub(crate) narrow_pane_open: bool,
     pub(crate) last_kept_tabs: Option<Tabs>,
-    known_thread_artifacts: Option<(ThreadId, u64, BTreeSet<ArtifactId>)>,
+    known_thread_artifacts: Option<(ThreadId, u64, u64, BTreeSet<ArtifactId>)>,
     overview_scroll: ScrollHandle,
     overviews: VecDeque<(ThreadId, OverviewState)>,
 }
@@ -230,10 +230,7 @@ impl Shell {
                 Some((surface.web, surface.bounds))
             })
             .collect();
-        if let At::Artifact(active_id) = self.at
-            && !self.shows_trouble
-            && let Some((id, card)) = &self.standalone_artifact
-            && *id == active_id
+        if let Some((_, card)) = &self.standalone_artifact
             && let Some(surface) = crate::cards::OpenCard::surface(card, cx)
         {
             webs.push((surface.web, surface.bounds));
@@ -242,14 +239,25 @@ impl Shell {
     }
 
     pub fn card_names(&self, cx: &App) -> Vec<(InPage, Region, Option<String>)> {
-        self.cards
+        let mut names: Vec<_> = self
+            .cards
             .iter()
             .filter_map(|(_, card)| {
                 let surface = card.surface(cx)?;
                 let (names, label) = surface.names?;
                 Some((names, surface.bounds, label))
             })
-            .collect()
+            .collect();
+        if let At::Artifact(active_id) = self.at
+            && !self.shows_trouble
+            && let Some((id, card)) = &self.standalone_artifact
+            && *id == active_id
+            && let Some(surface) = crate::cards::OpenCard::surface(card, cx)
+            && let Some((page_names, label)) = surface.names
+        {
+            names.push((page_names, surface.bounds, label));
+        }
+        names
     }
 
     pub fn card_blocks(&self, cx: &App) -> Vec<Entity<Page>> {
@@ -388,15 +396,7 @@ impl Shell {
         let mut ctx = CardCtx { window, cx };
         self.cards.sync_visible(&visible, &mut ctx);
         self.cards.trim(MOST_LOADED, MOST_OPEN, &ctx);
-        let standalone_visible =
-            matches!(self.at, At::Artifact(_)) && self.window_can_show_cards(window, cx);
-        if let Some((_, card)) = &mut self.standalone_artifact {
-            if standalone_visible {
-                crate::cards::OpenCard::shown(card, window, cx);
-            } else {
-                crate::cards::OpenCard::hidden(card, window, cx);
-            }
-        }
+        self.sync_standalone_artifact(window, cx);
     }
 
     pub fn pause_all_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -926,6 +926,13 @@ impl Shell {
             self.side.known_thread_artifacts = None;
             return;
         };
+        let index_gen = self.hub.read(cx).index.generation();
+        if let Some((seen_thread, _, seen_gen, _)) = &self.side.known_thread_artifacts
+            && *seen_thread == thread
+            && *seen_gen == index_gen
+        {
+            return;
+        }
         let (current, space): (
             Vec<meh_proto::artifact::ArtifactSummary>,
             Option<meh_proto::id::SpaceId>,
@@ -948,7 +955,8 @@ impl Shell {
             .unwrap_or(0);
         let current_ids: BTreeSet<ArtifactId> = current.iter().map(|s| s.id).collect();
         let newly_created = match &mut self.side.known_thread_artifacts {
-            Some((seen_thread, entered_at_ms, seen)) if *seen_thread == thread => {
+            Some((seen_thread, entered_at_ms, seen_gen, seen)) if *seen_thread == thread => {
+                *seen_gen = index_gen;
                 let min_created_ms = entered_at_ms.saturating_sub(30_000);
                 let fresh: Vec<_> = current
                     .into_iter()
@@ -968,7 +976,7 @@ impl Shell {
                 fresh
             }
             slot => {
-                *slot = Some((thread, now_ms, current_ids));
+                *slot = Some((thread, now_ms, index_gen, current_ids));
                 vec![]
             }
         };

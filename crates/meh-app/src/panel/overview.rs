@@ -854,14 +854,19 @@ impl Shell {
 
     fn render_artifacts(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let thread = self.side.thread?;
-        let (summaries, pinned_map) = {
+        let summaries: Vec<(meh_proto::artifact::ArtifactSummary, bool)> = {
             let hub = self.hub.read(cx);
-            let summaries: Vec<meh_proto::artifact::ArtifactSummary> =
-                meh_client::artifact_store::thread_artifacts(&hub.index, thread)
-                    .into_iter()
-                    .cloned()
-                    .collect();
-            (summaries, hub.index.state.artifacts_pinned.clone())
+            if hub.index.artifacts.is_empty() {
+                return None;
+            }
+            meh_client::artifact_store::thread_artifacts(&hub.index, thread)
+                .into_iter()
+                .map(|summary| {
+                    let is_pinned =
+                        hub.index.state.artifacts_pinned.get(&summary.id) == Some(&true);
+                    (summary.clone(), is_pinned)
+                })
+                .collect()
         };
         if summaries.is_empty() {
             return None;
@@ -871,11 +876,10 @@ impl Shell {
         let cards: Vec<AnyElement> = summaries
             .into_iter()
             .enumerate()
-            .map(|(at, summary)| {
+            .map(|(at, (summary, is_pinned))| {
                 let artifact_id = summary.id;
                 let name = summary.name.clone();
                 let icon_name = ui::known_icon(summary.icon.as_deref().unwrap_or("layout-grid"));
-                let is_pinned = pinned_map.get(&artifact_id) == Some(&true);
                 let scope_tag = match summary.scope {
                     meh_proto::artifact::ArtifactScope::Space(_) => Some("Space"),
                     meh_proto::artifact::ArtifactScope::Project(_) => Some("Project"),
@@ -1036,13 +1040,41 @@ impl Shell {
                     .into_any_element()
             })
             .collect();
+        let overview_width = if self.is_narrow_workspace(window) {
+            self.widths(window).beside_sidebar()
+        } else {
+            self.widths(window).right_pane()
+        };
+        let cols = (((overview_width - 32.0) / 210.0).floor() as usize).clamp(1, 4);
+        let grid = if cols <= 1 {
+            div().flex().flex_col().gap(px(6.)).children(cards)
+        } else {
+            let mut rows: Vec<AnyElement> = Vec::new();
+            let mut iter = cards.into_iter();
+            loop {
+                let row_items: Vec<AnyElement> = iter.by_ref().take(cols).collect();
+                if row_items.is_empty() {
+                    break;
+                }
+                let missing = cols - row_items.len();
+                let mut row = div().flex().gap(px(6.)).w_full();
+                for card in row_items {
+                    row = row.child(div().flex_1().min_w_0().child(card));
+                }
+                for _ in 0..missing {
+                    row = row.child(div().flex_1().min_w_0());
+                }
+                rows.push(row.into_any_element());
+            }
+            div().flex().flex_col().gap(px(6.)).children(rows)
+        };
         Some(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
                 .child(section_header("Artifacts", Some(total), None, cx))
-                .child(div().flex().flex_col().gap(px(6.)).children(cards))
+                .child(grid)
                 .into_any_element(),
         )
     }

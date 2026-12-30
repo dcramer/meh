@@ -56,6 +56,7 @@ pub struct ArtifactEntry {
     pub confirmed_rev: u64,
     pub confirmed_version: u64,
     pub confirmed_schema_version: u32,
+    pub state_generation: u64,
     pub diagnostics: Vec<ArtifactDiagnostic>,
     pub pending: Vec<PendingArtifactMutation>,
     pub in_flight: Option<String>,
@@ -75,6 +76,7 @@ impl Default for ArtifactEntry {
             confirmed_rev: 0,
             confirmed_version: 0,
             confirmed_schema_version: 1,
+            state_generation: 0,
             diagnostics: Vec::new(),
             pending: Vec::new(),
             in_flight: None,
@@ -88,6 +90,10 @@ impl Default for ArtifactEntry {
 }
 
 impl ArtifactEntry {
+    fn touch_state(&mut self) {
+        self.state_generation = self.state_generation.wrapping_add(1);
+    }
+
     pub fn optimistic_state(&self) -> Value {
         let mut projected = self.confirmed_state.clone();
         if !projected.is_object() {
@@ -332,6 +338,7 @@ impl ArtifactStore {
                 entry.confirmed_state = state;
             }
             entry.summary = Some(reply.summary);
+            entry.touch_state();
         } else {
             let mut merged = reply.summary;
             merged.state_rev = entry.confirmed_rev;
@@ -383,6 +390,7 @@ impl ArtifactStore {
                 entry.confirmed_state = state;
                 entry.diagnostics = diagnostics;
                 entry.summary = Some(summary);
+                entry.touch_state();
                 ApplyEventResult::Applied(ArtifactEventEffect {
                     reload_content: prev_version != 0 && prev_version != entry.confirmed_version,
                     state_changed: true,
@@ -406,6 +414,7 @@ impl ArtifactStore {
                     summary.state_rev = state_rev;
                     summary.state_schema_version = state_schema_version;
                 }
+                entry.touch_state();
                 ApplyEventResult::Applied(ArtifactEventEffect {
                     reload_content: false,
                     state_changed: true,
@@ -439,6 +448,7 @@ impl ArtifactStore {
                 entry.pending.clear();
                 entry.in_flight = None;
                 entry.conflict_reason = None;
+                entry.touch_state();
                 let _ = self.persist_pending(gateway, artifact);
                 ApplyEventResult::Applied(ArtifactEventEffect {
                     reload_content: false,
@@ -498,6 +508,9 @@ impl ArtifactStore {
             }
             return Err(err);
         }
+        if let Some(entry) = self.entries.get_mut(&(gateway, artifact)) {
+            entry.touch_state();
+        }
         Ok(())
     }
 
@@ -515,6 +528,7 @@ impl ArtifactStore {
         if first.state_schema_version != entry.confirmed_schema_version {
             entry.conflict_reason =
                 Some("artifact schema updated while local edits were pending".to_owned());
+            entry.touch_state();
             let _ = self.persist_pending(gateway, artifact);
             return None;
         }
@@ -574,6 +588,7 @@ impl ArtifactStore {
                 entry.in_flight_owner = None;
             }
             entry.conflict_reason = Some(reason);
+            entry.touch_state();
         }
         let _ = self.persist_pending(gateway, artifact);
     }
@@ -647,6 +662,7 @@ impl ArtifactStore {
                 entry.conflict_reason = Some(reason);
             }
         }
+        entry.touch_state();
         let _ = self.persist_pending(gateway, artifact);
     }
 
@@ -655,6 +671,7 @@ impl ArtifactStore {
             entry.pending.clear();
             entry.in_flight = None;
             entry.conflict_reason = None;
+            entry.touch_state();
         }
         let _ = self.persist_pending(gateway, artifact);
     }
@@ -687,6 +704,7 @@ impl ArtifactStore {
         }
         entry.in_flight = None;
         entry.conflict_reason = None;
+        entry.touch_state();
         self.persist_pending(gateway, artifact)?;
         Ok(())
     }

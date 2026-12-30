@@ -229,9 +229,16 @@ impl ArtifactView {
     }
 
     pub fn pause(&mut self, cx: &mut Context<Self>) {
+        let was_paused = self.paused;
         self.paused = true;
+        self.region.set(None);
         if let Some(mounted) = &self.mounted {
+            let web = mounted.frame.read(cx).web();
+            web.place(None, &[], 1.0, 1.0);
             mounted.frame.update(cx, |frame, _| frame.host.pause());
+        }
+        if was_paused && self.unloading.is_some() {
+            return;
         }
         self.unloading = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(KEEPS_HOST_FOR).await;
@@ -253,8 +260,12 @@ impl ArtifactView {
 
     pub fn unload(&mut self, cx: &mut Context<Self>) {
         self.unloading = None;
+        self.region.set(None);
         if let Some(mounted) = self.mounted.take() {
+            let web = mounted.frame.read(cx).web();
+            web.place(None, &[], 1.0, 1.0);
             mounted.frame.update(cx, |frame, _| frame.host.unload());
+            web.let_go();
         }
         cx.notify();
     }
@@ -262,8 +273,12 @@ impl ArtifactView {
     pub fn recreate_web(&mut self, cx: &mut Context<Self>) {
         self.unloading = None;
         self.failed = None;
+        self.region.set(None);
         if let Some(mounted) = self.mounted.take() {
+            let web = mounted.frame.read(cx).web();
+            web.place(None, &[], 1.0, 1.0);
             mounted.frame.update(cx, |frame, _| frame.host.unload());
+            web.let_go();
         }
         cx.notify();
     }

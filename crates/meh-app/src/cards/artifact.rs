@@ -49,6 +49,9 @@ struct ArtifactCardView {
     error: Option<String>,
     draining: bool,
     loaded_version: Option<u64>,
+    last_palette: Option<meh_client::theme::ThemePalette>,
+    last_pushed_state_gen: Option<u64>,
+    last_pushed_topics_gen: Option<u64>,
     subscription: Option<(DeviceId, u64)>,
     frame_id: String,
     eval_allowed: bool,
@@ -113,7 +116,7 @@ impl ArtifactCardView {
             } else {
                 this.push_state_to_host(cx);
             }
-            this.push_subscribed_topics(cx);
+            this.push_subscribed_topics(false, cx);
         })
         .detach();
         let eval_allowed = !args.hub.read(cx).board.artifacts().is_eval_paused(artifact);
@@ -136,6 +139,9 @@ impl ArtifactCardView {
             error: None,
             draining: false,
             loaded_version: None,
+            last_palette: None,
+            last_pushed_state_gen: None,
+            last_pushed_topics_gen: None,
             subscription: None,
             frame_id: new_artifact_frame_id("desk"),
             eval_allowed,
@@ -189,13 +195,23 @@ impl ArtifactCardView {
         }
     }
 
-    fn sync_theme(&self, cx: &mut Context<Self>) {
+    fn sync_theme(&mut self, cx: &mut Context<Self>) {
         let palette = self.palette(cx);
+        if self.last_palette == Some(palette) {
+            return;
+        }
+        self.last_palette = Some(palette);
         self.view.update(cx, |view, cx| view.set_look(&palette, cx));
     }
 
     fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_shown {
+            return;
+        }
         self.is_shown = true;
+        self.last_palette = None;
+        self.last_pushed_state_gen = None;
+        self.last_pushed_topics_gen = None;
         self.view.update(cx, |view, cx| view.resume(cx));
         self.sync_theme(cx);
         self.start_follow(window, cx);
@@ -204,13 +220,16 @@ impl ArtifactCardView {
             self.fetch(window, cx);
         } else {
             self.sync_host_from_store(window, cx);
-            self.push_subscribed_topics(cx);
+            self.push_subscribed_topics(true, cx);
         }
         self.push_inspect_state(cx);
         self.drain_mutations(cx);
     }
 
     fn hidden(&mut self, cx: &mut Context<Self>) {
+        if !self.is_shown {
+            return;
+        }
         self.is_shown = false;
         self._follow_task = None;
         self._inspect_task = None;
@@ -650,8 +669,10 @@ impl ArtifactCardView {
                                 .artifacts_mut()
                                 .apply_read_reply(gateway, artifact, reply);
                         });
-                        this.sync_host_from_store(window, cx);
-                        this.drain_mutations(cx);
+                        if this.is_shown {
+                            this.sync_host_from_store(window, cx);
+                            this.drain_mutations(cx);
+                        }
                     }
                     Err(err) => {
                         if matches!(
@@ -733,34 +754,42 @@ impl ArtifactCardView {
     }
 
     fn sync_host_from_store(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_shown {
+            return;
+        }
         let Some(gateway) = self.gateway_id(cx) else {
             return;
         };
-        let input = self.hub.update(cx, |hub, _| {
+        let Some((input, state_gen)) = self.hub.update(cx, |hub, _| {
             let store = hub.board.artifacts_mut();
             let files = store.bundle_files(gateway, self.artifact)?;
             let entry = store.entry(gateway, self.artifact)?;
             let summary = entry.summary.clone()?;
-            Some(ArtifactViewInput {
-                gateway,
-                summary,
-                files,
-                state: entry.optimistic_state(),
-                state_rev: entry.confirmed_rev,
-                state_schema_version: entry.confirmed_schema_version,
-                pending: entry.pending.len(),
-                has_conflict: entry.conflict().is_some(),
-            })
-        });
-        let Some(input) = input else {
+            let state_gen = entry.state_generation;
+            Some((
+                ArtifactViewInput {
+                    gateway,
+                    summary,
+                    files,
+                    state: entry.optimistic_state(),
+                    state_rev: entry.confirmed_rev,
+                    state_schema_version: entry.confirmed_schema_version,
+                    pending: entry.pending.len(),
+                    has_conflict: entry.conflict().is_some(),
+                },
+                state_gen,
+            ))
+        }) else {
             return;
         };
         let palette = self.palette(cx);
+        self.last_palette = Some(palette);
+        self.last_pushed_state_gen = Some(state_gen);
         self.view
             .update(cx, |view, cx| view.show(input, &palette, window, cx));
     }
 
-    fn push_state_to_host(&self, cx: &mut Context<Self>) {
+    fn push_state_to_host(&mut self, cx: &mut Context<Self>) {
         let Some(gateway) = self.gateway_id(cx) else {
             return;
         };
@@ -769,7 +798,11 @@ impl ArtifactCardView {
             let Some(entry) = hub.board.artifacts().entry(gateway, self.artifact) else {
                 return;
             };
+            if self.last_pushed_state_gen == Some(entry.state_generation) {
+                return;
+            }
             (
+                entry.state_generation,
                 entry.optimistic_state(),
                 entry.confirmed_rev,
                 entry.confirmed_schema_version,
@@ -777,18 +810,24 @@ impl ArtifactCardView {
                 entry.conflict().is_some(),
             )
         };
+        self.last_pushed_state_gen = Some(snapshot.0);
         self.view.update(cx, |view, cx| {
             view.with_host(cx, |host| {
-                host.update_state(snapshot.0, snapshot.1, snapshot.2, snapshot.3, snapshot.4);
+                host.update_state(snapshot.1, snapshot.2, snapshot.3, snapshot.4, snapshot.5);
             });
         });
     }
 
-    fn push_subscribed_topics(&self, cx: &mut Context<Self>) {
+    fn push_subscribed_topics(&mut self, force: bool, cx: &mut Context<Self>) {
+        let index_gen = self.hub.read(cx).index.generation();
+        if !force && self.last_pushed_topics_gen == Some(index_gen) {
+            return;
+        }
         let topics = self
             .view
             .update(cx, |view, cx| view.with_host(cx, |h| h.subscribed_topics()))
             .unwrap_or_default();
+        self.last_pushed_topics_gen = Some(index_gen);
         if topics.is_empty() {
             return;
         }
@@ -1097,7 +1136,7 @@ impl ArtifactCardView {
                 }
             }
             ArtifactAction::Subscribed { .. } => {
-                self.push_subscribed_topics(cx);
+                self.push_subscribed_topics(true, cx);
             }
             ArtifactAction::OpenThread {
                 request: req,

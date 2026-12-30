@@ -124,17 +124,21 @@ impl Shell {
             .collect();
         let artifacts: Vec<_> = {
             let index = &self.hub.read(cx).index;
-            let mut items: Vec<_> = index
-                .state
-                .artifacts_pinned
-                .iter()
-                .filter(|(_, is_pinned)| **is_pinned)
-                .filter_map(|(id, _)| index.artifacts.get(id))
-                .filter(|summary| summary.archived_at_ms.is_none())
-                .cloned()
-                .collect();
-            items.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
-            items
+            if index.state.artifacts_pinned.is_empty() || index.artifacts.is_empty() {
+                Vec::new()
+            } else {
+                let mut items: Vec<_> = index
+                    .state
+                    .artifacts_pinned
+                    .iter()
+                    .filter(|(_, is_pinned)| **is_pinned)
+                    .filter_map(|(id, _)| index.artifacts.get(id))
+                    .filter(|summary| summary.archived_at_ms.is_none())
+                    .cloned()
+                    .collect();
+                items.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+                items
+            }
         };
         for summary in artifacts {
             pinned.push(self.render_pinned_artifact(&summary, cx));
