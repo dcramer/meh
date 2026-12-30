@@ -383,6 +383,7 @@ private struct ViewHeard: Codable {
     let updates: [UpdateLine]
     let updating: UpdateMark?
     let unread: [NotificationLine]
+    let automationFindings: [AutomationFindingLine]?
     let pushRelay: Bool
     let newNeedsProject: Bool?
     let history: NotificationHistory?
@@ -519,6 +520,7 @@ final class Gateway {
     private(set) var updates: [UpdateLine] = []
     private(set) var updating: UpdateMark?
     private(set) var unread: [NotificationLine] = []
+    private(set) var automationFindings: [AutomationFindingLine] = []
     private(set) var history: NotificationHistory?
     var hasView = false
     var isSynced = false
@@ -1108,7 +1110,12 @@ final class Gateway {
             drafts[key] = said["text"] as? String ?? ""
             unsaved.removeValue(forKey: key)
             draftGenerations[key, default: 0] += 1
-            draftCursorAtStart[key, default: 0] += 1
+            if said["focus"] as? Bool == true {
+                draftCursorAtStart.removeValue(forKey: key)
+                typesIn = key
+            } else {
+                draftCursorAtStart[key, default: 0] += 1
+            }
             if unsaved.isEmpty {
                 saving?.cancel()
                 saving = nil
@@ -1215,6 +1222,7 @@ final class Gateway {
         news = nil
         (updates, updating) = ([], nil)
         unread = []
+        automationFindings = []
         history = nil
         (usage, showsUsage) = (nil, nil)
         deviceLoad = nil
@@ -1271,6 +1279,7 @@ final class Gateway {
         updates = view.updates
         updating = view.updating
         unread = view.unread
+        automationFindings = view.automationFindings ?? []
         pushRelay = view.pushRelay
         newNeedsProject = view.newNeedsProject ?? false
         history = view.history
@@ -1314,6 +1323,10 @@ final class Gateway {
 
     func read(_ ids: [String]) {
         tell(["ask": "read_notifications", "ids": ids])
+    }
+
+    func dismissAutomationFindings(_ runs: [String]) {
+        tell(["ask": "dismiss_automation_findings", "runs": runs])
     }
 
     var newsName: String {

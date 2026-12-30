@@ -109,6 +109,16 @@ async fn headless_automation_run_hiding_space_access_report_and_reply_to_promote
     assert_eq!(detail.definition.name, "Health Check");
     let idx = remote.app.ask(GetIndex::OURS).await.unwrap();
     assert!(idx.automations.contains_key(&created.id));
+    let old_idx = remote
+        .app
+        .ask(GetIndex {
+            knows_automations: false,
+            ..GetIndex::OURS
+        })
+        .await
+        .unwrap();
+    assert!(old_idx.automations.is_empty());
+    assert!(old_idx.automation_findings.is_empty());
 
     let run = remote
         .app

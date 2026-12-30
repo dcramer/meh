@@ -2086,6 +2086,7 @@ fn pinning_and_unpinning_a_page_updates_the_view_even_without_manage_scope() {
     assert_eq!(view["page_groups"][0]["pages"][0]["pinned"], false);
 }
 
+mod automations;
 mod lock;
 mod notifications;
 mod outside;

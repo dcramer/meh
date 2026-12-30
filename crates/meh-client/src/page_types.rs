@@ -753,6 +753,7 @@ fn tells() -> String {
         summary: "MEH-4182: IconLoader::finish panic on reconnect (14 events).".into(),
         at_ms: 1,
         is_paused: false,
+        can_dismiss: true,
         can_manage: true,
     }];
     let (look, seq) = (&ThemePalette::of(Theme::System, true), 1);

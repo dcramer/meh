@@ -1,5 +1,5 @@
 use meh_client::{
-    attachments,
+    attachments, automations,
     client_state::ClientState,
     files::LARGEST_WORDS,
     formatting::{ago, bytes, sentence},
@@ -15,13 +15,16 @@ use meh_link::api::{
 };
 use meh_proto::{
     id::{SpaceId, ThreadId},
-    ui::{Around, Icon, Row, View},
+    thread::ThreadTarget,
+    ui::{Around, Icon, Row, Tone, View},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
 const MANAGED_ELSEWHERE: &str = "Manage this Space on your computer.";
+const AUTOMATIONS_MANAGED_ELSEWHERE: &str = "Manage automations on your computer.";
+const NO_AUTOMATIONS: &str = "No automations yet.";
 const NO_BRIEF: &str = "It has no brief yet";
 const NOTHING_REMEMBERED: &str = "Nothing in MEMORY.md yet";
 const NO_FILES: &str = "Nothing is in it yet";
@@ -36,6 +39,8 @@ pub enum SpaceView {
     Memory,
     #[serde(rename = "space/files")]
     Files,
+    #[serde(rename = "space/automations")]
+    Automations,
 }
 
 impl SpaceView {
@@ -48,18 +53,23 @@ impl SpaceView {
         }
     }
 
-    fn panel(self) -> SpacePanel {
+    fn panel(self) -> Option<SpacePanel> {
         match self {
-            Self::Brief => SpacePanel::Brief,
-            Self::Memory => SpacePanel::Memory,
-            Self::Files => SpacePanel::Files,
+            Self::Brief => Some(SpacePanel::Brief),
+            Self::Memory => Some(SpacePanel::Memory),
+            Self::Files => Some(SpacePanel::Files),
+            Self::Automations => None,
         }
     }
 
     pub fn title(self, at: Option<&Value>) -> (String, Option<String>) {
+        if self == Self::Automations {
+            return ("Automations".to_owned(), None);
+        }
+        let default_name = self.panel().map_or("Space", SpacePanel::name);
         let path = at.and_then(Value::as_str).filter(|path| !path.is_empty());
         let Some(path) = path else {
-            return (self.panel().name().to_owned(), None);
+            return (default_name.to_owned(), None);
         };
         let name = path.rsplit('/').next().unwrap_or(path).to_owned();
         (name.clone(), (name != path).then(|| path.to_owned()))
@@ -72,20 +82,56 @@ pub fn shown_space(index: &Index, thread: ThreadId) -> Option<(SpaceId, &SpaceSu
     found.filter(|_| spaces::is_shown(index, target))
 }
 
-pub fn panel_rows(its: &SpaceSummary) -> Vec<Value> {
+pub fn panel_rows(index: &Index, space: SpaceId, its: &SpaceSummary) -> Vec<Value> {
     let views = spaces::panels(its).into_iter().filter_map(SpaceView::of);
-    let row = |view: SpaceView| {
-        json!({
-            "panel": view,
-            "name": view.panel().name(),
-            "icon": view.panel().icon(),
-            "about": "",
+    let mut rows: Vec<Value> = views
+        .map(|view| {
+            let panel = view
+                .panel()
+                .expect("SpaceView::of only returns SpacePanel views");
+            json!({
+                "panel": view,
+                "name": panel.name(),
+                "icon": panel.icon(),
+                "about": "",
+                "says": "",
+                "counts": null,
+                "failed": false,
+            })
+        })
+        .collect();
+    let owner = ThreadTarget::Space(space);
+    if automations::is_shown_for_owner(index, owner) {
+        let items = automations::for_owner(index, owner);
+        let attention = items
+            .iter()
+            .filter(|summary| automations::needs_attention(summary))
+            .count();
+        let active = items.iter().filter(|summary| summary.enabled).count();
+        let about = if items.is_empty() {
+            String::new()
+        } else if attention > 0 {
+            if attention == 1 {
+                "1 needs attention".to_owned()
+            } else {
+                format!("{attention} need attention")
+            }
+        } else if active > 0 {
+            format!("{active} active")
+        } else {
+            format!("{} paused", items.len())
+        };
+        rows.push(json!({
+            "panel": SpaceView::Automations,
+            "name": "Automations",
+            "icon": "clock",
+            "about": about,
             "says": "",
             "counts": null,
-            "failed": false,
-        })
-    };
-    views.map(row).collect()
+            "failed": attention > 0,
+        }));
+    }
+    rows
 }
 
 pub fn details(index: &Index, its: &SpaceSummary) -> Value {
@@ -104,6 +150,7 @@ enum Query {
     Brief(LiveQuery<GetSpaceBrief>),
     Memory(LiveQuery<GetSpaceMemory>),
     Files(LiveQuery<GetSpaceFiles>),
+    Automations,
 }
 
 pub struct SpaceReader {
@@ -131,6 +178,12 @@ impl SpaceReader {
                 let path = path_of(at.as_ref());
                 Query::Files(board.shows(GetSpaceFiles { space, path }))
             }
+            SpaceView::Automations => {
+                if !automations::is_shown_for_owner(&board.index, ThreadTarget::Space(space)) {
+                    return None;
+                }
+                Query::Automations
+            }
         };
         Some(Self { space, at, query })
     }
@@ -154,10 +207,12 @@ impl SpaceReader {
             Query::Brief(brief) => brief.asks_again(),
             Query::Memory(memory) => memory.asks_again(),
             Query::Files(files) => files.asks_again(),
+            Query::Automations => {}
         }
     }
 
-    pub fn now(&self, index: &Index, is_up_to_date: bool) -> Shows<Looked> {
+    pub fn now(&self, index: &Index, as_of: Option<String>) -> Shows<Looked> {
+        let is_up_to_date = as_of.is_none();
         match &self.query {
             Query::Brief(brief) => drawn(brief.now(), draw_brief),
             Query::Memory(memory) => draw_memory(Memory::now(index, memory)),
@@ -179,6 +234,7 @@ impl SpaceReader {
                 };
                 drawn(shown, |files, note| draw_files(path, files, note))
             }
+            Query::Automations => draw_automations(index, self.space, as_of),
         }
     }
 
@@ -313,4 +369,63 @@ fn draw_files(path: &str, files: &SpaceFiles, note: Option<String>) -> Shows<Loo
         }
     };
     looked(noted(note, view), hash)
+}
+
+fn draw_automations(index: &Index, space: SpaceId, as_of: Option<String>) -> Shows<Looked> {
+    let note = as_of.map(|when| format!("{when}."));
+    let owner = ThreadTarget::Space(space);
+    let items = automations::for_owner(index, owner);
+    if items.is_empty() {
+        let view = View::nothing_since(NO_AUTOMATIONS, AUTOMATIONS_MANAGED_ELSEWHERE);
+        let key = format!("empty:{}", note.as_deref().unwrap_or_default());
+        return looked(noted(note, view), &key);
+    }
+    let now = now_ms();
+    let mut rows = Vec::with_capacity(items.len());
+    let mut key = note.clone().unwrap_or_default();
+    for summary in items {
+        let attention = automations::needs_attention(summary);
+        let detail = automations::describe_schedule_line(
+            &summary.schedule,
+            summary.active_hours.as_ref(),
+            &summary.timezone,
+            summary.report_mode,
+        );
+        let status = if summary.enabled {
+            automations::format_next_run(summary.next_run_ms, now, &summary.timezone)
+                .map(|next| format!("Next: {next}"))
+                .unwrap_or_else(|| "Active".to_owned())
+        } else if let Some(reason) = summary.paused_reason {
+            automations::describe_paused_reason(reason, summary.paused_error.as_deref())
+        } else {
+            "Paused".to_owned()
+        };
+        let tone = if attention {
+            Some(Tone::Bad)
+        } else if summary.enabled {
+            Some(Tone::Good)
+        } else {
+            None
+        };
+        key.push_str(&format!(
+            "{}:{}:{:?}:{};",
+            summary.id, summary.definition_rev, summary.next_run_ms, status
+        ));
+        rows.push(Row {
+            title: summary.name.clone(),
+            detail,
+            body: Some(status),
+            tone,
+            ..Row::default()
+        });
+    }
+    let view = View::Column {
+        children: vec![
+            View::rows(rows),
+            View::Quiet {
+                text: AUTOMATIONS_MANAGED_ELSEWHERE.to_owned(),
+            },
+        ],
+    };
+    looked(noted(note, view), &key)
 }

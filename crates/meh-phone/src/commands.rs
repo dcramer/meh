@@ -15,7 +15,10 @@ use meh_client::{html_page, theme::Theme, toasts::Kind as ToastKind, webview_inb
 use meh_link::api::{Input, ScreenRef, notifications::PushRegistration};
 use meh_proto::{
     extension::{ExtensionId, PageId},
-    id::{DeviceId, FileId, KeyId, LivingArtifactId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{
+        AutomationId, AutomationRunId, DeviceId, FileId, KeyId, LivingArtifactId, ProfileId,
+        ProjectId, QuestionId, ThreadId,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -71,6 +74,12 @@ pub enum Ask {
     },
     ClearNotifications {
         ids: Vec<String>,
+    },
+    DismissAutomationFindings {
+        #[serde(default)]
+        runs: Vec<AutomationRunId>,
+        #[serde(default)]
+        automation: Option<AutomationId>,
     },
     History {
         on: bool,
@@ -598,6 +607,7 @@ impl Ask {
             | Self::PinArtifact { .. }
             | Self::AnswerHtmlConfirmation { .. }
             | Self::ClearNotifications { .. }
+            | Self::DismissAutomationFindings { .. }
             | Self::CopyMessage
             | Self::ReplyToMessage { .. }
             | Self::JumpTo { .. }

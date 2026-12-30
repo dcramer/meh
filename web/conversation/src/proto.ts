@@ -26,6 +26,7 @@ export type AutomationFindingRow = {
   summary: string;
   atMs: number;
   isPaused: boolean;
+  canDismiss: boolean;
   canManage: boolean;
 };
 

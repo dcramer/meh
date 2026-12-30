@@ -85,7 +85,7 @@ class AutomationFindingCard {
     this.#time.textContent = row.atMs > 0 ? clockOn(row.atMs, Date.now()) : "";
     this.#summary.textContent = row.summary;
     this.#open.hidden = !row.threadId;
-    this.#dismiss.hidden = !row.canManage;
+    this.#dismiss.hidden = !row.canDismiss;
     this.#secondary.hidden = !row.canManage;
     this.#secondary.textContent = row.isPaused || row.isError ? "Edit" : "Pause";
   }

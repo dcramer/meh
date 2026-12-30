@@ -562,3 +562,291 @@ async fn an_older_app_without_living_artifacts_capability_sees_none() {
         .unwrap();
     assert!(new_index.living_artifacts.contains_key(&created.summary.id));
 }
+
+#[tokio::test]
+async fn an_older_app_without_automations_capability_sees_none_on_index_or_stream() {
+    use meh_link::{
+        api::automations::{
+            ApprovedEnvelope, AutomationDefinition, AutomationDetail, AutomationProgress,
+            AutomationRun, AutomationSchedule, CreatedBy, ListedAutomation, ReportMode,
+            RunLifecycle, RunStatus,
+        },
+        shared::Where,
+    };
+    use meh_proto::{
+        id::{AutomationId, AutomationRunId},
+        thread::ThreadTarget,
+    };
+
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let worker = Worker::joins(gateway, 2);
+    let old_app = Laptop::joins(gateway).id;
+    let new_app = Laptop::joins(gateway).id;
+    let project = ProjectId::made_at(10);
+    let profile = ProfileId::made_at(11);
+    let space = SpaceId::made_at(12);
+    let space_thread = ThreadId::made_at(13);
+    let run_thread = ThreadId::made_at(14);
+    let normal_thread = ThreadId::made_at(15);
+    let aid = AutomationId::made_at(16);
+    let rid = AutomationRunId::made_at(17);
+
+    bench
+        .edits(|state| {
+            state.advanced.spaces = true;
+            state.advanced.automations = true;
+            state
+                .projects
+                .insert(project, meh_link::shared::Project::default());
+        })
+        .unwrap();
+
+    let mut detail = AutomationDetail {
+        id: aid,
+        owner: ThreadTarget::Space(space),
+        definition_rev: 1,
+        next_run_ms: Some(10_000),
+        active_run: None,
+        definition: AutomationDefinition {
+            name: "Health Check".into(),
+            prompt: "Check".into(),
+            schedule: AutomationSchedule::Interval {
+                every_ms: 3_600_000,
+            },
+            active_hours: None,
+            envelope: ApprovedEnvelope {
+                min_interval_ms: 3_600_000,
+                active_hours: None,
+                timezone: "UTC".into(),
+                profile: Some(profile),
+                model: None,
+                effort: None,
+                on: Where::Anywhere,
+                target_project: Some(project),
+                allow_pay_per_use: false,
+                report_mode: ReportMode::QuietUnlessFindings,
+            },
+            created_by: CreatedBy::User,
+            enabled: true,
+            paused_reason: None,
+            paused_error: None,
+        },
+        progress: AutomationProgress::default(),
+    };
+    let run = AutomationRun {
+        id: rid,
+        automation_id: aid,
+        thread_id: Some(run_thread),
+        worker_device_id: Some(worker.id),
+        scheduled_for_ms: 1_000,
+        started_at_ms: Some(1_001),
+        finished_at_ms: Some(1_002),
+        lifecycle: RunLifecycle::Finished,
+        status: RunStatus::Reported,
+        summary: Some("Disk warning".into()),
+        error: None,
+        reviewed_at_ms: None,
+        promoted_at_ms: None,
+    };
+
+    gateway.with(|core| {
+        core.save(crate::While::ItsTheGateway, crate::Keep::ForSure, |step| {
+            let mut space_summary = owned_by(worker.id);
+            space_summary.thread_id = space_thread;
+            space_summary.has_begun = true;
+            crate::components::spaces::put(step, space, &space_summary)?;
+            crate::components::automations::insert_automation(step, &detail)?;
+            crate::components::automations::reserve_run(step, &run, &detail)?;
+            crate::components::automations::finish_run(
+                step,
+                run.id,
+                RunStatus::Reported,
+                Some("Disk warning".into()),
+                None,
+                1_002,
+                &detail,
+            )?;
+            crate::components::threads::set_automation(
+                step,
+                run_thread,
+                ListedAutomation {
+                    id: aid,
+                    run: rid,
+                    owner: ThreadTarget::Space(space),
+                    promoted: false,
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    });
+
+    let mut run_sum = summary(profile);
+    run_sum.seq = 1;
+    let (link, _) = gateway.link(worker.id);
+    gateway
+        .report(
+            worker.id,
+            link,
+            vec![meh_link::api::Report::Thread {
+                thread: run_thread,
+                target: ThreadTarget::Project(project),
+                summary: Box::new(run_sum),
+            }],
+        )
+        .unwrap();
+
+    let old_caller = gateway.lets_in(old_app, &[Scope::Read]).unwrap();
+    let new_caller = gateway.lets_in(new_app, &[Scope::Read]).unwrap();
+
+    let old_index = get_index(
+        gateway.clone(),
+        old_caller.clone(),
+        GetIndex {
+            knows_automations: false,
+            ..GetIndex::OURS
+        },
+    )
+    .await
+    .unwrap();
+    assert!(old_index.automations.is_empty());
+    assert!(old_index.automation_findings.is_empty());
+    assert!(
+        !old_index.threads.contains_key(&run_thread),
+        "old client must not see unpromoted automation runs in GetIndex"
+    );
+
+    let new_index = get_index(gateway.clone(), new_caller.clone(), GetIndex::OURS)
+        .await
+        .unwrap();
+    assert!(new_index.automations.contains_key(&aid));
+    assert!(new_index.automation_findings.contains_key(&rid));
+    assert!(
+        !new_index.threads.contains_key(&run_thread),
+        "unpromoted automation runs must stay out of ListedThreads for all clients"
+    );
+
+    let (_stays_old, session_old) = watch::channel(());
+    let (_stays_new, session_new) = watch::channel(());
+    let headers = HeaderMap::new();
+    let mut old_stream = listens(
+        (
+            gateway.clone(),
+            old_caller,
+            FollowNews {
+                knows_automations: false,
+                ..FollowNews::OURS
+            },
+        ),
+        session_old,
+        &headers,
+        follow_news,
+    )
+    .await
+    .unwrap()
+    .into_body()
+    .into_data_stream();
+    let mut new_stream = listens(
+        (gateway.clone(), new_caller, FollowNews::OURS),
+        session_new,
+        &headers,
+        follow_news,
+    )
+    .await
+    .unwrap()
+    .into_body()
+    .into_data_stream();
+
+    async fn next_news(stream: &mut axum::body::BodyDataStream) -> Vec<News> {
+        let chunk = meh_testing::soon(std::future::poll_fn(|cx| {
+            Pin::new(&mut *stream).poll_next(cx)
+        }))
+        .await
+        .unwrap()
+        .unwrap();
+        let text = String::from_utf8_lossy(&chunk);
+        text.lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .map(|json| serde_json::from_str::<News>(json).unwrap())
+            .collect()
+    }
+
+    let old_initial = next_news(&mut old_stream).await;
+    let Some(News::All { index: old_all }) = old_initial.first() else {
+        panic!("expected News::All first for old client, got {old_initial:?}");
+    };
+    assert!(old_all.automations.is_empty());
+    assert!(old_all.automation_findings.is_empty());
+    assert!(!old_all.threads.contains_key(&run_thread));
+
+    let new_initial = next_news(&mut new_stream).await;
+    let Some(News::All { index: new_all }) = new_initial.first() else {
+        panic!("expected News::All first for new client, got {new_initial:?}");
+    };
+    assert!(new_all.automations.contains_key(&aid));
+    assert!(new_all.automation_findings.contains_key(&rid));
+    assert!(!new_all.threads.contains_key(&run_thread));
+
+    detail.definition.name = "Health Check v2".into();
+    detail.definition_rev = 2;
+    gateway.with(|core| {
+        core.save(crate::While::ItsTheGateway, crate::Keep::ForSure, |step| {
+            crate::components::automations::update_automation(step, &detail)?;
+            let _ = crate::components::automations::dismiss_findings(step, &[rid], None, 2_000)?;
+            step.show(News::Alert {
+                thread: run_thread,
+                why: Why::Finished,
+                text: "automation finished".into(),
+                threads: vec![run_thread],
+            });
+            step.show(News::Thread {
+                thread: normal_thread,
+                listed: Box::new(Listed::new(worker.id, project, summary(profile))),
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+
+    let mut old_seen = vec![];
+    while !old_seen
+        .iter()
+        .any(|n| matches!(n, News::Thread { thread, .. } if *thread == normal_thread))
+    {
+        old_seen.extend(next_news(&mut old_stream).await);
+    }
+    assert!(
+        old_seen
+            .iter()
+            .all(|n| !matches!(n, News::Automation { .. } | News::AutomationFinding { .. })),
+        "old client with knows_automations=false must receive zero News::Automation*, got {old_seen:?}"
+    );
+    assert!(
+        old_seen.iter().all(|n| !matches!(
+            n,
+            News::Thread { thread, .. } | News::Alert { thread, .. } if *thread == run_thread
+        )),
+        "old client must receive zero unpromoted automation thread/alert news, got {old_seen:?}"
+    );
+
+    let mut new_seen = vec![];
+    while !new_seen
+        .iter()
+        .any(|n| matches!(n, News::Thread { thread, .. } if *thread == normal_thread))
+    {
+        new_seen.extend(next_news(&mut new_stream).await);
+    }
+    assert!(
+        new_seen
+            .iter()
+            .any(|n| matches!(n, News::Automation { automation, .. } if *automation == aid)),
+        "new client must receive News::Automation: {new_seen:?}"
+    );
+    assert!(
+        new_seen
+            .iter()
+            .any(|n| matches!(n, News::AutomationFinding { run, finding: None } if *run == rid)),
+        "new client must receive News::AutomationFinding: {new_seen:?}"
+    );
+}

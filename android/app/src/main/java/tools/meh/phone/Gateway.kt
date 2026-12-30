@@ -720,7 +720,12 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 drafts[key] = event.str("text")
                 unsaved.remove(key)
                 draftGenerations[key] = (draftGenerations[key] ?: 0) + 1
-                draftCursorAtStart[key] = (draftCursorAtStart[key] ?: 0) + 1
+                if (event.bool("focus")) {
+                    draftCursorAtStart.remove(key)
+                    typesIn = key
+                } else {
+                    draftCursorAtStart[key] = (draftCursorAtStart[key] ?: 0) + 1
+                }
                 if (unsaved.isEmpty()) saving?.cancel()
             }
             "take", "put_back" -> {

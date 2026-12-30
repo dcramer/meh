@@ -1,12 +1,13 @@
 use crate::{panel::space::shown_space, profiles, session_state::Last, sign_ins, todos, usage};
 use meh_client::{
     active_updates::{self, Mark, Row},
+    automations,
     client_state::ClientState,
     compose,
     devices::{self, Shows},
     empty_states::{Moment, say},
     extensions::{InSidebar, Listed as ListedPage, Pages},
-    id_across_versions, limits,
+    formatting, id_across_versions, limits,
     notifications::{self, History, Line, Security},
     now_ms,
     overview::icon_or_puzzle,
@@ -19,7 +20,7 @@ use meh_client::{
     system::{System, device_icon},
 };
 use meh_link::{
-    api::{Index, Listed, Scope, profiles::Room},
+    api::{Index, Listed, Scope, automations::RunStatus, profiles::Room},
     placement,
     shared::ToolOwner,
 };
@@ -490,6 +491,11 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         .map(|(id, name)| json!({"id": id, "name": name}))
         .collect();
     let manages = !index.device(own).has_off(Scope::Manage);
+    let can_operate = index
+        .state
+        .devices
+        .get(&own)
+        .is_some_and(|device| device.may(Scope::Operate));
     let profiles = profiles::list(index);
     let groups = placement::groups(&index.state);
     let agent_choices = profiles::agent_choices(&index.state);
@@ -497,11 +503,46 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     let devices = crate::devices::list(index, own, now);
     let was_here = last.left().is_some() && board.knows_a_list();
     let last = was_here.then(|| {
-        let thread = last
-            .thread()
-            .filter(|its| index.threads.contains_key(its) && !is_hidden(its));
+        let thread = last.thread().filter(|its| {
+            index
+                .threads
+                .get(its)
+                .is_some_and(|listed| !is_hidden(its) && !automations::is_unpromoted_run(listed))
+        });
         json!({"thread": thread, "covered": last.is_covered()})
     });
+    let automation_findings: Vec<Value> = automations::all_findings(index)
+        .into_iter()
+        .map(|finding| {
+            let is_error = finding.status.is_failure() || finding.status == RunStatus::SkippedDrift;
+            let summary = automations::finding_body(finding);
+            let owner_name = automations::owner_name(index, finding.owner);
+            let when = formatting::age(automations::finding_timestamp_ms(finding), now);
+            let aloud = [
+                finding.automation_name.as_str(),
+                owner_name.as_str(),
+                summary.as_str(),
+                when.as_str(),
+            ]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+            json!({
+                "id": finding.id,
+                "automation_id": finding.automation_id,
+                "automation_name": finding.automation_name,
+                "owner_name": owner_name,
+                "thread": finding.thread_id,
+                "is_error": is_error,
+                "status_label": automations::describe_run_status(finding.status),
+                "summary": summary,
+                "when": when,
+                "can_dismiss": can_operate,
+                "aloud": aloud,
+            })
+        })
+        .collect();
     let [profiles, todos, devices] = [json!(profiles), todos, json!(devices)]
         .map(|all| if manages { all } else { only_to_read(all) });
     let mut words: Vec<_> = index.state.words.iter().collect();
@@ -571,13 +612,15 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         "updates": updates(index, &underway),
         "updating": active_updates::mark(&underway).map(mark),
         "unread": lines(index, notifications::unread(index, now)),
+        "automation_findings": automation_findings,
         "push_relay": !index.state.no_push_relay,
         "new_needs_project": board.drafts().needs_project(),
         "history": history.map(|all| {
             let days = all.days(index, now);
             let can_clear = days.iter().any(|day| notifications::can_be_cleared(&day.lines));
             let has_todos = todos.as_array().is_some_and(|rows| !rows.is_empty());
-            let is_empty = days.is_empty() && !has_todos;
+            let has_findings = !all.is_security() && !automation_findings.is_empty();
+            let is_empty = days.is_empty() && !has_todos && !has_findings;
             let not_yet = board.has_no_list_yet().filter(|_| is_empty);
             let ends_with = not_yet.or_else(|| all.ends_with(is_empty));
             let days = days.into_iter();

@@ -776,7 +776,7 @@ fn record_skip_and_defer(
 
 pub(super) struct ReadyDispatch {
     exec_target: ThreadTarget,
-    device: DeviceId,
+    pub(super) device: DeviceId,
     habitat: HabitatKind,
     profile: ProfileId,
     choice: ModelChoice,

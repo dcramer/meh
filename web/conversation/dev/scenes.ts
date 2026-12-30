@@ -965,6 +965,7 @@ export function scenes(now: number): Record<string, Scene> {
           summary: "MEH-4182: IconLoader::finish panic on reconnect (14 events in the last hour).",
           atMs: now - 12 * 60_000,
           isPaused: false,
+          canDismiss: true,
           canManage: true,
         },
         {
@@ -977,6 +978,7 @@ export function scenes(now: number): Record<string, Scene> {
           summary: "Paused: pinned profile signed out.",
           atMs: now - 45 * 60_000,
           isPaused: true,
+          canDismiss: true,
           canManage: true,
         },
       ],

@@ -51,7 +51,15 @@ impl Where {
 
     pub fn is_there(&self, index: &Index) -> bool {
         match self {
-            Self::Space { thread, .. } => shown_space(index, *thread).is_some(),
+            Self::Space { thread, panel } => {
+                shown_space(index, *thread).is_some_and(|(space, _)| {
+                    *panel != SpaceView::Automations
+                        || meh_client::automations::is_shown_for_owner(
+                            index,
+                            meh_proto::thread::ThreadTarget::Space(space),
+                        )
+                })
+            }
             Self::Panel { .. } | Self::Page { .. } => self.place(index).is_some(),
         }
     }
@@ -141,7 +149,7 @@ impl Look {
 
     fn now(&self, board: &ClientState) -> Shows<Looked> {
         match self {
-            Self::Space(look) => look.now(&board.index, board.is_up_to_date()),
+            Self::Space(look) => look.now(&board.index, board.as_of()),
             Self::Panel(look) => look.now(),
             Self::Page(look) => look.now(),
         }

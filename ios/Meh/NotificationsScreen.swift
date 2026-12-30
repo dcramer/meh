@@ -56,6 +56,20 @@ struct NotificationHistory: Codable, Equatable, Sendable {
     let endsWith: String?
 }
 
+struct AutomationFindingLine: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let automationId: String
+    let automationName: String
+    let ownerName: String
+    let thread: String?
+    let isError: Bool
+    let statusLabel: String
+    let summary: String
+    let when: String
+    let canDismiss: Bool
+    let aloud: String
+}
+
 struct Bell: View {
     let isOn: Bool
     var size: CGFloat = TalkSize.besideOthers.height
@@ -158,6 +172,19 @@ struct NotificationsScreen: View {
         }
         if !todos.isEmpty { Color.clear.frame(height: 8).accessibilityHidden(true).modifier(InList()) }
         if !history.isSecurity { ForEach(gateway.updates) { UpdateRow(update: $0) } }
+        if !history.isSecurity, !gateway.automationFindings.isEmpty {
+            Text("Automations")
+                .font(.heading)
+                .foregroundStyle(look.text)
+                .padding(.top, 14)
+                .padding(.bottom, 2)
+                .frame(minHeight: Size.row)
+                .accessibilityAddTraits(.isHeader)
+                .modifier(InList())
+            ForEach(gateway.automationFindings) { finding in
+                AutomationFindingRowView(finding: finding, go: go)
+            }
+        }
         ForEach(history.days) { day in
             Text(day.name)
                 .font(.heading)
@@ -382,6 +409,81 @@ private struct NotificationRow: View {
         }
         if let within = line.security?.thread {
             Button("Open thread") { go(within) }
+        }
+    }
+}
+
+private struct AutomationFindingRowView: View {
+    let finding: AutomationFindingLine
+    let go: (String) -> Void
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    private var open: (() -> Void)? {
+        finding.thread.map { thread in { go(thread) } }
+    }
+
+    var body: some View {
+        if let open {
+            Button(action: open) { content }
+                .buttonStyle(Press())
+                .accessibilityLabel(finding.aloud)
+                .named(finding.automationName)
+                .swipeActions(edge: .trailing) { actions.tint(look.underWhite) }
+                .contextMenu { actions }
+                .modifier(InList())
+        } else {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(finding.aloud)
+                .named(finding.automationName)
+                .swipeActions(edge: .trailing) { actions.tint(look.underWhite) }
+                .contextMenu { actions }
+                .modifier(InList())
+        }
+    }
+
+    private var content: some View {
+        HStack(spacing: 10) {
+            Icon(name: "clock")
+                .foregroundStyle(finding.isError ? look.failed : look.text)
+            BesideOrBelow(spacing: 10, isApart: false) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(finding.automationName)
+                        .font(.sans(Size.control, .semibold))
+                        .foregroundStyle(look.text)
+                        .lineLimitIfUsual()
+                    HStack(spacing: 10) {
+                        if !finding.ownerName.isEmpty { Within(title: finding.ownerName) }
+                        if !finding.summary.isEmpty {
+                            Text(finding.summary).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .font(.note)
+                    .foregroundStyle(look.quiet)
+                    .lineLimitIfUsual()
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } second: {
+                Text(finding.when)
+                    .font(.note)
+                    .foregroundStyle(look.faint)
+                    .fixedSize()
+            }
+            StateMark(state: finding.isError ? .failed : .unread)
+        }
+        .holdsText(56)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if finding.canDismiss {
+            Button("Dismiss") { gateway.dismissAutomationFindings([finding.id]) }
+        }
+        if let thread = finding.thread {
+            Button("Open run") { go(thread) }
         }
     }
 }

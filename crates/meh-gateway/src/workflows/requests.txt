@@ -6,7 +6,7 @@ POST   /v2/agents/update                manage   UpdateAgents
 POST   /v2/agents/{agent}/check         manage   CheckAgent
 POST   /v2/agents/{agent}/update        manage   UpdateAgent
 POST   /v2/automations                  admin    CreateAutomation
-POST   /v2/automations/findings/dismiss admin    DismissAutomationFindings
+POST   /v2/automations/findings/dismiss operate  DismissAutomationFindings
 DELETE /v2/automations/{automation}     admin    DeleteAutomation
 GET    /v2/automations/{automation}     read     GetAutomation
 PUT    /v2/automations/{automation}     admin    UpdateAutomation

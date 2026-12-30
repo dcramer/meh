@@ -78,6 +78,7 @@ use meh_link::{
     api::{
         InTurn, Said, Scope, ScreenRef, Whose,
         agents::InstallAgent,
+        automations::DismissAutomationFindings,
         extensions::PinPage,
         living_artifacts::PinLivingArtifact,
         notifications::SayHere,
@@ -872,8 +873,11 @@ impl Actor {
             self.board.index.threads.values().any(|listed| {
                 listed.summary.archived.is_none() && listed.summary.last_active_ms > 0
             });
-        self.dirty |=
-            self.board.as_of().is_some() || self.panel.overview.of().is_some() || has_ages;
+        self.dirty |= self.board.as_of().is_some()
+            || self.panel.overview.of().is_some()
+            || !self.board.index.automations.is_empty()
+            || !self.board.index.automation_findings.is_empty()
+            || has_ages;
     }
 
     fn say_its_used(&self) {
@@ -1563,6 +1567,11 @@ impl Actor {
             }
             Ask::ReadNotifications { ids } => self.notifications.reads(&mut self.board, ids),
             Ask::ClearNotifications { ids } => self.board.clear_notifications(ids),
+            Ask::DismissAutomationFindings { runs, automation } => {
+                return self.acts(id, DismissAutomationFindings { runs, automation }, |_| {
+                    Value::Null
+                });
+            }
             Ask::TurnSecurity { entry } => {
                 self.notifications.turns(&mut self.board, entry);
                 self.dirty = true;

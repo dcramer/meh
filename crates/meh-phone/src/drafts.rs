@@ -109,3 +109,13 @@ pub fn replaced(board: &ClientState, of: &Of, text: &str) -> [Value; 4] {
         artifact_origin(board, of, false),
     ]
 }
+
+pub fn replaced_focused(board: &ClientState, of: &Of, text: &str) -> [Value; 4] {
+    let draft = json!({"heard": "replace_draft", "key": of.key(), "text": text, "focus": true});
+    [
+        draft,
+        attached(board, of),
+        reply_to(board, of),
+        artifact_origin(board, of, false),
+    ]
+}

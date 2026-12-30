@@ -263,7 +263,7 @@ impl Overview {
         listed: &Listed,
     ) -> Value {
         let index = &around.board.index;
-        let space = shown_space(index, on.thread).map(|(_, its)| its);
+        let space = shown_space(index, on.thread);
         let is_an_empty_space =
             space.is_some() && index.threads.get(&on.thread).is_some_and(is_starting);
         let things = self.things_of(is_an_empty_space);
@@ -281,7 +281,10 @@ impl Overview {
             true => (vec![], true),
             false => self.panels(on, index),
         };
-        let of_space = space.map(panel_rows).into_iter().flatten();
+        let of_space = space
+            .map(|(space_id, its)| panel_rows(index, space_id, its))
+            .into_iter()
+            .flatten();
         let panels: Vec<_> = of_space.chain(panels).collect();
         let unsent = around.board.not_sent();
         let is_live = around.connected;
@@ -330,7 +333,7 @@ impl Overview {
             "heard": "overview",
             "thread": on.thread,
             "panels": panels,
-            "space": space.map(|its| details(index, its)),
+            "space": space.map(|(_, its)| details(index, its)),
             "subthreads": subthreads,
             "artifacts": artifacts,
             "from": from(index, listed),

@@ -651,5 +651,5 @@ pub struct DismissAutomationFindings {
 }
 
 endpoint!(
-    DismissAutomationFindings: POST "/v2/automations/findings/dismiss" (), Admin => ()
+    DismissAutomationFindings: POST "/v2/automations/findings/dismiss" (), Operate => ()
 );

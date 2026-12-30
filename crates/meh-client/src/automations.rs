@@ -209,6 +209,7 @@ pub struct AutomationFindingRow {
     pub summary: String,
     pub at_ms: u64,
     pub is_paused: bool,
+    pub can_dismiss: bool,
     pub can_manage: bool,
 }
 
@@ -233,10 +234,11 @@ pub fn findings_for_thread(
     let Some(device) = app.and_then(|id| index.state.devices.get(&id)) else {
         return vec![];
     };
-    if device.kind != DeviceKind::App {
+    if !matches!(device.kind, DeviceKind::App | DeviceKind::Phone) {
         return vec![];
     }
-    let can_manage = device.may(Scope::Admin);
+    let can_dismiss = device.may(Scope::Operate);
+    let can_manage = device.kind == DeviceKind::App && device.may(Scope::Admin);
 
     all_findings(index)
         .into_iter()
@@ -258,6 +260,7 @@ pub fn findings_for_thread(
                 summary,
                 at_ms: finding_timestamp_ms(f),
                 is_paused,
+                can_dismiss,
                 can_manage,
             }
         })
@@ -1444,22 +1447,25 @@ mod tests {
     }
 
     #[test]
-    fn findings_for_thread_projects_only_open_space_findings_for_desktop_app() {
+    fn findings_for_thread_projects_space_findings_with_device_appropriate_capabilities() {
         let mut bench = Bench::new();
         bench.index.state.advanced.automations = true;
         bench.index.state.advanced.spaces = true;
         let desktop_id = DeviceId::made_at(10);
         let phone_id = DeviceId::made_at(11);
+        let worker_id = DeviceId::made_at(12);
         let desktop_key = meh_link::keys::DeviceKey::generate().public();
         let phone_key = meh_link::keys::DeviceKey::generate().public();
+        let worker_key = meh_link::keys::DeviceKey::generate().public();
         let mut desktop =
             meh_link::shared::Device::new("Desktop".to_owned(), DeviceKind::App, desktop_key);
-        desktop.may = Some(BTreeSet::from(["admin".to_owned()]));
-        let mut phone =
-            meh_link::shared::Device::new("Phone".to_owned(), DeviceKind::Phone, phone_key);
-        phone.may = Some(BTreeSet::from(["admin".to_owned()]));
+        desktop.may = Some(BTreeSet::from(["operate".to_owned(), "admin".to_owned()]));
+        let phone = meh_link::shared::Device::new("Phone".to_owned(), DeviceKind::Phone, phone_key);
+        let worker =
+            meh_link::shared::Device::new("Worker".to_owned(), DeviceKind::Computer, worker_key);
         bench.index.state.devices.insert(desktop_id, desktop);
         bench.index.state.devices.insert(phone_id, phone);
+        bench.index.state.devices.insert(worker_id, worker);
         let (space, space_thread) = bench.space("Launch");
         let (other_space, other_thread) = bench.space("Home");
         let owner = ThreadTarget::Space(space);
@@ -1481,12 +1487,18 @@ mod tests {
         bench.index.automation_findings.insert(f1.id, f1);
 
         assert!(findings_for_thread(&bench.index, None, space_thread).is_empty());
-        assert!(findings_for_thread(&bench.index, Some(phone_id), space_thread).is_empty());
+        assert!(findings_for_thread(&bench.index, Some(worker_id), space_thread).is_empty());
+
+        let phone_rows = findings_for_thread(&bench.index, Some(phone_id), space_thread);
+        assert_eq!(phone_rows.len(), 1);
+        assert!(phone_rows[0].can_dismiss);
+        assert!(!phone_rows[0].can_manage);
 
         let launch_rows = findings_for_thread(&bench.index, Some(desktop_id), space_thread);
         assert_eq!(launch_rows.len(), 1);
         assert_eq!(launch_rows[0].automation_name, "Sentry check");
         assert_eq!(launch_rows[0].summary, "New panic");
+        assert!(launch_rows[0].can_dismiss);
         assert!(launch_rows[0].can_manage);
         assert!(findings_for_thread(&bench.index, Some(desktop_id), other_thread).is_empty());
 

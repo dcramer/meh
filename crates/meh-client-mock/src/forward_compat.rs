@@ -536,3 +536,175 @@ fn space_summary_memory_hash_and_files_rev_are_backward_and_forward_compatible()
     assert_eq!(summary.memory_hash.as_deref(), Some("deadbeef"));
     assert_eq!(summary.files_rev, 4);
 }
+
+#[test]
+fn automations_are_backward_and_forward_compatible() {
+    use meh_link::api::{
+        Scope,
+        automations::{
+            AutomationDetail, AutomationQuestion, AutomationQuestionKind, AutomationRun,
+            AutomationSchedule, CreatedBy, PausedReason, ReportMode, RunLifecycle, RunStatus,
+        },
+        permissions::{FORMAT, MayApprove, PermissionRequest},
+    };
+    use meh_proto::id::{AutomationId, AutomationRunId, SpaceId};
+
+    let mut old_gateway_index = serde_json::to_value(Index::default()).unwrap();
+    let obj = old_gateway_index.as_object_mut().unwrap();
+    obj.remove("automations");
+    obj.remove("automation_findings");
+    let decoded_old: Index = serde_json::from_value(old_gateway_index).unwrap();
+    assert!(decoded_old.automations.is_empty());
+    assert!(decoded_old.automation_findings.is_empty());
+    assert!(!decoded_old.state.advanced.automations);
+    let encoded_default = serde_json::to_value(&decoded_old).unwrap();
+    assert!(encoded_default.get("automations").is_none());
+    assert!(encoded_default.get("automation_findings").is_none());
+
+    let aid = AutomationId::made_at(1);
+    let rid = AutomationRunId::made_at(2);
+    let space = SpaceId::made_at(3);
+    let future_detail_json = json!({
+        "id": aid,
+        "owner": {"space": space},
+        "definition_rev": 2,
+        "next_run_ms": 1000,
+        "definition": {
+            "name": "Future Job",
+            "prompt": "Run checks",
+            "schedule": {"kind": LATER, "custom": 123},
+            "envelope": {
+                "min_interval_ms": 300_000,
+                "timezone": "UTC",
+                "on": {"on": "anywhere"},
+                "report_mode": LATER,
+                "future_field": true
+            },
+            "created_by": LATER,
+            "enabled": false,
+            "paused_reason": LATER,
+            "future_def_field": "ok"
+        },
+        "progress": {
+            "last_status": LATER,
+            "future_progress_field": 42
+        },
+        "extra_root": {"nested": true}
+    });
+    let detail: AutomationDetail = lenient(|| serde_json::from_value(future_detail_json)).unwrap();
+    assert_eq!(detail.definition.schedule, AutomationSchedule::Unknown);
+    assert_eq!(detail.definition.envelope.report_mode, ReportMode::Unknown);
+    assert_eq!(detail.definition.created_by, CreatedBy::Unknown);
+    assert_eq!(detail.definition.paused_reason, Some(PausedReason::Unknown));
+    assert_eq!(detail.progress.last_status, Some(RunStatus::Unknown));
+
+    let future_run_json = json!({
+        "id": rid,
+        "automation_id": aid,
+        "scheduled_for_ms": 10,
+        "lifecycle": LATER,
+        "status": LATER,
+        "future_run_field": true
+    });
+    let run: AutomationRun = lenient(|| serde_json::from_value(future_run_json)).unwrap();
+    assert_eq!(run.lifecycle, RunLifecycle::Unknown);
+    assert_eq!(run.status, RunStatus::Unknown);
+
+    let future_question_json = json!({
+        "kind": {"kind": LATER},
+        "owner": {"space": space},
+        "name": "Job",
+        "prompt": "Check",
+        "schedule": {"kind": LATER},
+        "envelope": {
+            "min_interval_ms": 300_000,
+            "timezone": "UTC",
+            "on": {"on": "anywhere"},
+            "report_mode": LATER
+        },
+        "future_q": 1
+    });
+    let question: AutomationQuestion =
+        lenient(|| serde_json::from_value(future_question_json)).unwrap();
+    assert_eq!(question.kind, AutomationQuestionKind::Unknown);
+    assert_eq!(question.schedule, AutomationSchedule::Unknown);
+    assert_eq!(question.envelope.report_mode, ReportMode::Unknown);
+
+    let future_news = json!({
+        "news": "automation",
+        "automation": aid,
+        "summary": {
+            "id": aid,
+            "owner": {"space": space},
+            "name": "Job",
+            "enabled": false,
+            "paused_reason": LATER,
+            "schedule": {"kind": LATER},
+            "timezone": "UTC",
+            "min_interval_ms": 300_000,
+            "on": {"on": "anywhere"},
+            "report_mode": LATER,
+            "definition_rev": 1,
+            "last_status": LATER
+        }
+    });
+    let news: News = lenient(|| serde_json::from_value(future_news)).unwrap();
+    assert!(matches!(news, News::Automation { automation, summary: Some(_) } if automation == aid));
+
+    let future_finding_news = json!({
+        "news": "automation_finding",
+        "run": rid,
+        "finding": {
+            "id": rid,
+            "automation_id": aid,
+            "automation_name": "Job",
+            "owner": {"space": space},
+            "status": LATER,
+            "scheduled_for_ms": 10,
+            "future_finding_field": "ok"
+        }
+    });
+    let finding_news: News = lenient(|| serde_json::from_value(future_finding_news)).unwrap();
+    assert!(
+        matches!(
+            finding_news,
+            News::AutomationFinding {
+                run,
+                finding: Some(ref f),
+            } if run == rid && f.status == RunStatus::Unknown
+        ),
+        "News::AutomationFinding with unknown status must deserialize cleanly"
+    );
+
+    let old_get_index: meh_link::api::devices::GetIndex =
+        serde_json::from_value(json!({})).unwrap();
+    assert!(!old_get_index.knows_automations);
+    let old_follow_news: meh_link::api::devices::FollowNews =
+        serde_json::from_value(json!({})).unwrap();
+    assert!(!old_follow_news.knows_automations);
+
+    let listed_auto: meh_link::api::automations::ListedAutomation = serde_json::from_value(json!({
+        "id": aid,
+        "run": rid,
+        "owner": {"space": space},
+    }))
+    .unwrap();
+    assert!(!listed_auto.promoted);
+
+    let perm: PermissionRequest = serde_json::from_value(json!({
+        "thread": ThreadId::made_at(1),
+        "state": "waiting",
+        "scopes": ["admin"],
+        "format": FORMAT + 1,
+        "title": "Create automation",
+        "says": "",
+        "where_to_answer": "Answer on your computer",
+        "asked_ms": 1,
+    }))
+    .unwrap();
+    assert_eq!(perm.may_approve(|_| true), MayApprove::NeedsANewerApp);
+    assert_eq!(
+        perm.may_approve(|s| s == Scope::Operate),
+        MayApprove::Elsewhere
+    );
+}

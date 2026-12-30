@@ -42,6 +42,7 @@ fun NotificationsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, go: (Strin
     val shown = days.flatMap { it.rows("lines") }
     val todos = if (history == null) emptyList() else gateway.state.rows("todos")
     val updates = if (history?.bool("is_security") == false) gateway.state.rows("updates") else emptyList()
+    val automationFindings = if (history?.bool("is_security") == false) gateway.state.rows("automation_findings") else emptyList()
     val readable = shown.filter { it.bool("can_read") }.map { it.str("id") }
     val news = if (LocalCovered.current) "" else gateway.state.str("news")
     LifecycleResumeEffect(news) {
@@ -78,6 +79,16 @@ fun NotificationsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, go: (Strin
                 }
                 if (todos.isNotEmpty()) item { Spacer(Modifier.height(8.dp)) }
                 items(updates, key = { "update-" + it.str("key") }) { UpdateRow(it) }
+                if (automationFindings.isNotEmpty()) {
+                    item("automations-heading") {
+                        Box(Modifier.heightIn(min = Size.row).padding(top = 14.dp, bottom = 2.dp), Alignment.CenterStart) {
+                            Text("Automations", Modifier.semantics { heading() }, style = Type.heading, color = look.text)
+                        }
+                    }
+                    items(automationFindings, key = { "finding-" + it.str("id") }) { finding ->
+                        AutomationFindingRow(gateway, finding, go)
+                    }
+                }
                 for (day in days) {
                     item {
                         Box(Modifier.heightIn(min = Size.row).padding(top = 14.dp, bottom = 2.dp), Alignment.CenterStart) {
@@ -159,6 +170,46 @@ private fun NotificationRow(gateway: Gateway, line: JSONObject, go: (String) -> 
     if (proof.isNotEmpty()) ProofRows(
         proof, security?.bool("has_more") == true, Modifier.padding(top = 4.dp, bottom = 12.dp), RoundedCornerShape(Rounded.card)
     )
+}
+
+@Composable
+private fun AutomationFindingRow(gateway: Gateway, finding: JSONObject, go: (String) -> Unit) {
+    val look = LocalLook.current
+    val id = finding.str("id")
+    val thread = finding.str("thread")
+    val isError = finding.bool("is_error")
+    val ownerName = finding.str("owner_name")
+    val summary = finding.str("summary")
+    val actions = buildList<Pair<String, () -> Unit>> {
+        if (finding.bool("can_dismiss")) {
+            add("Dismiss" to { gateway.ask("dismiss_automation_findings", "runs" to listOf(id)) })
+        }
+        if (thread.isNotEmpty()) add("Open run" to { go(thread) })
+    }
+    val open: (() -> Unit)? = if (thread.isNotEmpty()) ({ go(thread) }) else null
+    SwipeRow(
+        actions, 56.dp,
+        Modifier.semantics { contentDescription = finding.str("aloud") }, open
+    ) {
+        Icon("clock", color = if (isError) look.failed else look.text)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                finding.str("automation_name"),
+                style = Type.sans(Size.control, FontWeight.SemiBold),
+                color = look.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (ownerName.isNotEmpty()) Within(ownerName)
+                if (summary.isNotEmpty()) {
+                    Text(summary, style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        Text(finding.str("when"), style = Type.note, color = look.faint)
+        StateMark(if (isError) "failed" else "unread")
+    }
 }
 
 @Composable

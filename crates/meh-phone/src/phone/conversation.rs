@@ -21,6 +21,7 @@ use meh_client::{
 use meh_link::{
     api::{
         ScreenRef, StartThread, Whose, archived_along,
+        automations::DismissAutomationFindings,
         threads::{
             ArchiveThread, ChooseModel, DetachThread, MarkUnread, PinThread, RenameThread,
             RestoreThread,
@@ -294,15 +295,39 @@ impl Actor {
             Wants::Queues { goes } => self.tell(json!({"heard": "queues", "on": goes})),
             Wants::Place(_) => self.you.scrolls(Instant::now()),
             Wants::Pressed | Wants::Key { .. } => self.you.uses(),
+            Wants::DiscussAutomationFinding(run) => {
+                let quote = self
+                    .board
+                    .index
+                    .automation_findings
+                    .get(&run)
+                    .map(meh_client::automations::discuss_quote);
+                if let Some(quote) = quote {
+                    let of = Of::Thread(thread);
+                    let existing = self.board.drafts().text(&of).to_owned();
+                    let next = if existing.trim().is_empty() {
+                        quote
+                    } else {
+                        format!("{existing}\n\n{quote}")
+                    };
+                    self.board.types(&of, &next);
+                    self.tell_each(crate::drafts::replaced_focused(&self.board, &of, &next));
+                }
+            }
+            Wants::DismissAutomationFinding(run) => {
+                let _ = self.board.does(DismissAutomationFindings {
+                    runs: vec![run],
+                    automation: None,
+                });
+            }
+            Wants::PauseAutomation(_) | Wants::EditAutomation(_) => {
+                self.toast_cant(ON_YOUR_COMPUTER);
+            }
             Wants::Released(_)
             | Wants::Closable
             | Wants::System { .. }
             | Wants::Entered
-            | Wants::ReviewPermission(_)
-            | Wants::DiscussAutomationFinding(_)
-            | Wants::DismissAutomationFinding(_)
-            | Wants::PauseAutomation(_)
-            | Wants::EditAutomation(_) => {}
+            | Wants::ReviewPermission(_) => {}
         }
     }
 
@@ -397,7 +422,14 @@ impl Actor {
     pub(super) fn leaves_a_hidden_space(&mut self) {
         let index = &self.board.index;
         let open = self.page.thread().and_then(|open| index.threads.get(&open));
-        if open.is_none_or(|open| meh_client::spaces::is_shown(index, open.target)) {
+        let is_hidden_space =
+            open.is_some_and(|open| !meh_client::spaces::is_shown(index, open.target));
+        let is_hidden_run = open.is_some_and(|open| {
+            open.automation.is_some_and(|a| {
+                !a.promoted && !meh_client::automations::is_shown_for_owner(index, a.owner)
+            })
+        });
+        if !is_hidden_space && !is_hidden_run {
             return;
         }
         self.page.close();

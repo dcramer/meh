@@ -1157,6 +1157,256 @@ fn review_fixes_dismiss_inflight_hidden_spaces_adopt_guard_and_promoted_completi
     assert_eq!(err, None);
 }
 
+#[tokio::test]
+async fn rolling_upgrade_old_worker_skipped_format_2_refused_and_phone_scope() {
+    let (bench, new_worker, desktop_a, project, profile, space, space_thread) = setup_gateway();
+    let gw = &bench.gateway;
+
+    let old_worker = crate::test_harness::Worker::joins(gw, 9).id;
+    let phone = joins(gw, 19, "phone", DeviceKind::Phone);
+    bench
+        .edits(|state| {
+            if let Some(d) = state.devices.get_mut(&new_worker) {
+                d.tags.insert("ci".into());
+            }
+            if let Some(d) = state.devices.get_mut(&old_worker) {
+                d.tags.insert("ci".into());
+            }
+        })
+        .unwrap();
+
+    let mut old_info = WorkerInfo {
+        online: true,
+        ..Default::default()
+    };
+    old_info.projects.has.insert(project);
+    old_info.agents.profiles.insert(profile);
+    old_info.threads.hears_once = true;
+    old_info.threads.sets_parents = true;
+    old_info.threads.runs_unattended = false;
+    old_info.spaces.is_supported = true;
+    old_info.spaces.folders.insert(space);
+    let (old_link, mut old_rx) = gw.link(old_worker);
+    gw.report(
+        old_worker,
+        old_link,
+        vec![crate::test_harness::hello(old_info, [])],
+    )
+    .unwrap();
+
+    let make_detail = |on: Where| AutomationDetail {
+        id: AutomationId::made_at(500),
+        owner: ThreadTarget::Space(space),
+        definition_rev: 1,
+        next_run_ms: Some(100),
+        active_run: None,
+        definition: AutomationDefinition {
+            name: "Compat Check".into(),
+            prompt: "Check".into(),
+            schedule: AutomationSchedule::Interval {
+                every_ms: 3_600_000,
+            },
+            active_hours: None,
+            envelope: ApprovedEnvelope {
+                min_interval_ms: 3_600_000,
+                active_hours: None,
+                timezone: "UTC".into(),
+                profile: Some(profile),
+                model: None,
+                effort: None,
+                on,
+                target_project: Some(project),
+                allow_pay_per_use: false,
+                report_mode: ReportMode::QuietUnlessFindings,
+            },
+            created_by: CreatedBy::User,
+            enabled: true,
+            paused_reason: None,
+            paused_error: None,
+        },
+        progress: AutomationProgress::default(),
+    };
+
+    let now = now_ms();
+    let anywhere_plan = gw
+        .with(|core| pick_dispatch_plan(&core.view(), &make_detail(Where::Anywhere), now))
+        .unwrap();
+    match anywhere_plan {
+        DispatchPlan::Ready(ready) => assert_eq!(
+            ready.device, new_worker,
+            "placement must skip old worker with runs_unattended=false and pick new worker"
+        ),
+        other => panic!(
+            "expected Ready(new_worker), got different plan: {}",
+            matches!(other, DispatchPlan::Offline(_))
+        ),
+    }
+
+    let tag_plan = gw
+        .with(|core| {
+            pick_dispatch_plan(
+                &core.view(),
+                &make_detail(Where::Tag { tag: "ci".into() }),
+                now,
+            )
+        })
+        .unwrap();
+    match tag_plan {
+        DispatchPlan::Ready(ready) => assert_eq!(
+            ready.device, new_worker,
+            "tag placement must skip old worker with runs_unattended=false"
+        ),
+        _ => panic!("expected Ready(new_worker) for tag placement"),
+    }
+
+    let pinned_old = make_detail(Where::Computer { id: old_worker });
+    gw.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            automations::insert_automation(step, &pinned_old)
+        })
+    })
+    .unwrap();
+    while old_rx.try_recv().is_ok() {}
+    let run_err = super::dispatch::run_now(gw, pinned_old.id)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        run_err.contains("unattended"),
+        "run_now pinned to old worker must refuse cleanly, got: {run_err}"
+    );
+    if let Ok(msg) = old_rx.try_recv() {
+        panic!("gateway must never send orders to an old worker on failed run_now, got {msg:?}");
+    }
+    assert_eq!(
+        gw.with(|core| core
+            .view()
+            .read(|db| automations::active_run(db, pinned_old.id)))
+            .unwrap(),
+        None,
+        "failed dispatch to old worker must not leave an active run reserved"
+    );
+
+    let input = CreateAutomationInput {
+        owner: ThreadTarget::Space(space),
+        name: "Format 3 Request".into(),
+        prompt: "Watch CI".into(),
+        schedule: AutomationSchedule::Interval {
+            every_ms: 3_600_000,
+        },
+        active_hours: None,
+        min_interval_ms: Some(3_600_000),
+        timezone: Some("UTC".into()),
+        profile: Some(profile),
+        model: None,
+        effort: None,
+        on: Where::Anywhere,
+        target_project: Some(project),
+        allow_pay_per_use: false,
+        report_mode: ReportMode::QuietUnlessFindings,
+        enabled: true,
+    };
+    let answer = gw
+        .with(|core| {
+            propose_create_for_agent(core, space_thread, "call-format-check".into(), input)
+        })
+        .unwrap();
+    let perm_id = answer.permission.expect("should create waiting permission");
+    let listed_perm = gw.index().permissions[&perm_id].clone();
+    assert_eq!(listed_perm.format, 3);
+    assert_eq!(listed_perm.may_approve(|_| true), MayApprove::Yes);
+    let mut future_perm = listed_perm.clone();
+    future_perm.format = FORMAT + 1;
+    assert_eq!(
+        future_perm.may_approve(|_| true),
+        MayApprove::NeedsANewerApp
+    );
+
+    let desktop_caller = gw
+        .lets_in(
+            desktop_a,
+            &[Scope::Admin, Scope::Manage, Scope::Operate, Scope::Read],
+        )
+        .unwrap();
+    let question = get_permission(
+        gw.clone(),
+        desktop_caller.clone(),
+        GetPermission {
+            permission: perm_id,
+        },
+    )
+    .await
+    .unwrap();
+    let old_format_err = approve_permission(
+        gw.clone(),
+        desktop_caller,
+        ApprovePermission {
+            permission: perm_id,
+            hash: question.hash,
+            format: 2,
+            leaves_out: BTreeSet::new(),
+            automation: None,
+        },
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(
+        old_format_err.contains("Update meh"),
+        "old FORMAT=2 client approval must be refused cleanly, got: {old_format_err}"
+    );
+
+    use meh_link::api::Endpoint as _;
+    assert!(
+        gw.lets_in(
+            phone,
+            &[meh_link::api::automations::DismissAutomationFindings::SCOPE]
+        )
+        .is_ok(),
+        "Phone must be allowed to dismiss automation findings (Scope::Operate)"
+    );
+    assert!(
+        gw.lets_in(phone, &[meh_link::api::automations::GetAutomation::SCOPE])
+            .is_ok(),
+        "Phone must be allowed to read automations (Scope::Read)"
+    );
+    assert!(
+        gw.lets_in(
+            phone,
+            &[meh_link::api::automations::ListAutomationRuns::SCOPE]
+        )
+        .is_ok(),
+        "Phone must be allowed to list automation runs (Scope::Read)"
+    );
+    let read_only_script = joins(gw, 20, "script-ro", DeviceKind::Script);
+    bench
+        .edits(|state| {
+            if let Some(d) = state.devices.get_mut(&read_only_script) {
+                d.may = Some(BTreeSet::from(["read".into()]));
+            }
+        })
+        .unwrap();
+    assert!(
+        gw.lets_in(
+            read_only_script,
+            &[meh_link::api::automations::DismissAutomationFindings::SCOPE]
+        )
+        .is_err(),
+        "Script without Operate scope must not be allowed to dismiss automation findings"
+    );
+    for admin_scope in [
+        meh_link::api::automations::CreateAutomation::SCOPE,
+        meh_link::api::automations::UpdateAutomation::SCOPE,
+        meh_link::api::automations::DeleteAutomation::SCOPE,
+        meh_link::api::automations::RunAutomation::SCOPE,
+    ] {
+        assert!(
+            gw.lets_in(phone, &[admin_scope]).is_err(),
+            "Phone must not be allowed admin automation mutation scope {admin_scope:?}"
+        );
+    }
+}
+
 #[test]
 fn dismiss_findings_clears_skipped_drift_runs_by_id_and_by_automation() {
     let (bench, _worker, _desktop, project, profile, space, _space_thread) = setup_gateway();

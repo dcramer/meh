@@ -1394,14 +1394,21 @@ mod tests {
 
     #[test]
     fn a_gateway_from_before_automations_keeps_all_it_has_and_creates_automation_tables() {
-        use meh_proto::id::{DeviceId, ProfileId, ProjectId, ThreadId};
+        use crate::components::spaces;
+        use meh_proto::id::{
+            AutomationId, AutomationRunId, DeviceId, PermissionId, ProfileId, ProjectId, SpaceId,
+            ThreadId,
+        };
 
         const BEFORE: usize = 65;
         let folder = meh_testing::TestDir::new();
         let path = folder.join("gateway.db");
         let (project, thread) = (ProjectId::made_at(1), ThreadId::made_at(1));
+        let (space, space_thread) = (SpaceId::made_at(2), ThreadId::made_at(2));
+        let device = DeviceId::made_at(2);
+        let perm_id = PermissionId::made_at(3);
         let listed = Listed::new(
-            DeviceId::made_at(2),
+            device,
             project,
             crate::test_harness::summary(ProfileId::made_at(1)),
         );
@@ -1421,6 +1428,30 @@ mod tests {
             [thread.to_string(), json(&listed)],
         )
         .unwrap();
+        old.execute(
+            "INSERT INTO spaces (id, thread_id, \"group\", owner_device_id, name, icon, linked_projects, inputs_rev, has_begun, unavailable)
+             VALUES (?1, ?2, NULL, ?3, 'Launch', NULL, ?4, 1, 1, 0)",
+            (
+                space.to_string(),
+                space_thread.to_string(),
+                device.to_string(),
+                json(&[project]),
+            ),
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO space_briefs (space_id, content_hash, text) VALUES (?1, 'hash1', 'Ship cleanly')",
+            [space.to_string()],
+        )
+        .unwrap();
+        let perm_json = format!(
+            r#"{{"thread":"{thread}","state":"waiting","scopes":["admin"],"format":2,"title":"Add connector","says":"","trouble":null,"where_to_answer":"","asked_ms":100}}"#
+        );
+        old.execute(
+            "INSERT INTO permissions (id, thread, call, is_open, request) VALUES (?1, ?2, 'call-1', 1, ?3)",
+            [perm_id.to_string(), thread.to_string(), perm_json],
+        )
+        .unwrap();
         drop(old);
 
         let store = Store::open(&path).unwrap();
@@ -1432,6 +1463,23 @@ mod tests {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
         assert_eq!(version, 66);
+        let loaded_spaces = spaces::all(&db).unwrap();
+        assert_eq!(loaded_spaces[&space].name, "Launch");
+        assert_eq!(loaded_spaces[&space].thread_id, space_thread);
+        assert_eq!(spaces::brief(&db, space).unwrap(), "Ship cleanly");
+        let saved_perm: String = db
+            .query_row(
+                "SELECT request FROM permissions WHERE id = ?1",
+                [perm_id.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let decoded_perm: meh_link::api::permissions::PermissionRequest =
+            serde_json::from_str(&saved_perm).unwrap();
+        assert_eq!(decoded_perm.thread, thread);
+        assert_eq!(decoded_perm.format, 2);
+        assert_eq!(decoded_perm.title, "Add connector");
+
         let auto_count: i64 = db
             .query_row("SELECT COUNT(*) FROM automations", [], |row| row.get(0))
             .unwrap();
@@ -1439,5 +1487,30 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM automation_runs", [], |row| row.get(0))
             .unwrap();
         assert_eq!((auto_count, run_count), (0, 0));
+
+        let aid = AutomationId::made_at(10);
+        let rid1 = AutomationRunId::made_at(11);
+        let rid2 = AutomationRunId::made_at(12);
+        db.execute(
+            "INSERT INTO automations (id, owner_kind, owner_id, next_run_ms, definition_rev, definition_json, progress_json)
+             VALUES (?1, 'space', ?2, 1000, 1, '{}', '{}')",
+            [aid.to_string(), space.to_string()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO automation_runs (id, automation_id, thread_id, worker_device_id, scheduled_for_ms, lifecycle, status)
+             VALUES (?1, ?2, NULL, NULL, 1000, 'running', 'running')",
+            [rid1.to_string(), aid.to_string()],
+        )
+        .unwrap();
+        let dup = db.execute(
+            "INSERT INTO automation_runs (id, automation_id, thread_id, worker_device_id, scheduled_for_ms, lifecycle, status)
+             VALUES (?1, ?2, NULL, NULL, 1001, 'reserved', 'starting')",
+            [rid2.to_string(), aid.to_string()],
+        );
+        assert!(
+            dup.is_err(),
+            "automation_runs_one_active unique partial index must enforce concurrency=1 after upgrade"
+        );
     }
 }
