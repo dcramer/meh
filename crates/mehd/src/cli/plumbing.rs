@@ -212,16 +212,26 @@ impl InProgress {
     }
 }
 
+fn initialize_result(instructions: Value, params: &Value) -> Value {
+    json!({
+        "protocolVersion": meh_link::servers::negotiate_protocol_version(params),
+        "capabilities": {"tools": {}},
+        "instructions": instructions,
+        "serverInfo": {
+            "name": meh_link::servers::MEH,
+            "version": meh_link::release::VERSION,
+        },
+    })
+}
+
 fn answer(thread: &Thread, id: &Value, method: &str, params: Value) -> Value {
     let result = match method {
-        "initialize" => Ok(json!({
-            "protocolVersion": params["protocolVersion"],
-            "capabilities": {"tools": {}},
-            "instructions": thread
+        "initialize" => {
+            let instructions = thread
                 .ask("instructions", Value::Null)
-                .unwrap_or_else(|_| INSTRUCTIONS.into()),
-            "serverInfo": {"name": "meh", "version": meh_link::release::VERSION},
-        })),
+                .unwrap_or_else(|_| INSTRUCTIONS.into());
+            Ok(initialize_result(instructions, &params))
+        }
         "ping" => Ok(json!({})),
         "tools/list" => thread
             .ask("tools", Value::Null)
@@ -254,4 +264,26 @@ fn hook() -> Result<()> {
     }
     println!("{{}}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn core_initialize_negotiates_supported_versions_and_falls_back() {
+        let negotiated =
+            initialize_result(json!("hello"), &json!({"protocolVersion": "2025-03-26"}));
+        assert_eq!(negotiated["protocolVersion"], "2025-03-26");
+        assert_eq!(negotiated["serverInfo"]["name"], meh_link::servers::MEH);
+
+        for invalid in [
+            json!({}),
+            json!({"protocolVersion": null}),
+            json!({"protocolVersion": "2099-01-01"}),
+        ] {
+            let fallback = initialize_result(json!("hello"), &invalid);
+            assert_eq!(fallback["protocolVersion"], "2025-11-25", "{invalid}");
+        }
+    }
 }

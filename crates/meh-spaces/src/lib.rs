@@ -72,9 +72,7 @@ pub trait SpaceHost: Send + Sync {
         None
     }
 
-    fn tool_meta(&self) -> Option<Map<String, Value>> {
-        None
-    }
+    fn tool_meta(&self) -> Option<Map<String, Value>>;
 
     fn group_projects(&self) -> Result<Vec<ProjectBeside>, String>;
 

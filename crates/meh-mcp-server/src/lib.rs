@@ -76,17 +76,21 @@ pub fn check_params(params: &Value) -> Result<(), McpError> {
     }
 }
 
+pub fn negotiate_protocol_version(params: &Value) -> &'static str {
+    let wanted = params["protocolVersion"].as_str();
+    SUPPORTED_VERSIONS
+        .into_iter()
+        .find(|v| Some(*v) == wanted)
+        .unwrap_or(SUPPORTED_VERSIONS[0])
+}
+
 pub fn initialize_result(
     server_name: &str,
     version: &str,
     instructions: &str,
     params: &Value,
 ) -> Value {
-    let wanted = params["protocolVersion"].as_str();
-    let protocol_version = SUPPORTED_VERSIONS
-        .into_iter()
-        .find(|v| Some(*v) == wanted)
-        .unwrap_or(SUPPORTED_VERSIONS[0]);
+    let protocol_version = negotiate_protocol_version(params);
     json!({
         "protocolVersion": protocol_version,
         "capabilities": {"tools": {}},

@@ -86,9 +86,7 @@ pub trait ArtifactHost: Send + Sync {
         None
     }
 
-    fn tool_meta(&self, _eager: bool) -> Option<Map<String, Value>> {
-        None
-    }
+    fn tool_meta(&self, eager: bool) -> Option<Map<String, Value>>;
 
     fn resolve_scope(
         &self,

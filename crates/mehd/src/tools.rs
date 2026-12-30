@@ -1182,6 +1182,34 @@ fn failure_problem(error: RpcError) -> CliError {
     }
 }
 
+fn eager_tool_meta(local_device: &LocalDevice, thread: ThreadId) -> Option<Map<String, Value>> {
+    let summary = local_device.worker().summary(thread).ok()?;
+    let harness = local_device
+        .state()
+        .profiles
+        .get(&summary.profile)
+        .map(|profile| profile.harness)
+        .or_else(|| local_device.catalog().harness(summary.profile))?;
+    crate::harness::on_device(harness).tool_meta(meh_harness::ToolLoading::Eager)
+}
+
+async fn finish_in_process_call(
+    local_device: &LocalDevice,
+    thread: ThreadId,
+    call_id: Option<&str>,
+    method: &str,
+    outcome: std::result::Result<Value, meh_link::servers::McpError>,
+) -> std::result::Result<Value, Refusal> {
+    let answer = outcome.map_err(|error| Refusal {
+        code: error.code,
+        ..Refusal::from(error.message)
+    })?;
+    if method == "tools/call" && answer["isError"] != true {
+        save_tool_result(local_device, thread, call_id, &answer).await;
+    }
+    Ok(answer)
+}
+
 struct SpaceToolHost {
     local_device: LocalDevice,
     thread: ThreadId,
@@ -1199,15 +1227,7 @@ impl meh_spaces::SpaceHost for SpaceToolHost {
     }
 
     fn tool_meta(&self) -> Option<Map<String, Value>> {
-        let summary = self.local_device.worker().summary(self.thread).ok()?;
-        let harness = self
-            .local_device
-            .state()
-            .profiles
-            .get(&summary.profile)
-            .map(|profile| profile.harness)
-            .or_else(|| self.local_device.catalog().harness(summary.profile))?;
-        crate::harness::on_device(harness).tool_meta(meh_harness::ToolLoading::Eager)
+        eager_tool_meta(&self.local_device, self.thread)
     }
 
     fn group_projects(&self) -> Result<Vec<worker_rpc::ProjectBeside>, String> {
@@ -1274,18 +1294,9 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
     }
 
     fn tool_meta(&self, eager: bool) -> Option<Map<String, Value>> {
-        if !eager {
-            return None;
-        }
-        let summary = self.local_device.worker().summary(self.thread).ok()?;
-        let harness = self
-            .local_device
-            .state()
-            .profiles
-            .get(&summary.profile)
-            .map(|profile| profile.harness)
-            .or_else(|| self.local_device.catalog().harness(summary.profile))?;
-        crate::harness::on_device(harness).tool_meta(meh_harness::ToolLoading::Eager)
+        eager
+            .then(|| eager_tool_meta(&self.local_device, self.thread))
+            .flatten()
     }
 
     fn resolve_scope(
@@ -1435,16 +1446,8 @@ async fn ask_artifacts_server(
         resolved_space,
         call_id: call_id.map(str::to_owned),
     };
-    let answer = meh_artifacts::handle_request(&host, method, params)
-        .await
-        .map_err(|error| Refusal {
-            code: error.code,
-            ..Refusal::from(error.message)
-        })?;
-    if method == "tools/call" && answer["isError"] != true {
-        save_tool_result(local_device, thread, call_id, &answer).await;
-    }
-    Ok(answer)
+    let outcome = meh_artifacts::handle_request(&host, method, params).await;
+    finish_in_process_call(local_device, thread, call_id, method, outcome).await
 }
 
 struct AutomationToolHost {
@@ -1466,18 +1469,9 @@ impl meh_automations::AutomationHost for AutomationToolHost {
     }
 
     fn tool_meta(&self, eager: bool) -> Option<Map<String, Value>> {
-        if !eager {
-            return None;
-        }
-        let summary = self.local_device.worker().summary(self.thread).ok()?;
-        let harness = self
-            .local_device
-            .state()
-            .profiles
-            .get(&summary.profile)
-            .map(|profile| profile.harness)
-            .or_else(|| self.local_device.catalog().harness(summary.profile))?;
-        crate::harness::on_device(harness).tool_meta(meh_harness::ToolLoading::Eager)
+        eager
+            .then(|| eager_tool_meta(&self.local_device, self.thread))
+            .flatten()
     }
 
     fn list_automations<'a>(
@@ -1598,16 +1592,8 @@ async fn ask_automations_server(
         run_context,
         call_id: call_id.map(str::to_owned),
     };
-    let answer = meh_automations::handle_request(&host, method, params)
-        .await
-        .map_err(|error| Refusal {
-            code: error.code,
-            ..Refusal::from(error.message)
-        })?;
-    if method == "tools/call" && answer["isError"] != true {
-        save_tool_result(local_device, thread, call_id, &answer).await;
-    }
-    Ok(answer)
+    let outcome = meh_automations::handle_request(&host, method, params).await;
+    finish_in_process_call(local_device, thread, call_id, method, outcome).await
 }
 
 async fn ask_spaces_server(
@@ -1625,16 +1611,8 @@ async fn ask_spaces_server(
         thread,
         space,
     };
-    let answer = meh_spaces::handle_request(&host, method, params)
-        .await
-        .map_err(|error| Refusal {
-            code: error.code,
-            ..Refusal::from(error.message)
-        })?;
-    if method == "tools/call" && answer["isError"] != true {
-        save_tool_result(local_device, thread, call_id, &answer).await;
-    }
-    Ok(answer)
+    let outcome = meh_spaces::handle_request(&host, method, params).await;
+    finish_in_process_call(local_device, thread, call_id, method, outcome).await
 }
 
 impl HostCall for Arc<Tools> {

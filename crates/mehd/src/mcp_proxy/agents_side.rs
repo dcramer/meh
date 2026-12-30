@@ -1,14 +1,10 @@
+use meh_link::servers::negotiate_protocol_version;
 use serde_json::{Map, Value, json};
 
-const AGENTS_MAY_SPEAK: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const OF_THE_PROTOCOL: &str = "io.modelcontextprotocol/";
 
 pub fn greeting(asked: &Value, hello: &Value, name: &str) -> Value {
-    let wanted = asked["protocolVersion"].as_str();
-    let version = AGENTS_MAY_SPEAK
-        .into_iter()
-        .find(|version| Some(*version) == wanted)
-        .unwrap_or(AGENTS_MAY_SPEAK[0]);
+    let version = negotiate_protocol_version(asked);
     let can = &hello["capabilities"];
     let mut capabilities = Map::new();
     for part in ["tools", "resources", "prompts", "completions"] {
