@@ -59,6 +59,7 @@ pub enum ArtifactScopeFilter {
     Thread,
     Space,
     Project,
+    Global,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +69,7 @@ pub enum ArtifactScopeView {
     Thread { id: ThreadId },
     Space { id: SpaceId },
     Project { id: ProjectId },
+    Global,
 }
 
 impl From<LivingArtifactScope> for ArtifactScopeView {
@@ -76,6 +78,7 @@ impl From<LivingArtifactScope> for ArtifactScopeView {
             LivingArtifactScope::Thread(id) => Self::Thread { id },
             LivingArtifactScope::Space(id) => Self::Space { id },
             LivingArtifactScope::Project(id) => Self::Project { id },
+            LivingArtifactScope::Global => Self::Global,
         }
     }
 }

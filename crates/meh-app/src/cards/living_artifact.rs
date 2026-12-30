@@ -1144,7 +1144,7 @@ impl LivingArtifactView {
                         LivingArtifactScope::Space(s) => {
                             hub.index.spaces.get(&s).map(|sp| sp.thread_id)
                         }
-                        LivingArtifactScope::Project(_) => None,
+                        LivingArtifactScope::Project(_) | LivingArtifactScope::Global => None,
                     }?;
                     hub.index
                         .threads

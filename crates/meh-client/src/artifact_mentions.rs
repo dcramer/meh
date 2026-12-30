@@ -84,6 +84,7 @@ pub fn scope_label(index: &Index, scope: LivingArtifactScope) -> String {
         LivingArtifactScope::Project(project) => {
             format!("Project · {}", project_name(index, project))
         }
+        LivingArtifactScope::Global => "Global".to_owned(),
     }
 }
 

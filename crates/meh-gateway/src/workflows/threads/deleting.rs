@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     Core, Gateway, Keep, Result, Step, View, While,
-    components::{github, permissions, threads},
+    components::{github, living_artifacts, permissions, threads},
     shared::{
         access::Caller,
         api::{Words, where_it_runs, words},
@@ -13,7 +13,10 @@ use crate::{
 use meh_link::{
     api::{
         Index, Listed, ThreadCommand, ThreadNews, gateway_rpc,
-        threads::{AsksAThread as _, DeleteThread, DeleteThreads, ExpireThreads, LeftAlone},
+        threads::{
+            AsksAThread as _, DeleteThread, DeleteThreadKeepingArtifacts, DeleteThreads,
+            DeleteThreadsKeepingArtifacts, ExpireThreads, LeftAlone,
+        },
     },
     rpc::RpcError,
 };
@@ -29,7 +32,33 @@ pub fn went(view: &mut View, thread: ThreadId, before: &Listed) {
 }
 
 pub async fn delete_thread(gateway: Gateway, caller: Caller, asked: DeleteThread) -> Result<()> {
-    let thread = asked.thread;
+    delete_one_thread(gateway, caller, asked.thread, asked.command(), false)
+}
+
+pub async fn delete_thread_keeping_artifacts(
+    gateway: Gateway,
+    caller: Caller,
+    asked: DeleteThreadKeepingArtifacts,
+) -> Result<()> {
+    delete_one_thread(gateway, caller, asked.thread, asked.command(), true)
+}
+
+fn delete_one_thread(
+    gateway: Gateway,
+    caller: Caller,
+    thread: ThreadId,
+    command: ThreadCommand,
+    keep_artifacts: bool,
+) -> Result<()> {
+    let blobs = keep_artifacts.then(|| {
+        gateway.with(|core| {
+            core.view()
+                .mine::<living_artifacts::State>()
+                .blobs()
+                .clone()
+        })
+    });
+    let _gc = blobs.as_ref().map(|b| b.hold_gc());
     gateway.with(|core| {
         let view = core.view();
         if let Some(its) = threads::starting(&view, thread) {
@@ -44,11 +73,24 @@ pub async fn delete_thread(gateway: Gateway, caller: Caller, asked: DeleteThread
             return Ok(());
         }
         let index = view.index();
-        let what = gateway_rpc::Thread::new(thread, asked.command()).into();
+        let what = gateway_rpc::Thread::new(thread, command).into();
         let words = words(index, where_it_runs(&view, thread)?, &what);
         isnt_a_space(index, thread).map_err(RpcError::from)?;
         let all = threads::with_all_below(&view, thread);
-        goes(core, Some(&caller), &all, words)
+        if let Some(blobs) = blobs.as_ref() {
+            let promotions =
+                living_artifacts::plan_keep_for_thread(index, &all).map_err(RpcError::from)?;
+            delete_with_before(
+                core,
+                Some(&caller),
+                &all,
+                words,
+                |step| living_artifacts::apply_keep_promotions(step, blobs, &promotions),
+                |_| Ok(()),
+            )
+        } else {
+            goes(core, Some(&caller), &all, words)
+        }
     })
 }
 
@@ -57,31 +99,103 @@ pub async fn delete_threads(
     caller: Caller,
     asked: DeleteThreads,
 ) -> Result<LeftAlone> {
-    if asked.archived_at_ms.len() > ExpireThreads::MOST_THREADS {
+    delete_many_threads(gateway, caller, asked.device, &asked.archived_at_ms, false)
+}
+
+pub async fn delete_threads_keeping_artifacts(
+    gateway: Gateway,
+    caller: Caller,
+    asked: DeleteThreadsKeepingArtifacts,
+) -> Result<LeftAlone> {
+    delete_many_threads(gateway, caller, asked.device, &asked.archived_at_ms, true)
+}
+
+fn delete_many_threads(
+    gateway: Gateway,
+    caller: Caller,
+    device: DeviceId,
+    archived_at_ms: &BTreeMap<ThreadId, u64>,
+    keep_artifacts: bool,
+) -> Result<LeftAlone> {
+    if archived_at_ms.len() > ExpireThreads::MOST_THREADS {
         return Err(RpcError::from(TOO_MANY).into());
     }
+    let blobs = keep_artifacts.then(|| {
+        gateway.with(|core| {
+            core.view()
+                .mine::<living_artifacts::State>()
+                .blobs()
+                .clone()
+        })
+    });
+    let _gc = blobs.as_ref().map(|b| b.hold_gc());
     gateway.with(|core| {
         let view = core.view();
         let index = view.index();
-        let there = asked
-            .archived_at_ms
+        let there: Vec<_> = archived_at_ms
             .keys()
-            .filter(|id| index.threads.contains_key(id));
-        let there: Vec<_> = there.copied().collect();
-        let (mut goes_too, mut said) = (BTreeMap::new(), vec![]);
+            .filter(|id| index.threads.contains_key(id))
+            .copied()
+            .collect();
+        let groups = threads::each_with_all_below(&view, there);
         let mut why = BTreeMap::new();
-        for (thread, all) in threads::each_with_all_below(&view, there) {
-            if let Err(stays) = is_as_seen(&view, thread, &all, &asked) {
-                why.insert(thread, stays.to_owned());
+        let mut blocked_members = BTreeSet::new();
+        let mut plans = BTreeMap::new();
+        for (thread, all) in &groups {
+            if let Err(stays) = is_as_seen(&view, *thread, all, device, archived_at_ms) {
+                why.insert(*thread, stays.to_owned());
+                blocked_members.extend(all.iter().map(|(id, _)| *id));
+                continue;
+            }
+            if keep_artifacts {
+                match living_artifacts::plan_keep_for_thread(index, all) {
+                    Ok(promotions) => {
+                        plans.insert(*thread, promotions);
+                    }
+                    Err(stays) => {
+                        why.insert(*thread, stays);
+                        blocked_members.extend(all.iter().map(|(id, _)| *id));
+                    }
+                }
+            }
+        }
+        let (mut goes_too, mut said) = (BTreeMap::new(), vec![]);
+        let mut all_promotions = BTreeMap::new();
+        for (thread, all) in groups {
+            if why.contains_key(&thread) {
+                continue;
+            }
+            if blocked_members.contains(&thread) {
+                why.insert(
+                    thread,
+                    "a parent thread couldn't be deleted while keeping its artifacts".to_owned(),
+                );
                 continue;
             }
             let what = gateway_rpc::Thread::new(thread, ThreadCommand::Delete).into();
             said.extend(words(index, where_it_runs(&view, thread)?, &what));
             goes_too.extend(all);
+            if let Some(promotions) = plans.remove(&thread) {
+                for (art, dest) in promotions {
+                    all_promotions.insert(art, dest);
+                }
+            }
         }
         if !goes_too.is_empty() {
             let all: Vec<_> = goes_too.into_iter().collect();
-            goes(core, Some(&caller), &all, said)?;
+            if let Some(blobs) = blobs.as_ref() {
+                let promotions: Vec<_> = all_promotions.into_iter().collect();
+                delete_with_before(
+                    core,
+                    Some(&caller),
+                    &all,
+                    said,
+                    |step| living_artifacts::apply_keep_promotions(step, blobs, &promotions),
+                    |_| Ok(()),
+                )?;
+            } else {
+                goes(core, Some(&caller), &all, said)?;
+            }
         }
         Ok(LeftAlone { why })
     })
@@ -99,18 +213,19 @@ fn is_as_seen(
     view: &View,
     thread: ThreadId,
     all: &[(ThreadId, DeviceId)],
-    asked: &DeleteThreads,
+    device: DeviceId,
+    archived_at_ms: &BTreeMap<ThreadId, u64>,
 ) -> std::result::Result<(), &'static str> {
     isnt_a_space(view.index(), thread)?;
     let threads = &view.index().threads;
     for (id, on) in all {
-        let is_picked = asked.archived_at_ms.contains_key(id);
-        if is_picked && *on != asked.device {
+        let is_picked = archived_at_ms.contains_key(id);
+        if is_picked && *on != device {
             return Err(MOVED);
         }
         let summary = threads.get(id).map(|its| &its.summary);
         let archived = summary.and_then(|its| its.archived.and(its.archived_at_ms));
-        let seen = asked.archived_at_ms.get(id);
+        let seen = archived_at_ms.get(id);
         match archived {
             None if *id != thread => return Err(OPEN_BELOW),
             now if seen.is_some() && now.as_ref() != seen => return Err(ARCHIVED_AGAIN),
@@ -136,12 +251,24 @@ pub fn delete_with(
     words: impl IntoIterator<Item = Words>,
     also: impl FnOnce(&mut Step) -> Result<()>,
 ) -> Result<()> {
+    delete_with_before(core, by, all, words, |_| Ok(()), also)
+}
+
+pub fn delete_with_before(
+    core: &mut Core,
+    by: Option<&Caller>,
+    all: &[(ThreadId, DeviceId)],
+    words: impl IntoIterator<Item = Words>,
+    before: impl FnOnce(&mut Step) -> Result<()>,
+    also: impl FnOnce(&mut Step) -> Result<()>,
+) -> Result<()> {
     let view = core.view();
     let listed = all
         .iter()
         .filter_map(|(id, _)| view.index().threads.get_key_value(id));
     let listed: Vec<_> = listed.map(|(id, its)| (*id, its.clone())).collect();
     let delete = |step: &mut Step| {
+        before(step)?;
         for (thread, _) in all {
             is_forgotten(step, *thread)?;
             permissions::set_subthread(step, *thread, false)?;

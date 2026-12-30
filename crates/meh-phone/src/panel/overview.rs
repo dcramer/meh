@@ -317,6 +317,7 @@ impl Overview {
                     meh_proto::living_artifact::LivingArtifactScope::Thread(_) => "",
                     meh_proto::living_artifact::LivingArtifactScope::Space(_) => "Space",
                     meh_proto::living_artifact::LivingArtifactScope::Project(_) => "Project",
+                    meh_proto::living_artifact::LivingArtifactScope::Global => "Global",
                 };
                 json!({
                     "id": summary.id,

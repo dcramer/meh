@@ -428,6 +428,7 @@ async fn older_and_newer_clients_exchange_index_without_breaking() {
             knows_extensions: 18,
             knows_spaces: true,
             knows_living_artifacts: false,
+            knows_global_artifacts: false,
             knows_automations: false,
         },
     )
@@ -447,6 +448,7 @@ async fn older_and_newer_clients_exchange_index_without_breaking() {
             knows_extensions: API,
             knows_spaces: true,
             knows_living_artifacts: true,
+            knows_global_artifacts: true,
             knows_automations: true,
         },
     )

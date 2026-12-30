@@ -23,6 +23,7 @@ Only reads
   GetThreadSkills
   GetUsage
   ListAutomationRuns
+  ListLivingArtifactVersions
   ListLivingArtifacts
   LookForRelease
   ReadLivingArtifact
@@ -37,7 +38,9 @@ Needs a yes
   AddRepository
   ChangeSettings
   DeleteThread
+  DeleteThreadKeepingArtifacts
   DeleteThreads
+  DeleteThreadsKeepingArtifacts
   DiscoverProjectIcon
   ExpireThreads
   InstallAgent

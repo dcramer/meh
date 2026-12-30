@@ -36,6 +36,7 @@ struct MockHost {
     last_list: Mutex<Option<WorkerListLivingArtifactsRequest>>,
     last_check: Mutex<Option<CheckArtifactRequest>>,
     last_eval: Mutex<Option<WorkerEvalLivingArtifactRequest>>,
+    last_open: Mutex<Option<LivingArtifactId>>,
     eval_outcome: Mutex<EvalLivingArtifactOutcome>,
 }
 
@@ -57,6 +58,7 @@ impl MockHost {
             last_list: Mutex::new(None),
             last_check: Mutex::new(None),
             last_eval: Mutex::new(None),
+            last_open: Mutex::new(None),
             eval_outcome: Mutex::new(EvalLivingArtifactOutcome::Ok {
                 frame_id: "frame-1".to_owned(),
                 device_name: "MacBook".to_owned(),
@@ -132,6 +134,10 @@ impl ArtifactHost for MockHost {
                     .map(LivingArtifactScope::Space)
                     .map_err(|e| e.to_string()),
                 None => Ok(LivingArtifactScope::Space(self.space)),
+            },
+            "global" => match scope_id.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(_) => Err("scope_id cannot be used when scope is \"global\"".to_owned()),
+                None => Ok(LivingArtifactScope::Global),
             },
             other => Err(format!("unknown scope: {other}")),
         }
@@ -309,6 +315,15 @@ impl ArtifactHost for MockHost {
         let outcome = self.eval_outcome.lock().unwrap().clone();
         Box::pin(async move { Ok(outcome) })
     }
+
+    fn open_artifact<'a>(
+        &'a self,
+        artifact: LivingArtifactId,
+    ) -> Work<'a, Result<LivingArtifactSummary, String>> {
+        *self.last_open.lock().unwrap() = Some(artifact);
+        let summary = self.sample_summary(artifact, LivingArtifactScope::Space(self.space));
+        Box::pin(async move { Ok(summary) })
+    }
 }
 
 #[tokio::test]
@@ -345,6 +360,7 @@ async fn initialize_and_tools_list_expose_all_eight_tools() {
             "artifact_manage",
             "artifact_check",
             "artifact_eval",
+            "artifact_open",
         ]
     );
     assert_eq!(tools[0]["_meta"]["eager"], json!(true));
@@ -702,4 +718,93 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
     let shot_req = host.last_eval.lock().unwrap().clone().unwrap();
     assert!(shot_req.screenshot);
     assert!(shot_req.script.is_empty());
+}
+
+#[tokio::test]
+async fn open_artifact_and_global_scope_round_trip() {
+    let host = MockHost::new();
+    let id = LivingArtifactId::made_at(44);
+    let opened = handle_request(
+        &host,
+        "tools/call",
+        json!({
+            "name": "artifact_open",
+            "arguments": {
+                "id": id.to_string()
+            }
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(opened["isError"], false);
+    assert_eq!(*host.last_open.lock().unwrap(), Some(id));
+    let opened_body: Value =
+        serde_json::from_str(opened["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(opened_body["opened"], true);
+    assert_eq!(opened_body["id"], id.to_string());
+
+    let promoted = handle_request(
+        &host,
+        "tools/call",
+        json!({
+            "name": "artifact_manage",
+            "arguments": {
+                "id": id.to_string(),
+                "action": "promote",
+                "target_scope": "global"
+            }
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(promoted["isError"], false);
+    assert_eq!(
+        host.last_manage.lock().unwrap().as_ref().unwrap().action,
+        ManageArtifactAction::Promote {
+            target: LivingArtifactScope::Global
+        }
+    );
+
+    let bad_global = handle_request(
+        &host,
+        "tools/call",
+        json!({
+            "name": "artifact_create",
+            "arguments": {
+                "name": "Bad",
+                "html": "<h1>x</h1>",
+                "scope": "global",
+                "scope_id": "extra"
+            }
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(bad_global["isError"], true);
+
+    let restored = handle_request(
+        &host,
+        "tools/call",
+        json!({
+            "name": "artifact_manage",
+            "arguments": {
+                "id": id.to_string(),
+                "action": "restore_checkpoint",
+                "version": 1,
+                "expected_version": 2,
+                "expected_state_rev": 7
+            }
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(restored["isError"], false);
+    assert_eq!(
+        host.last_manage.lock().unwrap().as_ref().unwrap().action,
+        ManageArtifactAction::RestoreCheckpoint {
+            version: 1,
+            expected_version: Some(2),
+            expected_state_rev: Some(7),
+        }
+    );
 }

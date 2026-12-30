@@ -469,6 +469,7 @@ impl ArtifactView {
             LivingArtifactScope::Thread(_) => "",
             LivingArtifactScope::Space(_) => "Space",
             LivingArtifactScope::Project(_) => "Project",
+            LivingArtifactScope::Global => "Global",
         });
         let promote = summary
             .filter(|s| matches!(s.scope, LivingArtifactScope::Thread(_)))
@@ -491,7 +492,7 @@ impl ArtifactView {
         let project_id = summary.and_then(|s| match s.scope {
             LivingArtifactScope::Project(p) => Some(p),
             LivingArtifactScope::Thread(t) => board.index.threads.get(&t)?.target.project(),
-            LivingArtifactScope::Space(_) => None,
+            LivingArtifactScope::Space(_) | LivingArtifactScope::Global => None,
         });
         let pinned = board.index.state.artifacts_pinned.get(&artifact) == Some(&true);
         json!({

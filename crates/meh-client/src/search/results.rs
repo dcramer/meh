@@ -360,6 +360,7 @@ fn artifacts_named(index: &Index, read: &Typed) -> Vec<Match> {
             meh_proto::living_artifact::LivingArtifactScope::Project(project) => {
                 index.state.projects.contains_key(&project)
             }
+            meh_proto::living_artifact::LivingArtifactScope::Global => true,
         })
         .filter_map(|summary| {
             let place = Place::Artifact(summary.id);

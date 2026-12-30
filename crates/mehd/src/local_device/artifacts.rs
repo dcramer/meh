@@ -199,8 +199,12 @@ impl LocalDevice {
                             .to_owned()
                     }),
             },
+            "global" => match scope_id.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(_) => Err("scope_id cannot be used when scope is \"global\"".to_owned()),
+                None => Ok(LivingArtifactScope::Global),
+            },
             other => Err(format!(
-                "unknown scope '{other}'; use thread, project, or space"
+                "unknown scope '{other}'; use thread, project, space, or global"
             )),
         }
     }

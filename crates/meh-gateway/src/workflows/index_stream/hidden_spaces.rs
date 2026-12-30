@@ -53,7 +53,7 @@ impl HiddenSpaces {
         index.living_artifacts.retain(|_, its| match its.scope {
             LivingArtifactScope::Space(_) => false,
             LivingArtifactScope::Thread(thread) => is_shown(&thread),
-            LivingArtifactScope::Project(_) => true,
+            LivingArtifactScope::Project(_) | LivingArtifactScope::Global => true,
         });
         index
             .automations
@@ -124,7 +124,7 @@ impl HiddenSpaces {
             } => match summary.scope {
                 LivingArtifactScope::Space(_) => true,
                 LivingArtifactScope::Thread(thread) => self.threads.contains(&thread),
-                LivingArtifactScope::Project(_) => false,
+                LivingArtifactScope::Project(_) | LivingArtifactScope::Global => false,
             },
             News::Automation {
                 automation,

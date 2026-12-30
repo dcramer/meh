@@ -116,6 +116,8 @@ pub struct ThreadsThere {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub knows_artifact_diagnostics: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub knows_global_artifacts: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub runs_unattended: bool,
 }
 
@@ -1056,6 +1058,16 @@ endpoint!(DeleteThreads: POST "/v2/deleted-threads" (), Admin => LeftAlone {
     const MOST: usize = 256 * 1024;
 });
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteThreadsKeepingArtifacts {
+    pub device: DeviceId,
+    pub archived_at_ms: BTreeMap<ThreadId, u64>,
+}
+
+endpoint!(DeleteThreadsKeepingArtifacts: POST "/v2/deleted-threads-keeping-artifacts" (), Admin => LeftAlone {
+    const MOST: usize = 256 * 1024;
+});
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PutAwayAs {
@@ -1145,6 +1157,16 @@ pub struct DeleteThread {
 
 asks_a_thread!(
     DeleteThread: DELETE "/v2/threads/{thread}" (thread), Admin => (),
+    ThreadCommand: |_| ThreadCommand::Delete
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteThreadKeepingArtifacts {
+    pub thread: ThreadId,
+}
+
+asks_a_thread!(
+    DeleteThreadKeepingArtifacts: POST "/v2/threads/{thread}/delete-keeping-artifacts" (thread), Admin => (),
     ThreadCommand: |_| ThreadCommand::Delete
 );
 

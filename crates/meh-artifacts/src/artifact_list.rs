@@ -5,8 +5,8 @@ use serde_json::{Map, Value, json};
 
 pub const TOOL_NAME: &str = "artifact_list";
 
-const DESCRIPTION: &str = "List Artifacts in the current thread, project, space, or across all \
-scopes visible to this thread.";
+const DESCRIPTION: &str = "List Artifacts in the current thread, project, space, global scope, or \
+across all scopes visible to this thread.";
 
 pub fn definition(meta: Option<Map<String, Value>>) -> Value {
     let schema = json!({
@@ -15,7 +15,7 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
         "properties": {
             "scope": {
                 "type": "string",
-                "enum": ["thread", "project", "space", "all"],
+                "enum": ["thread", "project", "space", "global", "all"],
                 "default": "thread",
                 "description": "Which scope to list (default: current thread; use \"all\" for everything visible)",
             },

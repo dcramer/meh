@@ -899,7 +899,7 @@ impl Actor {
                     LivingArtifactScope::Space(s) => {
                         self.board.index.spaces.get(&s).map(|sp| sp.thread_id)
                     }
-                    LivingArtifactScope::Project(_) => None,
+                    LivingArtifactScope::Project(_) | LivingArtifactScope::Global => None,
                 });
                 let project_id = match scope {
                     Some(LivingArtifactScope::Project(p)) => Some(p),
@@ -1028,7 +1028,7 @@ impl Actor {
                         LivingArtifactScope::Space(s) => {
                             self.board.index.spaces.get(&s).map(|sp| sp.thread_id)
                         }
-                        LivingArtifactScope::Project(_) => None,
+                        LivingArtifactScope::Project(_) | LivingArtifactScope::Global => None,
                     }
                 });
                 let target_path = match line {

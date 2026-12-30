@@ -41,13 +41,19 @@ pub struct ListLivingArtifacts {
     pub query: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub knows_global_artifacts: bool,
 }
 
 impl ListLivingArtifacts {
     pub fn for_scope(scope: LivingArtifactScope) -> Self {
         Self {
             scope_kind: Some(scope.kind_str().to_owned()),
-            scope_id: Some(scope.id_str()),
+            scope_id: match scope {
+                LivingArtifactScope::Global => None,
+                other => Some(other.id_str()),
+            },
+            knows_global_artifacts: true,
             ..Self::default()
         }
     }
@@ -55,6 +61,8 @@ impl ListLivingArtifacts {
     pub fn resolved_scope(&self) -> Result<Option<LivingArtifactScope>, String> {
         match (self.scope_kind.as_deref(), self.scope_id.as_deref()) {
             (None, None) => Ok(None),
+            (Some("global"), None | Some("")) => Ok(Some(LivingArtifactScope::Global)),
+            (Some("global"), Some(_)) => Err("global scope does not take a scope_id".to_owned()),
             (Some(kind), Some(id)) => LivingArtifactScope::from_parts(kind, id).map(Some),
             _ => Err("scope_kind and scope_id must both be provided".to_owned()),
         }
@@ -85,6 +93,8 @@ pub struct ReadLivingArtifactReply {
     pub version: LivingArtifactVersion,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_state: Option<Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub blobs: BTreeMap<String, Bytes>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -94,6 +104,18 @@ pub struct ReadLivingArtifactReply {
 endpoint!(ReadLivingArtifact: POST "/v2/living-artifacts/{artifact}/read" (artifact), Read => ReadLivingArtifactReply {
     const MOST: usize = 64 * 1024;
 });
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListLivingArtifactVersions {
+    pub artifact: LivingArtifactId,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListLivingArtifactVersionsReply {
+    pub versions: Vec<LivingArtifactVersion>,
+}
+
+endpoint!(ListLivingArtifactVersions: GET "/v2/living-artifacts/{artifact}/versions" (artifact), Read => ListLivingArtifactVersionsReply);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadLivingArtifactBlob {
@@ -138,6 +160,8 @@ pub enum LivingArtifactEvent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FollowLivingArtifact {
     pub artifact: LivingArtifactId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub knows_global_artifacts: bool,
 }
 
 endpoint!(FollowLivingArtifact: GET "/v2/living-artifacts/{artifact}/events" (artifact), Read => Live<LivingArtifactEvent>);
@@ -159,6 +183,8 @@ pub enum ManageArtifactAction {
         version: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_version: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_state_rev: Option<u64>,
     },
     Rename {
         name: String,

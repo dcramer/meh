@@ -549,6 +549,7 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
                 action: ManageArtifactAction::RestoreCheckpoint {
                     version: 1,
                     expected_version: Some(99),
+                    expected_state_rev: None,
                 },
             },
             allow,
@@ -572,6 +573,7 @@ fn manage_promote_rename_archive_restore_and_lifecycle_cleanup_work() {
             action: ManageArtifactAction::RestoreCheckpoint {
                 version: 1,
                 expected_version: Some(2),
+                expected_state_rev: None,
             },
         },
         allow,
@@ -1577,4 +1579,301 @@ async fn eval_screenshot_validation_rejects_missing_corrupt_and_oversized_pngs()
             "expected error for {label}, got {outcome:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn slice2a_safe_restore_versions_global_pin_and_cleanup() {
+    use crate::test_harness::Laptop;
+    use meh_link::api::Scope;
+
+    let bench = Bench::new();
+    let project = ProjectId::made_at(1);
+    let thread = ThreadId::made_at(2);
+    let dev = Laptop::joins(&bench.gateway).id;
+    let caller = || {
+        bench
+            .gateway
+            .lets_in(dev, &[Scope::Admin, Scope::Operate, Scope::Read])
+            .unwrap()
+    };
+    bench
+        .edits(|state| {
+            state.projects.insert(project, Project::default());
+        })
+        .unwrap();
+    seed_thread(&bench, thread, project);
+
+    let mut req = create_req(thread, LivingArtifactScope::Thread(thread), "Planner", None);
+    req.initial_state = Some(json!({"step": 1}));
+    let created = create_for_worker(&bench.gateway, &req, allow).unwrap();
+    let id = created.summary.id;
+
+    let mutated = mutate_state_http(
+        bench.gateway.clone(),
+        caller(),
+        MutateLivingArtifactState {
+            artifact: id,
+            mutation: StateMutation {
+                operation_id: "op-live-1".into(),
+                base_state_rev: 0,
+                base_content_version: Some(1),
+                state_schema_version: 1,
+                ops: vec![StateOp::Set {
+                    path: vec!["step".into()],
+                    value: json!(2),
+                }],
+            },
+        },
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        mutated,
+        StateMutationOutcome::Applied { state_rev: 1, .. }
+    ));
+
+    assert!(
+        manage_http(
+            bench.gateway.clone(),
+            caller(),
+            ManageLivingArtifact {
+                artifact: id,
+                action: ManageArtifactAction::RestoreCheckpoint {
+                    version: 1,
+                    expected_version: Some(1),
+                    expected_state_rev: Some(99),
+                },
+            },
+        )
+        .await
+        .is_err()
+    );
+
+    let restored = manage_http(
+        bench.gateway.clone(),
+        caller(),
+        ManageLivingArtifact {
+            artifact: id,
+            action: ManageArtifactAction::RestoreCheckpoint {
+                version: 1,
+                expected_version: Some(1),
+                expected_state_rev: Some(1),
+            },
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(restored.latest_version, 3);
+    assert_eq!(restored.state_rev, 2);
+
+    let versions = list_versions_http(
+        bench.gateway.clone(),
+        caller(),
+        ListLivingArtifactVersions { artifact: id },
+    )
+    .await
+    .unwrap()
+    .versions;
+    assert_eq!(
+        versions.iter().map(|v| v.version).collect::<Vec<_>>(),
+        vec![3, 2, 1]
+    );
+    assert_eq!(versions[1].note.as_deref(), Some("Before restore"));
+    assert!(versions[1].state_checkpoint_hash.is_some());
+
+    let preview_backup = read_http(
+        bench.gateway.clone(),
+        caller(),
+        ReadLivingArtifact {
+            artifact: id,
+            version: Some(2),
+            known_state_rev: None,
+            known_hashes: BTreeSet::new(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview_backup.state, Some(json!({"step": 1})));
+    assert_eq!(preview_backup.checkpoint_state, Some(json!({"step": 2})));
+
+    let migrated = edit_for_worker(
+        &bench.gateway,
+        &EditLivingArtifactRequest {
+            thread,
+            artifact: id,
+            expected_version: 3,
+            edits: vec![],
+            file: None,
+            put_files: BTreeMap::from([(INDEX_HTML.into(), Bytes(b"<h1>v2</h1>".to_vec()))]),
+            delete_files: vec![],
+            state_ops: vec![StateOp::Set {
+                path: vec!["step".into()],
+                value: json!(10),
+            }],
+            expected_state_rev: Some(2),
+            next_state_schema_version: Some(2),
+            save_checkpoint: false,
+            note: Some("Schema v2".into()),
+        },
+        allow,
+    )
+    .unwrap();
+    assert_eq!(migrated.summary.state_schema_version, 2);
+    assert_eq!(migrated.summary.latest_version, 4);
+
+    assert!(
+        manage_http(
+            bench.gateway.clone(),
+            caller(),
+            ManageLivingArtifact {
+                artifact: id,
+                action: ManageArtifactAction::RestoreVersion {
+                    version: 1,
+                    expected_version: Some(4),
+                },
+            },
+        )
+        .await
+        .is_err()
+    );
+
+    assert!(
+        pin_http(
+            bench.gateway.clone(),
+            caller(),
+            PinLivingArtifact {
+                artifact: id,
+                pinned: true,
+            },
+        )
+        .await
+        .is_err()
+    );
+
+    let promoted = manage_http(
+        bench.gateway.clone(),
+        caller(),
+        ManageLivingArtifact {
+            artifact: id,
+            action: ManageArtifactAction::Promote {
+                target: LivingArtifactScope::Project(project),
+            },
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(promoted.scope, LivingArtifactScope::Project(project));
+    assert!(
+        manage_http(
+            bench.gateway.clone(),
+            caller(),
+            ManageLivingArtifact {
+                artifact: id,
+                action: ManageArtifactAction::Promote {
+                    target: LivingArtifactScope::Thread(thread),
+                },
+            },
+        )
+        .await
+        .is_err()
+    );
+
+    let global_summary = manage_http(
+        bench.gateway.clone(),
+        caller(),
+        ManageLivingArtifact {
+            artifact: id,
+            action: ManageArtifactAction::Promote {
+                target: LivingArtifactScope::Global,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(global_summary.scope, LivingArtifactScope::Global);
+
+    let (_gen, mut rx) = bench.gateway.with(|core| {
+        core.view()
+            .mine_mut::<State>()
+            .inspect
+            .register(inspect::RegisterFrame {
+                artifact: id,
+                frame_id: "f-cleanup".into(),
+                device: dev,
+                device_name: "Mac".into(),
+                version: 4,
+                visible: true,
+                thread: None,
+                eval_allowed: true,
+                seq: 1,
+                now_ms: now_ms(),
+            })
+            .unwrap()
+    });
+    delete_http(
+        bench.gateway.clone(),
+        caller(),
+        DeleteLivingArtifact { artifact: id },
+    )
+    .await
+    .unwrap();
+    assert!(rx.try_recv().is_err());
+    assert!(!bench.gateway.index().living_artifacts.contains_key(&id));
+}
+
+#[tokio::test]
+async fn sandboxed_artifact_cannot_be_promoted_to_global() {
+    use crate::test_harness::Laptop;
+    use meh_link::api::Scope;
+
+    let bench = Bench::new();
+    let project = ProjectId::made_at(1);
+    let thread = ThreadId::made_at(2);
+    let dev = Laptop::joins(&bench.gateway).id;
+    let caller = bench
+        .gateway
+        .lets_in(dev, &[Scope::Admin, Scope::Operate, Scope::Read])
+        .unwrap();
+    bench
+        .edits(|state| {
+            state.projects.insert(project, Project::default());
+        })
+        .unwrap();
+    seed_thread(&bench, thread, project);
+
+    let mut listed = bench.gateway.index().threads[&thread].clone();
+    listed.summary.is_sandboxed = true;
+    bench.gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.show(meh_link::api::News::Thread {
+                thread,
+                listed: Box::new(listed),
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+
+    let created = create_for_worker(
+        &bench.gateway,
+        &create_req(thread, LivingArtifactScope::Thread(thread), "Tainted", None),
+        allow,
+    )
+    .unwrap();
+    assert!(created.summary.is_sandboxed);
+
+    assert!(
+        manage_http(
+            bench.gateway.clone(),
+            caller,
+            ManageLivingArtifact {
+                artifact: created.summary.id,
+                action: ManageArtifactAction::Promote {
+                    target: LivingArtifactScope::Global,
+                },
+            },
+        )
+        .await
+        .is_err()
+    );
 }

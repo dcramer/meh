@@ -877,3 +877,80 @@ async fn an_expired_thread_stays_so_whatever_an_older_copy_says() {
     home.restarts();
     assert!(home.listed().summary.has_expired());
 }
+
+#[tokio::test]
+async fn delete_thread_keeping_artifacts_promotes_family_and_refuses_sandboxed_chat() {
+    use crate::components::living_artifacts::{create_for_worker, manage_for_worker};
+    use meh_link::{
+        api::{
+            living_artifacts::{
+                CreateLivingArtifactRequest, ManageArtifactAction,
+                WorkerManageLivingArtifactRequest,
+            },
+            threads::DeleteThreadKeepingArtifacts,
+        },
+        pairing::Bytes,
+    };
+    use meh_proto::living_artifact::{INDEX_HTML, LivingArtifactKind, LivingArtifactScope};
+    use std::collections::BTreeMap;
+
+    let home = Home::new();
+    home.lists();
+    let top = home.start.id;
+    let project = home.start.target.project().unwrap();
+    home.says(&home.near, child(), home.below());
+
+    let make_art = |thread: ThreadId, name: &str| {
+        create_for_worker(
+            &home.gateway,
+            &CreateLivingArtifactRequest {
+                thread,
+                kind: LivingArtifactKind::Widget,
+                scope: LivingArtifactScope::Thread(thread),
+                name: name.into(),
+                icon: None,
+                files: BTreeMap::from([(INDEX_HTML.to_owned(), Bytes(b"<h1>x</h1>".to_vec()))]),
+                initial_state: None,
+                idempotency_key: None,
+            },
+            |_| Ok(()),
+        )
+        .unwrap()
+        .summary
+        .id
+    };
+
+    let parent_art = make_art(top, "Parent Art");
+    let child_art = make_art(child(), "Child Archived Art");
+    manage_for_worker(
+        &home.gateway,
+        &WorkerManageLivingArtifactRequest {
+            thread: child(),
+            artifact: child_art,
+            action: ManageArtifactAction::Archive,
+        },
+        |_| Ok(()),
+    )
+    .unwrap();
+
+    super::super::deleting::delete_thread_keeping_artifacts(
+        home.gateway.clone(),
+        home.someone(),
+        DeleteThreadKeepingArtifacts { thread: top },
+    )
+    .await
+    .unwrap();
+
+    assert!(!home.is_listed(top));
+    assert!(!home.is_listed(child()));
+    let idx = home.gateway.index();
+    assert_eq!(
+        idx.living_artifacts[&parent_art].scope,
+        LivingArtifactScope::Project(project)
+    );
+    assert_eq!(
+        idx.living_artifacts[&child_art].scope,
+        LivingArtifactScope::Project(project)
+    );
+    assert!(idx.living_artifacts[&child_art].archived_at_ms.is_some());
+}

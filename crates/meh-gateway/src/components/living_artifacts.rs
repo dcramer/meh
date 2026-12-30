@@ -6,8 +6,8 @@ mod tests;
 
 pub use blobs::BlobStore;
 pub use store::{
-    SANDBOX_AND_EDITOR, TABLES, all, delete_for_space, delete_for_thread, fit, load_routing_meta,
-    pack_transfer_blobs, report_diagnostic,
+    SANDBOX_AND_EDITOR, TABLES, all, apply_keep_promotions, delete_for_space, delete_for_thread,
+    fit, load_routing_meta, pack_transfer_blobs, plan_keep_for_thread, report_diagnostic,
 };
 
 use crate::{
@@ -29,13 +29,14 @@ use meh_link::{
             CreateLivingArtifactReply, CreateLivingArtifactRequest, DEFAULT_EVAL_TIMEOUT_MS,
             DeleteLivingArtifact, EditLivingArtifactReply, EditLivingArtifactRequest,
             EvalLivingArtifactOutcome, FollowLivingArtifact, InspectLivingArtifact,
-            ListLivingArtifacts, ListLivingArtifactsReply, LivingArtifactEvent,
-            MAX_EVAL_SCRIPT_BYTES, MAX_EVAL_TIMEOUT_MS, ManageLivingArtifact,
-            MutateLivingArtifactState, PinLivingArtifact, ReadLivingArtifact,
-            ReadLivingArtifactBlob, ReadLivingArtifactReply, ReplyArtifactEval,
-            UpdateArtifactFrame, WorkerEvalLivingArtifactRequest, WorkerListLivingArtifactsRequest,
-            WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
-            WorkerReadLivingArtifactReply, WorkerReadLivingArtifactRequest,
+            ListLivingArtifactVersions, ListLivingArtifactVersionsReply, ListLivingArtifacts,
+            ListLivingArtifactsReply, LivingArtifactEvent, MAX_EVAL_SCRIPT_BYTES,
+            MAX_EVAL_TIMEOUT_MS, ManageLivingArtifact, MutateLivingArtifactState,
+            PinLivingArtifact, ReadLivingArtifact, ReadLivingArtifactBlob, ReadLivingArtifactReply,
+            ReplyArtifactEval, UpdateArtifactFrame, WorkerEvalLivingArtifactRequest,
+            WorkerListLivingArtifactsRequest, WorkerManageLivingArtifactRequest,
+            WorkerMutateLivingArtifactStateRequest, WorkerReadLivingArtifactReply,
+            WorkerReadLivingArtifactRequest,
         },
     },
     pairing::Bytes,
@@ -135,12 +136,19 @@ impl State {
     pub(super) fn invalidate_inspect(&mut self, artifact: LivingArtifactId, reason: &str) {
         self.inspect.invalidate_artifact(artifact, reason);
     }
+
+    pub(super) fn cleanup_deleted(&mut self, artifact: LivingArtifactId) {
+        self.inspect.remove_artifact(artifact, "artifact deleted");
+        self.diagnostic_window.remove(&artifact);
+        self.diagnostic_seen.retain(|(id, _, _), _| *id != artifact);
+    }
 }
 
 pub fn routes() -> Routes {
     Routes::default()
         .on(list_http)
         .on(read_http)
+        .on(list_versions_http)
         .file(read_blob_http)
         .on(mutate_state_http)
         .on(pin_http)
@@ -159,10 +167,16 @@ async fn list_http(
     asked: ListLivingArtifacts,
 ) -> Result<ListLivingArtifactsReply> {
     let scope = asked.resolved_scope().map_err(RpcError::from)?;
+    if !asked.knows_global_artifacts && scope == Some(LivingArtifactScope::Global) {
+        return Err(RpcError::from("client does not support global artifacts").into());
+    }
     let artifacts = gateway.with(|core| {
         let view = core.view();
+        let items = view.index().living_artifacts.values().filter(|item| {
+            asked.knows_global_artifacts || item.scope != LivingArtifactScope::Global
+        });
         filter_summaries(
-            view.index().living_artifacts.values(),
+            items,
             scope,
             asked.include_archived,
             asked.query.as_deref(),
@@ -170,6 +184,18 @@ async fn list_http(
         )
     });
     Ok(ListLivingArtifactsReply { artifacts })
+}
+
+async fn list_versions_http(
+    gateway: Gateway,
+    _: Caller,
+    asked: ListLivingArtifactVersions,
+) -> Result<ListLivingArtifactVersionsReply> {
+    let versions = gateway.with(|core| {
+        core.view()
+            .read(|db| Ok(store::list_versions(db, asked.artifact)))?
+    })?;
+    Ok(ListLivingArtifactVersionsReply { versions })
 }
 
 async fn read_http(
@@ -235,13 +261,20 @@ async fn manage_http(
 }
 
 async fn pin_http(gateway: Gateway, caller: Caller, asked: PinLivingArtifact) -> Result<()> {
-    if asked.pinned {
-        gateway.with(|core| {
-            core.view()
-                .read(|db| Ok(store::load_summary(db, asked.artifact)))?
-        })?;
+    if !asked.pinned {
+        return set(gateway, caller, asked).await;
     }
-    set(gateway, caller, asked).await
+    gateway.with(|core| {
+        core.act(&caller, Keep::ForSure, |step| {
+            let summary = store::load_summary(step.tx(), asked.artifact)?;
+            if matches!(summary.scope, LivingArtifactScope::Thread(_)) {
+                return Err(
+                    RpcError::from("promote thread-scoped artifacts before pinning").into(),
+                );
+            }
+            step.set(&asked)
+        })
+    })
 }
 
 async fn delete_http(gateway: Gateway, _: Caller, asked: DeleteLivingArtifact) -> Result<()> {
@@ -287,6 +320,15 @@ async fn follow_http(
     listener: Listener<LivingArtifactEvent>,
 ) -> Result<Goes> {
     let (mut rx, snapshot) = snapshot_and_subscribe(&gateway, asked.artifact)?;
+    if !asked.knows_global_artifacts
+        && matches!(
+            &snapshot,
+            LivingArtifactEvent::Snapshot { summary, .. }
+                if summary.scope == LivingArtifactScope::Global
+        )
+    {
+        return Err(RpcError::from("client does not support global artifacts").into());
+    }
     Ok(Box::pin(async move {
         if !listener.hears(&snapshot).await {
             return;
@@ -299,6 +341,16 @@ async fn follow_http(
             };
             match received {
                 Ok(event) => {
+                    if !asked.knows_global_artifacts
+                        && matches!(
+                            &event,
+                            LivingArtifactEvent::VersionUpdated { summary }
+                                if summary.scope == LivingArtifactScope::Global
+                        )
+                    {
+                        let _ = listener.hears(&LivingArtifactEvent::Deleted).await;
+                        return;
+                    }
                     let deleted = matches!(event, LivingArtifactEvent::Deleted);
                     if !listener.hears(&event).await || deleted {
                         return;
@@ -307,6 +359,16 @@ async fn follow_http(
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     match snapshot_and_subscribe(&gateway, asked.artifact) {
                         Ok((next_rx, snap)) => {
+                            if !asked.knows_global_artifacts
+                                && matches!(
+                                    &snap,
+                                    LivingArtifactEvent::Snapshot { summary, .. }
+                                        if summary.scope == LivingArtifactScope::Global
+                                )
+                            {
+                                let _ = listener.hears(&LivingArtifactEvent::Deleted).await;
+                                return;
+                            }
                             rx = next_rx;
                             if !listener.hears(&snap).await {
                                 return;

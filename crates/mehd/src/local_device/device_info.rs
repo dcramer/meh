@@ -71,6 +71,7 @@ impl DeviceInfo {
                 knows_artifact_messages: true,
                 knows_artifact_starts: true,
                 knows_artifact_diagnostics: true,
+                knows_global_artifacts: true,
                 runs_unattended: true,
                 ..ThreadsThere::default()
             },

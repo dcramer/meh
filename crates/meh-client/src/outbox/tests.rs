@@ -788,7 +788,18 @@ fn what_you_remove_never_comes_back_from_a_full_disk() {
 
 #[test]
 fn a_new_thread_you_put_away_is_put_away_if_it_did_start() {
-    let ways: [(PutsAway, Owed); 2] = [(archive, Owed::Archive), (delete, Owed::Delete)];
+    let ways: [(PutsAway, Owed); 3] = [
+        (archive, Owed::Archive),
+        (delete, Owed::Delete),
+        (
+            |thread| meh_link::api::threads::DeleteThreadKeepingArtifacts { thread }.into(),
+            Owed::DeleteKeepingArtifacts,
+        ),
+    ];
+    assert_eq!(
+        serde_json::from_str::<Owed>("\"delete\"").unwrap(),
+        Owed::Delete
+    );
     for (put_away, owed) in ways {
         let mut trial = Trial::new();
         let (thread, id) = trial.start("Fix the race");

@@ -707,3 +707,232 @@ fn space_access_allows_space_root_and_descendants_across_devices_and_rejects_unr
     assert_eq!(oracle_errors[0], oracle_errors[1]);
     assert_eq!(oracle_errors[1], oracle_errors[2]);
 }
+
+#[test]
+fn global_artifact_authorization_rules() {
+    use meh_link::api::{
+        automations::ListedAutomation,
+        devices::WorkerInfo,
+        living_artifacts::{
+            CreateLivingArtifactRequest, ManageArtifactAction, WorkerListLivingArtifactsRequest,
+            WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
+            WorkerReadLivingArtifactRequest,
+        },
+        worker_rpc,
+    };
+    use meh_proto::{
+        id::{AutomationId, AutomationRunId, LivingArtifactId},
+        living_artifact::{
+            INDEX_HTML, LivingArtifactKind, LivingArtifactScope, LivingArtifactSummary,
+            StateMutation,
+        },
+    };
+    use std::collections::BTreeMap;
+
+    let mut index = Index::default();
+    let profile = ProfileId::made_at(1);
+    let project = ProjectId::made_at(2);
+    let worker_global = DeviceId::made_at(10);
+    let worker_grouped = DeviceId::made_at(11);
+    let worker_old = DeviceId::made_at(12);
+
+    let thread_ok = ThreadId::made_at(30);
+    let thread_grouped = ThreadId::made_at(31);
+    let thread_old = ThreadId::made_at(32);
+    let thread_sandboxed = ThreadId::made_at(33);
+    let thread_auto = ThreadId::made_at(34);
+
+    let mut ok_info = WorkerInfo::default();
+    ok_info.threads.knows_global_artifacts = true;
+    index.workers.insert(worker_global, ok_info.clone());
+    index.workers.insert(worker_grouped, ok_info);
+    index.workers.insert(worker_old, WorkerInfo::default());
+    index.state.devices.insert(
+        worker_global,
+        Device::new(
+            "Global",
+            DeviceKind::Computer,
+            DeviceKey::generate().public(),
+        ),
+    );
+    index.state.devices.insert(
+        worker_grouped,
+        Device {
+            group: Some("Work".into()),
+            ..Device::new(
+                "Grouped",
+                DeviceKind::Computer,
+                DeviceKey::generate().public(),
+            )
+        },
+    );
+    index.state.projects.insert(project, Default::default());
+
+    index.threads.insert(
+        thread_ok,
+        Listed::new(worker_global, project, summary(profile)),
+    );
+    index.threads.insert(
+        thread_grouped,
+        Listed::new(worker_grouped, project, summary(profile)),
+    );
+    index.threads.insert(
+        thread_old,
+        Listed::new(worker_old, project, summary(profile)),
+    );
+
+    let mut sb = summary(profile);
+    sb.is_sandboxed = true;
+    index
+        .threads
+        .insert(thread_sandboxed, Listed::new(worker_global, project, sb));
+
+    let mut listed_auto = Listed::new(worker_global, project, summary(profile));
+    listed_auto.automation = Some(ListedAutomation {
+        id: AutomationId::made_at(50),
+        run: AutomationRunId::made_at(51),
+        owner: project.into(),
+        promoted: false,
+    });
+    index.threads.insert(thread_auto, listed_auto);
+
+    let global_id = LivingArtifactId::made_at(40);
+    let thread_art_id = LivingArtifactId::made_at(41);
+    let tainted_art_id = LivingArtifactId::made_at(42);
+    let make_summary = |id, scope, is_sandboxed| LivingArtifactSummary {
+        id,
+        kind: LivingArtifactKind::Widget,
+        scope,
+        name: "Art".into(),
+        icon: None,
+        latest_version: 1,
+        state_schema_version: 1,
+        state_rev: 0,
+        has_errors: false,
+        is_sandboxed,
+        created_at_ms: 1,
+        updated_at_ms: 1,
+        archived_at_ms: None,
+    };
+    index.living_artifacts.insert(
+        global_id,
+        make_summary(global_id, LivingArtifactScope::Global, false),
+    );
+    index.living_artifacts.insert(
+        thread_art_id,
+        make_summary(thread_art_id, LivingArtifactScope::Thread(thread_ok), false),
+    );
+    index.living_artifacts.insert(
+        tainted_art_id,
+        make_summary(tainted_art_id, LivingArtifactScope::Thread(thread_ok), true),
+    );
+
+    let read_global = |thread| -> WorkerRequest {
+        worker_rpc::ReadLivingArtifact {
+            request: WorkerReadLivingArtifactRequest {
+                thread,
+                artifact: global_id,
+                version: None,
+                include_files: vec![],
+                include_state: false,
+                include_diagnostics: false,
+            },
+        }
+        .into()
+    };
+    let list_global = |thread| -> WorkerRequest {
+        worker_rpc::ListLivingArtifacts {
+            request: WorkerListLivingArtifactsRequest {
+                thread,
+                scope: Some(LivingArtifactScope::Global),
+                query: None,
+                include_archived: false,
+                limit: None,
+            },
+        }
+        .into()
+    };
+    let create_global = |thread| -> WorkerRequest {
+        worker_rpc::CreateLivingArtifact {
+            request: Box::new(CreateLivingArtifactRequest {
+                thread,
+                scope: LivingArtifactScope::Global,
+                kind: LivingArtifactKind::Widget,
+                name: "G".into(),
+                icon: None,
+                files: BTreeMap::from([(
+                    INDEX_HTML.into(),
+                    meh_link::pairing::Bytes(b"x".to_vec()),
+                )]),
+                initial_state: None,
+                idempotency_key: None,
+            }),
+        }
+        .into()
+    };
+    let mutate_global = |thread| -> WorkerRequest {
+        worker_rpc::MutateLivingArtifactState {
+            request: Box::new(WorkerMutateLivingArtifactStateRequest {
+                thread,
+                artifact: global_id,
+                mutation: StateMutation {
+                    operation_id: "op".into(),
+                    base_state_rev: 0,
+                    base_content_version: Some(1),
+                    state_schema_version: 1,
+                    ops: vec![],
+                },
+            }),
+        }
+        .into()
+    };
+    let promote_to_global = |thread, artifact| -> WorkerRequest {
+        worker_rpc::ManageLivingArtifact {
+            request: WorkerManageLivingArtifactRequest {
+                thread,
+                artifact,
+                action: ManageArtifactAction::Promote {
+                    target: LivingArtifactScope::Global,
+                },
+            },
+        }
+        .into()
+    };
+
+    assert!(authorization::may_ask(&index, worker_global, &read_global(thread_ok)).is_ok());
+    assert!(authorization::may_ask(&index, worker_global, &list_global(thread_ok)).is_ok());
+    assert!(authorization::may_ask(&index, worker_global, &create_global(thread_ok)).is_ok());
+    assert!(
+        authorization::may_ask(
+            &index,
+            worker_global,
+            &promote_to_global(thread_ok, thread_art_id)
+        )
+        .is_ok()
+    );
+    assert!(
+        authorization::may_ask(
+            &index,
+            worker_global,
+            &promote_to_global(thread_ok, tainted_art_id)
+        )
+        .is_err()
+    );
+
+    assert!(authorization::may_ask(&index, worker_grouped, &read_global(thread_grouped)).is_err());
+    assert!(authorization::may_ask(&index, worker_old, &read_global(thread_old)).is_err());
+    assert!(authorization::may_ask(&index, worker_global, &read_global(thread_sandboxed)).is_err());
+
+    assert!(authorization::may_ask(&index, worker_global, &read_global(thread_auto)).is_ok());
+    assert!(authorization::may_ask(&index, worker_global, &list_global(thread_auto)).is_ok());
+    assert!(authorization::may_ask(&index, worker_global, &mutate_global(thread_auto)).is_ok());
+    assert!(authorization::may_ask(&index, worker_global, &create_global(thread_auto)).is_err());
+    assert!(
+        authorization::may_ask(
+            &index,
+            worker_global,
+            &promote_to_global(thread_auto, global_id)
+        )
+        .is_err()
+    );
+}

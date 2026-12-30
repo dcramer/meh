@@ -84,6 +84,7 @@ pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Res
             knows_spaces: asked.knows_spaces,
             knows_chats: asked.knows_chats,
             knows_living_artifacts: asked.knows_living_artifacts,
+            knows_global_artifacts: asked.knows_global_artifacts,
             knows_automations: asked.knows_automations,
         };
         if !asked.knows_spaces {
@@ -91,6 +92,10 @@ pub async fn get_index(gateway: Gateway, caller: Caller, asked: GetIndex) -> Res
         }
         if !asked.knows_living_artifacts {
             index.living_artifacts.clear();
+        } else if !asked.knows_global_artifacts {
+            index.living_artifacts.retain(|_, summary| {
+                summary.scope != meh_proto::living_artifact::LivingArtifactScope::Global
+            });
         }
         if !asked.knows_automations {
             index.automations.clear();
@@ -203,6 +208,10 @@ fn with_extensions_as_known(gateway: &Gateway, mut news: News, asked: FollowNews
             }
             if !asked.knows_living_artifacts {
                 index.living_artifacts.clear();
+            } else if !asked.knows_global_artifacts {
+                index.living_artifacts.retain(|_, summary| {
+                    summary.scope != meh_proto::living_artifact::LivingArtifactScope::Global
+                });
             }
             if !asked.knows_automations {
                 index.automations.clear();
@@ -211,6 +220,15 @@ fn with_extensions_as_known(gateway: &Gateway, mut news: News, asked: FollowNews
             (&mut index.state, &mut index.views)
         }
         News::State { state, views, .. } => (&mut **state, views),
+        News::LivingArtifact { summary, .. }
+            if !asked.knows_global_artifacts
+                && summary.as_ref().is_some_and(|s| {
+                    s.scope == meh_proto::living_artifact::LivingArtifactScope::Global
+                }) =>
+        {
+            *summary = None;
+            return news;
+        }
         _ => return news,
     };
     gateway.with(|core| as_known(&core.view(), state, asked));
@@ -240,6 +258,23 @@ async fn tells(
             Ok((to, _)) if to.is_some_and(|to| to != client) => {}
             Ok((_, News::PagesUnread { .. })) if asked.knows_extensions < SINCE_PAGES => {}
             Ok((_, News::LivingArtifact { .. })) if !asked.knows_living_artifacts => {}
+            Ok((
+                _,
+                News::LivingArtifact {
+                    artifact,
+                    summary: Some(summary),
+                },
+            )) if !asked.knows_global_artifacts
+                && summary.scope == meh_proto::living_artifact::LivingArtifactScope::Global =>
+            {
+                let gone = News::LivingArtifact {
+                    artifact,
+                    summary: None,
+                };
+                if !listener.hears(&gone).await {
+                    return false;
+                }
+            }
             Ok((_, News::Automation { .. } | News::AutomationFinding { .. }))
                 if !asked.knows_automations => {}
             Ok((_, News::Alert { thread, .. }))

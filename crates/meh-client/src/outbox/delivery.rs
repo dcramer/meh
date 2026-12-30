@@ -4,7 +4,10 @@ use meh_link::{
     api::{
         ErrorCode, NotSent,
         spaces::SendToSpace,
-        threads::{ArchiveThread, DeleteThread, EditMessage, RemoveMessage, SendMessage},
+        threads::{
+            ArchiveThread, DeleteThread, DeleteThreadKeepingArtifacts, EditMessage, RemoveMessage,
+            SendMessage,
+        },
     },
     client::ClientError,
 };
@@ -107,6 +110,7 @@ impl Errand {
             Owed::Remove => RemoveMessage { thread, message }.into(),
             Owed::Archive => ArchiveThread { thread }.into(),
             Owed::Delete => DeleteThread { thread }.into(),
+            Owed::DeleteKeepingArtifacts => DeleteThreadKeepingArtifacts { thread }.into(),
         };
         Some((owed, told))
     }

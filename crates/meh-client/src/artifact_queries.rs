@@ -43,6 +43,7 @@ pub fn context_from_index(
                 project = listed.target.project();
             }
         }
+        LivingArtifactScope::Global => {}
     }
     if let Some(t) = active_thread
         && let Some(listed) = index.threads.get(&t)
@@ -375,6 +376,7 @@ fn query_artifacts(
                 LivingArtifactScope::Thread(t) => ctx.thread == Some(t),
                 LivingArtifactScope::Space(s) => ctx.space == Some(s),
                 LivingArtifactScope::Project(p) => ctx.project == Some(p),
+                LivingArtifactScope::Global => false,
             },
             Some(ArtifactScopeFilter::Thread) => {
                 matches!(summary.scope, LivingArtifactScope::Thread(_))
@@ -384,6 +386,9 @@ fn query_artifacts(
             }
             Some(ArtifactScopeFilter::Project) => {
                 matches!(summary.scope, LivingArtifactScope::Project(_))
+            }
+            Some(ArtifactScopeFilter::Global) => {
+                matches!(summary.scope, LivingArtifactScope::Global)
             }
         })
         .map(|summary| {

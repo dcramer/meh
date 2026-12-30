@@ -30,6 +30,7 @@ pub enum LivingArtifactScope {
     Thread(ThreadId),
     Space(SpaceId),
     Project(ProjectId),
+    Global,
 }
 
 impl LivingArtifactScope {
@@ -38,6 +39,7 @@ impl LivingArtifactScope {
             Self::Thread(_) => "thread",
             Self::Space(_) => "space",
             Self::Project(_) => "project",
+            Self::Global => "global",
         }
     }
 
@@ -46,6 +48,7 @@ impl LivingArtifactScope {
             Self::Thread(id) => id.to_string(),
             Self::Space(id) => id.to_string(),
             Self::Project(id) => id.to_string(),
+            Self::Global => String::new(),
         }
     }
 
@@ -63,6 +66,8 @@ impl LivingArtifactScope {
                 .parse::<ProjectId>()
                 .map(Self::Project)
                 .map_err(|e| e.to_string()),
+            "global" if id.is_empty() => Ok(Self::Global),
+            "global" => Err("global scope does not take a scope_id".to_owned()),
             other => Err(format!("unknown living artifact scope kind: {other}")),
         }
     }

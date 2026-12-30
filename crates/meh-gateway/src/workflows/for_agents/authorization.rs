@@ -247,13 +247,14 @@ impl Rights<'_> {
 
     fn accessible_artifact_scopes(&self, thread: ThreadId) -> BTreeSet<LivingArtifactScope> {
         let candidate = meh_link::api::living_artifacts::thread_artifact_scopes(self.index, thread);
-        candidate
-            .into_iter()
-            .filter(|scope| match *scope {
-                LivingArtifactScope::Thread(id) => id == thread,
-                LivingArtifactScope::Project(project) => {
-                    let via_owned_space =
-                        self.index
+        let mut allowed: BTreeSet<LivingArtifactScope> =
+            candidate
+                .into_iter()
+                .filter(|scope| match *scope {
+                    LivingArtifactScope::Thread(id) => id == thread,
+                    LivingArtifactScope::Project(project) => {
+                        let via_owned_space = self
+                            .index
                             .threads
                             .get(&thread)
                             .and_then(|listed| listed.target.space())
@@ -262,23 +263,42 @@ impl Rights<'_> {
                                     s.owner_device_id == self.device && !s.deleting
                                 })
                             });
-                    via_owned_space && self.is_for(ThreadTarget::Project(project))
-                }
-                LivingArtifactScope::Space(space) => {
-                    let directly_owned = self
-                        .index
-                        .threads
-                        .get(&thread)
-                        .is_some_and(|listed| listed.target == ThreadTarget::Space(space))
-                        && self
-                            .index
-                            .spaces
-                            .get(&space)
-                            .is_some_and(|s| s.owner_device_id == self.device && !s.deleting);
-                    directly_owned || self.may_access_space(thread, space).is_ok()
-                }
-            })
-            .collect()
+                        via_owned_space && self.is_for(ThreadTarget::Project(project))
+                    }
+                    LivingArtifactScope::Space(space) => {
+                        let directly_owned =
+                            self.index
+                                .threads
+                                .get(&thread)
+                                .is_some_and(|listed| listed.target == ThreadTarget::Space(space))
+                                && self.index.spaces.get(&space).is_some_and(|s| {
+                                    s.owner_device_id == self.device && !s.deleting
+                                });
+                        directly_owned || self.may_access_space(thread, space).is_ok()
+                    }
+                    LivingArtifactScope::Global => false,
+                })
+                .collect();
+        let worker_knows_global = self
+            .index
+            .workers
+            .get(&self.device)
+            .is_some_and(|info| info.threads.knows_global_artifacts);
+        let device_ungrouped = self
+            .index
+            .state
+            .devices
+            .get(&self.device)
+            .is_some_and(|device| device.group.is_none());
+        let thread_unsandboxed = self
+            .index
+            .threads
+            .get(&thread)
+            .is_some_and(|listed| !listed.summary.is_sandboxed);
+        if worker_knows_global && device_ungrouped && thread_unsandboxed {
+            allowed.insert(LivingArtifactScope::Global);
+        }
+        allowed
     }
 
     fn may_access_artifact_scope(
@@ -342,12 +362,32 @@ impl Rights<'_> {
         Ok(summary.scope)
     }
 
+    fn is_hidden_automation_thread(&self, thread: ThreadId) -> bool {
+        self.index
+            .threads
+            .get(&thread)
+            .is_some_and(meh_link::api::Listed::is_hidden_automation)
+    }
+
     fn may_promote_artifact(
         &self,
         thread: ThreadId,
+        artifact: LivingArtifactId,
         from: LivingArtifactScope,
         target: LivingArtifactScope,
     ) -> Result<()> {
+        if target == LivingArtifactScope::Global {
+            only_if(
+                !self.is_hidden_automation_thread(thread),
+                PROMOTE_NOT_ALLOWED,
+            )?;
+            let is_tainted = self
+                .index
+                .living_artifacts
+                .get(&artifact)
+                .is_none_or(|summary| summary.is_sandboxed);
+            only_if(!is_tainted, PROMOTE_NOT_ALLOWED)?;
+        }
         if from == target {
             return Ok(());
         }
@@ -367,17 +407,32 @@ impl Rights<'_> {
                 .spaces
                 .get(&space)
                 .is_some_and(|s| s.linked_projects.contains(&project)),
+            (
+                LivingArtifactScope::Thread(_)
+                | LivingArtifactScope::Space(_)
+                | LivingArtifactScope::Project(_),
+                LivingArtifactScope::Global,
+            ) => true,
             _ => false,
         };
         only_if(valid_step, PROMOTE_NOT_ALLOWED)
     }
 
     fn may_create_living_artifact(&self, request: &CreateLivingArtifactRequest) -> Result<()> {
+        if request.scope == LivingArtifactScope::Global
+            && self.is_hidden_automation_thread(request.thread)
+        {
+            return Err(GatewayError::Worker(ARTIFACT_OUT_OF_SCOPE.into()));
+        }
         self.may_access_artifact_scope(request.thread, request.scope)
     }
 
     fn may_edit_living_artifact(&self, request: &EditLivingArtifactRequest) -> Result<()> {
-        self.may_access_existing_artifact(request.thread, request.artifact)?;
+        let scope = self.may_access_existing_artifact(request.thread, request.artifact)?;
+        if scope == LivingArtifactScope::Global && self.is_hidden_automation_thread(request.thread)
+        {
+            return Err(GatewayError::Worker(ARTIFACT_OUT_OF_SCOPE.into()));
+        }
         Ok(())
     }
 
@@ -408,8 +463,13 @@ impl Rights<'_> {
         request: &WorkerManageLivingArtifactRequest,
     ) -> Result<()> {
         let current_scope = self.may_access_existing_artifact(request.thread, request.artifact)?;
+        if current_scope == LivingArtifactScope::Global
+            && self.is_hidden_automation_thread(request.thread)
+        {
+            return Err(GatewayError::Worker(ARTIFACT_OUT_OF_SCOPE.into()));
+        }
         if let ManageArtifactAction::Promote { target } = request.action {
-            self.may_promote_artifact(request.thread, current_scope, target)?;
+            self.may_promote_artifact(request.thread, request.artifact, current_scope, target)?;
         }
         Ok(())
     }
@@ -495,7 +555,13 @@ impl Rights<'_> {
                 self.may_report_automation_run(its.thread, its.automation, its.run)
             }
             WorkerRequest::EvalLivingArtifact(its) => {
-                self.may_access_existing_artifact(its.request.thread, its.request.artifact)?;
+                let scope =
+                    self.may_access_existing_artifact(its.request.thread, its.request.artifact)?;
+                if scope == LivingArtifactScope::Global
+                    && self.is_hidden_automation_thread(its.request.thread)
+                {
+                    return Err(GatewayError::Worker(ARTIFACT_OUT_OF_SCOPE.into()));
+                }
                 Ok(())
             }
             WorkerRequest::Pr(_)

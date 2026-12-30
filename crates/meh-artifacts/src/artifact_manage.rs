@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 pub const TOOL_NAME: &str = "artifact_manage";
 
 const DESCRIPTION: &str = "Manage an Artifact's lifecycle: rename/change icon, promote to a \
-project or space scope, archive or restore from archive, or restore an earlier code version or \
-saved state checkpoint.";
+project, space, or global scope, archive or restore from archive, or restore an earlier code \
+version or saved state checkpoint.";
 
 pub fn definition(meta: Option<Map<String, Value>>) -> Value {
     let schema = json!({
@@ -33,12 +33,12 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
             },
             "target_scope": {
                 "type": "string",
-                "enum": ["thread", "project", "space"],
+                "enum": ["project", "space", "global"],
                 "description": "Target scope kind (required for action=\"promote\")",
             },
             "target_scope_id": {
                 "type": "string",
-                "description": "Optional explicit target thread, project, or space ID/name for promote",
+                "description": "Optional explicit target project or space ID/name for promote (omit for global)",
             },
             "version": {
                 "type": "integer",
@@ -49,6 +49,11 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
                 "type": "integer",
                 "minimum": 1,
                 "description": "Optional current latest_version guard for restore_version / restore_checkpoint",
+            },
+            "expected_state_rev": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Optional current state_rev guard for restore_checkpoint",
             },
             "name": {
                 "type": "string",
@@ -90,6 +95,7 @@ struct ManageInput {
     target_scope_id: Option<String>,
     version: Option<u64>,
     expected_version: Option<u64>,
+    expected_state_rev: Option<u64>,
     name: Option<String>,
     #[serde(default, deserialize_with = "meh_proto::compat_serde::double_option")]
     icon: Option<Option<String>>,
@@ -129,6 +135,7 @@ pub(crate) async fn execute(
             ManageArtifactAction::RestoreCheckpoint {
                 version,
                 expected_version: input.expected_version,
+                expected_state_rev: input.expected_state_rev,
             }
         }
         "rename" => {

@@ -57,6 +57,7 @@ async fn meh_artifacts_mcp_server_creates_edits_reads_mutates_and_manages_end_to
             "artifact_manage",
             "artifact_check",
             "artifact_eval",
+            "artifact_open",
         ]
     );
 
@@ -673,6 +674,27 @@ async fn send_artifact_message_is_fail_closed_non_human_and_diagnostics_forward_
         .ask(ManageLivingArtifact {
             artifact: artifact_id,
             action: ManageArtifactAction::RestoreArchived,
+        })
+        .await
+        .unwrap();
+    let pin_thread_err = remote
+        .app
+        .ask(meh_link::api::living_artifacts::PinLivingArtifact {
+            artifact: artifact_id,
+            pinned: true,
+        })
+        .await;
+    assert!(
+        pin_thread_err.is_err(),
+        "thread-scoped artifact must be promoted before pinning"
+    );
+    remote
+        .app
+        .ask(ManageLivingArtifact {
+            artifact: artifact_id,
+            action: ManageArtifactAction::Promote {
+                target: meh_proto::living_artifact::LivingArtifactScope::Global,
+            },
         })
         .await
         .unwrap();

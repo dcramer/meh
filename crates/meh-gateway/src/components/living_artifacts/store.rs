@@ -544,6 +544,7 @@ pub fn edit(
         )));
     }
     let prev = load_version(step.tx(), req.artifact, summary.latest_version)?;
+    let prev_files = prev.files.clone();
     let mut next_manifest = prev.files;
 
     for del in &req.delete_files {
@@ -631,6 +632,29 @@ pub fn edit(
         apply_state_ops(&mut state, &req.state_ops).map_err(bad)?;
     }
 
+    let now = step.now_ms();
+    let base_version = if state_changed {
+        let backup_note = if req
+            .next_state_schema_version
+            .is_some_and(|next| next != summary.state_schema_version)
+        {
+            "Before schema migration"
+        } else {
+            "Before state edit"
+        };
+        ensure_live_state_checkpoint(
+            step.tx(),
+            blobs,
+            req.artifact,
+            &summary,
+            &prev_files,
+            backup_note,
+            now,
+        )?
+    } else {
+        summary.latest_version
+    };
+
     let checkpoint_hash = if req.save_checkpoint || state_changed {
         let bytes = validate_state_json(&state).map_err(bad)?;
         Some(blobs.put(&bytes)?)
@@ -656,8 +680,7 @@ pub fn edit(
             .map_err(StoreError::from)?;
     }
 
-    let now = step.now_ms();
-    let next_version = summary.latest_version + 1;
+    let next_version = base_version + 1;
     step.tx()
         .execute(
             "INSERT INTO living_artifact_versions (
@@ -883,16 +906,27 @@ pub fn manage(
 ) -> Result<LivingArtifactSummary> {
     let summary = load_summary(step.tx(), artifact)?;
     let now = step.now_ms();
-    let sandbox_tainted = actor_thread.is_some_and(|thread| {
-        step.index()
-            .threads
-            .get(&thread)
-            .is_some_and(|t| t.summary.is_sandboxed)
-    });
+    let sandbox_tainted = match actor_thread {
+        Some(thread) => {
+            let Some(listed) = step.index().threads.get(&thread) else {
+                return Err(bad("unknown actor thread"));
+            };
+            listed.summary.is_sandboxed
+        }
+        None => false,
+    };
     match action {
         ManageArtifactAction::Promote { target } => {
+            if *target == LivingArtifactScope::Global && (summary.is_sandboxed || sandbox_tainted) {
+                return Err(bad(
+                    "sandboxed artifacts cannot be promoted to global scope",
+                ));
+            }
             if *target == summary.scope {
                 return Ok(summary);
+            }
+            if matches!(target, LivingArtifactScope::Thread(_)) {
+                return Err(bad("cannot move an artifact back to thread scope"));
             }
             verify_scope_exists(step, *target)?;
             step.tx()
@@ -1017,6 +1051,7 @@ pub fn manage(
         | ManageArtifactAction::RestoreCheckpoint {
             version,
             expected_version,
+            ..
         } => {
             if summary.archived_at_ms.is_some() {
                 return Err(bad(
@@ -1032,11 +1067,37 @@ pub fn manage(
                 )));
             }
             let target_ver = load_version(step.tx(), artifact, *version)?;
+            for (path, meta) in &target_ver.files {
+                if blobs.get(&meta.hash)?.is_none() {
+                    return Err(bad(format!(
+                        "cannot restore v{version}: missing blob for {path}"
+                    )));
+                }
+            }
             let with_state = matches!(action, ManageArtifactAction::RestoreCheckpoint { .. });
+            let expected_state_rev = match action {
+                ManageArtifactAction::RestoreCheckpoint {
+                    expected_state_rev, ..
+                } => *expected_state_rev,
+                _ => None,
+            };
             let (mut state_rev, mut state_schema_version) = load_state_meta(step.tx(), artifact)?;
+            if let Some(expected_rev) = expected_state_rev
+                && expected_rev != state_rev
+            {
+                return Err(bad(format!(
+                    "state revision conflict: expected rev {expected_rev}, current is rev {state_rev}"
+                )));
+            }
+            if !with_state && target_ver.state_schema_version != state_schema_version {
+                return Err(bad(format!(
+                    "cannot restore code only: data structure changed (v{} vs current v{state_schema_version})",
+                    target_ver.state_schema_version
+                )));
+            }
             let mut restored_state = None;
             let mut new_checkpoint_hash = None;
-            if with_state {
+            let validated_checkpoint = if with_state {
                 let hash = target_ver
                     .state_checkpoint_hash
                     .as_deref()
@@ -1046,6 +1107,25 @@ pub fn manage(
                     .ok_or_else(|| bad("state checkpoint blob is missing"))?;
                 let state: Value = serde_json::from_slice(&raw).map_err(|e| bad(e.to_string()))?;
                 validate_state_json(&state).map_err(bad)?;
+                Some((hash.to_owned(), state))
+            } else {
+                None
+            };
+            let latest_ver = load_version(step.tx(), artifact, summary.latest_version)?;
+            let base_version = if validated_checkpoint.is_some() {
+                ensure_live_state_checkpoint(
+                    step.tx(),
+                    blobs,
+                    artifact,
+                    &summary,
+                    &latest_ver.files,
+                    "Before restore",
+                    now,
+                )?
+            } else {
+                summary.latest_version
+            };
+            if let Some((hash, state)) = validated_checkpoint {
                 state_rev += 1;
                 state_schema_version = target_ver.state_schema_version;
                 let state_json = serde_json::to_string(&state).map_err(|e| bad(e.to_string()))?;
@@ -1062,10 +1142,10 @@ pub fn manage(
                         ],
                     )
                     .map_err(StoreError::from)?;
-                new_checkpoint_hash = Some(hash.to_owned());
+                new_checkpoint_hash = Some(hash);
                 restored_state = Some(state);
             }
-            let next_version = summary.latest_version + 1;
+            let next_version = base_version + 1;
             let note = Some(format!(
                 "Restored {} from v{version}",
                 if with_state { "checkpoint" } else { "content" }
@@ -1163,7 +1243,91 @@ pub fn delete(step: &mut Step, artifact: LivingArtifactId) -> Result<()> {
         artifact,
         summary: None,
     });
+    step.change(move |state: &mut State| {
+        state.cleanup_deleted(artifact);
+    });
     emit_event(step, artifact, LivingArtifactEvent::Deleted);
+    Ok(())
+}
+
+pub fn plan_keep_for_thread(
+    index: &meh_link::api::Index,
+    all_below: &[(ThreadId, meh_proto::id::DeviceId)],
+) -> std::result::Result<Vec<(LivingArtifactId, LivingArtifactScope)>, String> {
+    let mut plan = Vec::new();
+    for &(thread, _) in all_below {
+        let mut owned: Vec<&LivingArtifactSummary> = index
+            .living_artifacts
+            .values()
+            .filter(|a| a.scope == LivingArtifactScope::Thread(thread))
+            .collect();
+        owned.sort_by_key(|a| a.id);
+        for summary in owned {
+            let dest = resolve_keep_destination(index, thread, summary.is_sandboxed).ok_or_else(
+                || {
+                    format!(
+                        "cannot keep sandboxed artifact \"{}\" because its thread has no space or project",
+                        summary.name
+                    )
+                },
+            )?;
+            plan.push((summary.id, dest));
+        }
+    }
+    Ok(plan)
+}
+
+fn resolve_keep_destination(
+    index: &meh_link::api::Index,
+    thread: ThreadId,
+    is_sandboxed: bool,
+) -> Option<LivingArtifactScope> {
+    let listed = index.threads.get(&thread)?;
+    if let Some(space) = listed
+        .automation
+        .and_then(|auto| auto.owner.space())
+        .filter(|space| index.spaces.get(space).is_some_and(|s| !s.deleting))
+    {
+        return Some(LivingArtifactScope::Space(space));
+    }
+    let parent = |id| index.threads.get(&id)?.summary.parent;
+    for ancestor in meh_link::api::ancestors(thread, parent) {
+        if let Some(space) = index
+            .threads
+            .get(&ancestor)
+            .and_then(|anc| anc.target.space())
+            .filter(|space| index.spaces.get(space).is_some_and(|s| !s.deleting))
+        {
+            return Some(LivingArtifactScope::Space(space));
+        }
+    }
+    if let Some(project) = listed
+        .target
+        .project()
+        .filter(|project| index.state.projects.contains_key(project))
+    {
+        return Some(LivingArtifactScope::Project(project));
+    }
+    if !is_sandboxed {
+        return Some(LivingArtifactScope::Global);
+    }
+    None
+}
+
+pub fn apply_keep_promotions(
+    step: &mut Step,
+    blobs: &BlobStore,
+    promotions: &[(LivingArtifactId, LivingArtifactScope)],
+) -> Result<()> {
+    for &(artifact, target) in promotions {
+        manage(
+            step,
+            blobs,
+            artifact,
+            &ManageArtifactAction::Promote { target },
+            None,
+        )?;
+    }
     Ok(())
 }
 
@@ -1214,8 +1378,11 @@ fn delete_by_scope(step: &mut Step, scope_kind: &str, scope_id: &str) -> Result<
 fn verify_scope_exists(step: &Step, scope: LivingArtifactScope) -> Result<()> {
     let exists = match scope {
         LivingArtifactScope::Thread(thread) => step.index().threads.contains_key(&thread),
-        LivingArtifactScope::Space(space) => step.index().spaces.contains_key(&space),
+        LivingArtifactScope::Space(space) => {
+            step.index().spaces.get(&space).is_some_and(|s| !s.deleting)
+        }
         LivingArtifactScope::Project(project) => step.settings().projects.contains_key(&project),
+        LivingArtifactScope::Global => true,
     };
     if !exists {
         return Err(bad("target scope does not exist"));
@@ -1331,6 +1498,44 @@ pub fn report_diagnostic(
     }))
 }
 
+pub fn list_versions(
+    db: &Connection,
+    artifact: LivingArtifactId,
+) -> Result<Vec<LivingArtifactVersion>> {
+    let _ = load_summary(db, artifact)?;
+    let mut query = db
+        .prepare(
+            "SELECT version, files_manifest_json, state_schema_version,
+                    state_checkpoint_hash, note, created_at_ms
+             FROM living_artifact_versions
+             WHERE artifact_id = ?1
+             ORDER BY version DESC",
+        )
+        .map_err(StoreError::from)?;
+    let mut rows = query
+        .query([artifact.to_string()])
+        .map_err(StoreError::from)?;
+    let mut versions = Vec::new();
+    while let Some(row) = rows.next().map_err(StoreError::from)? {
+        let ver: i64 = row.get(0).map_err(StoreError::from)?;
+        let manifest_json: String = row.get(1).map_err(StoreError::from)?;
+        let schema: i64 = row.get(2).map_err(StoreError::from)?;
+        let checkpoint_hash: Option<String> = row.get(3).map_err(StoreError::from)?;
+        let note: Option<String> = row.get(4).map_err(StoreError::from)?;
+        let created_at_ms: i64 = row.get(5).map_err(StoreError::from)?;
+        let files: ArtifactManifest = parse(&manifest_json)?;
+        versions.push(LivingArtifactVersion {
+            version: ver.cast_unsigned(),
+            files,
+            state_schema_version: schema as u32,
+            state_checkpoint_hash: checkpoint_hash,
+            note,
+            created_at_ms: created_at_ms.cast_unsigned(),
+        });
+    }
+    Ok(versions)
+}
+
 pub fn read_for_client(
     db: &Connection,
     blobs: &BlobStore,
@@ -1342,6 +1547,18 @@ pub fn read_for_client(
     let summary = load_summary(db, artifact)?;
     let target_version = version.unwrap_or(summary.latest_version);
     let version_info = load_version(db, artifact, target_version)?;
+    let is_historical = version.is_some() && target_version != summary.latest_version;
+    let checkpoint_state = if is_historical {
+        match version_info.state_checkpoint_hash.as_deref() {
+            Some(hash) => match blobs.get(hash)? {
+                Some(raw) => serde_json::from_slice::<Value>(&raw).ok(),
+                None => None,
+            },
+            None => None,
+        }
+    } else {
+        None
+    };
     let (state_rev, _, state) = load_state(db, artifact)?;
     let state = (known_state_rev != Some(state_rev)).then_some(state);
     let diagnostics = load_diagnostics(db, artifact, target_version)?;
@@ -1359,6 +1576,7 @@ pub fn read_for_client(
         summary,
         version: version_info,
         state,
+        checkpoint_state,
         blobs: missing,
         diagnostics,
     })
@@ -1457,6 +1675,74 @@ pub fn unpack_transfer_blobs(tx: &Connection, blobs: &BlobStore) -> Result<()> {
     tx.execute("DROP TABLE living_artifact_transfer_blobs", [])
         .map_err(StoreError::from)?;
     Ok(())
+}
+
+fn ensure_live_state_checkpoint(
+    db: &Connection,
+    blobs: &BlobStore,
+    artifact: LivingArtifactId,
+    summary: &LivingArtifactSummary,
+    current_manifest: &ArtifactManifest,
+    backup_note: &str,
+    now_ms: u64,
+) -> Result<u64> {
+    let row: Option<(i64, String)> = db
+        .query_row(
+            "SELECT state_schema_version, state_json
+             FROM living_artifact_state WHERE artifact_id = ?1",
+            [artifact.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(StoreError::from)?;
+    let Some((live_schema, raw_json)) = row else {
+        return Ok(summary.latest_version);
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(&raw_json) else {
+        return Ok(summary.latest_version);
+    };
+    let Ok(canonical_bytes) = validate_state_json(&parsed) else {
+        return Ok(summary.latest_version);
+    };
+    let hash = blobs.put(&canonical_bytes)?;
+    let latest_ver = load_version(db, artifact, summary.latest_version)?;
+    if latest_ver.state_checkpoint_hash.as_deref() == Some(hash.as_str()) {
+        return Ok(summary.latest_version);
+    }
+    if latest_ver.state_checkpoint_hash.is_none()
+        && latest_ver.state_schema_version == live_schema as u32
+    {
+        db.execute(
+            "UPDATE living_artifact_versions
+             SET state_checkpoint_hash = ?3
+             WHERE artifact_id = ?1 AND version = ?2",
+            params![
+                artifact.to_string(),
+                summary.latest_version.cast_signed(),
+                hash,
+            ],
+        )
+        .map_err(StoreError::from)?;
+        return Ok(summary.latest_version);
+    }
+    let backup_version = summary.latest_version + 1;
+    db.execute(
+        "INSERT INTO living_artifact_versions (
+             artifact_id, version, files_manifest_json, state_schema_version,
+             state_checkpoint_hash, note, created_at_ms
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            artifact.to_string(),
+            backup_version.cast_signed(),
+            json(current_manifest),
+            live_schema,
+            hash,
+            backup_note,
+            now_ms.cast_signed(),
+        ],
+    )
+    .map_err(StoreError::from)?;
+    Ok(backup_version)
 }
 
 fn load_state_meta(db: &Connection, artifact: LivingArtifactId) -> Result<(u64, u32)> {

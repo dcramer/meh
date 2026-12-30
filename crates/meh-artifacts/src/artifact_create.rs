@@ -12,8 +12,8 @@ pub const TOOL_NAME: &str = "artifact_create";
 const DESCRIPTION: &str = "Create a new interactive Artifact stored on the gateway. Provide \
 exactly one source: `html` (single-file shorthand for index.html), `files` (inline map of \
 relative path to UTF-8 text including index.html), or `source_path` (a workspace file or folder \
-to snapshot). Optionally seed `initial_state` (JSON object) and scope (`thread`, `project`, or \
-`space`).";
+to snapshot). Optionally seed `initial_state` (JSON object) and scope (`thread`, `project`, \
+`space`, or `global`).";
 
 pub fn definition(meta: Option<Map<String, Value>>) -> Value {
     let schema = json!({
@@ -41,7 +41,7 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
             },
             "scope": {
                 "type": "string",
-                "enum": ["thread", "project", "space"],
+                "enum": ["thread", "project", "space", "global"],
                 "default": "thread",
                 "description": "Where the artifact lives (default: current thread)",
             },

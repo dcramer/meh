@@ -7,7 +7,8 @@ use meh_link::{
     api::{
         Index,
         threads::{
-            ArchivedThread, DeleteThreads, ExpireThreads, First, LeftAlone, ListArchived, PutAwayAs,
+            ArchivedThread, DeleteThreads, DeleteThreadsKeepingArtifacts, ExpireThreads, First,
+            LeftAlone, ListArchived, PutAwayAs,
         },
     },
     shared::Project,
@@ -138,6 +139,13 @@ impl Managed {
 
     pub fn deletes(&self) -> DeleteThreads {
         DeleteThreads {
+            device: self.shows.device,
+            archived_at_ms: self.as_they_were(),
+        }
+    }
+
+    pub fn deletes_keeping_artifacts(&self) -> DeleteThreadsKeepingArtifacts {
+        DeleteThreadsKeepingArtifacts {
             device: self.shows.device,
             archived_at_ms: self.as_they_were(),
         }

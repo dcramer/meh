@@ -640,7 +640,13 @@ impl Link {
         self.following(move |out| async move {
             let mut patience = ReconnectBackoff::of_an_app();
             loop {
-                match client.follow(FollowLivingArtifact { artifact }).await {
+                match client
+                    .follow(FollowLivingArtifact {
+                        artifact,
+                        knows_global_artifacts: true,
+                    })
+                    .await
+                {
                     Ok(mut stream) => loop {
                         let event = match stream.next().await {
                             Ok(event) => event,

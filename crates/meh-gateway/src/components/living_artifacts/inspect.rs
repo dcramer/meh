@@ -552,6 +552,20 @@ impl InspectRegistry {
             }
         }
     }
+
+    pub fn remove_artifact(&mut self, artifact: LivingArtifactId, reason: &str) {
+        let keys: Vec<(LivingArtifactId, String)> = self
+            .frames
+            .keys()
+            .filter(|(a, _)| *a == artifact)
+            .cloned()
+            .collect();
+        for key in keys {
+            if let Some(mut frame) = self.frames.remove(&key) {
+                finish_pending_on_drop(key.1, frame.pending.take(), reason);
+            }
+        }
+    }
 }
 
 fn finish_pending_on_drop(frame_id: String, pending: Option<PendingEval>, reason: &str) {

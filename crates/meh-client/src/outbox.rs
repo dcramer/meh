@@ -109,6 +109,7 @@ pub enum Owed {
     Remove,
     Archive,
     Delete,
+    DeleteKeepingArtifacts,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -742,6 +743,7 @@ impl Outbox {
         let owed = match told {
             ToThread::ArchiveThread(_) => Owed::Archive,
             ToThread::DeleteThread(_) => Owed::Delete,
+            ToThread::DeleteThreadKeepingArtifacts(_) => Owed::DeleteKeepingArtifacts,
             _ => return false,
         };
         let thread = told.thread();

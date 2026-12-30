@@ -38,6 +38,7 @@ GET    /v2/connectors/{connector}/tools admin    GetConnectorTools
 POST   /v2/connectors/{connector}/try   admin    TryConnector
 GET    /v2/debug-report                 admin    GetDebugReport
 POST   /v2/deleted-threads              admin    DeleteThreads 1 MB
+POST   /v2/deleted-threads-keeping-artifacts admin    DeleteThreadsKeepingArtifacts 1 MB
 DELETE /v2/devices/{device}             admin    RemoveDevice
 GET    /v2/devices/{device}/accounts    manage   GetAccounts
 POST   /v2/devices/{device}/agents/{harness} manage   InstallAgent
@@ -123,6 +124,7 @@ POST   /v2/living-artifacts/{artifact}/messages operate  SendArtifactMessage
 PUT    /v2/living-artifacts/{artifact}/pinned operate  PinLivingArtifact
 POST   /v2/living-artifacts/{artifact}/read read     ReadLivingArtifact
 POST   /v2/living-artifacts/{artifact}/state operate  MutateLivingArtifactState 2 MB
+GET    /v2/living-artifacts/{artifact}/versions read     ListLivingArtifactVersions
 GET    /v2/log                          admin    GetLog
 GET    /v2/news                         read     FollowNews
 GET    /v2/notifications                read     ListNotifications
@@ -182,6 +184,7 @@ GET    /v2/threads/{thread}             read     GetThread
 POST   /v2/threads/{thread}/archive     operate  ArchiveThread
 GET    /v2/threads/{thread}/blobs/{blob} read     GetBlob
 GET    /v2/threads/{thread}/blobs/{blob}/{version} read     GetVersion
+POST   /v2/threads/{thread}/delete-keeping-artifacts admin    DeleteThreadKeepingArtifacts
 POST   /v2/threads/{thread}/detach      operate  DetachThread
 POST   /v2/threads/{thread}/dont-resume operate  DontResume
 GET    /v2/threads/{thread}/events      read     FollowThread

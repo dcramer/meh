@@ -885,6 +885,7 @@ impl Shell {
                 let scope_tag = match summary.scope {
                     meh_proto::living_artifact::LivingArtifactScope::Space(_) => Some("Space"),
                     meh_proto::living_artifact::LivingArtifactScope::Project(_) => Some("Project"),
+                    meh_proto::living_artifact::LivingArtifactScope::Global => Some("Global"),
                     meh_proto::living_artifact::LivingArtifactScope::Thread(_) => None,
                 };
                 let when = formatting::ago(summary.updated_at_ms, now_ms());

@@ -968,9 +968,8 @@ impl Shell {
                                 meh_proto::living_artifact::LivingArtifactScope::Space(s) => {
                                     space == Some(s)
                                 }
-                                meh_proto::living_artifact::LivingArtifactScope::Project(_) => {
-                                    false
-                                }
+                                meh_proto::living_artifact::LivingArtifactScope::Project(_)
+                                | meh_proto::living_artifact::LivingArtifactScope::Global => false,
                             }
                     })
                     .collect();
@@ -1826,6 +1825,21 @@ impl Shell {
                 self.follow_draft(window, cx);
                 self.composer.focus(window, cx);
             }
+            meh_proto::living_artifact::LivingArtifactScope::Global => {
+                self.go(At::New(None), window, cx);
+                self.hub.update(cx, |hub, cx| {
+                    let current = hub
+                        .board
+                        .drafts()
+                        .text(&meh_client::drafts::Of::New)
+                        .to_owned();
+                    if current.trim().is_empty() {
+                        hub.types(&meh_client::drafts::Of::New, &mention, cx);
+                    }
+                });
+                self.follow_draft(window, cx);
+                self.composer.focus(window, cx);
+            }
         }
     }
 
@@ -1875,6 +1889,35 @@ impl Shell {
                     return;
                 }
                 self.go(At::New(Some(project.into())), window, cx);
+                self.hub.update(cx, |hub, cx| {
+                    if hub.board.prefill_artifact_message(
+                        &meh_client::drafts::Of::New,
+                        origin,
+                        &text,
+                    ) {
+                        cx.notify();
+                    }
+                });
+                self.follow_draft(window, cx);
+                self.composer.focus(window, cx);
+                cx.notify();
+            }
+            Some(meh_proto::living_artifact::LivingArtifactScope::Global) => {
+                let target_changed_with_draft = {
+                    let hub = self.hub.read(cx);
+                    let existing = hub.board.drafts().text(&meh_client::drafts::Of::New);
+                    let existing_origin = hub
+                        .board
+                        .drafts()
+                        .artifact_origin(&meh_client::drafts::Of::New);
+                    !existing.trim().is_empty()
+                        && existing_origin.is_none_or(|prev| prev.artifact != origin.artifact)
+                };
+                if target_changed_with_draft {
+                    self.cant("Clear or send your existing new-thread draft first", cx);
+                    return;
+                }
+                self.go(At::New(None), window, cx);
                 self.hub.update(cx, |hub, cx| {
                     if hub.board.prefill_artifact_message(
                         &meh_client::drafts::Of::New,

@@ -125,6 +125,7 @@ pub fn thread_artifacts(index: &Index, thread: ThreadId) -> Vec<&LivingArtifactS
                 LivingArtifactScope::Space(_) => 1,
                 LivingArtifactScope::Project(_) => 2,
                 LivingArtifactScope::Thread(_) => 3,
+                LivingArtifactScope::Global => 4,
             };
             (rank, summary)
         })
@@ -1064,6 +1065,7 @@ mod tests {
                     created_at_ms: 1,
                 },
                 state: Some(json!({"x": 99})),
+                checkpoint_state: None,
                 blobs: BTreeMap::new(),
                 diagnostics: vec![],
             },

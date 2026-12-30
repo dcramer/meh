@@ -112,6 +112,7 @@ impl Typed {
                         .threads
                         .get(&thread)
                         .is_some_and(|listed| listed.target == only),
+                    meh_proto::living_artifact::LivingArtifactScope::Global => false,
                 }
             }
             _ => false,

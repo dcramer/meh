@@ -38,7 +38,9 @@ use meh_link::{
             CreateSpace, DeleteSpace, GetSpaceBrief, GetSpaceMemory, PutSpaceBrief, PutSpaceMemory,
             SetSpaceIcon, SpaceIconOverride, UpdateSpace,
         },
-        threads::{DeleteThreads, ExpireThreads, LeftAlone, ListArchived},
+        threads::{
+            DeleteThreads, DeleteThreadsKeepingArtifacts, ExpireThreads, LeftAlone, ListArchived,
+        },
         updates::{
             AgentNotAsked, AskedUpdate, CheckAgent, CheckForUpdates, FoundUpdates, LookForRelease,
             UpdateAgent, UpdateAgents, UpdateCommand, UpdateDevices,
@@ -469,6 +471,30 @@ impl Act for ExpireThreads {
 }
 
 impl Act for DeleteThreads {
+    type Answer = LeftAlone;
+
+    const NAME: &'static str = <Self as Endpoint>::NAME;
+
+    fn to(&self, _: &Index) -> String {
+        let threads = formatting::count(self.archived_at_ms.len() as u64, "thread");
+        format!("delete {threads}")
+    }
+
+    fn makes_old(&self, queries: &Queries) {
+        queries.are_old::<ListArchived>();
+    }
+
+    fn but(&self, answer: &Self::Answer, _: &Index) -> Vec<Problem> {
+        were_left_alone("delete", answer)
+    }
+
+    fn go(&self, goes: Goes) -> BoxFuture<Result<Self::Answer>> {
+        let asked = self.clone();
+        Box::pin(async move { goes.tell(asked).await })
+    }
+}
+
+impl Act for DeleteThreadsKeepingArtifacts {
     type Answer = LeftAlone;
 
     const NAME: &'static str = <Self as Endpoint>::NAME;

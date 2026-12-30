@@ -22,7 +22,10 @@ pub use changing::{
     cancel_wait, choose_model, clear_goal, dismiss_question, dont_resume, edit_goal, keep_note,
     mark_unread, pin_thread, rename_thread, resume_goal, suggest_title,
 };
-pub use deleting::{delete_thread, delete_threads, delete_with};
+pub use deleting::{
+    delete_thread, delete_thread_keeping_artifacts, delete_threads,
+    delete_threads_keeping_artifacts, delete_with,
+};
 pub use delivering::starts_what_waits;
 pub use disabled_policy::{refuses_what_waits, stops_there};
 pub use expiring::{auto_expire::count_expiring, expire_threads};
@@ -88,7 +91,9 @@ pub fn routes() -> Routes {
         .on(archive_thread)
         .on(restore_thread)
         .on(delete_thread)
+        .on(delete_thread_keeping_artifacts)
         .on(delete_threads)
+        .on(delete_threads_keeping_artifacts)
         .on(expire_threads)
         .on(count_expiring)
         .live::<SearchThreads, _, _, _>(search_threads)

@@ -1337,6 +1337,7 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
                     meh_proto::living_artifact::LivingArtifactScope::Project(_) => {
                         "Project Artifact"
                     }
+                    meh_proto::living_artifact::LivingArtifactScope::Global => "Global Artifact",
                     meh_proto::living_artifact::LivingArtifactScope::Thread(_) => "Artifact",
                 };
                 let block = Block::ResourceLink {
@@ -1454,6 +1455,63 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
         Result<meh_link::api::living_artifacts::EvalLivingArtifactOutcome, String>,
     > {
         Box::pin(self.local_device.eval_artifact_from_agent(req))
+    }
+
+    fn open_artifact<'a>(
+        &'a self,
+        artifact: meh_proto::id::LivingArtifactId,
+    ) -> meh_artifacts::Work<'a, Result<meh_proto::living_artifact::LivingArtifactSummary, String>>
+    {
+        Box::pin(async move {
+            let reply = self
+                .local_device
+                .read_artifact_from_agent(
+                    meh_link::api::living_artifacts::WorkerReadLivingArtifactRequest {
+                        thread: self.thread,
+                        artifact,
+                        version: None,
+                        include_files: vec![],
+                        include_state: false,
+                        include_diagnostics: false,
+                    },
+                )
+                .await?;
+            let scope_label = match reply.summary.scope {
+                meh_proto::living_artifact::LivingArtifactScope::Space(_) => "Space Artifact",
+                meh_proto::living_artifact::LivingArtifactScope::Project(_) => "Project Artifact",
+                meh_proto::living_artifact::LivingArtifactScope::Global => "Global Artifact",
+                meh_proto::living_artifact::LivingArtifactScope::Thread(_) => "Artifact",
+            };
+            let detail = if reply.summary.archived_at_ms.is_some() {
+                format!(
+                    "Opened · Archived · {scope_label} · v{}",
+                    reply.summary.latest_version
+                )
+            } else {
+                format!("Opened · {scope_label} · v{}", reply.summary.latest_version)
+            };
+            let block = Block::ResourceLink {
+                name: reply.summary.name.clone(),
+                uri: format!("meh://artifact/{}", reply.summary.id),
+                mime: Some(detail),
+                bytes: None,
+                resource: None,
+            };
+            let _ = self
+                .local_device
+                .worker()
+                .record_tool(
+                    self.thread,
+                    EventKind::Shown {
+                        content: vec![block],
+                        by: "artifact".to_owned(),
+                        title: None,
+                    },
+                    None,
+                )
+                .await;
+            Ok(reply.summary)
+        })
     }
 
     fn check_artifact<'a>(
