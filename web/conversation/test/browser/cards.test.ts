@@ -141,7 +141,7 @@ test("a page can't fill the queue that every card reads from", async () => {
   const { tab } = await host.open("board", { height: 1200, edit: (scene) => shows(scene, ({ card }) => (uri = card!.drawn!.uri)) });
   await tab.run(`${atRest} ${press(0)}`);
   await tab.until(isLive);
-  await tab.run("const real = window.fetch; const opened = new Promise((open) => (window.opens = open)); window.fetch = (...given) => opened.then(() => real(...given))");
+  await tab.run("const { send } = XMLHttpRequest.prototype; const opened = new Promise((open) => (window.opens = open)); XMLHttpRequest.prototype.send = function (...given) { opened.then(() => send.apply(this, given)); }");
   await tab.inFrame(`
     window.said = { errors: 0, files: 0 };
     addEventListener("message", ({ data }) => { if (data.id >= 1000) window.said[data.error ? "errors" : "files"]++; });
