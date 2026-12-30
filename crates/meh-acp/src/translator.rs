@@ -223,33 +223,69 @@ impl Translator {
         let cached = count("cachedReadTokens");
         let cache_write = count("cachedWriteTokens").max(count("cacheWriteTokens"));
         let thought = count("thoughtTokens");
-        let out_all = output.saturating_add(thought);
         let total = count("totalTokens");
-        let beside_the_cache = Usage {
-            input,
-            output: out_all,
+
+        let sum = |parts: &[u64]| parts.iter().try_fold(0u64, |acc, &n| acc.checked_add(n));
+        let cache_total = cached.checked_add(cache_write);
+
+        let match_for = |out: u64| -> Option<u64> {
+            if total == 0 {
+                return None;
+            }
+            if sum(&[input, out, cached, cache_write]) == Some(total) {
+                Some(input)
+            } else if cache_write > 0
+                && input >= cache_write
+                && sum(&[input, out, cached]) == Some(total)
+            {
+                Some(input - cache_write)
+            } else if cached > 0
+                && input >= cached
+                && sum(&[input, out, cache_write]) == Some(total)
+            {
+                Some(input - cached)
+            } else if let Some(both) = cache_total
+                && both > 0
+                && input >= both
+                && sum(&[input, out]) == Some(total)
+            {
+                Some(input - both)
+            } else {
+                None
+            }
+        };
+
+        let out_inclusive = (output >= thought).then_some(output);
+        let out_exclusive = (thought > 0).then(|| output.checked_add(thought)).flatten();
+
+        let (uncached_input, resolved_output) = out_inclusive
+            .and_then(|out| Some((match_for(out)?, out)))
+            .or_else(|| out_exclusive.and_then(|out| Some((match_for(out)?, out))))
+            .unwrap_or_else(|| {
+                let out = out_inclusive.unwrap_or_else(|| output.saturating_add(thought));
+                let uncached = if total
+                    >= input
+                        .saturating_add(out)
+                        .saturating_add(cached)
+                        .saturating_add(cache_write)
+                {
+                    input
+                } else if let Some(both) = cache_total
+                    && input >= both
+                {
+                    input - both
+                } else {
+                    input
+                };
+                (uncached, out)
+            });
+
+        self.used.add(&Usage {
+            input: uncached_input,
+            output: resolved_output,
             cache_read: cached,
             cache_write,
             ..Usage::default()
-        };
-        let uncached_input = if total >= beside_the_cache.total() {
-            input
-        } else if cache_write > 0
-            && input >= cache_write
-            && total == input.saturating_add(out_all).saturating_add(cached)
-        {
-            input.saturating_sub(cache_write)
-        } else if cached > 0
-            && input >= cached
-            && total == input.saturating_add(out_all).saturating_add(cache_write)
-        {
-            input.saturating_sub(cached)
-        } else {
-            input.saturating_sub(cached).saturating_sub(cache_write)
-        };
-        self.used.add(&Usage {
-            input: uncached_input,
-            ..beside_the_cache
         });
     }
 
@@ -813,6 +849,98 @@ mod tests {
             used(json!({"inputTokens": 100, "outputTokens": 20,
                 "cachedReadTokens": 60, "cachedWriteTokens": 5, "totalTokens": 125})),
             (40, 20, 60, 5)
+        );
+    }
+
+    #[test]
+    fn thought_tokens_included_in_output_do_not_double_count_or_zero_uncached_input() {
+        let used = |usage: Value| {
+            let mut agent = translator();
+            agent.reply(Ok(json!({"stopReason": "end_turn", "usage": usage})));
+            let last = events(agent.finish(false, NOW));
+            match last.last() {
+                Some(EventKind::TurnFinished { end, usage, .. }) => {
+                    assert_eq!(*end, TurnEnd::Finished);
+                    (
+                        usage.all.input,
+                        usage.all.output,
+                        usage.all.cache_read,
+                        usage.all.cache_write,
+                    )
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            used(json!({
+                "inputTokens": 2297,
+                "outputTokens": 11,
+                "cachedReadTokens": 15901,
+                "cachedWriteTokens": 0,
+                "thoughtTokens": 9,
+                "totalTokens": 18209
+            })),
+            (2297, 11, 15901, 0)
+        );
+        assert_eq!(
+            used(json!({
+                "inputTokens": 18096,
+                "outputTokens": 22,
+                "cachedReadTokens": 0,
+                "cachedWriteTokens": 0,
+                "thoughtTokens": 20,
+                "totalTokens": 18118
+            })),
+            (18096, 22, 0, 0)
+        );
+        assert_eq!(
+            used(json!({
+                "inputTokens": 20000,
+                "outputTokens": 100,
+                "cachedReadTokens": 15000,
+                "cachedWriteTokens": 0,
+                "thoughtTokens": 80,
+                "totalTokens": 35100
+            })),
+            (20000, 100, 15000, 0)
+        );
+        assert_eq!(
+            used(json!({
+                "inputTokens": 100,
+                "outputTokens": 25,
+                "cachedReadTokens": 60,
+                "thoughtTokens": 20,
+                "totalTokens": 125
+            })),
+            (40, 25, 60, 0)
+        );
+        assert_eq!(
+            used(json!({
+                "inputTokens": 2297,
+                "outputTokens": 11,
+                "cachedReadTokens": 15901,
+                "thoughtTokens": 9
+            })),
+            (2297, 11, 15901, 0)
+        );
+        assert_eq!(
+            used(json!({
+                "inputTokens": 100,
+                "outputTokens": 5,
+                "thoughtTokens": 50,
+                "cachedReadTokens": 60,
+                "totalTokens": 215
+            })),
+            (100, 55, 60, 0)
+        );
+        assert_eq!(
+            used(json!({
+                "inputTokens": 100,
+                "outputTokens": 5,
+                "thoughtTokens": 50,
+                "cachedReadTokens": 60
+            })),
+            (40, 55, 60, 0)
         );
     }
 
