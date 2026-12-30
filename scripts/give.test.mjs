@@ -51,9 +51,10 @@ test("the new mehd gives its set by itself, or only asks what the gateway runs",
   assert.equal(speaks("--fleet"), "the installed one: gateway-runs --fleet");
 });
 
-test("without an installed mehd it's the one that runs here, wherever that is", async () => {
+test("without an installed mehd it's the one that runs here, wherever that is, and one that was deleted can be put back", async () => {
   const [home, running] = [join(folder, "home"), join(folder, "a build/debug/mehd")];
-  const finds = () => spawnSync("sh", [HERE], { env: { PATH: process.env.PATH, HOME: home }, encoding: "utf8" }).stdout.trim();
+  const asks = (...asked) => spawnSync("sh", [HERE, ...asked], { env: { PATH: process.env.PATH, HOME: home }, encoding: "utf8" });
+  const finds = () => asks().stdout.trim();
   await mkdir(dirname(running), { recursive: true });
   await copyFile(process.execPath, running);
   const env = { ...process.env, DYLD_LIBRARY_PATH: join(dirname(process.execPath), "..", "lib") };
@@ -73,6 +74,11 @@ test("without an installed mehd it's the one that runs here, wherever that is", 
     await writes("home/.meh/run/mehd.pid", `${mehd.pid}`);
     await program("home/.local/bin/mehd", "");
     assert.equal(finds(), join(home, ".local/bin/mehd"));
+    await rm(running);
+    const { status, stdout, stderr } = asks();
+    assert.deepEqual([status, stdout, stderr], [3, "", `the mehd that runs here was deleted from ${dirname(running)}\n`], "no update can replace it, whatever else is installed");
+    assert.equal(asks(join(home, ".local/bin/mehd")).status, 0);
+    assert.equal(asks().status, 0);
   } finally {
     if (mehd.exitCode === null && mehd.signalCode === null) {
       mehd.kill();

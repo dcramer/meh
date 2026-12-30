@@ -549,7 +549,7 @@ async fn only_a_person_at_a_terminal_is_asked() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_mehd_you_built_takes_the_next_one_once_it_can_be_put_in_place() {
+async fn a_mehd_you_built_takes_the_next_one_once_it_can_be_put_in_place_or_was_put_back() {
     let mut place = Place::with_a_gateway().await;
     place.stop();
     let newer = place.has_a_newer_mehd_built();
@@ -586,6 +586,14 @@ async fn a_mehd_you_built_takes_the_next_one_once_it_can_be_put_in_place() {
     assert!(!updates.join("trial.json").exists());
 
     std::fs::remove_dir(in_its_way).unwrap();
+    std::fs::remove_file(&mehd).unwrap();
+    std::fs::write(mehd.with_extension("back"), &newer).unwrap();
+    std::fs::set_permissions(
+        mehd.with_extension("back"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    std::fs::rename(mehd.with_extension("back"), &mehd).unwrap();
     place
         .until("meh update --from built", Said::is_updated)
         .await;
