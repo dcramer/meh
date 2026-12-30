@@ -72,7 +72,7 @@ impl Shell {
         }
     }
 
-    fn render_pages(&self, frame: Div, cx: &mut Context<Self>) -> AnyElement {
+    fn render_pages(&self, frame: Div, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let pages =
             Page::ALL.into_iter().map(|page| {
@@ -99,7 +99,7 @@ impl Shell {
                     }))
             });
         let pages: Vec<_> = pages.collect();
-        frame
+        let frame = frame
             .child(
                 div().px(px(8.)).pb(px(10.)).child(
                     line(
@@ -117,15 +117,25 @@ impl Shell {
                 div()
                     .id("pages")
                     .role(Role::Navigation)
-                    .flex()
-                    .flex_col()
-                    .gap(BETWEEN)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
                     .px(px(8.))
-                    .children(pages),
-            )
-            .child(div().flex_1())
+                    .pb(px(12.))
+                    .child(div().flex().flex_col().gap(BETWEEN).children(pages)),
+            );
+        self.finish_sidebar(frame, window, cx)
+    }
+
+    fn finish_sidebar(&self, frame: Div, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let needs_you = sidebar::need_you(&self.hub.read(cx).index, None).is_some();
+        let show_horizon = f32::from(window.viewport_size().height) >= 560.;
+        frame
+            .when(show_horizon, |its| {
+                its.child(sky::render_horizon(needs_you, cx))
+            })
             .children(self.render_trouble_line(cx))
-            .child(div().h(px(8.)))
+            .child(self.render_sidebar_footer(cx))
             .child(self.render_edge(ResizeEdge::Sidebar, cx))
             .into_any_element()
     }
@@ -147,7 +157,7 @@ impl Shell {
             .h_full()
             .text_size(ui::CONTROL);
         if self.at.page().is_some() {
-            return self.render_pages(frame, cx);
+            return self.render_pages(frame, window, cx);
         }
         let sections = self.listed(cx);
         let hub = self.hub.read(cx);
@@ -160,7 +170,6 @@ impl Shell {
             meh_client::automations::inbox_badge(&hub.index);
         let on_automations = self.at == At::Automations && !self.shows_trouble;
         let empty = hub.index.state.projects.is_empty() && hub.status == Status::Online;
-        let needs_you = sidebar::need_you(&hub.index, None).is_some();
         let new = matches!(self.at, At::New(_)) && !self.shows_trouble;
         let mut list = div()
             .id("threads")
@@ -204,10 +213,8 @@ impl Shell {
             .flex_col()
             .child(self.spots.record("threads".into()))
             .child(list);
-        let show_horizon =
-            !matches!(self.at, At::New(_)) && f32::from(window.viewport_size().height) >= 560.;
         let top_actions = self.render_new_action(new, can_create_a_space || automations_on, cx);
-        frame
+        let frame = frame
             .child(
                 div()
                     .px(px(8.))
@@ -224,14 +231,8 @@ impl Shell {
                         ))
                     }),
             )
-            .child(list)
-            .when(show_horizon, |its| {
-                its.child(sky::render_horizon(needs_you, cx))
-            })
-            .children(self.render_trouble_line(cx))
-            .child(self.render_sidebar_footer(cx))
-            .child(self.render_edge(ResizeEdge::Sidebar, cx))
-            .into_any_element()
+            .child(list);
+        self.finish_sidebar(frame, window, cx)
     }
 
     fn render_new_action(
@@ -387,20 +388,25 @@ impl Shell {
                 .text_color(if attention { look.failed } else { look.news })
                 .child(unreviewed.to_string())
         });
-        let lead: AnyElement = if attention {
-            div()
-                .w(px(16.))
-                .flex()
-                .flex_none()
-                .justify_center()
-                .child(div().size(px(7.)).rounded_full().bg(look.failed))
-                .into_any_element()
-        } else {
-            ui::icon("clock")
-                .size(px(15.))
-                .text_color(if on { look.text } else { look.quiet })
-                .into_any_element()
-        };
+        let lead: AnyElement = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_none()
+            .size(ICON_TILE)
+            .child(if attention {
+                div()
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(look.failed)
+                    .into_any_element()
+            } else {
+                ui::icon("clock")
+                    .size(px(16.))
+                    .text_color(if on { look.text } else { look.quiet })
+                    .into_any_element()
+            })
+            .into_any_element();
         div()
             .id("automations-rail")
             .role(Role::Link)
@@ -408,9 +414,9 @@ impl Shell {
             .tab_index(0)
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(9.))
             .h(LINE)
-            .px(px(8.))
+            .px(AROUND_WORDS)
             .rounded(px(6.))
             .cursor_pointer()
             .text_color(if on { look.text } else { look.quiet })
@@ -426,6 +432,8 @@ impl Shell {
     }
 
     fn render_sidebar_footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = look(cx);
+        let on_settings = self.at.page().is_some() && !self.shows_trouble;
         let devices = self.listed_devices(cx).len();
         let devices_open = matches!(
             &self.over,
@@ -450,7 +458,7 @@ impl Shell {
                 }))
                 .into_any_element()
         } else {
-            line("settings", "settings", "Settings", "", false, cx)
+            line("settings", "settings", "Settings", "", on_settings, cx)
                 .flex_1()
                 .min_w_0()
                 .on_click(cx.listener(|shell, _, window, cx| {
@@ -459,11 +467,13 @@ impl Shell {
                 .into_any_element()
         };
         let settings_icon = (devices > 0).then(|| {
-            ui::icon_button("settings", "settings", "Settings", &self.holes, cx).on_click(
-                cx.listener(|shell, _, window, cx| {
+            let icon =
+                ui::icon("settings").text_color(if on_settings { look.text } else { look.quiet });
+            ui::icon_button_with(icon, "settings", "Settings", &self.holes, cx)
+                .when(on_settings, |button| button.bg(look.pick))
+                .on_click(cx.listener(|shell, _, window, cx| {
                     shell.go(At::Settings(Page::General), window, cx)
-                }),
-            )
+                }))
         });
         div()
             .flex()
@@ -479,8 +489,10 @@ impl Shell {
 
     fn render_activity_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx);
-        ui::icon_button("activity", "chart-column", "Activity", &self.holes, cx)
-            .when(self.at == At::Activity, |button| button.bg(look.pick))
+        let on = self.at == At::Activity && !self.shows_trouble;
+        let icon = ui::icon("chart-column").text_color(if on { look.text } else { look.quiet });
+        ui::icon_button_with(icon, "activity", "Activity", &self.holes, cx)
+            .when(on, |button| button.bg(look.pick))
             .on_click(cx.listener(|shell, _, window, cx| {
                 shell.show_activity(meh_client::activity::Asked::default(), window, cx);
             }))
@@ -1227,4 +1239,42 @@ fn line_with_unread(
                     .child(right.to_owned()),
             )
         })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::linux::mock_shell::{draws, runs_in_a_window};
+    use std::prelude::v1::test;
+
+    #[test]
+    fn settings_keeps_the_sidebar_footer() {
+        runs_in_a_window(
+            "sidebar::tests::settings_keeps_the_sidebar_footer",
+            Default::default(),
+            async move |shell, window, cx| {
+                draws(2, window, cx).await;
+                window
+                    .update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.spots.forget(&["devices", "bell"]);
+                            shell.go(At::Settings(Page::General), window, cx);
+                        });
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+                let (has_devices, has_bell) = window
+                    .update(cx, |_, _, cx| {
+                        let shell = shell.read(cx);
+                        (
+                            shell.spots.width_of("devices") > px(0.),
+                            shell.spots.width_of("bell") > px(0.),
+                        )
+                    })
+                    .unwrap();
+                assert!(has_devices, "Devices trigger stays in the Settings sidebar");
+                assert!(has_bell, "Inbox bell stays in the Settings sidebar");
+            },
+        );
+    }
 }

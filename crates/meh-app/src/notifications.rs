@@ -174,11 +174,12 @@ impl Shell {
             Some(state) => (Some(ui::mark(state, false, &look, cx)), 3.),
             None => (updating.map(|mark| active_updates::ring(mark, &look)), 1.),
         };
-        ui::icon_button("bell", "bell", says, &self.holes, cx)
+        let on = is_open || (self.at == At::Notifications && !self.shows_trouble);
+        let icon = ui::icon("bell").text_color(if on { look.text } else { look.quiet });
+        let ring_bg = if on { look.pick } else { look.rail };
+        ui::icon_button_with(icon, "bell", says, &self.holes, cx)
             .relative()
-            .when(is_open || self.at == At::Notifications, |bell| {
-                bell.bg(look.pick)
-            })
+            .when(on, |bell| bell.bg(look.pick))
             .children(mark.map(|mark| {
                 div()
                     .absolute()
@@ -186,7 +187,7 @@ impl Shell {
                     .right(px(edge))
                     .p(px(1.5))
                     .rounded_full()
-                    .bg(look.rail)
+                    .bg(ring_bg)
                     .child(mark)
             }))
             .child(self.spots.record("bell".into()))
