@@ -10,7 +10,7 @@ use meh_client::views::charts::{chart_bucket_tooltip, chart_layout, placed};
 use meh_proto::ui::{ChartMarker, ChartSeries, ChartUnit, Point as Told, Share, Stat, Tone};
 
 const TREND: Size<Pixels> = size(px(180.), px(36.));
-const THICK: f32 = 2.;
+const ALONE: f32 = 2.;
 const DOT: f32 = 7.;
 const LABEL: f32 = 132.;
 const SAYS: f32 = 64.;
@@ -118,9 +118,9 @@ pub fn trend(trend: &[Told], key: &str, holes: &Holes, cx: &App) -> AnyElement {
                 .iter()
                 .map(|at| at.map(|Placed { x, y }| [x, y]))
                 .collect();
-            chart_marks::shade_depth(bounds.origin, &points, bottom, bottom, look.quiet, window);
+            chart_marks::shade(bounds.origin, &points, bottom, look.quiet, window);
             for part in all.split(Option::is_none) {
-                let mut path = PathBuilder::stroke(px(THICK));
+                let mut path = PathBuilder::stroke(px(chart_marks::LINE));
                 let part = part.iter().flatten().enumerate();
                 for (at, Placed { x, y }) in part {
                     let to = bounds.origin + point(px(*x), px(*y));
@@ -141,7 +141,7 @@ pub fn trend(trend: &[Told], key: &str, holes: &Holes, cx: &App) -> AnyElement {
         .w(TREND.width)
         .h(TREND.height)
         .child(line.absolute().inset_0())
-        .children(alone.into_iter().map(|at| dot(at, THICK, look.quiet)))
+        .children(alone.into_iter().map(|at| dot(at, ALONE, look.quiet)))
         .children(last.map(|at| dot(at, DOT, look.quiet)))
         .child(div().absolute().inset_0().flex().children(days))
         .into_any_element()
@@ -342,15 +342,11 @@ pub fn chart(
             })
     });
 
-    let paint_series: Vec<(Vec<Option<f32>>, Rgba, f32)> = layout
+    let paint_series: Vec<(Vec<Option<f32>>, Rgba)> = layout
         .series
         .iter()
         .zip(&colours)
-        .enumerate()
-        .map(|(at, (its, &colour))| {
-            let stroke = if at == 0 { 1.8 } else { 1.5 };
-            (its.points.clone(), colour, stroke)
-        })
+        .map(|(its, &colour)| (its.points.clone(), colour))
         .collect();
     let marker_positions: Vec<usize> = markers
         .iter()
@@ -382,7 +378,7 @@ pub fn chart(
             let step = width / count as f32;
             let x_of = |at: usize| step * (at as f32 + 0.5);
 
-            if let Some((points, colour, _)) = paint_series.first() {
+            if let Some((points, colour)) = paint_series.first() {
                 let points: Vec<_> = points
                     .iter()
                     .enumerate()
@@ -411,7 +407,7 @@ pub fn chart(
                 window.paint_quad(fill(dot_bounds, marker_colour).corner_radii(px(2.5)));
             }
 
-            for (points, colour, stroke) in &paint_series {
+            for (points, colour) in &paint_series {
                 let placed: Vec<Option<Placed>> = points
                     .iter()
                     .enumerate()
@@ -423,7 +419,7 @@ pub fn chart(
                     })
                     .collect();
                 for part in placed.split(Option::is_none) {
-                    let mut path = PathBuilder::stroke(px(*stroke));
+                    let mut path = PathBuilder::stroke(px(chart_marks::LINE));
                     let mut drawn = 0;
                     for Placed { x, y } in part.iter().flatten() {
                         let to = bounds.origin + point(px(*x), px(*y));
@@ -440,7 +436,7 @@ pub fn chart(
                     }
                 }
                 for Placed { x, y } in alone(&placed) {
-                    let r = stroke + 1.;
+                    let r = chart_marks::LINE + 1.;
                     let dot_bounds = Bounds::new(
                         bounds.origin + point(px(x - r), px(y - r)),
                         size(px(r * 2.), px(r * 2.)),
@@ -661,7 +657,9 @@ pub fn bars(
                 .h(px(84.))
                 .flex()
                 .items_end()
-                .gap(px(4.))
+                .gap(px(2.))
+                .border_b_1()
+                .border_color(look.ring)
                 .children(bars),
         )
         .child(
@@ -685,7 +683,7 @@ pub fn meter(id: impl Into<SharedString>, label: &str, percent: f64, cx: &App) -
         .role(Role::Meter)
         .aria_label(label.to_owned())
         .child(div().text_size(ui::CONTROL).child(label.to_owned()))
-        .child(chart_marks::meter(share, look.quiet, look.raise_3, 2, cx))
+        .child(chart_marks::meter(share, look.quiet, 2, cx))
         .into_any_element()
 }
 

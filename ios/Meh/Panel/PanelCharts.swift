@@ -18,14 +18,15 @@ private struct DrawnTrend: View {
         Canvas { context, space in
             var line = Path()
             var previous: CGPoint?
-            let fade = min(space.height, 76)
+            context.hatchBelow(
+                points.indices.map { trendPoint(points, $0, in: space) }, bottom: space.height, colour: look.quiet
+            )
             for index in points.indices {
                 guard let pt = trendPoint(points, index, in: space) else {
                     previous = nil
                     continue
                 }
-                if let previous {
-                    context.hatchBelow(from: previous, to: pt, bottom: space.height, colour: look.quiet, fade: fade)
+                if previous != nil {
                     line.addLine(to: pt)
                 } else {
                     line.move(to: pt)
@@ -33,7 +34,7 @@ private struct DrawnTrend: View {
                 }
                 previous = pt
             }
-            context.stroke(line, with: .color(look.quiet), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            context.stroke(line, with: .color(look.quiet), style: StrokeStyle(lineWidth: chartLineWidth, lineCap: .round, lineJoin: .round))
             if let at = trendPoint(points, dot, in: space) {
                 context.fill(
                     Path(ellipseIn: CGRect(x: at.x - size / 2, y: at.y - size / 2, width: size, height: size)),
@@ -473,20 +474,20 @@ struct PanelChartView: View {
                     let guideX = step * (CGFloat(active) + 0.5)
                     for (at, s) in chart.series.enumerated() {
                         let colour = chartSeriesColour(at, s.tone, look)
-                        let width: CGFloat = at == 0 ? 1.8 : 1.5
+                        let points = s.points.enumerated().map { index, share in
+                            share.map {
+                                CGPoint(x: step * (CGFloat(index) + 0.5), y: bottom - CGFloat($0) * (bottom - top))
+                            }
+                        }
+                        if at == 0 { context.hatchBelow(points, bottom: bottom, colour: colour) }
                         var path = Path()
                         var previous: CGPoint?
-                        for (index, share) in s.points.enumerated() {
-                            guard let share else {
+                        for point in points {
+                            guard let pt = point else {
                                 previous = nil
                                 continue
                             }
-                            let pt = CGPoint(
-                                x: step * (CGFloat(index) + 0.5),
-                                y: bottom - CGFloat(share) * (bottom - top)
-                            )
-                            if let previous {
-                                if at == 0 { context.hatchBelow(from: previous, to: pt, bottom: bottom, colour: colour) }
+                            if previous != nil {
                                 path.addLine(to: pt)
                             } else {
                                 path.move(to: pt)
@@ -508,7 +509,7 @@ struct PanelChartView: View {
                             guide.addLine(to: CGPoint(x: guideX, y: bottom))
                             context.stroke(guide, with: .color(look.quiet.opacity(0.35)), lineWidth: 1)
                         }
-                        context.stroke(path, with: .color(colour), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+                        context.stroke(path, with: .color(colour), style: StrokeStyle(lineWidth: chartLineWidth, lineCap: .round, lineJoin: .round))
                         if s.points.indices.contains(active), let share = s.points[active] {
                             let pt = CGPoint(
                                 x: guideX,

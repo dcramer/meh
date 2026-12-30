@@ -3,7 +3,7 @@ use crate::{
         BETWEEN_ROWS, Row, chosen_segment, group, needs_you, panel, section_of, section_with,
         segments,
     },
-    settings::meters::bar_on,
+    settings::meters::bar,
     shell::{At, Shell},
     theme::look,
     ui::{self, Hangs as _, Ring as _, Weight},
@@ -191,11 +191,6 @@ impl Shell {
             Numbers::Live | Numbers::Old => look.quiet,
             Numbers::Unknown => look.faint,
         };
-        let track = if on == look.dark {
-            look.bar
-        } else {
-            look.raise_3
-        };
         let share = says.as_ref().map_or(0, |says| says.percent_used);
         let number = says.as_ref().map(|says| format!("{}{left}", says.number));
         let dot = (is_short && what == ResourcePressure::Disk).then(|| needs_you(cx));
@@ -251,7 +246,7 @@ impl Shell {
                     .child(number),
             )
             .child(
-                bar_on(track, f32::from(share) / 100., level, cx)
+                bar(f32::from(share) / 100., level, cx)
                     .when(numbers == Numbers::Old, |bar| bar.opacity(ui::OLD)),
             )
             .child(ui::quiet(note, cx).h(px(20.)).truncate())

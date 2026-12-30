@@ -199,7 +199,7 @@ struct PanelNodeView: View {
                         Spacer()
                         Text("\(Int(percent.rounded()))%").font(.sans(Size.control, .semibold)).foregroundStyle(look.text)
                     }
-                    HatchMeter(percent: percent, colour: look.text, track: look.raise3)
+                    HatchMeter(percent: percent, colour: look.text)
                         .frame(height: 6)
                 }
             }

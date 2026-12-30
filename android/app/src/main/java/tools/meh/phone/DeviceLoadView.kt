@@ -136,7 +136,6 @@ private fun MeterSegment(
 ) {
     val look = LocalLook.current
     val ground = if (!isSelected) Color.Transparent else if (look.isDark) look.raise3 else look.ink
-    val track = if (isSelected == look.isDark) look.bar else look.raise3
     val fill = if (meter.bool("is_short")) look.text else look.quiet
     val percent = meter.optInt("percent", 0).coerceIn(0, 100) / 100f
     val animated by animateFloatAsState(
@@ -173,7 +172,7 @@ private fun MeterSegment(
         )
         HatchMeter(
             if (animated > 0f) animated.coerceAtLeast(0.04f) else 0f,
-            fill, track, Modifier.height(5.dp).alpha(if (isOld) 0.6f else 1f)
+            fill, Modifier.height(5.dp).alpha(if (isOld) 0.6f else 1f)
         )
         Text(
             meter.str("note").ifEmpty { " " },

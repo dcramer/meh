@@ -352,7 +352,7 @@ fn strip(
     div()
         .relative()
         .child(
-            chart_marks::timeline(colours, look(cx).raise_3)
+            chart_marks::timeline(colours, look(cx).quiet)
                 .absolute()
                 .inset_0(),
         )
@@ -373,7 +373,7 @@ fn timeline_slices(waited: &Waited, most: u64, cx: &App) -> TimelineSlices {
         let (colour, priority) = match slice.spent {
             _ if slice.needs_you => (look.needs_you, 2),
             SpentOn::Work => (look.quiet, 1),
-            SpentOn::You | SpentOn::Waiting => (look.raise_3, 0),
+            SpentOn::You | SpentOn::Waiting => (look.quiet, 0),
         };
         colours.push(chart_marks::TimelineSlice {
             share: slice.share,

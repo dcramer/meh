@@ -74,7 +74,7 @@ internal fun Meter(window: JSONObject, modifier: Modifier) {
                 (left / 100f).coerceIn(0f, 1f),
                 tween(if (LocalStill.current) 0 else Motion.usual, easing = Motion.curve)
             )
-            HatchMeter(share, if (window.bool("low")) look.text else look.quiet, look.raise3, Modifier.height(6.dp))
+            HatchMeter(share, if (window.bool("low")) look.text else look.quiet, Modifier.height(6.dp))
         }
         if (resets.isNotEmpty()) Text(resets, style = Type.note, color = look.quiet)
     }

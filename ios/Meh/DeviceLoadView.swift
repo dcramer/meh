@@ -226,10 +226,6 @@ private struct MeterSegment: View {
         return look.isDark ? look.raise3 : look.ink
     }
 
-    private var trackColour: Color {
-        isSelected == look.isDark ? look.bar : look.raise3
-    }
-
     private var fillColour: Color {
         meter.isShort ? look.text : look.quiet
     }
@@ -253,7 +249,7 @@ private struct MeterSegment: View {
                     .foregroundStyle(isOld ? look.quiet : look.text)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                HatchMeter(percent: Double(meter.percent), colour: fillColour, track: trackColour, minimum: 4)
+                HatchMeter(percent: Double(meter.percent), colour: fillColour, minimum: 4)
                     .frame(height: 5)
                     .opacity(isOld ? 0.6 : 1)
                     .animation(Motion.usual, value: meter.percent)

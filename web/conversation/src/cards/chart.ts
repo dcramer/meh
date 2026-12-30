@@ -91,36 +91,93 @@ let nextId = 0;
 
 function hatch(svg: SVGSVGElement, index: number): string {
   const id = `hatch-${nextId++}`;
-  const pattern = make("pattern", { id, patternUnits: "userSpaceOnUse", width: "4", height: "8" });
-  const lines = make("path", { d: "M-3 -2l6 12M1 -2l6 12", "stroke-width": "1.15" });
-  lines.style.stroke = color(index);
-  pattern.append(lines);
+  const pattern = make("pattern", { id, patternUnits: "userSpaceOnUse", width: "6", height: "12" });
+  for (const [x, ink] of [[0, 0.6], [2, 1], [4, 1]] as const) {
+    const lines = make("path", { d: `M${x - 7} -2l8 16M${x - 1} -2l8 16`, "stroke-width": "0.7", "stroke-opacity": String(ink) });
+    lines.style.stroke = color(index);
+    pattern.append(lines);
+  }
   svg.append(pattern);
   return `url(#${id})`;
 }
 
-function shade(svg: SVGSVGElement, values: (number | null)[], x: (i: number) => number, y: (v: number) => number) {
-  const id = `shade-${nextId++}`;
-  const fade = make("linearGradient", { id, x2: "0", y2: "1" });
-  fade.append(
-    make("stop", { offset: "0", "stop-color": "white", "stop-opacity": "0.65" }),
-    make("stop", { offset: "1", "stop-color": "white", "stop-opacity": "0" }),
-  );
-  const mask = make("mask", { id: `${id}-mask` });
-  values.forEach((value, i) => {
-    const previous = values[i - 1];
-    if (value === null || previous == null) return;
-    const left = x(i - 1);
-    const top = y(previous);
-    mask.append(make("rect", {
-      width: "1", height: "1", fill: `url(#${id})`,
-      transform: `matrix(${x(i) - left} ${y(value) - top} 0 76 ${left} ${top})`,
-    }));
+function fadeFrom(svg: SVGSVGElement, end: "top" | "bottom"): string {
+  const id = `fade-${nextId++}`;
+  const fade = make("linearGradient", { id, x2: "0", y1: end === "top" ? "0" : "1", y2: end === "top" ? "1" : "0" });
+  fade.append(make("stop", { offset: "0", "stop-color": "white" }), make("stop", { offset: "1", "stop-color": "white", "stop-opacity": "0.38" }));
+  const mask = make("mask", { id: `${id}-mask`, maskContentUnits: "objectBoundingBox" });
+  mask.append(make("rect", { width: "1", height: "1", fill: `url(#${id})` }));
+  svg.append(fade, mask);
+  return `url(#${id}-mask)`;
+}
+
+const PITCH = 2;
+const TONES = 6;
+
+function chance(i: number, j: number): number {
+  const n = Math.sin(i * 12.9898 + j * 78.233) * 43_758.547;
+  return n - Math.floor(n);
+}
+
+export function shadeBelow(points: ([number, number] | null)[], bottom: number): string[] {
+  const tones = Array<string>(TONES).fill("");
+  const segments = points.flatMap((b, i) => {
+    const a = points[i - 1];
+    return a && b && b[0] > a[0] ? [{ a, b }] : [];
   });
-  const fill = hatch(svg, 0);
-  svg.append(fade, mask, make("rect", {
-    width: "100%", height: String(HEIGHT - BOTTOM), fill, mask: `url(#${id}-mask)`,
-  }));
+  if (segments.length === 0) return tones;
+  const top = Math.min(bottom, ...segments.flatMap(({ a, b }) => [a[1], b[1]]));
+  const first = Math.ceil((segments[0]!.a[0] - bottom / 2) / PITCH);
+  const last = Math.floor((segments.at(-1)!.b[0] - top / 2) / PITCH);
+  const rows = Math.ceil((bottom - top) / PITCH);
+  for (let index = first; index <= last; index++) {
+    const roll = chance(index, 1);
+    let shaded: boolean | null = null;
+    let drawn = -1;
+    let previous: string | null = null;
+    let at = 0;
+    for (let row = 0; row <= rows; row++) {
+      const y = Math.min(top + row * PITCH, bottom);
+      const x = index * PITCH + y / 2;
+      while (at < segments.length && segments[at]!.b[0] < x) at++;
+      const segment = segments[at];
+      const inside = segment && segment.a[0] <= x;
+      const ridge = inside ? segment.a[1] + ((segment.b[1] - segment.a[1]) * (x - segment.a[0])) / (segment.b[0] - segment.a[0]) : Infinity;
+      if (!inside || ridge > y) {
+        shaded = null;
+        previous = null;
+        continue;
+      }
+      const slope = (segment.b[1] - segment.a[1]) / (segment.b[0] - segment.a[0]);
+      const isSteeperThanHatch = slope >= 2;
+      shaded = isSteeperThanHatch || (shaded ?? slope > 0);
+      const depth = (y - ridge) / Math.max(bottom - ridge, 0.001);
+      const reach = shaded ? 0.62 + 0.3 * roll : 0.16 + 0.16 * roll;
+      if (depth > reach || (!shaded && index % 3 !== 0)) {
+        previous = null;
+        continue;
+      }
+      const point = `${x.toFixed(2)} ${y.toFixed(2)}`;
+      if (previous === null) drawn = -1;
+      else {
+        const tone = Math.ceil((shaded ? 0.85 : 0.6) * (1 - 0.7 * depth) * TONES) - 1;
+        tones[tone] += drawn === tone ? `L${point}` : `M${previous}L${point}`;
+        drawn = tone;
+      }
+      previous = point;
+    }
+  }
+  return tones;
+}
+
+function shade(svg: SVGSVGElement, values: (number | null)[], x: (i: number) => number, y: (v: number) => number) {
+  const points = values.map((value, i): [number, number] | null => (value === null ? null : [x(i), y(value)]));
+  shadeBelow(points, HEIGHT - BOTTOM).forEach((d, tone) => {
+    if (!d) return;
+    const lines = make("path", { class: "shade", d, "stroke-opacity": String((tone + 1) / TONES) });
+    lines.style.stroke = color(0);
+    svg.append(lines);
+  });
 }
 
 function drawPlot(chart: Chart, width: number): Node[] {
@@ -167,6 +224,7 @@ function drawPlot(chart: Chart, width: number): Node[] {
   if (bars) {
     const thick = Math.min(THICKEST, (slot * 0.8 - GAP * (series.length - 1)) / series.length);
     const group = thick * series.length + GAP * (series.length - 1);
+    const [up, down] = [fadeFrom(svg, "top"), fadeFrom(svg, "bottom")];
     series.forEach((one, s) => {
       const fill = hatch(svg, s);
       one.values.forEach((value, i) => {
@@ -177,9 +235,11 @@ function drawPlot(chart: Chart, width: number): Node[] {
         const bar = make("g", { "data-at": String(i) });
         const cap = make("path", { d });
         cap.style.fill = color(s);
-        const inset = Math.max(0, Math.abs(y(0) - end) - 2);
-        cap.style.clipPath = value < 0 ? `inset(${inset}px 0 0) fill-box` : `inset(0 0 ${inset}px) fill-box`;
-        bar.append(make("path", { d, fill }), cap);
+        const inner = "calc(100% - 1px)";
+        cap.style.clipPath = value < 0
+          ? `polygon(0 ${inner}, ${inner} ${inner}, ${inner} 0, 100% 0, 100% 100%, 0 100%) fill-box`
+          : `polygon(0 0, 100% 0, 100% 100%, ${inner} 100%, ${inner} 1px, 0 1px) fill-box`;
+        bar.append(make("path", { d, fill, mask: value < 0 ? down : up }), cap);
         svg.append(bar);
       });
     });
@@ -250,9 +310,10 @@ function drawRows({ labels, series }: Chart, most: number): HTMLElement {
         ...series.map((one, s) => {
           const bar = make("svg", { "aria-hidden": "true" });
           bar.style.width = `calc((100% - 72px) * ${most > 0 ? (one.values[i] ?? 0) / most : 0})`;
-          const cap = make("rect", { x: "100%", width: "2", height: "100%", transform: "translate(-2)" });
-          cap.style.fill = color(s);
-          bar.append(make("rect", { width: "100%", height: "100%", fill: hatch(bar, s) }), cap);
+          const top = make("rect", { width: "100%", height: "1" });
+          const end = make("rect", { x: "100%", width: "1", height: "100%", transform: "translate(-1)" });
+          top.style.fill = end.style.fill = color(s);
+          bar.append(make("rect", { width: "100%", height: "100%", fill: hatch(bar, s) }), top, end);
           return el("span", { class: "bar-line" }, bar, el("span", { class: "bar-value" }, one.values[i] === null ? "" : full.format(one.values[i]!)));
         }),
       ),
@@ -274,9 +335,7 @@ function dot(x: number, y: number, index: number): SVGCircleElement {
 }
 
 function barPath(x: number, base: number, width: number, end: number): string {
-  const r = Math.min(4, width / 2, Math.abs(base - end));
-  const down = end > base ? -r : r;
-  return `M${x} ${base}V${end + down}Q${x} ${end} ${x + r} ${end}H${x + width - r}Q${x + width} ${end} ${x + width} ${end + down}V${base}Z`;
+  return `M${x} ${base}V${end}H${x + width}V${base}Z`;
 }
 
 export function linePath(values: (number | null)[], x: (i: number) => number, y: (v: number) => number): string {

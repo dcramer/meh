@@ -270,7 +270,7 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
                         )
                     }
                     val fraction = (percent.toFloat() / 100).coerceIn(0f, 1f)
-                    HatchMeter(fraction, look.text, look.raise3, Modifier.height(6.dp))
+                    HatchMeter(fraction, look.text, Modifier.height(6.dp))
                 }
             }
         }

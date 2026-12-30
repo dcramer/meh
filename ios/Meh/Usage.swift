@@ -78,7 +78,7 @@ struct LimitMeter: View {
                 }
             }
             if let share = window.left {
-                HatchMeter(percent: share, colour: window.low ? look.text : look.quiet, track: look.raise3)
+                HatchMeter(percent: share, colour: window.low ? look.text : look.quiet)
                     .frame(height: 6)
                     .animation(Motion.usual, value: share)
             }

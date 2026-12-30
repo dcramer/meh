@@ -731,7 +731,8 @@ figcaption code { font-size: 12px; }
 .plot .grid { stroke: var(--key); }
 .plot .base { stroke: var(--faint); }
 .plot .tick { fill: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
-.plot .line-mark { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.plot .shade { fill: none; stroke-width: 0.7; }
+.plot .line-mark { fill: none; stroke-width: 1.2; stroke-linejoin: round; stroke-linecap: round; }
 .plot .dot { stroke: var(--raise); stroke-width: 2; paint-order: stroke; }
 .whole .plot .dot { stroke: var(--page-ground, var(--ink)); }
 .plot .hair { stroke: var(--faint); opacity: 0; }
@@ -753,7 +754,7 @@ figcaption code { font-size: 12px; }
 .bar-name { color: var(--quiet); align-self: center; }
 .bar-group { display: grid; gap: 2px; align-content: center; }
 .bar-line { display: flex; align-items: center; gap: 8px; }
-.bar-line svg { height: 14px; border-radius: 0 4px 4px 0; }
+.bar-line svg { height: 14px; }
 .bar-value { font-variant-numeric: tabular-nums; }
 
 .app { border-radius: var(--corner-frame); overflow: hidden; background: var(--raise); }

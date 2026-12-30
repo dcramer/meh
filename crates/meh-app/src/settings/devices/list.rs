@@ -397,11 +397,7 @@ impl Shell {
             .h(px(16.))
             .rounded(px(2.))
             .overflow_hidden()
-            .child(crate::chart_marks::meter_vertical_static(
-                share,
-                level,
-                look.raise_3,
-            ));
+            .child(crate::chart_marks::meter_vertical_static(share, level));
         let number = has_number.then(|| {
             small(says.number.clone(), cx)
                 .whitespace_nowrap()

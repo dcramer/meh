@@ -686,12 +686,7 @@ pub fn meter(left: f64, width: f32, old: bool, look: &AppTheme) -> Div {
         .flex_none()
         .w(px(width))
         .when(old, |meter| meter.opacity(OLD))
-        .child(crate::chart_marks::meter_static(
-            share,
-            look.quiet,
-            look.raise_3,
-            1,
-        ))
+        .child(crate::chart_marks::meter_static(share, look.quiet, 1))
 }
 
 pub trait Ring: StatefulInteractiveElement + Styled + Sized {

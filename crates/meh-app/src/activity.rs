@@ -862,7 +862,7 @@ impl ActivityView {
                 .mt(px(8.))
                 .mb(px(8.))
                 .child(
-                    crate::chart_marks::timeline(timeline_slices, look.raise_3)
+                    crate::chart_marks::timeline(timeline_slices, look.quiet)
                         .absolute()
                         .inset_0(),
                 )

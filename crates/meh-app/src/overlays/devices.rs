@@ -1,11 +1,6 @@
 use super::{Level, Line};
 use crate::{
-    chart_marks,
-    settings::warnings::Tone,
-    shell::Shell,
-    theme::{look, mix},
-    ui,
-    ui_inspector::Named as _,
+    chart_marks, settings::warnings::Tone, shell::Shell, theme::look, ui, ui_inspector::Named as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -175,11 +170,6 @@ impl Shell {
                     .child(agents);
                 let is_short = load.cpu_short && !device.is_old;
                 let fill = if is_short { look.text } else { look.quiet };
-                let track = if chosen {
-                    mix(look.raise_3, look.text, 0.14)
-                } else {
-                    look.raise_3
-                };
                 let share = f32::from(load.cpu_percent) / 100.;
                 let cpu = div()
                     .flex()
@@ -193,7 +183,7 @@ impl Shell {
                             .h(BAR_HEIGHT)
                             .rounded(px(2.))
                             .overflow_hidden()
-                            .child(chart_marks::meter_static(share, fill, track, 1)),
+                            .child(chart_marks::meter_static(share, fill, 1)),
                     );
                 div()
                     .flex()

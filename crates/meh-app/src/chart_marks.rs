@@ -2,9 +2,15 @@ use crate::motion;
 use gpui_kit::*;
 
 pub const STEP: f32 = 4.;
-const CAP: f32 = 2.;
+pub const LINE: f32 = 1.2;
+const PITCH: f32 = 2.;
+const HATCH: f32 = 0.7;
+const EDGE: f32 = 1.;
+const NARROWEST: f32 = 2.;
 const SEGMENT_GAP: f32 = 1.;
-const SHADE_DEPTH: f32 = 76.;
+const TONES: usize = 6;
+
+type Line = ([f32; 2], [f32; 2]);
 
 #[derive(Clone, Copy, Debug)]
 pub struct TimelineSlice {
@@ -21,54 +27,142 @@ struct TimelineSpan {
     is_active: bool,
 }
 
-fn hatch_strip(
-    [left, top]: [f32; 2],
-    [right, end]: [f32; 2],
-    bottom: f32,
-    mut segment: impl FnMut([f32; 2], [f32; 2]),
-) {
-    if right <= left {
-        return;
+fn chance(i: f32, j: f32) -> f32 {
+    let n = (i * 12.9898 + j * 78.233).sin() * 43_758.547;
+    n - n.floor()
+}
+
+fn faded(colour: Rgba, alpha: f32) -> Rgba {
+    Rgba {
+        a: colour.a * alpha,
+        ..colour
     }
-    let min = left - bottom * 0.5;
-    let max = right - top.min(end) * 0.5;
-    let slope = (end - top) / (right - left);
-    for index in (min / STEP).ceil() as i32..=(max / STEP).floor() as i32 {
-        let offset = index as f32 * STEP;
-        let mut from = ((left - offset) * 2.).max(top.min(end));
-        let mut to = ((right - offset) * 2.).min(bottom);
-        let intercept = top + (offset - left) * slope;
-        let factor = 1. - slope * 0.5;
-        if factor > 0. {
-            from = from.max(intercept / factor);
-        } else if factor < 0. {
-            to = to.min(intercept / factor);
-        } else if intercept > 0. {
-            continue;
+}
+
+#[derive(Default)]
+struct Hatching {
+    tones: [Vec<Line>; TONES],
+}
+
+impl Hatching {
+    fn push(&mut self, from: [f32; 2], to: [f32; 2], alpha: f32) {
+        let tone = (alpha * TONES as f32).ceil().clamp(1., TONES as f32) as usize - 1;
+        match self.tones[tone].last_mut() {
+            Some(last) if last.1 == from => last.1 = to,
+            _ => self.tones[tone].push((from, to)),
         }
-        if to > from {
-            segment([offset + from * 0.5, from], [offset + to * 0.5, to]);
+    }
+
+    fn paint(&self, origin: Point<Pixels>, colour: Rgba, window: &mut Window) {
+        for (tone, lines) in self.tones.iter().enumerate() {
+            if lines.is_empty() {
+                continue;
+            }
+            let mut path = PathBuilder::stroke(px(HATCH));
+            for &([x, y], [u, v]) in lines {
+                path.move_to(origin + point(px(x), px(y)));
+                path.line_to(origin + point(px(u), px(v)));
+            }
+            if let Ok(path) = path.build() {
+                window.paint_path(path, faded(colour, (tone + 1) as f32 / TONES as f32));
+            }
+        }
+    }
+
+    fn paint_in(
+        &self,
+        bounds: Bounds<Pixels>,
+        origin: Point<Pixels>,
+        colour: Rgba,
+        window: &mut Window,
+    ) {
+        let bounds = bounds.intersect(&window.content_mask().bounds);
+        if !bounds.is_empty() {
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                self.paint(origin, colour, window);
+            });
         }
     }
 }
 
-fn stroke(
-    origin: Point<Pixels>,
-    lines: &[([f32; 2], [f32; 2])],
-    colour: Rgba,
-    window: &mut Window,
+fn hatch_rect(
+    [left, right]: [f32; 2],
+    [top, bottom]: [f32; 2],
+    mut line: impl FnMut(i32, [f32; 2], [f32; 2]),
 ) {
-    if lines.is_empty() {
-        return;
+    let first = ((left - bottom * 0.5) / PITCH).ceil() as i32;
+    let last = ((right - top * 0.5) / PITCH).floor() as i32;
+    for index in first..=last {
+        let offset = index as f32 * PITCH;
+        let from = ((left - offset) * 2.).max(top);
+        let to = ((right - offset) * 2.).min(bottom);
+        if to > from {
+            line(index, [offset + from * 0.5, from], [offset + to * 0.5, to]);
+        }
     }
-    let mut path = PathBuilder::stroke(px(1.15));
-    for &([x, y], [u, v]) in lines {
-        path.move_to(origin + point(px(x), px(y)));
-        path.line_to(origin + point(px(u), px(v)));
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Lit,
+    Shaded,
+}
+
+fn shade_below(points: &[Option<[f32; 2]>], bottom: f32) -> Hatching {
+    let mut hatching = Hatching::default();
+    let segments: Vec<_> = points
+        .windows(2)
+        .filter_map(|pair| Some((pair[0]?, pair[1]?)))
+        .filter(|(a, b)| b[0] > a[0])
+        .collect();
+    let (Some(first), Some(last)) = (segments.first(), segments.last()) else {
+        return hatching;
+    };
+    let top = segments
+        .iter()
+        .fold(bottom, |top, (a, b)| top.min(a[1]).min(b[1]));
+    let from = ((first.0[0] - bottom * 0.5) / PITCH).ceil() as i32;
+    let to = ((last.1[0] - top * 0.5) / PITCH).floor() as i32;
+    let rows = ((bottom - top) / PITCH).ceil() as i32;
+    for index in from..=to {
+        let roll = chance(index as f32, 1.);
+        let mut side = None;
+        let mut previous = None;
+        for row in 0..=rows {
+            let y = (top + row as f32 * PITCH).min(bottom);
+            let x = index as f32 * PITCH + y * 0.5;
+            let at = segments.partition_point(|(_, b)| b[0] < x);
+            let ridge = segments.get(at).filter(|(a, _)| a[0] <= x);
+            let ridge = ridge.map(|(a, b)| {
+                let y = a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]);
+                (y, (b[1] - a[1]) / (b[0] - a[0]))
+            });
+            let Some((ridge, slope)) = ridge.filter(|(ridge, _)| *ridge <= y) else {
+                side = None;
+                previous = None;
+                continue;
+            };
+            let is_steeper_than_hatch = slope >= 2.;
+            if is_steeper_than_hatch || (side.is_none() && slope > 0.) {
+                side = Some(Side::Shaded);
+            }
+            let (reach, ink) = match side.get_or_insert(Side::Lit) {
+                Side::Shaded => (0.62 + 0.3 * roll, 0.85),
+                Side::Lit if index.rem_euclid(3) == 0 => (0.16 + 0.16 * roll, 0.6),
+                Side::Lit => (0., 0.),
+            };
+            let depth = (y - ridge) / (bottom - ridge).max(0.001);
+            if depth > reach || ink == 0. {
+                previous = None;
+                continue;
+            }
+            if let Some(previous) = previous {
+                hatching.push(previous, [x, y], ink * (1. - 0.7 * depth));
+            }
+            previous = Some([x, y]);
+        }
     }
-    if let Ok(path) = path.build() {
-        window.paint_path(path, colour);
-    }
+    hatching
 }
 
 pub fn shade(
@@ -78,77 +172,11 @@ pub fn shade(
     colour: Rgba,
     window: &mut Window,
 ) {
-    shade_depth(origin, points, bottom, SHADE_DEPTH, colour, window);
+    shade_below(points, bottom).paint(origin, colour, window);
 }
 
-pub fn shade_depth(
-    origin: Point<Pixels>,
-    points: &[Option<[f32; 2]>],
-    bottom: f32,
-    depth_px: f32,
-    colour: Rgba,
-    window: &mut Window,
-) {
-    if depth_px <= 0. {
-        return;
-    }
-    const BANDS: usize = 10;
-    let band = depth_px / BANDS as f32;
-    let mut bands: [Vec<_>; BANDS] = Default::default();
-    for pair in points.windows(2) {
-        let [Some(a), Some(b)] = pair else { continue };
-        let depth = |[x, y]: [f32; 2]| y - a[1] - (x - a[0]) * (b[1] - a[1]) / (b[0] - a[0]);
-        hatch_strip(*a, *b, bottom, |mut start, mut end| {
-            if depth(start) > depth(end) {
-                std::mem::swap(&mut start, &mut end);
-            }
-            let low = depth(start);
-            let high = depth(end);
-            let mut last = start;
-            for (i, lines) in bands.iter_mut().enumerate().skip((low / band) as usize) {
-                let limit = (i + 1) as f32 * band;
-                if high <= limit {
-                    lines.push((last, end));
-                    break;
-                }
-                let t = (limit - low) / (high - low);
-                let next = std::array::from_fn(|j| start[j] + (end[j] - start[j]) * t);
-                lines.push((last, next));
-                last = next;
-            }
-        });
-    }
-    for (i, lines) in bands.iter().enumerate() {
-        let alpha = 0.65 * (1. - (i as f32 + 0.5) / BANDS as f32);
-        stroke(
-            origin,
-            lines,
-            Rgba {
-                a: colour.a * alpha,
-                ..colour
-            },
-            window,
-        );
-    }
-}
-
-fn stroke_clipped(
-    clip_bounds: Bounds<Pixels>,
-    origin: Point<Pixels>,
-    lines: &[([f32; 2], [f32; 2])],
-    colour: Rgba,
-    window: &mut Window,
-) {
-    if lines.is_empty() {
-        return;
-    }
-    let clip = clip_bounds.intersect(&window.content_mask().bounds);
-    if clip.is_empty() {
-        return;
-    }
-    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-        stroke(origin, lines, colour, window);
-    });
+fn rect(origin: Point<Pixels>, width: f32, height: f32) -> Bounds<Pixels> {
+    Bounds::new(origin, size(px(width), px(height)))
 }
 
 pub fn paint_horizontal_bar_anchored(
@@ -162,67 +190,91 @@ pub fn paint_horizontal_bar_anchored(
     if w <= 0. || h <= 0. {
         return;
     }
-    let cap_w = w.min(CAP);
-    if w > cap_w {
-        let left = f32::from(bounds.origin.x - anchor_x);
-        let mut lines = Vec::new();
-        hatch_strip([left, 0.], [left + w - cap_w, 0.], h, |a, b| {
-            lines.push((a, b))
-        });
-        let body = Bounds::new(bounds.origin, size(px(w - cap_w), bounds.size.height));
-        stroke_clipped(
-            body,
-            point(anchor_x, bounds.origin.y),
-            &lines,
-            colour,
-            window,
-        );
-    }
-    let mut cap = bounds;
-    cap.size.width = px(cap_w);
-    cap.origin.x += bounds.size.width - cap.size.width;
-    window.paint_quad(fill(cap, colour));
+    let left = f32::from(bounds.origin.x - anchor_x);
+    let is_tall = h >= 12.;
+    let mut hatching = Hatching::default();
+    hatch_rect([left, left + w], [0., h], |index, a, b| {
+        let reach = if is_tall && index.rem_euclid(2) == 0 {
+            h * (0.45 + 0.4 * chance(index as f32, 2.))
+        } else {
+            h
+        };
+        let end = b[1].min(reach);
+        if end > a[1] {
+            hatching.push(a, [a[0] + (end - a[1]) * 0.5, end], 0.75);
+        }
+    });
+    hatching.paint_in(bounds, point(anchor_x, bounds.origin.y), colour, window);
+    let edge = w.min(EDGE);
+    window.paint_quad(fill(rect(bounds.origin, w, h.min(EDGE)), colour));
+    window.paint_quad(fill(
+        rect(bounds.origin + point(px(w - edge), px(0.)), edge, h),
+        colour,
+    ));
 }
 
-fn paint_bar(bounds: Bounds<Pixels>, colour: Rgba, vertical: bool, window: &mut Window) {
-    if !vertical {
-        paint_horizontal_bar_anchored(bounds.origin.x, bounds, colour, window);
-        return;
-    }
+fn paint_vertical_bar(bounds: Bounds<Pixels>, colour: Rgba, window: &mut Window) {
     let w = f32::from(bounds.size.width);
     let h = f32::from(bounds.size.height);
     if w <= 0. || h <= 0. {
         return;
     }
-    let cap_h = h.min(CAP);
-    if h > cap_h {
-        let x = f32::from(bounds.origin.x);
-        let mut lines = Vec::new();
-        hatch_strip([x, -(h - cap_h)], [x + w, -(h - cap_h)], 0., |a, b| {
-            lines.push((a, b))
-        });
-        let body = Bounds::new(
-            bounds.origin + point(px(0.), px(cap_h)),
-            size(bounds.size.width, px(h - cap_h)),
-        );
-        stroke_clipped(
-            body,
-            point(px(0.), bounds.origin.y + bounds.size.height),
-            &lines,
-            colour,
-            window,
-        );
+    let x = f32::from(bounds.origin.x);
+    let mut hatching = Hatching::default();
+    hatch_rect([x, x + w], [-h, 0.], |index, a, b| {
+        let ink = if index.rem_euclid(3) == 0 { 0.6 } else { 1. };
+        hatching.push(a, b, ink * (1. - 0.62 * (a[1] + h) / h));
+    });
+    let origin = point(px(0.), bounds.origin.y + bounds.size.height);
+    hatching.paint_in(bounds, origin, colour, window);
+    let edge = w.min(EDGE);
+    window.paint_quad(fill(rect(bounds.origin, w, h.min(EDGE)), colour));
+    window.paint_quad(fill(
+        rect(bounds.origin + point(px(w - edge), px(0.)), edge, h),
+        faded(colour, 0.9),
+    ));
+}
+
+fn paint_baseline(bounds: Bounds<Pixels>, colour: Rgba, window: &mut Window) {
+    let y = bounds.size.height - px(EDGE);
+    window.paint_quad(fill(
+        rect(
+            bounds.origin + point(px(0.), y),
+            f32::from(bounds.size.width),
+            EDGE,
+        ),
+        faded(colour, 0.5),
+    ));
+}
+
+fn paint_water(anchor_x: Pixels, bounds: Bounds<Pixels>, colour: Rgba, window: &mut Window) {
+    let left = f32::from(bounds.origin.x - anchor_x);
+    let right = left + f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
+    let mut hatching = Hatching::default();
+    for row in 0..((height - 2.5) / 3.).ceil().max(0.) as i32 {
+        let y = 2.5 + row as f32 * 3.;
+        let row = row as f32;
+        let mut x = -12. * chance(row, 1.);
+        let mut at = 0.;
+        while x < right {
+            let long = 6. + 17. * chance(row, at);
+            if x + long > left {
+                let alpha = 0.25 + 0.25 * chance(at, row).round();
+                hatching.push([x, y], [x + long, y], alpha);
+            }
+            x += long + 3. + 7. * chance(at, row + 9.);
+            at += 1.;
+        }
     }
-    let mut cap = bounds;
-    cap.size.height = px(cap_h);
-    window.paint_quad(fill(cap, colour));
+    hatching.paint_in(bounds, point(anchor_x, bounds.origin.y), colour, window);
 }
 
 pub fn vertical_bar(colour: Rgba) -> Div {
     div().size_full().child(
         canvas(
             |_, _, _| (),
-            move |bounds, (), window, _| paint_bar(bounds, colour, true, window),
+            move |bounds, (), window, _| paint_vertical_bar(bounds, colour, window),
         )
         .size_full(),
     )
@@ -232,7 +284,9 @@ pub fn horizontal_bar(colour: Rgba) -> Div {
     div().size_full().child(
         canvas(
             |_, _, _| (),
-            move |bounds, (), window, _| paint_bar(bounds, colour, false, window),
+            move |bounds, (), window, _| {
+                paint_horizontal_bar_anchored(bounds.origin.x, bounds, colour, window);
+            },
         )
         .size_full(),
     )
@@ -240,68 +294,63 @@ pub fn horizontal_bar(colour: Rgba) -> Div {
 
 fn meter_width(width: f32, share: f32) -> f32 {
     if share > 0. {
-        (width * share).max(2.).min(width)
+        (width * share).max(NARROWEST).min(width)
     } else {
         0.
     }
 }
 
-fn meter_canvas(share: f32, filled: Rgba, track: Rgba) -> Canvas<()> {
+fn meter_canvas(share: f32, colour: Rgba) -> Canvas<()> {
     let share = share.clamp(0., 1.);
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
+            paint_baseline(bounds, colour, window);
             let mut level = bounds;
             level.size.width = px(meter_width(f32::from(bounds.size.width), share));
-            let mut rest = bounds;
-            rest.origin.x += level.size.width;
-            rest.size.width -= level.size.width;
-            window.paint_quad(fill(rest, track));
-            paint_bar(level, filled, false, window);
+            paint_horizontal_bar_anchored(level.origin.x, level, colour, window);
         },
     )
 }
 
-pub fn meter(share: f32, filled: Rgba, track: Rgba, rows: usize, cx: &App) -> Div {
+pub fn meter(share: f32, colour: Rgba, rows: usize, cx: &App) -> Div {
     let share = share.clamp(0., 1.);
     let height = rows.max(1) as f32 * STEP;
     let drawn = motion::follow(
         div().size_full(),
         "level",
         share,
-        move |slot, share| slot.child(meter_canvas(share, filled, track).size_full()),
+        move |slot, share| slot.child(meter_canvas(share, colour).size_full()),
         cx,
     );
     div().w_full().h(px(height)).child(drawn)
 }
 
-pub fn meter_static(share: f32, filled: Rgba, track: Rgba, rows: usize) -> Div {
+pub fn meter_static(share: f32, colour: Rgba, rows: usize) -> Div {
     let height = rows.max(1) as f32 * STEP;
     div()
         .w_full()
         .h(px(height))
-        .child(meter_canvas(share, filled, track).size_full())
+        .child(meter_canvas(share, colour).size_full())
 }
 
-pub fn meter_vertical_static(share: f32, filled: Rgba, track: Rgba) -> Div {
+pub fn meter_vertical_static(share: f32, colour: Rgba) -> Div {
     let share = share.clamp(0., 1.);
     div().size_full().child(
         canvas(
             |_, _, _| (),
             move |bounds, (), window, _| {
-                let filled_h = meter_width(f32::from(bounds.size.height), share);
-                let rest_h = (f32::from(bounds.size.height) - filled_h).max(0.);
-                if rest_h > 0. {
-                    let mut rest = bounds;
-                    rest.size.height = px(rest_h);
-                    window.paint_quad(fill(rest, track));
-                }
-                if filled_h > 0. {
-                    let mut level = bounds;
-                    level.origin.y += px(rest_h);
-                    level.size.height = px(filled_h);
-                    paint_bar(level, filled, true, window);
-                }
+                let width = f32::from(bounds.size.width);
+                let height = f32::from(bounds.size.height);
+                let rail = rect(
+                    bounds.origin + point(px((width - EDGE).max(0.)), px(0.)),
+                    EDGE,
+                    height,
+                );
+                window.paint_quad(fill(rail, faded(colour, 0.5)));
+                let level = meter_width(height, share);
+                let origin = bounds.origin + point(px(0.), px(height - level));
+                paint_vertical_bar(rect(origin, width, level), colour, window);
             },
         )
         .size_full(),
@@ -314,7 +363,7 @@ fn allocate_timeline_widths(entries: &[(f32, u8, Rgba)], width: f32) -> (f32, Ve
         .windows(2)
         .filter(|pair| pair[0].1 > 0 && pair[1].1 > 0)
         .count();
-    let gap = if active_count as f32 * CAP + active_gaps as f32 * SEGMENT_GAP <= width {
+    let gap = if active_count as f32 * NARROWEST + active_gaps as f32 * SEGMENT_GAP <= width {
         SEGMENT_GAP
     } else {
         0.
@@ -336,11 +385,11 @@ fn allocate_timeline_widths(entries: &[(f32, u8, Rgba)], width: f32) -> (f32, Ve
             }
             let higher = entries.iter().filter(|e| e.1 > prio).count() as f32;
             let same = entries.iter().filter(|e| e.1 == prio).count() as f32;
-            if (higher + same) * CAP <= available {
-                CAP
+            if (higher + same) * NARROWEST <= available {
+                NARROWEST
             } else {
-                let rem = (available - higher * CAP).max(0.);
-                (rem / same).min(CAP)
+                let rem = (available - higher * NARROWEST).max(0.);
+                (rem / same).min(NARROWEST)
             }
         })
         .collect();
@@ -480,9 +529,10 @@ pub fn timeline(slices: Vec<TimelineSlice>, track: Rgba) -> Div {
                     if span.is_active {
                         paint_horizontal_bar_anchored(bounds.origin.x, rect, span.colour, window);
                     } else {
-                        window.paint_quad(fill(rect, span.colour));
+                        paint_water(bounds.origin.x, rect, span.colour, window);
                     }
                 }
+                paint_baseline(bounds, track, window);
             },
         )
         .size_full(),
@@ -494,20 +544,52 @@ mod tests {
     use super::*;
     use std::prelude::v1::test;
 
+    fn shading(points: &[Option<[f32; 2]>]) -> Vec<Line> {
+        shade_below(points, 60.).tones.concat()
+    }
+
+    fn length(lines: &[Line]) -> f32 {
+        lines.iter().map(|(a, b)| b[1] - a[1]).sum()
+    }
+
     #[test]
-    fn hatching_stays_between_the_line_and_baseline() {
+    fn shading_stays_between_the_line_and_baseline() {
         for end in [0., 20., 40., 56.] {
-            let mut count = 0;
-            hatch_strip([3., 20.], [13., end], 60., |a, b| {
-                count += 1;
-                for [x, y] in [a, b] {
-                    assert!((2.999..=13.001).contains(&x));
-                    assert!(y <= 60. && y >= 20. + (x - 3.) * (end - 20.) / 10. - 0.001);
-                }
-                assert!((b[1] - a[1] - 2. * (b[0] - a[0])).abs() < 0.001);
-            });
-            assert!(count > 0);
+            let lines = shading(&[Some([3., 20.]), Some([43., end])]);
+            assert!(!lines.is_empty());
+            for [x, y] in lines.into_iter().flat_map(|(a, b)| [a, b]) {
+                assert!((2.999..=43.001).contains(&x));
+                assert!(y <= 60. && y >= 20. + (x - 3.) * (end - 20.) / 40. - 0.001);
+            }
         }
+    }
+
+    #[test]
+    fn a_falling_line_is_darker_than_a_rising_one() {
+        let rising = shading(&[Some([0., 50.]), Some([60., 10.])]);
+        let falling = shading(&[Some([0., 10.]), Some([60., 50.])]);
+        assert!(length(&falling) > 3. * length(&rising));
+        let spike = shading(&[Some([0., 58.]), Some([10., 2.]), Some([20., 58.])]);
+        let (right, left): (Vec<_>, Vec<_>) = spike.iter().partition(|(a, _)| a[0] >= 10.);
+        assert!(length(&right) > length(&left));
+    }
+
+    #[test]
+    fn shading_leaves_gaps_in_the_line_empty() {
+        let points = [
+            Some([0., 10.]),
+            Some([20., 20.]),
+            None,
+            Some([60., 10.]),
+            Some([80., 20.]),
+        ];
+        let lines = shading(&points);
+        assert!(lines.iter().any(|(_, b)| b[0] <= 20.));
+        assert!(lines.iter().any(|(a, _)| a[0] >= 60.));
+        for [x, _] in lines.into_iter().flat_map(|(a, b)| [a, b]) {
+            assert!(!(20.001..59.999).contains(&x));
+        }
+        assert!(shading(&[Some([0., 10.]), None]).is_empty());
     }
 
     #[test]
@@ -522,14 +604,18 @@ mod tests {
     fn neighbouring_columns_share_the_same_diagonals() {
         let mut ends = Vec::new();
         let mut starts = Vec::new();
-        hatch_strip([0., -32.], [3., -32.], 0., |_, b| ends.push(b));
-        hatch_strip([3., -32.], [6., -32.], 0., |a, _| {
+        hatch_rect([0., 3.], [-32., 0.], |_, _, b| {
+            if b[0] == 3. {
+                ends.push(b);
+            }
+        });
+        hatch_rect([3., 6.], [-32., 0.], |_, a, _| {
             if a[0] == 3. {
                 starts.push(a);
             }
         });
         assert_eq!(starts, ends);
-        assert_eq!(ends.len(), 4);
+        assert!(ends.len() >= 7);
     }
 
     fn colour(v: f32) -> Rgba {
@@ -565,7 +651,7 @@ mod tests {
             assert!(shown.is_some(), "work slice {at} vanished");
             let span = shown.unwrap();
             assert!(span.is_active);
-            assert!(span.right - span.left >= CAP - 0.01);
+            assert!(span.right - span.left >= NARROWEST - 0.01);
         }
         let mut slices = vec![
             TimelineSlice {
@@ -585,7 +671,7 @@ mod tests {
         assert_eq!(last.colour, amber);
         assert!(last.is_active);
         assert!((last.right - 300.).abs() < 0.01);
-        assert!(last.right - last.left >= CAP - 0.01);
+        assert!(last.right - last.left >= NARROWEST - 0.01);
     }
 
     #[test]
@@ -610,7 +696,7 @@ mod tests {
         assert_eq!(spans[0].colour, cache);
         assert_eq!(spans[1].colour, input);
         assert!((spans[1].left - spans[0].right - SEGMENT_GAP).abs() < 0.01);
-        assert!(spans[1].right - spans[1].left >= CAP - 0.01);
+        assert!(spans[1].right - spans[1].left >= NARROWEST - 0.01);
         assert!((spans[1].right - 320.).abs() < 0.01);
     }
 

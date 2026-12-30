@@ -62,9 +62,5 @@ pub fn meters(id: ProfileId, limits: Vec<Limit>, cx: &App) -> AnyElement {
 }
 
 pub fn bar(share: f32, level: Rgba, cx: &App) -> Div {
-    bar_on(look(cx).raise_3, share, level, cx)
-}
-
-pub fn bar_on(track: Rgba, share: f32, level: Rgba, cx: &App) -> Div {
-    chart_marks::meter(share, level, track, 2, cx)
+    chart_marks::meter(share, level, 2, cx)
 }

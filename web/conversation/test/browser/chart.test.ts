@@ -21,19 +21,21 @@ test("chart hatching respects gaps, signed bar ends and the active value", async
       ] }];
     },
   });
-  await tab.until("return document.querySelector('.plot mask') && !!document.querySelector('[data-at]')");
+  await tab.until("return document.querySelector('.plot .shade') && !!document.querySelector('[data-at]')");
   assert.deepEqual(await tab.run(`
     const line = document.querySelector(".plot svg");
     line.focus();
-    const start = line.querySelector(".line-mark").getPointAtLength(0).x;
-    return [...line.querySelectorAll("mask rect")].map(rect => {
-      const {a, d, e} = rect.transform.baseVal.getItem(0).matrix;
-      return [Math.round((e - start) / a), d];
-    });
-  `), [[0, 76], [3, 76]]);
+    const mark = line.querySelector(".line-mark");
+    const start = mark.getPointAtLength(0).x;
+    const slot = (mark.getBBox().width) / 4;
+    const at = [...line.querySelectorAll(".shade")].flatMap(path =>
+      path.getAttribute("d").match(/[\\d.]+ /g).map(x => (x - start) / slot));
+    const within = (from, to) => at.some(x => x > from && x < to);
+    return [within(0, 1), within(1.01, 2.99), within(3, 4), at.every(x => x >= -0.01 && x <= 4.01)];
+  `), [true, false, true, true]);
   assert.equal(await tab.run(`
     const line = document.querySelector(".plot svg");
-    return line.querySelector("rect[mask]").nextElementSibling === line.querySelector(".hair");
+    return [...line.querySelectorAll(".shade")].at(-1).nextElementSibling === line.querySelector(".hair");
   `), true);
   await tab.key("ArrowRight");
   assert.equal(await tab.run('return document.querySelector(".tip p").textContent'), "A");
@@ -43,13 +45,13 @@ test("chart hatching respects gaps, signed bar ends and the active value", async
     return [...bars].map(bar => {
       const {left, width, top, bottom} = bar.getBoundingClientRect();
       const capped = y => document.elementFromPoint(left + width / 2, y) === bar.lastChild;
-      return [bar.classList.contains("on"), capped(top + 1), capped(bottom - 1), capped((top + bottom) / 2)];
+      return [bar.classList.contains("on"), capped(top + 0.5), capped(bottom - 0.5), capped((top + bottom) / 2)];
     });
   `), [[true, false, true, false], [false, true, false, false]]);
   assert.deepEqual(await tab.run(`
     const row = document.querySelector(".bar-line svg");
     const {right, top, height} = row.getBoundingClientRect();
-    return [1, 3].map(dx => document.elementFromPoint(right - dx, top + height / 2) === row.lastChild);
+    return [0.5, 3].map(dx => document.elementFromPoint(right - dx, top + height / 2) === row.lastChild);
   `), [true, false]);
   await tab.close();
 });

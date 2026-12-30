@@ -52,14 +52,12 @@ private fun DrawScope.placed(points: List<Point>, index: Int): Offset? {
 
 private fun DrawScope.trend(points: List<Point>, color: Color) {
     val line = Path()
-    val fade = minOf(size.height, 76.dp.toPx())
+    hatchBelow(points.indices.map { placed(points, it) }, size.height, color)
     var previous: Offset? = null
     for (index in points.indices) {
         val at = placed(points, index)
         if (at != null) {
-            val start = previous
-            if (start != null) {
-                hatchBelow(start, at, size.height, color, fade)
+            if (previous != null) {
                 line.lineTo(at.x, at.y)
             } else {
                 line.moveTo(at.x, at.y)
@@ -68,7 +66,7 @@ private fun DrawScope.trend(points: List<Point>, color: Color) {
         }
         previous = at
     }
-    drawPath(line, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawPath(line, color, style = Stroke(chartLine.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
 @Composable
@@ -494,26 +492,22 @@ fun PanelChart(node: JSONObject) {
                     val guideX = step * (active + 0.5f)
                     series.forEachIndexed { index, s ->
                         val color = chartSeriesColor(index, s.tone, look)
-                        val strokeWidth = (if (index == 0) 1.8f else 1.5f).dp.toPx()
+                        val points = s.points.mapIndexed { at, share ->
+                            share?.let { Offset(step * (at + 0.5f), bottom - it * (bottom - top)) }
+                        }
+                        if (index == 0) hatchBelow(points, bottom, color)
                         val path = Path()
                         var previous: Offset? = null
-                        s.points.forEachIndexed { at, share ->
-                            if (share != null) {
-                                val x = step * (at + 0.5f)
-                                val y = bottom - share * (bottom - top)
-                                val point = Offset(x, y)
-                                val start = previous
-                                if (start != null) {
-                                    if (index == 0) hatchBelow(start, point, bottom, color)
-                                    path.lineTo(x, y)
+                        for (point in points) {
+                            if (point != null) {
+                                if (previous != null) {
+                                    path.lineTo(point.x, point.y)
                                 } else {
-                                    path.moveTo(x, y)
-                                    path.lineTo(x + 0.01f, y)
+                                    path.moveTo(point.x, point.y)
+                                    path.lineTo(point.x + 0.01f, point.y)
                                 }
-                                previous = point
-                            } else {
-                                previous = null
                             }
+                            previous = point
                         }
                         if (index == 0) {
                             val dashEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
@@ -526,7 +520,7 @@ fun PanelChart(node: JSONObject) {
                             }
                             drawLine(look.quiet.copy(alpha = 0.35f), Offset(guideX, top), Offset(guideX, bottom), strokeWidth = gridStroke)
                         }
-                        drawPath(path, color, style = Stroke(strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        drawPath(path, color, style = Stroke(chartLine.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                         s.points.getOrNull(active)?.let { share ->
                             val y = bottom - share * (bottom - top)
                             drawCircle(color, 3.5.dp.toPx(), Offset(guideX, y))
