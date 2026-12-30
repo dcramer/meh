@@ -562,7 +562,7 @@ impl Shell {
                 }
             },
             CardEvent::PinArtifact { artifact, pinned } => {
-                self.pin_artifact(*artifact, *pinned, cx);
+                self.pin_artifact(*artifact, *pinned, window, cx);
             }
             CardEvent::SayBelow(say) => {
                 self.say_below(say, window, cx);
@@ -1716,6 +1716,33 @@ pub(crate) fn confirm_card(
 }
 
 impl Shell {
+    pub fn open_artifact_from_tool(
+        &mut self,
+        thread: ThreadId,
+        artifact: meh_proto::id::ArtifactId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.at != At::Thread(thread)
+            || self.is_on_main_tab()
+            || self.is_narrow_workspace(window)
+        {
+            return;
+        }
+        let Some(summary) = self.hub.read(cx).index.artifacts.get(&artifact).cloned() else {
+            return;
+        };
+        if summary.archived_at_ms.is_some() {
+            return;
+        }
+        self.open_split_tab(
+            meh_client::tabs::Tab::artifact(&summary),
+            meh_client::tabs::SplitOpen::Pinned,
+            window,
+            cx,
+        );
+    }
+
     pub fn open_artifact_from_place(
         &mut self,
         artifact: meh_proto::id::ArtifactId,

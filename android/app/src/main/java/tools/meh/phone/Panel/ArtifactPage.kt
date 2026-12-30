@@ -240,6 +240,7 @@ fun ArtifactPage(
 ) {
     val look = LocalLook.current
     var menuOpen by remember { mutableStateOf(false) }
+    var showPinPromote by remember { mutableStateOf(false) }
 
     DisposableEffect(thread, artifactId) {
         gateway.artifact.open(thread, artifactId)
@@ -260,6 +261,8 @@ fun ArtifactPage(
     val conflict = current?.obj("conflict")
     val version = current?.optInt("version", 0) ?: 0
     val promote = current?.obj("promote")
+    val isThreadScoped = current?.bool("is_thread_scoped") == true
+    val pinPromoteOptions = current?.rows("pin_promote_options").orEmpty()
 
     Column(Modifier.fillMaxSize().background(look.ink)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -299,19 +302,25 @@ fun ArtifactPage(
                                 }
                             )
                         }
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (pinned) "Unpin from sidebar" else "Pin to sidebar",
-                                    style = Type.control,
-                                    color = look.text
-                                )
-                            },
-                            onClick = {
-                                menuOpen = false
-                                gateway.artifact.pin(artifactId, !pinned)
-                            }
-                        )
+                        if (pinned || !isThreadScoped || pinPromoteOptions.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (pinned) "Unpin from sidebar" else "Pin to sidebar",
+                                        style = Type.control,
+                                        color = look.text
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    if (pinned || !isThreadScoped) {
+                                        gateway.artifact.pin(artifactId, !pinned)
+                                    } else {
+                                        showPinPromote = true
+                                    }
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Reload", style = Type.control, color = look.text) },
                             onClick = {
@@ -400,6 +409,45 @@ fun ArtifactPage(
                 }
             }
         }
+    }
+
+    if (showPinPromote && pinPromoteOptions.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showPinPromote = false },
+            containerColor = look.pop,
+            titleContentColor = look.text,
+            textContentColor = look.quiet,
+            title = { Text("Promote before pinning?", style = Type.control, color = look.text) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Thread artifacts stay inside one thread. Promote “$title” to keep it in the sidebar.",
+                        style = Type.note,
+                        color = look.quiet
+                    )
+                    for (opt in pinPromoteOptions) {
+                        TextButton(
+                            onClick = {
+                                showPinPromote = false
+                                gateway.artifact.manage(
+                                    "promote_and_pin",
+                                    scopeKind = opt.str("scope_kind"),
+                                    scopeId = opt.str("scope_id")
+                                )
+                            }
+                        ) {
+                            Text(opt.str("label"), color = look.text)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showPinPromote = false }) {
+                    Text("Cancel", color = look.quiet)
+                }
+            }
+        )
     }
 
     gateway.artifact.confirmation?.let { asked ->

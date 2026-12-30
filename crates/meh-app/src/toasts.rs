@@ -122,11 +122,19 @@ impl Shell {
         does: Then,
         cx: &mut Context<Self>,
     ) {
+        self.done_with_action(what, more, "Show", does, cx);
+    }
+
+    pub fn done_with_action(
+        &mut self,
+        what: String,
+        more: Option<String>,
+        label: &'static str,
+        does: Then,
+        cx: &mut Context<Self>,
+    ) {
         let words = Words { what, more };
-        let offers = Some(Offer {
-            label: "Show",
-            does,
-        });
+        let offers = Some(Offer { label, does });
         self.show_toast(Kind::Done, words, offers, cx);
     }
 

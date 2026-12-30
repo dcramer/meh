@@ -803,7 +803,7 @@ impl Shell {
                     ..
                 } = &drag.kind
                 {
-                    self.pin_artifact(*id, true, cx);
+                    self.pin_artifact(*id, true, window, cx);
                 }
             }
         }

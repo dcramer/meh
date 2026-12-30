@@ -495,6 +495,9 @@ impl Shell {
                 PageEvent::Wants(thread, wants) => {
                     shell.page_wants(page, *thread, wants, window, cx);
                 }
+                PageEvent::OpenArtifact(thread, artifact) => {
+                    shell.open_artifact_from_tool(*thread, *artifact, window, cx);
+                }
                 PageEvent::Failed(why) => {
                     shell.page_failed = Some(why.clone());
                     cx.notify();

@@ -687,10 +687,17 @@ impl Actor {
         generation: u64,
         artifact: ArtifactId,
         reload_after: bool,
+        pin_after: bool,
         res: Result<ArtifactSummary, ClientError>,
     ) {
         match res {
             Ok(_) => {
+                if pin_after {
+                    self.board.change(meh_link::api::artifacts::PinArtifact {
+                        artifact,
+                        pinned: true,
+                    });
+                }
                 if reload_after
                     && self.artifact.generation() == generation
                     && self.artifact.active().map(|(_, id)| id) == Some(artifact)
@@ -756,8 +763,8 @@ impl Actor {
             return;
         };
         let parsed = match action {
-            "archive" => Some((ManageArtifactAction::Archive, false)),
-            "restore_archived" => Some((ManageArtifactAction::RestoreArchived, true)),
+            "archive" => Some((ManageArtifactAction::Archive, false, false)),
+            "restore_archived" => Some((ManageArtifactAction::RestoreArchived, true, false)),
             "restore_version" => version.map(|v| {
                 (
                     ManageArtifactAction::RestoreVersion {
@@ -765,15 +772,20 @@ impl Actor {
                         expected_version,
                     },
                     true,
+                    false,
                 )
             }),
             "promote" => scope_kind
                 .zip(scope_id)
                 .and_then(|(k, id)| ArtifactScope::from_parts(k, id).ok())
-                .map(|target| (ManageArtifactAction::Promote { target }, false)),
+                .map(|target| (ManageArtifactAction::Promote { target }, false, false)),
+            "promote_and_pin" => scope_kind
+                .zip(scope_id)
+                .and_then(|(k, id)| ArtifactScope::from_parts(k, id).ok())
+                .map(|target| (ManageArtifactAction::Promote { target }, false, true)),
             _ => None,
         };
-        let Some((manage_action, reload_after)) = parsed else {
+        let Some((manage_action, reload_after, pin_after)) = parsed else {
             return;
         };
         let generation = self.artifact.generation();
@@ -789,6 +801,7 @@ impl Actor {
                 generation,
                 artifact,
                 reload_after,
+                pin_after,
                 res,
             ));
         });

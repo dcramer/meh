@@ -28,6 +28,7 @@ struct ArtifactState: Decodable, Equatable, Sendable {
     let icon: String?
     let version: Int?
     let scopeLabel: String?
+    let isThreadScoped: Bool?
     let pinned: Bool?
     let archived: Bool?
     let deleted: Bool?
@@ -38,6 +39,7 @@ struct ArtifactState: Decodable, Equatable, Sendable {
     let evalPaused: Bool?
     let conflict: ArtifactConflict?
     let promote: ArtifactPromote?
+    let pinPromoteOptions: [ArtifactPromote]?
 }
 
 @MainActor
@@ -322,6 +324,7 @@ struct ArtifactPage: View {
     let buttons: PanelButtons?
     let back: () -> Void
     var onStartThread: ((String?) -> Void)? = nil
+    @State private var showPinPromote = false
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -355,8 +358,18 @@ struct ArtifactPage: View {
                                 gateway.artifact.manage(action: "promote", scopeKind: promote.scopeKind, scopeId: promote.scopeId)
                             }
                         }
-                        Button(current.pinned == true ? "Unpin from sidebar" : "Pin to sidebar") {
-                            gateway.artifact.pin(artifact: artifactId, pinned: current.pinned != true)
+                        if current.pinned == true {
+                            Button("Unpin from sidebar") {
+                                gateway.artifact.pin(artifact: artifactId, pinned: false)
+                            }
+                        } else if current.isThreadScoped != true {
+                            Button("Pin to sidebar") {
+                                gateway.artifact.pin(artifact: artifactId, pinned: true)
+                            }
+                        } else if !(current.pinPromoteOptions ?? []).isEmpty {
+                            Button("Pin to sidebar") {
+                                showPinPromote = true
+                            }
                         }
                         Button("Reload") { gateway.artifact.reload() }
                         if current.evalPaused == true {
@@ -426,6 +439,20 @@ struct ArtifactPage: View {
         ) { asked in
             Button(asked.button) { gateway.artifact.answer(asked, true) }
             Button("Cancel", role: .cancel) { gateway.artifact.answer(asked, false) }
+        }
+        .confirmationDialog(
+            "Promote before pinning?",
+            isPresented: $showPinPromote,
+            titleVisibility: .visible
+        ) {
+            ForEach(state?.pinPromoteOptions ?? [], id: \.label) { opt in
+                Button(opt.label) {
+                    gateway.artifact.manage(action: "promote_and_pin", scopeKind: opt.scopeKind, scopeId: opt.scopeId)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Thread artifacts stay inside one thread. Promote “\(title)” to keep it in the sidebar.")
         }
         .onAppear { gateway.artifact.open(thread: thread, artifact: artifactId) }
         .onDisappear { gateway.artifact.closePanel() }

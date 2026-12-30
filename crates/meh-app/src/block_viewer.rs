@@ -124,6 +124,7 @@ impl BlockViewer {
                     thread: *thread,
                     wants: wants.clone(),
                 }),
+                PageEvent::OpenArtifact(_, _) => {}
                 PageEvent::Failed(why) => cx.emit(BlockViewerEvent::Failed(why.clone())),
             });
             let changed = cx.observe(&page, |_, _, cx| cx.notify());

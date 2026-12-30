@@ -1,7 +1,7 @@
 use super::{BETWEEN, line_with_unread};
 use crate::{
     Confirm,
-    overlays::{Kind, Line, Overlay},
+    overlays::{Kind, Line, Overlay, then},
     shell::{At, Shell},
     theme::{button_ground, look},
     ui::{self, Ring as _},
@@ -9,12 +9,17 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
+    artifact_store::{global_artifacts, pin_promote_options},
     extensions::{InSidebar, Listed},
     project_name,
     sidebar::Place,
 };
-use meh_link::api::{artifacts::PinArtifact, extensions::PinPage};
+use meh_link::api::{
+    artifacts::{ManageArtifact, ManageArtifactAction, PinArtifact},
+    extensions::PinPage,
+};
 use meh_proto::{
+    artifact::ArtifactScope,
     extension::{ExtensionId, PageId},
     id::ArtifactId,
 };
@@ -57,20 +62,127 @@ impl Shell {
         );
     }
 
-    pub fn pin_artifact(&mut self, artifact: ArtifactId, pinned: bool, cx: &mut Context<Self>) {
-        self.change(PinArtifact { artifact, pinned }, cx);
+    pub fn pin_artifact(
+        &mut self,
+        artifact: ArtifactId,
+        pinned: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !pinned {
+            self.change(
+                PinArtifact {
+                    artifact,
+                    pinned: false,
+                },
+                cx,
+            );
+            return;
+        }
+        let promote_check = {
+            let index = &self.hub.read(cx).index;
+            index.artifacts.get(&artifact).and_then(|summary| {
+                matches!(summary.scope, ArtifactScope::Thread(_))
+                    .then(|| (summary.name.clone(), pin_promote_options(index, summary)))
+            })
+        };
+        let Some((name, options)) = promote_check else {
+            self.change(
+                PinArtifact {
+                    artifact,
+                    pinned: true,
+                },
+                cx,
+            );
+            return;
+        };
+        let mut iter = options.into_iter();
+        let Some(first) = iter.next() else {
+            self.cant(
+                "Sandboxed or grouped chat artifacts can't be pinned to the sidebar.",
+                cx,
+            );
+            return;
+        };
+        let second = iter.next();
+        let first_target = first.target;
+        self.confirm(
+            "Promote before pinning?",
+            format!(
+                "Thread artifacts stay inside one thread. Promote “{name}” to keep it in the sidebar."
+            ),
+            &first.label,
+            then(move |shell, window, cx| {
+                shell.promote_and_pin_artifact(artifact, first_target, window, cx);
+            }),
+            window,
+            cx,
+        );
+        if let Some(second) = second {
+            let second_target = second.target;
+            self.offer_extra_action(
+                second.label,
+                then(move |shell, window, cx| {
+                    shell.promote_and_pin_artifact(artifact, second_target, window, cx);
+                }),
+            );
+        }
+    }
+
+    pub fn promote_and_pin_artifact(
+        &mut self,
+        artifact: ArtifactId,
+        target: ArtifactScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.link(cx) else {
+            self.cant("Not connected to gateway.", cx);
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let res = link
+                .tell(ManageArtifact {
+                    artifact,
+                    action: ManageArtifactAction::Promote { target },
+                })
+                .await;
+            let _ = this.update(cx, |shell, cx| match res {
+                Ok(_) => {
+                    shell.change(
+                        PinArtifact {
+                            artifact,
+                            pinned: true,
+                        },
+                        cx,
+                    );
+                }
+                Err(err) => {
+                    shell.cant(err.to_string(), cx);
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn render_pages_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let all = self.in_sidebar(cx);
-        if !all.has_more() {
+        let (has_global_artifacts, on_unpinned_global) = {
+            let index = &self.hub.read(cx).index;
+            let globals = global_artifacts(index, false);
+            let on_global = matches!(self.at, At::Artifact(id) if !self.shows_trouble
+                && globals.iter().any(|s| s.id == id && index.state.artifacts_pinned.get(&id) != Some(&true)));
+            (!globals.is_empty(), on_global)
+        };
+        if !all.has_more() && !has_global_artifacts {
             return None;
         }
         let is_open = matches!(
             self.over,
             Some(Overlay::List(ref list)) if matches!(list.kind, Kind::Pages(_))
         );
-        let is_elsewhere = all.all().any(|its| !its.is_pinned && self.is_at_page(its));
+        let is_elsewhere =
+            all.all().any(|its| !its.is_pinned && self.is_at_page(its)) || on_unpinned_global;
         let on = is_open || is_elsewhere;
         let unpinned_unread = all.unpinned_unread();
         let says = match unpinned_unread {
@@ -198,9 +310,9 @@ impl Shell {
             .size(UNPIN)
             .hide_until_focused(look(cx).focus)
             .group_hover(group.clone(), |style| style.opacity(1.))
-            .on_click(cx.listener(move |shell, _, _, cx| {
+            .on_click(cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
-                shell.pin_artifact(artifact, false, cx);
+                shell.pin_artifact(artifact, false, window, cx);
             }));
         let on = self.at == At::Artifact(artifact) && !self.shows_trouble;
         let icon = ui::known_icon(summary.icon.as_deref().unwrap_or("layout-grid"));
@@ -265,24 +377,47 @@ impl Shell {
             ),
         ];
         let groups = groups.into_iter().filter(|(_, its)| !its.is_empty());
-        let lines = groups.flat_map(|(name, its)| {
-            let lines = its.iter().map(|its| {
-                let place = its.place;
-                Line {
-                    icon: Some(ui::known_icon(&its.icon)),
-                    unread: its.unread,
-                    place: Some(place),
-                    right: its.by.clone(),
-                    also: its.by.clone(),
-                    pin: Some((its.extension, its.page, its.is_pinned)),
-                    ..Line::new(its.name.clone(), move |shell, window, cx| {
-                        shell.go_to_found(place, window, cx);
+        let mut lines: Vec<Line> = groups
+            .flat_map(|(name, its)| {
+                let lines = its.iter().map(|its| {
+                    let place = its.place;
+                    Line {
+                        icon: Some(ui::known_icon(&its.icon)),
+                        unread: its.unread,
+                        place: Some(place),
+                        right: its.by.clone(),
+                        also: its.by.clone(),
+                        pin: Some((its.extension, its.page, its.is_pinned)),
+                        ..Line::new(its.name.clone(), move |shell, window, cx| {
+                            shell.go_to_found(place, window, cx);
+                        })
+                    }
+                });
+                [Line::heading(name)].into_iter().chain(lines)
+            })
+            .collect();
+        let globals = global_artifacts(index, false);
+        if !globals.is_empty() {
+            lines.push(Line::heading("Global artifacts"));
+            for summary in globals {
+                let id = summary.id;
+                let is_pinned = index.state.artifacts_pinned.get(&id) == Some(&true);
+                let icon = ui::known_icon(summary.icon.as_deref().unwrap_or("layout-grid"));
+                lines.push(Line {
+                    icon: Some(icon),
+                    place: Some(Place::Artifact(id)),
+                    right: if is_pinned {
+                        "Pinned".to_owned()
+                    } else {
+                        format!("v{}", summary.latest_version)
+                    },
+                    ..Line::new(summary.name.clone(), move |shell, window, cx| {
+                        shell.open_artifact_from_place(id, window, cx);
                     })
-                }
-            });
-            [Line::heading(name)].into_iter().chain(lines)
-        });
-        lines.collect()
+                });
+            }
+        }
+        lines
     }
 
     pub fn render_pin(

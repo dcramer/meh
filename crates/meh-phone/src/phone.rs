@@ -184,6 +184,7 @@ enum Done {
         u64,
         meh_proto::id::ArtifactId,
         bool,
+        bool,
         Result<meh_proto::artifact::ArtifactSummary, ClientError>,
     ),
     ArtifactInspectEvent(
@@ -960,8 +961,8 @@ impl Actor {
             Done::ArtifactMutation(gateway, artifact, op_id, outcome) => {
                 self.finish_artifact_mutation(gateway, artifact, op_id, outcome);
             }
-            Done::ArtifactManaged(generation, artifact, reload_after, res) => {
-                self.finish_artifact_managed(generation, artifact, reload_after, res);
+            Done::ArtifactManaged(generation, artifact, reload_after, pin_after, res) => {
+                self.finish_artifact_managed(generation, artifact, reload_after, pin_after, res);
             }
             Done::ArtifactInspectEvent(generation, artifact, event) => {
                 self.finish_artifact_inspect_event(generation, artifact, event);
@@ -1610,6 +1611,14 @@ impl Actor {
                 pinned,
             }),
             Ask::PinArtifact { artifact, pinned } => {
+                if pinned
+                    && self.board.index.artifacts.get(&artifact).is_some_and(|s| {
+                        matches!(s.scope, meh_proto::artifact::ArtifactScope::Thread(_))
+                    })
+                {
+                    self.toast_cant("Promote this thread artifact before pinning it.");
+                    return;
+                }
                 self.board.change(PinArtifact { artifact, pinned });
                 self.tell_artifact();
             }

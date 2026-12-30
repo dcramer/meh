@@ -745,6 +745,7 @@ pub struct Conversation<V> {
     workflows: BTreeMap<String, WorkflowProgress>,
     live_status: Option<Live>,
     edits: BTreeMap<MessageId, EditId>,
+    opened_artifact: Option<(ThreadId, meh_proto::id::ArtifactId)>,
 }
 
 fn comes(now: &Now, (bytes, of): (u64, u64), is_stalled: bool) -> Option<Comes> {
@@ -863,6 +864,7 @@ impl<V: View> Conversation<V> {
             workflows: BTreeMap::new(),
             live_status: None,
             edits: BTreeMap::new(),
+            opened_artifact: None,
         };
         (conversation, came)
     }
@@ -2057,6 +2059,7 @@ impl<V: View> Conversation<V> {
         self.printed.clear();
         self.workflows.clear();
         self.live_status = None;
+        self.opened_artifact = None;
         self.awaited_threads.clear();
         (self.closable, self.queues, self.starts) = (false, false, false);
         self.sends_when_stopped = false;
@@ -2474,6 +2477,22 @@ impl<V: View> Conversation<V> {
         if added.is_ok() {
             self.save_event(&event);
         }
+        if added.is_ok()
+            && self.waiting == Waiting::No
+            && let EventKind::Shown { by, content, .. } = &event.kind
+            && by == "artifact"
+            && let Some(thread) = self.thread()
+        {
+            for block in content {
+                if let Block::ResourceLink { uri, mime, .. } = block
+                    && mime.as_deref().is_some_and(|m| m.starts_with("Opened · "))
+                    && let Some(raw_id) = uri.strip_prefix("meh://artifact/")
+                    && let Ok(id) = raw_id.parse::<meh_proto::id::ArtifactId>()
+                {
+                    self.opened_artifact = Some((thread, id));
+                }
+            }
+        }
         self.goes_by_the_list();
         if added.is_ok() && self.shown {
             let now = self.on_page();
@@ -2483,6 +2502,10 @@ impl<V: View> Conversation<V> {
             }
             self.told = now;
         }
+    }
+
+    pub fn take_opened_artifact(&mut self) -> Option<(ThreadId, meh_proto::id::ArtifactId)> {
+        self.opened_artifact.take()
     }
 
     fn read<T>(&self, read: impl FnOnce(&Copy) -> T) -> Option<T> {

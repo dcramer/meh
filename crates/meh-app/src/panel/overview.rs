@@ -917,9 +917,9 @@ impl Shell {
                         .group_hover(group.clone(), |s| s.opacity(1.))
                 })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |shell, _, _, cx| {
+                .on_click(cx.listener(move |shell, _, window, cx| {
                     cx.stop_propagation();
-                    shell.pin_artifact(artifact_id, !is_pinned, cx);
+                    shell.pin_artifact(artifact_id, !is_pinned, window, cx);
                 }));
                 let drag = self.make_dragged_tab(
                     open_tab.clone(),
@@ -1029,8 +1029,8 @@ impl Shell {
                                     } else {
                                         "Pin to sidebar"
                                     },
-                                    move |shell, _, cx| {
-                                        shell.pin_artifact(artifact_id, !is_pinned, cx);
+                                    move |shell, window, cx| {
+                                        shell.pin_artifact(artifact_id, !is_pinned, window, cx);
                                     },
                                 ),
                             ];

@@ -495,6 +495,21 @@ impl ArtifactView {
             ArtifactScope::Space(_) | ArtifactScope::Global => None,
         });
         let pinned = board.index.state.artifacts_pinned.get(&artifact) == Some(&true);
+        let is_thread_scoped = summary.is_some_and(|s| matches!(s.scope, ArtifactScope::Thread(_)));
+        let pin_promote_options: Vec<Value> = summary
+            .map(|s| {
+                meh_client::artifact_store::pin_promote_options(&board.index, s)
+                    .into_iter()
+                    .map(|opt| {
+                        json!({
+                            "label": opt.label,
+                            "scope_kind": opt.target.kind_str(),
+                            "scope_id": opt.target.id_str(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         json!({
             "heard": "artifact",
             "open": true,
@@ -505,6 +520,7 @@ impl ArtifactView {
             "icon": summary.and_then(|s| s.icon.as_deref()).unwrap_or("layout-grid"),
             "version": summary.map(|s| s.latest_version).unwrap_or(0),
             "scope_label": scope_label.unwrap_or(""),
+            "is_thread_scoped": is_thread_scoped,
             "pinned": pinned,
             "archived": summary.is_some_and(|s| s.archived_at_ms.is_some()),
             "deleted": self.deleted,
@@ -519,6 +535,7 @@ impl ArtifactView {
                 "scope_kind": kind,
                 "scope_id": id,
             })),
+            "pin_promote_options": pin_promote_options,
         })
     }
 

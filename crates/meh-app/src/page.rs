@@ -72,6 +72,7 @@ impl DerefMut for Page {
 
 pub enum PageEvent {
     Wants(ThreadId, Wants),
+    OpenArtifact(ThreadId, meh_proto::id::ArtifactId),
     Failed(String),
 }
 impl EventEmitter<PageEvent> for Page {}
@@ -110,6 +111,9 @@ impl Page {
                         let board = &page.hub.read(cx).board;
                         for came in all {
                             page.conversation.came(came, board);
+                        }
+                        if let Some((thread, artifact)) = page.conversation.take_opened_artifact() {
+                            cx.emit(PageEvent::OpenArtifact(thread, artifact));
                         }
                         cx.notify();
                     });

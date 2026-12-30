@@ -120,11 +120,22 @@ impl ArtifactEntry {
 }
 
 pub fn thread_artifacts(index: &Index, thread: ThreadId) -> Vec<&ArtifactSummary> {
+    thread_artifacts_filtered(index, thread, false)
+}
+
+pub fn thread_artifacts_filtered(
+    index: &Index,
+    thread: ThreadId,
+    include_archived: bool,
+) -> Vec<&ArtifactSummary> {
     let scopes = meh_link::api::artifacts::thread_artifact_scopes(index, thread);
     let mut rows: Vec<(u8, &ArtifactSummary)> = index
         .artifacts
         .values()
-        .filter(|summary| summary.archived_at_ms.is_none() && scopes.contains(&summary.scope))
+        .filter(|summary| {
+            (include_archived || summary.archived_at_ms.is_none())
+                && scopes.contains(&summary.scope)
+        })
         .map(|summary| {
             let rank = match summary.scope {
                 ArtifactScope::Thread(id) if id == thread => 0,
@@ -138,10 +149,242 @@ pub fn thread_artifacts(index: &Index, thread: ThreadId) -> Vec<&ArtifactSummary
         .collect();
     rows.sort_by(|(ra, a), (rb, b)| {
         ra.cmp(rb)
+            .then_with(|| a.archived_at_ms.is_some().cmp(&b.archived_at_ms.is_some()))
             .then_with(|| b.updated_at_ms.cmp(&a.updated_at_ms))
             .then_with(|| a.id.cmp(&b.id))
     });
     rows.into_iter().map(|(_, s)| s).collect()
+}
+
+pub fn global_artifacts(index: &Index, include_archived: bool) -> Vec<&ArtifactSummary> {
+    let mut rows: Vec<&ArtifactSummary> = index
+        .artifacts
+        .values()
+        .filter(|summary| {
+            summary.scope == ArtifactScope::Global
+                && (include_archived || summary.archived_at_ms.is_none())
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    rows
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinPromoteOption {
+    pub label: String,
+    pub target: ArtifactScope,
+}
+
+pub fn pin_promote_options(index: &Index, summary: &ArtifactSummary) -> Vec<PinPromoteOption> {
+    let ArtifactScope::Thread(thread) = summary.scope else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if let Some(listed) = index.threads.get(&thread) {
+        let mut space = listed
+            .automation
+            .and_then(|auto| auto.owner.space())
+            .filter(|id| index.spaces.get(id).is_some_and(|s| !s.deleting));
+        if space.is_none() {
+            let parent = |id| index.threads.get(&id)?.summary.parent;
+            for ancestor in meh_link::api::ancestors(thread, parent) {
+                if let Some(id) = index
+                    .threads
+                    .get(&ancestor)
+                    .and_then(|anc| anc.target.space())
+                    .filter(|id| index.spaces.get(id).is_some_and(|s| !s.deleting))
+                {
+                    space = Some(id);
+                    break;
+                }
+            }
+        }
+        if let Some(space_id) = space {
+            let name = index
+                .spaces
+                .get(&space_id)
+                .map(|s| s.name.as_str())
+                .filter(|n| !n.is_empty())
+                .unwrap_or("space");
+            out.push(PinPromoteOption {
+                label: format!("Keep in {name} & pin"),
+                target: ArtifactScope::Space(space_id),
+            });
+        } else if let Some(project_id) = listed
+            .target
+            .project()
+            .filter(|id| index.state.projects.contains_key(id))
+        {
+            let name = crate::project_name(index, project_id);
+            out.push(PinPromoteOption {
+                label: format!("Keep in {name} & pin"),
+                target: ArtifactScope::Project(project_id),
+            });
+        }
+        let ungrouped = index
+            .state
+            .group_of(listed.target)
+            .and_then(Option::as_ref)
+            .is_none();
+        if !summary.is_sandboxed && !listed.summary.is_sandboxed && ungrouped {
+            out.push(PinPromoteOption {
+                label: "Keep globally & pin".to_owned(),
+                target: ArtifactScope::Global,
+            });
+        }
+    }
+    out
+}
+
+pub fn can_keep_globally(index: &Index, summary: &ArtifactSummary) -> bool {
+    if summary.scope == ArtifactScope::Global || summary.is_sandboxed {
+        return false;
+    }
+    match summary.scope {
+        ArtifactScope::Global => false,
+        ArtifactScope::Thread(thread) => index.threads.get(&thread).is_some_and(|listed| {
+            !listed.summary.is_sandboxed
+                && index
+                    .state
+                    .group_of(listed.target)
+                    .and_then(Option::as_ref)
+                    .is_none()
+        }),
+        ArtifactScope::Space(space) => {
+            index.spaces.get(&space).is_some_and(|sp| !sp.deleting)
+                && index
+                    .state
+                    .group_of(meh_proto::thread::ThreadTarget::Space(space))
+                    .and_then(Option::as_ref)
+                    .is_none()
+        }
+        ArtifactScope::Project(project) => {
+            index.state.projects.contains_key(&project)
+                && index
+                    .state
+                    .group_of(meh_proto::thread::ThreadTarget::Project(project))
+                    .and_then(Option::as_ref)
+                    .is_none()
+        }
+    }
+}
+
+pub fn thread_owned_artifacts(index: &Index, root: ThreadId) -> (usize, usize) {
+    let mut family = BTreeSet::from([root]);
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (&id, listed) in &index.threads {
+            if let Some(parent) = listed.summary.parent
+                && family.contains(&parent)
+                && family.insert(id)
+            {
+                changed = true;
+            }
+        }
+    }
+    let mut total = 0usize;
+    let mut unkeepable = 0usize;
+    for summary in index.artifacts.values() {
+        let ArtifactScope::Thread(owner) = summary.scope else {
+            continue;
+        };
+        if !family.contains(&owner) {
+            continue;
+        }
+        total += 1;
+        let can_keep = !pin_promote_options(index, summary).is_empty();
+        if !can_keep {
+            unkeepable += 1;
+        }
+    }
+    (total, unkeepable)
+}
+
+pub fn export_artifact_html(
+    summary: &ArtifactSummary,
+    files: &BTreeMap<String, Vec<u8>>,
+    include_state: Option<&Value>,
+) -> String {
+    let raw_html = files
+        .get(meh_proto::artifact::INDEX_HTML)
+        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        .unwrap_or_else(|| "<!doctype html><html><body></body></html>".to_owned());
+    let state_json = serde_json::to_string(include_state.unwrap_or(&json!({})))
+        .unwrap_or_else(|_| "{}".to_owned())
+        .replace('<', "\\u003c");
+    let title = serde_json::to_string(&summary.name)
+        .unwrap_or_else(|_| "\"Artifact\"".to_owned())
+        .replace('<', "\\u003c");
+    let shim = format!(
+        "<script>(function(){{\
+         const s={state_json};\
+         const noop=()=>{{}};const ok=()=>Promise.resolve();const arr=()=>Promise.resolve([]);\
+         window.meh={{\
+           state:{{get value(){{return s;}},get:()=>Promise.resolve(s),watch:fn=>{{try{{fn(s,{{rev:0,schema:1,pending:0}});}}catch(_){{}}return noop;}},mutate:ok,change:ok}},\
+           view:{{get:()=>null,set:noop}},\
+           theme:window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark',\
+           platform:'export',on_context:()=>noop,\
+           send:noop,copy:t=>navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(String(t)):ok(),\
+           download:noop,toast:noop,openThread:noop,openArtifact:noop,openFile:noop,\
+           openLink:u=>{{if(/^https?:\\/\\//i.test(String(u)))window.open(String(u),'_blank','noopener');}},\
+           context:()=>Promise.resolve({{artifact:{{name:{title},version:{version}}}}}),\
+           devices:arr,profiles:arr,projects:arr,spaces:arr,threads:arr,prs:arr,artifacts:arr,automations:arr,\
+           subscribe:()=>noop\
+         }};\
+         }})();</script>",
+        version = summary.latest_version,
+    );
+    let mut out = raw_html;
+    for (path, bytes) in files {
+        if path == meh_proto::artifact::INDEX_HTML {
+            continue;
+        }
+        if path.ends_with(".css") {
+            let css = String::from_utf8_lossy(bytes).replace("</style", "<\\/style");
+            let needle_dot = format!("./{path}");
+            for href in [needle_dot.as_str(), path.as_str()] {
+                let single = format!("<link rel=\"stylesheet\" href='{href}'>");
+                let double = format!("<link rel=\"stylesheet\" href=\"{href}\">");
+                let double_slash = format!("<link rel=\"stylesheet\" href=\"{href}\"/>");
+                let double_space_slash = format!("<link rel=\"stylesheet\" href=\"{href}\" />");
+                let replacement = format!("<style>{css}</style>");
+                for tag in [double, double_slash, double_space_slash, single] {
+                    if out.contains(&tag) {
+                        out = out.replace(&tag, &replacement);
+                    }
+                }
+            }
+        } else if path.ends_with(".js") {
+            let js = String::from_utf8_lossy(bytes).replace("</script", "<\\/script");
+            let needle_dot = format!("./{path}");
+            for src in [needle_dot.as_str(), path.as_str()] {
+                let mod_tag = format!("<script type=\"module\" src=\"{src}\"></script>");
+                let plain_tag = format!("<script src=\"{src}\"></script>");
+                if out.contains(&mod_tag) {
+                    out = out.replace(&mod_tag, &format!("<script type=\"module\">{js}</script>"));
+                }
+                if out.contains(&plain_tag) {
+                    out = out.replace(&plain_tag, &format!("<script>{js}</script>"));
+                }
+            }
+        }
+    }
+    if let Some(pos) = out.to_ascii_lowercase().find("<head>") {
+        out.insert_str(pos + 6, &shim);
+    } else if let Some(pos) = out.to_ascii_lowercase().find("<html")
+        && let Some(end) = out[pos..].find('>')
+    {
+        out.insert_str(pos + end + 1, &format!("<head>{shim}</head>"));
+    } else {
+        out = format!("{shim}{out}");
+    }
+    out
 }
 
 pub struct ArtifactStore {
@@ -1224,5 +1467,105 @@ mod tests {
 
         store.unsubscribe(gw, art, view_b);
         assert!(store.entry(gw, art).unwrap().in_flight.is_none());
+    }
+
+    #[test]
+    fn pin_promote_options_and_keep_globally_respect_scope_sandbox_and_groups() {
+        let mut index = Index::default();
+        let proj = meh_proto::id::ProjectId::made_at(1);
+        let grouped_proj = meh_proto::id::ProjectId::made_at(2);
+        let chat = meh_proto::id::ChatId::made_at(3);
+        index.state.projects.insert(
+            proj,
+            meh_link::shared::Project {
+                name: "Alpha".into(),
+                ..meh_link::shared::Project::default()
+            },
+        );
+        index.state.projects.insert(
+            grouped_proj,
+            meh_link::shared::Project {
+                name: "Work".into(),
+                group: Some("Corp".into()),
+                ..meh_link::shared::Project::default()
+            },
+        );
+
+        let worker = DeviceId::made_at(10);
+        let profile = meh_proto::id::ProfileId::made_at(11);
+        let thread_proj = ThreadId::made_at(20);
+        let thread_grouped = ThreadId::made_at(21);
+        let thread_sandboxed = ThreadId::made_at(22);
+
+        let make_listed = |target: meh_proto::thread::ThreadTarget, sandboxed| {
+            let mut summary = meh_testing::thread_summary("T", profile, 1);
+            summary.is_sandboxed = sandboxed;
+            meh_link::api::Listed::new(worker, target, summary)
+        };
+        index.threads.insert(
+            thread_proj,
+            make_listed(meh_proto::thread::ThreadTarget::Project(proj), false),
+        );
+        index.threads.insert(
+            thread_grouped,
+            make_listed(
+                meh_proto::thread::ThreadTarget::Project(grouped_proj),
+                false,
+            ),
+        );
+        index.threads.insert(
+            thread_sandboxed,
+            make_listed(meh_proto::thread::ThreadTarget::Chat(chat), true),
+        );
+
+        let mut a1 = sample_summary(ArtifactId::made_at(31), 1, 1);
+        a1.scope = ArtifactScope::Thread(thread_proj);
+        let opts = pin_promote_options(&index, &a1);
+        assert_eq!(opts.len(), 2);
+        assert_eq!(opts[0].target, ArtifactScope::Project(proj));
+        assert_eq!(opts[1].target, ArtifactScope::Global);
+        assert!(can_keep_globally(&index, &a1));
+
+        let mut a2 = sample_summary(ArtifactId::made_at(32), 1, 1);
+        a2.scope = ArtifactScope::Thread(thread_grouped);
+        let opts_grouped = pin_promote_options(&index, &a2);
+        assert_eq!(opts_grouped.len(), 1);
+        assert_eq!(opts_grouped[0].target, ArtifactScope::Project(grouped_proj));
+        assert!(!can_keep_globally(&index, &a2));
+
+        let mut a3 = sample_summary(ArtifactId::made_at(33), 1, 1);
+        a3.scope = ArtifactScope::Thread(thread_sandboxed);
+        assert!(pin_promote_options(&index, &a3).is_empty());
+        assert!(!can_keep_globally(&index, &a3));
+
+        index.artifacts.insert(a1.id, a1);
+        index.artifacts.insert(a3.id, a3);
+        assert_eq!(thread_owned_artifacts(&index, thread_proj), (1, 0));
+        assert_eq!(thread_owned_artifacts(&index, thread_sandboxed), (1, 1));
+    }
+
+    #[test]
+    fn export_artifact_html_inlines_assets_and_respects_state_opt_in() {
+        let summary = sample_summary(ArtifactId::made_at(40), 2, 3);
+        let mut files = BTreeMap::new();
+        files.insert(
+            meh_proto::artifact::INDEX_HTML.to_owned(),
+            b"<!doctype html><html><head><link rel=\"stylesheet\" href=\"./style.css\"></head><body><script src=\"app.js\"></script></body></html>".to_vec(),
+        );
+        files.insert("style.css".to_owned(), b"body { color: red; }".to_vec());
+        files.insert(
+            "app.js".to_owned(),
+            b"console.log(window.meh.state.value);".to_vec(),
+        );
+
+        let without_state = export_artifact_html(&summary, &files, None);
+        assert!(without_state.contains("<style>body { color: red; }</style>"));
+        assert!(without_state.contains("<script>console.log(window.meh.state.value);</script>"));
+        assert!(without_state.contains("const s={};"));
+
+        let state = json!({"secret": "</script><b>ok</b>"});
+        let with_state = export_artifact_html(&summary, &files, Some(&state));
+        assert!(!with_state.contains("</script><b>"));
+        assert!(with_state.contains("\\u003c/script>"));
     }
 }

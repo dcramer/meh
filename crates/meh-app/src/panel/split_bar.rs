@@ -478,8 +478,8 @@ impl Shell {
                                     } else {
                                         "Pin to sidebar"
                                     },
-                                    move |shell, _, cx| {
-                                        shell.pin_artifact(artifact_id, !is_pinned, cx);
+                                    move |shell, window, cx| {
+                                        shell.pin_artifact(artifact_id, !is_pinned, window, cx);
                                     },
                                 ),
                                 crate::overlays::Line::new(

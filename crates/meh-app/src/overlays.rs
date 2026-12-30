@@ -393,6 +393,7 @@ pub struct Dialog {
     pub field: Option<Entity<InputState>>,
     pub suggest: Option<Suggest>,
     other: Other,
+    extra_action: Option<(String, Then)>,
     removes: bool,
     pub option: Option<DialogOption>,
     pub button: String,
@@ -413,6 +414,7 @@ impl Dialog {
             field: None,
             suggest: None,
             other: Other::Cancel,
+            extra_action: None,
             removes: false,
             option: None,
             button: String::new(),
@@ -921,6 +923,12 @@ impl Shell {
     pub fn offer_option(&mut self, option: DialogOption) {
         if let Some(Overlay::Dialog(dialog)) = &mut self.over {
             dialog.option = Some(option);
+        }
+    }
+
+    pub fn offer_extra_action(&mut self, label: impl Into<String>, run: Then) {
+        if let Some(Overlay::Dialog(dialog)) = &mut self.over {
+            dialog.extra_action = Some((label.into(), run));
         }
     }
 
@@ -2271,6 +2279,15 @@ impl Shell {
                             }
                         }
                     };
+                let extra = dialog.extra_action.as_ref().map(|(label, run)| {
+                    let run = run.clone();
+                    ui::button("dialog-extra", label.clone(), Weight::Quiet, cx).on_click(
+                        cx.listener(move |shell, _, window, cx| {
+                            shell.dismiss(window, cx);
+                            run(shell, window, cx);
+                        }),
+                    )
+                });
                 let confirm = agree.map(|button| {
                     let weight = if dialog.removes {
                         Weight::Danger
@@ -2306,10 +2323,11 @@ impl Shell {
                             .items_center()
                             .gap(px(8.))
                             .children(cancel)
+                            .children(extra)
                             .children(confirm),
                     )
                 } else {
-                    row.children(cancel).children(confirm)
+                    row.children(cancel).children(extra).children(confirm)
                 }
             })
             .on_mouse_down_out(cx.listener(|shell, _, window, cx| {
