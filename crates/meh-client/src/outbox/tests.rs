@@ -1385,6 +1385,7 @@ fn held(thread: ThreadId, id: MessageId, text: &str) -> HeldMessage {
         not_sent: None,
         by: None,
         from: None,
+        artifact: None,
         asked_by: None,
         why: None,
         saw: BTreeSet::new(),

@@ -503,14 +503,23 @@ impl Summary {
                 self.restored = true;
             }
             EventKind::Expired => self.expired_at_ms = Some(event.at_ms),
-            EventKind::UserMessage { device, queued, .. } => {
+            EventKind::UserMessage {
+                device,
+                queued,
+                from,
+                artifact,
+                ..
+            } => {
+                let is_person =
+                    crate::event::Author::of(*device, from.as_ref(), artifact.as_deref())
+                        .is_a_person();
                 self.restore();
-                if device.is_some() {
+                if is_person {
                     self.read();
                     self.goes_on_with_its_goal();
                 }
                 self.due = true;
-                if device.is_some() && !queued {
+                if is_person && !queued {
                     self.stop_waiting();
                 }
             }
@@ -948,6 +957,7 @@ mod tests {
             device: None,
             queued: false,
             from: None,
+            artifact: None,
             reply_to: None,
         };
         let waits = EventKind::Note {
@@ -1116,6 +1126,7 @@ mod tests {
             device,
             queued: false,
             from: None,
+            artifact: None,
             reply_to: None,
         };
         let failed = || TurnEnd::Failed { error: "no".into() };
@@ -1195,6 +1206,7 @@ mod tests {
             device,
             queued,
             from: None,
+            artifact: None,
             reply_to: None,
         };
         let person = Some(DeviceId::made_at(1));
@@ -1577,6 +1589,7 @@ mod tests {
             device: None,
             queued: false,
             from: None,
+            artifact: None,
             reply_to: None,
         };
         let asked = |blocks| EventKind::Asked {

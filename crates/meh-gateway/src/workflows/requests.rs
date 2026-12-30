@@ -1,7 +1,7 @@
 use super::{
-    devices as its_devices, icons, index_stream, notifications as its_notifications, permissions,
-    project_discovery, setting_up, signing_in, spaces, threads as its_threads, update_checks,
-    views,
+    devices as its_devices, icons, index_stream, living_artifacts as its_living_artifacts,
+    notifications as its_notifications, permissions, project_discovery, setting_up, signing_in,
+    spaces, threads as its_threads, update_checks, views,
 };
 use crate::{
     components::{
@@ -23,6 +23,7 @@ pub fn routes() -> Routes {
         .and(github::routes())
         .and(icons::routes())
         .and(living_artifacts::routes())
+        .and(its_living_artifacts::routes())
         .and(members::routes())
         .and(index_stream::routes())
         .and(notifications::routes())

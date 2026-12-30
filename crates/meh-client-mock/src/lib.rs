@@ -419,6 +419,7 @@ impl Mock {
             device: Some(self.0.paired.device),
             queued: false,
             from: None,
+            artifact: None,
             reply_to,
         };
         self.append_event(thread, message);
@@ -1208,6 +1209,7 @@ impl Mock {
                 device: Some(self.0.paired.device),
                 queued: false,
                 from: start.sender,
+                artifact: None,
                 reply_to: None,
             },
         );

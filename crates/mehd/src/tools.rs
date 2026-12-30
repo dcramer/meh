@@ -516,6 +516,7 @@ impl Tools {
                         id: Some(id),
                         content: vec![words],
                         from,
+                        artifact: None,
                         seen: None,
                         saw: Default::default(),
                         reply_to: None,

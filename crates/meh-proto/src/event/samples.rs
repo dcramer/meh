@@ -257,6 +257,7 @@ pub fn every_kind() -> Vec<EventKind> {
                 thread,
                 title: text(),
             }),
+            artifact: None,
             reply_to: Some(ReplyTo::message(message, 1, text(), false)),
         },
         EventKind::Delivered {

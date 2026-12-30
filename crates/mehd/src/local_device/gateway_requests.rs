@@ -249,6 +249,21 @@ impl Session {
             GatewayRequest::StartSpace(start) => {
                 pin!(answer(start, |its| local_device.start_space(its, device))).await
             }
+            GatewayRequest::SurfaceArtifactDiagnostic(asked) => {
+                answer(asked, async |its| {
+                    local_device
+                        .surface_artifact_diagnostic(
+                            its.thread,
+                            its.artifact,
+                            &its.name,
+                            its.version,
+                            &its.diagnostic,
+                        )
+                        .await
+                        .map_err(RpcError::from)
+                })
+                .await
+            }
             GatewayRequest::ArchiveWithParent(archive) => {
                 answer(archive, |its| {
                     local_device.archive(its.thread, Archived::WithParent)

@@ -210,7 +210,6 @@ impl LocalDevice {
         .map_err(error_string)?
     }
 
-    #[expect(dead_code, reason = "wired to live viewer diagnostics in Slice 2C")]
     pub(crate) async fn surface_artifact_diagnostic(
         &self,
         thread: ThreadId,

@@ -18,13 +18,18 @@ pub fn follow(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
             device,
             queued,
             from,
+            artifact,
             reply_to,
         } => {
+            let from_a_person =
+                meh_proto::event::Author::of(*device, from.as_ref(), artifact.as_deref())
+                    .is_a_person();
             let body = Body::Message {
                 message: *id,
                 content: content.clone(),
-                from_a_person: device.is_some(),
+                from_a_person,
                 from: from.clone(),
+                artifact: artifact.clone(),
                 queued: *queued,
                 reply_to: reply_to.clone(),
             };

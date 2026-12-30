@@ -77,7 +77,9 @@ impl From<ClientError> for Outcome {
 impl Errand {
     fn thread(&self) -> ThreadId {
         match &self.to {
-            To::Thread { thread, .. } | To::Space { thread, .. } => *thread,
+            To::Thread { thread, .. }
+            | To::Space { thread, .. }
+            | To::ArtifactMessage { thread, .. } => *thread,
             To::NewThread(start) => start.id,
         }
     }
@@ -121,7 +123,9 @@ impl Errand {
 
     pub(super) fn seen(&self) -> Option<u64> {
         match self.to {
-            To::Thread { seen, .. } | To::Space { seen, .. } => self.has_waited.then_some(seen),
+            To::Thread { seen, .. } | To::Space { seen, .. } | To::ArtifactMessage { seen, .. } => {
+                self.has_waited.then_some(seen)
+            }
             To::NewThread(_) => None,
         }
     }
@@ -164,6 +168,27 @@ impl Errand {
                 (start.content, start.message) = ((*self.content).clone(), Some(self.id));
                 start.may_wait = true;
                 link.set(*start).await
+            }
+            To::ArtifactMessage {
+                artifact, thread, ..
+            } => {
+                let text = self
+                    .content
+                    .iter()
+                    .filter_map(|block| match block {
+                        meh_proto::content::Block::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let message = meh_link::api::living_artifacts::SendArtifactMessage {
+                    artifact: *artifact,
+                    thread: *thread,
+                    id: self.id,
+                    text,
+                    seen: self.seen(),
+                };
+                link.set(message).await
             }
         }
     }

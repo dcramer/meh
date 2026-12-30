@@ -514,6 +514,8 @@ impl Actor {
             if let Body::Message {
                 message,
                 content: said,
+                from_a_person,
+                artifact,
                 reply_to,
                 ..
             } = &item.body
@@ -524,7 +526,18 @@ impl Actor {
                     let of = message.to_string();
                     files.save_what_no_agent_takes(self.thread, &of, &mut said)?;
                 }
-                goal::without_the_command(&mut said);
+                if *from_a_person {
+                    goal::without_the_command(&mut said);
+                }
+                if let Some(origin) = artifact {
+                    if let Some(Block::Text { text }) =
+                        said.iter_mut().find(|b| matches!(b, Block::Text { .. }))
+                    {
+                        *text = origin.introduces(text);
+                    } else {
+                        said.insert(0, Block::text(origin.introduces("")));
+                    }
+                }
                 let paths = as_paths(said);
                 user_blocks.extend(paths.iter().cloned());
                 if let Some(reply_to) = reply_to
@@ -754,6 +767,7 @@ mod tests {
                 ],
                 from_a_person: true,
                 from: None,
+                artifact: None,
                 queued: false,
                 reply_to: Some(reply),
             },

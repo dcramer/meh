@@ -109,6 +109,10 @@ pub struct ThreadsThere {
     pub knows_chats: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub knows_replies: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub knows_artifact_messages: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub knows_artifact_diagnostics: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -575,6 +579,8 @@ pub struct HeldMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Sender>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked_by: Option<DeviceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<u64>,
@@ -606,7 +612,7 @@ impl HeldMessage {
     }
 
     pub fn is_in_line(&self) -> bool {
-        self.from.is_none() && !self.was_an_answer
+        self.from.is_none() && self.artifact.is_none() && !self.was_an_answer
     }
 
     pub fn isnt_sent(&mut self, why: NotSent) {
@@ -653,7 +659,7 @@ asks_a_thread!(
     ThreadCommand: |it| {
         let (id, from) = (Some(it.id), None);
         let (content, seen, reply_to) = (it.content, it.seen, it.reply_to);
-        ThreadCommand::Send { id, content, from, seen, saw: BTreeSet::new(), reply_to }
+        ThreadCommand::Send { id, content, from, artifact: None, seen, saw: BTreeSet::new(), reply_to }
     },
     at most WITH_FILES
 );

@@ -166,6 +166,7 @@ impl AgentGateway {
             id: id.unwrap_or_else(|| MessageId::made_at(now_ms())),
             content: without_links(content),
             from,
+            artifact: None,
             asked_by: Some(*device),
             seen: None,
             reply_to: None,

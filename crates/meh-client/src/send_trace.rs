@@ -188,6 +188,7 @@ mod tests {
             device: Some(DeviceId::made_at(1)),
             queued,
             from: None,
+            artifact: None,
             reply_to: None,
         }
     }

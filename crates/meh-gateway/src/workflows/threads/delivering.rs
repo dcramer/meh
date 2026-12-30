@@ -161,12 +161,16 @@ fn next(
     let was_archived_since =
         summary.archived.is_some() && summary.archived_at_ms.is_none_or(is_older);
     let mut send_reply_to = its.reply_to.clone();
+    let is_person = its.from.is_none() && its.artifact.is_none();
     let can_run = |reply_to: &mut Option<meh_proto::event::ReplyTo>| {
-        can_run_goal_command(view.index(), on, &its.content, its.from.as_ref())
+        can_run_goal_command(view.index(), on, &its.content, is_person)
+            .and_then(|()| {
+                super::sending::check_artifact_message(view.index(), on, its.artifact.as_ref())
+            })
             .and_then(|()| check_reply(view.index(), on, reply_to))
     };
     let attached = match threads::load_attachments(&view, &its) {
-        _ if its.from.is_some() && was_archived_since => Err(NotSent::Archived),
+        _ if !is_person && was_archived_since => Err(NotSent::Archived),
         Some(_) if let Err(why) = can_run(&mut send_reply_to) => Err(NotSent::Refused(why.words)),
         Some(attached) => Ok(attached),
         None => Err(cant_be_read()),
@@ -244,12 +248,19 @@ impl Goes {
     async fn sends_it(&self, gateway: &Gateway) -> std::result::Result<Told, Failed> {
         let its = &self.its;
         let own = || gateway.with(|core| core.view().own());
-        let by = its.by.or_else(|| its.from.is_none().then(own));
+        let is_person = meh_proto::event::Author::of(
+            its.by.or_else(|| its.from.is_none().then(own)),
+            its.from.as_ref(),
+            its.artifact.as_ref(),
+        )
+        .is_a_person();
+        let by = is_person.then(|| its.by.unwrap_or_else(own));
         let send = ThreadCommand::Send {
             id: Some(its.id),
             content: self.content(),
             from: its.from.clone(),
-            seen: its.by.and(its.seen),
+            artifact: its.artifact.clone(),
+            seen: is_person.then(|| its.by.and(its.seen)).flatten(),
             saw: its.saw.clone(),
             reply_to: self.send_reply_to.clone(),
         };

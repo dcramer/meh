@@ -56,6 +56,7 @@ mod tests {
             device: None,
             queued: false,
             from: None,
+            artifact: None,
             reply_to: None,
         };
         for kind in [message, EventKind::TurnStarted, ends] {

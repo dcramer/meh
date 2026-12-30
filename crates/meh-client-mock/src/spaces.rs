@@ -195,6 +195,7 @@ fn said(id: MessageId, says: &str) -> EventKind {
         device: None,
         queued: false,
         from: None,
+        artifact: None,
         reply_to: None,
     }
 }

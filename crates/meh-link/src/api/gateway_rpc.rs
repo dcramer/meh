@@ -16,7 +16,8 @@ use meh_proto::{
     compact_events,
     event::Event,
     extension::OfferedModel,
-    id::{ConnectorId, DeviceId, ProjectId, SpaceId, ThreadId, WaitId},
+    id::{ConnectorId, DeviceId, LivingArtifactId, ProjectId, SpaceId, ThreadId, WaitId},
+    living_artifact::ArtifactDiagnostic,
     pr::PrDetail,
     profile::Account,
     thread,
@@ -199,6 +200,13 @@ requests! {
         ArchiveWithParent { thread: ThreadId } => ();
         Spaces { spaces: BTreeMap<SpaceId, SpaceInputs> } => ();
         StartSpace => ThreadId;
+        SurfaceArtifactDiagnostic {
+            thread: ThreadId,
+            artifact: LivingArtifactId,
+            name: String,
+            version: u64,
+            diagnostic: ArtifactDiagnostic,
+        } => ();
     }
 }
 

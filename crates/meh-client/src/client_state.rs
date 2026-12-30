@@ -1304,7 +1304,7 @@ impl ClientState {
         let unsent = outbox.get(id).filter(|_| outbox.holds(id))?;
         let starts_in = match &unsent.to {
             To::NewThread(start) => Some(self.index.state.resolve_target(start.target)),
-            To::Thread { .. } | To::Space { .. } => None,
+            To::Thread { .. } | To::Space { .. } | To::ArtifactMessage { .. } => None,
         };
         let thread = unsent.thread();
         let may_be_there = outbox.may_be_in_its_thread(id);

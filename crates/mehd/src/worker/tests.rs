@@ -1594,6 +1594,7 @@ async fn a_thread_an_older_mehd_held_for_its_turns_waits_until_a_person_writes()
         content: content.clone(),
         device: None,
         from: Some(from.clone()),
+        artifact: None,
         settles_new_task: false,
         traceparent: None,
         reply_to: None,
@@ -3482,6 +3483,7 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
         device: None,
         queued: true,
         from: Some(from),
+        artifact: None,
         reply_to: None,
     };
     let step = running_step("a helper's");

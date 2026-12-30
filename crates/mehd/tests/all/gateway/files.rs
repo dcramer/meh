@@ -211,6 +211,7 @@ async fn what_cant_go_is_said_and_nothing_is_sent() {
             thread: office.parent,
             title: "Parent".into(),
         }),
+        artifact: None,
         seen: None,
         saw: Default::default(),
         reply_to: None,

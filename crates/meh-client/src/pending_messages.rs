@@ -507,6 +507,7 @@ mod tests {
                 not_sent: None,
                 by: None,
                 from: None,
+                artifact: None,
                 asked_by: None,
                 why: None,
                 saw: Default::default(),

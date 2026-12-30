@@ -580,22 +580,27 @@ impl Actor {
                 content,
                 device,
                 from,
+                artifact,
                 seen,
                 settles_new_task,
                 reply_to,
                 traceparent,
             } => {
-                if let Some(action) = parse_goal_action(&content, device.is_some())? {
+                let is_person =
+                    meh_proto::event::Author::of(device, from.as_ref(), artifact.as_ref())
+                        .is_a_person();
+                if let Some(action) = parse_goal_action(&content, is_person)? {
                     self.is_in_time(device, seen, false)?;
                     return self.act_on_goal(id, action);
                 }
-                validate_message(&content, device.is_some())?;
-                self.is_in_time(device, seen, true)?;
+                validate_message(&content, is_person)?;
+                self.is_in_time(is_person.then_some(device).flatten(), seen, true)?;
                 self.hear(
                     id,
                     content,
-                    device,
+                    is_person.then_some(device).flatten(),
                     from,
+                    artifact,
                     settles_new_task,
                     reply_to,
                     traceparent,
@@ -985,12 +990,14 @@ impl Actor {
         content: Vec<Block>,
         device: Option<DeviceId>,
         from: Option<Sender>,
+        artifact: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
         settles_new_task: bool,
         reply_to: Option<ReplyTo>,
         traceparent: Option<String>,
     ) -> Result<()> {
         let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
-        let from_a_person = device.is_some();
+        let from_a_person =
+            meh_proto::event::Author::of(device, from.as_ref(), artifact.as_ref()).is_a_person();
         let reply_to = if from_a_person {
             self.shared
                 .store
@@ -1008,10 +1015,11 @@ impl Actor {
         let said = EventKind::UserMessage {
             id,
             content,
-            device,
+            device: from_a_person.then_some(device).flatten(),
             queued: held
                 || self.is_queued(ItemKind::Message { from_a_person }, resumes, &mut local),
             from,
+            artifact: artifact.map(Box::new),
             reply_to,
         };
         if let Some(keeps_what_runs) = self.goes_now.remove(&id)

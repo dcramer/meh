@@ -12,6 +12,8 @@ export type AppReply = { "result": unknown } | { "error": string };
 
 export type Archived = "by_hand" | "merged" | "closed" | "empty" | "unused" | "with_parent" | "by_thread" | "unknown";
 
+export type ArtifactMessageOrigin = { artifact: Id, name: string };
+
 export type At = string;
 
 export type Awaited =
@@ -129,7 +131,7 @@ export type Event = { seq: number, at_ms: number } & EventKind;
 export type EventKind =
   | { "kind": "created", title: string, profile: Id, choice: ModelChoice, parent?: Id, is_sandboxed?: boolean }
   | { "kind": "renamed", title: string }
-  | { "kind": "user_message", id: Id, content: Array<Block>, device: Id | null, queued?: boolean, from?: Sender, reply_to?: ReplyTo }
+  | { "kind": "user_message", id: Id, content: Array<Block>, device: Id | null, queued?: boolean, from?: Sender, artifact?: ArtifactMessageOrigin, reply_to?: ReplyTo }
   | { "kind": "delivered", messages: Array<Id>, answers?: Array<Id> }
   | { "kind": "message_edited", id: Id, content: Array<Block> }
   | { "kind": "message_removed", id: Id }

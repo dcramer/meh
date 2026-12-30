@@ -344,6 +344,7 @@ fn a_reason_to_look_from_during_a_turn_comes_when_it_ends_and_only_once() {
         device: None,
         queued: true,
         from: None,
+        artifact: None,
         reply_to: None,
     };
     let again = || [news(), EventKind::Resumed, EventKind::TurnStarted];

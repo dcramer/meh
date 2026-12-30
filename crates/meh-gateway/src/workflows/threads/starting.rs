@@ -105,13 +105,13 @@ fn places(
             if listed.is_none() {
                 agent_is_on(&view, Some(device), start.profile)?;
             }
-            can_run_goal_command(index, device, &start.content, start.sender.as_ref())?;
+            can_run_goal_command(index, device, &start.content, start.sender.is_none())?;
             (device, habitat_on(device))
         }
         None => {
             let device = picks(&view, &start).map_err(RpcError::from)?;
             let habitat = habitat_on(device);
-            can_run_goal_command(index, device, &start.content, start.sender.as_ref())?;
+            can_run_goal_command(index, device, &start.content, start.sender.is_none())?;
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
                 if start.parent.is_some() {
                     permissions::set_subthread(step, start.id, true)?;
@@ -274,6 +274,7 @@ async fn starts_or_waits(
             let written = NewQueuedMessage {
                 by: Some(by),
                 from: None,
+                artifact: None,
                 asked_by: None,
                 content,
                 files,

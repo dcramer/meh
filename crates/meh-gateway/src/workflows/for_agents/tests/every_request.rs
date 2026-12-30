@@ -107,6 +107,7 @@ fn next_command(last: Option<&ThreadCommand>) -> Option<ThreadCommand> {
             id: Some(message),
             content: vec![Block::text("Look again")],
             from: Some(from()),
+            artifact: None,
             seen: None,
             saw: Default::default(),
             reply_to: None,

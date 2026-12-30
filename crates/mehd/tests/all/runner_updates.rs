@@ -1409,6 +1409,7 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
                         device: None,
                         queued: false,
                         from: None,
+                        artifact: None,
                         reply_to: None,
                     },
                     EventKind::TurnStarted,

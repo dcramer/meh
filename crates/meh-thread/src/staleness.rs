@@ -60,6 +60,7 @@ mod tests {
             device,
             queued: false,
             from: None,
+            artifact: None,
             reply_to: None,
         })
     }

@@ -20,10 +20,11 @@ use meh_proto::{
     living_artifact::{
         ArtifactDiagnostic, ArtifactFileMeta, ArtifactManifest, INDEX_HTML, LivingArtifactKind,
         LivingArtifactScope, LivingArtifactSummary, LivingArtifactVersion, MAX_BUNDLE_BYTES,
-        MAX_DIAGNOSTIC_MESSAGE_BYTES, MAX_DIAGNOSTICS_PER_ARTIFACT, MAX_FILES_PER_VERSION,
-        MAX_RECEIPTS_PER_ARTIFACT, RETAINED_CHECKPOINTS, RETAINED_VERSIONS, StateMutation,
-        StateMutationOutcome, apply_file_edits, apply_state_ops, guess_mime, normalize_icon,
-        normalize_name, truncate_utf8_bytes, validate_rel_path, validate_state_json,
+        MAX_DIAGNOSTIC_MESSAGE_BYTES, MAX_DIAGNOSTIC_SOURCE_BYTES, MAX_DIAGNOSTICS_PER_ARTIFACT,
+        MAX_FILES_PER_VERSION, MAX_RECEIPTS_PER_ARTIFACT, RETAINED_CHECKPOINTS, RETAINED_VERSIONS,
+        StateMutation, StateMutationOutcome, apply_file_edits, apply_state_ops, guess_mime,
+        normalize_icon, normalize_name, sanitize_diagnostic_text, validate_rel_path,
+        validate_state_json,
     },
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -94,6 +95,11 @@ CREATE TABLE living_artifact_diagnostics (
 ) STRICT;
 CREATE INDEX living_artifact_diagnostics_by_artifact
     ON living_artifact_diagnostics (artifact_id, seq);";
+
+pub const SANDBOX_AND_EDITOR: &str = "ALTER TABLE living_artifacts
+    ADD COLUMN sandbox_tainted INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE living_artifacts
+    ADD COLUMN last_editor_thread TEXT;";
 
 const NOT_FOUND: &str = "living artifact not found";
 
@@ -439,14 +445,19 @@ pub fn create(
     let kind_str = match req.kind {
         LivingArtifactKind::Widget => "widget",
     };
+    let is_sandboxed = step
+        .index()
+        .threads
+        .get(&req.thread)
+        .is_some_and(|t| t.summary.is_sandboxed);
 
     step.tx()
         .execute(
             "INSERT INTO living_artifacts (
                  id, kind, scope_kind, scope_id, name, icon, latest_version,
                  state_schema_version, state_rev, created_by, idempotency_key,
-                 created_at_ms, updated_at_ms, archived_at_ms
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 1, 0, ?7, ?8, ?9, ?9, NULL)",
+                 created_at_ms, updated_at_ms, archived_at_ms, sandbox_tainted, last_editor_thread
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 1, 0, ?7, ?8, ?9, ?9, NULL, ?10, ?7)",
             params![
                 artifact_id.to_string(),
                 kind_str,
@@ -457,6 +468,7 @@ pub fn create(
                 req.thread.to_string(),
                 req.idempotency_key.as_deref().filter(|s| !s.is_empty()),
                 now.cast_signed(),
+                i64::from(is_sandboxed),
             ],
         )
         .map_err(StoreError::from)?;
@@ -654,10 +666,17 @@ pub fn edit(
         )
         .map_err(StoreError::from)?;
 
+    let is_sandboxed = step
+        .index()
+        .threads
+        .get(&req.thread)
+        .is_some_and(|t| t.summary.is_sandboxed);
+
     step.tx()
         .execute(
             "UPDATE living_artifacts
-             SET latest_version = ?2, state_schema_version = ?3, state_rev = ?4, updated_at_ms = ?5
+             SET latest_version = ?2, state_schema_version = ?3, state_rev = ?4, updated_at_ms = ?5,
+                 sandbox_tainted = sandbox_tainted | ?6, last_editor_thread = ?7
              WHERE id = ?1",
             params![
                 req.artifact.to_string(),
@@ -665,6 +684,8 @@ pub fn edit(
                 i64::from(state_schema_version),
                 state_rev.cast_signed(),
                 now.cast_signed(),
+                i64::from(is_sandboxed),
+                req.thread.to_string(),
             ],
         )
         .map_err(StoreError::from)?;
@@ -1151,6 +1172,29 @@ fn verify_scope_exists(step: &Step, scope: LivingArtifactScope) -> Result<()> {
     Ok(())
 }
 
+pub fn load_routing_meta(
+    db: &Connection,
+    artifact: LivingArtifactId,
+) -> Result<(LivingArtifactSummary, bool, Option<ThreadId>)> {
+    let summary = load_summary(db, artifact)?;
+    let row: Option<(i64, Option<String>, Option<String>)> = db
+        .query_row(
+            "SELECT sandbox_tainted, last_editor_thread, created_by
+             FROM living_artifacts WHERE id = ?1",
+            [artifact.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(StoreError::from)?;
+    let Some((tainted, last_editor, created_by)) = row else {
+        return Err(gone(NOT_FOUND));
+    };
+    let target_thread = last_editor
+        .or(created_by)
+        .and_then(|raw| raw.parse::<ThreadId>().ok());
+    Ok((summary, tainted != 0, target_thread))
+}
+
 pub fn report_diagnostic(
     step: &mut Step,
     artifact: LivingArtifactId,
@@ -1158,12 +1202,15 @@ pub fn report_diagnostic(
     message: &str,
     source: Option<String>,
     line: Option<u32>,
-) -> Result<()> {
-    let summary = load_summary(step.tx(), artifact)?;
+) -> Result<Option<(LivingArtifactSummary, ArtifactDiagnostic, Option<ThreadId>)>> {
+    let (summary, _, target_thread) = load_routing_meta(step.tx(), artifact)?;
     if version != summary.latest_version {
-        return Ok(());
+        return Ok(None);
     }
-    let truncated = truncate_utf8_bytes(message, MAX_DIAGNOSTIC_MESSAGE_BYTES).to_owned();
+    let truncated = sanitize_diagnostic_text(message, MAX_DIAGNOSTIC_MESSAGE_BYTES);
+    let clean_source = source
+        .map(|s| sanitize_diagnostic_text(&s, MAX_DIAGNOSTIC_SOURCE_BYTES))
+        .filter(|s| !s.is_empty());
     let now = step.now_ms();
     step.tx()
         .execute(
@@ -1173,7 +1220,7 @@ pub fn report_diagnostic(
                 artifact.to_string(),
                 version.cast_signed(),
                 truncated,
-                source,
+                clean_source,
                 line.map(i64::from),
                 now.cast_signed(),
             ],
@@ -1197,23 +1244,28 @@ pub fn report_diagnostic(
     let diagnostic = ArtifactDiagnostic {
         version,
         message: truncated,
-        source,
+        source: clean_source,
         line,
         at_ms: now,
     };
-    if !summary.has_errors {
+    let updated = if !summary.has_errors {
         let updated = LivingArtifactSummary {
             has_errors: true,
             ..summary
         };
         publish_summary(step, &updated);
-    }
+        updated
+    } else {
+        summary
+    };
     emit_event(
         step,
         artifact,
-        LivingArtifactEvent::Diagnostic { diagnostic },
+        LivingArtifactEvent::Diagnostic {
+            diagnostic: diagnostic.clone(),
+        },
     );
-    Ok(())
+    Ok(Some((updated, diagnostic, target_thread)))
 }
 
 pub fn read_for_client(

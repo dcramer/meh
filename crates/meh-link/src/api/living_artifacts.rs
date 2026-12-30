@@ -1,11 +1,11 @@
 use super::endpoint::{File, Live, endpoint};
 use crate::pairing::Bytes;
 use meh_proto::{
-    id::{LivingArtifactId, ThreadId},
+    id::{LivingArtifactId, MessageId, ThreadId},
     living_artifact::{
         ArtifactDiagnostic, ArtifactManifest, FileEdit, LivingArtifactKind, LivingArtifactScope,
-        LivingArtifactSummary, LivingArtifactVersion, MAX_BUNDLE_BYTES, MAX_STATE_BYTES,
-        StateMutation, StateMutationOutcome, StateOp,
+        LivingArtifactSummary, LivingArtifactVersion, MAX_ARTIFACT_MESSAGE_BYTES, MAX_BUNDLE_BYTES,
+        MAX_STATE_BYTES, StateMutation, StateMutationOutcome, StateOp,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -201,6 +201,20 @@ pub struct ReportLivingArtifactDiagnostic {
 
 endpoint!(ReportLivingArtifactDiagnostic: POST "/v2/living-artifacts/{artifact}/diagnostics" (artifact), Operate => () {
     const MOST: usize = MAX_DIAGNOSTIC_BODY;
+});
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SendArtifactMessage {
+    pub artifact: LivingArtifactId,
+    pub thread: ThreadId,
+    pub id: MessageId,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<u64>,
+}
+
+endpoint!(SendArtifactMessage: POST "/v2/living-artifacts/{artifact}/messages" (artifact), Operate => () {
+    const MOST: usize = MAX_ARTIFACT_MESSAGE_BYTES + 4 * 1024;
 });
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

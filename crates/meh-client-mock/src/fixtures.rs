@@ -454,6 +454,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(app_id),
             queued: false,
             from: None,
+            artifact: None,
             reply_to: None,
         },
     );
@@ -472,6 +473,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
                 thread: ThreadId::made_at(now.saturating_sub(50 * MINUTE)),
                 title: "Build the session fix".into(),
             }),
+            artifact: None,
             reply_to: None,
         },
     );
@@ -552,6 +554,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(app_id),
             queued: false,
             from: None,
+            artifact: None,
             reply_to: None,
         },
     );
@@ -626,6 +629,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(app_id),
             queued: false,
             from: None,
+            artifact: None,
             reply_to: None,
         },
         EventKind::TurnStarted,
@@ -697,6 +701,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(app_id),
             queued: false,
             from: None,
+            artifact: None,
             reply_to: None,
         },
     );
@@ -837,6 +842,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(app_id),
             queued: false,
             from: None,
+            artifact: None,
             reply_to: None,
         },
     );
@@ -912,6 +918,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(app_id),
             queued: false,
             from: None,
+            artifact: None,
             reply_to: None,
         },
     );
@@ -1018,6 +1025,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(gateway_id),
             queued: false,
             from: None,
+            artifact: None,
             reply_to: None,
         },
     );
@@ -1068,6 +1076,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
             device: Some(app_id),
             queued: false,
             from: None,
+            artifact: None,
             reply_to: None,
         },
     );
@@ -1139,6 +1148,7 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
                     device: Some(app_id),
                     queued: false,
                     from: None,
+                    artifact: None,
                     reply_to: None,
                 },
             );

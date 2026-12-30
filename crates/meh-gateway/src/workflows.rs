@@ -5,6 +5,7 @@ pub mod for_agents;
 mod icons;
 pub mod index_stream;
 mod install_telemetry;
+pub mod living_artifacts;
 pub mod notifications;
 mod permissions;
 mod project_discovery;

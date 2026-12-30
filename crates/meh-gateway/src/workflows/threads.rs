@@ -10,7 +10,7 @@ mod read_state;
 mod reading;
 mod reparent;
 mod searching;
-mod sending;
+pub mod sending;
 mod starting;
 #[cfg(test)]
 mod tests;

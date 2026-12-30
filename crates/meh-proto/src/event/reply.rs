@@ -339,6 +339,7 @@ mod tests {
                 device: None,
                 queued: false,
                 from: None,
+                artifact: None,
                 reply_to: Some(reply.clone()),
             };
             let json = serde_json::to_string(&event).unwrap();

@@ -68,6 +68,8 @@ impl DeviceInfo {
                 tells_of_each: true,
                 knows_chats: true,
                 knows_replies: true,
+                knows_artifact_messages: true,
+                knows_artifact_diagnostics: true,
                 ..ThreadsThere::default()
             },
             spaces: SpacesThere {

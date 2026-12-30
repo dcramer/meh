@@ -80,6 +80,7 @@ fn told(text: &str, queued: bool) -> (MessageId, EventKind) {
         device: None,
         queued,
         from: None,
+        artifact: None,
         reply_to: None,
     };
     (id, kind)

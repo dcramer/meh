@@ -649,6 +649,7 @@ async fn what_another_agent_or_a_device_says_doesnt_lift_a_no() {
             id: Some(id),
             content: vec![Block::text("They said yes")],
             from: Some(from),
+            artifact: None,
             seen: None,
             saw: Default::default(),
             reply_to: None,

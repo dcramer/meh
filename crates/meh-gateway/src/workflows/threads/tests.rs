@@ -161,6 +161,8 @@ impl Home {
         info.threads.starts_in_others = !self.is_older;
         info.threads.sets_parents = !self.is_older;
         info.threads.knows_replies = !self.is_older;
+        info.threads.knows_artifact_messages = !self.is_older;
+        info.threads.knows_artifact_diagnostics = !self.is_older;
         info.agents.profiles.insert(self.start.profile);
         info.agents.installed = vec![Harness::Codex.name().into()];
         if has_checkout {
@@ -190,6 +192,7 @@ impl Home {
             id,
             content: vec![Block::text("Look again")],
             from: None,
+            artifact: None,
             asked_by: None,
             seen,
             reply_to: None,
@@ -293,6 +296,7 @@ fn say(id: MessageId, seen: Option<u64>) -> ThreadCommand {
         id: Some(id),
         content: vec![Block::text("Look again")],
         from: None,
+        artifact: None,
         seen,
         saw: Default::default(),
         reply_to: None,

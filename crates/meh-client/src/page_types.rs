@@ -485,6 +485,7 @@ fn told() -> Vec<Vec<Event>> {
         device: Some(self::id(1)),
         queued: false,
         from: None,
+        artifact: None,
         reply_to: None,
     };
     let step = |id: &str, status, files: &[(&str, u32)], result| {

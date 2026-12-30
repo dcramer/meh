@@ -86,6 +86,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             id: None,
             content: vec![Block::text("hello")],
             from,
+            artifact: None,
             reply_to: None,
         };
         local_device

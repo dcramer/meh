@@ -18,6 +18,7 @@ use meh_proto::{
     content::{Block, reworded, words},
     event::{ReplyTo, Sender},
     id::{BlobId, DeviceId, EditId, MessageId, ThreadId},
+    living_artifact::ArtifactMessageOrigin,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,6 +29,7 @@ const MAX_ATTACHMENT_BYTES: u64 = 1024 * 1024 * 1024;
 pub struct NewQueuedMessage {
     pub by: Option<DeviceId>,
     pub from: Option<Sender>,
+    pub artifact: Option<ArtifactMessageOrigin>,
     pub asked_by: Option<DeviceId>,
     pub content: Vec<Block>,
     pub files: Vec<ExtractedBlob>,
@@ -172,7 +174,7 @@ fn requeue_message(
         };
         let was_taken = message.why == Some(NotSent::Taken);
         message.may_go();
-        if message.from.is_some() {
+        if message.from.is_some() || message.artifact.is_some() {
             return Ok(());
         }
         (message.by, message.seen) = (Some(by), Some(seen));
@@ -209,6 +211,7 @@ fn push_message(
         content: input.content,
         by: input.by,
         from: input.from,
+        artifact: input.artifact,
         asked_by: input.asked_by,
         seen: input.seen,
         saw,
@@ -227,7 +230,9 @@ fn is_queue_full<'a>(
     limit: usize,
     is_agent: bool,
 ) -> bool {
-    let by_agents = queued.clone().filter(|msg| msg.from.is_some());
+    let by_agents = queued
+        .clone()
+        .filter(|msg| msg.from.is_some() || msg.artifact.is_some());
     queued.count() >= limit || (is_agent && by_agents.count() >= limit / 2)
 }
 
@@ -237,7 +242,7 @@ fn check_queue_capacity(
     input: &NewQueuedMessage,
     files: &[ExtractedBlob],
 ) -> Result<()> {
-    let is_agent = input.from.is_some();
+    let is_agent = input.from.is_some() || input.artifact.is_some();
     let divisor = if is_agent { 2 } else { 1 };
     let thread_messages = messages_for(step.index(), thread).iter();
     let all_messages = step.index().held_messages.values().flatten();
@@ -320,6 +325,7 @@ pub(super) fn retain_refused_answer(
     let input = NewQueuedMessage {
         by: Some(answer.by),
         from: None,
+        artifact: None,
         asked_by: None,
         content: vec![Block::text(answer.answer.trim())],
         files: vec![],

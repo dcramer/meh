@@ -63,6 +63,7 @@ async fn an_agent_thats_off_gets_no_thread_message_or_answer_from_any_app() {
         id: *WRITTEN,
         content: vec![Block::text("Go on")],
         from: None,
+        artifact: None,
         asked_by: None,
         seen: None,
         reply_to: None,

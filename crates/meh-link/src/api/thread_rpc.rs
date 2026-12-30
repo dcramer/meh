@@ -29,6 +29,8 @@ pub enum ThreadCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<Sender>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        artifact: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         seen: Option<u64>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         saw: BTreeSet<MessageId>,

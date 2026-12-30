@@ -35,9 +35,10 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{ReplyTo, Sender},
+    event::{Author, ReplyTo, Sender},
     goal::{self, GoalCommand},
     id::{DeviceId, MessageId, ThreadId},
+    living_artifact::ArtifactMessageOrigin,
     ui::Shown,
 };
 use serde_json::Value;
@@ -66,9 +67,9 @@ pub fn can_run_goal_command(
     index: &Index,
     device: DeviceId,
     content: &[Block],
-    sender: Option<&Sender>,
+    is_person: bool,
 ) -> std::result::Result<(), RpcError> {
-    let command = goal::command_in(content).filter(|_| sender.is_none());
+    let command = goal::command_in(content).filter(|_| is_person);
     let can = index.workers.get(&device).map(|info| &info.threads);
     let (is_able, what) = match command {
         None => return Ok(()),
@@ -114,13 +115,30 @@ pub fn check_reply(
     Err(RpcError::new(RpcErrorKind::TooOld, why))
 }
 
+pub fn check_artifact_message(
+    index: &Index,
+    device: DeviceId,
+    artifact: Option<&ArtifactMessageOrigin>,
+) -> std::result::Result<(), RpcError> {
+    if artifact.is_none() {
+        return Ok(());
+    }
+    let can = index.workers.get(&device).map(|info| &info.threads);
+    if can.is_some_and(|can| can.knows_artifact_messages) {
+        return Ok(());
+    }
+    let name = index.state.device_name(device);
+    let why = format!("{name} needs an update before it can accept messages from artifacts");
+    Err(RpcError::new(RpcErrorKind::TooOld, why))
+}
+
 fn can_act_on_goal(
     index: &Index,
     thread: ThreadId,
     content: &[Block],
-    sender: Option<&Sender>,
+    is_person: bool,
 ) -> std::result::Result<(), RpcError> {
-    let action = parse_goal_action(content, sender.is_none())?;
+    let action = parse_goal_action(content, is_person)?;
     let listed = index.threads.get(&thread);
     let is_archived = listed.is_some_and(|its| its.summary.archived.is_some());
     match action.filter(|_| is_archived) {
@@ -260,6 +278,7 @@ pub struct Sent {
     pub id: MessageId,
     pub content: Vec<Block>,
     pub from: Option<Sender>,
+    pub artifact: Option<ArtifactMessageOrigin>,
     pub asked_by: Option<DeviceId>,
     pub seen: Option<u64>,
     pub reply_to: Option<ReplyTo>,
@@ -271,6 +290,7 @@ impl Sent {
             id: Some(self.id),
             content: self.content.clone(),
             from: self.from.clone(),
+            artifact: self.artifact.clone(),
             seen: self.seen,
             saw: BTreeSet::new(),
             reply_to: self.reply_to.clone(),
@@ -313,17 +333,19 @@ fn goes(
     let to = where_it_runs(&view, thread)?;
     is_up_to_date(&view.index().state, to)?;
     may_go_on(&view, thread)?;
+    check_artifact_message(view.index(), to, sent.artifact.as_ref())?;
     check_reply(view.index(), to, &mut sent.reply_to)?;
-    can_run_goal_command(view.index(), to, &sent.content, sent.from.as_ref())?;
-    can_act_on_goal(view.index(), thread, &sent.content, sent.from.as_ref())?;
+    let is_person = sent.from.is_none() && sent.artifact.is_none();
+    can_run_goal_command(view.index(), to, &sent.content, is_person)?;
+    can_act_on_goal(view.index(), thread, &sent.content, is_person)?;
     let is_away = !view.has_said_hello(to);
     if parcel.is_some() && is_away && !is_restarting(&view, to) {
         let name = view.index().state.device_name(to);
         return Err(GatewayError::Offline(name));
     }
-    let author = match sent.from {
-        Some(_) => MessageAuthor::Agent,
-        None => MessageAuthor::User,
+    let author = match is_person {
+        true => MessageAuthor::User,
+        false => MessageAuthor::Agent,
     };
     let can_queue = parcel.is_none();
     let has_to_wait = can_queue && (is_away || threads::has_queued_ahead(&view, thread, author));
@@ -355,12 +377,35 @@ pub async fn send_message(gateway: Gateway, caller: Caller, asked: SendMessage) 
         id: asked.id,
         content: asked.content,
         from: None,
+        artifact: None,
         asked_by: None,
         seen: asked.seen,
         reply_to: asked.reply_to,
     };
     let answer = send_or_queue(&gateway, Some(&caller), asked.thread, sent, None);
     answer.await.map(drop)
+}
+
+pub async fn send_artifact_message(
+    gateway: &Gateway,
+    thread: ThreadId,
+    id: MessageId,
+    content: Vec<Block>,
+    origin: ArtifactMessageOrigin,
+    seen: Option<u64>,
+) -> Result<()> {
+    let sent = Sent {
+        id,
+        content,
+        from: None,
+        artifact: Some(origin),
+        asked_by: None,
+        seen,
+        reply_to: None,
+    };
+    send_or_queue(gateway, None, thread, sent, None)
+        .await
+        .map(drop)
 }
 
 pub async fn send_or_queue(
@@ -372,12 +417,19 @@ pub async fn send_or_queue(
 ) -> Result<Option<PutAway>> {
     let can_queue = parcel.is_none();
     let message = sent.id;
+    let is_person = Author::of(
+        by.map(Caller::device),
+        sent.from.as_ref(),
+        sent.artifact.as_ref(),
+    )
+    .is_a_person();
+    let caller_for_worker = is_person.then_some(by).flatten();
     let goes = gateway.with(|core| {
         if let Some(answer) = is_known(&core.view(), thread, message) {
             return Ok(Err(answer));
         }
         let goes = goes(core, thread, &mut sent, parcel.as_ref());
-        if by.is_some() && goes.is_ok() {
+        if is_person && goes.is_ok() {
             permissions::message_arrives(core, thread, message)?;
         }
         goes.map(Ok)
@@ -387,10 +439,10 @@ pub async fn send_or_queue(
         Err(answer) => return Ok(answer),
     };
     if !goes.has_to_wait {
-        match sends(gateway, by, thread, &sent, parcel).await {
+        match sends(gateway, caller_for_worker, thread, &sent, parcel).await {
             Err(error) if can_queue && error.is_off() => {}
             answer => {
-                if by.is_some() && answer.is_ok() {
+                if is_person && answer.is_ok() {
                     let lifts =
                         |core: &mut Core| permissions::message_is_delivered(core, thread, message);
                     log_error("couldn't note that the person wrote", gateway.with(lifts));
@@ -413,17 +465,18 @@ pub async fn send_or_queue(
         let what = gateway_rpc::Thread::new(thread, sent.command()).into();
         let words = words(view.index(), goes.to, &what).filter(|_| goes.has_to_wait);
         let written = NewQueuedMessage {
-            by: by.map(Caller::device),
+            by: caller_for_worker.map(Caller::device),
             from: sent.from,
+            artifact: sent.artifact,
             asked_by: sent.asked_by,
             content: sent.content,
             files,
-            seen: by.map(|_| sent.seen.unwrap_or(goes.latest_seq)),
-            saw_earlier: by.is_some() && (sent.seen.is_none() || goes.is_starting),
+            seen: caller_for_worker.map(|_| sent.seen.unwrap_or(goes.latest_seq)),
+            saw_earlier: is_person && (sent.seen.is_none() || goes.is_starting),
             reply_to: sent.reply_to,
         };
         let enqueue = |step: &mut Step| threads::enqueue_message(step, thread, sent.id, written);
-        match by {
+        match caller_for_worker {
             Some(by) => core.act(by, Keep::ForSure, |step| {
                 enqueue(step)?;
                 permissions::message_is_accepted(step, thread, message)?;
@@ -556,7 +609,12 @@ pub async fn send_paused(gateway: Gateway, caller: Caller, asked: SendPaused) ->
         may_go_on(&view, thread)?;
         match threads::queued_message(&view, thread, message) {
             Some(its) => {
-                can_act_on_goal(view.index(), thread, &its.content, its.from.as_ref())?;
+                can_act_on_goal(
+                    view.index(),
+                    thread,
+                    &its.content,
+                    its.from.is_none() && its.artifact.is_none(),
+                )?;
                 Ok(())
             }
             None => Ok::<_, GatewayError>(()),
@@ -580,7 +638,7 @@ pub async fn edit_message(gateway: Gateway, caller: Caller, asked: EditMessage) 
         let starts_on = || index.starting.get(&thread).and_then(|its| its.on);
         let device = runs_on.or_else(starts_on);
         device.map_or(Ok(()), |device| {
-            can_run_goal_command(index, device, &content, None).map_err(GatewayError::from)
+            can_run_goal_command(index, device, &content, true).map_err(GatewayError::from)
         })
     })?;
     let change = |step: &mut Step| threads::edit_queued_message(step, thread, message, content, by);

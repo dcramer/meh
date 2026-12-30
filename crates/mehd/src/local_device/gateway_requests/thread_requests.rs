@@ -140,6 +140,7 @@ impl LocalDevice {
                 id,
                 content,
                 from,
+                artifact,
                 seen,
                 saw,
                 reply_to,
@@ -153,11 +154,15 @@ impl LocalDevice {
                     )
                     .into());
                 }
+                let is_person =
+                    meh_proto::event::Author::of(device, from.as_ref(), artifact.as_ref())
+                        .is_a_person();
                 let said = Said {
                     id,
                     content,
-                    device,
+                    device: is_person.then_some(device).flatten(),
                     from,
+                    artifact,
                     seen: seen.map(|upto| ClientCursor {
                         upto,
                         messages: saw,
@@ -166,7 +171,7 @@ impl LocalDevice {
                     reply_to,
                 };
                 worker.hear(thread, said).await?;
-                if device.is_none() {
+                if !is_person {
                     return Ok(Some(PutAway {
                         waits_for_you: worker.summary(thread)?.waits_for_you,
                         ..PutAway::default()

@@ -59,6 +59,7 @@ pub(super) fn send(at: u64, words: &str, seen: Option<u64>) -> ThreadCommand {
         id: Some(id(at)),
         content: vec![Block::text(words)],
         from: None,
+        artifact: None,
         seen,
         saw: BTreeSet::new(),
         reply_to: None,
@@ -190,6 +191,7 @@ impl Queue {
         let written = NewQueuedMessage {
             by,
             from,
+            artifact: None,
             asked_by: None,
             content: vec![Block::text("One more")],
             files: vec![],
@@ -446,6 +448,7 @@ async fn a_replaced_devices_messages_go_as_the_new_ones() {
     let written = NewQueuedMessage {
         by: Some(old),
         from: None,
+        artifact: None,
         asked_by: None,
         content: vec![Block::text("First")],
         files: vec![],
@@ -761,6 +764,7 @@ async fn a_message_removed_before_its_first_request_gives_up_stays_removed() {
     let written = NewQueuedMessage {
         by: Some(laptop),
         from: None,
+        artifact: None,
         asked_by: None,
         content: vec![Block::text("First")],
         files: vec![],
@@ -978,6 +982,7 @@ async fn files_are_refused_while_the_device_is_off_and_reopen_nothing() {
         id: id(10),
         content: vec![Block::text("First")],
         from: Some(parent()),
+        artifact: None,
         asked_by: Some(queue.home.far.id),
         seen: None,
         reply_to: None,

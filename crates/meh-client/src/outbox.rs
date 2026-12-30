@@ -69,6 +69,12 @@ pub enum To {
         choice: Option<ModelChoice>,
         seen: u64,
     },
+    ArtifactMessage {
+        artifact: meh_proto::id::LivingArtifactId,
+        artifact_name: String,
+        thread: ThreadId,
+        seen: u64,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -171,7 +177,9 @@ impl Unsent {
 
     pub fn thread(&self) -> ThreadId {
         match &self.to {
-            To::Thread { thread, .. } | To::Space { thread, .. } => *thread,
+            To::Thread { thread, .. }
+            | To::Space { thread, .. }
+            | To::ArtifactMessage { thread, .. } => *thread,
             To::NewThread(start) => start.id,
         }
     }
@@ -179,7 +187,7 @@ impl Unsent {
     fn starts(&self) -> Option<&StartThread> {
         match &self.to {
             To::NewThread(start) => Some(start),
-            To::Thread { .. } | To::Space { .. } => None,
+            To::Thread { .. } | To::Space { .. } | To::ArtifactMessage { .. } => None,
         }
     }
 
@@ -216,7 +224,9 @@ impl Unsent {
 
     fn belongs_in(&self, index: &Index) -> bool {
         match &self.to {
-            To::Thread { thread, .. } => is_known(index, *thread),
+            To::Thread { thread, .. } | To::ArtifactMessage { thread, .. } => {
+                is_known(index, *thread)
+            }
             To::Space { space, .. } => has_space(index, *space),
             To::NewThread(start) => {
                 let target = index.state.resolve_target(start.target);
@@ -475,6 +485,26 @@ impl Outbox {
         self.add(gateway, to, written.into(), queued, now_ms)
     }
 
+    pub fn say_from_artifact(
+        &mut self,
+        gateway: DeviceId,
+        origin: meh_proto::living_artifact::ArtifactMessageOrigin,
+        thread: ThreadId,
+        listed: &Listed,
+        text: String,
+        now_ms: u64,
+    ) -> MessageId {
+        let queued = will_queue(&listed.status);
+        let seen = listed.summary.seq;
+        let to = To::ArtifactMessage {
+            artifact: origin.artifact,
+            artifact_name: origin.name,
+            thread,
+            seen,
+        };
+        self.add(gateway, to, vec![Block::text(text)].into(), queued, now_ms)
+    }
+
     pub fn say_in_space(
         &mut self,
         gateway: DeviceId,
@@ -698,7 +728,7 @@ impl Outbox {
     pub fn remove(&mut self, id: MessageId, now_ms: u64) {
         let Some(unsent) = self.find(id) else { return };
         let owed = match unsent.to {
-            To::Thread { .. } | To::Space { .. } => Owed::Remove,
+            To::Thread { .. } | To::Space { .. } | To::ArtifactMessage { .. } => Owed::Remove,
             To::NewThread(_) => Owed::Archive,
         };
         self.take_away(id, owed, now_ms);
@@ -789,7 +819,9 @@ impl Outbox {
         unsent.now.is_changed |= was_held && unsent.now.is_going;
         (unsent.at_ms, unsent.not_sent, unsent.reworded_by) = (now_ms, None, None);
         unsent.goes_at_once();
-        if let To::Thread { thread, seen } | To::Space { thread, seen, .. } = &mut unsent.to
+        if let To::Thread { thread, seen }
+        | To::Space { thread, seen, .. }
+        | To::ArtifactMessage { thread, seen, .. } = &mut unsent.to
             && let Some(listed) = index.threads.get(thread)
         {
             *seen = listed.summary.seq;
@@ -1083,7 +1115,7 @@ impl Outbox {
             }
             told.push(match unsent.to {
                 _ if unsent.gateway != gateway => Gone::Gateway,
-                To::Thread { .. } => Gone::Thread,
+                To::Thread { .. } | To::ArtifactMessage { .. } => Gone::Thread,
                 To::NewThread(_) => Gone::Project,
                 To::Space { .. } => Gone::Space,
             });

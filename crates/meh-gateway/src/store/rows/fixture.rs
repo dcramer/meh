@@ -296,6 +296,7 @@ fn threads(db: &Connection, its: &Those) {
         edits: Default::default(),
         by: Some(its.device),
         from: None,
+        artifact: None,
         asked_by: None,
         saw: Default::default(),
         paused_there: Default::default(),

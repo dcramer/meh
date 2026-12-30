@@ -12,6 +12,8 @@ pub const MAX_RECEIPTS_PER_ARTIFACT: usize = 128;
 pub const RETAINED_VERSIONS: usize = 20;
 pub const RETAINED_CHECKPOINTS: usize = 10;
 pub const MAX_DIAGNOSTIC_MESSAGE_BYTES: usize = 4 * 1024;
+pub const MAX_DIAGNOSTIC_SOURCE_BYTES: usize = 256;
+pub const MAX_ARTIFACT_MESSAGE_BYTES: usize = 32 * 1024;
 pub const MAX_NAME_LEN: usize = 120;
 pub const MAX_ICON_BYTES: usize = 64;
 pub const INDEX_HTML: &str = "index.html";
@@ -160,6 +162,21 @@ pub enum StateMutationOutcome {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct ArtifactMessageOrigin {
+    pub artifact: LivingArtifactId,
+    pub name: String,
+}
+
+impl ArtifactMessageOrigin {
+    pub fn introduces(&self, message: &str) -> String {
+        let name = &self.name;
+        let id = self.artifact;
+        format!("From the artifact \"{name}\" (id {id}), not the person:\n\n{message}")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactDiagnostic {
     pub version: u64,
     pub message: String,
@@ -168,6 +185,18 @@ pub struct ArtifactDiagnostic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
     pub at_ms: u64,
+}
+
+fn is_disallowed_name_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{200E}'
+                | '\u{200F}'
+                | '\u{061C}'
+        )
 }
 
 pub fn normalize_name(raw: &str) -> Result<String, String> {
@@ -180,7 +209,55 @@ pub fn normalize_name(raw: &str) -> Result<String, String> {
             "artifact name must be at most {MAX_NAME_LEN} characters"
         ));
     }
+    if trimmed.chars().any(is_disallowed_name_char) {
+        return Err("artifact name contains disallowed control or bidi characters".to_owned());
+    }
     Ok(trimmed.to_owned())
+}
+
+pub fn sanitize_diagnostic_text(raw: &str, max_bytes: usize) -> String {
+    let mut cleaned = String::with_capacity(raw.len().min(max_bytes));
+    let mut rest = raw;
+    let prefixes = [
+        "meh-app://frame/",
+        "http://meh-app.localhost/",
+        "https://meh-artifact.invalid/",
+    ];
+    while !rest.is_empty() {
+        let next = prefixes
+            .iter()
+            .filter_map(|p| rest.find(p).map(|idx| (idx, *p)))
+            .min_by_key(|(idx, _)| *idx);
+        let Some((idx, prefix)) = next else {
+            cleaned.push_str(rest);
+            break;
+        };
+        cleaned.push_str(&rest[..idx]);
+        let after = &rest[idx + prefix.len()..];
+        let end = after
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']' | '>'))
+            .unwrap_or(after.len());
+        let tail = &after[..end];
+        let without_query = tail.split(['?', '#']).next().unwrap_or(tail);
+        if let Some((_, file)) = without_query.split_once('/') {
+            cleaned.push_str("artifact:/");
+            cleaned.push_str(file);
+        } else {
+            cleaned.push_str("artifact:/");
+        }
+        rest = &after[end..];
+    }
+    let filtered: String = cleaned
+        .chars()
+        .map(|c| {
+            if c.is_control() && c != '\n' && c != '\t' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    truncate_utf8_bytes(&filtered, max_bytes).to_owned()
 }
 
 pub fn validate_rel_path(path: &str) -> Result<String, String> {
@@ -540,5 +617,17 @@ mod tests {
         let cut = truncate_utf8_bytes(&wide, MAX_DIAGNOSTIC_MESSAGE_BYTES);
         assert!(cut.len() <= MAX_DIAGNOSTIC_MESSAGE_BYTES);
         assert_eq!(cut.len() % 4, 0);
+
+        assert!(normalize_name("Query\nTriage").is_err());
+        assert!(normalize_name("Query\u{202E}Triage").is_err());
+        assert_eq!(normalize_name("  Query Triage  ").unwrap(), "Query Triage");
+
+        let redacted = sanitize_diagnostic_text(
+            "Error at meh-app://frame/secret-tok-123/src/app.js?x=1:12",
+            MAX_DIAGNOSTIC_SOURCE_BYTES,
+        );
+        assert!(!redacted.contains("secret-tok-123"), "{redacted}");
+        assert!(!redacted.contains("x=1"), "{redacted}");
+        assert!(redacted.contains("artifact:/src/app.js"), "{redacted}");
     }
 }

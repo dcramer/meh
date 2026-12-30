@@ -46,6 +46,7 @@ fn written(by: DeviceId, text: String, seen: u64) -> Result<NewQueuedMessage> {
     Ok(NewQueuedMessage {
         by: Some(by),
         from: None,
+        artifact: None,
         asked_by: None,
         content: vec![Block::text(text)],
         files: vec![],

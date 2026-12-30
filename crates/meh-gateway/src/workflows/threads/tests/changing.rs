@@ -397,7 +397,7 @@ async fn a_device_on_0_4_0_never_takes_a_newer_word_for_a_goal() {
     threads.pauses_goals = false;
     let refused = |text: &str| {
         let content = [Block::text(text)];
-        let can = can_run_goal_command(&index, device, &content, None);
+        let can = can_run_goal_command(&index, device, &content, true);
         can.err().map(|why| why.to_string())
     };
     for text in ["/goal clear", "/goal resume", "/goal stop the leak"] {

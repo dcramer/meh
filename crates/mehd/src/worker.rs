@@ -228,6 +228,7 @@ pub struct Said {
     pub content: Vec<Block>,
     pub device: Option<DeviceId>,
     pub from: Option<Sender>,
+    pub artifact: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
     pub seen: Option<ClientCursor>,
     pub settles_new_task: bool,
     pub reply_to: Option<meh_proto::event::ReplyTo>,
@@ -240,6 +241,7 @@ impl Said {
             content,
             device,
             from: None,
+            artifact: None,
             seen: None,
             settles_new_task: false,
             reply_to: None,
@@ -267,6 +269,7 @@ enum Command {
         content: Vec<Block>,
         device: Option<DeviceId>,
         from: Option<Sender>,
+        artifact: Option<meh_proto::living_artifact::ArtifactMessageOrigin>,
         seen: Option<ClientCursor>,
         settles_new_task: bool,
         reply_to: Option<meh_proto::event::ReplyTo>,
@@ -1365,6 +1368,7 @@ impl Worker {
             device: new.device,
             queued: false,
             from: new.sender.filter(|_| new.device.is_none()),
+            artifact: None,
             reply_to,
         };
         let first = [kind].into_iter().chain(noted(new.notes));
@@ -1423,19 +1427,23 @@ impl Worker {
             mut content,
             device,
             from,
+            artifact,
             seen,
             settles_new_task,
             reply_to,
         } = said;
         self.shared.media.describe(&mut content).await;
+        let is_person =
+            meh_proto::event::Author::of(device, from.as_ref(), artifact.as_ref()).is_a_person();
         let command = Command::Send {
             id,
             content,
-            device,
-            from: from.filter(|_| device.is_none()),
+            device: is_person.then_some(device).flatten(),
+            from: from.filter(|_| device.is_none() && artifact.is_none()),
+            artifact,
             seen,
             settles_new_task,
-            reply_to: reply_to.filter(|_| device.is_some()),
+            reply_to: reply_to.filter(|_| is_person),
             traceparent: meh_telemetry::here(),
         };
         self.ask(thread, command).await

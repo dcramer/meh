@@ -8,6 +8,7 @@ use crate::{
         DeviceId, MessageId, PermissionId, ProfileId, ProjectId, QuestionId, SecretRequestId,
         SuggestionId, THREAD_LINK, ThreadId, WaitId,
     },
+    living_artifact::ArtifactMessageOrigin,
     pr::{FIND_OUT_WHY, ONLY_ITS_OWN, PrId, READ_THE_REVIEWS, RESOLVE},
     remote::are_at_one_site,
     step_summary::StepSummary,
@@ -272,6 +273,36 @@ pub enum TurnEnd {
     Finished,
     Interrupted,
     Failed { error: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Author {
+    Person,
+    Thread,
+    Artifact,
+    System,
+}
+
+impl Author {
+    pub fn of(
+        device: Option<DeviceId>,
+        from: Option<&Sender>,
+        artifact: Option<&ArtifactMessageOrigin>,
+    ) -> Self {
+        if artifact.is_some() {
+            Self::Artifact
+        } else if from.is_some() {
+            Self::Thread
+        } else if device.is_some() {
+            Self::Person
+        } else {
+            Self::System
+        }
+    }
+
+    pub fn is_a_person(self) -> bool {
+        matches!(self, Self::Person)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -916,6 +947,9 @@ pub enum EventKind {
         from: Option<Sender>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "typescript", ts(optional))]
+        artifact: Option<Box<ArtifactMessageOrigin>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         reply_to: Option<ReplyTo>,
     },
     Delivered {
@@ -1546,6 +1580,7 @@ mod tests {
                 device: None,
                 queued: true,
                 from: None,
+                artifact: None,
                 reply_to: None,
             }
             .apply_to_live_status(&mut status)
@@ -1616,6 +1651,7 @@ mod tests {
             device: None,
             queued: false,
             from: None,
+            artifact: None,
             reply_to: Some(reply.clone()),
         };
         let json = serde_json::to_string(&with_reply).unwrap();

@@ -468,6 +468,7 @@ impl Retarget for GatewayRequest {
             | Self::Answered(_)
             | Self::Describe(_)
             | Self::Commits(_)
+            | Self::SurfaceArtifactDiagnostic(_)
             | Self::ArchiveWithParent(_)
             | Self::Spaces(_)
             | Self::StartSpace(_) => {}

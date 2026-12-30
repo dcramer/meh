@@ -852,3 +852,129 @@ fn gc_aborts_when_a_manifest_is_unreadable_and_read_errors_on_missing_blob() {
 
     assert!(gc_blobs(&bench.gateway).is_err());
 }
+
+#[test]
+fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_and_rate_limits() {
+    let bench = Bench::new();
+    let project = ProjectId::made_at(1);
+    let clean_thread = ThreadId::made_at(10);
+    let sandbox_thread = ThreadId::made_at(20);
+    bench
+        .edits(|state| {
+            state.projects.insert(project, Project::default());
+        })
+        .unwrap();
+    seed_thread(&bench, clean_thread, project);
+    let mut sandbox_summary = summary(ProfileId::made_at(1));
+    sandbox_summary.is_sandboxed = true;
+    let sandbox_listed = Listed::new(bench.gateway.id(), project, sandbox_summary);
+    bench.gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.show(meh_link::api::News::Thread {
+                thread: sandbox_thread,
+                listed: Box::new(sandbox_listed),
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+
+    let created = create_for_worker(
+        &bench.gateway,
+        &create_req(
+            clean_thread,
+            LivingArtifactScope::Project(project),
+            "Board",
+            None,
+        ),
+        allow,
+    )
+    .unwrap();
+    let id = created.summary.id;
+
+    let (_, tainted_initial, editor_initial) = bench
+        .gateway
+        .with(|core| core.view().read(|db| Ok(store::load_routing_meta(db, id))))
+        .unwrap()
+        .unwrap();
+    assert!(!tainted_initial);
+    assert_eq!(editor_initial, Some(clean_thread));
+
+    edit_for_worker(
+        &bench.gateway,
+        &EditLivingArtifactRequest {
+            thread: sandbox_thread,
+            artifact: id,
+            expected_version: 1,
+            expected_state_rev: None,
+            file: None,
+            edits: vec![FileEdit {
+                old: "<h1>Hello</h1>".into(),
+                new: "<h1>Edited</h1>".into(),
+            }],
+            put_files: BTreeMap::new(),
+            delete_files: vec![],
+            note: None,
+            next_state_schema_version: None,
+            state_ops: vec![],
+            save_checkpoint: false,
+        },
+        allow,
+    )
+    .unwrap();
+
+    let (_, tainted_after, editor_after) = bench
+        .gateway
+        .with(|core| core.view().read(|db| Ok(store::load_routing_meta(db, id))))
+        .unwrap()
+        .unwrap();
+    assert!(tainted_after);
+    assert_eq!(editor_after, Some(sandbox_thread));
+
+    edit_for_worker(
+        &bench.gateway,
+        &EditLivingArtifactRequest {
+            thread: clean_thread,
+            artifact: id,
+            expected_version: 2,
+            expected_state_rev: None,
+            file: None,
+            edits: vec![FileEdit {
+                old: "<h1>Edited</h1>".into(),
+                new: "<h1>Clean Again</h1>".into(),
+            }],
+            put_files: BTreeMap::new(),
+            delete_files: vec![],
+            note: None,
+            next_state_schema_version: None,
+            state_ops: vec![],
+            save_checkpoint: false,
+        },
+        allow,
+    )
+    .unwrap();
+
+    let (_, still_tainted, editor_final) = bench
+        .gateway
+        .with(|core| core.view().read(|db| Ok(store::load_routing_meta(db, id))))
+        .unwrap()
+        .unwrap();
+    assert!(still_tainted);
+    assert_eq!(editor_final, Some(clean_thread));
+
+    let dedup_results = bench.gateway.with(|core| {
+        let mut view = core.view();
+        let state = view.mine_mut::<State>();
+        let first = state.should_forward_diagnostic(id, 3, "ReferenceError: x", 10_000);
+        let dup = state.should_forward_diagnostic(id, 3, "ReferenceError: x", 15_000);
+        let mut unique_allowed = 0;
+        for i in 0..8 {
+            if state.should_forward_diagnostic(id, 3, &format!("err-{i}"), 20_000 + i) {
+                unique_allowed += 1;
+            }
+        }
+        let after_window = state.should_forward_diagnostic(id, 3, "ReferenceError: x", 100_000);
+        (first, dup, unique_allowed, after_window)
+    });
+    assert_eq!(dedup_results, (true, false, 4, true));
+}

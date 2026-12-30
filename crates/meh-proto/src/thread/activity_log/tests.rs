@@ -40,6 +40,7 @@ fn asks(id: u64, text: &str, queued: bool) -> EventKind {
         device: None,
         queued,
         from: None,
+        artifact: None,
         reply_to: None,
     }
 }

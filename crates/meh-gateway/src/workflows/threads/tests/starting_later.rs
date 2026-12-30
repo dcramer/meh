@@ -710,6 +710,7 @@ async fn new_threads_past_the_limit_are_refused_and_leave_nothing_behind() {
         let written = threads::NewQueuedMessage {
             by: Some(queue.laptop()),
             from: None,
+            artifact: None,
             asked_by: None,
             content: vec![Block::text("Go")],
             files: vec![],

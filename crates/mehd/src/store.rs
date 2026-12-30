@@ -1836,6 +1836,7 @@ pub mod tests {
             device: None,
             queued: false,
             from: None,
+            artifact: None,
             reply_to: None,
         }
     }

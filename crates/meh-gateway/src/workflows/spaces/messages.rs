@@ -66,6 +66,7 @@ async fn delivers(
         id: asked.id,
         content: asked.content,
         from: None,
+        artifact: None,
         asked_by: None,
         seen: asked.seen,
         reply_to: asked.reply_to,

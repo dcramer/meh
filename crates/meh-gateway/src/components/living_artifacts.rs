@@ -4,7 +4,10 @@ mod store;
 mod tests;
 
 pub use blobs::BlobStore;
-pub use store::{TABLES, all, delete_for_space, delete_for_thread, fit, pack_transfer_blobs};
+pub use store::{
+    SANDBOX_AND_EDITOR, TABLES, all, delete_for_space, delete_for_thread, fit, load_routing_meta,
+    pack_transfer_blobs, report_diagnostic,
+};
 
 use crate::{
     Gateway, Keep, Result, While,
@@ -23,10 +26,9 @@ use meh_link::{
             EditLivingArtifactReply, EditLivingArtifactRequest, FollowLivingArtifact,
             ListLivingArtifacts, ListLivingArtifactsReply, LivingArtifactEvent,
             ManageLivingArtifact, MutateLivingArtifactState, ReadLivingArtifact,
-            ReadLivingArtifactBlob, ReadLivingArtifactReply, ReportLivingArtifactDiagnostic,
-            WorkerListLivingArtifactsRequest, WorkerManageLivingArtifactRequest,
-            WorkerMutateLivingArtifactStateRequest, WorkerReadLivingArtifactReply,
-            WorkerReadLivingArtifactRequest,
+            ReadLivingArtifactBlob, ReadLivingArtifactReply, WorkerListLivingArtifactsRequest,
+            WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
+            WorkerReadLivingArtifactReply, WorkerReadLivingArtifactRequest,
         },
     },
     pairing::Bytes,
@@ -46,10 +48,14 @@ use tokio::sync::broadcast;
 
 const EVENT_CHANNEL_CAPACITY: usize = 64;
 const DEFAULT_LIST_LIMIT: usize = 100;
+const DIAGNOSTIC_DEDUP_WINDOW_MS: u64 = 60_000;
+const MAX_DIAGNOSTIC_FORWARDS_PER_MIN: usize = 5;
 
 pub struct State {
     blobs: BlobStore,
     channels: BTreeMap<LivingArtifactId, broadcast::Sender<LivingArtifactEvent>>,
+    diagnostic_seen: BTreeMap<(LivingArtifactId, u64, String), u64>,
+    diagnostic_window: BTreeMap<LivingArtifactId, Vec<u64>>,
 }
 
 impl State {
@@ -59,7 +65,32 @@ impl State {
         Ok(Self {
             blobs,
             channels: BTreeMap::new(),
+            diagnostic_seen: BTreeMap::new(),
+            diagnostic_window: BTreeMap::new(),
         })
+    }
+
+    pub fn should_forward_diagnostic(
+        &mut self,
+        artifact: LivingArtifactId,
+        version: u64,
+        message: &str,
+        at_ms: u64,
+    ) -> bool {
+        let cutoff = at_ms.saturating_sub(DIAGNOSTIC_DEDUP_WINDOW_MS);
+        self.diagnostic_seen.retain(|_, ts| *ts >= cutoff);
+        let key = (artifact, version, message.to_owned());
+        if self.diagnostic_seen.contains_key(&key) {
+            return false;
+        }
+        let times = self.diagnostic_window.entry(artifact).or_default();
+        times.retain(|ts| *ts >= cutoff);
+        if times.len() >= MAX_DIAGNOSTIC_FORWARDS_PER_MIN {
+            return false;
+        }
+        self.diagnostic_seen.insert(key, at_ms);
+        times.push(at_ms);
+        true
     }
 
     pub fn blobs(&self) -> &BlobStore {
@@ -94,7 +125,6 @@ pub fn routes() -> Routes {
         .on(mutate_state_http)
         .on(manage_http)
         .on(delete_http)
-        .on(report_diagnostic_http)
         .live::<FollowLivingArtifact, _, _, _>(follow_http)
 }
 
@@ -183,25 +213,6 @@ async fn delete_http(gateway: Gateway, _: Caller, asked: DeleteLivingArtifact) -
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             store::delete(step, asked.artifact)
-        })
-    })
-}
-
-async fn report_diagnostic_http(
-    gateway: Gateway,
-    _: Caller,
-    asked: ReportLivingArtifactDiagnostic,
-) -> Result<()> {
-    gateway.with(|core| {
-        core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            store::report_diagnostic(
-                step,
-                asked.artifact,
-                asked.version,
-                &asked.message,
-                asked.source.clone(),
-                asked.line,
-            )
         })
     })
 }

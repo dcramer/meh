@@ -59,6 +59,8 @@ pub enum Body {
         from_a_person: bool,
         #[serde(default)]
         from: Option<Sender>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        artifact: Option<Box<meh_proto::living_artifact::ArtifactMessageOrigin>>,
         #[serde(default)]
         queued: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1613,6 +1615,7 @@ mod tests {
                     device: Some(DeviceId::made_at(1)),
                     queued: true,
                     from: None,
+                    artifact: None,
                     reply_to: None,
                 },
             )
@@ -1656,6 +1659,7 @@ mod tests {
                     device: None,
                     queued: false,
                     from: Some(sender),
+                    artifact: None,
                     reply_to: None,
                 },
             )

@@ -86,6 +86,7 @@ mod tests {
             content: vec![],
             queued: false,
             from: None,
+            artifact: None,
             reply_to: None,
         };
         let read = EventKind::Unread {
