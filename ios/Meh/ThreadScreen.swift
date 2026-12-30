@@ -93,6 +93,16 @@ struct ThreadScreen: View {
     private var menu: some View {
         if info != nil {
             HStack(spacing: 0) {
+                if let view = space?.view {
+                    let isTranscript = view == "transcript"
+                    IconButton(
+                        icon: isTranscript ? "view-transcript" : "view-summary",
+                        name: "Transcript",
+                        isOn: isTranscript
+                    ) {
+                        gateway.setConversationView(isTranscript ? "summary" : "transcript")
+                    }
+                }
                 let isNew = gateway.looks.hasSomethingNew(in: thread)
                 IconButton(
                     icon: "layout-grid", name: "Overview", says: isNew ? "Overview, something new" : nil, isOn: showsPanel,

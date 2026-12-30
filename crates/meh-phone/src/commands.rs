@@ -12,7 +12,10 @@ use crate::{
     spaces::SpaceFormUpdate,
     usage::ShownBy,
 };
-use meh_client::{html_page, theme::Theme, toasts::Kind as ToastKind, webview_inbound};
+use meh_client::{
+    html_page, theme::Theme, toasts::Kind as ToastKind, webview_inbound,
+    webview_outbound::ConversationView,
+};
 use meh_link::api::{Input, ScreenRef, notifications::PushRegistration};
 use meh_proto::{
     extension::{ExtensionId, PageId},
@@ -124,6 +127,9 @@ pub enum Ask {
     },
     OtherThreads {
         open: bool,
+    },
+    SetConversationView {
+        view: ConversationView,
     },
     Open {
         thread: ThreadId,
@@ -506,6 +512,7 @@ impl Ask {
                 | Self::ChooseLock { .. }
                 | Self::Theme { .. }
                 | Self::OtherThreads { .. }
+                | Self::SetConversationView { .. }
                 | Self::PageSaid { .. }
                 | Self::PageCrashed { .. }
                 | Self::Draft { .. }
@@ -537,6 +544,7 @@ impl Ask {
                 | Self::ChooseLock { .. }
                 | Self::Theme { .. }
                 | Self::OtherThreads { .. }
+                | Self::SetConversationView { .. }
                 | Self::Draft { .. }
                 | Self::WriteNote { .. }
                 | Self::Attach { .. }
@@ -564,6 +572,7 @@ impl Ask {
             | Self::Chose { .. }
             | Self::Theme { .. }
             | Self::OtherThreads { .. }
+            | Self::SetConversationView { .. }
             | Self::Zone { .. }
             | Self::Draft { .. }
             | Self::WriteNote { .. }

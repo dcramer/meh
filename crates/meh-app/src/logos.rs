@@ -25,7 +25,7 @@ macro_rules! logos {
     };
 }
 
-const LOGOS: [(&str, &[u8]); 15] = logos![
+const LOGOS: [(&str, &[u8]); 17] = logos![
     "agent-antigravity" from "antigravity",
     "agent-claude" from "claude",
     "agent-codex" from "codex",
@@ -41,6 +41,8 @@ const LOGOS: [(&str, &[u8]); 15] = logos![
     "system-windows",
     "system-wsl",
     "updating",
+    "view-summary",
+    "view-transcript",
 ];
 
 const PUZZLE: &str = "icons/puzzle.svg";

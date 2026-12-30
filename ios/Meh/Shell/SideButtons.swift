@@ -33,6 +33,7 @@ struct SideButtons: View {
     }
     private var hasPages: Bool { isList && gateway.hasPages }
     private var pr: PullRequests? { thread.flatMap { gateway.threads[$0]?.pr } }
+    private var spaceView: String? { thread.flatMap { gateway.threads[$0]?.space?.view } }
     private var ground: Color { !look.isDark && (side.isOpen || isList) ? look.raise2 : look.raise }
     private var othersNeedYou: Bool { gateway.needsYou.contains { $0 != trail.place.thread } }
 
@@ -43,7 +44,7 @@ struct SideButtons: View {
         return high(top) + (bottom.isEmpty ? 0 : Self.topToBottom + high(bottom)) <= height
     }
 
-    private var hasPullRequest: Bool { pr != nil && !isTyping && fits(top: [1, 3]) }
+    private var hasPullRequest: Bool { pr != nil && !isTyping && fits(top: [1, spaceView != nil ? 4 : 3]) }
     private var hasNewsAndSettings: Bool {
         let isNewThreadAlone = !hasList && trail.place == .newThread && !isTyping
         return (isList || isNewThreadAlone) && fits(top: isList ? (hasPages ? [1] : []) : [1], bottom: [2])
@@ -51,7 +52,8 @@ struct SideButtons: View {
     private var hasNewThread: Bool {
         if isTyping || (!isList && trail.place == .newThread) { return false }
         if isList { return fits(top: hasPages ? [1] : [], bottom: [2, 1]) }
-        let top = thread != nil ? [1, pr == nil ? 2 : 3] : openPage != nil ? [1, 1] : [1]
+        let middle = 2 + (spaceView != nil ? 1 : 0) + (hasPullRequest ? 1 : 0)
+        let top = thread != nil ? [1, middle] : openPage != nil ? [1, 1] : [1]
         return fits(top: top, bottom: [1])
     }
 
@@ -137,6 +139,16 @@ struct SideButtons: View {
 
     @ViewBuilder
     private func middle(_ thread: String) -> some View {
+        if let view = spaceView {
+            let isTranscript = view == "transcript"
+            button(
+                isTranscript ? "view-transcript" : "view-summary",
+                "Transcript",
+                isOn: isTranscript
+            ) {
+                gateway.setConversationView(isTranscript ? "summary" : "transcript")
+            }
+        }
         button(
             "layout-grid", "Overview", isOn: trail.panel != nil, dot: gateway.looks.hasSomethingNew(in: thread) ? .unread : nil
         ) { act(.panel) }

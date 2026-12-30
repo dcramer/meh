@@ -2,7 +2,8 @@ use crate::{
     About, ActualSize, CloseAll, CloseTabOrWindow, FindFile, Hide, HideOthers, Jump, Minimize,
     MinimizeAll, MoveTab, NewThread, NextTab, NextThread, NextWaiting, OpenNth, OpenSettings,
     PreviousTab, PreviousThread, Quit, ShowAll, ShowKeys, ThreadAbove, ThreadBelow,
-    ToggleSidePanel, ToggleSidebar, ToggleTerminal, ZoomIn, ZoomOut, ZoomWindow,
+    ToggleConversationView, ToggleSidePanel, ToggleSidebar, ToggleTerminal, ZoomIn, ZoomOut,
+    ZoomWindow,
     shell::{At, come_back},
 };
 #[cfg(target_os = "macos")]
@@ -130,6 +131,10 @@ fn menus() -> Vec<Menu> {
             MenuItem::action("Show or hide the sidebar", ToggleSidebar),
             MenuItem::action("Show or hide the side panel", ToggleSidePanel),
             MenuItem::action("Show or hide the terminal", ToggleTerminal),
+            MenuItem::action(
+                "Switch between summary and transcript",
+                ToggleConversationView,
+            ),
             MenuItem::Separator,
             MenuItem::action("Zoom in", ZoomIn),
             MenuItem::action("Zoom out", ZoomOut),

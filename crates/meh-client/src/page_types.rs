@@ -18,7 +18,8 @@ use crate::{
     unavailable::{Absent, Why},
     webview_inbound::{About, BlockRef, Place, WebviewCall},
     webview_outbound::{
-        Answering, AppReply, BesideBlock, Comes, GalleryEntry, Host, Platform, WebviewMessage,
+        Answering, AppReply, BesideBlock, Comes, ConversationView, GalleryEntry, Host, Platform,
+        WebviewMessage,
     },
     workflow::WorkflowProgress,
 };
@@ -774,6 +775,10 @@ fn tells() -> String {
             sending: messages,
             pictures_here: &BTreeSet::from(["text".to_owned()]),
             widgets: &BTreeMap::new(),
+            view: ConversationView::Summary,
+        },
+        WebviewMessage::ViewMode {
+            view: ConversationView::Summary,
         },
         WebviewMessage::Media {
             file: "text",

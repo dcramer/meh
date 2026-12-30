@@ -40,6 +40,10 @@ impl You {
         &self.last
     }
 
+    pub fn set_space_transcript(&mut self, on: bool) {
+        self.last.set_space_transcript(on);
+    }
+
     pub fn forgets(&mut self) {
         self.last.forget();
     }

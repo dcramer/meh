@@ -213,13 +213,17 @@ impl Page {
 
     pub fn shows(&mut self, cx: &App) {
         let hub = self.hub.read(cx);
+        self.conversation
+            .set_space_transcript(hub.prefs.space_transcript);
         self.conversation.stands_still(hub.cut_off());
         self.conversation.shows(&hub.board);
     }
 
     pub fn open(&mut self, thread: ThreadId, place: Option<Place>, cx: &mut Context<Self>) {
-        let board = &self.hub.read(cx).board;
-        self.conversation.open(board, thread, place);
+        let hub = self.hub.read(cx);
+        self.conversation
+            .set_space_transcript(hub.prefs.space_transcript);
+        self.conversation.open(&hub.board, thread, place);
         cx.notify();
     }
 

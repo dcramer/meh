@@ -29,7 +29,7 @@ export type Item = { key: string; at: number; rev: number; workedMs: number } & 
   | { is: "pause"; window: string; until: number; auto: boolean; tries?: boolean; cutOff?: CutOff; signIn?: string; resumed: number | null; over: boolean }
   | { is: "pr"; pr: PullRequest; note: string; seq: number; canAct: boolean }
   | { is: "model"; choice: ModelChoice }
-  | { is: "note"; text: string; by?: Sender; mark?: "done" | "close" | "goal"; isWork?: boolean; isOutcome?: boolean }
+  | { is: "note"; text: string; by?: Sender; mark?: "done" | "close" | "goal"; isWork?: boolean; isOutcome?: boolean; isMemory?: boolean }
   | { is: "permission"; id: Id; text: string; row: PermissionRow | null; isOver: boolean }
   | { is: "waited"; text: string; isTimer: boolean }
   | { is: "yourTurn"; text: string }
@@ -127,7 +127,7 @@ export function isMade(item: Item): boolean {
   return item.is === "gallery" || item.is === "card" || item.is === "suggestions";
 }
 
-function isTalk(item: Item): boolean {
+function isTalk(item: Item, compact = false): boolean {
   switch (item.is) {
     case "message":
     case "reply":
@@ -137,7 +137,7 @@ function isTalk(item: Item): boolean {
     case "permission":
       return true;
     case "note":
-      return !item.isWork;
+      return !item.isWork && !(compact && item.isMemory);
     case "contact":
       return item.did === "started" || item.did === "adopted";
     case "pause":
@@ -171,7 +171,12 @@ export interface Stretch {
   workedMs: number;
 }
 
-type Answer = ItemOf<"said" | "reply">;
+export type Answer = ItemOf<"said" | "reply">;
+
+export interface StretchOptions {
+  compact?: boolean;
+  promote?: (items: Item[]) => Set<Item>;
+}
 
 const streams = new WeakMap<Item, { rev: number; pending: boolean }>();
 
@@ -193,40 +198,72 @@ export const isNews = (item: Item) => item.is === "pr" || item.is === "waited" |
 
 export const isTimer = (item: Item | undefined) => item?.is === "waited" && item.isTimer;
 
-export function lead(turn: Turn): Item[] {
-  const { items, begun, leadCount, quiet } = turn;
-  const here = (begun ? items.slice(0, leadCount) : items).filter((item) => !isEmpty(item));
-  if (!begun || !quiet) return here;
-  return stretches(turn).some(({ work }) => work.size > 0) ? here : here.filter((item) => !isTimer(item));
+function partitionLead(turn: Turn, compact: boolean): { kept: Item[]; folded: Item[] } {
+  const raw = (turn.begun ? turn.items.slice(0, turn.leadCount) : turn.items).filter((item) => !isEmpty(item));
+  if (!compact || !turn.begun) return { kept: raw, folded: [] };
+  const kept: Item[] = [];
+  const folded: Item[] = [];
+  for (const item of raw) {
+    if (item.is === "note" && item.isMemory) {
+      folded.push(item);
+      continue;
+    }
+    if (item.is === "subthreads") {
+      const pinned = item.results.filter(isPinnedResult);
+      const unpinned = item.results.filter((result) => !isPinnedResult(result));
+      if (pinned.length && unpinned.length) {
+        kept.push({ ...item, results: pinned });
+        folded.push({ ...item, key: `${item.key} folded`, results: unpinned });
+      } else if (pinned.length) {
+        kept.push(item);
+      } else {
+        folded.push(item);
+      }
+      continue;
+    }
+    kept.push(item);
+  }
+  return { kept, folded };
 }
 
-export function stretches(turn: Turn): Stretch[] {
+export function lead(turn: Turn, options?: StretchOptions): Item[] {
+  const compact = !!options?.compact;
+  const { begun, quiet } = turn;
+  const here = partitionLead(turn, compact).kept;
+  if (!begun || !quiet) return here;
+  return stretches(turn, options).some(({ work }) => work.size > 0) ? here : here.filter((item) => !isTimer(item));
+}
+
+export function stretches(turn: Turn, options?: StretchOptions): Stretch[] {
   if (!turn.begun) return [];
+  const compact = !!options?.compact;
   const found: Stretch[] = [];
   let items: Item[] = [];
   let steered = false;
-  const body = turn.items.slice(turn.leadCount).filter((item) => !isEmpty(item));
+  const foldedLead = compact ? partitionLead(turn, compact).folded : [];
+  const body = [...foldedLead, ...turn.items.slice(turn.leadCount).filter((item) => !isEmpty(item))];
   for (const [at, item] of body.entries()) {
     items.push(item);
     if (!isAsk(item) && (!fromYou(item) || fromYou(body[at + 1]))) continue;
-    split(turn, items, { settled: true, steered }, found);
+    split(turn, items, { settled: true, steered }, found, options);
     steered = isSteer(items);
     items = [];
   }
   const last = body.at(-1);
   const goesOn = fromYou(last) || (isAsk(last) && isTold(last));
   const hasLive = items.some((item) => (item.is === "said" && item.live) || (item.is === "steps" && item.steps.some(isRunning)));
-  if (items.length || !found.length || goesOn) split(turn, items, { settled: turn.state === "done" || (turn.state === "ahead" && !hasLive), steered }, found);
-  bringDownPlan(turn, found);
+  if (items.length || !found.length || goesOn) split(turn, items, { settled: turn.state === "done" || (turn.state === "ahead" && !hasLive), steered }, found, options);
+  if (!compact) bringDownPlan(turn, found);
   bringDownRunning(found);
-  mergeWidgets(turn, found);
+  mergeWidgets(turn, found, compact);
   return found;
 }
 
 const isSteer = (items: Item[]) => items.some((item) => fromYou(item) && !item.answers);
 
-function split(turn: Turn, all: Item[], { settled, steered }: { settled: boolean; steered: boolean }, found: Stretch[]) {
-  const answers = answersIn(turn, all, { settled, steered });
+function split(turn: Turn, all: Item[], { settled, steered }: { settled: boolean; steered: boolean }, found: Stretch[], options?: StretchOptions) {
+  const compact = !!options?.compact;
+  const answers = answersIn(turn, all, { settled, steered }, options);
   const first = found.length;
   let before = found.reduce((sum, { workedMs }) => sum + workedMs, 0);
   let items: Item[] = [];
@@ -237,8 +274,8 @@ function split(turn: Turn, all: Item[], { settled, steered }: { settled: boolean
       settled: settled || until !== null,
       items,
       until,
-      work: new Set(items.filter((item) => isWork(turn, item) && !answers.has(item))),
-      answer: items.find((item): item is Answer => answers.has(item)) ?? null,
+      work: new Set(items.filter((item) => isWork(turn, item, compact) && !answers.has(item))),
+      answer: compact && isSteer(all) ? null : (items.find((item): item is Answer => answers.has(item)) ?? null),
       plan: null,
       workedMs: workedMs - before,
     });
@@ -248,27 +285,28 @@ function split(turn: Turn, all: Item[], { settled, steered }: { settled: boolean
   for (const item of settled ? inOrder(turn, all) : all) {
     const isShownWithTheLast = settled && isMade(item) && !items.length && found.length > first;
     (isShownWithTheLast ? found.at(-1)!.items : items).push(item);
-    if (endsAStretch(turn, item)) end(item, item.workedMs);
+    if (endsAStretch(turn, item, compact)) end(item, item.workedMs);
   }
   const last = found.at(-1);
   if (settled && items.length && found.length > first && (last?.until?.is === "said" || last?.until?.is === "reply")) {
     last.items.push(...items);
-    for (const item of items) if (isWork(turn, item)) last.work.add(item);
+    for (const item of items) if (isWork(turn, item, compact)) last.work.add(item);
     last.workedMs += turn.workedMs - before;
   } else if (!settled || items.length || !found.length) end(null);
 }
 
 const isSaid = (item: Item) => item.is === "said" && !item.live;
 
-function endsAStretch(turn: Turn, item: Item): boolean {
+function endsAStretch(turn: Turn, item: Item, compact: boolean): boolean {
   if (isAsk(item) || fromYou(item)) return true;
-  return !turn.quiet && (isSaid(item) || isTalk(item) || item === turn.end);
+  return !turn.quiet && !compact && (isSaid(item) || isTalk(item, compact) || item === turn.end);
 }
 
-const isWork = (turn: Turn, item: Item) => !isTalk(item) && !isMade(item) && item !== turn.end && (turn.quiet || (!isSaid(item) && item.is !== "widgets"));
+const isWork = (turn: Turn, item: Item, compact: boolean) => !isTalk(item, compact) && !isMade(item) && item !== turn.end && (turn.quiet || compact || (!isSaid(item) && item.is !== "widgets"));
 
-function answersIn({ quiet }: Turn, items: Item[], { settled, steered }: { settled: boolean; steered: boolean }): Set<Item> {
+function answersIn({ quiet }: Turn, items: Item[], { settled, steered }: { settled: boolean; steered: boolean }, options?: StretchOptions): Set<Item> {
   if (quiet) return new Set();
+  if (options?.promote) return settled ? options.promote(items) : new Set();
   const direct = steered && items.find((item) => (item.is === "said" && !isPending(item)) || item.is === "reply");
   const latest = settled && !isSteer(items) && lastWords(items);
   return new Set([direct, latest].filter((item) => !!item));
@@ -330,7 +368,7 @@ function widgetKey(widget: Widget): string {
   return key;
 }
 
-function mergeWidgets(turn: Turn, all: Stretch[]) {
+function mergeWidgets(turn: Turn, all: Stretch[], compact: boolean) {
   for (const stretch of all) {
     const shelves = stretch.items.filter((item): item is ItemOf<"widgets"> => item.is === "widgets");
     if (!shelves.length) continue;
@@ -358,10 +396,15 @@ function mergeWidgets(turn: Turn, all: Stretch[]) {
       workedMs: first.workedMs,
       entries,
     };
+    const firstAt = stretch.items.indexOf(first);
     stretch.items = stretch.items.filter((item) => item.is !== "widgets");
     for (const shelf of shelves) stretch.work.delete(shelf);
     if (turn.quiet) {
       stretch.items.push(merged);
+      stretch.work.add(merged);
+    } else if (compact) {
+      const insertAt = Math.min(Math.max(0, firstAt), stretch.items.length);
+      stretch.items.splice(insertAt, 0, merged);
       stretch.work.add(merged);
     } else {
       const insertAt = stretch.items.findIndex((item) => !stretch.work.has(item));

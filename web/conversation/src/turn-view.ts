@@ -5,7 +5,9 @@ import { GalleryView } from "./gallery.ts";
 import { Glimpses } from "./thumbnail-strip.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawMark, drawParts } from "./item-view.ts";
 import { PermissionView } from "./permission-view.ts";
-import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, isAsk, isDoingSomething, isMade, isPending, lead, picturesIn, runningNow, stretches, textsOf } from "./items.ts";
+import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, isAsk, isDoingSomething, isMade, isPending, picturesIn, runningNow, textsOf } from "./items.ts";
+import type { ConversationView } from "./proto.ts";
+import { presentation } from "./summary.ts";
 import { linked } from "./links.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView, messageReplyTo, replyOpening } from "./message-view.ts";
@@ -25,8 +27,8 @@ import * as words from "./formatters.ts";
 
 const saysItWorked = (turn: Turn, { work, settled }: Stretch) => work.size > 0 || (!settled && turn.state === "running");
 
-function wakes(turn: Turn, [first]: Stretch[]): ItemOf<"waited"> | null {
-  const last = lead(turn).at(-1);
+function wakes(turn: Turn, leadItems: Item[], [first]: Stretch[]): ItemOf<"waited"> | null {
+  const last = leadItems.at(-1);
   return first && last?.is === "waited" && saysItWorked(turn, first) ? last : null;
 }
 
@@ -57,7 +59,7 @@ export class TurnView {
 
   foldOver(seq: number): HTMLElement | null {
     const away = this.turn.items.find((item) => item.is === "away" && item.seq === seq);
-    const over = away && stretches(this.turn).find((stretch) => stretch.work.has(away));
+    const over = away && presentation(this.turn, this.#context.view).stretches.find((stretch) => stretch.work.has(away));
     return (over && this.#folds.get(`work ${over.key}`)?.el) ?? null;
   }
 
@@ -68,7 +70,7 @@ export class TurnView {
   reveal({ item, step }: Spot): HTMLElement {
     if (!item) return this.el;
     const { opened } = this.#context;
-    const work = stretches(this.turn).find((stretch) => stretch.work.has(item));
+    const work = presentation(this.turn, this.#context.view).stretches.find((stretch) => stretch.work.has(item));
     if (work) opened.add(`work ${work.key}`);
     if (step && item.is === "steps") openTo(step, shownSteps(item), opened);
     this.#draw(false);
@@ -141,9 +143,9 @@ export class TurnView {
   #draw(news: boolean) {
     const { turn } = this;
     const { opened } = this.#context;
-    const all = stretches(turn);
-    const woken = wakes(turn, all);
-    const nodes = lead(turn).flatMap((item) => (item === woken ? [] : [this.#item(item, false)]));
+    const { lead: leadItems, stretches: all } = presentation(turn, this.#context.view);
+    const woken = wakes(turn, leadItems, all);
+    const nodes = leadItems.flatMap((item) => (item === woken ? [] : [this.#item(item, false)]));
     const isOver = !!all.length && all.every((stretch) => stretch.settled);
     const folds = new Set<string>();
     const isLine = (node?: HTMLElement) => !!node?.classList.contains("line");
@@ -193,7 +195,7 @@ export class TurnView {
         if (isOver && item === lastWord(turn, all)) nodes.push(...this.#drawMade(news));
         const node = this.#item(item, news);
         node.classList.toggle("past", isWork && open && !stays);
-        node.classList.toggle("inside", isWork && !isAnswerGiven);
+        node.classList.toggle("inside", isWork && (this.#context.view === "summary" || !isAnswerGiven));
         isAnswerGiven ||= item === stretch.answer;
         if (!isWork && node.matches(".agent")) begun = false;
         if (item === stretch.answer) add(this.#stamp(stretch.answer));
@@ -496,7 +498,7 @@ class NowLine {
   }
 }
 
-export function guess(turn: Turn, width: number): number {
+export function guess(turn: Turn, width: number, view: ConversationView = "transcript"): number {
   const across = Math.max(20, width / 7.4);
   const quoted = (item: Item) =>
     20 * Math.ceil(words.asks(answersOf(item)?.question ?? "").length / across) +
@@ -506,8 +508,8 @@ export function guess(turn: Turn, width: number): number {
       if (block.type !== "text") return sum + 260;
       return sum + 24 * Math.ceil(block.text.length / across) + 14 * (block.text.split("\n").length - 1);
     }, 6 + quoted(item)) : item.is === "gallery" ? 144 : item.is === "card" ? 300 : item.is === "widgets" ? (item.entries.length > 1 ? 260 : 220) : item.is === "screen" ? 72 : item.is === "permission" ? 66 : item.is === "suggestions" ? 32 + 64 * item.all.length : isAnswered(item) ? 0 : 26;
-  const all = stretches(turn);
-  const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item) && !isPending(item))), ...all.flatMap(({ plan }) => plan ?? [])];
+  const { lead: leadItems, stretches: all } = presentation(turn, view);
+  const shown = [...leadItems, ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item) && !isPending(item))), ...all.flatMap(({ plan }) => plan ?? [])];
   const folds = all.filter((stretch) => saysItWorked(turn, stretch)).length;
   return shown.reduce((sum, item) => sum + text(item), 26 * folds + 18 * all.length + (turn.files.size || (turn.pr && !turn.card) ? 44 : 0) + (turn.card ? 60 : 0));
 }

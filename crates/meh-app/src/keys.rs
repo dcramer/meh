@@ -4,7 +4,8 @@ use crate::{
     ActualSize, ClearTerminal, CloseTabOrWindow, Complete, Confirm, Dismiss, Down, FindFile,
     FullScreen, GoIn, GoOut, Jump, MoveTab, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
     OpenSettings, Pick, PreviousTab, PreviousThread, Quit, ShowKeys, SubmitDialog, Talk,
-    ThreadAbove, ThreadBelow, ToggleSidePanel, ToggleSidebar, ToggleTerminal, Up, ZoomIn, ZoomOut,
+    ThreadAbove, ThreadBelow, ToggleConversationView, ToggleSidePanel, ToggleSidebar,
+    ToggleTerminal, Up, ZoomIn, ZoomOut,
 };
 #[cfg(target_os = "macos")]
 use crate::{CloseAll, Dictate, Hide, HideOthers, Minimize, MinimizeAll, ShowEmoji};
@@ -199,6 +200,7 @@ shortcuts! {
     ctrl "`" => ToggleTerminal, "Show or hide the terminal";
     main "b" => ToggleSidebar, "Show or hide the sidebar";
     anywhere "shift-b" => ToggleSidePanel, "Show or hide overview";
+    anywhere "shift-o" => ToggleConversationView, "Switch between summary and transcript";
     anywhere "shift-m" => MoveTab, "Move tab between right pane and top bar";
     anywhere "+" => ZoomIn, "Zoom in";
     anywhere "-" => ZoomOut, "Zoom out";
@@ -219,7 +221,7 @@ pub fn shortcut(pressed: &Keystroke) -> Option<Box<dyn Action>> {
 }
 
 pub fn is_allowed_from_extensions(action: &dyn Action) -> bool {
-    let allowed: [&dyn Action; 19] = [
+    let allowed: [&dyn Action; 20] = [
         &NewThread,
         &Jump,
         &FindFile,
@@ -232,6 +234,7 @@ pub fn is_allowed_from_extensions(action: &dyn Action) -> bool {
         &NextTab,
         &ToggleSidebar,
         &ToggleSidePanel,
+        &ToggleConversationView,
         &MoveTab,
         &ZoomIn,
         &ZoomOut,

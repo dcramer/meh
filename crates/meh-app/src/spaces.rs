@@ -232,6 +232,15 @@ impl Shell {
                 shell.go(At::Thread(thread), window, cx)
             })
         });
+        let space_transcript = self.hub.read(cx).prefs.space_transcript;
+        let view_label = if space_transcript {
+            "Show summary"
+        } else {
+            "Show transcript"
+        };
+        let view = Line::new(view_label, move |shell: &mut Self, _, cx| {
+            shell.set_space_transcript(!space_transcript, cx);
+        });
         let rename = Line::new("Rename", move |shell: &mut Self, window, cx| {
             shell.rename_space(space, &name, window, cx)
         });
@@ -263,6 +272,7 @@ impl Shell {
             })
         };
         let mut lines: Vec<_> = opens.into_iter().chain(marks).collect();
+        lines.push(view.by_key('v'));
         lines.extend([rename.by_key('r'), settings.by_key('s')]);
         lines.extend([copy.by_key('c'), beside.by_key('o'), Line::default()]);
         lines.extend(away.map(|away| away.by_key('a')));

@@ -52,6 +52,7 @@ pub struct Prefs {
     pub zoom: Option<u16>,
     pub system_less_motion: bool,
     pub finishes_quietly: bool,
+    pub space_transcript: bool,
     pub window: Window,
     pub thread: Option<ThreadId>,
     pub was_over: bool,

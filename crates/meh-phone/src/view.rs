@@ -236,19 +236,22 @@ fn thread_aloud(row: &sidebar::Row) -> String {
 
 const EMPTY_SPACE_PROMPT: &str = "What should we work on?";
 
-fn space(board: &ClientState, thread: ThreadId, now: u64) -> Option<Value> {
+fn space(board: &ClientState, thread: ThreadId, last: &Last, now: u64) -> Option<Value> {
     let index = &*board.index;
     let (id, its) = shown_space(index, thread)?;
     let start = board.space_start(thread);
     let start = start.filter(|_| !its.unavailable);
     let notice = start.as_ref();
     let notice = notice.and_then(|(_, start)| compose::space::notice(index, id, start, now));
+    let view = spaces::is_main_thread(index, thread)
+        .then(|| spaces::conversation_view(index, thread, last.space_transcript()));
     Some(json!({
         "where": spaces::where_it_is(index, its),
         "unavailable": spaces::why_unavailable(index, its),
         "has_begun": spaces::can_archive(index, its),
         "picks_its_model": start.is_some(),
         "notice": notice,
+        "view": view,
     }))
 }
 
@@ -463,7 +466,7 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                     "project_name": project_name(index, listed.target),
                     "project_icon": meh_client::icon_within(index, *id),
                     "project_tile": icons.tile(listed.target),
-                    "space": space(board, *id, now),
+                    "space": space(board, *id, last, now),
                     "worker": listed.worker,
                     "worker_name": compose::name(index, listed.worker),
                     "worker_icon": icon(index, listed.worker),
@@ -1320,5 +1323,90 @@ mod tests {
             },
         );
         assert_eq!(view["unpinned_pages_unread"], Value::Null);
+    }
+
+    #[test]
+    fn space_view_is_exposed_only_for_the_spaces_main_thread() {
+        let mut index = Index::default();
+        let owner = DeviceId::made_at(1);
+        let project = ProjectId::made_at(1);
+        let space = SpaceId::made_at(1);
+        let main_thread = ThreadId::made_at(1);
+        let subthread = ThreadId::made_at(2);
+        let project_thread = ThreadId::made_at(3);
+
+        index.spaces.insert(
+            space,
+            meh_link::api::SpaceSummary {
+                thread_id: main_thread,
+                owner_device_id: owner,
+                name: "Meh Spaces".into(),
+                group: None,
+                icon: None,
+                linked_projects: BTreeSet::new(),
+                inputs_rev: 0,
+                has_begun: true,
+                unavailable: false,
+                deleting: false,
+                memory_hash: None,
+                files_rev: 0,
+            },
+        );
+        let mut main = thread(project, "Meh Spaces", None, false);
+        main.target = ThreadTarget::Space(space);
+        index.threads.insert(main_thread, main);
+
+        let mut sub = thread(project, "Subthread", Some(main_thread), false);
+        sub.target = ThreadTarget::Space(space);
+        index.threads.insert(subthread, sub);
+
+        index.threads.insert(
+            project_thread,
+            thread(project, "Project thread", None, false),
+        );
+
+        let showing = sidebar::Showing::default();
+        let mut last = Last::default();
+        let built = |last: &Last| {
+            build(
+                &board(&index),
+                &Context {
+                    own: DeviceId::made_at(9),
+                    showing: &showing,
+                    page_project: None,
+                    last_project: None,
+                    history: None,
+                    in_browser: None,
+                    synced: true,
+                    disconnected: false,
+                    last,
+                },
+            )
+        };
+
+        let summary_view = built(&last);
+        assert_eq!(
+            summary_view["threads"][main_thread.to_string()]["space"]["view"],
+            "summary"
+        );
+        assert_eq!(
+            summary_view["threads"][subthread.to_string()]["space"]["view"],
+            Value::Null
+        );
+        assert_eq!(
+            summary_view["threads"][project_thread.to_string()]["space"],
+            Value::Null
+        );
+
+        last.set_space_transcript(true);
+        let transcript_view = built(&last);
+        assert_eq!(
+            transcript_view["threads"][main_thread.to_string()]["space"]["view"],
+            "transcript"
+        );
+        assert_eq!(
+            transcript_view["threads"][subthread.to_string()]["space"]["view"],
+            Value::Null
+        );
     }
 }

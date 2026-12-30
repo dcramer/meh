@@ -555,7 +555,7 @@ export class Turns {
         this.#skip(event, at);
         break;
       case "memory_changed":
-        this.#say({ key, is: "note", text: "Memory updated" }, at, this.#between(seq));
+        this.#say({ key, is: "note", text: "Memory updated", isMemory: true }, at, this.#between(seq));
         break;
       case "background":
         this.showBehind(event.tasks);

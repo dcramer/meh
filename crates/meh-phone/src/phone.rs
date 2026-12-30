@@ -72,7 +72,7 @@ use meh_client::{
     toasts::{Kind as ToastKind, Words as ToastWords},
     views::SharedDid,
     webview_inbound::{self, BlockRef},
-    webview_outbound::{Host, Platform},
+    webview_outbound::{ConversationView, Host, Platform},
 };
 use meh_client_mock::Mock;
 use meh_link::{
@@ -488,14 +488,16 @@ impl Actor {
         let copies = ThreadCache::ahead(&stores.local, EARLY);
         let (board, happened) = ClientState::new(stores);
         let fence = DomainProxy::raise();
-        let (page, came) = conversation(ear.clone(), copies.clone(), fence.gates());
+        let you = You::were_in(Last::load(session_state::file(&home)));
+        let (mut page, came) = conversation(ear.clone(), copies.clone(), fence.gates());
+        page.set_space_transcript(you.last().space_transcript());
         let html = ear.clone();
         let (done, finished) = unbounded_channel();
         let actor = Self {
             words: YourWords::default(),
             fence: Arc::new(Mutex::new(fence)),
             lock: Lock::load(lock::file(&home)),
-            you: You::were_in(Last::load(session_state::file(&home))),
+            you,
             told_new: None,
             large: None,
             attachments: Attachments::default(),
@@ -881,6 +883,8 @@ impl Actor {
         self.tell_each([usage, load, key].into_iter().flatten());
         self.tell_panel();
         self.page.set_up(&self.board, around(self.look));
+        self.page
+            .set_space_transcript(self.you.last().space_transcript());
         self.page.shows(&self.board);
         if let Some(large) = &mut self.large {
             large.page.set_up(&self.board, around(self.look));
@@ -1230,6 +1234,13 @@ impl Actor {
                 self.other_threads_open = open;
                 self.dirty = true;
             }
+            Ask::SetConversationView { view } => {
+                let space_transcript = view == ConversationView::Transcript;
+                self.you.set_space_transcript(space_transcript);
+                self.page.set_space_transcript(space_transcript);
+                self.page.shows(&self.board);
+                self.dirty = true;
+            }
             Ask::PageSaid {
                 said,
                 of,
@@ -1401,6 +1412,8 @@ impl Actor {
             Ask::Open { thread } => {
                 self.open_seq += 1;
                 self.you.opens(thread, self.page.thread(), now_ms());
+                self.page
+                    .set_space_transcript(self.you.last().space_transcript());
                 self.page.open(&self.board, thread, None);
                 self.waiting = None;
                 self.dirty = true;

@@ -15,6 +15,7 @@ struct Kept {
     is_covered: bool,
     left_ms: Option<u64>,
     used_ms: u64,
+    space_transcript: bool,
 }
 
 #[derive(Default)]
@@ -57,6 +58,18 @@ impl Last {
         self.kept.used_ms = now_ms;
     }
 
+    pub fn space_transcript(&self) -> bool {
+        self.kept.space_transcript
+    }
+
+    pub fn set_space_transcript(&mut self, on: bool) {
+        if self.kept.space_transcript == on {
+            return;
+        }
+        self.kept.space_transcript = on;
+        self.save();
+    }
+
     pub fn leaves(&mut self, index: &Index, open: Option<ThreadId>, is_covered: bool, now_ms: u64) {
         let thread = to_reopen(index, open, self.kept.thread);
         self.kept = Kept {
@@ -65,7 +78,12 @@ impl Last {
             is_covered,
             left_ms: Some(now_ms),
             used_ms: self.kept.used_ms,
+            space_transcript: self.kept.space_transcript,
         };
+        self.save();
+    }
+
+    fn save(&self) {
         let Some(file) = &self.file else { return };
         let kept = serde_json::to_vec(&self.kept).map_err(std::io::Error::other);
         if let Err(error) = kept.and_then(|kept| replace_private(file, &kept)) {
@@ -78,5 +96,27 @@ impl Last {
             let _ = std::fs::remove_file(file);
         }
         self.kept = Kept::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn space_transcript_persists_and_survives_leaves() {
+        let dir = meh_testing::TestDir::new();
+        let path = file(dir.as_path());
+        let mut last = Last::load(path.clone());
+        assert!(!last.space_transcript());
+
+        last.set_space_transcript(true);
+        assert!(Last::load(path.clone()).space_transcript());
+
+        last.leaves(&Index::default(), None, false, 1_000);
+        assert!(Last::load(path.clone()).space_transcript());
+
+        last.set_space_transcript(false);
+        assert!(!Last::load(path).space_transcript());
     }
 }

@@ -7,7 +7,8 @@ use crate::{
     CloseTabOrWindow, CloseWindow, Complete, Confirm, Dismiss, Down, FindFile, FullScreen, GoIn,
     GoOut, Jump, Minimize, MoveTab, NewThread, NextTab, NextThread, NextWaiting, OpenNth,
     OpenSettings, Pick, PreviousTab, PreviousThread, ShowKeys, Talk as TalkAction, ThreadAbove,
-    ThreadBelow, ToggleSidePanel, ToggleSidebar, ToggleTerminal, Up, ZoomWindow,
+    ThreadBelow, ToggleConversationView, ToggleSidePanel, ToggleSidebar, ToggleTerminal, Up,
+    ZoomWindow,
     activity::{ActivityEvent, ActivityView},
     app_state::{AppState, AppStateEvent, Status, hub},
     automations::{AutomationsEvent, AutomationsView},
@@ -16,6 +17,7 @@ use crate::{
     escape_key::EscapeKey,
     file_download::FileDownload,
     html_page::{HtmlView, HtmlViewEvent},
+    keys,
     mascot_peek::MascotPeek,
     motion::{News, pace},
     overlays::{Answer, Kind, Overlay, then},
@@ -34,8 +36,8 @@ use crate::{
     tips::Tips,
     titlebar,
     toasts::Toasts,
-    ui::{self, Holes, Spots, Weight, heading, sentence},
-    ui_inspector::{self, PageAt},
+    ui::{self, Holes, Ring, Spots, Weight, heading, sentence},
+    ui_inspector::{self, Named, PageAt},
     zoom,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -55,7 +57,7 @@ use meh_client::{
     empty_states::{Moment, say},
     link::{Asked, Link},
     sidebar::{self, Page, Showing, Way},
-    skills, stale_prompts,
+    skills, spaces, stale_prompts,
     tabs::{Key, local_port, root_of},
     thread_commands::ToThread,
     webview_inbound,
@@ -2097,45 +2099,164 @@ impl Shell {
             _ => return None,
         };
         let look = look(cx);
-        let title = self
-            .hub
-            .read(cx)
+        let hub = self.hub.read(cx);
+        let title = hub
             .index
             .threads
             .get(&thread)
             .map(|listed| listed.summary.title.trim().to_owned())
             .filter(|title| !title.is_empty());
+        let is_space_main = spaces::is_main_thread(&hub.index, thread);
+        let space_transcript = hub.prefs.space_transcript;
         let place = self
             .render_place(thread, cx)
             .map(IntoElement::into_any_element);
-        if title.is_none() && place.is_none() {
+        if title.is_none() && place.is_none() && !is_space_main {
             return None;
         }
+        let room = f32::from(self.room.get());
+        let compact_toggle = room > 0. && room < 540.;
+        let toggle = is_space_main
+            .then(|| self.render_conversation_view_toggle(space_transcript, compact_toggle, cx));
         Some(
             div()
                 .id("pane-info")
                 .flex()
                 .flex_none()
-                .flex_col()
-                .gap(px(3.))
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
                 .px(px(20.))
                 .pt(px(11.))
                 .pb(px(9.))
                 .border_b_1()
                 .border_color(look.line)
-                .children(title.map(|title| {
+                .child(
                     div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .text_size(px(15.))
-                        .line_height(px(20.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(look.text)
-                        .child(title)
-                }))
-                .children(place.map(|line| div().min_w_0().child(line)))
+                        .gap(px(3.))
+                        .children(title.map(|title| {
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(15.))
+                                .line_height(px(20.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(look.text)
+                                .child(title)
+                        }))
+                        .children(place.map(|line| div().min_w_0().child(line))),
+                )
+                .children(toggle)
                 .into_any_element(),
         )
+    }
+
+    fn render_conversation_view_toggle(
+        &self,
+        is_transcript: bool,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
+        let shortcut = keys::that(&ToggleConversationView);
+        let segment = |id: &'static str,
+                       icon_name: &'static str,
+                       label: &'static str,
+                       active: bool,
+                       next_transcript: bool,
+                       cx: &mut Context<Self>| {
+            let tip_text = if shortcut.is_empty() {
+                label.to_owned()
+            } else {
+                format!("{label} ({shortcut})")
+            };
+            div()
+                .id(id)
+                .role(gpui_kit::Role::Button)
+                .named(label)
+                .aria_selected(active)
+                .tab_index(0)
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .gap(px(5.))
+                .h(px(24.))
+                .when(compact, |el| el.w(px(26.)))
+                .when(!compact, |el| el.px(px(8.)))
+                .rounded(px(4.))
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .when(active, |el| el.bg(look.raise_2).text_color(look.text))
+                .when(!active, |el| {
+                    el.text_color(look.quiet)
+                        .hover(|style| style.text_color(look.text))
+                })
+                .active(|style| style.opacity(ui::PRESSED))
+                .ring(look.focus)
+                .tooltip(ui::tip(tip_text, &self.holes))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.set_space_transcript(next_transcript, cx);
+                }))
+                .child(ui::icon(icon_name).size(px(13.)).text_color(if active {
+                    look.text
+                } else {
+                    look.quiet
+                }))
+                .when(!compact, |el| el.child(label))
+        };
+        div()
+            .id("conversation-view-toggle")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(px(6.))
+            .bg(look.raise)
+            .child(segment(
+                "conversation-view-summary",
+                "view-summary",
+                "Summary",
+                !is_transcript,
+                false,
+                cx,
+            ))
+            .child(segment(
+                "conversation-view-transcript",
+                "view-transcript",
+                "Transcript",
+                is_transcript,
+                true,
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    pub(crate) fn set_space_transcript(&mut self, space_transcript: bool, cx: &mut Context<Self>) {
+        if self.hub.read(cx).prefs.space_transcript == space_transcript {
+            return;
+        }
+        self.hub.update(cx, |hub, cx| {
+            hub.remember(cx, |prefs| prefs.space_transcript = space_transcript);
+        });
+        self.page.update(cx, |page, cx| page.shows(cx));
+        cx.notify();
+    }
+
+    fn toggle_conversation_view(&mut self, cx: &mut Context<Self>) {
+        let At::Thread(thread) = self.at else { return };
+        let hub = self.hub.read(cx);
+        if !spaces::is_main_thread(&hub.index, thread) {
+            return;
+        }
+        let next = !hub.prefs.space_transcript;
+        self.set_space_transcript(next, cx);
     }
 
     fn render_note(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -2917,6 +3038,9 @@ impl Render for Shell {
             )
             .on_action(cx.listener(|shell, _: &ToggleSidePanel, window, cx| {
                 shell.toggle_side_panel(window, cx)
+            }))
+            .on_action(cx.listener(|shell, _: &ToggleConversationView, _, cx| {
+                shell.toggle_conversation_view(cx)
             }))
             .on_action(cx.listener(|shell, _: &MoveTab, window, cx| shell.move_tab(window, cx)))
             .on_action(

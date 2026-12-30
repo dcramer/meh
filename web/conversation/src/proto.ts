@@ -151,6 +151,8 @@ export type Comes =
   | { "is": "cleared" }
   | { "is": "failed" };
 
+export type ConversationView = "transcript" | "summary";
+
 export type CutOff = "meh" | "agent" | "unknown";
 
 export type Data = { "text": string } | { "base64": string } | { "blob": { id: Id, bytes: number, text?: boolean } };
@@ -562,7 +564,8 @@ export type Summary = {
 
 export type Tell =
   | { "tell": "start", token: string, host: Host, look: Look, pace: number, names: Names, onPanel: boolean }
-  | { "tell": "load", thread: Id, summary: Summary, events: Array<Event>, place: Place | null, sending: Array<Sending>, picturesHere: Array<string>, widgets?: Record<string, Widget> }
+  | { "tell": "load", thread: Id, summary: Summary, events: Array<Event>, place: Place | null, sending: Array<Sending>, picturesHere: Array<string>, widgets?: Record<string, Widget>, view?: ConversationView }
+  | { "tell": "viewMode", view: ConversationView }
   | { "tell": "only", thread: Id, hasExpired: boolean, at: BlockRef, block: Block, path?: string, beside?: Array<BesideBlock> }
   | { "tell": "gallery", thread: Id, hasExpired: boolean, pictures: Array<GalleryEntry>, at: number }
   | { "tell": "viewPictures", pictures: Array<GalleryEntry>, at: number }

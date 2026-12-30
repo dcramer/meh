@@ -85,6 +85,7 @@ actions!(
         OpenSettings,
         ToggleSidebar,
         ToggleSidePanel,
+        ToggleConversationView,
         MoveTab,
         Dismiss,
         NextWaiting,

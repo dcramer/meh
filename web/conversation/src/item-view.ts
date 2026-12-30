@@ -1,7 +1,7 @@
 import type { Frames } from "./cards/iframe-registry.ts";
 import type { Asking } from "./prompt.ts";
 import type { Asks, WholeSteps } from "./request-cache.ts";
-import type { ArtifactMessageOrigin, Block, BlockRef, GalleryItem, Names, PullRequest, Sender } from "./proto.ts";
+import type { ArtifactMessageOrigin, Block, BlockRef, ConversationView, GalleryItem, Names, PullRequest, Sender } from "./proto.ts";
 import { cardThatOpens, drawCard } from "./cards/card.ts";
 import { type IconName, el, icon, patch, setIcon } from "./dom.ts";
 import { drawFiles } from "./files.ts";
@@ -21,6 +21,7 @@ export interface ViewContext {
   readonly names: Names;
   readonly profile: string;
   readonly agent: string;
+  readonly view: ConversationView;
   readonly mood: words.Mood;
   readonly wholeSteps: WholeSteps;
   readonly wholeTurns: Asks<true>;

@@ -228,6 +228,18 @@ private fun TopBar(
                 if (pr != null) PullRequestNumber(pr)
             }
         }
+        val spaceView = space?.str("view").orEmpty()
+        if (spaceView.isNotEmpty()) {
+            val isTranscript = spaceView == "transcript"
+            IconButton(
+                if (isTranscript) "view-transcript" else "view-summary",
+                "Transcript",
+                isTranscript
+            ) {
+                focus.clearFocus()
+                gateway.ask("set_conversation_view", "view" to if (isTranscript) "summary" else "transcript")
+            }
+        }
         val isNew = gateway.hasSomethingNew(thread)
         Box {
             IconButton("layout-grid", if (isNew) "Overview, something new" else "Overview", trail.panel != null) {

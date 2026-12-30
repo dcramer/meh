@@ -48,6 +48,7 @@ impl Actor {
         self.project_icons.clear();
         let _ = std::fs::remove_file(self.home.join("folded.json"));
         self.you.forgets();
+        self.page.set_space_transcript(false);
         if self.mock.is_none()
             && let Err(error) = reporting::forget(&self.home)
         {
@@ -151,6 +152,7 @@ impl Actor {
         self.shut_out = AccessRevokedStore::memory();
         self.lock.turns_into(Lock::memory());
         self.you.remembers(Last::default());
+        self.page.set_space_transcript(false);
         self.board.swap_stores(Stores::memory());
         self.copies.moves_to(self.board.local());
         let link = mock.link(self.runtime.clone());
@@ -175,6 +177,8 @@ impl Actor {
         self.lock.turns_into(Lock::load(lock::file(&self.home)));
         self.you
             .remembers(Last::load(session_state::file(&self.home)));
+        self.page
+            .set_space_transcript(self.you.last().space_transcript());
         self.tell_drafts();
         self.set_standing(Standing::Unpaired);
         self.resume();

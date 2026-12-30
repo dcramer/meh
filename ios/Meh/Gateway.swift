@@ -139,6 +139,7 @@ struct SpaceInfo: Codable, Equatable, Sendable {
     let hasBegun: Bool
     let picksItsModel: Bool
     let notice: String?
+    let view: String?
 }
 
 struct ThreadInfo: Codable, Equatable, Sendable {
@@ -691,6 +692,10 @@ final class Gateway {
         var ask: [String: Any] = ["ask": "pin_page", "extension": id, "pinned": pinned]
         if let page { ask["page"] = page }
         tell(ask)
+    }
+
+    func setConversationView(_ view: String) {
+        tell(["ask": "set_conversation_view", "view": view])
     }
 
     func flushOutbox(for timeout: Duration) async -> Bool {

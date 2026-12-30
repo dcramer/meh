@@ -22,7 +22,7 @@ use crate::{
     permissions::{self, AwaitedSignInKind, AwaitedSignInRow, PermissionRow, PermissionStage},
     read_link,
     send_trace::SendTrace,
-    subthreads,
+    spaces, subthreads,
     task_output::Printed,
     theme::ThemePalette,
     thread_cache::{Copy, Mark, Now, OLDER_TURNS, Saves, ThreadCache, Which},
@@ -31,7 +31,8 @@ use crate::{
         self, About, BlockRef, FrameOf, GalleryItem, Heard, MediaIs, Opens, Place, WebviewCall,
     },
     webview_outbound::{
-        Answering, AppReply, BesideBlock, Comes, GalleryEntry, Host, WebviewMessage,
+        Answering, AppReply, BesideBlock, Comes, ConversationView, GalleryEntry, Host,
+        WebviewMessage,
     },
     workflow::WorkflowProgress,
 };
@@ -717,6 +718,8 @@ pub struct Conversation<V> {
     strip_height: f32,
     bottom_corners: (bool, bool),
     on_panel: bool,
+    space_transcript: bool,
+    conversation_view: ConversationView,
     number: Option<usize>,
     closable: bool,
     queues: bool,
@@ -836,6 +839,8 @@ impl<V: View> Conversation<V> {
             strip_height: 0.,
             bottom_corners: (true, true),
             on_panel: false,
+            space_transcript: false,
+            conversation_view: ConversationView::Transcript,
             number: None,
             closable: false,
             queues: false,
@@ -972,6 +977,24 @@ impl<V: View> Conversation<V> {
         if self.on_panel != on {
             self.on_panel = on;
             self.tell_on_panel();
+        }
+    }
+
+    pub fn conversation_view(&self) -> ConversationView {
+        self.conversation_view
+    }
+
+    pub fn set_space_transcript(&mut self, on: bool) {
+        self.space_transcript = on;
+    }
+
+    fn sync_conversation_view(&mut self, index: &Index, thread: ThreadId) {
+        let next = spaces::conversation_view(index, thread, self.space_transcript);
+        if self.conversation_view != next {
+            self.conversation_view = next;
+            if self.shown && self.only.is_none() && self.gallery.is_none() {
+                self.tell(&WebviewMessage::ViewMode { view: next });
+            }
         }
     }
 
@@ -1215,6 +1238,7 @@ impl<V: View> Conversation<V> {
             return;
         };
         let index = &board.index;
+        self.sync_conversation_view(index, thread);
         let listed = index.threads.get(&thread);
         let all = listed.into_iter();
         let all = all.flat_map(|listed| listed.summary.pull_requests());
@@ -2064,6 +2088,7 @@ impl<V: View> Conversation<V> {
         (self.closable, self.queues, self.starts) = (false, false, false);
         self.sends_when_stopped = false;
         self.strip_height = 0.;
+        self.conversation_view = ConversationView::Transcript;
         let copy = {
             let mut open = self.lock();
             open.addresses.clear();
@@ -2134,6 +2159,7 @@ impl<V: View> Conversation<V> {
                 sending: &open.sending.items(thread),
                 pictures_here: &here,
                 widgets: &copy.widgets,
+                view: self.conversation_view,
             };
             let script = self.ready.then(|| load.script()).flatten();
             (script, copy.events.len())

@@ -222,6 +222,18 @@ private fun Menu(gateway: Gateway, card: ThreadCard, acts: Acts, thread: String,
         val opens = gateway.state.rows("profiles").any { it.str("id") == info.str("profile") }
         CardLine(usagePage, usage, opens, enabled = opens, mark = { Icon("gauge", 18.dp) }) { card.go(usagePage) }
     }
+    val spaceView = info.obj("space")?.str("view").orEmpty()
+    if (spaceView.isNotEmpty()) {
+        val isTranscript = spaceView == "transcript"
+        CardLine(
+            "View",
+            if (isTranscript) "Transcript" else "Summary",
+            mark = { Icon(if (isTranscript) "view-transcript" else "view-summary", 18.dp) }
+        ) {
+            card.close()
+            gateway.ask("set_conversation_view", "view" to if (isTranscript) "summary" else "transcript")
+        }
+    }
     for (group in acts.on(thread, info)) {
         Line()
         for (one in group) CardLine(one.name, mark = { Icon(one.icon, 18.dp) }) {

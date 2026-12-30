@@ -21,9 +21,24 @@ use meh_proto::{
     pr_card_view::PrCardView,
     widget::Widget,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationView {
+    #[default]
+    Transcript,
+    Summary,
+}
+
+impl ConversationView {
+    pub fn is_default(&self) -> bool {
+        matches!(self, Self::Transcript)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -113,6 +128,12 @@ pub enum WebviewMessage<'a> {
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         #[cfg_attr(test, ts(optional, type = "Record<string, Widget>"))]
         widgets: &'a BTreeMap<u64, Widget>,
+        #[serde(default, skip_serializing_if = "ConversationView::is_default")]
+        #[cfg_attr(test, ts(optional, as = "Option<ConversationView>"))]
+        view: ConversationView,
+    },
+    ViewMode {
+        view: ConversationView,
     },
     Only {
         thread: ThreadId,
