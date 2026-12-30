@@ -35,7 +35,7 @@ const ICON_TILE: Pixels = px(20.);
 const AROUND_WORDS: Pixels = px(7.);
 const TITLE: Pixels = px(20.);
 const MORE: Pixels = px(22.);
-const NEW_SPACE_ICON: &str = "layers";
+const NEW_SPACE_ICON: &str = "layers-plus";
 
 #[derive(Clone)]
 struct Dragged {
@@ -204,25 +204,23 @@ impl Shell {
             .child(list);
         let show_horizon =
             !matches!(self.at, At::New(_)) && f32::from(window.viewport_size().height) >= 560.;
-        let top_actions = if can_create_a_space {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .child(
-                    compact_action("new", "square-pen", "New thread", new, cx)
-                        .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx))),
-                )
-                .child(
-                    compact_action("new-space", NEW_SPACE_ICON, "New space", false, cx)
-                        .on_click(cx.listener(|shell, _, window, cx| shell.new_space(window, cx))),
-                )
-        } else {
-            div().flex().flex_col().gap(BETWEEN).child(
+        let top_actions = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .child(
                 line("new", "square-pen", "New thread", "", new, cx)
+                    .flex_1()
+                    .min_w_0()
                     .on_click(cx.listener(|shell, _, window, cx| shell.new_thread(window, cx))),
             )
-        };
+            .when(can_create_a_space, |row| {
+                row.child(
+                    ui::icon_button("new-space", NEW_SPACE_ICON, "New space", &self.holes, cx)
+                        .size(LINE)
+                        .on_click(cx.listener(|shell, _, window, cx| shell.new_space(window, cx))),
+                )
+            });
         frame
             .child(
                 div()
@@ -1002,35 +1000,6 @@ impl Shell {
         let archive = then(move |shell, window, cx| shell.put_away(archives, window, cx));
         self.confirm(asks.title, asks.text, asks.button, archive, window, cx);
     }
-}
-
-fn compact_action(
-    id: impl Into<ElementId>,
-    icon: &'static str,
-    title: impl Into<SharedString>,
-    on: bool,
-    cx: &App,
-) -> Stateful<Div> {
-    let (look, title) = (look(cx), title.into());
-    div()
-        .id(id)
-        .role(Role::Button)
-        .named(title.clone())
-        .tab_index(0)
-        .flex()
-        .flex_1()
-        .min_w_0()
-        .items_center()
-        .gap(px(6.))
-        .h(LINE)
-        .px(px(7.))
-        .rounded(px(6.))
-        .cursor_pointer()
-        .text_color(if on { look.text } else { look.quiet })
-        .lit(on.then_some(look.pick), look.hover)
-        .ring(look.focus)
-        .child(ui::icon(icon).size(px(15.)).text_color(look.quiet))
-        .child(div().min_w_0().truncate().child(title))
 }
 
 fn line(
