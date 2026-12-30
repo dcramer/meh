@@ -196,6 +196,17 @@ fn keep_to_what_a_plan_takes(listed: &mut Value) {
         if has_helpers_that_message_each_other(model) {
             model["multi_agent_version"] = json!("v1");
         }
+        strip_unsupported_input_modalities(model);
+    }
+}
+
+fn strip_unsupported_input_modalities(model: &mut Value) {
+    if let Some(modalities) = model["input_modalities"].as_array_mut() {
+        modalities.retain(|modality| {
+            modality
+                .as_str()
+                .is_some_and(|kind| ["text", "image", "file"].contains(&kind))
+        });
     }
 }
 
@@ -278,11 +289,43 @@ mod tests {
         assert_eq!(json!(kept), json!(["v1", "v1", "v1", "disabled", null]));
     }
 
+    #[test]
+    fn no_model_takes_input_modalities_a_plan_refuses() {
+        let mut listed = json!({"models": [
+            {"slug": "astra", "input_modalities": ["text", "image", "audio"]},
+            {"slug": "video", "input_modalities": ["text", "image", "audio", "video"]},
+            {"slug": "files", "input_modalities": ["text", "image", "file"]},
+            {"slug": "plain", "input_modalities": ["text", "image"]},
+            {"slug": "unsaid"},
+        ]});
+        keep_to_what_a_plan_takes(&mut listed);
+        let kept: Vec<_> = listed["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|model| &model["input_modalities"])
+            .collect();
+        assert_eq!(
+            json!(kept),
+            json!([
+                ["text", "image"],
+                ["text", "image"],
+                ["text", "image", "file"],
+                ["text", "image"],
+                null,
+            ])
+        );
+    }
+
     #[tokio::test]
     async fn a_list_an_older_meh_saved_is_kept_to_what_a_plan_takes() {
         let home = meh_testing::TestDir::new();
         let file = models_file(&home, "0.180.0");
-        let saved = json!({"models": [{"slug": "a", "multi_agent_version": "v2"}]});
+        let saved = json!({"models": [{
+            "slug": "a",
+            "multi_agent_version": "v2",
+            "input_modalities": ["text", "image", "audio"],
+        }]});
         let prepared = async || {
             let codex = Path::new("isnt-asked");
             let api = "https://isnt.asked";
@@ -296,6 +339,10 @@ mod tests {
             prepared().await.unwrap();
             let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
             assert_eq!(kept["models"][0]["multi_agent_version"], "v1");
+            assert_eq!(
+                kept["models"][0]["input_modalities"],
+                json!(["text", "image"])
+            );
         }
         let before = std::fs::metadata(&file).unwrap().modified().unwrap();
         prepared().await.unwrap();

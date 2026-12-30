@@ -17,6 +17,7 @@ const GETS_EVERY_TOOL_ON_A_PLAN: &str = "gpt-5.5";
 const ASKS: &str = "Go /ship, then $look";
 const GO: &str = "Go $acme-skills:ship, then $look";
 const GET_HELP: &str = "Get help";
+const GET_AUDIO: &str = "Get audio";
 const HELPS: &str = "Look around";
 const RUNS: [&str; 2] = ["echo port $PORT", "git status --short"];
 
@@ -82,6 +83,18 @@ async fn try_with(plan: bool) {
                 None => Does::Says("No helper started.".to_owned()),
             }),
             Box::new(|_| Does::Says("It helped.".to_owned())),
+        ],
+    );
+    bench.mind().plans(
+        GET_AUDIO,
+        vec![
+            Box::new(|_| {
+                Does::uses(
+                    "mcp__meh__user_notify",
+                    json!({"message": "clip", "audio": true}),
+                )
+            }),
+            Box::new(|_| Does::Says("Heard it.".to_owned())),
         ],
     );
     let (agents, worker) = bench.start();
@@ -160,7 +173,10 @@ async fn try_with(plan: bool) {
     let mut kinds = BTreeMap::new();
     for about in catalogue["models"].as_array().unwrap() {
         if about["visibility"] == "list" {
-            let kind = format!("{} {}", about["tool_mode"], about["multi_agent_version"]);
+            let kind = format!(
+                "{} {} {}",
+                about["tool_mode"], about["multi_agent_version"], about["input_modalities"]
+            );
             kinds.insert(kind, about["slug"].as_str().unwrap().to_owned());
         }
     }
@@ -187,6 +203,8 @@ async fn try_with(plan: bool) {
         );
         assert_allowed(&asked);
         if plan {
+            bench.say(&worker, thread, GET_AUDIO).await;
+            assert_eq!(ends(&mut updates).await, TurnEnd::Finished, "{name}");
             bench.say(&worker, thread, GET_HELP).await;
             assert_eq!(ends(&mut updates).await, TurnEnd::Finished, "{name}");
             bench.say(&worker, thread, "Go on").await;
@@ -283,6 +301,14 @@ fn assert_allowed(asked: &[Value]) {
                 "custom_tool_call_output",
             ];
             assert!(fine.contains(&kind), "{}: {item}", asked["model"]);
+            let parts = item["content"]
+                .as_array()
+                .or_else(|| item["output"].as_array());
+            for part in parts.into_iter().flatten() {
+                let kind = part["type"].as_str().unwrap_or_default();
+                let fine = ["input_text", "output_text", "input_image", "input_file"];
+                assert!(fine.contains(&kind), "{}: {item}", asked["model"]);
+            }
         }
         let later = input.filter(|item| item["type"] == "additional_tools");
         for tools in later.chain([asked]) {

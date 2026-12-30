@@ -80,7 +80,10 @@ impl Meh {
 impl SessionSetup for Meh {
     fn tools(&self, _: &dyn meh_harness::OnDevice) -> Value {
         json!([{"name": "user_notify", "description": "Leave a note",
-            "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}}}}])
+        "inputSchema": {"type": "object", "properties": {
+            "message": {"type": "string"},
+            "audio": {"type": "boolean"}
+        }}}])
     }
     fn servers(&self, _: ThreadId) -> Vec<String> {
         vec![meh_link::servers::CONNECTORS.to_owned()]
@@ -158,7 +161,11 @@ impl HostCall for Meh {
         name: String,
         arguments: Value,
     ) -> Work<Value> {
+        let mut content = vec![json!({"type": "text", "text": "Noted for the person."})];
+        if arguments["audio"] == true {
+            content.push(json!({"type": "audio", "mimeType": "audio/wav", "data": "UklGRg=="}));
+        }
         self.0.lock().unwrap().push((thread, name, arguments));
-        Box::pin(async { json!({"content": [{"type": "text", "text": "Noted for the person."}]}) })
+        Box::pin(async move { json!({"content": content}) })
     }
 }
