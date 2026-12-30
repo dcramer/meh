@@ -59,9 +59,11 @@ pub struct ArtifactEntry {
     pub diagnostics: Vec<ArtifactDiagnostic>,
     pub pending: Vec<PendingArtifactMutation>,
     pub in_flight: Option<String>,
+    pub in_flight_owner: Option<u64>,
     pub conflict_reason: Option<String>,
     pub deleted: bool,
-    pub subscription_generation: u64,
+    pub next_subscription_id: u64,
+    pub active_subscriptions: BTreeSet<u64>,
 }
 
 impl Default for ArtifactEntry {
@@ -76,9 +78,11 @@ impl Default for ArtifactEntry {
             diagnostics: Vec::new(),
             pending: Vec::new(),
             in_flight: None,
+            in_flight_owner: None,
             conflict_reason: None,
             deleted: false,
-            subscription_generation: 0,
+            next_subscription_id: 0,
+            active_subscriptions: BTreeSet::new(),
         }
     }
 }
@@ -330,25 +334,33 @@ impl ArtifactStore {
         }
     }
 
-    pub fn next_subscription_generation(
-        &mut self,
-        gateway: DeviceId,
-        artifact: LivingArtifactId,
-    ) -> u64 {
+    pub fn subscribe(&mut self, gateway: DeviceId, artifact: LivingArtifactId) -> u64 {
         let entry = self.ensure_entry(gateway, artifact);
-        entry.subscription_generation = entry.subscription_generation.saturating_add(1);
-        entry.subscription_generation
+        entry.next_subscription_id = entry.next_subscription_id.saturating_add(1);
+        let id = entry.next_subscription_id;
+        entry.active_subscriptions.insert(id);
+        id
+    }
+
+    pub fn unsubscribe(&mut self, gateway: DeviceId, artifact: LivingArtifactId, id: u64) {
+        if let Some(entry) = self.entries.get_mut(&(gateway, artifact)) {
+            entry.active_subscriptions.remove(&id);
+            if entry.in_flight_owner == Some(id) {
+                entry.in_flight = None;
+                entry.in_flight_owner = None;
+            }
+        }
     }
 
     pub fn apply_event(
         &mut self,
         gateway: DeviceId,
         artifact: LivingArtifactId,
-        generation: u64,
+        subscription_id: u64,
         event: LivingArtifactEvent,
     ) -> ApplyEventResult {
         let entry = self.ensure_entry(gateway, artifact);
-        if generation != entry.subscription_generation {
+        if !entry.active_subscriptions.contains(&subscription_id) {
             return ApplyEventResult::StaleSubscription;
         }
         match event {
@@ -487,6 +499,7 @@ impl ArtifactStore {
         &mut self,
         gateway: DeviceId,
         artifact: LivingArtifactId,
+        owner: Option<u64>,
     ) -> Option<StateMutation> {
         let entry = self.entries.get_mut(&(gateway, artifact))?;
         if entry.deleted || entry.in_flight.is_some() || entry.conflict_reason.is_some() {
@@ -509,13 +522,22 @@ impl ArtifactStore {
             ops: first.ops.clone(),
         };
         entry.in_flight = Some(first.operation_id.clone());
+        entry.in_flight_owner = owner;
         let _ = self.persist_pending(gateway, artifact);
         Some(mutation)
     }
 
-    pub fn release_in_flight(&mut self, gateway: DeviceId, artifact: LivingArtifactId) {
-        if let Some(entry) = self.entries.get_mut(&(gateway, artifact)) {
+    pub fn release_in_flight(
+        &mut self,
+        gateway: DeviceId,
+        artifact: LivingArtifactId,
+        owner: Option<u64>,
+    ) {
+        if let Some(entry) = self.entries.get_mut(&(gateway, artifact))
+            && (owner.is_none() || entry.in_flight_owner == owner)
+        {
             entry.in_flight = None;
+            entry.in_flight_owner = None;
         }
     }
 
@@ -529,6 +551,7 @@ impl ArtifactStore {
             && entry.in_flight.as_deref() == Some(operation_id)
         {
             entry.in_flight = None;
+            entry.in_flight_owner = None;
         }
     }
 
@@ -542,6 +565,7 @@ impl ArtifactStore {
         if let Some(entry) = self.entries.get_mut(&(gateway, artifact)) {
             if entry.in_flight.as_deref() == Some(operation_id) {
                 entry.in_flight = None;
+                entry.in_flight_owner = None;
             }
             entry.conflict_reason = Some(reason);
         }
@@ -780,7 +804,7 @@ mod tests {
         let art = LivingArtifactId::made_at(2);
 
         let mut store = ArtifactStore::on_disk(dir.join("cache"), dir.join("data"));
-        let generation = store.next_subscription_generation(gw, art);
+        let generation = store.subscribe(gw, art);
         store.apply_event(
             gw,
             art,
@@ -802,10 +826,16 @@ mod tests {
                 }],
             )
             .unwrap();
-        let first = store.next_mutation_to_send(gw, art).unwrap();
+        let first = store
+            .next_mutation_to_send(gw, art, Some(generation))
+            .unwrap();
         assert_eq!(first.base_state_rev, 1);
         assert_eq!(first.base_content_version, Some(2));
-        assert!(store.next_mutation_to_send(gw, art).is_none());
+        assert!(
+            store
+                .next_mutation_to_send(gw, art, Some(generation))
+                .is_none()
+        );
 
         store
             .enqueue_mutation(
@@ -834,7 +864,9 @@ mod tests {
         );
 
         store.finish_mutation_transport_error(gw, art, &first.operation_id);
-        let retry = store.next_mutation_to_send(gw, art).unwrap();
+        let retry = store
+            .next_mutation_to_send(gw, art, Some(generation))
+            .unwrap();
         assert_eq!(retry.operation_id, first.operation_id);
 
         store.finish_mutation_outcome(
@@ -850,7 +882,11 @@ mod tests {
             },
         );
         assert!(store.entry(gw, art).unwrap().conflict().is_some());
-        assert!(store.next_mutation_to_send(gw, art).is_none());
+        assert!(
+            store
+                .next_mutation_to_send(gw, art, Some(generation))
+                .is_none()
+        );
 
         let mut reloaded = ArtifactStore::on_disk(dir.join("cache"), dir.join("data"));
         let entry = reloaded.ensure_entry(gw, art);
@@ -859,7 +895,7 @@ mod tests {
 
         reloaded.resolve_retry_mine(gw, art).unwrap();
         assert!(reloaded.entry(gw, art).unwrap().conflict().is_none());
-        let replayed = reloaded.next_mutation_to_send(gw, art).unwrap();
+        let replayed = reloaded.next_mutation_to_send(gw, art, None).unwrap();
         assert_ne!(replayed.operation_id, first.operation_id);
 
         reloaded.resolve_use_latest(gw, art);
@@ -873,7 +909,7 @@ mod tests {
         let art = LivingArtifactId::made_at(9);
 
         let mut store = ArtifactStore::on_disk(dir.join("cache"), dir.join("data"));
-        let generation = store.next_subscription_generation(gw, art);
+        let generation = store.subscribe(gw, art);
         store.apply_event(
             gw,
             art,
@@ -894,7 +930,9 @@ mod tests {
                 }],
             )
             .unwrap();
-        let first = store.next_mutation_to_send(gw, art).unwrap();
+        let first = store
+            .next_mutation_to_send(gw, art, Some(generation))
+            .unwrap();
         store.finish_mutation_transport_error(gw, art, &first.operation_id);
 
         store
@@ -924,7 +962,7 @@ mod tests {
         let gw = DeviceId::made_at(1);
         let art = LivingArtifactId::made_at(10);
         let mut store = ArtifactStore::memory();
-        let generation = store.next_subscription_generation(gw, art);
+        let generation = store.subscribe(gw, art);
         store.apply_event(
             gw,
             art,
@@ -945,7 +983,9 @@ mod tests {
                 }],
             )
             .unwrap();
-        let first = store.next_mutation_to_send(gw, art).unwrap();
+        let first = store
+            .next_mutation_to_send(gw, art, Some(generation))
+            .unwrap();
         store
             .enqueue_mutation(
                 gw,
@@ -1032,7 +1072,7 @@ mod tests {
 
         let gw = DeviceId::made_at(1);
         let art = LivingArtifactId::made_at(3);
-        let generation = fresh.next_subscription_generation(gw, art);
+        let generation = fresh.subscribe(gw, art);
         fresh.apply_event(
             gw,
             art,
@@ -1070,5 +1110,93 @@ mod tests {
         };
         assert!(restored.state_changed);
         assert_eq!(fresh.entry(gw, art).unwrap().confirmed_rev, 2);
+    }
+
+    #[test]
+    fn two_views_share_artifact_events_and_isolate_in_flight_ownership() {
+        let gw = DeviceId::made_at(1);
+        let art = LivingArtifactId::made_at(11);
+        let mut store = ArtifactStore::memory();
+        let view_a = store.subscribe(gw, art);
+        let view_b = store.subscribe(gw, art);
+        assert_ne!(view_a, view_b);
+
+        assert!(matches!(
+            store.apply_event(
+                gw,
+                art,
+                view_a,
+                LivingArtifactEvent::Snapshot {
+                    summary: sample_summary(art, 1, 1),
+                    state: json!({"n": 1}),
+                    diagnostics: vec![],
+                }
+            ),
+            ApplyEventResult::Applied(_)
+        ));
+        assert!(matches!(
+            store.apply_event(
+                gw,
+                art,
+                view_b,
+                LivingArtifactEvent::StateUpdated {
+                    state_rev: 2,
+                    state_schema_version: 1,
+                    state: json!({"n": 2}),
+                }
+            ),
+            ApplyEventResult::Applied(_)
+        ));
+
+        store
+            .enqueue_mutation(
+                gw,
+                art,
+                vec![StateOp::Set {
+                    path: vec!["n".into()],
+                    value: json!(3),
+                }],
+            )
+            .unwrap();
+        let sent = store.next_mutation_to_send(gw, art, Some(view_b)).unwrap();
+        assert_eq!(
+            store.entry(gw, art).unwrap().in_flight.as_deref(),
+            Some(sent.operation_id.as_str())
+        );
+
+        store.unsubscribe(gw, art, view_a);
+        assert_eq!(
+            store.entry(gw, art).unwrap().in_flight.as_deref(),
+            Some(sent.operation_id.as_str())
+        );
+        assert_eq!(
+            store.apply_event(
+                gw,
+                art,
+                view_a,
+                LivingArtifactEvent::StateUpdated {
+                    state_rev: 3,
+                    state_schema_version: 1,
+                    state: json!({"n": 3}),
+                }
+            ),
+            ApplyEventResult::StaleSubscription
+        );
+        assert!(matches!(
+            store.apply_event(
+                gw,
+                art,
+                view_b,
+                LivingArtifactEvent::StateUpdated {
+                    state_rev: 3,
+                    state_schema_version: 1,
+                    state: json!({"n": 3}),
+                }
+            ),
+            ApplyEventResult::Applied(_)
+        ));
+
+        store.unsubscribe(gw, art, view_b);
+        assert!(store.entry(gw, art).unwrap().in_flight.is_none());
     }
 }

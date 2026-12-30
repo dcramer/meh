@@ -117,20 +117,26 @@ fn artifact_asset_url(rel: &str) -> Result<String, String> {
     Ok(url.into())
 }
 
-fn artifact_bridge_script(state: &Value, look: &Value) -> String {
+fn artifact_bridge_script(state: &Value, is_dark: bool) -> String {
     let safe_json = |value: &Value| {
         serde_json::to_string(value)
             .unwrap_or_else(|_| "{}".to_owned())
             .replace("</", "<\\/")
     };
     let state_json = safe_json(state);
-    let theme_json = safe_json(look);
+    let theme_name = if is_dark { "dark" } else { "light" };
     format!(
         "<script>(function(){{\
         let _state={state_json};\
-        const _listeners=new Set();\
+        let _rev=0;\
+        const _theme='{theme_name}';\
+        const _platform='desktop';\
+        const _watchers=new Set();\
+        const _ctxWatchers=new Set();\
         const _bad=new Set(['__proto__','constructor','prototype']);\
         function _clone(v){{return JSON.parse(JSON.stringify(v));}}\
+        function _meta(){{return {{rev:_rev,schemaVersion:1,pending:0,hasConflict:false}};}}\
+        function _notify(){{for(const fn of _watchers){{try{{fn(_clone(_state),_meta());}}catch(_e){{}}}}}}\
         function _apply(ops){{\
           let next=_clone(_state&&typeof _state==='object'&&!Array.isArray(_state)?_state:{{}});\
           for(const op of Array.isArray(ops)?ops:[]){left}\
@@ -148,21 +154,42 @@ fn artifact_bridge_script(state: &Value, look: &Value) -> String {
             else if(op.op==='merge'&&op.value&&typeof op.value==='object'&&!Array.isArray(op.value))cur[leaf]=Object.assign({{}},cur[leaf]&&typeof cur[leaf]==='object'&&!Array.isArray(cur[leaf])?cur[leaf]:{{}},_clone(op.value));\
           {right}\
           _state=next;\
-          for(const fn of _listeners){{try{{fn(_clone(_state));}}catch(_e){{}}}}\
+          _rev+=1;\
+          _notify();\
           return _clone(_state);\
         }}\
-        window.meh=Object.freeze({{\
-          state:Object.freeze({{\
-            get:()=>_clone(_state),\
-            mutate:(ops)=>Promise.resolve(_apply(ops)),\
-            onChange:(fn)=>{{if(typeof fn==='function')_listeners.add(fn);return()=>_listeners.delete(fn);}}\
-          }}),\
+        function _diff(a,b,prefix){{\
+          const ops=[];\
+          const keys=new Set([...Object.keys(a||{{}}),...Object.keys(b||{{}})]);\
+          for(const k of keys){{\
+            if(_bad.has(k))continue;\
+            const p=prefix.concat([k]);\
+            const ha=Object.prototype.hasOwnProperty.call(a,k);\
+            const hb=Object.prototype.hasOwnProperty.call(b,k);\
+            if(!hb)ops.push({{op:'delete',path:p}});\
+            else if(!ha)ops.push({{op:'set',path:p,value:b[k]}});\
+            else if(JSON.stringify(a[k])!==JSON.stringify(b[k])){{\
+              if(a[k]&&b[k]&&typeof a[k]==='object'&&typeof b[k]==='object'&&!Array.isArray(a[k])&&!Array.isArray(b[k]))ops.push(..._diff(a[k],b[k],p));\
+              else ops.push({{op:'set',path:p,value:b[k]}});\
+            }}\
+          }}\
+          return ops;\
+        }}\
+        const _meh={{\
+          state:{{get value(){{return _clone(_state);}},get pending(){{return 0;}},get rev(){{return _rev;}},get hasConflict(){{return false;}},\
+            async get(){{return _clone(_state);}},\
+            watch(fn){{if(typeof fn!=='function')return()=>{{}};_watchers.add(fn);try{{fn(_clone(_state),_meta());}}catch(_e){{}}return()=>_watchers.delete(fn);}},\
+            mutate(ops){{if(!Array.isArray(ops)||!ops.length)return Promise.resolve();return Promise.resolve(_apply(ops));}},\
+            change(fn){{if(typeof fn!=='function')return Promise.reject(new Error('change requires a function'));const before=_clone(_state);const draft=_clone(_state);fn(draft);const ops=_diff(before,draft,[]);return ops.length?_meh.state.mutate(ops):Promise.resolve();}}\
+          }},\
           send:()=>Promise.resolve({{sent:false,preview:true}}),\
           copy:()=>Promise.resolve(),\
           download:()=>Promise.resolve(),\
-          theme:{theme_json},\
-          platform:'desktop'\
-        }});\
+          get theme(){{return _theme;}},\
+          get platform(){{return _platform;}},\
+          on_context(fn){{if(typeof fn!=='function')return()=>{{}};_ctxWatchers.add(fn);try{{fn({{theme:_theme,platform:_platform}});}}catch(_e){{}}return()=>_ctxWatchers.delete(fn);}}\
+        }};\
+        Object.defineProperty(window,'meh',{{value:Object.freeze(_meh),configurable:false,writable:false}});\
         }})();</script>",
         left = "{",
         right = "}"
@@ -391,7 +418,7 @@ impl Chrome {
             .get(meh_proto::living_artifact::INDEX_HTML)
             .ok_or_else(|| "artifact bundle is missing index.html".to_owned())?;
         let index_html = String::from_utf8_lossy(index_bytes);
-        let bridge = artifact_bridge_script(&bundle.state, look);
+        let bridge = artifact_bridge_script(&bundle.state, bundle.is_dark);
         let combined = format!("{BEFORE}{bridge}{index_html}");
         let mut address = url::Url::parse(ARTIFACT_ORIGIN).map_err(error_string)?;
         address.set_fragment(Some(&encoded(&look.to_string())));
@@ -802,5 +829,17 @@ mod tests {
             "the page wasn't drawn within 20 s. Chrome took 17.2 s to start, and was still waiting for \
              the page to load"
         );
+    }
+
+    #[test]
+    fn artifact_check_bridge_matches_runtime_api() {
+        let script = artifact_bridge_script(&json!({"count": 1}), true);
+        assert!(script.contains("get value()"));
+        assert!(script.contains("async get()"));
+        assert!(script.contains("watch(fn)"));
+        assert!(script.contains("change(fn)"));
+        assert!(script.contains("on_context(fn)"));
+        assert!(script.contains("const _theme='dark'"));
+        assert!(!script.contains("onChange"));
     }
 }

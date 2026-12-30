@@ -38,9 +38,16 @@ impl Actor {
         if let Some((_, artifact)) = self.artifact.active()
             && let Some(gateway) = self.board.link.as_ref().map(|l| l.paired().gateway)
         {
-            self.board
-                .artifacts_mut()
-                .release_in_flight(gateway, artifact);
+            let sub_id = self.artifact.follow_generation();
+            if sub_id > 0 {
+                self.board
+                    .artifacts_mut()
+                    .unsubscribe(gateway, artifact, sub_id);
+            } else {
+                self.board
+                    .artifacts_mut()
+                    .release_in_flight(gateway, artifact, None);
+            }
         }
         self.artifact.close();
         self.tell_artifact();
@@ -97,10 +104,13 @@ impl Actor {
             return;
         };
         let gateway = link.paired().gateway;
-        let generation = self
-            .board
-            .artifacts_mut()
-            .next_subscription_generation(gateway, artifact);
+        let prev_sub = self.artifact.follow_generation();
+        if prev_sub > 0 {
+            self.board
+                .artifacts_mut()
+                .unsubscribe(gateway, artifact, prev_sub);
+        }
+        let generation = self.board.artifacts_mut().subscribe(gateway, artifact);
         self.artifact.set_follow_generation(generation);
         let mut following = link.follow_living_artifact(artifact);
         let done = self.done.clone();
@@ -130,10 +140,14 @@ impl Actor {
             return;
         };
         let gateway = link.paired().gateway;
+        let owner = {
+            let id = self.artifact.follow_generation();
+            (id > 0).then_some(id)
+        };
         let Some(mutation) = self
             .board
             .artifacts_mut()
-            .next_mutation_to_send(gateway, artifact)
+            .next_mutation_to_send(gateway, artifact, owner)
         else {
             return;
         };

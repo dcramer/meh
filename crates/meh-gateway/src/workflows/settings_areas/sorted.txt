@@ -205,6 +205,7 @@ A thread's own
   SayTried
   SearchThreads
   SearchTitles
+  SendArtifactMessage
   SendMessage
   SendPaused
   SendToSpace

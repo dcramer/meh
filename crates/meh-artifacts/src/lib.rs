@@ -37,11 +37,13 @@ pub const SERVER_NAME: &str = meh_link::servers::ARTIFACTS;
 
 const INSTRUCTIONS: &str = "Artifact tools in meh. Artifacts are interactive HTML/JS/CSS apps and \
 dashboards stored on the gateway with persistent shared JSON state.\n\n\
-Runtime bridge (`window.meh`): `meh.state.get()` returns the current state object, \
-`meh.state.mutate(ops)` applies optimistic state patches, `meh.state.onChange(fn)` subscribes to \
-live updates, `meh.send(text, { context })` sends a user-initiated message back to the thread, \
-`meh.copy(text)` copies text, `meh.download(name, data, mime)` saves a file, and `meh.theme` / \
-`meh.platform` expose theme colors and platform.\n\n\
+Runtime bridge (`window.meh`): `meh.state.value` (sync getter) and `await meh.state.get()` (async) \
+return the current state object, `meh.state.watch(fn)` invokes `fn(state, meta)` immediately and \
+on live updates (returning an unsubscribe function), `meh.state.mutate(ops)` and \
+`meh.state.change(draft => ...)` apply optimistic state patches, `meh.send(value, { label })` \
+prefills a user-initiated message back to the thread, `meh.copy(text)` copies text, \
+`meh.download(data, name)` saves a file, and `meh.theme` (`'dark' | 'light'`), `meh.platform`, \
+and `meh.on_context(fn)` expose theme and platform.\n\n\
 Multi-file bundles support co-located relative imports (`./app.js`, `./styles.css`) inside the \
 artifact without accessing local files. Workflow: build with `artifact_create` (from `html`, \
 inline `files`, or a workspace `source_path`), verify layout and console output with \

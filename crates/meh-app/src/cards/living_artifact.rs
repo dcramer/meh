@@ -39,6 +39,7 @@ struct LivingArtifactView {
     error: Option<String>,
     draining: bool,
     loaded_version: Option<u64>,
+    subscription: Option<(DeviceId, u64)>,
     _fetch_task: Option<Task<()>>,
     _follow_task: Option<Task<()>>,
     _drain_task: Option<Task<()>>,
@@ -63,11 +64,11 @@ impl LivingArtifactView {
         cx.on_release(|this, cx| {
             this.draining = false;
             this._drain_task = None;
-            if let Some(gateway) = this.gateway_id(cx) {
+            if let Some((gateway, sub_id)) = this.subscription.take() {
                 this.hub.update(cx, |hub, _| {
                     hub.board
                         .artifacts_mut()
-                        .release_in_flight(gateway, this.artifact);
+                        .unsubscribe(gateway, this.artifact, sub_id);
                 });
             }
         })
@@ -91,6 +92,8 @@ impl LivingArtifactView {
                 && !this.loading
             {
                 this.fetch(window, cx);
+            } else {
+                this.push_state_to_host(cx);
             }
         })
         .detach();
@@ -107,6 +110,7 @@ impl LivingArtifactView {
             error: None,
             draining: false,
             loaded_version: None,
+            subscription: None,
             _fetch_task: None,
             _follow_task: None,
             _drain_task: None,
@@ -174,11 +178,11 @@ impl LivingArtifactView {
         self._follow_task = None;
         self._drain_task = None;
         self.draining = false;
-        if let Some(gateway) = self.gateway_id(cx) {
+        if let Some((gateway, sub_id)) = self.subscription.take() {
             self.hub.update(cx, |hub, _| {
                 hub.board
                     .artifacts_mut()
-                    .release_in_flight(gateway, self.artifact);
+                    .unsubscribe(gateway, self.artifact, sub_id);
             });
         }
         self.view.update(cx, |view, cx| view.pause(cx));
@@ -257,22 +261,33 @@ impl LivingArtifactView {
         let Some(link) = self.hub.read(cx).board.link.clone() else {
             return;
         };
+        if let Some((prev_gw, prev_id)) = self.subscription.take() {
+            self.hub.update(cx, |hub, _| {
+                hub.board
+                    .artifacts_mut()
+                    .unsubscribe(prev_gw, self.artifact, prev_id);
+            });
+        }
         let gateway = link.paired().gateway;
         let artifact = self.artifact;
-        let generation = self.hub.update(cx, |hub, _| {
-            hub.board
-                .artifacts_mut()
-                .next_subscription_generation(gateway, artifact)
+        let sub_id = self.hub.update(cx, |hub, _| {
+            hub.board.artifacts_mut().subscribe(gateway, artifact)
         });
+        self.subscription = Some((gateway, sub_id));
         let mut following = link.follow_living_artifact(artifact);
         self._follow_task = Some(cx.spawn_in(window, async move |this, cx| {
             while let Some(event) = following.news.recv().await {
                 let keep_going = this.update_in(cx, |this, window, cx| {
                     let is_deleted = matches!(event, LivingArtifactEvent::Deleted);
-                    let result = this.hub.update(cx, |hub, _| {
-                        hub.board
+                    let result = this.hub.update(cx, |hub, cx| {
+                        let res = hub
+                            .board
                             .artifacts_mut()
-                            .apply_event(gateway, artifact, generation, event)
+                            .apply_event(gateway, artifact, sub_id, event);
+                        if matches!(res, ApplyEventResult::Applied(_)) {
+                            cx.notify();
+                        }
+                        res
                     });
                     match result {
                         ApplyEventResult::StaleSubscription => false,
@@ -362,10 +377,11 @@ impl LivingArtifactView {
         };
         let gateway = link.paired().gateway;
         let artifact = self.artifact;
+        let owner = self.subscription.map(|(_, id)| id);
         let next = self.hub.update(cx, |hub, _| {
             hub.board
                 .artifacts_mut()
-                .next_mutation_to_send(gateway, artifact)
+                .next_mutation_to_send(gateway, artifact, owner)
         });
         let Some(mutation) = next else {
             return;
@@ -416,10 +432,11 @@ impl LivingArtifactView {
                             return None;
                         }
                     }
+                    let owner = this.subscription.map(|(_, id)| id);
                     let next = this.hub.update(cx, |hub, _| {
                         hub.board
                             .artifacts_mut()
-                            .next_mutation_to_send(gateway, artifact)
+                            .next_mutation_to_send(gateway, artifact, owner)
                     });
                     if next.is_none() {
                         this.draining = false;

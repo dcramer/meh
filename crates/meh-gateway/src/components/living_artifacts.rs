@@ -204,7 +204,7 @@ async fn manage_http(
     let _gc = blobs.hold_gc();
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            store::manage(step, &blobs, asked.artifact, &asked.action)
+            store::manage(step, &blobs, asked.artifact, &asked.action, None)
         })
     })
 }
@@ -412,7 +412,7 @@ pub fn manage_for_worker(
     gateway.with(|core| {
         authorize(core.view().index())?;
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            store::manage(step, &blobs, req.artifact, &req.action)
+            store::manage(step, &blobs, req.artifact, &req.action, Some(req.thread))
         })
     })
 }

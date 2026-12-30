@@ -862,9 +862,16 @@ pub fn manage(
     blobs: &BlobStore,
     artifact: LivingArtifactId,
     action: &ManageArtifactAction,
+    actor_thread: Option<ThreadId>,
 ) -> Result<LivingArtifactSummary> {
     let summary = load_summary(step.tx(), artifact)?;
     let now = step.now_ms();
+    let sandbox_tainted = actor_thread.is_some_and(|thread| {
+        step.index()
+            .threads
+            .get(&thread)
+            .is_some_and(|t| t.summary.is_sandboxed)
+    });
     match action {
         ManageArtifactAction::Promote { target } => {
             if *target == summary.scope {
@@ -956,8 +963,17 @@ pub fn manage(
             };
             step.tx()
                 .execute(
-                    "UPDATE living_artifacts SET name = ?2, icon = ?3, updated_at_ms = ?4 WHERE id = ?1",
-                    params![artifact.to_string(), clean, next_icon, now.cast_signed()],
+                    "UPDATE living_artifacts
+                     SET name = ?2, icon = ?3, updated_at_ms = ?4,
+                         sandbox_tainted = MAX(sandbox_tainted, ?5)
+                     WHERE id = ?1",
+                    params![
+                        artifact.to_string(),
+                        clean,
+                        next_icon,
+                        now.cast_signed(),
+                        i64::from(sandbox_tainted)
+                    ],
                 )
                 .map_err(StoreError::from)?;
             let updated = LivingArtifactSummary {
@@ -1057,7 +1073,8 @@ pub fn manage(
                 .execute(
                     "UPDATE living_artifacts
                      SET latest_version = ?2, state_schema_version = ?3,
-                         state_rev = ?4, updated_at_ms = ?5
+                         state_rev = ?4, updated_at_ms = ?5,
+                         sandbox_tainted = MAX(sandbox_tainted, ?6)
                      WHERE id = ?1",
                     params![
                         artifact.to_string(),
@@ -1065,6 +1082,7 @@ pub fn manage(
                         i64::from(state_schema_version),
                         state_rev.cast_signed(),
                         now.cast_signed(),
+                        i64::from(sandbox_tainted),
                     ],
                 )
                 .map_err(StoreError::from)?;

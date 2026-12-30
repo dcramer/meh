@@ -900,6 +900,42 @@ fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_and_rate
     assert!(!tainted_initial);
     assert_eq!(editor_initial, Some(clean_thread));
 
+    let rename_target = create_for_worker(
+        &bench.gateway,
+        &create_req(
+            clean_thread,
+            LivingArtifactScope::Project(project),
+            "Clean Name",
+            None,
+        ),
+        allow,
+    )
+    .unwrap()
+    .summary
+    .id;
+    manage_for_worker(
+        &bench.gateway,
+        &WorkerManageLivingArtifactRequest {
+            thread: sandbox_thread,
+            artifact: rename_target,
+            action: ManageArtifactAction::Rename {
+                name: "Renamed By Sandbox".into(),
+                icon: None,
+            },
+        },
+        allow,
+    )
+    .unwrap();
+    let (_, tainted_after_rename, _) = bench
+        .gateway
+        .with(|core| {
+            core.view()
+                .read(|db| Ok(store::load_routing_meta(db, rename_target)))
+        })
+        .unwrap()
+        .unwrap();
+    assert!(tainted_after_rename);
+
     edit_for_worker(
         &bench.gateway,
         &EditLivingArtifactRequest {
