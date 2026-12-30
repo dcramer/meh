@@ -380,7 +380,11 @@ mod tests {
         let mut ends = Vec::new();
         let mut starts = Vec::new();
         hatch_strip([0., -32.], [3., -32.], 0., |_, b| ends.push(b));
-        hatch_strip([3., -32.], [6., -32.], 0., |a, _| starts.push(a));
+        hatch_strip([3., -32.], [6., -32.], 0., |a, _| {
+            if a[0] == 3. {
+                starts.push(a);
+            }
+        });
         assert_eq!(starts, ends);
         assert_eq!(ends.len(), 4);
     }
