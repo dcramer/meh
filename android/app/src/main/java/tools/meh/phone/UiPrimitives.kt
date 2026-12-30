@@ -58,6 +58,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import com.caverock.androidsvg.SVG
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 val LocalStill = staticCompositionLocalOf { false }
@@ -78,6 +79,8 @@ object Motion {
     const val ringStepMs = 850L
     const val ringMinRoundMs = 4600L
     const val ringPeakAt = 0.42f
+    const val ringTickMs = 34L
+    const val stillCheckMs = 1000L
 
     fun ringTurn(elapsedMs: Long, index: Int, count: Int): Pair<Float, Float> {
         if (count <= 0) return ringRestScale to ringRestOpacity
@@ -325,12 +328,22 @@ fun IconButton(
 }
 
 @Composable
-private fun ringClock(active: Boolean): State<Long> {
-    return produceState(0L, active) {
+private fun ringClock(active: Boolean): State<Long?> {
+    fun now() = if (ValueAnimator.areAnimatorsEnabled()) SystemClock.uptimeMillis() else null
+    return produceState(if (active) now() else null, active) {
         while (active) {
-            withFrameNanos { value = SystemClock.uptimeMillis() }
+            withFrameNanos { value = now() }
+            val waits = if (value == null) Motion.stillCheckMs else Motion.ringTickMs
+            delay(waits - SystemClock.uptimeMillis() % waits)
         }
+        value = null
     }
+}
+
+@Composable
+internal fun spinAngle(turns: Boolean, roundMs: Long): () -> Float {
+    val clock = ringClock(turns && !LocalStill.current)
+    return { ((clock.value ?: 0L) % roundMs) * 360f / roundMs }
 }
 
 @Composable
@@ -342,23 +355,19 @@ fun StateMark(
     boxSize: Dp = Size.icon
 ) {
     val look = LocalLook.current
-    val moves = state == "working" && working && !LocalStill.current && ValueAnimator.areAnimatorsEnabled()
-    val elapsed by ringClock(moves)
+    val clock = ringClock(state == "working" && working && !LocalStill.current)
     Box(Modifier.size(boxSize), contentAlignment = Alignment.Center) {
         when (state) {
             "needs_you" -> Dot(look.needsYou)
             "failed" -> Dot(look.failed)
             "unread" -> Dot(look.news)
             "working" -> {
-                val (scale, alpha) = if (moves) {
-                    Motion.ringTurn(elapsed, turnIndex, turnCount)
-                } else {
-                    Motion.ringRestScale to Motion.ringRestOpacity
-                }
                 Spacer(
                     Modifier
                         .size(10.dp)
                         .graphicsLayer {
+                            val (scale, alpha) = clock.value?.let { Motion.ringTurn(it, turnIndex, turnCount) }
+                                ?: (Motion.ringRestScale to Motion.ringRestOpacity)
                             scaleX = scale
                             scaleY = scale
                             this.alpha = alpha
@@ -403,8 +412,7 @@ internal fun Dot(color: Color, modifier: Modifier = Modifier) {
 @Composable
 fun CornerSpinner(working: Boolean, size: Dp = 9.5.dp) {
     val look = LocalLook.current
-    val moves = working && !LocalStill.current && ValueAnimator.areAnimatorsEnabled()
-    val elapsed by ringClock(moves)
+    val clock = ringClock(working && !LocalStill.current)
     Spacer(
         Modifier
             .size(size)
@@ -414,7 +422,8 @@ fun CornerSpinner(working: Boolean, size: Dp = 9.5.dp) {
                 val arcSize = androidx.compose.ui.geometry.Size(this.size.width - strokePx, this.size.height - strokePx)
                 val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
                 val radius = (this.size.minDimension - strokePx) / 2f
-                if (moves) {
+                val elapsed = clock.value
+                if (elapsed != null) {
                     val startAngle = ((elapsed % 1050L) / 1050f) * 360f - 90f
                     drawCircle(
                         color = look.text.copy(alpha = 0.24f),
