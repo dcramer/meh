@@ -230,7 +230,7 @@ pub fn connectors(
                 "id": id,
                 "owner": row.id,
                 "name": row.name,
-                "icon": "plug",
+                "icon": meh_client::icons::CONNECTOR,
                 "host": row.host,
                 "address": row.address,
                 "is_on_the_device": row.is_on_the_device,
@@ -252,7 +252,7 @@ fn source_icon(icon: &PageIcon) -> String {
     match icon {
         PageIcon::Of(name) => (*name).to_owned(),
         PageIcon::Extension(name) => icon_or_puzzle(name).to_owned(),
-        PageIcon::Site(_) => "plug".to_owned(),
+        PageIcon::Site(_) => meh_client::icons::CONNECTOR.to_owned(),
     }
 }
 
@@ -920,19 +920,10 @@ mod tests {
 
     #[test]
     fn settings_hub_icons_exist_in_phone_pack() {
-        for icon in [
-            "laptop",
-            "circle-user",
-            "plug",
-            "book-open",
-            "puzzle",
-            "bell",
-            "mic",
-            "lock",
-            "meh-face",
-            "unplug",
-            "search",
-        ] {
+        for (_, icon) in meh_client::icons::SHARED {
+            crate::tests::assert_drawing(icon);
+        }
+        for icon in ["mic", "lock", "search"] {
             crate::tests::assert_drawing(icon);
         }
     }

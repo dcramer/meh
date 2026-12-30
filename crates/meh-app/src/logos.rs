@@ -126,7 +126,12 @@ mod tests {
             let path = format!("icons/{name}.svg");
             assert!(LOGOS.into_iter().any(|(logo, _)| logo == path), "{name}");
         }
-        assert!(is_in_the_app("server"));
+        for (_, name) in meh_client::icons::SHARED
+            .iter()
+            .chain(meh_client::icons::DESKTOP_ONLY)
+        {
+            assert!(is_in_the_app(name), "{name}");
+        }
     }
 
     #[test]

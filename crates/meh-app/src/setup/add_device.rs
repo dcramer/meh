@@ -707,7 +707,11 @@ impl Shell {
                 true => "Not added yet, or offline",
                 false => "Not added yet",
             });
-            vec![row.icon("laptop", cx).control(choose).render(cx)]
+            vec![
+                row.icon(meh_client::icons::COMPUTER, cx)
+                    .control(choose)
+                    .render(cx),
+            ]
         } else {
             all.into_iter()
                 .map(|(what, gateway, is_running)| {
@@ -756,7 +760,9 @@ impl Shell {
         let waiting = setup.is_some_and(|setup| setup.waiting);
         let is_picked = setup.is_some_and(|setup| setup.picked.as_ref() == Some(&what));
         if waiting && is_picked {
-            let row = Row::new(name).detail(detail).icon("laptop", cx);
+            let row = Row::new(name)
+                .detail(detail)
+                .icon(meh_client::icons::COMPUTER, cx);
             return row.show(busy("Connecting", cx)).render(cx);
         }
         let button = ui::button(key, label, Weight::Plain, cx)
@@ -768,7 +774,9 @@ impl Shell {
                 true if !is_back => shell.use_own_gateway(what.clone(), cx),
                 _ => shell.add_from_here(vec![what.clone()], window, cx),
             }));
-        let row = Row::new(name).detail(detail).icon("laptop", cx);
+        let row = Row::new(name)
+            .detail(detail)
+            .icon(meh_client::icons::COMPUTER, cx);
         row.control(button).render(cx)
     }
 
@@ -903,9 +911,9 @@ impl Shell {
                 .render(cx)
         };
         let choices = [
-            choice("laptop", "Computer", || View::Computer),
+            choice(meh_client::icons::COMPUTER, "Computer", || View::Computer),
             choice("smartphone", "Phone", || View::Phone),
-            choice("server", "Server", || View::Server),
+            choice(meh_client::icons::DEVICE, "Server", || View::Server),
         ];
         let mut content = vec![group(choices)];
         content.extend(self.render_here(cx));

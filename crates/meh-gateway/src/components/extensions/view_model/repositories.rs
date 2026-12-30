@@ -65,7 +65,10 @@ impl ExtensionViewModel {
                 (!already_listed).then(|| ExtensionRow {
                     id: row_id(&catalog.name, &entry.folder),
                     name: truncate_single_line(&entry.title, MAX_NAME_LEN),
-                    icon: entry.icon.clone().unwrap_or_else(|| "puzzle".to_owned()),
+                    icon: entry
+                        .icon
+                        .clone()
+                        .unwrap_or_else(|| meh_proto::icons::UNKNOWN.to_owned()),
                     repository: Some(catalog.name.clone()),
                     says: if entry.needs_a_newer_meh {
                         super::Compatibility::NeedsNewerMeh.status_message()

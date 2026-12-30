@@ -262,7 +262,7 @@ struct ConnectorScreen: View {
                         if let skills = connector.skills {
                             VStack(spacing: 2) {
                                 HubRow(
-                                    icon: "book-open",
+                                    icon: Icons.skill,
                                     title: "Skills",
                                     value: skills.howMany,
                                     needsYou: skills.needsYou
@@ -515,7 +515,7 @@ struct SkillSourceScreen: View {
                         if let owner = source.owner {
                             VStack(spacing: 2) {
                                 HubRow(
-                                    icon: owner.kind == "connector" ? "plug" : "puzzle",
+                                    icon: owner.kind == "connector" ? Icons.connector : Icons.extensions,
                                     title: owner.label
                                 ) {
                                     if owner.kind == "connector" {
@@ -803,7 +803,7 @@ struct ExtensionScreen: View {
                         if !item.profiles.isEmpty {
                             RowGroup(title: "Profiles") {
                                 ForEach(item.profiles) { profile in
-                                    HubRow(icon: "circle-user", title: profile.name) {
+                                    HubRow(icon: Icons.profile, title: profile.name) {
                                         openProfile(profile.id)
                                     }
                                 }
@@ -821,7 +821,7 @@ struct ExtensionScreen: View {
                         if let skills = item.skills {
                             VStack(spacing: 2) {
                                 HubRow(
-                                    icon: "book-open",
+                                    icon: Icons.skill,
                                     title: "Skills",
                                     value: skills.howMany,
                                     needsYou: skills.needsYou

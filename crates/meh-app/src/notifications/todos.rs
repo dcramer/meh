@@ -206,15 +206,23 @@ impl Shell {
             Logo::Extension(name) => icon(name).text_color(look.quiet).into_any_element(),
             Logo::Site(site) => match self.hub.read(cx).icon(site.as_ref()) {
                 Some(its) => emblem(Some(its), LOGO, cx).into_any_element(),
-                None => icon("plug").text_color(look.quiet).into_any_element(),
+                None => icon(meh_client::icons::CONNECTOR)
+                    .text_color(look.quiet)
+                    .into_any_element(),
             },
             Logo::Device(device) => icon(logos::device(self.hub.read(cx), *device))
                 .text_color(look.quiet)
                 .into_any_element(),
-            Logo::Devices => icon("server").text_color(look.quiet).into_any_element(),
-            Logo::Extensions => icon("puzzle").text_color(look.quiet).into_any_element(),
-            Logo::Key => icon("key-round").text_color(look.quiet).into_any_element(),
-            Logo::Warning => icon("triangle-alert")
+            Logo::Devices => icon(meh_client::icons::DEVICE)
+                .text_color(look.quiet)
+                .into_any_element(),
+            Logo::Extensions => icon(meh_client::icons::EXTENSIONS)
+                .text_color(look.quiet)
+                .into_any_element(),
+            Logo::Key => icon(meh_client::icons::SIGN_IN)
+                .text_color(look.quiet)
+                .into_any_element(),
+            Logo::Warning => icon(meh_client::icons::WARNING)
                 .text_color(look.failed)
                 .into_any_element(),
         }

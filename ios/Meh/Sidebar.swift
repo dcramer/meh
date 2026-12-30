@@ -558,7 +558,7 @@ struct Sidebar: View {
     private var head: some View {
         let size = isPage ? Size.nameByCamera : Size.name
         let larger = size / Size.name
-        let face = gateway.hasConnectionBox ? "meh-face-asleep" : "meh-face"
+        let face = gateway.hasConnectionBox ? Icons.mehAsleep : Icons.meh
         return HStack(spacing: (Self.toWords - Self.toIcon - Self.face) * larger) {
             Icon(name: face, size: Self.face * larger).foregroundStyle(look.text)
             Text("meh")
@@ -582,7 +582,7 @@ struct Sidebar: View {
                             showPages()
                         }
                     }
-                    IconButton(icon: "settings", name: "Settings", isOn: isInSettings) { go(.settings) }
+                    IconButton(icon: Icons.settings, name: "Settings", isOn: isInSettings) { go(.settings) }
                     if let hide { IconButton(icon: "panel-left", name: "Hide the sidebar", action: hide) }
                 }
                 .padding(.trailing, Self.markColumn)
@@ -652,7 +652,7 @@ struct Sidebar: View {
                             gateway.openSpaceForm()
                         } label: {
                             Text("New space")
-                            Drawings.shared.inMenu("layers")
+                            Drawings.shared.inMenu(Icons.space)
                         }
                         .named("New space")
                     }
@@ -740,7 +740,7 @@ private struct ConnectionBox: View {
     }
 
     private var iconName: String {
-        isTooOld ? "download" : "unplug"
+        isTooOld ? Icons.updateAvailable : Icons.offline
     }
 
     private var iconColor: Color {

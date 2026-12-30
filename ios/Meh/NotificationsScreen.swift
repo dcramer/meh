@@ -81,7 +81,7 @@ struct Bell: View {
     var body: some View {
         let fill = isOn ? look.pick : (ground ?? (look.isDark ? look.raise : look.ink))
         Button(action: action) {
-            Icon(name: "bell", size: Size.iconAlone)
+            Icon(name: Icons.notifications, size: Size.iconAlone)
                 .foregroundStyle(isOn ? look.text : look.quiet)
                 .frame(width: size, height: size)
                 .background(fill, in: Circle())
@@ -445,7 +445,7 @@ private struct AutomationFindingRowView: View {
 
     private var content: some View {
         HStack(spacing: 10) {
-            Icon(name: "clock")
+            Icon(name: Icons.automations)
                 .foregroundStyle(finding.isError ? look.failed : look.text)
             BesideOrBelow(spacing: 10, isApart: false) {
                 VStack(alignment: .leading, spacing: 2) {

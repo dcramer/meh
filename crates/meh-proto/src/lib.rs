@@ -13,6 +13,7 @@ pub mod folder;
 pub mod formatting;
 pub mod goal;
 pub mod hlc;
+pub mod icons;
 pub mod id;
 pub mod json_lines;
 pub mod media;

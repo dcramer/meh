@@ -57,7 +57,7 @@ pub fn list(
 ) -> List {
     let now = now_ms();
     let harness = index.state.profiles.get(&profile).map(|its| its.harness);
-    let logo = Mark::icon(harness.map_or_else(|| "server".to_owned(), agent_icon));
+    let logo = Mark::icon(harness.map_or_else(|| meh_client::icons::DEVICE.to_owned(), agent_icon));
     if let Some(key) = needs_a_model(index, profile) {
         let name = index.state.key_name(key);
         return List {

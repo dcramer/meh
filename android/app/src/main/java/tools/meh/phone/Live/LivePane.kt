@@ -263,7 +263,7 @@ private fun ButtonOptions(button: JSONObject, choose: (JSONObject?) -> Unit) {
 private fun WhatItLacks(words: String) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        IconButton("triangle-alert", words, color = LocalLook.current.needsYou) { expanded = true }
+        IconButton(Icons.warning, words, color = LocalLook.current.needsYou) { expanded = true }
         Menu(expanded, { expanded = false }) { MenuTitle(words) }
     }
 }

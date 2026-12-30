@@ -38,7 +38,7 @@ fn looks_for_a_check() -> String {
     serde_json::to_string_pretty(&all).unwrap() + "\n"
 }
 
-fn camel_case(name: &str) -> String {
+pub(super) fn camel_case(name: &str) -> String {
     let mut words = name.split('_');
     let first = words.next().unwrap_or_default().to_owned();
     words.fold(first, |all, word| {

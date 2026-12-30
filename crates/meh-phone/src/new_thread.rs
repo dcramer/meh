@@ -216,7 +216,10 @@ impl Starting {
         };
         let (mark, says) = match target {
             Some(target) => (mark_of(target), compose::starts_in(index, target)),
-            None => (Mark::icon("folder"), "Choose a project".to_owned()),
+            None => (
+                Mark::icon(meh_client::icons::PROJECT),
+                "Choose a project".to_owned(),
+            ),
         };
         List::new("Project", mark, says, rows).shortened(&many)
     }
@@ -251,7 +254,7 @@ impl Starting {
                 device: Some(its.worker),
             }),
         };
-        let mark = now.map_or_else(|| Mark::icon("server"), icon);
+        let mark = now.map_or_else(|| Mark::icon(meh_client::icons::DEVICE), icon);
         let says = now.map_or_else(
             || "Choose a device".to_owned(),
             |on| compose::where_name(index, on),
@@ -310,7 +313,10 @@ pub fn profile_list(
         }),
     };
     let its = index.state.profiles.get(&now_on);
-    let icon = its.map_or_else(|| "server".to_owned(), |its| agent_icon(its.harness));
+    let icon = its.map_or_else(
+        || meh_client::icons::DEVICE.to_owned(),
+        |its| agent_icon(its.harness),
+    );
     let says = its.map_or_else(String::new, |its| its.name.clone());
     List::new(PROFILE, Mark::icon(icon), says, rows).shortened(&many)
 }

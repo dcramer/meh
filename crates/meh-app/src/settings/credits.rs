@@ -96,7 +96,11 @@ fn opening(all: &Credits, room: f32, cx: &App) -> Div {
         .flex()
         .flex_col()
         .items_center()
-        .child(ui::icon("meh-face").size(px(44.)).text_color(look(cx).text))
+        .child(
+            ui::icon(meh_client::icons::MEH)
+                .size(px(44.))
+                .text_color(look(cx).text),
+        )
         .child(headline.text_color(look(cx).text))
         .child(ui::quiet(all.thanks, cx))
 }

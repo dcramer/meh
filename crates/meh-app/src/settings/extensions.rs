@@ -311,7 +311,7 @@ impl Shell {
     }
 
     fn experimental_sign(&self, id: &str, cx: &App) -> Stateful<Div> {
-        let icon = ui::icon("flask-conical").size(px(13.));
+        let icon = ui::icon(meh_client::icons::EXPERIMENTAL).size(px(13.));
         let icon = icon.text_color(look(cx).quiet);
         self.sign_of(&format!("experimental-{id}"), "Experimental".into(), icon)
     }

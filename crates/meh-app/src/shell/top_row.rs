@@ -425,9 +425,9 @@ impl Shell {
         }
         match self.at {
             At::New(_) => Some(("square-pen", "New thread".to_owned())),
-            At::Notifications => Some(("bell", "Inbox".to_owned())),
-            At::Automations => Some(("clock", "Automations".to_owned())),
-            At::Activity => Some(("chart-column", "Activity".to_owned())),
+            At::Notifications => Some((meh_client::icons::NOTIFICATIONS, "Inbox".to_owned())),
+            At::Automations => Some((meh_client::icons::AUTOMATIONS, "Automations".to_owned())),
+            At::Activity => Some((meh_client::icons::ACTIVITY, "Activity".to_owned())),
             At::Artifact(id) => {
                 let summary = self.hub.read(cx).index.artifacts.get(&id);
                 let icon = summary
@@ -439,7 +439,7 @@ impl Shell {
                     .unwrap_or_else(|| "Artifact".to_owned());
                 Some((icon, name))
             }
-            at if at.page().is_some() => Some(("settings", "Settings".to_owned())),
+            at if at.page().is_some() => Some((meh_client::icons::SETTINGS, "Settings".to_owned())),
             _ => None,
         }
     }

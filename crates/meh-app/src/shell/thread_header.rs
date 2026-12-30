@@ -102,7 +102,7 @@ impl Shell {
                 .named("In a sandbox")
                 .flex_none()
                 .px(px(AROUND))
-                .child(small("box"))
+                .child(small(meh_client::icons::SANDBOX))
                 .tooltip(ui::tip("In a sandbox", &self.holes))
         });
         let device = (index.workers.len() > 1).then(|| {
@@ -226,7 +226,11 @@ impl Shell {
         let aloud = format!("Project: {name}");
         let icon = project_icon::of(&hub.index.state.projects, project)
             .map(|icon| icon_tiles::project_tile_sized(&icon, px(14.), hub, cx).into_any_element())
-            .unwrap_or_else(|| small("folder").flex_none().into_any_element());
+            .unwrap_or_else(|| {
+                small(meh_client::icons::PROJECT)
+                    .flex_none()
+                    .into_any_element()
+            });
         let whose = part("project", icon, name, aloud)
             .relative()
             .child(small("chevron-down"))

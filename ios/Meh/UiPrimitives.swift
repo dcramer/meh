@@ -239,7 +239,6 @@ final class Drawings {
     static let shared = Drawings()
     private static let pixelsToAPoint: CGFloat = 4
     private static let menuSize: CGFloat = 18
-    private static let unknown = "puzzle"
     private var brought: [String: UIImage] = [:]
 
     func hear(_ said: [String: Any]) {
@@ -252,7 +251,7 @@ final class Drawings {
     }
 
     func inMenu(_ name: String) -> Image {
-        guard let its = brought[name] ?? UIImage(named: name) ?? UIImage(named: Self.unknown) else { return image(name) }
+        guard let its = brought[name] ?? UIImage(named: name) ?? UIImage(named: Icons.unknown) else { return image(name) }
         let size = CGSize(width: Self.menuSize, height: Self.menuSize)
         let drawn = UIGraphicsImageRenderer(size: size).image { _ in its.draw(in: CGRect(origin: .zero, size: size)) }
         return Image(uiImage: drawn.withRenderingMode(.alwaysTemplate))
@@ -261,7 +260,7 @@ final class Drawings {
     func image(_ name: String) -> Image {
         if let drawing = brought[name] { return Image(uiImage: drawing) }
         let isUnknown = !name.isEmpty && UIImage(named: name) == nil
-        return Image(isUnknown ? Self.unknown : name)
+        return Image(isUnknown ? Icons.unknown : name)
     }
 }
 
@@ -353,7 +352,7 @@ struct ProjectIconView: View {
                 shape
                     .fill(look.raise2)
                     .overlay {
-                        Icon(name: "message-circle", size: size * 0.58)
+                        Icon(name: Icons.chat, size: size * 0.58)
                             .foregroundStyle(look.quiet)
                     }
             }
@@ -539,7 +538,7 @@ struct WarningLine: View {
     let words: String
     @Environment(\.look) private var look
 
-    var body: some View { IconLine(icon: "triangle-alert", color: look.needsYou, words: words) }
+    var body: some View { IconLine(icon: Icons.warning, color: look.needsYou, words: words) }
 }
 
 private struct IconLine: View {

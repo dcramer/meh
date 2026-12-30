@@ -226,7 +226,7 @@ impl Picker {
 fn devices(index: &Index, its: &DeviceSelectionView, runs_on: &DeviceScope) -> Lines {
     let all = Line {
         pick: Pick::All,
-        icon: "server",
+        icon: crate::icons::DEVICE,
         name: its.all.clone(),
         says: String::new(),
         is_on: runs_on.every,
@@ -291,21 +291,31 @@ fn projects(index: &Index, used_in: &ProjectScope) -> Lines {
             format!("Chats in {group}"),
             used_in.has_chats_in(Some(&group)),
         );
-        line(Pick::ChatsIn(group), "message-circle", &name, is_on)
+        line(Pick::ChatsIn(group), crate::icons::CHAT, &name, is_on)
     });
-    let chats = line(Pick::Chats, "message-circle", "Chats", used_in.chats);
+    let chats = line(Pick::Chats, crate::icons::CHAT, "Chats", used_in.chats);
     let mut each: Vec<(&ProjectId, &Project)> = state.projects.iter().collect();
     each.sort_by_key(|(_, its)| its.name.to_lowercase());
     let each = each.into_iter().map(|(id, its)| {
         let is_on = used_in.includes(*id, its);
-        line(Pick::Project(*id), "folder", &its.name, is_on)
+        line(Pick::Project(*id), crate::icons::PROJECT, &its.name, is_on)
     });
     let together = groups.into_iter().map(|group| {
         let is_on = used_in.has_projects_in(Some(&group));
-        line(Pick::Group(group.clone()), "layers", &group, is_on)
+        line(
+            Pick::Group(group.clone()),
+            crate::icons::SPACE,
+            &group,
+            is_on,
+        )
     });
     Lines {
-        all: Some(line(Pick::All, "folder", "All", used_in.projects)),
+        all: Some(line(
+            Pick::All,
+            crate::icons::PROJECT,
+            "All",
+            used_in.projects,
+        )),
         each: std::iter::once(chats).chain(rooms).chain(each).collect(),
         heading: "Groups",
         together: together.collect(),

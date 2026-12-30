@@ -53,7 +53,7 @@ pub fn caution_banner(words: &str, cx: &App) -> Div {
         .line_height(px(18.))
         .text_color(look.text)
         .child(
-            ui::icon("triangle-alert")
+            ui::icon(meh_client::icons::WARNING)
                 .size(px(14.))
                 .text_color(look.needs_you),
         )
@@ -457,7 +457,7 @@ impl DrawnQuestion {
         let badge = if caution.is_some() {
             Some(("shield-alert", BadgeTone::Caution))
         } else if !extensions.is_empty() {
-            Some(("plug", BadgeTone::Plain))
+            Some((meh_client::icons::CONNECTOR, BadgeTone::Plain))
         } else {
             None
         };

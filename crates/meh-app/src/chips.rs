@@ -143,7 +143,11 @@ impl Shell {
         let (short, model) = choice.as_ref().map(of).unzip();
         let project = match self.at {
             At::New(None) => {
-                let ask = Chip::new("project", Lead::Icon("folder"), "Choose a project".into());
+                let ask = Chip::new(
+                    "project",
+                    Lead::Icon(meh_client::icons::PROJECT),
+                    "Choose a project".into(),
+                );
                 return vec![ask.opens(Kind::Projects)];
             }
             At::New(Some(target)) => {

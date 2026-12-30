@@ -296,7 +296,7 @@ impl<'a> Requested<'a> {
             None => format!("Tool inputs are sent to {}", self.host),
         };
         let tools = Line {
-            icon: "plug".to_owned(),
+            icon: meh_proto::icons::CONNECTOR.to_owned(),
             words: format!("Agents in {goes_to} can call its tools"),
             more: Some(tool_more),
             ..Line::default()

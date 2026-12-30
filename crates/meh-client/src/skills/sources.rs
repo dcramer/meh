@@ -204,7 +204,7 @@ fn shown(index: &Index, is: SkillSource) -> Option<Source> {
             let its = index.state.skills.get(&repository)?;
             let look = index.look_at_skills_of(&repository);
             Some(Source {
-                icon: Icon::Of("book-open"),
+                icon: Icon::Of(crate::icons::SKILL),
                 only_for: its.group.clone(),
                 is_reading: is.skills.is_empty()
                     && look.last_ms.is_none()

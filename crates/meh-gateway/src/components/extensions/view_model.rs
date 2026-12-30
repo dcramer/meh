@@ -150,7 +150,9 @@ impl ExtensionSummary {
         Self {
             id: id.to_owned(),
             name: display_name(id, kept),
-            icon: kept.icon().unwrap_or_else(|| "puzzle".to_owned()),
+            icon: kept
+                .icon()
+                .unwrap_or_else(|| meh_proto::icons::UNKNOWN.to_owned()),
             about: truncate_single_line(
                 manifest["description"].as_str().unwrap_or_default(),
                 MAX_DESCRIPTION_LEN,

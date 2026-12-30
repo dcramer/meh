@@ -102,7 +102,7 @@ impl Shell {
                 .child(ui::icon(name).size(px(15.)).text_color(icon_color))
         });
         let warning = device.warning.map(|tone| {
-            ui::icon("triangle-alert")
+            ui::icon(meh_client::icons::WARNING)
                 .size(px(13.))
                 .text_color(tone.colour(&look))
                 .flex_none()
@@ -128,7 +128,11 @@ impl Shell {
                     .flex_none()
                     .items_center()
                     .justify_end()
-                    .child(ui::icon("unplug").size(px(14.)).text_color(look.faint))
+                    .child(
+                        ui::icon(meh_client::icons::OFFLINE)
+                            .size(px(14.))
+                            .text_color(look.faint),
+                    )
                     .into_any_element(),
             ),
             DeviceStatus::Updating => Some(
@@ -137,7 +141,11 @@ impl Shell {
                     .flex_none()
                     .items_center()
                     .justify_end()
-                    .child(ui::icon("updating").size(px(14.)).text_color(look.quiet))
+                    .child(
+                        ui::icon(meh_client::icons::UPDATING)
+                            .size(px(14.))
+                            .text_color(look.quiet),
+                    )
                     .into_any_element(),
             ),
             DeviceStatus::Online => device.load.map(|load| {

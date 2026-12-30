@@ -418,13 +418,13 @@ impl Shell {
         }];
         if can_create_a_space {
             lines.push(Line {
-                icon: Some("layers"),
+                icon: Some(meh_client::icons::SPACE),
                 ..Line::new("New space", |shell, window, cx| shell.new_space(window, cx))
             });
         }
         if automations_on {
             lines.push(Line {
-                icon: Some("clock"),
+                icon: Some(meh_client::icons::AUTOMATIONS),
                 ..Line::new("New automation", |shell, window, cx| {
                     shell.open_create_automation(None, window, cx)
                 })
@@ -467,7 +467,7 @@ impl Shell {
                     .bg(look.failed)
                     .into_any_element()
             } else {
-                ui::icon("clock")
+                ui::icon(meh_client::icons::AUTOMATIONS)
                     .size(px(16.))
                     .text_color(if on { look.text } else { look.quiet })
                     .into_any_element()
@@ -505,36 +505,47 @@ impl Shell {
             &self.over,
             Some(Overlay::List(list)) if matches!(list.kind, Kind::Devices)
         );
-        let left = if devices > 0 {
-            let label = formatting::count(devices as u64, "device");
-            line("devices", "activity", label, "", devices_open, cx)
-                .relative()
-                .flex_1()
-                .min_w_0()
-                .child(self.spots.record("devices".into()))
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    if matches!(
-                        &shell.over,
-                        Some(Overlay::List(list)) if matches!(list.kind, Kind::Devices)
-                    ) {
-                        shell.dismiss(window, cx);
-                    } else {
-                        shell.open_picker(Kind::Devices, window, cx);
-                    }
-                }))
-                .into_any_element()
-        } else {
-            line("settings", "settings", "Settings", "", on_settings, cx)
+        let left =
+            if devices > 0 {
+                let label = formatting::count(devices as u64, "device");
+                line("devices", "activity", label, "", devices_open, cx)
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.spots.record("devices".into()))
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        if matches!(
+                            &shell.over,
+                            Some(Overlay::List(list)) if matches!(list.kind, Kind::Devices)
+                        ) {
+                            shell.dismiss(window, cx);
+                        } else {
+                            shell.open_picker(Kind::Devices, window, cx);
+                        }
+                    }))
+                    .into_any_element()
+            } else {
+                line(
+                    "settings",
+                    meh_client::icons::SETTINGS,
+                    "Settings",
+                    "",
+                    on_settings,
+                    cx,
+                )
                 .flex_1()
                 .min_w_0()
                 .on_click(cx.listener(|shell, _, window, cx| {
                     shell.go(At::Settings(Page::General), window, cx)
                 }))
                 .into_any_element()
-        };
+            };
         let settings_icon = (devices > 0).then(|| {
-            let icon =
-                ui::icon("settings").text_color(if on_settings { look.text } else { look.quiet });
+            let icon = ui::icon(meh_client::icons::SETTINGS).text_color(if on_settings {
+                look.text
+            } else {
+                look.quiet
+            });
             ui::icon_button_with(icon, "settings", "Settings", &self.holes, cx)
                 .when(on_settings, |button| button.bg(look.pick))
                 .on_click(cx.listener(|shell, _, window, cx| {
@@ -556,7 +567,11 @@ impl Shell {
     fn render_activity_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = look(cx);
         let on = self.at == At::Activity && !self.shows_trouble;
-        let icon = ui::icon("chart-column").text_color(if on { look.text } else { look.quiet });
+        let icon = ui::icon(meh_client::icons::ACTIVITY).text_color(if on {
+            look.text
+        } else {
+            look.quiet
+        });
         ui::icon_button_with(icon, "activity", "Activity", &self.holes, cx)
             .when(on, |button| button.bg(look.pick))
             .on_click(cx.listener(|shell, _, window, cx| {

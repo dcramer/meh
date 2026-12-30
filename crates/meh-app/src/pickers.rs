@@ -47,7 +47,7 @@ impl Shell {
         let line = |project: ProjectChoice| {
             let tile = icons.get(&project.id).cloned();
             Line {
-                icon: tile.is_none().then_some("folder"),
+                icon: tile.is_none().then_some(meh_client::icons::PROJECT),
                 project_icon: tile,
                 on: project.id == chosen,
                 ..Line::new(project.name, move |shell, window, cx| {
@@ -84,7 +84,7 @@ impl Shell {
                 let id = project.id;
                 let tile = icons.get(&id).cloned();
                 Line {
-                    icon: tile.is_none().then_some("folder"),
+                    icon: tile.is_none().then_some(meh_client::icons::PROJECT),
                     project_icon: tile,
                     on: chosen.is_some_and(|its| its.is_in(id)),
                     ..Line::new(project.name, move |shell, window, cx| {
@@ -250,7 +250,7 @@ impl Shell {
         };
         if hub.index.state.agents_on().next().is_none() {
             let add = Line {
-                icon: Some("puzzle"),
+                icon: Some(meh_client::icons::EXTENSIONS),
                 ..Line::new("Add one…", |shell, window, cx| {
                     shell.go(At::Settings(Page::Extensions), window, cx);
                 })

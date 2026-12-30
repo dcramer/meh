@@ -179,7 +179,7 @@ private struct SmallWindow: View {
         GeometryReader { window in
             let sidebar = window.size.width * 0.28
             HStack(spacing: 0) {
-                Icon(name: "meh-face", size: 10)
+                Icon(name: Icons.meh, size: 10)
                     .foregroundStyle(look.text)
                     .padding(.top, 5)
                     .frame(width: sidebar, height: window.size.height, alignment: .top)

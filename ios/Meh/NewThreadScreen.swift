@@ -118,7 +118,7 @@ struct NewThreadScreen: View {
     @ViewBuilder
     private var newSpaceButton: some View {
         if gateway.canCreateSpace {
-            IconButton(icon: "layers", name: "New space") {
+            IconButton(icon: Icons.space, name: "New space") {
                 Keyboard.dismiss()
                 gateway.openSpaceForm()
             }
@@ -144,7 +144,7 @@ struct NewThreadScreen: View {
             if showsGreeting {
                 ViewThatFits(in: .vertical) {
                     VStack(spacing: 14) {
-                        Icon(name: "meh-face", size: 46).foregroundStyle(look.quiet)
+                        Icon(name: Icons.meh, size: 46).foregroundStyle(look.quiet)
                         Text(gateway.greeting)
                             .font(.greeting)
                             .foregroundStyle(look.text)

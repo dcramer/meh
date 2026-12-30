@@ -125,7 +125,7 @@ pub(super) fn name_and_version(name: &str, version: Option<&String>, look: &AppT
 }
 
 pub(super) fn ring(mark: Mark, look: &AppTheme) -> AnyElement {
-    let icon = ui::icon("updating").size(RING);
+    let icon = ui::icon(meh_client::icons::UPDATING).size(RING);
     match mark {
         Mark::Turning => ui::turning(icon, look.text),
         Mark::Waiting => icon.text_color(look.quiet).into_any_element(),

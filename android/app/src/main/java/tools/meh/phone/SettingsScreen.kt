@@ -278,7 +278,7 @@ private fun NotifyRow(gateway: Gateway) {
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(Modifier.width(24.dp), Alignment.Center) { Icon("bell") }
+                Box(Modifier.width(24.dp), Alignment.Center) { Icon(Icons.notifications) }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
                         "Notifications are off",
@@ -311,7 +311,7 @@ private fun NotifyRow(gateway: Gateway) {
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(Modifier.width(24.dp), Alignment.Center) { Icon("bell") }
+                    Box(Modifier.width(24.dp), Alignment.Center) { Icon(Icons.notifications) }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             "Notify me when a thread finishes",
@@ -345,23 +345,23 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
     SettingsPage("Settings", null, showSidebar = showSidebar, backToThreads = true) {
         RowGroup("Gateway") {
             HubRow(
-                "laptop", "Devices", gateway.state.str("devices_say"),
+                Icons.computer, "Devices", gateway.state.str("devices_say"),
                 needsYou = summary?.bool("devices_needs_you") == true
             ) { open("devices") }
             HubRow(
-                "circle-user", "Profiles", if (profiles.isEmpty()) "" else profiles.size.toString(),
+                Icons.profile, "Profiles", if (profiles.isEmpty()) "" else profiles.size.toString(),
                 needsYou = summary?.bool("profiles_needs_you") == true
             ) { open("profiles") }
             HubRow(
-                "plug", "Connectors", if (connectors.isEmpty()) "" else connectors.size.toString(),
+                Icons.connector, "Connectors", if (connectors.isEmpty()) "" else connectors.size.toString(),
                 needsYou = summary?.bool("connectors_needs_you") == true
             ) { open("connectors") }
             HubRow(
-                "book-open", "Skills", summary?.str("skills_say").orEmpty(),
+                Icons.skill, "Skills", summary?.str("skills_say").orEmpty(),
                 needsYou = summary?.bool("skills_needs_you") == true
             ) { open("skills") }
             HubRow(
-                "puzzle", "Extensions", if (extensions.isEmpty()) "" else extensions.size.toString(),
+                Icons.extensions, "Extensions", if (extensions.isEmpty()) "" else extensions.size.toString(),
                 needsYou = summary?.bool("extensions_needs_you") == true
             ) { open("extensions") }
         }
@@ -374,14 +374,14 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
             if (gateway.lock.canChange) LockRow(gateway)
         }
         SettingsGroup {
-            HubRow("meh-face", "About meh") { open("about") }
+            HubRow(Icons.meh, "About meh") { open("about") }
         }
         (trouble ?: gateway.lock.trouble)?.let { FailedLine(it) }
         SettingsGroup {
             Box(Modifier.press { unpairing = true }) {
                 Panel {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) { Icon("unplug", color = look.failed) }
+                        Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) { Icon(Icons.offline, color = look.failed) }
                         Text("Unpair this $device", style = Type.sans(Size.control, FontWeight.SemiBold), color = look.failed)
                     }
                 }

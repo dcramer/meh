@@ -117,7 +117,7 @@ final class Acts {
             (archived, expired, asksToArchive) = (info.archived, info.expired, info.asksToArchive != nil)
             isBelow = info.parentTitle != nil
             (isSpace, hasBegun) = (info.space != nil, info.space?.hasBegun ?? true)
-            let hasProject = info.projectIcon != "message-circle" && !info.project.isEmpty
+            let hasProject = info.projectIcon != Icons.chat && !info.project.isEmpty
             project = hasProject ? info.project : nil
             projectName = hasProject ? info.projectName : nil
         }
@@ -149,7 +149,7 @@ final class Acts {
         if !its.isSpace { often.append(Act(name: "Rename", icon: "pencil") { self.askToRename(thread) }) }
         if its.canSetGoal { often.append(Act(name: "Set a goal", icon: "target") { self.gateway.setGoal(in: thread) }) }
         if its.canPromote {
-            often.append(Act(name: "Promote to Space…", icon: "layers") { self.gateway.openSpaceForm(promoting: thread) })
+            often.append(Act(name: "Promote to Space…", icon: Icons.space) { self.gateway.openSpaceForm(promoting: thread) })
         }
         var groups: [[Act]] = []
         if its.expired {

@@ -411,12 +411,12 @@ impl AppState {
     pub fn trouble_line(&self) -> Option<TroubleLine> {
         match &self.status {
             Status::Offline(_) if !self.is_gateway_updating() => Some(TroubleLine {
-                icon: "unplug",
+                icon: meh_client::icons::OFFLINE,
                 is_warning: false,
                 words: format!("Can't reach {}", self.gateway_name()),
             }),
             Status::TooOld => Some(TroubleLine {
-                icon: "download",
+                icon: meh_client::icons::UPDATE_AVAILABLE,
                 is_warning: true,
                 words: "meh is too old".into(),
             }),

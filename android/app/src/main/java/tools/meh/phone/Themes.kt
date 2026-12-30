@@ -116,7 +116,7 @@ private fun ThemeChoice(theme: Theme, chosen: Boolean, choose: () -> Unit) {
 private fun RowScope.SmallWindow(look: Look) {
     Row(Modifier.weight(1f).fillMaxHeight().background(look.rail)) {
         Box(Modifier.fillMaxWidth(0.28f).padding(top = 5.dp), contentAlignment = Alignment.TopCenter) {
-            Icon("meh-face", 10.dp, look.text)
+            Icon(Icons.meh, 10.dp, look.text)
         }
         Column(
             Modifier.fillMaxSize().padding(end = 2.dp, top = 2.dp, bottom = 2.dp)

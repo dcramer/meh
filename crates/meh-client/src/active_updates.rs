@@ -1,6 +1,6 @@
 use crate::{
     devices::{Percent, Shows},
-    extensions,
+    extensions, icons,
     todos::{self, Logo},
 };
 use meh_link::{
@@ -17,7 +17,6 @@ use std::{collections::BTreeMap, fmt};
 const WAITS: &str = "Waiting to update";
 const GOES: &str = "Updating";
 pub(crate) const DONE: &str = "Updated";
-pub(crate) const MEH: &str = "meh-face";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum What {
@@ -219,7 +218,7 @@ pub fn rows(current: Option<&Index>, app_goes_to: Option<Version>) -> Vec<Row> {
     let mut rows = current.map(all_of).unwrap_or_default();
     rows.extend(app_goes_to.map(|version| Row {
         what: What::App,
-        logo: Logo::Extension(MEH.to_owned()),
+        logo: Logo::Extension(icons::MEH.to_owned()),
         name: "This app".to_owned(),
         version: Some(version.name()),
         shows: Shows::Restarting,

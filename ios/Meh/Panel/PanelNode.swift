@@ -34,7 +34,7 @@ enum PanelIcon: String, Decodable, Sendable {
         case .failed: "circle-alert"
         case .running: "ring"
         case .skipped: "circle-dot"
-        case .person: "meh-face"
+        case .person: Icons.meh
         case .unknown: "file"
         }
     }

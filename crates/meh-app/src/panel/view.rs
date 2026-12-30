@@ -1033,7 +1033,7 @@ fn icon_of(host: &impl ViewHost, icon: Icon, cx: &App) -> AnyElement {
         Icon::Running => ("loader-circle", look.quiet),
         Icon::Skipped => ("minus", look.faint),
         Icon::Person => ("user", look.quiet),
-        Icon::Unknown => ("puzzle", look.faint),
+        Icon::Unknown => (meh_client::icons::UNKNOWN, look.faint),
     };
     let icon = ui::icon(name).size(px(14.)).text_color(colour);
     icon.into_any_element()

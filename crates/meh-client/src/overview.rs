@@ -125,7 +125,7 @@ pub fn searches(total: usize) -> String {
 
 pub fn icon_or_puzzle(icon: &str) -> &str {
     match icon {
-        "" => "puzzle",
+        "" => crate::icons::UNKNOWN,
         icon => icon,
     }
 }

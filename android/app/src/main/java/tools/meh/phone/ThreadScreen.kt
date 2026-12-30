@@ -358,7 +358,7 @@ private fun StartsWith(
 @Composable
 private fun UnavailableBar(words: String, column: ReadingColumn) {
     ThreadBar(column) {
-        Icon("unplug")
+        Icon(Icons.offline)
         Text(words, Modifier.weight(1f), style = Type.control, color = LocalLook.current.text)
     }
     Spacer(Modifier.height(column.besideGround))

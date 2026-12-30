@@ -191,7 +191,7 @@ private fun AutomationFindingRow(gateway: Gateway, finding: JSONObject, go: (Str
         actions, 56.dp,
         Modifier.semantics { contentDescription = finding.str("aloud") }, open
     ) {
-        Icon("clock", color = if (isError) look.failed else look.text)
+        Icon(Icons.automations, color = if (isError) look.failed else look.text)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 finding.str("automation_name"),

@@ -56,7 +56,9 @@ impl Shell {
                     cx,
                 )
                 .into_any_element(),
-                None => ui::icon("folder").text_color(look.quiet).into_any_element(),
+                None => ui::icon(meh_client::icons::PROJECT)
+                    .text_color(look.quiet)
+                    .into_any_element(),
             };
             let row = Row::new(project.name.clone()).lead(tile);
             let row = match (project.on_github(), &project.remote) {

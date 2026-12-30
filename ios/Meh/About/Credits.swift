@@ -83,7 +83,7 @@ struct CreditsScreen: View {
 
     private func page(_ all: Credits, _ columns: Credits.Columns, _ room: CGFloat) -> some View {
         VStack(spacing: 0) {
-            Icon(name: "meh-face", size: 44).foregroundStyle(look.text)
+            Icon(name: Icons.meh, size: 44).foregroundStyle(look.text)
             Headline(all: all.headline, isOnOneLine: room >= Self.headlineOnOneLine * scale.factor)
                 .padding(.top, 16)
                 .padding(.bottom, 8)

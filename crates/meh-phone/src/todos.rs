@@ -1,6 +1,7 @@
 use crate::{sign_ins, view::icon};
 use meh_client::{
     harness::agent_icon,
+    icons,
     notifications::History,
     todos::{self, Logo, Row},
 };
@@ -12,21 +13,17 @@ use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
 
 const IN_THE_BROWSER: &str = "Finish in your browser";
-const A_SERVICE: &str = "plug";
-const EXTENSIONS: &str = "puzzle";
-const WARNING: &str = "triangle-alert";
-const KEY: &str = "key-round";
 
 pub fn drawing(index: &Index, logo: &Logo) -> String {
     match logo {
         Logo::Agent(harness) => agent_icon(*harness),
         Logo::Extension(icon) => icon.clone(),
-        Logo::Site(_) => A_SERVICE.to_owned(),
-        Logo::Extensions => EXTENSIONS.to_owned(),
+        Logo::Site(_) => icons::CONNECTOR.to_owned(),
+        Logo::Extensions => icons::EXTENSIONS.to_owned(),
         Logo::Device(device) => icon(index, *device).to_owned(),
-        Logo::Devices => "server".to_owned(),
-        Logo::Key => KEY.to_owned(),
-        Logo::Warning => WARNING.to_owned(),
+        Logo::Devices => icons::DEVICE.to_owned(),
+        Logo::Key => icons::SIGN_IN.to_owned(),
+        Logo::Warning => icons::WARNING.to_owned(),
     }
 }
 
@@ -128,7 +125,14 @@ mod tests {
 
     #[test]
     fn the_phone_has_every_mark_it_names() {
-        for icon in [A_SERVICE, EXTENSIONS, WARNING, KEY, "server", "key"] {
+        for icon in [
+            icons::CONNECTOR,
+            icons::EXTENSIONS,
+            icons::WARNING,
+            icons::SIGN_IN,
+            icons::DEVICE,
+            "key",
+        ] {
             crate::tests::assert_drawing(icon);
         }
     }

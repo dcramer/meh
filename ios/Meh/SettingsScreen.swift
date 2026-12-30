@@ -58,7 +58,7 @@ struct SettingsScreen: View {
                     let summary = gateway.settingsSummary
                     RowGroup(title: "Gateway") {
                         HubRow(
-                            icon: "laptop",
+                            icon: Icons.computer,
                             title: "Devices",
                             value: gateway.devicesSay,
                             needsYou: summary.devicesNeedsYou
@@ -66,7 +66,7 @@ struct SettingsScreen: View {
                             open(.devices)
                         }
                         HubRow(
-                            icon: "circle-user",
+                            icon: Icons.profile,
                             title: "Profiles",
                             value: profileSummary,
                             needsYou: summary.profilesNeedsYou
@@ -74,7 +74,7 @@ struct SettingsScreen: View {
                             open(.profiles)
                         }
                         HubRow(
-                            icon: "plug",
+                            icon: Icons.connector,
                             title: "Connectors",
                             value: connectorSummary,
                             needsYou: summary.connectorsNeedsYou
@@ -82,7 +82,7 @@ struct SettingsScreen: View {
                             open(.connectors)
                         }
                         HubRow(
-                            icon: "book-open",
+                            icon: Icons.skill,
                             title: "Skills",
                             value: summary.skillsSay,
                             needsYou: summary.skillsNeedsYou
@@ -90,7 +90,7 @@ struct SettingsScreen: View {
                             open(.skills)
                         }
                         HubRow(
-                            icon: "puzzle",
+                            icon: Icons.extensions,
                             title: "Extensions",
                             value: extensionSummary,
                             needsYou: summary.extensionsNeedsYou
@@ -107,7 +107,7 @@ struct SettingsScreen: View {
                         if gateway.lock.canChange { LockRow() }
                     }
                     VStack(spacing: 2) {
-                        HubRow(icon: "meh-face", title: "About meh") {
+                        HubRow(icon: Icons.meh, title: "About meh") {
                             open(.about)
                         }
                     }
@@ -116,7 +116,7 @@ struct SettingsScreen: View {
                     Button { unpairing = true } label: {
                         Panel {
                             HStack(spacing: 14) {
-                                Icon(name: "unplug")
+                                Icon(name: Icons.offline)
                                     .foregroundStyle(look.failed)
                                     .frame(width: 24)
                                 Text("Unpair this \(Platform.device)")
@@ -435,7 +435,7 @@ struct SpeechScreen: View {
                             .padding(.horizontal, 16)
                     }
                     RowGroup(title: "Shared on gateway") {
-                        HubRow(icon: "book-open", title: "Names and words", value: wordSummary, action: openWords)
+                        HubRow(icon: Icons.vocabulary, title: "Names and words", value: wordSummary, action: openWords)
                     }
                 }
                 .settingsPage(in: column)
@@ -465,7 +465,7 @@ private struct NotifyRow: View {
         if Notifications.shared.isDenied {
             Panel {
                 HStack(spacing: 14) {
-                    Icon(name: "bell")
+                    Icon(name: Icons.notifications)
                         .foregroundStyle(look.quiet)
                         .frame(width: 24)
                     BesideOrBelow(spacing: 12) {
@@ -493,7 +493,7 @@ private struct NotifyRow: View {
             } label: {
                 Panel {
                     HStack(spacing: 14) {
-                        Icon(name: "bell")
+                        Icon(name: Icons.notifications)
                             .foregroundStyle(look.quiet)
                             .frame(width: 24)
                         VStack(alignment: .leading, spacing: 1) {

@@ -398,7 +398,7 @@ async fn runs_beside(
             || extension::name_of(&extension).to_owned(),
             |its| its.name.clone(),
         ),
-        icon: named.map_or_else(|| "puzzle".to_owned(), |its| its.icon),
+        icon: named.map_or_else(|| meh_proto::icons::UNKNOWN.to_owned(), |its| its.icon),
         badge: glance.as_ref().and_then(|its| its.badge),
         glance: glance.map(line),
         ..Tab::default()

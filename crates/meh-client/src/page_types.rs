@@ -9,6 +9,7 @@ use crate::{
     display_names::{Names, ProfileName},
     hold_reason::Held,
     html_page::{FrameCommand, FrameEvent},
+    icons,
     outbox::{Item, Row},
     permissions::{PermissionRow, PermissionStage},
     pull_request::Together,
@@ -72,6 +73,7 @@ const COLUMN_FOR_THE_PAGE: &str = "../../web/conversation/src/column.css";
 const COLUMN_FOR_SWIFT: &str = "../../ios/Meh/Column.swift";
 const CORNERS_FOR_THE_PAGE: &str = "../../web/conversation/src/corners.css";
 const CORNERS_FOR_SWIFT: &str = "../../ios/Meh/CornerRadius.swift";
+const ICONS_FOR_SWIFT: &str = "../../ios/Meh/Icons.swift";
 const TOKENS_FOR_EXTENSIONS: &str = "../../web/conversation/src/frame/tokens.css";
 const FOR_AN_EXTENSION: &str = "../meh-extensions/thread_activity.d.ts";
 const WIDTH: usize = 100;
@@ -1265,6 +1267,22 @@ object Bubble {{
     )
 }
 
+fn icons_for_swift() -> String {
+    let entries: String = icons::SHARED
+        .iter()
+        .map(|(name, icon)| format!("    static let {} = \"{icon}\"\n", themes::camel_case(name)))
+        .collect();
+    format!("enum Icons {{\n{entries}}}\n")
+}
+
+fn icons_for_kotlin() -> String {
+    let entries: String = icons::SHARED
+        .iter()
+        .map(|(name, icon)| format!("    const val {} = \"{icon}\"\n", themes::camel_case(name)))
+        .collect();
+    format!("object Icons {{\n{entries}}}\n")
+}
+
 fn kotlin_is_up_to_date(file: &str, content: &str) {
     is_up_to_date(
         &format!("../../android/app/src/main/java/tools/meh/phone/{file}"),
@@ -1403,4 +1421,10 @@ fn the_page_and_the_mobile_apps_are_as_round() {
     is_up_to_date(TOKENS_FOR_EXTENSIONS, &tokens_for_extensions());
     is_up_to_date(CORNERS_FOR_SWIFT, &corners_for_swift());
     kotlin_is_up_to_date("CornerRadius.kt", &corners_for_kotlin());
+}
+
+#[test]
+fn every_app_uses_the_same_icons() {
+    is_up_to_date(ICONS_FOR_SWIFT, &icons_for_swift());
+    kotlin_is_up_to_date("Icons.kt", &icons_for_kotlin());
 }

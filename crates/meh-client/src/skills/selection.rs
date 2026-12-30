@@ -95,7 +95,7 @@ impl Chosen {
             let is_on = self.on.contains_key(&skill.id);
             Line {
                 pick: Pick::Skill(skill.id.clone()),
-                icon: "book-open",
+                icon: crate::icons::SKILL,
                 name: skill.name.clone(),
                 says: match failed(skill) {
                     true => "Needs review".to_owned(),
@@ -108,7 +108,7 @@ impl Chosen {
         Lines {
             all: Some(Line {
                 pick: Pick::All,
-                icon: "book-open",
+                icon: crate::icons::SKILL,
                 name: "All".to_owned(),
                 says: "Also new ones".to_owned(),
                 is_on: self.all,

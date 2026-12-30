@@ -65,10 +65,10 @@ struct SideButtons: View {
             Spacer(minLength: 0)
             if hasNewsAndSettings {
                 group {
-                    button("bell", gateway.newsName, dot: gateway.news, updating: gateway.updating) {
+                    button(Icons.notifications, gateway.newsName, dot: gateway.news, updating: gateway.updating) {
                         act(.go(.notifications))
                     }
-                    button("settings", "Settings") { act(.go(.settings)) }
+                    button(Icons.settings, "Settings") { act(.go(.settings)) }
                 }
             }
             if hasNewThread {
@@ -88,7 +88,7 @@ struct SideButtons: View {
                                     act(.newSpace)
                                 } label: {
                                     Text("New space")
-                                    Drawings.shared.inMenu("layers")
+                                    Drawings.shared.inMenu(Icons.space)
                                 }
                                 .named("New space")
                             }

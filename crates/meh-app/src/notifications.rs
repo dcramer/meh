@@ -175,7 +175,11 @@ impl Shell {
             None => (updating.map(|mark| active_updates::ring(mark, &look)), 1.),
         };
         let on = is_open || (self.at == At::Notifications && !self.shows_trouble);
-        let icon = ui::icon("bell").text_color(if on { look.text } else { look.quiet });
+        let icon = ui::icon(meh_client::icons::NOTIFICATIONS).text_color(if on {
+            look.text
+        } else {
+            look.quiet
+        });
         let ring_bg = if on { look.pick } else { look.rail };
         ui::icon_button_with(icon, "bell", says, &self.holes, cx)
             .relative()

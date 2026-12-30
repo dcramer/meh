@@ -213,7 +213,7 @@ fn line_of_update(index: &Index, is: &FinishedUpdate, when: String) -> Option<Li
     let version = is.version.clone();
     let (logo, title, version) = match &is.what {
         Updated::Meh => {
-            let logo = Logo::Extension(active_updates::MEH.to_owned());
+            let logo = Logo::Extension(crate::icons::MEH.to_owned());
             (
                 logo,
                 "meh".to_owned(),
@@ -267,7 +267,7 @@ fn icon(what: &Happened) -> &'static str {
             | Archived::ByThread
             | Archived::Unknown => "archive",
         },
-        Happened::Unknown => "bell",
+        Happened::Unknown => crate::icons::NOTIFICATIONS,
     }
 }
 

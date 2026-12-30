@@ -48,6 +48,7 @@ pub mod hold_reason;
 pub mod html_frames;
 pub mod html_page;
 pub mod icon_loader;
+pub use meh_proto::icons;
 pub mod image_cache;
 pub mod limits;
 pub mod link;
@@ -206,19 +207,19 @@ pub fn id_across_versions(target: impl Into<ThreadTarget>) -> Option<ProjectId> 
 pub fn target_icon(target: impl Into<ThreadTarget>) -> &'static str {
     let target = target.into();
     if target.space().is_some() {
-        return "layers";
+        return icons::SPACE;
     }
     match target.is_chat() {
-        true => "message-circle",
-        false => "folder",
+        true => icons::CHAT,
+        false => icons::PROJECT,
     }
 }
 
 pub fn icon_within(index: &Index, thread: ThreadId) -> &'static str {
     let target = index.threads.get(&thread).map(|listed| listed.target);
     match index.thread_habitat(thread) {
-        Some(HabitatKind::Sandbox) => "box",
-        _ => target.map_or("folder", |target| target_icon(target)),
+        Some(HabitatKind::Sandbox) => icons::SANDBOX,
+        _ => target.map_or(icons::PROJECT, |target| target_icon(target)),
     }
 }
 

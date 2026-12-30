@@ -232,7 +232,11 @@ impl Tab {
     }
 
     pub fn automation(summary: &AutomationSummary) -> Self {
-        Self::new(Key::Automation(summary.id), &summary.name, "clock")
+        Self::new(
+            Key::Automation(summary.id),
+            &summary.name,
+            crate::icons::AUTOMATIONS,
+        )
     }
 
     pub fn pull_request(id: PrId, title: &str) -> Self {
@@ -297,7 +301,7 @@ pub fn icon_of(kind: Kind) -> &'static str {
         Kind::Page => "globe",
         Kind::Drawing | Kind::Picture => "image",
         Kind::Table => "table",
-        Kind::Chart => "chart-column",
+        Kind::Chart => crate::icons::CHART,
         Kind::Text => "file-text",
         Kind::File => "file",
     }

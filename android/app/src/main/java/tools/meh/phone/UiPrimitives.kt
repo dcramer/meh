@@ -249,13 +249,12 @@ fun ProjectIconView(icon: JSONObject?, size: Dp = Size.projectTile, onInverted: 
                 Modifier.fillMaxSize().background(look.raise2, shape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon("message-circle", size * 0.58f, look.quiet)
+                Icon(Icons.chat, size * 0.58f, look.quiet)
             }
         }
     }
 }
 
-private const val UNKNOWN = "puzzle"
 private val drawings = LruCache<String, ImageBitmap>(128)
 
 private fun AssetManager.icon(name: String, pixels: Int): ImageBitmap? {
@@ -280,7 +279,7 @@ fun Icon(
     val assets = LocalContext.current.assets
     val pixels = with(LocalDensity.current) { size.roundToPx() }
     val image = Drawings.brought[name] ?: remember(name, pixels) {
-        assets.icon(name, pixels) ?: assets.icon(UNKNOWN, pixels).takeIf { name.isNotBlank() }
+        assets.icon(name, pixels) ?: assets.icon(Icons.unknown, pixels).takeIf { name.isNotBlank() }
     }
     if (image == null) {
         Spacer(modifier.size(size))
@@ -493,7 +492,7 @@ fun BesideOrBelow(
 fun FailedLine(words: String) = IconLine("x", LocalLook.current.failed, words)
 
 @Composable
-fun WarningLine(words: String) = IconLine("triangle-alert", LocalLook.current.needsYou, words)
+fun WarningLine(words: String) = IconLine(Icons.warning, LocalLook.current.needsYou, words)
 
 @Composable
 private fun IconLine(icon: String, color: Color, words: String) {

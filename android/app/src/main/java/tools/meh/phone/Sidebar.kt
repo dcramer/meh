@@ -129,7 +129,7 @@ fun Sidebar(
             Modifier.fillMaxWidth().height(Size.bar.grown).padding(start = Edge.icon),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(if (gateway.hasConnectionBox) "meh-face-asleep" else "meh-face", Edge.face, look.text)
+            Icon(if (gateway.hasConnectionBox) Icons.mehAsleep else Icons.meh, Edge.face, look.text)
             Spacer(Modifier.width(Edge.words - Edge.icon - Edge.face))
             Text("meh", Modifier.weight(1f).semantics { heading() }, color = look.text, style = Type.name)
             Row(Modifier.offset(x = 7.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -154,7 +154,7 @@ fun Sidebar(
                         showPages()
                     }
                 }
-                IconButton("settings", "Settings", trail.place is Place.Settings) { go(Place.Settings()) }
+                IconButton(Icons.settings, "Settings", trail.place is Place.Settings) { go(Place.Settings()) }
                 if (hide != null) IconButton("panel-left", "Hide the sidebar", action = hide)
             }
         }
@@ -471,7 +471,7 @@ fun Sidebar(
                             newMenu = false
                             go(Place.New)
                         }
-                        MenuChoice("New space", icon = { Icon("layers", 16.dp) }) {
+                        MenuChoice("New space", icon = { Icon(Icons.space, 16.dp) }) {
                             newMenu = false
                             stop()
                             gateway.openSpaceForm()
@@ -583,7 +583,7 @@ private fun BellCircle(gateway: Gateway, active: Boolean, size: Dp, ground: Colo
             },
         contentAlignment = Alignment.Center
     ) {
-        Icon("bell", Size.iconAlone, if (active) look.text else look.quiet)
+        Icon(Icons.notifications, Size.iconAlone, if (active) look.text else look.quiet)
         if (news.isNotEmpty()) {
             Box(
                 Modifier.offset(x = 8.dp, y = (-8).dp).size(11.dp).background(fill, CircleShape),
@@ -806,7 +806,7 @@ private fun ConnectionBox(gateway: Gateway, device: String, action: () -> Unit) 
     val context = LocalContext.current
     val isNoInternet = gateway.standing == "offline" && !gateway.isNetworkSatisfied
     val isTooOld = gateway.standing == "too_old"
-    val iconName = if (isTooOld) "download" else "unplug"
+    val iconName = if (isTooOld) Icons.updateAvailable else Icons.offline
     val iconColor = if (isTooOld) look.needsYou else look.failed
     val words = if (isNoInternet) "No internet" else gateway.cutOff(device) ?: "Can't reach ${gateway.name.ifEmpty { "your gateway" }}"
     val unsent = if (!isTooOld && gateway.outboxWaiting > 0) "${gateway.outboxWaiting} unsent" else null

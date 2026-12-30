@@ -119,7 +119,11 @@ fn small_window(look: &AppTheme) -> Div {
         .flex()
         .justify_center()
         .pt(px(5.))
-        .child(ui::icon("meh-face").size(px(10.)).text_color(look.text));
+        .child(
+            ui::icon(meh_client::icons::MEH)
+                .size(px(10.))
+                .text_color(look.text),
+        );
     let page = div()
         .flex_1()
         .min_w_0()

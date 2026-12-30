@@ -236,7 +236,7 @@ private struct WhatItLacks: View {
         Menu {
             SwiftUI.Button(words) {}
         } label: {
-            Icon(name: "triangle-alert", size: Size.iconAlone)
+            Icon(name: Icons.warning, size: Size.iconAlone)
                 .foregroundStyle(look.needsYou)
                 .frame(width: Size.row, height: Size.row)
                 .contentShape(Rectangle())

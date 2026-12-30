@@ -2225,7 +2225,11 @@ impl Shell {
                 .flex_none()
                 .items_start()
                 .gap(px(12.))
-                .child(dialog_badge("key-round", BadgeTone::Plain, cx))
+                .child(dialog_badge(
+                    meh_client::icons::SIGN_IN,
+                    BadgeTone::Plain,
+                    cx,
+                ))
                 .child(head_text);
             let body = self.render_connect_step(its, step, cx);
             let agree = signing_in_owner.is_none().then(|| step.button().to_owned());

@@ -1,0 +1,80 @@
+id: icons-in-one-place-rust
+language: rust
+severity: error
+message: >-
+  Shared product and state icons are defined once in meh_proto::icons (re-exported as meh_client::icons and exported to
+  iOS and Android by mise types). Use meh_client::icons::* or meh_proto::icons::* instead of a raw icon literal.
+files:
+  - 'crates/meh-client/src/**'
+  - 'crates/meh-app/src/**'
+  - 'crates/meh-phone/src/**'
+  - 'crates/meh-gateway/src/**'
+ignores:
+  - 'crates/meh-app/src/logos.rs'
+  - '**/tests.rs'
+  - '**/tests/**'
+rule:
+  any:
+    - kind: string_literal
+      has:
+        kind: string_content
+        regex: '^(unplug|triangle-alert|meh-face|meh-face-asleep|key-round|book-open|circle-user|chart-column|flask-conical|message-circle|plug|puzzle|layers)$'
+    - pattern: 'ui::icon($NAME)'
+      has:
+        kind: string_literal
+        has:
+          kind: string_content
+          regex: '^(updating|bell|clock|settings)$'
+  not:
+    inside:
+      kind: mod_item
+      stopBy: end
+      has:
+        field: name
+        regex: '^tests$'
+---
+id: icons-in-one-place-swift
+language: swift
+severity: error
+message: >-
+  Shared product and state icons come from Icons (generated from meh_proto::icons by mise types). Use Icons.* instead
+  of a raw icon literal.
+files:
+  - 'ios/Meh/**'
+ignores:
+  - 'ios/Meh/Icons.swift'
+rule:
+  any:
+    - kind: line_string_literal
+      regex: '^"(unplug|triangle-alert|meh-face|meh-face-asleep|key-round|book-open|circle-user|chart-column|flask-conical|message-circle|plug|puzzle|layers)"$'
+    - pattern: 'Icon(name: $NAME)'
+      has:
+        kind: line_string_literal
+        regex: '^"(bell|clock|settings)"$'
+    - pattern: 'Icon(name: $NAME, $$$)'
+      has:
+        kind: line_string_literal
+        regex: '^"(bell|clock|settings)"$'
+---
+id: icons-in-one-place-kotlin
+language: kotlin
+severity: error
+message: >-
+  Shared product and state icons come from Icons (generated from meh_proto::icons by mise types). Use Icons.* instead
+  of a raw icon literal.
+files:
+  - 'android/app/src/main/java/tools/meh/phone/**'
+ignores:
+  - 'android/app/src/main/java/tools/meh/phone/Icons.kt'
+rule:
+  any:
+    - kind: string_literal
+      regex: '^"(unplug|triangle-alert|meh-face|meh-face-asleep|key-round|book-open|circle-user|chart-column|flask-conical|message-circle|plug|puzzle|layers)"$'
+    - pattern: 'Icon($NAME)'
+      has:
+        kind: string_literal
+        regex: '^"(bell|clock|settings)"$'
+    - pattern: 'Icon($NAME, $$$)'
+      has:
+        kind: string_literal
+        regex: '^"(bell|clock|settings)"$'

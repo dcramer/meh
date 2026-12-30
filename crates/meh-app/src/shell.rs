@@ -1775,7 +1775,7 @@ impl Shell {
                         meh_client::tabs::Tab::new(
                             Key::Automation(*automation),
                             "Automation",
-                            "clock",
+                            meh_client::icons::AUTOMATIONS,
                         )
                     });
                 self.open_tab_where(tab, false, window, cx);
@@ -2531,7 +2531,7 @@ impl Shell {
             .justify_center()
             .px(px(32.))
             .child(
-                ui::icon("meh-face-asleep")
+                ui::icon(meh_client::icons::MEH_ASLEEP)
                     .size(px(56.))
                     .text_color(look.text),
             )
@@ -3222,7 +3222,11 @@ pub fn logo(cx: &App) -> Div {
         .flex()
         .items_center()
         .gap(px(7.))
-        .child(ui::icon("meh-face").size(px(18.)).text_color(look(cx).text))
+        .child(
+            ui::icon(meh_client::icons::MEH)
+                .size(px(18.))
+                .text_color(look(cx).text),
+        )
         .child(wordmark())
 }
 

@@ -116,7 +116,7 @@ private fun RowIcon(row: JSONObject) {
         "failed" -> "circle-alert"
         "running" -> "ring"
         "skipped" -> "circle-dot"
-        "person" -> "meh-face"
+        "person" -> Icons.meh
         else -> "file"
     }
     val color = when (icon) {

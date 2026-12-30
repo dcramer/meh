@@ -236,7 +236,7 @@ fun LockCover(lock: PhoneLock) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(Modifier.weight(1f))
-        Icon("meh-face", 72.dp, look.text)
+        Icon(Icons.meh, 72.dp, look.text)
         Spacer(Modifier.weight(1f))
         LockButton("Unlock", lock, lock::open)
     }

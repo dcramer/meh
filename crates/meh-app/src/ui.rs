@@ -187,7 +187,7 @@ pub fn has_icon(name: &str) -> bool {
 pub fn known_icon(name: &str) -> &'static str {
     static KNOWN: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
     if !has_icon(name) {
-        return "puzzle";
+        return meh_client::icons::UNKNOWN;
     }
     let mut known = KNOWN.lock().unwrap();
     if let Some(icon) = known.get(name) {

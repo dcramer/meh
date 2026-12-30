@@ -108,8 +108,8 @@ pub(super) fn line(index: &Index, named: Named, is: &FlagEntry, when: String, no
         detail: on.clone().unwrap_or_default(),
         icon: match flag.icon {
             Icon::Files => "file-diff",
-            Icon::Key => "key-round",
-            Icon::Unknown => "triangle-alert",
+            Icon::Key => crate::icons::KEY,
+            Icon::Unknown => crate::icons::WARNING,
         },
         logo: None,
         tone: None,

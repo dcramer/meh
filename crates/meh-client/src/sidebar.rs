@@ -787,21 +787,23 @@ impl Place {
             Self::Thread(_) | Self::Extension(..) | Self::PageOfAccount(..) | Self::Artifact(_) => {
                 return None;
             }
-            Self::Project(_) => "folder",
+            Self::Project(_) => crate::icons::PROJECT,
             Self::NewThread => "square-pen",
-            Self::NewChat => "message-circle",
-            Self::NewSpace => "layers",
-            Self::Notifications => "bell",
-            Self::Automations => "clock",
-            Self::Activity => "chart-column",
+            Self::NewChat => crate::icons::CHAT,
+            Self::NewSpace => crate::icons::SPACE,
+            Self::Notifications => crate::icons::NOTIFICATIONS,
+            Self::Automations => crate::icons::AUTOMATIONS,
+            Self::Activity => crate::icons::ACTIVITY,
             Self::AddProject => "folder-plus",
             Self::NewProject => "plus",
-            Self::AddComputer => "server",
+            Self::AddComputer => crate::icons::DEVICE,
             Self::Keys => "keyboard",
-            Self::Connector(_) => "plug",
-            Self::Skills(_) => "book-open",
+            Self::Connector(_) => crate::icons::CONNECTOR,
+            Self::Skills(_) => crate::icons::SKILL,
             Self::Device(id) => device_icon(index, id, System::of(index, id)),
-            Self::Settings(_) | Self::Profile(_) | Self::ProjectSettings(_) => "settings",
+            Self::Settings(_) | Self::Profile(_) | Self::ProjectSettings(_) => {
+                crate::icons::SETTINGS
+            }
         })
     }
 }

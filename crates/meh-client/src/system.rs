@@ -63,8 +63,8 @@ fn drawn(kind: Option<DeviceKind>, runs: Option<System>) -> &'static str {
         (Some(DeviceKind::Phone), _) => "smartphone",
         (Some(DeviceKind::Script), _) => "terminal",
         (_, Some(runs)) => runs.icon(),
-        (Some(DeviceKind::App), None) => "laptop",
-        (_, None) => "server",
+        (Some(DeviceKind::App), None) => crate::icons::COMPUTER,
+        (_, None) => crate::icons::DEVICE,
     }
 }
 

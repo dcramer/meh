@@ -27,14 +27,16 @@ impl Shell {
 
 pub fn emblem(icon: Option<Picture>, size: Pixels, cx: &App) -> Div {
     let Some(icon) = icon else {
-        return tile("plug", size, cx);
+        return tile(meh_client::icons::CONNECTOR, size, cx);
     };
     if !icon.just_came(cx) {
         return space(size).child(drawn(&icon, size, cx));
     }
     let coming = || Animation::new(motion::paced(motion::QUICK, cx)).with_easing(motion::curve());
     let key = |what: &str| SharedString::from(format!("{what}-{}", icon.is.sum));
-    let goes = tile("plug", size, cx).absolute().inset_0();
+    let goes = tile(meh_client::icons::CONNECTOR, size, cx)
+        .absolute()
+        .inset_0();
     let goes = goes.with_animation(key("goes"), coming(), |tile, at| tile.opacity(1. - at));
     let comes = drawn(&icon, size, cx).absolute().inset_0();
     let comes = comes.with_animation(key("comes"), coming(), |icon, at| icon.opacity(at));
@@ -89,7 +91,7 @@ pub fn project_tile(
             monogram_tile(label.clone(), (bg, fg), size, radius, font_size)
         }
         ProjectIcon::Chat => space(size).rounded(radius).bg(look.raise_2).child(
-            ui::icon("message-circle")
+            ui::icon(meh_client::icons::CHAT)
                 .size(size * 0.6)
                 .text_color(look.quiet),
         ),

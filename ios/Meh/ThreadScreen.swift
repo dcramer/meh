@@ -353,7 +353,7 @@ private struct UnavailableBar: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Icon(name: "unplug").foregroundStyle(look.quiet)
+            Icon(name: Icons.offline).foregroundStyle(look.quiet)
             Text(words)
                 .font(.control)
                 .foregroundStyle(look.text)

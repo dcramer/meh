@@ -19,8 +19,6 @@ use meh_proto::{
 };
 use std::collections::BTreeMap;
 
-const REPOSITORY: &str = "book-open";
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Logo {
     Agent(Harness),
@@ -241,7 +239,7 @@ pub(crate) fn logo_of_skills(index: &Index, from: &SkillOrigin) -> Logo {
         SkillOrigin::Connector(whose) => {
             logo_of(index, *whose).map_or(Logo::Site(None), |(_, logo)| logo)
         }
-        SkillOrigin::Repository(_) => Logo::Extension(REPOSITORY.to_owned()),
+        SkillOrigin::Repository(_) => Logo::Extension(crate::icons::SKILL.to_owned()),
     }
 }
 

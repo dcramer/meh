@@ -195,7 +195,7 @@ fn by_name(all: impl Iterator<Item = Listed>) -> Vec<Listed> {
 
 pub fn icon_of(state: &State, id: &str) -> String {
     let icon = state.about(id).and_then(|its| its.icon.clone());
-    icon.unwrap_or_else(|| "puzzle".to_owned())
+    icon.unwrap_or_else(|| crate::icons::UNKNOWN.to_owned())
 }
 
 pub fn one_needs_setup(index: &Index) -> bool {

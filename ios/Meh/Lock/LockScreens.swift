@@ -44,7 +44,7 @@ struct LockedScreen: View {
     var body: some View {
         VStack {
             Spacer()
-            Icon(name: "meh-face", size: 72)
+            Icon(name: Icons.meh, size: 72)
                 .foregroundStyle(look.text)
             Spacer()
             MainButton(words: "Unlock", busy: lock.isChecking) { Task { await lock.open() } }
@@ -76,7 +76,7 @@ struct BlockedScreen: View {
             } else {
                 VStack(spacing: 0) {
                     Spacer()
-                    Icon(name: "meh-face-asleep", size: 44)
+                    Icon(name: Icons.mehAsleep, size: 44)
                         .foregroundStyle(look.text)
                     Text("This \(device) is blocked")
                         .font(.sans(22, .semibold))

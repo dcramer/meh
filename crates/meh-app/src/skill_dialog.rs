@@ -595,7 +595,7 @@ impl Shell {
             })
             .collect();
         let warning = file.has_hidden.then(|| {
-            ui::icon("triangle-alert")
+            ui::icon(meh_client::icons::WARNING)
                 .size(px(14.))
                 .flex_none()
                 .text_color(look.needs_you)
@@ -668,7 +668,7 @@ impl Shell {
         let notices = read.and_then(|read| read.as_ref().ok());
         let notices = notices.into_iter().flat_map(|text| &text.notices);
         let notices = notices.map(|words| {
-            let icon = ui::icon("triangle-alert").text_color(look.needs_you);
+            let icon = ui::icon(meh_client::icons::WARNING).text_color(look.needs_you);
             div()
                 .flex()
                 .gap(px(8.))

@@ -47,7 +47,7 @@ internal fun CreditsScreen(theme: Theme, back: () -> Unit, openLicenses: () -> U
             val columns = all.rows("columns").last { it.getInt("from") <= room.value }
             Column(Modifier.widthIn(max = widest).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 val headline = all.strings("headline")
-                Icon("meh-face", 44.dp, look.text)
+                Icon(Icons.meh, 44.dp, look.text)
                 Words(headline.joinToString(if (room >= headlineOnOneLine) " " else "\n"),
                     slab(32.sp, 38.sp), Modifier.padding(top = 16.dp, bottom = 8.dp).semantics { heading() })
                 Words(all.str("thanks"), Type.control, color = look.quiet)

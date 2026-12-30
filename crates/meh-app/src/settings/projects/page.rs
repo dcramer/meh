@@ -690,7 +690,9 @@ impl Shell {
             }
             cx.notify();
         });
-        let row = Row::new(shared.title).icon("layers", cx).in_brief();
+        let row = Row::new(shared.title)
+            .icon(meh_client::icons::SPACE, cx)
+            .in_brief();
         let row = row.detail(shared.about).unfolds(key, is_open, turn);
         let all = shared.all.into_iter().filter(|_| is_open).enumerate();
         let all = all.map(|(at, from)| self.shared_row((key, at), from, turns_off_in, cx));

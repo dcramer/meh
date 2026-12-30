@@ -151,7 +151,7 @@ private fun NewThread(
                 Spacer(Modifier.weight(1f))
             }
             if (gateway.canCreateSpace) {
-                IconButton("layers", "New space") {
+                IconButton(Icons.space, "New space") {
                     focus.clearFocus()
                     gateway.openSpaceForm()
                 }
@@ -200,7 +200,7 @@ private fun Greeting(gateway: Gateway, choosing: Choosing, column: ReadingColumn
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Icon("meh-face", 46.dp)
+                Icon(Icons.meh, 46.dp)
                 Text(
                     gateway.state.str("greeting"), Modifier.semantics { heading() },
                     style = Type.greeting, color = look.text, textAlign = TextAlign.Center

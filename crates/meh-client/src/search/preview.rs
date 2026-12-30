@@ -259,26 +259,28 @@ fn of_page(index: &Index, page: Page) -> Preview {
                 let key = its.account.provider_key();
                 let agents = key.map(|key| billing_options::names(&agents_on(state, key)));
                 let agents = agents.unwrap_or_else(|| its.harness.name().to_owned());
-                near("settings", &its.name, agents)
+                near(crate::icons::SETTINGS, &its.name, agents)
             });
             profiles.collect()
         }
         Page::Projects => {
             let projects = state.projects.values();
-            let projects = projects.map(|its| near("folder", &its.name, String::new()));
+            let projects =
+                projects.map(|its| near(crate::icons::PROJECT, &its.name, String::new()));
             projects.collect()
         }
         Page::Connectors => {
             let connectors = connectors::rows(index).into_iter();
-            let connectors = connectors.map(|its| near("plug", &its.name, in_a_list(&its.way_in)));
+            let connectors = connectors
+                .map(|its| near(crate::icons::CONNECTOR, &its.name, in_a_list(&its.way_in)));
             connectors.collect()
         }
         Page::Skills => {
             let skills = skills::sources(index).into_iter();
             let skills = skills.map(|its| {
                 let icon = match its.repository() {
-                    Some(_) => "book-open",
-                    None => "plug",
+                    Some(_) => crate::icons::SKILL,
+                    None => crate::icons::CONNECTOR,
                 };
                 near(icon, &its.is.name, its.how_many())
             });

@@ -95,7 +95,7 @@ internal fun ConnectorScreen(
         connector.obj("skills")?.let { skills ->
             SettingsGroup {
                 HubRow(
-                    icon = "book-open",
+                    icon = Icons.skill,
                     title = "Skills",
                     value = skills.str("how_many"),
                     needsYou = skills.bool("needs_you")
@@ -307,7 +307,7 @@ internal fun SkillSourceScreen(
             val kind = owner.str("kind")
             SettingsGroup {
                 HubRow(
-                    icon = if (kind == "connector") "plug" else "puzzle",
+                    icon = if (kind == "connector") Icons.connector else Icons.extensions,
                     title = owner.str("label")
                 ) {
                     if (kind == "connector") openConnector(owner.str("id"))
@@ -514,7 +514,7 @@ internal fun ExtensionScreen(
         if (profiles.isNotEmpty()) {
             RowGroup("Profiles") {
                 for (profile in profiles) {
-                    HubRow("circle-user", profile.str("name")) { openProfile(profile.str("id")) }
+                    HubRow(Icons.profile, profile.str("name")) { openProfile(profile.str("id")) }
                 }
             }
         }
@@ -531,7 +531,7 @@ internal fun ExtensionScreen(
         item.obj("skills")?.let { skills ->
             SettingsGroup {
                 HubRow(
-                    icon = "book-open",
+                    icon = Icons.skill,
                     title = "Skills",
                     value = skills.str("how_many"),
                     needsYou = skills.bool("needs_you")

@@ -43,7 +43,7 @@ fun BlockedScreen(gateway: Gateway) {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.weight(1f))
-            Icon("meh-face-asleep", 44.dp, look.text)
+            Icon(Icons.mehAsleep, 44.dp, look.text)
             Spacer(Modifier.height(22.dp))
             Text(
                 "This $device is blocked",

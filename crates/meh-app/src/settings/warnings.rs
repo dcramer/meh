@@ -71,7 +71,7 @@ impl Shell {
             .named(sentences.join(". "))
             .flex_none()
             .tooltip(ui::tip(lines.join("\n"), &self.holes))
-            .child(ui::icon("triangle-alert").text_color(colour));
+            .child(ui::icon(meh_client::icons::WARNING).text_color(colour));
         Some(warning)
     }
 }

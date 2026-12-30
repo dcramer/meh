@@ -179,7 +179,7 @@ impl ScreenCardView {
         let index = &self.hub.read(cx).index;
         let words = index.what_a_screen_lacks(self.thread, &its.by)?;
         let id = its.by.parse().ok()?;
-        let sign = ui::icon("triangle-alert").text_color(look(cx).needs_you);
+        let sign = ui::icon(meh_client::icons::WARNING).text_color(look(cx).needs_you);
         let button = ui::icon_button_with(sign, "screen-lacks", words, holes, cx).on_click(
             cx.listener(move |_, _, _, cx| {
                 cx.emit(CardEvent::OpenExtensionSettings(id));

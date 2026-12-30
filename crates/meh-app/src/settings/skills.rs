@@ -292,7 +292,7 @@ impl Shell {
         let its = skills::source(&self.hub.read(cx).index, &from)?;
         let mark = its.source_mark();
         let row = Row::new("Skills")
-            .icon("book-open", cx)
+            .icon(meh_client::icons::SKILL, cx)
             .show_some(its.is.review.is_some().then(|| needs_you(cx)))
             .state(its.how_many(), cx)
             .opens(

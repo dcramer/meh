@@ -124,7 +124,7 @@ pub fn panel_rows(index: &Index, space: SpaceId, its: &SpaceSummary) -> Vec<Valu
         rows.push(json!({
             "panel": SpaceView::Automations,
             "name": "Automations",
-            "icon": "clock",
+            "icon": meh_client::icons::AUTOMATIONS,
             "about": about,
             "says": "",
             "counts": null,

@@ -186,7 +186,10 @@ impl ExtensionViewModel {
         let does = ExtensionAction::RemovesConnector { connector };
         let name = &entry.name;
         let remove = button("Remove", format!("Remove the connector {name}"), does);
-        let label = permission_line("plug", format!("You also have a {name} connector"));
+        let label = permission_line(
+            meh_proto::icons::CONNECTOR,
+            format!("You also have a {name} connector"),
+        );
         Some(Gets {
             line: match limited_to {
                 Some(limited_to) => append_detail(label, limited_to),
