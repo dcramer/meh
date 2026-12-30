@@ -1,16 +1,9 @@
 package tools.meh.phone
 
-import android.animation.ValueAnimator
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -30,22 +23,13 @@ private const val OPEN = 0.28f
 private const val DASHES = 8
 
 @Composable
-private fun turned(turns: Boolean): Float {
-    if (!turns || LocalStill.current || !ValueAnimator.areAnimatorsEnabled()) return 0f
-    val angle by rememberInfiniteTransition().animateFloat(
-        0f, 360f, infiniteRepeatable(tween(1600, easing = LinearEasing))
-    )
-    return angle
-}
-
-@Composable
 internal fun BellUpdate(mark: String) {
     val color = LocalLook.current.text
-    val angle = turned(mark == "turning")
+    val angle = spinAngle(mark == "turning", 1600L)
     Canvas(Modifier.size(8.dp)) {
         val line = Stroke(2.dp.toPx())
         drawCircle(color.copy(alpha = 0.3f), style = line)
-        if (mark == "turning") drawArc(color, angle - 90, 90f, false, style = line)
+        if (mark == "turning") drawArc(color, angle() - 90, 90f, false, style = line)
     }
 }
 
@@ -54,7 +38,7 @@ private fun UpdateRing(stage: String, share: Float?) {
     val look = LocalLook.current
     val waits = stage == "waiting"
     val color = if (waits) look.faint else look.quiet
-    val angle = turned(!waits && share == null)
+    val angle = spinAngle(!waits && share == null, 1600L)
     Canvas(Modifier.size(Size.icon)) {
         val unit = size.width / 24
         val wide = 1.4.dp.toPx()
@@ -71,7 +55,7 @@ private fun UpdateRing(stage: String, share: Float?) {
             drawCircle(look.raise3, radius, style = Stroke(wide))
             val corner = Offset(center.x - radius, center.y - radius)
             drawArc(
-                color, angle - 90, 360 * (share ?: OPEN), false, corner, Extent(2 * radius, 2 * radius),
+                color, angle() - 90, 360 * (share ?: OPEN), false, corner, Extent(2 * radius, 2 * radius),
                 style = Stroke(wide)
             )
         }

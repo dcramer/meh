@@ -1,6 +1,5 @@
 package tools.meh.phone
 
-import android.animation.ValueAnimator
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -11,7 +10,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -136,14 +134,8 @@ private fun Meter(levels: List<Float>) {
 
 @Composable
 internal fun Spinner(size: Dp = Size.iconAlone) {
-    if (LocalStill.current || !ValueAnimator.areAnimatorsEnabled()) {
-        Icon("loader-circle", size)
-    } else {
-        val angle by rememberInfiniteTransition().animateFloat(
-            0f, 360f, infiniteRepeatable(tween(1600, easing = LinearEasing))
-        )
-        Icon("loader-circle", size, modifier = Modifier.rotate(angle))
-    }
+    val angle = spinAngle(true, 1600L)
+    Icon("loader-circle", size, modifier = Modifier.graphicsLayer { rotationZ = angle() })
 }
 
 @Composable

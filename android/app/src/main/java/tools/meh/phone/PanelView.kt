@@ -2,12 +2,7 @@ package tools.meh.phone
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -395,20 +390,7 @@ private fun UpdatedLabel(updatedMs: Long) {
 @Composable
 private fun ReloadIconButton(isReloading: Boolean, action: () -> Unit) {
     val look = LocalLook.current
-    val isStill = LocalStill.current
-    val rotation = if (isReloading && !isStill) {
-        val transition = rememberInfiniteTransition()
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(1050, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            )
-        ).value
-    } else {
-        0f
-    }
+    val angle = spinAngle(isReloading, 1050L)
     Box(
         Modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -420,7 +402,7 @@ private fun ReloadIconButton(isReloading: Boolean, action: () -> Unit) {
             "rotate-cw",
             Size.iconAlone,
             look.quiet,
-            Modifier.graphicsLayer { rotationZ = rotation }
+            Modifier.graphicsLayer { rotationZ = angle() }
         )
     }
 }
