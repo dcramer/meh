@@ -4,9 +4,11 @@ use serde_json::{Map, Value, json};
 
 pub const TOOL_NAME: &str = "artifact_check";
 
+const MAX_CHECK_SCRIPT_BYTES: usize = 32 * 1024;
+
 const DESCRIPTION: &str = "Render an Artifact in headless Chrome with its co-located bundle files \
 and current shared state (offline, no external network), returning layout metrics, console \
-output, and PNG screenshots.";
+output, optional script evaluation output, and PNG screenshots.";
 
 pub fn definition(meta: Option<Map<String, Value>>) -> Value {
     let schema = json!({
@@ -34,6 +36,10 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
                 "enum": ["dark", "light"],
                 "default": "dark",
                 "description": "Theme to preview in (default: dark)",
+            },
+            "script": {
+                "type": "string",
+                "description": "Optional async JavaScript function body to run after initial render (before screenshots) to test interactions, assert DOM/state, and return a JSON value",
             },
         },
         "required": ["id"],
@@ -63,6 +69,7 @@ struct CheckInput {
     width: Option<u32>,
     #[serde(default)]
     theme: CheckTheme,
+    script: Option<String>,
 }
 
 pub(crate) async fn execute(
@@ -72,12 +79,20 @@ pub(crate) async fn execute(
     let input: CheckInput =
         serde_json::from_value(arguments).map_err(|e| format!("invalid arguments: {e}"))?;
     let artifact = parse_artifact_id(&input.id)?;
+    if let Some(script) = input.script.as_deref()
+        && script.len() > MAX_CHECK_SCRIPT_BYTES
+    {
+        return Err(format!(
+            "script exceeds maximum size of {MAX_CHECK_SCRIPT_BYTES} bytes"
+        ));
+    }
     let reply = host
         .check_artifact(CheckArtifactRequest {
             artifact,
             version: input.version,
             width: input.width,
             theme: input.theme,
+            script: input.script,
         })
         .await?;
     let mut content = vec![json!({"type": "text", "text": reply.report_json})];

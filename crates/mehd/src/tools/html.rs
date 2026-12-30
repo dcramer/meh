@@ -63,6 +63,10 @@ struct CheckReport<'a> {
     hints: Vec<&'static str>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     console: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    script_result: Option<&'a Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    script_error: Option<&'a str>,
 }
 
 async fn read_page(
@@ -132,12 +136,14 @@ pub async fn check_artifact_bundle(
     state: Value,
     width: Option<u32>,
     is_dark: bool,
+    script: Option<String>,
 ) -> cli_error::Result<(String, Vec<String>)> {
     let page = chrome::ArtifactBundlePage {
         files,
         state,
         width: width.unwrap_or(CONVERSATION).clamp(NARROWEST, WIDEST),
         is_dark,
+        script,
     };
     let drawn = page.draw().await?;
     Ok((about(&drawn), drawn.pictures))
@@ -167,6 +173,8 @@ fn about(drawn: &Drawn) -> String {
         max_frame_height: (height > TALLEST_FRAME).then_some(TALLEST_FRAME),
         hints,
         console: &drawn.said,
+        script_result: drawn.script_result.as_ref(),
+        script_error: drawn.script_error.as_deref(),
     })
     .unwrap_or_default()
 }
@@ -184,6 +192,8 @@ mod tests {
             pictured: height,
             pictures: vec![String::new()],
             said: vec![],
+            script_result: None,
+            script_error: None,
         }
     }
 

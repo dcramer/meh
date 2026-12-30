@@ -1418,7 +1418,7 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
             let state = manifest_reply.state.unwrap_or_else(|| json!({}));
             let is_dark = matches!(req.theme, meh_artifacts::CheckTheme::Dark);
             let (report_json, pictures_png_base64) =
-                html::check_artifact_bundle(files, state, req.width, is_dark)
+                html::check_artifact_bundle(files, state, req.width, is_dark, req.script)
                     .await
                     .map_err(|e| e.to_string())?;
             Ok(meh_artifacts::CheckArtifactReply {

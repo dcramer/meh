@@ -89,6 +89,7 @@ pub struct ArtifactBundlePage {
     pub state: Value,
     pub width: u32,
     pub is_dark: bool,
+    pub script: Option<String>,
 }
 
 impl ArtifactBundlePage {
@@ -216,6 +217,8 @@ pub struct Drawn {
     pub pictured: u32,
     pub pictures: Vec<String>,
     pub said: Vec<String>,
+    pub script_result: Option<Value>,
+    pub script_error: Option<String>,
 }
 
 impl Page {
@@ -442,6 +445,14 @@ impl Chrome {
         let card = &look["colours"]["raise"];
         self.evaluate(&format!("({ON_ITS_CARD})({card})")).await?;
         self.evaluate(IS_DRAWN).await?;
+        let (script_result, script_error) = if let Some(script) = bundle.script.as_deref() {
+            self.waits_for = "its check script";
+            let outcome = self.run_check_script(script).await?;
+            self.evaluate(IS_DRAWN).await?;
+            outcome
+        } else {
+            (None, None)
+        };
         self.waits_for = "its size";
         let size = self.evaluate(SIZE).await?;
         let of = |at: usize| u32::try_from(size[at].as_u64().unwrap_or_default());
@@ -466,6 +477,8 @@ impl Chrome {
             pictured,
             pictures,
             said: std::mem::take(&mut self.said),
+            script_result,
+            script_error,
         })
     }
 
@@ -505,6 +518,8 @@ impl Chrome {
             pictured,
             pictures,
             said: std::mem::take(&mut self.said),
+            script_result: None,
+            script_error: None,
         })
     }
 
@@ -525,6 +540,39 @@ impl Chrome {
         let size =
             json!({"width": width, "height": height, "deviceScaleFactor": 1, "mobile": false});
         self.ask("Emulation.setDeviceMetricsOverride", size).await
+    }
+
+    async fn run_check_script(
+        &mut self,
+        script: &str,
+    ) -> Result<(Option<Value>, Option<String>), String> {
+        const MAX_RESULT_BYTES: usize = 64 * 1024;
+        let wrapped = format!("(async () => {{\n{script}\n}})()");
+        let asked = json!({
+            "expression": wrapped,
+            "awaitPromise": true,
+            "returnByValue": true,
+        });
+        let mut answer = self.ask("Runtime.evaluate", asked).await?;
+        if let Some(exc) = answer.get("exceptionDetails") {
+            let desc = exc["exception"]["description"]
+                .as_str()
+                .or_else(|| exc["text"].as_str())
+                .unwrap_or("Script threw an error");
+            let truncated: String = desc.chars().take(4096).collect();
+            return Ok((None, Some(truncated)));
+        }
+        let value = answer["result"]["value"].take();
+        let serialized = serde_json::to_string(&value).unwrap_or_default();
+        if serialized.len() > MAX_RESULT_BYTES {
+            return Ok((
+                None,
+                Some(format!(
+                    "script result exceeds maximum size of {MAX_RESULT_BYTES} bytes"
+                )),
+            ));
+        }
+        Ok((Some(value), None))
     }
 
     async fn evaluate(&mut self, script: &str) -> Result<Value, String> {

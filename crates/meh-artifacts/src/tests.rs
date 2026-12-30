@@ -549,7 +549,8 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
             "arguments": {
                 "id": id,
                 "width": 800,
-                "theme": "light"
+                "theme": "light",
+                "script": "return await meh.state.get();"
             }
         }),
     )
@@ -558,8 +559,25 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
     assert_eq!(checked["isError"], false);
     assert_eq!(checked["content"].as_array().unwrap().len(), 2);
     assert_eq!(checked["content"][1]["type"], "image");
+    let last_check = host.last_check.lock().unwrap().clone().unwrap();
+    assert_eq!(last_check.theme, CheckTheme::Light);
     assert_eq!(
-        host.last_check.lock().unwrap().as_ref().unwrap().theme,
-        CheckTheme::Light
+        last_check.script.as_deref(),
+        Some("return await meh.state.get();")
     );
+
+    let too_big = handle_request(
+        &host,
+        "tools/call",
+        json!({
+            "name": "artifact_check",
+            "arguments": {
+                "id": id,
+                "script": "a".repeat(33 * 1024)
+            }
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(too_big["isError"], true);
 }

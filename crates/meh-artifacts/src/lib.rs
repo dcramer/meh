@@ -71,6 +71,7 @@ pub struct CheckArtifactRequest {
     pub version: Option<u64>,
     pub width: Option<u32>,
     pub theme: CheckTheme,
+    pub script: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
