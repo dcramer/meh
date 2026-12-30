@@ -69,6 +69,7 @@ Yours alone
   ApprovePermission
   CancelMove
   ChangeConnector
+  ChooseServer
   ClearNotifications
   CloseTerminal
   CreateAutomation

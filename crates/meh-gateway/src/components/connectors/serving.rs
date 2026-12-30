@@ -462,6 +462,9 @@ impl<'a> Reached<'a> {
         let whose = self.serving.whose().filter(|_| self.serving.signs_in());
         self.gateway.with(|core| {
             let view = core.view();
+            if !(self.finds)(&view)?.is_at_the_address_of(&self.serving) {
+                return Err(NOT_THERE.into());
+            }
             let sign_in = whose.and_then(|whose| sign_ins::signed_in(view.secrets(), whose));
             Ok((secrets_of(&view, &self.serving)?, sign_in))
         })

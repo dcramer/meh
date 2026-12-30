@@ -791,6 +791,12 @@ impl State {
         }
     }
 
+    pub(crate) fn starts_nowhere(&mut self, extension: &str) {
+        let nowhere = ProjectScope::NOWHERE;
+        self.extensions_used_in
+            .insert(extension.to_owned(), nowhere);
+    }
+
     pub fn uses(&self, target: impl Into<ThreadTarget>, extension: &str) -> bool {
         self.includes_target(self.extension_used_in(extension), target.into())
     }

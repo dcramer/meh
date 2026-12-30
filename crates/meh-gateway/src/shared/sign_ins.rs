@@ -830,6 +830,13 @@ pub async fn sign_out(
     })
 }
 
+pub fn ends(step: &mut Step, whose: ToolOwner) -> Result<()> {
+    match has_a_sign_in(step.settings(), whose) {
+        true => signs_out(step, whose).map(drop),
+        false => Ok(()),
+    }
+}
+
 fn signs_out(step: &mut Step, whose: ToolOwner) -> Result<Option<EndingId>> {
     let what = format!("signed out of {}", name(step.settings(), whose)?);
     let was_out = step.mine::<State>().is_signed_out(whose);

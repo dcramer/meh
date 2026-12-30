@@ -13,8 +13,8 @@ use meh_link::api::{
     background_jobs::{self, JobKey},
     exports::GoesTo,
     extensions::{
-        TurnOption,
-        view_model::{Button, ExtensionPageView, Gets, Tone},
+        ChooseServer, TurnOption,
+        view_model::{Button, ChosenServer, ExtensionPageView, Gets, Tone},
     },
     permissions::Line,
 };
@@ -71,6 +71,10 @@ impl Shell {
             let also = page.also_used_at.clone();
             let also = also.map(|hosts| Row::new("Also used at").detail(hosts).render(cx));
             content.push(group(rows.chain(also)));
+        }
+        if let Some(server) = &page.server {
+            let row = self.server_row(id, server, window, cx);
+            content.push(group([row]));
         }
         content.extend(self.where_and_by_whom(id, page, cx));
         content.extend(self.options_of(id, page, cx));
@@ -174,6 +178,54 @@ impl Shell {
             .child(group(rows))
             .children(trouble);
         Some(rows.into_any_element())
+    }
+
+    fn server_row(
+        &mut self,
+        id: ExtensionId,
+        server: &ChosenServer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let refused = self.fields.extensions.refused_server.as_ref();
+        let refused = refused.filter(|(its, _)| *its == id);
+        let refused = refused.map(|(_, why)| sentence(why));
+        let about = match server.host == server.usual {
+            true => "Or the address of your own. You sign in again when it changes.".to_owned(),
+            false => format!("Clear it to use {} again.", server.usual),
+        };
+        let row = Row::new("Server")
+            .refused(refused.is_some())
+            .detail(refused.clone().unwrap_or(about));
+        let key = format!("server-of-{id}");
+        let state = &self.hub.read(cx).index.state;
+        let chooses = ChooseServer {
+            extension: id,
+            installation: state.installation(id.as_str()),
+            instead_of: Some(server.host.clone()),
+            host: None,
+        };
+        let save =
+            move |shell: &mut Self, typed: String, window: &mut Window, cx: &mut Context<Self>| {
+                let host = (!typed.is_empty()).then_some(typed);
+                let chooses = chooses.clone();
+                shell.chooses_server(ChooseServer { host, ..chooses }, window, cx);
+            };
+        let usual = server.usual.clone();
+        let field = self.saved_field(&key, &server.host, usual, save, window, cx);
+        let note = refused.is_none().then_some(key.as_str());
+        self.field_row(row, note, field, window, cx).render(cx)
+    }
+
+    fn chooses_server(&mut self, chooses: ChooseServer, window: &Window, cx: &mut Context<Self>) {
+        self.fields.extensions.refused_server = None;
+        let extension = chooses.extension;
+        self.does_then(chooses, window, cx, move |shell, answer, _, _| {
+            if let Some(Err(why)) = answer {
+                shell.fields.extensions.refused_server = Some((extension, why.words()));
+            }
+            Ok(())
+        });
     }
 
     fn options_of(

@@ -245,9 +245,13 @@ impl Office {
     }
 
     fn holds_a_session(&self, ends_ms: u64, refresh: Option<&str>) {
+        self.holds_a_session_at(self.service.at(), ends_ms, refresh);
+    }
+
+    fn holds_a_session_at(&self, server: String, ends_ms: u64, refresh: Option<&str>) {
         let at = format!("http://127.0.0.1:{}", self.service.port);
         let session = json!({
-            "server": self.service.at(), "who": null,
+            "server": server, "who": null,
             "client": {"id": "meh", "secret": null, "sends_secret_in_body": true,
                 "token_endpoint": format!("{at}/token"), "revocation_endpoint": null},
             "tokens": {"access": "access-old", "refresh": refresh, "ends_ms": ends_ms},
@@ -674,4 +678,29 @@ async fn a_renewal_that_couldnt_be_made_says_why_and_not_to_sign_in_again() {
     assert_eq!(why.message, "couldn't reach 127.0.0.1. Try again");
     assert_eq!(why.cause, Cause::Other);
     assert!(office.service.called().is_empty());
+}
+
+#[tokio::test]
+async fn whats_found_at_one_address_never_gets_the_sign_in_of_another() {
+    let office = Office::with(true).await;
+    office.holds_a_session(now_ms() + HOUR_MS, None);
+    let gateway = &office.bench.gateway;
+    let finds = |view: &View| finds_for_itself(view, connector().into());
+    let reached = Reached::with(gateway, &finds).await.unwrap();
+    assert!(reached.lets_in().is_ok());
+    let another = format!("{}?moved", office.service.at());
+    let moved = Adds::Connector {
+        id: connector(),
+        name: "Tracker".to_owned(),
+        server: McpServer::Http {
+            url: another.clone(),
+            secrets: BTreeMap::new(),
+            sign_in: true,
+        },
+    };
+    gateway.set(moved).unwrap();
+    office.holds_a_session_at(another, now_ms() + HOUR_MS, None);
+    let refused = reached.client().await.err();
+    assert_eq!(office.service.seen.lock().unwrap().greets, 0);
+    assert_eq!(refused.unwrap().message, NOT_THERE);
 }

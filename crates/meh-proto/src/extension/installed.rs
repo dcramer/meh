@@ -2,7 +2,8 @@ use super::{
     API, Account, Agent, Api, Commands, Migration, Options, Ours, Package, PageSource, Provider,
     Runs, SINCE_ACCOUNTS, SINCE_ARTIFACT_FOLDERS, SINCE_DATABASE, SINCE_DISCOVER, SINCE_FILES,
     SINCE_HTML, SINCE_NAMED_PROVIDERS, SINCE_NPM, SINCE_OPTIONS, SINCE_PAGES,
-    SINCE_PROGRAMS_OF_OURS, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, Service, ToFetch,
+    SINCE_PROGRAMS_OF_OURS, SINCE_SELF_HOSTABLE, SINCE_WHOLE_FOLDERS, SINCE_WIDGETS, Service,
+    ToFetch,
     manifest_compat::{
         Manifest, NormalizedManifest, ONE_SHAPE, as_an_older_engine_loads_it, as_written,
         first_that_says, its_provider_says,
@@ -31,6 +32,8 @@ pub struct InstalledExtension {
     pub installation: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub on_since_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen_host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<Service>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,6 +135,10 @@ fn leaves_out_what_is_newer(
     if api < SINCE_OPTIONS {
         all.remove("options");
     }
+    if api < SINCE_SELF_HOSTABLE {
+        all.remove("self_hostable");
+        all.remove("opt_in");
+    }
     if api < SINCE_PAGES {
         all.remove("pages");
     }
@@ -184,6 +191,7 @@ impl InstalledExtension {
             source: None,
             installation: None,
             on_since_ms: 0,
+            chosen_host: None,
             service: package.service().ok().flatten(),
             has_program: program.is_some(),
             program,

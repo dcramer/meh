@@ -253,6 +253,7 @@ pub(super) struct ExtensionViewModel {
     catalogs: Catalogs,
     work: JobStates,
     skills: BTreeMap<String, usize>,
+    usual_hosts: BTreeMap<String, String>,
 }
 
 impl ExtensionViewModel {
@@ -292,6 +293,7 @@ impl ExtensionViewModel {
             catalogs: state.catalogs.clone(),
             work: view.index().work.clone(),
             skills: skills_of,
+            usual_hosts: catalog::usual_hosts(state),
             ..Self::with_offers(index, offers, recommended(), can_manage)
         };
         for entry in &mut model.offered {
@@ -325,6 +327,7 @@ impl ExtensionViewModel {
             catalogs: Catalogs::new(),
             work: JobStates::new(),
             skills: BTreeMap::new(),
+            usual_hosts: BTreeMap::new(),
         }
     }
 

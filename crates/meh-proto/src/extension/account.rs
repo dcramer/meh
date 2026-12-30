@@ -181,6 +181,10 @@ impl Account {
         host_of(&self.authorize).unwrap_or_default()
     }
 
+    pub fn site(&self) -> String {
+        format!("https://{}", self.signs_in_at())
+    }
+
     pub fn also_used_at(&self) -> impl Iterator<Item = &str> {
         let first = self.signs_in_at();
         self.hosts().filter(move |host| *host != first)

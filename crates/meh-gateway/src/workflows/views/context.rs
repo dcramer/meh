@@ -461,6 +461,8 @@ fn in_account(view: &View, id: &str, of: Of) -> Result<InAccount> {
         };
         account::user(view, &asked).ok()?.user_id
     });
+    let account = state.extensions.get(id).and_then(|kept| kept.account());
+    let site = account.map(|its| its.site()).unwrap_or_default();
     let sends_to = state.destinations.get(&extension);
     let sends_to = sends_to.map(|to| SendsTo {
         label: to.label.clone(),
@@ -469,6 +471,7 @@ fn in_account(view: &View, id: &str, of: Of) -> Result<InAccount> {
     Ok(InAccount {
         account: Account {
             signed_in: sign_in.is_some(),
+            site,
             user_id,
         },
         sign_in: sign_in.unwrap_or_default(),

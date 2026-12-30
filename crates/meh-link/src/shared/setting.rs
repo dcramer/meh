@@ -4,7 +4,7 @@ mod tests;
 use super::{AUTO_FIX, ChatRoom, GITHUB, McpServer, Profile, State, ToolOwner};
 use crate::{api::extensions::DeviceScope, text_sanitize};
 use meh_proto::{
-    extension::{ExtensionId, Origin, is_own, name_of},
+    extension::{ExtensionId, Origin, is_own, name_of, ours_in},
     hlc::Stamp,
     id::{ChatId, ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::Harness,
@@ -184,9 +184,18 @@ impl State {
         if !self.extensions_off.remove(id) {
             return;
         }
+        if self.is_opt_in(id) {
+            self.starts_nowhere(id);
+        }
         if let Some((_, on_since_ms)) = self.installed(id) {
             *on_since_ms = now_ms;
         }
+    }
+
+    fn is_opt_in(&self, id: &str) -> bool {
+        let kept = self.extensions.get(id);
+        let ours = kept.and_then(|kept| ours_in(&kept.manifest).ok());
+        ours.is_some_and(|ours| ours.opt_in)
     }
 
     pub fn signs_in_to(&self, id: ExtensionId) -> Option<McpServer> {

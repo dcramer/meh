@@ -115,12 +115,12 @@ async fn gives(it: &Extension, once: &Once) -> Value {
             as_drawn(it.page(&its.known(), once.page, at, false, asks).await)
         }
         ("draws", MockFixture::Account(its)) => as_drawn(
-            it.page_of_account(&its.known(), once.page, at, false, asks)
+            it.page_of_account(&its.known(it), once.page, at, false, asks)
                 .await,
         ),
         ("settings", MockFixture::Account(its)) => {
             let at = Some(at).filter(|at| !at.is_null());
-            let view = it.settings(&its.known(), at, asks).await;
+            let view = it.settings(&its.known(it), at, asks).await;
             as_drawn(view.map(|view| Drawn {
                 view,
                 around: Default::default(),
@@ -133,7 +133,7 @@ async fn gives(it: &Extension, once: &Once) -> Value {
         }
         ("clicks", MockFixture::Account(its)) => {
             let about = Some(about).filter(|about| !about.is_null());
-            let its = its.known();
+            let its = its.known(it);
             let ran = it.click_in_settings(&its, does_it, about, asks).await;
             does(ran, host.effects())
         }

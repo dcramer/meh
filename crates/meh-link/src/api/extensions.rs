@@ -219,6 +219,19 @@ impl Setting for TurnOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChooseServer {
+    pub extension: ExtensionId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead_of: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+endpoint!(ChooseServer: PUT "/v2/extensions/{extension}/server" (extension), Admin => ());
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddExtension {
     pub from: ExtensionFrom,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -437,6 +450,11 @@ impl Setting for KeepExtension {
         let mut kept = InstalledExtension::without_files(&self.package);
         (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
         kept.source.clone_from(&self.source);
+        kept.chosen_host = state
+            .extensions
+            .get(&self.extension)
+            .and_then(|had| had.chosen_host.clone())
+            .filter(|chosen| self.package.self_hosted_at().as_ref() == Some(chosen));
         let is_on = state.has_on(&self.extension);
         let was_off_in_groups = is_on && state.starts_off_in_groups(&self.extension);
         let has = kept.options();
@@ -449,6 +467,9 @@ impl Setting for KeepExtension {
         }
         state.options_on.retain(|_, on| !on.is_empty());
         if let Ok(ours) = ours_in(&kept.manifest) {
+            if ours.opt_in && !is_there {
+                state.starts_nowhere(&self.extension);
+            }
             for (_, pinned) in state
                 .named_pages_pinned
                 .iter_mut()

@@ -112,6 +112,11 @@ impl Service {
     pub fn host(&self) -> &str {
         host_of(&self.url).unwrap_or_default()
     }
+
+    pub(super) fn is_above(&self, url: &str) -> bool {
+        let below = url.strip_prefix(&self.url);
+        below.is_some_and(|below| below.starts_with('/') && below.len() > 1)
+    }
 }
 
 impl Program {

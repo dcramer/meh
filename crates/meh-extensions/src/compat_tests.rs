@@ -362,7 +362,7 @@ async fn ours_draw_the_same_in_an_older_engine() {
         }
         drawn += 1;
     }
-    assert_eq!(drawn, 2);
+    assert_eq!(drawn, 3);
 }
 
 #[tokio::test]

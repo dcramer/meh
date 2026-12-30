@@ -115,6 +115,7 @@ pub const SINCE_ARTIFACT_FOLDERS: u32 = 21;
 pub const SINCE_ACP: u32 = 21;
 pub const SINCE_BROTLI: u32 = 21;
 pub const SINCE_DISCOVER: u32 = 21;
+const SINCE_SELF_HOSTABLE: u32 = 21;
 pub const MAX_WIDGETS: usize = 32;
 pub const MAX_WIDGET_TOOL_NAME: usize = 128;
 pub const MAX_ARTIFACT_FOLDERS: usize = 16;
@@ -131,6 +132,8 @@ pub struct Ours {
     pub settings: Option<Settings>,
     pub widgets: Vec<String>,
     pub options: Options,
+    pub self_hostable: bool,
+    pub opt_in: bool,
     pub server: AroundServer,
     pub account: Option<Account>,
     pub commands: Commands,
@@ -165,6 +168,12 @@ struct Said {
     #[cfg_attr(feature = "schema", schemars(skip))]
     #[serde(default)]
     options: Options,
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    #[serde(default)]
+    self_hostable: bool,
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    #[serde(default)]
+    opt_in: bool,
     #[serde(default)]
     server: AroundServer,
     #[serde(default)]
@@ -219,6 +228,8 @@ impl TryFrom<NormalizedManifest> for Ours {
             settings,
             widgets,
             options,
+            self_hostable,
+            opt_in,
             mut server,
             account,
             agent,
@@ -264,6 +275,8 @@ impl TryFrom<NormalizedManifest> for Ours {
             settings,
             widgets,
             options,
+            self_hostable,
+            opt_in,
             server,
             account,
             commands: commands.unwrap_or_default(),
@@ -337,6 +350,14 @@ impl Ours {
 
     pub fn exports_threads(&self) -> bool {
         self.settings.is_some_and(|its| its.exports.is_some())
+    }
+
+    pub fn keeps_reads_from<'a>(
+        &self,
+        server: Option<&'a Service>,
+        url: &str,
+    ) -> Option<&'a Service> {
+        server.filter(|its| !self.self_hostable || !its.is_above(url))
     }
 
     fn kinds_of_api(&self) -> impl Iterator<Item = Api> {
@@ -441,6 +462,8 @@ impl Ours {
             ),
             (self.settings_write(), "settings_writes", SINCE_WRITES),
             (!self.options.is_empty(), "options", SINCE_OPTIONS),
+            (self.self_hostable, "self_hostable", SINCE_SELF_HOSTABLE),
+            (self.opt_in, "opt_in", SINCE_SELF_HOSTABLE),
             (self.scopes.html, "scopes.html", SINCE_HTML),
             (
                 self.scopes.thread_activity,

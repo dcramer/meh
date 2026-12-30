@@ -38,6 +38,7 @@ const ALL: &[Folder] = folders![
     "changes" ["tools.meh/main.ts"],
     "claude" with "icon.svg" [],
     "codex" with "icon.svg" [],
+    "dibs" with "icon.svg" ["mcp.json", "tools.meh/main.ts"],
     "files" ["tools.meh/main.ts"],
     "github" with "icon.svg" [],
     "graph" ["tools.meh/main.ts", "tools.meh/view.html", "tools.meh/view.ts"],

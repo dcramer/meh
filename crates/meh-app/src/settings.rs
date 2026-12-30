@@ -90,8 +90,11 @@ pub struct Fields {
     shown: Shown,
 }
 
+type SaveField = Box<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>)>;
+
 struct Held {
     field: Entity<InputState>,
+    save: Rc<RefCell<SaveField>>,
     last_saved: Rc<RefCell<String>>,
     last_shared: String,
     just_saved: Rc<Cell<bool>>,
@@ -179,11 +182,15 @@ impl Shell {
             if held.last_shared != value {
                 held.last_shared = value.to_owned();
                 let mut last_saved = held.last_saved.borrow_mut();
-                if held.field.read(cx).value().trim() == *last_saved && *last_saved != value {
-                    value.clone_into(&mut last_saved);
-                    let value = value.to_owned();
-                    held.field
-                        .update(cx, |field, cx| field.set_value(value, window, cx));
+                let is_own_save = *last_saved == value;
+                if is_own_save || held.field.read(cx).value().trim() == *last_saved {
+                    *held.save.borrow_mut() = Box::new(save);
+                    if !is_own_save {
+                        value.clone_into(&mut last_saved);
+                        let value = value.to_owned();
+                        held.field
+                            .update(cx, |field, cx| field.set_value(value, window, cx));
+                    }
                 }
             }
             return ui::input(&held.field);
@@ -197,6 +204,8 @@ impl Shell {
         let last_saved = Rc::new(RefCell::new(value.clone()));
         let (last, just_saved) = (last_saved.clone(), Rc::new(Cell::new(false)));
         let is_saved = just_saved.clone();
+        let save: Rc<RefCell<SaveField>> = Rc::new(RefCell::new(Box::new(save)));
+        let on_save = save.clone();
         cx.subscribe_in(&field, window, move |shell, field, event, window, cx| {
             if matches!(event, InputEvent::Change) {
                 let typed = field.read(cx).value();
@@ -208,7 +217,7 @@ impl Shell {
                 if now != *last.borrow() {
                     last.borrow_mut().clone_from(&now);
                     is_saved.set(true);
-                    save(shell, now, window, cx);
+                    on_save.borrow()(shell, now, window, cx);
                     cx.notify();
                 }
             }
@@ -219,6 +228,7 @@ impl Shell {
             key.to_owned(),
             Held {
                 field,
+                save,
                 last_saved,
                 last_shared: value,
                 just_saved,
@@ -289,6 +299,74 @@ mod tests {
     use meh_client::views::PageHistoryEntry;
     use serde_json::json;
     use std::prelude::v1::test;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn saved_field_tracks_its_own_saves_but_keeps_the_base_of_a_draft() {
+        const NAME: &str =
+            "settings::tests::saved_field_tracks_its_own_saves_but_keeps_the_base_of_a_draft";
+        crate::linux::mock_shell::runs_in_a_window(
+            NAME,
+            Default::default(),
+            async |shell, window, cx| {
+                let saves = Rc::new(RefCell::new(Vec::new()));
+                let show = |cx: &mut AsyncApp, shared: &'static str| {
+                    let saves = saves.clone();
+                    window
+                        .update(cx, |_, window, cx| {
+                            shell.update(cx, |shell, cx| {
+                                shell.saved_field(
+                                    "server",
+                                    shared,
+                                    "",
+                                    move |_, typed, _, _| {
+                                        saves.borrow_mut().push((shared, typed));
+                                    },
+                                    window,
+                                    cx,
+                                );
+                                shell.fields.held["server"].field.clone()
+                            })
+                        })
+                        .unwrap()
+                };
+                let field = show(cx, "first");
+                let type_in = |cx: &mut AsyncApp, text: &'static str| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            field.update(cx, |input, cx| input.set_value(text, window, cx));
+                        })
+                        .unwrap();
+                };
+                let save = |cx: &mut AsyncApp| {
+                    field.update(cx, |_, cx| cx.emit(InputEvent::Blur));
+                };
+
+                type_in(cx, "second");
+                save(cx);
+                show(cx, "second");
+                type_in(cx, "");
+                save(cx);
+                type_in(cx, "third");
+                show(cx, "");
+                save(cx);
+                show(cx, "third");
+                type_in(cx, "draft");
+                show(cx, "someone else");
+                save(cx);
+
+                assert_eq!(
+                    *saves.borrow(),
+                    [
+                        ("first", "second".to_owned()),
+                        ("second", String::new()),
+                        ("", "third".to_owned()),
+                        ("third", "draft".to_owned()),
+                    ]
+                );
+            },
+        );
+    }
 
     #[test]
     fn start_over_preserves_account_page_navigation_across_page_arrival() {

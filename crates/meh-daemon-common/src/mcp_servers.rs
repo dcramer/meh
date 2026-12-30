@@ -280,6 +280,13 @@ impl ServerConfig {
         format!("{}/{}", self.source_key(), self.server.mark())
     }
 
+    pub fn is_at_the_address_of(&self, other: &Self) -> bool {
+        match (&self.server, &other.server) {
+            (McpServer::Http { url, .. }, McpServer::Http { url: its, .. }) => url == its,
+            (its, other) => its == other,
+        }
+    }
+
     pub fn key(&self) -> String {
         let source = self.source_key();
         let server = serde_json::to_vec(&self.server).unwrap_or_default();
