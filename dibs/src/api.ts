@@ -2,6 +2,9 @@ import { STATUS_OF_REFUSAL } from "./access.ts";
 import { type Env, installUrl, type Person } from "./env.ts";
 import { listProjects } from "./projects.ts";
 import { repositoryName } from "./text.ts";
+import type { BoardView } from "./view.ts";
+
+const LARGEST_THREAD = 30_000;
 
 export const API = "/mcp/boards";
 
@@ -10,6 +13,12 @@ const refuse = (reason: keyof typeof STATUS_OF_REFUSAL) => {
   const status = STATUS_OF_REFUSAL[reason];
   return answer(status, { error: status === 404 ? "not_found" : reason });
 };
+
+function newest(messages: BoardView["threads"][number]["messages"]) {
+  let left = LARGEST_THREAD;
+  const from = messages.findLastIndex(({ text }) => (left -= Buffer.byteLength(text)) < 0) + 1;
+  return messages.slice(Math.min(from, messages.length - 1));
+}
 
 export async function serveApi(request: Request, env: Env, person: Person): Promise<Response> {
   if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
@@ -24,5 +33,5 @@ export async function serveApi(request: Request, env: Env, person: Person): Prom
   if (!found) return refuse("not_installed");
   const seen = await env.boardOf(found.id).view(person.id);
   if ("refused" in seen) return refuse(seen.refused);
-  return answer(200, seen.view);
+  return answer(200, { ...seen.view, threads: seen.view.threads.map((thread) => ({ ...thread, messages: newest(thread.messages) })) });
 }

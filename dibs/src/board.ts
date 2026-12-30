@@ -207,11 +207,13 @@ export class Board implements Core {
     return { view: this.viewFor(person, entered.login, entered.role, entered.repository, activity) };
   }
 
-  async peek(person: number): Promise<{ people: string[]; agents: number; waiting: number } | { refused: Refusal }> {
+  async peek(person: number): Promise<{ people: string[]; agents: number; waiting: number; waitingAt: number | null } | { refused: Refusal }> {
     const access = await this.access.check(person);
     if (!access.allowed) return { refused: access.reason };
     const agents = this.readSnapshot().agents.filter((agent) => Date.now() - agent.called_at < ACTIVE_MS);
-    return { people: [...new Set(agents.map((agent) => agent.login))], agents: agents.length, waiting: this.threadsFor(person).filter((thread) => thread.awaitsYou).length };
+    const waiting = this.threadsFor(person).filter((thread) => thread.awaitsYou);
+    const waitingAt = waiting.length ? Math.max(...waiting.map((thread) => thread.messages.at(-1)!.at)) : null;
+    return { people: [...new Set(agents.map((agent) => agent.login))], agents: agents.length, waiting: waiting.length, waitingAt };
   }
 
   private threadsFor(person: number): BoardView["threads"] {

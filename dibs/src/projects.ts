@@ -3,7 +3,7 @@ import type { Env } from "./env.ts";
 const MOST_PEEKED = 12;
 const MOST_LISTED = 60;
 
-export type Project = { name: string; people?: string[]; agents?: number; waiting?: number };
+export type Project = { name: string; people?: string[]; agents?: number; waiting?: number; waitingAt?: number | null };
 
 export async function listProjects(env: Env, person: number): Promise<{ projects: Project[]; hidden: number }> {
   const account = env.accountOf(person);

@@ -61,8 +61,8 @@ it("shows a person's projects, what's on a board, and what was said to their age
   await adas.call("check_in", { branch: "tanks", doing: "Bigger tanks" });
   await bobs.call("say", { branch: "engine", text: "Which pump?", to: "ada:tanks" });
   const [meh, other] = [await mehOf(ada), await mehOf(bob)];
-  expect((await meh.get("/mcp/boards")).json).toMatchObject({ login: "ada", hidden: 0, projects: [{ name: "acme/rocket", agents: 2, waiting: 1 }] });
-  expect((await other.get("/mcp/boards")).json.projects).toMatchObject([{ waiting: 0 }]);
+  expect((await meh.get("/mcp/boards")).json).toMatchObject({ login: "ada", hidden: 0, projects: [{ name: "acme/rocket", agents: 2, waiting: 1, waitingAt: expect.any(Number) }] });
+  expect((await other.get("/mcp/boards")).json.projects).toMatchObject([{ waiting: 0, waitingAt: null }]);
   const { json } = await meh.get("/mcp/boards/acme/rocket");
   expect(json).toMatchObject({ repository: "acme/rocket", you: { login: "ada" }, threads: [{ awaitsYou: true, messages: [{ text: "Which pump?" }] }] });
   expect((await adas.call("check_in", { branch: "tanks" })).text).toContain("Which pump?");
@@ -73,6 +73,18 @@ it("shows a person's projects, what's on a board, and what was said to their age
   await board.recheckNow();
   await adas.call("check_in", { branch: "tanks" });
   expect((await meh.get("/mcp/boards/acme/rocket")).json).toMatchObject({ you: { login: "lovelace" }, threads: [{ awaitsYou: false }] });
+});
+
+it("leaves out the oldest messages of a thread that's too long to send", async () => {
+  const eve = board.github.account(5, "eve", true);
+  const { call } = await signedIn(board, eve);
+  await call("say", { branch: "long", text: "Is anyone on the paint?" });
+  const meh = await mehOf(eve);
+  const its = async () => (await meh.get("/mcp/boards/acme/rocket")).json.threads.find(({ messages }: any) => messages.at(-1).name === "eve:long");
+  const { id } = await its();
+  for (let at = 1; at <= 5; at++) await call("say", { branch: "long", text: `${at}${"é".repeat(3_900)}`, to: `t${id}` });
+  const thread = await its();
+  expect([thread.total, thread.messages.map(({ text }: any) => text[0])]).toEqual([6, ["3", "4", "5"]]);
 });
 
 it("counts what was said to a person whose agents aren't there", async () => {
