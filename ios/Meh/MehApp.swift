@@ -152,7 +152,7 @@ struct Root: View {
         .onChange(of: gateway.goToArtifact) {
             if let target = gateway.goToArtifact {
                 trail.panel = nil
-                trail.go(to: .artifact(id: target.id, name: target.name))
+                trail.go(to: .artifact(target.id, target.name))
                 gateway.goToArtifact = nil
             }
         }
