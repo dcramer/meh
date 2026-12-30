@@ -298,15 +298,19 @@ main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .subthread-time { white-space: nowrap; }
 .card-button { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; width: calc(100% - var(--hang, 0px)); padding: 8px var(--bleed); border-radius: var(--corner-card); background: var(--raise); font-size: 12px; line-height: 18px; color: var(--quiet); text-align: left; }
 .card-button > .mark { flex: none; display: inline-flex; align-items: center; }
-.card-button > .about { flex: 1; }
+.card-button > .about { flex: 1; min-width: 0; }
 .card-button:hover { background: var(--raise-2); }
-.card-button .name { color: var(--text); }
+.card-button .name { color: var(--text); min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-button .by { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-button.artifact-card .by { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .card-button .card-open { position: absolute; inset: 0; border-radius: inherit; cursor: pointer; }
 .card-button .card-open:focus-visible { outline: var(--outline); outline-offset: -2px; }
-.card-button .card-tail { flex: none; display: flex; align-items: center; }
-.card-button .card-acts { display: none; position: relative; z-index: 1; }
-.card-button.has-acts:is(:hover, :focus-within) .card-tail { display: none; }
-.card-button.has-acts:is(:hover, :focus-within) .card-acts { display: flex; }
+.card-button .card-end { flex: none; display: grid; align-items: center; justify-items: end; }
+.card-button .card-tail, .card-button .card-acts { grid-area: 1 / 1; }
+.card-button .card-tail { display: flex; align-items: center; }
+.card-button .card-acts { position: relative; z-index: 1; display: flex; align-self: center; visibility: hidden; opacity: 0; pointer-events: none; }
+.card-button.has-acts:is(:hover, :focus-within) .card-tail { visibility: hidden; opacity: 0; }
+.card-button.has-acts:is(:hover, :focus-within) .card-acts { visibility: visible; opacity: 1; pointer-events: auto; }
 .screen .thumb { flex: none; display: grid; place-items: center; width: 48px; height: 48px; }
 .screen .pic { width: min(48px, 48px * var(--ratio, 1)); aspect-ratio: var(--ratio, 1); border-radius: 4px; }
 :is(.screen, .viewer) .how-big { display: none; }

@@ -146,6 +146,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "asks-about-page-top", scene: "asksAboutPage", height: 1500 },
   { name: "asks-about-page-phone", scene: "asksAboutPage", height: 660, inset: 96, joined: true, platform: "mobile" },
   { name: "shown-page", scene: "shownPages", height: 900 },
+  { name: "artifacts", scene: "artifacts", height: 760 },
   { name: "models", scene: "models", height: 1000 },
   { name: "models-phone", scene: "models", height: 800, platform: "mobile" },
   { name: "board", scene: "board", height: 1000 },

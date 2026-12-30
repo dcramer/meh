@@ -3914,3 +3914,165 @@ test("an audio card streams metadata, toggles speed and mute, opens whole, and c
   assert.deepEqual(clearedTab.errors, []);
   await clearedTab.close();
 });
+
+test("artifact cards collapse per turn, omit opened cards, clamp long notes, and stay still on hover", async () => {
+  const { tab, scene } = await host.open("artifacts", { width: 760, height: 900 });
+  const readCards = () =>
+    tab.run<{ name: string; detail: string; title: string }[]>(
+      `return [...document.querySelectorAll('.artifact-card')].map((card) => ({
+        name: card.querySelector('.name').textContent,
+        detail: card.querySelector('.by').textContent,
+        title: (card.querySelector('.card-open') ?? card).title,
+      }))`,
+    );
+
+  const expected = [
+    {
+      name: "Wide-Event Store for Agents (Proposal v13)",
+      detail: "Created · Space Artifact · v3",
+      title: "Wide-Event Store for Agents (Proposal v13)\nCreated · Space Artifact · v3",
+    },
+    {
+      name: "Wide-Event Store for Agents (Proposal v13)",
+      detail: "Updated · v5 · Upgrade to presentation-ready illustrated narrative covering architecture, SVG diagrams, scale distributions, interactive economics, competitive landscape, trade-offs, and validation gate across desktop and narrow viewports",
+      title: "Wide-Event Store for Agents (Proposal v13)\nUpdated · v5 · Upgrade to presentation-ready illustrated narrative covering architecture, SVG diagrams, scale distributions, interactive economics, competitive landscape, trade-offs, and validation gate across desktop and narrow viewports",
+    },
+    {
+      name: "Wide-Event Store Production Rollout, Backfill Verification, and Canary Cutover Checklist",
+      detail: "Created · Project Artifact · v1",
+      title: "Wide-Event Store Production Rollout, Backfill Verification, and Canary Cutover Checklist\nCreated · Project Artifact · v1",
+    },
+  ];
+  assert.deepEqual(await readCards(), expected);
+
+  await tab.run(`meh.hear({ tell: "viewMode", view: "summary" }); ${frame}`);
+  assert.deepEqual(await readCards(), expected);
+  await tab.run(`meh.hear({ tell: "viewMode", view: "transcript" }); ${frame}`);
+
+  const measure = (index: number) =>
+    tab.run<{
+      card: { x: number; y: number; width: number; height: number };
+      about: { x: number; y: number; width: number; height: number };
+      name: { x: number; y: number; width: number; height: number };
+      detail: { x: number; y: number; width: number; height: number };
+      tailVisible: boolean;
+      actsVisible: boolean;
+    }>(
+      `const card = document.querySelectorAll('.artifact-card')[${index}];
+       const box = (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };
+       return {
+         card: box(card),
+         about: box(card.querySelector('.about')),
+         name: box(card.querySelector('.name')),
+         detail: box(card.querySelector('.by')),
+         tailVisible: getComputedStyle(card.querySelector('.card-tail')).visibility === 'visible',
+         actsVisible: getComputedStyle(card.querySelector('.card-acts')).visibility === 'visible',
+       };`,
+    );
+
+  for (let i = 0; i < expected.length; i++) {
+    const before = await measure(i);
+    assert.equal(before.tailVisible, true, `card ${i} tail visible at rest`);
+    assert.equal(before.actsVisible, false, `card ${i} actions hidden at rest`);
+    const selector = `.turn:nth-of-type(${i === 0 ? 1 : 2}) .artifact-card`;
+    await tab.run(`document.querySelectorAll('.artifact-card')[${i}].dataset.probe = 'hover-${i}'`);
+    await tab.pointAt(`[data-probe="hover-${i}"]`);
+    const after = await measure(i);
+    assert.equal(after.tailVisible, false, `card ${i} tail hidden on hover (${selector})`);
+    assert.equal(after.actsVisible, true, `card ${i} actions visible on hover (${selector})`);
+    assert.deepEqual(after.card, before.card, `card ${i} box did not shift on hover`);
+    assert.deepEqual(after.about, before.about, `card ${i} about box did not shift on hover`);
+    assert.deepEqual(after.name, before.name, `card ${i} title did not shift on hover`);
+    assert.deepEqual(after.detail, before.detail, `card ${i} detail did not shift on hover`);
+  }
+
+  const heights = await tab.run<{ longNoteHeight: number; longTitleHeight: number; overflow: number }>(
+    `const cards = [...document.querySelectorAll('.artifact-card')];
+     return {
+       longNoteHeight: cards[1].querySelector('.by').getBoundingClientRect().height,
+       longTitleHeight: cards[2].querySelector('.name').getBoundingClientRect().height,
+       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+     };`,
+  );
+  assert.ok(heights.longNoteHeight <= 37, `expected 2-line clamp <= 36px, got ${heights.longNoteHeight}`);
+  assert.ok(heights.longTitleHeight <= 19, `expected 1-line title <= 18px, got ${heights.longTitleHeight}`);
+  assert.equal(heights.overflow, 0);
+
+  await tab.run(`document.querySelectorAll('.artifact-card')[0].click()`);
+  await tab.run(`document.querySelectorAll('.artifact-card')[2].querySelectorAll('.card-acts > button')[1].click()`);
+  const opened = (await calls(tab))
+    .filter((call): call is Extract<typeof call, { call: "openPanel" }> => call.call === "openPanel")
+    .map(({ name, detail, inTab }) => ({ name, detail, ...(inTab && { inTab }) }));
+  assert.deepEqual(opened, [
+    { name: "artifact", detail: "01ARTPROPOSAL0000000000001" },
+    { name: "artifact", detail: "01ARTCHECKLIST000000000002", inTab: true },
+  ]);
+
+  const tell = teller(tab, scene);
+  await tell({ kind: "user_message", id: "live-u", device: "desk", content: [{ type: "text", text: "Build a dashboard" }], queued: false });
+  await tell({ kind: "turn_started" });
+  await tell({
+    kind: "shown",
+    by: "artifact",
+    content: [{ type: "resource_link", uri: "meh://artifact/01ARTLIVE00000000000000003", name: "Live Metrics", mime: "Created · Artifact · v1" }],
+  });
+  await tab.run(`window.__liveCard = document.querySelectorAll('.artifact-card')[3]`);
+  await tell({
+    kind: "shown",
+    by: "artifact",
+    content: [{ type: "resource_link", uri: "meh://artifact/01ARTLIVE00000000000000003", name: "Live Metrics v2", mime: "Updated · v2 · Add p99 latency" }],
+  });
+  await tell({
+    kind: "shown",
+    by: "artifact",
+    content: [{ type: "resource_link", uri: "meh://artifact/01ARTLIVE00000000000000003", name: "Live Metrics v2", mime: "Opened · Artifact · v2" }],
+  });
+  const liveCheck = await tab.run<{ count: number; sameNode: boolean; name: string; detail: string }>(
+    `const cards = [...document.querySelectorAll('.artifact-card')];
+     const live = cards[3];
+     return {
+       count: cards.length,
+       sameNode: live === window.__liveCard,
+       name: live.querySelector('.name').textContent,
+       detail: live.querySelector('.by').textContent,
+     };`,
+  );
+  assert.deepEqual(liveCheck, {
+    count: 4,
+    sameNode: true,
+    name: "Live Metrics v2",
+    detail: "Created · Artifact · v2",
+  });
+
+  await tab.size(280, 900);
+  await tab.run(frame);
+  const mobileOverflow = await tab.run<number>(`return document.documentElement.scrollWidth - document.documentElement.clientWidth`);
+  assert.equal(mobileOverflow, 0);
+
+  assert.deepEqual(tab.errors, []);
+  await tab.close();
+
+  const { tab: mobile } = await host.open("artifacts", { width: 280, height: 900, platform: "mobile" });
+  const mobileCards = await mobile.run<{ isButton: boolean; hasActs: boolean; title: string; overflow: number }>(
+    `const cards = [...document.querySelectorAll('.artifact-card')];
+     return {
+       isButton: cards.every((card) => card.tagName === 'BUTTON'),
+       hasActs: cards.some((card) => !!card.querySelector('.card-acts')),
+       title: cards[0].title,
+       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+     };`,
+  );
+  assert.deepEqual(mobileCards, {
+    isButton: true,
+    hasActs: false,
+    title: "Wide-Event Store for Agents (Proposal v13)\nCreated · Space Artifact · v3",
+    overflow: 0,
+  });
+  await mobile.run(`document.querySelectorAll('.artifact-card')[0].click()`);
+  const mobileOpened = (await calls(mobile))
+    .filter((call): call is Extract<typeof call, { call: "openPanel" }> => call.call === "openPanel")
+    .map(({ name, detail, inTab }) => ({ name, detail, ...(inTab && { inTab }) }));
+  assert.deepEqual(mobileOpened, [{ name: "artifact", detail: "01ARTPROPOSAL0000000000001" }]);
+  assert.deepEqual(mobile.errors, []);
+  await mobile.close();
+});

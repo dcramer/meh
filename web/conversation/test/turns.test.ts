@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { type Item, type ItemOf, type PlacedStep, type Turn, isPending, lead, picturesIn, shownResults, stretches } from "../src/items.ts";
 import type { Archived, Block, Event, EventKind, GoalEnd, Made, PermissionEnd, PermissionRow, PrStatus, PullRequest, Step, SubthreadEnd, SubthreadNow } from "../src/proto.ts";
 import { type Queued, Turns } from "../src/turns.ts";
+import { presentation } from "../src/summary.ts";
 import { Log } from "../src/log.ts";
 import { made, nextInPlan, restOfPlan, widgetTabLabels, worked } from "../src/formatters.ts";
 import { events, outlined, told } from "./from-rust.ts";
@@ -1518,4 +1519,81 @@ test("agent work arriving without turn_started still folds under Worked for", ()
 
   const runningSlice = turnsOf(step("s1", "run", "cargo test", { status: "running" })).last!;
   assert.deepEqual(stretches(runningSlice).map(({ settled }) => settled), [false]);
+});
+
+test("artifact cards collapse per artifact within a turn and drop opened events", () => {
+  const artifact = (id: string, name: string, mime: string): EventKind => ({
+    kind: "shown",
+    by: "artifact",
+    content: [{ type: "resource_link", uri: `meh://artifact/${id}`, name, mime }],
+  });
+  const cardsOf = (turn: Turn, view: "transcript" | "summary" = "transcript") =>
+    presentation(turn, view)
+      .stretches.flatMap(({ items, work: folded }) => items.filter((item) => !folded.has(item)))
+      .filter((item): item is ItemOf<"card"> => item.is === "card")
+      .map(({ placed: { block } }) => (block.type === "resource_link" ? [block.uri, block.name, block.mime] : []));
+
+  const turns = turnsOf(
+    you("t1"),
+    started,
+    artifact("art1", "Wide-Event Store for Agents (Proposal v13)", "Created · Space Artifact · v1"),
+    said("a1", "Drafted v1, polishing layout."),
+    artifact("art1", "Wide-Event Store for Agents (Proposal v13)", "Updated · v2 · Upgrade to presentation-ready illustrated narrative"),
+    artifact("art1", "Wide-Event Store for Agents (Proposal v13)", "Updated · v3 · Fix mobile grid overflow and polish Figure 1"),
+    artifact("art1", "Wide-Event Store for Agents (Proposal v13)", "Opened · Space Artifact · v3"),
+    said("a2", "Let me know if you want to adjust anything!"),
+    finished,
+
+    you("t2"),
+    started,
+    artifact("art1", "Wide-Event Store for Agents (Proposal v13)", "Updated · v4 · Add competitive matrix"),
+    artifact("art1", "Wide-Event Store for Agents (Proposal v14)", "Updated · v5 · Tighten numbers · align $0.0111/M rounding"),
+    artifact("art1", "Wide-Event Store for Agents (Proposal v14)", "Opened · Space Artifact · v5"),
+    artifact("art2", "Rollout Checklist", "Created · Project Artifact · v1"),
+    artifact("art2", "Rollout Checklist", "Updated · v2 · Add validation gate"),
+    said("a3", "Updated the proposal and added a rollout checklist."),
+    finished,
+
+    you("t3"),
+    started,
+    artifact("art1", "Wide-Event Store for Agents (Proposal v14)", "Opened · Archived · Space Artifact · v5"),
+    said("a4", "Opened it for you."),
+    finished,
+  );
+
+  assert.equal(turns.all.length, 3);
+  for (const view of ["transcript", "summary"] as const) {
+    assert.deepEqual(cardsOf(turns.all[0]!, view), [
+      ["meh://artifact/art1", "Wide-Event Store for Agents (Proposal v13)", "Created · Space Artifact · v3"],
+    ]);
+    assert.deepEqual(cardsOf(turns.all[1]!, view), [
+      ["meh://artifact/art1", "Wide-Event Store for Agents (Proposal v14)", "Updated · v5 · Tighten numbers · align $0.0111/M rounding"],
+      ["meh://artifact/art2", "Rollout Checklist", "Created · Project Artifact · v2"],
+    ]);
+    assert.deepEqual(cardsOf(turns.all[2]!, view), []);
+  }
+
+  const onlyOpened = turnsOf(artifact("art1", "Proposal", "Opened · Space Artifact · v1"));
+  assert.equal(onlyOpened.all.length, 0);
+
+  const steered = turnsOf(
+    you("s1"),
+    started,
+    artifact("art1", "Proposal", "Created · Space Artifact · v1"),
+    asked,
+    answer,
+    artifact("art1", "Proposal", "Updated · v2 · Add enterprise tier"),
+    artifact("art1", "Proposal", "Updated · v3 · Add enterprise pricing table"),
+    said("s2", "Added the enterprise pricing table."),
+    finished,
+  );
+  assert.equal(steered.all.length, 1);
+  assert.deepEqual(cardsOf(steered.all[0]!, "transcript"), [
+    ["meh://artifact/art1", "Proposal", "Created · Space Artifact · v1"],
+    ["meh://artifact/art1", "Proposal", "Updated · v3 · Add enterprise pricing table"],
+  ]);
+  assert.deepEqual(cardsOf(steered.all[0]!, "summary"), [
+    ["meh://artifact/art1", "Proposal", "Created · Space Artifact · v1"],
+    ["meh://artifact/art1", "Proposal", "Updated · v3 · Add enterprise pricing table"],
+  ]);
 });

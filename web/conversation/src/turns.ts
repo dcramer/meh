@@ -1,5 +1,6 @@
 import type { ArtifactMessageOrigin, BackgroundTask, BesideBlock, Block, Event, EventKind, FileChange, GoalEnd, Id, Live, Made, PermissionEnd, PermissionRow, PullRequest, ReplyTo, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait, Widget } from "./proto.ts";
-import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isDone, isFile, isGoing, isNews, isPage, isPicture, isPinnedResult, isRunning, isSamePr, lastWords, lastingName, needsFix, shownPathOf, standsAlone, withItsOwn } from "./items.ts";
+import { artifactIdOf, isArtifactCardBlock, isArtifactOpenBlock, mergeArtifactBlock } from "./artifact-card.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isAsk, isDone, isFile, isGoing, isNews, isPage, isPicture, isPinnedResult, isRunning, isSamePr, lastWords, lastingName, needsFix, shownPathOf, standsAlone, withItsOwn } from "./items.ts";
 import { introduction, isOutsidePath } from "./formatters.ts";
 import { date } from "./time.ts";
 
@@ -316,6 +317,7 @@ export class Turns {
         this.#step(event, at, seq);
         break;
       case "shown": {
+        if (event.by === "artifact" && event.content.every((block) => isArtifactOpenBlock(block, event.by))) break;
         const turn = this.#workTurn();
         this.#startClock(turn, at);
         this.#standAlone(turn, place(event.content, seq), String(seq), event.by, at);
@@ -960,6 +962,30 @@ export class Turns {
       if (path) beside.push({ path, at: placed.ref });
     }
     for (const placed of content) {
+      if (isArtifactOpenBlock(placed.block, by)) continue;
+      if (isArtifactCardBlock(placed.block, by)) {
+        const boundary = turn.items.findLast((item, i) => i >= turn.leadCount && (isAsk(item) || (item.is === "message" && item.from === "you")));
+        const id = artifactIdOf(placed.block);
+        const key = boundary ? `artifact ${turn.key} ${boundary.key} ${id}` : `artifact ${turn.key} ${id}`;
+        const known = turn.items.find((item) => item.key === key);
+        if (!known) {
+          this.#push(turn, { key, is: "card", placed, by }, at);
+        } else if (known.is === "card" && isArtifactCardBlock(known.placed.block, known.by)) {
+          known.placed = {
+            block: mergeArtifactBlock(known.placed.block, placed.block),
+            ref: placed.ref,
+          };
+          known.at = at;
+          known.workedMs = workedAt(turn, at);
+          const idx = turn.items.indexOf(known);
+          if (idx >= turn.leadCount) {
+            turn.items.splice(idx, 1);
+            turn.items.splice(turn.items.length - (this.#isYourTurn(turn) ? 1 : 0), 0, known);
+          }
+          this.#touch(turn, known);
+        }
+        continue;
+      }
       const key = `${from}/${placed.ref.index}`;
       if (!isPicture(placed.block)) {
         const known = turn.items.find((item) => item.key === key);

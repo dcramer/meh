@@ -1156,6 +1156,25 @@ export function scenes(now: number): Record<string, Scene> {
       [35, { kind: "turn_finished", outcome: "finished", usage }],
     ] as Line[], now),
 
+    artifacts: scene("Wide-Event Store proposal", [
+      [40, { kind: "user_message", id: "m1", device: DESK, content: text("Draft the interactive proposal artifact and polish the layout.") }],
+      [40, { kind: "turn_started" }],
+      [39, { kind: "shown", by: "artifact", content: [{ type: "resource_link", uri: "meh://artifact/01ARTPROPOSAL0000000000001", name: "Wide-Event Store for Agents (Proposal v13)", mime: "Created · Space Artifact · v1" }] }],
+      [38, { kind: "shown", by: "artifact", content: [{ type: "resource_link", uri: "meh://artifact/01ARTPROPOSAL0000000000001", name: "Wide-Event Store for Agents (Proposal v13)", mime: "Updated · v2 · Upgrade to presentation-ready illustrated narrative covering architecture, SVG diagrams, scale distributions, interactive economics, competitive landscape, trade-offs, and validation gate" }] }],
+      [37, { kind: "shown", by: "artifact", content: [{ type: "resource_link", uri: "meh://artifact/01ARTPROPOSAL0000000000001", name: "Wide-Event Store for Agents (Proposal v13)", mime: "Updated · v3 · Fix mobile grid horizontal overflow, align $0.0111/M rounding, and polish Figure 1 and Figure 4 labels" }] }],
+      [36, { kind: "shown", by: "artifact", content: [{ type: "resource_link", uri: "meh://artifact/01ARTPROPOSAL0000000000001", name: "Wide-Event Store for Agents (Proposal v13)", mime: "Opened · Space Artifact · v3" }] }],
+      [35, { kind: "agent_message", id: "m2", content: text("Let me know if you want to adjust the framing, tone, or any section before sharing it.") }],
+      [35, { kind: "turn_finished", outcome: "finished", usage }],
+      [20, { kind: "user_message", id: "m3", device: DESK, content: text("Tighten the economics section and add a rollout checklist artifact.") }],
+      [20, { kind: "turn_started" }],
+      [19, { kind: "shown", by: "artifact", content: [{ type: "resource_link", uri: "meh://artifact/01ARTPROPOSAL0000000000001", name: "Wide-Event Store for Agents (Proposal v13)", mime: "Updated · v4 · Rework cost curves" }] }],
+      [18, { kind: "shown", by: "artifact", content: [{ type: "resource_link", uri: "meh://artifact/01ARTPROPOSAL0000000000001", name: "Wide-Event Store for Agents (Proposal v13)", mime: "Updated · v5 · Upgrade to presentation-ready illustrated narrative covering architecture, SVG diagrams, scale distributions, interactive economics, competitive landscape, trade-offs, and validation gate across desktop and narrow viewports" }] }],
+      [17, { kind: "shown", by: "artifact", content: [{ type: "resource_link", uri: "meh://artifact/01ARTPROPOSAL0000000000001", name: "Wide-Event Store for Agents (Proposal v13)", mime: "Opened · Space Artifact · v5" }] }],
+      [16, { kind: "shown", by: "artifact", content: [{ type: "resource_link", uri: "meh://artifact/01ARTCHECKLIST000000000002", name: "Wide-Event Store Production Rollout, Backfill Verification, and Canary Cutover Checklist", mime: "Created · Project Artifact · v1" }] }],
+      [15, { kind: "agent_message", id: "m4", content: text("Updated the proposal economics and created the rollout checklist.") }],
+      [15, { kind: "turn_finished", outcome: "finished", usage }],
+    ] as Line[], now),
+
     models: scene("Pieces for the chess page", [
       [9, { kind: "user_message", id: "u1", device: DESK, content: text("Make a pawn for the chess page, and one that jumps when it can move.") }],
       [9, { kind: "turn_started" }],

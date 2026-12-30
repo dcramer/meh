@@ -65,7 +65,12 @@ export function drawCard(
       : null;
   const isLink = block.type === "resource_link";
   if (isGone(block)) return clearedCard(block);
-  if (isLink && opens) return cardThatOpens(opens, context.hasPanel, name, about);
+  if (isLink && opens) {
+    const card = cardThatOpens(opens, context.hasPanel, name, about);
+    const tip = [name, about.querySelector(".by")?.textContent].filter(Boolean).join("\n");
+    (card instanceof HTMLButtonElement ? card : card.querySelector<HTMLButtonElement>(".card-open")!).title = tip;
+    return card;
+  }
   const { has, draws } = COMPONENTS[kindOf(block)];
   const [hasLine, hasMore] = [has?.(block) === "line", has?.(block) === "more"];
   const more = hasMore ? el("button", { class: "link", hidden: true, onclick: () => context.keep(card, () => frames.unfold(ref)) }) : undefined;
@@ -185,8 +190,12 @@ export function cardThatOpens({ icon: shows, act, url, canTab }: Opens, hasPanel
     },
     open,
     ...what,
-    el("span", { class: "card-tail" }, icon(shows)),
-    el("span", { class: "actions card-acts" }, side, tab),
+    el(
+      "span",
+      { class: "card-end" },
+      el("span", { class: "card-tail" }, icon(shows)),
+      el("span", { class: "actions card-acts" }, side, tab),
+    ),
   );
   if (url) card.dataset.url = url;
   return card;
