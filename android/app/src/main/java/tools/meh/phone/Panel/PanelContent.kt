@@ -12,6 +12,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -242,12 +244,16 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
                     val most = values.maxOrNull() ?: 0.0
                     if (most > 0) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            Modifier.drawBehind {
+                                val edge = 1.dp.toPx()
+                                drawRect(look.ring, Offset(0f, size.height - edge), size.copy(height = edge))
+                            },
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.Bottom
                         ) {
                             for (value in values) {
                                 val height = maxOf(2.0, 48 * value / most).dp
-                                Spacer(Modifier.weight(1f).height(height).hatchBar(look.ring, RoundedCornerShape(2.dp), vertical = true))
+                                Spacer(Modifier.weight(1f).height(height).hatchBar(look.ring, vertical = true))
                             }
                         }
                         Row {

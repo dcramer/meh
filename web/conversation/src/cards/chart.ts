@@ -101,6 +101,18 @@ function hatch(svg: SVGSVGElement, index: number): string {
   return `url(#${id})`;
 }
 
+function rowHatch(svg: SVGSVGElement, index: number): string {
+  const id = `hatch-${nextId++}`;
+  const pattern = make("pattern", { id, patternUnits: "userSpaceOnUse", width: "4", height: "14" });
+  const long = [-6, -2, 2].map((x) => `M${x} 0l7 14`);
+  const short = [-4, 0, 4].map((x) => `M${x} 0l4.5 9`);
+  const lines = make("path", { d: [...long, ...short].join(""), "stroke-width": "0.7", "stroke-opacity": "0.75" });
+  lines.style.stroke = color(index);
+  pattern.append(lines);
+  svg.append(pattern);
+  return `url(#${id})`;
+}
+
 function fadeFrom(svg: SVGSVGElement, end: "top" | "bottom"): string {
   const id = `fade-${nextId++}`;
   const fade = make("linearGradient", { id, x2: "0", y1: end === "top" ? "0" : "1", y2: end === "top" ? "1" : "0" });
@@ -313,7 +325,7 @@ function drawRows({ labels, series }: Chart, most: number): HTMLElement {
           const top = make("rect", { width: "100%", height: "1" });
           const end = make("rect", { x: "100%", width: "1", height: "100%", transform: "translate(-1)" });
           top.style.fill = end.style.fill = color(s);
-          bar.append(make("rect", { width: "100%", height: "100%", fill: hatch(bar, s) }), top, end);
+          bar.append(make("rect", { width: "100%", height: "100%", fill: rowHatch(bar, s) }), top, end);
           return el("span", { class: "bar-line" }, bar, el("span", { class: "bar-value" }, one.values[i] === null ? "" : full.format(one.values[i]!)));
         }),
       ),

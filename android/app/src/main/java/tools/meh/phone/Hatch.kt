@@ -3,7 +3,6 @@ package tools.meh.phone
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -70,8 +69,8 @@ internal fun DrawScope.hatchBar(rect: Rect, color: Color, vertical: Boolean = fa
     }
 }
 
-internal fun Modifier.hatchBar(color: Color, shape: Shape, vertical: Boolean = false) =
-    clip(shape).drawBehind { hatchBar(Rect(Offset.Zero, size), color, vertical) }
+internal fun Modifier.hatchBar(color: Color, vertical: Boolean = false) =
+    drawBehind { hatchBar(Rect(Offset.Zero, size), color, vertical) }
 
 @Composable
 internal fun HatchMeter(share: Float, color: Color, modifier: Modifier) {

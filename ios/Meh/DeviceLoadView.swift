@@ -448,7 +448,6 @@ private struct DiskPaneView: View {
         GeometryReader { space in
             let width = max(3, space.size.width * part.share)
             HatchBar(colour: look.quiet)
-                .clipShape(RoundedRectangle(cornerRadius: 2))
                 .frame(width: width, height: 8)
                 .frame(maxHeight: .infinity, alignment: .center)
         }

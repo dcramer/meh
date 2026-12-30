@@ -158,7 +158,6 @@ fun PanelShares(node: JSONObject) {
                     val label = its.str("label")
                     val says = its.str("says")
                     val share = its.optDouble("share", 0.0).toFloat()
-                    val end = RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)
                     Column(
                         Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "$label, $says" },
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -169,7 +168,7 @@ fun PanelShares(node: JSONObject) {
                             second = { Text(says, style = Type.figures, color = look.text) }
                         )
                         Box(Modifier.fillMaxWidth().height(12.dp)) {
-                            Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(share).fillMaxHeight().hatchBar(look.ring, end))
+                            Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(share).fillMaxHeight().hatchBar(look.ring))
                         }
                     }
                 }
@@ -183,9 +182,8 @@ fun PanelShares(node: JSONObject) {
                 }
                 Column(Modifier.weight(1f)) {
                     for (its in shares) Box(Modifier.height(high), contentAlignment = Alignment.CenterStart) {
-                        val end = RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)
                         val share = its.optDouble("share", 0.0).toFloat()
-                        Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(share).height(12.dp).hatchBar(look.ring, end))
+                        Spacer(Modifier.widthIn(min = 2.dp).fillMaxWidth(share).height(12.dp).hatchBar(look.ring))
                     }
                 }
                 Column(Modifier.widthIn(min = 46.dp).width(IntrinsicSize.Max)) {

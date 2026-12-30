@@ -135,7 +135,6 @@ private struct WaterfallBar: View {
             context.fill(Path(CGRect(x: trackWidth * 0.5, y: 0, width: 1, height: space.height)), with: .color(look.line.opacity(0.45)))
             context.hatchBar(in: CGRect(x: barX, y: 0, width: barWidth, height: space.height), colour: barColour)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 3))
         .frame(height: 6)
         .accessibilityHidden(true)
     }

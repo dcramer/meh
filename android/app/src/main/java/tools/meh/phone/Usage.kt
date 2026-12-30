@@ -3,7 +3,6 @@ package tools.meh.phone
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -116,7 +115,7 @@ private fun Total(usage: JSONObject) {
                                 Text(day.str("said"), Modifier.wrapContentWidth(unbounded = true), style = Type.note, color = look.quiet)
                             }
                             Spacer(Modifier.fillMaxWidth().height(height)
-                                .hatchBar(look.ring, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp), vertical = true))
+                                .hatchBar(look.ring, vertical = true))
                         }
                     }
                 }

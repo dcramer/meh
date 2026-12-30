@@ -150,7 +150,6 @@ private struct Total: View {
                             Text(day.said).font(.note).foregroundStyle(look.quiet).fixedSize()
                         }
                         HatchBar(colour: look.ring, vertical: true)
-                            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 3))
                             .frame(height: max(Self.tallest * day.tokens / most, 2))
                     }
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: Alignment(horizontal: edge, vertical: .center))

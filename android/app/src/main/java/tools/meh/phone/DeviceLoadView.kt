@@ -315,7 +315,7 @@ private fun DiskPaneView(pane: JSONObject) {
                                 Modifier
                                     .fillMaxWidth(share.coerceAtLeast(0.02f))
                                     .fillMaxHeight()
-                                    .hatchBar(look.quiet, RoundedCornerShape(2.dp))
+                                    .hatchBar(look.quiet)
                             )
                         }
                     }
@@ -338,7 +338,7 @@ private fun DiskPaneView(pane: JSONObject) {
                                 Modifier
                                     .fillMaxWidth(share.coerceAtLeast(0.02f))
                                     .fillMaxHeight()
-                                    .hatchBar(look.quiet, RoundedCornerShape(2.dp))
+                                    .hatchBar(look.quiet)
                             )
                         }
                         Text(

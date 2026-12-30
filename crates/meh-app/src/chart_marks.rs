@@ -530,9 +530,9 @@ pub fn timeline(slices: Vec<TimelineSlice>, track: Rgba) -> Div {
                         paint_horizontal_bar_anchored(bounds.origin.x, rect, span.colour, window);
                     } else {
                         paint_water(bounds.origin.x, rect, span.colour, window);
+                        paint_baseline(rect, span.colour, window);
                     }
                 }
-                paint_baseline(bounds, track, window);
             },
         )
         .size_full(),
@@ -593,7 +593,7 @@ mod tests {
     }
 
     #[test]
-    fn only_empty_meters_lose_the_cap() {
+    fn only_empty_meters_have_no_level() {
         assert_eq!(meter_width(120., 0.), 0.);
         assert_eq!(meter_width(120., 0.002), 2.);
         assert_eq!(meter_width(120., 0.5), 60.);
@@ -675,7 +675,7 @@ mod tests {
     }
 
     #[test]
-    fn tiny_token_segment_claims_a_cap_with_a_gap() {
+    fn tiny_token_segment_stays_visible_with_a_gap() {
         let track = colour(0.1);
         let cache = colour(0.4);
         let input = colour(0.8);

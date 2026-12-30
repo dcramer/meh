@@ -4,13 +4,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size as ComposeSize
@@ -141,7 +139,7 @@ private fun WaterfallBar(timing: JSONObject, tone: String) {
     val left = timing.optDouble("left", 0.0).let { if (it.isFinite()) it.toFloat() else 0f }.coerceIn(0f, 1f)
     val width = timing.optDouble("width", 0.0).let { if (it.isFinite()) it.toFloat() else 0f }.coerceIn(0f, 1f - left)
     val barColor = if (tone == "good" || tone == "warn" || tone == "bad") panelToneColor(tone, look) else look.ring
-    Canvas(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
+    Canvas(Modifier.fillMaxWidth().height(6.dp)) {
         val minW = 2.dp.toPx()
         val barW = (size.width * width).coerceAtLeast(minW).coerceAtMost(size.width)
         val barX = (size.width * left).coerceAtMost((size.width - barW).coerceAtLeast(0f))
