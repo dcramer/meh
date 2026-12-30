@@ -15,23 +15,26 @@ thread, the Space itself runs directly on that machine in a plain folder rather 
 Git branch and never opens pull requests on its own. Every subthread it starts in a Git project still runs in that project's
 usual [habitat](/docs/habitats/), on any online worker in the same [group](/docs/groups/).
 
-You create a Space from the desktop app. From then on, you can use it from desktop or [mobile](/docs/mobile/), including
-picking its profile and model on the first message. That first message locks in the Space's profile, though you can still
-switch models later. If a task fits inside one repository and will be archived when its pull request merges, a regular thread
-is simpler.
+You can create a Space from desktop or [mobile](/docs/mobile/) and use it from either, including picking its profile and model
+on the first message. That first message locks in the Space's profile, though you can still switch models later. If a task fits
+inside one repository and will be archived when its pull request merges, a regular thread is simpler.
 
 ## Where everything lives
 
-A Space splits its state between your [gateway](/docs/gateway/) and its owner device. Shared identity and cached context live
-on the gateway so your apps and remote subthreads can read them at any time, while the live folder and conversation stay on
-one machine so there are never two copies of working memory to merge.
+A Space splits its state between your [gateway](/docs/gateway/) and its owner device. Shared identity, cached context, and
+Space-scoped [artifacts](/docs/artifacts/) live on the gateway so your apps and remote subthreads can reach them at any time,
+while the live folder and conversation stay on one machine so there are never two copies of working memory to merge.
 
 <Sky
-  zones={[{ name: "Owner device", has: ["mehd", "agent", "folder"] }]}
+  zones={[
+    { name: "Gateway device", has: ["gateway", "artifacts"] },
+    { name: "Owner device", has: ["mehd", "agent", "folder"] },
+  ]}
   bodies={{
     apps: { is: "star", at: [0, 0], name: "Apps", text: "Desktop and phone" },
+    subthreads: { is: "moon", at: [0, 1], name: "Subthreads", text: "Any worker, via MCP" },
     gateway: { is: "sun", at: [1, 0], name: "Gateway", text: "Settings, brief, memory cache" },
-    subthreads: { is: "moon", at: [1, 1], name: "Subthreads", text: "Any worker, via meh_spaces" },
+    artifacts: { is: "window", at: [1, 1], name: "Artifacts", text: "Interactive views and state" },
     mehd: { is: "planet", at: [2, 0], name: "mehd", text: "Syncs AGENTS.md and snapshots" },
     agent: { is: "moon", at: [3, 0], name: "Space agent", text: "Coordinates and edits memory" },
     folder: { is: "log", at: [2, 1], name: "Space folder", text: "AGENTS.md, MEMORY.md, files/" },
@@ -39,11 +42,12 @@ one machine so there are never two copies of working memory to merge.
   beams={[
     { from: "apps", to: "gateway", back: true },
     { from: "subthreads", to: "gateway", say: "Calls" },
+    { from: "gateway", to: "artifacts", say: "Stores" },
     { from: "gateway", to: "mehd", say: "Brief", back: "Cache" },
     { from: "mehd", to: "agent", say: "Runs" },
     { from: "mehd", to: "folder", say: "Files" },
   ]}
-  caption="The gateway stores Space settings, the brief, and cached MEMORY.md snapshots so apps and subthreads keep reading when the owner device is offline. The Space agent and its folder stay on the owner device."
+  caption="The gateway stores Space settings, the brief, cached MEMORY.md snapshots, and Space artifacts so apps and subthreads keep working when the owner device is offline. The Space agent and its folder stay on the owner device."
 />
 
 ### On the gateway
@@ -56,8 +60,11 @@ inputs to the owner device, and `mehd` regenerates `AGENTS.md` before the Space'
 The gateway also keeps a cached **snapshot of `MEMORY.md`**, capped at 256 KB. After a Space turn or an app edit changes
 `MEMORY.md`, or when `mehd` starts up, `mehd` sends a fresh snapshot and timestamp back to the gateway. That cache is what
 lets mobile apps, desktop apps, and subthreads on other workers read the Space's memory even when the owner device is asleep
-or offline. Scheduled Space automations, which remain behind the **Automations** toggle under **Experimental** in Advanced
-settings, live on the gateway as well.
+or offline.
+
+Space-scoped **[artifacts](/docs/artifacts/)** live on the gateway alongside its database, keeping their files, version history,
+and shared JSON state available across devices and workers even while the owner device is offline. Scheduled Space automations,
+which remain behind the **Automations** toggle under **Experimental** in Advanced settings, live on the gateway as well.
 
 ### On the owner device
 
@@ -76,7 +83,7 @@ checked by content hash so two edits don't silently overwrite each other. Saving
 you and the agent don't race on the same file. If `MEMORY.md` grows past 256 KB, the gateway's cached snapshot is truncated;
 if it grows past 1 MB, it can't be read in full or edited from the app until trimmed.
 
-**`files/`** holds deliverables the agent writes and reference files placed in `~/.meh/spaces/<id>/files/` on the owner
+**`files/`** holds static deliverables the agent writes and reference files placed in `~/.meh/spaces/<id>/files/` on the owner
 device. Apps browse and view those files live through the gateway up to 10 MB per file. Because `files/` is never cleaned up
 automatically, anything placed there stays until you or the agent removes it.
 
@@ -85,11 +92,12 @@ automatically, anything placed there stays until you or the agent removes it.
 Keeping the Space folder on one computer means there's no sync conflict to resolve, at the cost of live access when that
 computer sleeps or disconnects.
 
-**What still works.** You can read the Space's Brief, read the last cached `MEMORY.md` snapshot along with its timestamp, and
-browse cached conversation history from desktop or mobile. You can also edit the Brief or Space settings on desktop; those
-save on the gateway right away, and `mehd` regenerates `AGENTS.md` before the next turn once the owner device returns. Any
-subthreads already running on other online workers keep going and still read the Brief and cached `MEMORY.md` snapshot
-through `meh_spaces`.
+**What still works.** You can read the Space's Brief, read the last cached `MEMORY.md` snapshot along with its timestamp, browse
+cached conversation history, and open or interact with the Space's [artifacts](/docs/artifacts/) from desktop or mobile. You can
+also edit the Brief or Space settings on desktop; those save on the gateway right away, and `mehd` regenerates `AGENTS.md`
+before the next turn once the owner device returns. Any subthreads already running on other online workers keep going, still
+read the Brief and cached `MEMORY.md` snapshot through `meh_spaces`, and can still read and update Space artifacts through
+`meh_artifacts`.
 
 **What waits for the owner device.** Starting the Space's first turn or waking its coordinator requires the owner device
 online. Editing `MEMORY.md` from desktop and browsing or reading anything in `files/` also require a live connection to the
@@ -97,6 +105,20 @@ owner device.
 
 If someone deletes `~/.meh/spaces/<id>/` on disk or removes the owner device from the gateway, the Space becomes unavailable
 for new turns and live files. Its Brief and last cached memory snapshot remain readable until you delete the Space.
+
+## Summary and transcript view
+
+A Space's main thread defaults to **Summary** view so a long-running coordinator conversation stays easy to scan. In Summary
+view, each turn collapses pre-final narration, tool bursts, plans, `Memory updated` notices, and unpinned subthread results
+behind a single expandable `Worked for …` fold, while keeping your messages, final replies (including the preceding message
+when the final line is a brief closing), explicit `user_reply` messages and `user_notify` notes, cards and artifacts, questions,
+and errors visible. Subthreads
+inside a Space and regular threads stay in **Transcript** view so you still see their step-by-step work.
+
+You can switch between **Summary** and **Transcript** at any time; the choice applies to Space main threads across that app and
+stays set across restarts. On desktop, use the Summary/Transcript switch in the Space header, the Space's `...` menu, or `⌘⇧O`
+(`Ctrl+Shift+O` on Linux and Windows). On mobile, use the view icon in the top bar (or side bar on iPhone Duo) or the **View**
+row in the Space's `...` menu.
 
 ## Subthreads and topics
 
@@ -107,8 +129,8 @@ Space names.
 
 **Linked projects** do not restrict which projects in the group a Space can reach. Instead, linking projects highlights them
 in the Space's generated `AGENTS.md`, shows them as project chips in desktop Overview, lists them in the Space subtitle, and
-lets the Space share interactive artifacts with those projects. A Space with zero linked projects still works as a general
-coordinator using Chat subthreads and any projects in its group.
+lets the Space access and share interactive artifacts with those projects. A Space with zero linked projects still works as a
+general coordinator using Chat subthreads and any projects in its group.
 
 The Space's generated instructions steer its agent to manage subthreads as ongoing topics rather than one-off throwaways.
 When follow-up work belongs to an open topic, the coordinator sends another message to that subthread with `thread_send`
@@ -117,12 +139,23 @@ Space to pull an existing open top-level thread or standalone Chat in its group 
 to the usual two-level [subthread nesting limit](/docs/subthreads/#limits-and-guardrails). A Space itself cannot be adopted
 under another thread.
 
+## Space artifacts
+
+Use **`files/`** on the owner device for static writeups, reports, and reference documents. Use Space-scoped
+**[artifacts](/docs/artifacts/)** (`scope: "space"` through `meh_artifacts`) for interactive views such as trackers, checklists,
+maps, or dashboards with shared JSON state.
+
+Because Space artifacts live on the gateway, the Space coordinator, every subthread beneath the Space on any worker, and Space
+automations can all read and update the same artifact, even while the owner device is offline. Non-archived Space artifacts
+appear in the Space's **Overview** panel and in a collapsible list right beneath the Space in the sidebar on desktop and mobile
+(up to five, with a link to Overview for the rest), and you can pin any of them to the sidebar as a standalone view.
+
 ## Context sharing and `meh_spaces`
 
 Subthreads cannot read the Space's conversation transcript directly. Instead, meh automatically attaches a built-in MCP
-server named **`meh_spaces`** to the Space root and to every subthread beneath it, across devices and inside
-[sandboxes](/docs/sandbox/). Unrelated threads never receive `meh_spaces` and cannot call it; the gateway checks on every
-call that the calling thread is the Space root or a descendant in the same group.
+server named **`meh_spaces`** to the Space root, to every subthread beneath it, and to Space automation runs, across devices and
+inside [sandboxes](/docs/sandbox/). Unrelated threads never receive `meh_spaces` and cannot call it; the gateway checks on
+every call that the calling thread belongs to the Space and stays in the same group.
 
 **`space_context`** returns the Space's name, group, Brief, `MEMORY.md`, linked projects, and top-level `files/` listing. It
 reads live `MEMORY.md` from the owner device when online and falls back to the gateway's cached snapshot with a note when
@@ -139,26 +172,30 @@ never edits `MEMORY.md`; the coordinator edits `MEMORY.md` directly on disk.
 ## Promoting an existing thread
 
 When an ordinary project thread or standalone Chat turns into ongoing work, choose **Promote to Space…** from its menu on
-desktop. That option is available for any open, top-level project thread or Chat.
+desktop or mobile. That option is available for any open, top-level project thread or Chat.
 
-Promote to Space opens a simplified creation form prefilled with the thread's title, its group, a compatible owner device,
-and that project linked if it came from a project. Once you create the Space, meh prefills a draft message in the new Space
-asking it to adopt the original thread, read it, set a concise Brief with `space_update`, and capture key context, decisions,
-and open work in `MEMORY.md`. If the original thread already has subthreads two levels deep and cannot be adopted directly,
-the draft asks the Space to read it into the Brief and `MEMORY.md` without adopting it and confirm once captured so you can
-archive the old thread. Nothing runs until you edit or send that message.
+Promote to Space opens a simplified form prefilled with the thread's title, its group, a compatible owner device, and that
+project linked if it came from a project, leaving out the icon and Brief fields. Once you create the Space, meh prefills a
+draft message in the new Space asking it to adopt the original thread, read it, set a concise Brief with `space_update`, and
+capture key context, decisions, and open work in `MEMORY.md`. If the original thread already has subthreads two levels deep
+and cannot be adopted directly, the draft asks the Space to read it into the Brief and `MEMORY.md` without adopting it and
+confirm once captured so you can archive the old thread. Nothing runs until you edit or send that message.
 
 ## Desktop and mobile
 
 The desktop app manages everything about a Space. Its **Overview** pane shows clipped Markdown previews of the Brief and
-`MEMORY.md` with inline **Edit**, linked project chips, grouped **Subthreads**, and a live **`files/`** list. You can draft
-edits to `MEMORY.md` while a turn is running and save once it finishes, while an offline owner device makes `MEMORY.md`
-read-only. **Space settings** opens from the Space's `...` menu or its header subtitle to change the name, icon, linked
-projects, and group when the owner device isn't tied to one, or to delete the Space.
+`MEMORY.md` with inline **Edit**, linked project chips, **Artifacts**, grouped **Subthreads**, and a live **`files/`** list.
+You can draft edits to `MEMORY.md` while a turn is running and save once it finishes, while an offline owner device makes
+`MEMORY.md` read-only. **Space settings** opens from the Space's `...` menu or its header subtitle to change the name, icon,
+linked projects, and group when the owner device isn't tied to one, or to delete the Space.
 
-On iPhone, iPad, and Android, you can read and message the Space conversation, inspect its Brief and `MEMORY.md` rendered as
-Markdown with snapshot timestamps when offline, browse `files/`, and see its owner device and linked projects. Creating,
-configuring, or deleting a Space and editing its Brief or `MEMORY.md` stay on desktop.
+On iPhone, iPad, and Android, you can create new Spaces (from the New thread screen, Jump to anything, or long-pressing the
+new-thread button) and promote open top-level threads or Chats to Spaces with the same prefilled draft flow. You can also read
+and message the Space conversation, switch between Summary and Transcript view, archive or restore a started Space, inspect its
+Brief and `MEMORY.md` rendered as Markdown with snapshot timestamps when offline, browse `files/`, open and interact with its
+Space artifacts from Overview or the sidebar, and see its owner device and linked projects. Configuring a Space (renaming it or
+changing its icon, group, or linked projects), editing its Brief or `MEMORY.md` directly in the UI, and deleting a Space stay on
+desktop.
 
 ## Archiving and deleting
 
@@ -166,11 +203,11 @@ The [janitor](/docs/janitor/) never archives or expires a Space root automatical
 A Space's child subthreads are not exempt: they follow the usual auto-archiving rules, including archiving 1 hour after their
 pull requests merge or close.
 
-Once a Space has started its first turn, you can **Archive** it manually to hide it from the sidebar and **Restore** it
-later. Unlike archiving a regular parent thread, archiving a Space leaves its subthreads open instead of archiving them with
-it.
+Once a Space has started its first turn, you can **Archive** it manually from desktop or mobile to hide it from the sidebar and
+**Restore** it later. Unlike archiving a regular parent thread, archiving a Space leaves its subthreads open instead of
+archiving them with it.
 
-**Deleting** a Space permanently removes its conversation, Brief, memory, and `~/.meh/spaces/<id>/` folder on the owner
-device, along with any Space artifacts or scheduled automations. If the owner device is offline, the gateway queues folder
+**Deleting** a Space (desktop only) permanently removes its conversation, Brief, memory, and `~/.meh/spaces/<id>/` folder on the
+owner device, along with any Space artifacts or scheduled automations. If the owner device is offline, the gateway queues folder
 deletion until it reconnects. By default, deleting a Space keeps its subthreads and detaches open ones as top-level threads;
 check the option to also delete them in the confirmation dialog only if you want them deleted too.
