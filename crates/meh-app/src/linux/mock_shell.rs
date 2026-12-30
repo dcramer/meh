@@ -19,6 +19,11 @@ use std::{
 const IS_ON_ITS_SCREEN: &str = "MEH_TEST_ON_ITS_SCREEN";
 const IS_STUCK: Duration = Duration::from_secs(20);
 
+unsafe extern "C" {
+    #[link_name = "_exit"]
+    safe fn exit_without_handlers(status: std::ffi::c_int) -> !;
+}
+
 pub fn runs_in_a_window(
     name: &str,
     scenario: Scenario,
@@ -30,7 +35,7 @@ pub fn runs_in_a_window(
             cx.spawn(async move |cx| {
                 let (shell, window) = opens(cx).await;
                 test(shell, window, cx).await;
-                std::process::exit(0);
+                exit_without_handlers(0);
             })
             .detach();
         });
