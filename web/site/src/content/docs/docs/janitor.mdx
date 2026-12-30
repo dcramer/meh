@@ -71,6 +71,9 @@ process is running in it, or if uncommitted changes can't be saved cleanly.
 **Folder projects** never have their folder on disk cleaned by the janitor. Their threads still archive and expire on the usual
 schedule, while your files stay untouched.
 
+**Spaces** are never archived or expired automatically, and `~/.meh/spaces/<id>/` is never cleaned up by the janitor. A Space's
+child subthreads still follow the usual auto-archiving rules. See [Spaces](/docs/spaces/#archiving-and-deleting).
+
 ## When a disk fills up
 
 When free space on a worker drops below **10% and 20 GB**, the janitor stops waiting for the usual schedules. If you set a disk

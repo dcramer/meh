@@ -40,6 +40,7 @@ thread can, and the subthread uses that project's habitat.
 For the same reason, meh never downgrades a sandbox silently. If a sandbox can't start on that worker or repository, for example
 because the repository uses submodules or Linux lacks `bubblewrap`, the thread refuses to start and explains why.
 
-Chats and folder projects don't use either habitat. Chats run in their own [chat folder](/docs/worktrees/#a-chats-folder) and
-are never sandboxed, and [folder projects](/docs/projects/#folder-projects) run directly in your live folder with no worktree or
-sandbox.
+Chats, folder projects, and [Spaces](/docs/spaces/) don't use either habitat. Chats run in their own
+[chat folder](/docs/worktrees/#a-chats-folder) and are never sandboxed, [folder projects](/docs/projects/#folder-projects) run
+directly in your live folder, and a Space root runs directly in its own persistent folder on its owner device while any project
+subthreads it starts use each project's habitat.

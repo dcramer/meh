@@ -8,7 +8,8 @@ import SectionJump from "../../../docs/SectionJump.astro";
 import Tool from "../../../docs/Tool.astro";
 
 Every agent gets the same built-in tools over meh's MCP server (`meh`). These tools are for agents; people use the app and
-[the meh CLI](/docs/command/). Tool descriptions and parameters below are generated directly from `mehd`.
+[the meh CLI](/docs/command/). Tool descriptions and parameters below are generated directly from `mehd`. [Spaces](/docs/spaces/#context-sharing-and-meh_spaces)
+and their subthreads also receive the built-in `meh_spaces` MCP server (`space_context`, `space_file_read`, and `space_update`).
 
 <SectionJump
   label="Tool categories"

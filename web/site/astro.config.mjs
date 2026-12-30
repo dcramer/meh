@@ -12,7 +12,7 @@ const sidebar = [
   { label: "Architecture", items: ["gateway", "worker", "mehd"].map(page) },
   { label: "Devices", items: ["pairing", "updates", "moving", "repair"].map(page) },
   { label: "Apps", items: ["desktop", "mobile", "speech"].map(page) },
-  { label: "Threads", items: ["threads", "new-thread", "placement", "conversation", "search", "janitor"].map(page) },
+  { label: "Threads", items: ["threads", "new-thread", "placement", "conversation", "spaces", "search", "janitor"].map(page) },
   { label: "Projects and code", items: ["projects", "habitats", "worktrees", "sandbox", "pull-requests"].map(page) },
   { label: "Agents", items: ["agents", "subthreads", "profiles", "groups", "mcp", "skills"].map(page) },
   { label: "Extensions", items: ["extensions", ...["browser", "ios-simulator", "android-emulator", "blender", "sentry", "building"].map((name) => `extensions/${name}`)].map(page) },
