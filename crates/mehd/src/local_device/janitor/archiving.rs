@@ -46,15 +46,6 @@ fn due(summary: &Summary, kept_ms: u64, rules: &Archiving, now_ms: u64) -> Optio
     (is_due && !has_open && summary.unread.is_none()).then_some(Archived::Unused)
 }
 
-fn is_space_in(all: &Threads, thread: ThreadId) -> bool {
-    let known = all.get(&thread);
-    known.is_some_and(|its| its.target.space().is_some())
-}
-
-fn drop_space_parent(summary: &mut Summary, is_space: impl Fn(ThreadId) -> bool) {
-    summary.parent = summary.parent.filter(|parent| !is_space(*parent));
-}
-
 fn stale(summary: &Summary, kept_ms: u64, now_ms: u64) -> bool {
     let since = summary.last_active_ms.max(kept_ms);
     summary.is_over()
@@ -91,7 +82,6 @@ fn leaves_in(
     }
     let mut summary = summary.clone();
     summary.parent = known.summary.parent;
-    drop_space_parent(&mut summary, |id| is_space_in(all, id));
     due(&summary, kept_ms, rules, now_ms)
 }
 
@@ -103,8 +93,7 @@ fn depth_in(all: &Threads, thread: ThreadId) -> usize {
 impl LocalDevice {
     pub async fn archive_finished(&self, times: impl Fn() -> Archiving) -> Result<(), WorkerError> {
         let (state, mut due_in) = (self.state(), BTreeMap::<_, Vec<_>>::new());
-        for mut its in self.worker().look_up(|reads| reads.open_threads())? {
-            drop_space_parent(&mut its.summary, |id| self.worker().is_space(id));
+        for its in self.worker().look_up(|reads| reads.open_threads())? {
             let is_due = due(&its.summary, its.kept_ms, &times(), now_ms()).is_some();
             let is_shared = its.target.space().is_none() && state.has_target(its.target);
             if is_due && is_shared {
@@ -147,10 +136,9 @@ impl LocalDevice {
         kept_ms: u64,
         times: &Archiving,
     ) -> Result<Option<Archived>, WorkerError> {
-        let Ok(mut summary) = self.worker().summary(thread) else {
+        let Ok(summary) = self.worker().summary(thread) else {
             return Ok(None);
         };
-        drop_space_parent(&mut summary, |id| self.worker().is_space(id));
         let why = due(&summary, kept_ms, times, now_ms());
         if why.is_none() || self.has_a_busy_family(thread)? {
             return Ok(None);
@@ -196,6 +184,9 @@ impl LocalDevice {
             return Ok(None);
         }
         let target = self.worker().target(thread)?;
+        if target.space().is_some() {
+            return Ok(None);
+        }
         let all = self
             .project_threads_with_families(target)
             .await?
@@ -204,7 +195,6 @@ impl LocalDevice {
             return Ok(None);
         };
         summary.parent = known.summary.parent;
-        drop_space_parent(&mut summary, |id| is_space_in(&all, id));
         let goes = !has_family_to_stay_for(&all, thread);
         Ok(leaves_after(&summary, &rules).filter(|_| goes))
     }
@@ -490,30 +480,43 @@ pub mod tests {
     }
 
     #[test]
-    fn a_thread_that_a_space_started_goes_like_one_without_a_parent() {
+    fn a_thread_that_a_space_started_leaves_like_any_other_subthread() {
         use meh_proto::{id::SpaceId, thread::ThreadTarget};
 
-        let [space, child, grandchild] = [1, 2, 3].map(ThreadId::made_at);
+        let [space, child, closed, grandchild] = [1, 2, 3, 4].map(ThreadId::made_at);
         let worker = DeviceId::made_at(1);
-        let listed = |target: ThreadTarget, parent| {
-            let mut summary = thread(Some(PrState::Merged));
+        let listed = |target: ThreadTarget, parent, pr| {
+            let mut summary = thread(pr);
             summary.parent = parent;
             Listed::new(worker, target, summary)
         };
         let project: ThreadTarget = ProjectId::made_at(1).into();
+        let rules = Archiving::default();
         let all = Threads::from([
-            (space, listed(SpaceId::made_at(1).into(), None)),
-            (child, listed(project, Some(space))),
-            (grandchild, listed(project, Some(child))),
+            (
+                space,
+                listed(SpaceId::made_at(1).into(), None, Some(PrState::Merged)),
+            ),
+            (child, listed(project, Some(space), Some(PrState::Merged))),
+            (closed, listed(project, Some(space), Some(PrState::Closed))),
+            (
+                grandchild,
+                listed(project, Some(child), Some(PrState::Merged)),
+            ),
         ]);
-        let leaves = |all: &Threads, id, now_ms| {
-            leaves_in(all, id, &all[&id].summary, 0, &Archiving::default(), now_ms)
-        };
-        assert_eq!(leaves(&all, child, HOUR), None);
+        let leaves =
+            |all: &Threads, id, now_ms| leaves_in(all, id, &all[&id].summary, 0, &rules, now_ms);
+        assert_eq!(leaves(&all, child, HOUR - 1), None);
+        assert_eq!(leaves(&all, child, HOUR), Some(Archived::Merged));
+        assert_eq!(leaves(&all, closed, HOUR - 1), None);
+        assert_eq!(leaves(&all, closed, HOUR), Some(Archived::Closed));
         assert_eq!(leaves(&all, grandchild, HOUR), Some(Archived::Merged));
+        assert_eq!(leaves_after(&all[&child].summary, &rules), Some(HOUR));
+        assert_eq!(leaves_after(&all[&closed].summary, &rules), Some(HOUR));
         let month = 30 * 24 * HOUR;
-        assert_eq!(leaves(&all, child, month), Some(Archived::Unused));
+        assert_eq!(leaves(&all, space, HOUR), None);
         assert_eq!(leaves(&all, space, month), None);
+        assert_eq!(leaves_after(&all[&space].summary, &rules), None);
     }
 
     #[test]
