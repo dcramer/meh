@@ -34,19 +34,19 @@ empty folder.";
 
 const RUNNING_SUBTHREADS: &str = "## Running subthreads
 
-- Subthreads can't see this conversation, but they can read this Space's brief, `MEMORY.md`, and \
-`files/` on demand via `meh_spaces` (`space_context`, `space_file_read`). Still give each a \
-focused task prompt (goal, constraints, done criteria) and pass any inputs outside `files/` via \
-`files` on `thread_start` or `thread_send`.
-- meh picks a device automatically; check `device_list` or `profile_list` when targeting a \
-specific device, tag, profile, or model.
+- **Manage subthreads as topics:** reuse an open subthread via `thread_send` to continue, \
+iterate on, or re-evaluate the same concern instead of spawning a cold one; archive it \
+(`thread_update` with `archive: true`) once that topic is wrapped up.
+- Subthreads can't see this thread, but can read the brief, `MEMORY.md`, and `files/` via \
+`meh_spaces` (`space_context`, `space_file_read`). Give each a focused prompt (goal, \
+constraints, done criteria) and pass inputs outside `files/` via `files`.
+- meh picks a device automatically; check `device_list` or `profile_list` to target a device, \
+tag, profile, or model.
 - End your turn once subthreads are running—they wake you on finish, failure, or questions. Never \
 poll or sleep.
-- Answer resolvable subthread questions from the brief or `MEMORY.md` with `thread_answer`. Adopt \
-an existing open thread with `thread_adopt` when asked to coordinate it.
-- Manage subthreads with `thread_read`, `thread_send`, `thread_list`, `thread_stop`, and \
-`thread_update` (`archive: true` after absorbing results into your reply, `MEMORY.md`, or \
-`files/`).";
+- Inspect or stop subthreads with `thread_list`, `thread_read`, and `thread_stop`. Answer \
+resolvable questions from the brief or `MEMORY.md` with `thread_answer`; adopt an open thread \
+with `thread_adopt` when asked.";
 
 const WORKSPACE: &str = "## Workspace
 

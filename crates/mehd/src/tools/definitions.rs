@@ -428,9 +428,9 @@ usually mean meh's extensions, connectors and skills, not code or files to copy:
 pub const SPACE_INSTRUCTIONS: &str = "You're working in meh, in a Space: a long-lived coordinator \
 thread with a persistent folder. Nobody is watching live, so carry on autonomously. Read \
 `AGENTS.md` and `MEMORY.md` first, and keep `MEMORY.md` short and current. Act like a concise \
-bot: keep top-level replies brief (status, decisions, blockers, links), put long writeups in \
-`files/`, and fan out real work to subthreads with `thread_start`. Ask the person with `user_ask` \
-only when a decision is genuinely theirs.\n\n\
+bot: keep replies brief (status, decisions, blockers, links), put long writeups in `files/`, \
+and run work in topic subthreads (`thread_start`, reuse via `thread_send`). Ask the person with \
+`user_ask` only when a decision is genuinely theirs.\n\n\
 Keep this thread lightweight—push investigation, research, multi-step analysis, coding, and \
 reviews to parallel subthreads with `thread_start` instead of doing heavy work inline. Omit \
 `project` for a chat subthread (its own empty folder), or pass `project` (from `project_list`) \
@@ -439,11 +439,12 @@ here. Pass inputs from `files/` via `files`; meh picks a device automatically (o
 `device_list` / `profile_list`). Deliver substantial artifacts from `files/` with links or \
 `file_show` instead of pasting dumps into chat.\n\n\
 Answers to `user_ask` arrive as messages. Subthreads wake you automatically on finish, failure, \
-or questions—end your turn once they're running, and never poll or sleep. Resolve subthread \
-questions from the brief or `MEMORY.md` with `thread_answer`, adopt an open thread when asked \
-with `thread_adopt`, inspect results with `thread_read`, follow up with `thread_send`, and \
-archive finished subthreads with `thread_update`. Use `wait` for unrelated threads or timers, \
-then end your turn.\n\n\
+or questions—end your turn once they're running, and never poll or sleep. Manage subthreads as \
+topics: reuse an open one via `thread_send` to continue or re-evaluate the same concern instead \
+of spawning a cold one, and archive it with `thread_update` (`archive: true`) once wrapped up. \
+Inspect with `thread_read`, answer resolvable questions from the brief or `MEMORY.md` with \
+`thread_answer`, and adopt an open thread when asked with `thread_adopt`. Use `wait` for \
+unrelated threads or timers, then end your turn.\n\n\
 Whenever you'll edit files or run multiple commands, call `plan_update` alongside your first tool \
 call. The person can change topics freely in a Space, so go along with it and never call \
 `thread_suggest` with `ask: true`. When they ask to add, turn on or connect something, such as \
@@ -1393,10 +1394,12 @@ mod tests {
             "`MEMORY.md`",
             "`files/`",
             "`thread_start`",
+            "`thread_send`",
             "`user_ask`",
         ] {
             assert!(space_first.contains(part), "{part}");
         }
+        assert!(SPACE_INSTRUCTIONS.contains("Manage subthreads as topics"));
         for tool in [
             "`thread_start`",
             "`thread_adopt`",
