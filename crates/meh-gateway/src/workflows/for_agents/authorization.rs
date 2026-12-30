@@ -1,6 +1,14 @@
 use crate::{GatewayError, Result, shared::access::is_for};
 use meh_link::{
-    api::{Index, StartThread, ThreadCommand, WorkerRequest, ancestors, worker_rpc},
+    api::{
+        Index, StartThread, ThreadCommand, WorkerRequest, ancestors,
+        living_artifacts::{
+            CreateLivingArtifactRequest, EditLivingArtifactRequest, ManageArtifactAction,
+            WorkerListLivingArtifactsRequest, WorkerManageLivingArtifactRequest,
+            WorkerMutateLivingArtifactStateRequest, WorkerReadLivingArtifactRequest,
+        },
+        worker_rpc,
+    },
     placement,
     rpc::RpcError,
 };
@@ -378,6 +386,48 @@ impl Rights<'_> {
         only_if(valid_step, PROMOTE_NOT_ALLOWED)
     }
 
+    fn may_create_living_artifact(&self, request: &CreateLivingArtifactRequest) -> Result<()> {
+        self.may_access_artifact_scope(request.thread, request.scope)
+    }
+
+    fn may_edit_living_artifact(&self, request: &EditLivingArtifactRequest) -> Result<()> {
+        self.may_access_existing_artifact(request.thread, request.artifact)?;
+        Ok(())
+    }
+
+    fn may_read_living_artifact(&self, request: &WorkerReadLivingArtifactRequest) -> Result<()> {
+        self.may_access_existing_artifact(request.thread, request.artifact)?;
+        Ok(())
+    }
+
+    fn may_mutate_living_artifact_state(
+        &self,
+        request: &WorkerMutateLivingArtifactStateRequest,
+    ) -> Result<()> {
+        self.may_access_existing_artifact(request.thread, request.artifact)?;
+        Ok(())
+    }
+
+    fn may_list_living_artifacts(&self, request: &WorkerListLivingArtifactsRequest) -> Result<()> {
+        self.may_speak_for_artifact_thread(request.thread)?;
+        if let Some(scope) = request.scope {
+            let allowed = self.accessible_artifact_scopes(request.thread);
+            only_if(allowed.contains(&scope), ARTIFACT_OUT_OF_SCOPE)?;
+        }
+        Ok(())
+    }
+
+    fn may_manage_living_artifact(
+        &self,
+        request: &WorkerManageLivingArtifactRequest,
+    ) -> Result<()> {
+        let current_scope = self.may_access_existing_artifact(request.thread, request.artifact)?;
+        if let ManageArtifactAction::Promote { target } = request.action {
+            self.may_promote_artifact(request.thread, current_scope, target)?;
+        }
+        Ok(())
+    }
+
     fn may_ask(&self, what: &WorkerRequest) -> Result<()> {
         match what {
             WorkerRequest::Computers(its) => self.may_have(its.target),
@@ -432,37 +482,16 @@ impl Rights<'_> {
             }
             WorkerRequest::UpdateSpace(its) => self.may_update_space(its),
             WorkerRequest::CreateLivingArtifact(its) => {
-                self.may_access_artifact_scope(its.request.thread, its.request.scope)
+                self.may_create_living_artifact(&its.request)
             }
-            WorkerRequest::EditLivingArtifact(its) => {
-                self.may_access_existing_artifact(its.request.thread, its.request.artifact)?;
-                Ok(())
-            }
-            WorkerRequest::ReadLivingArtifact(its) => {
-                self.may_access_existing_artifact(its.request.thread, its.request.artifact)?;
-                Ok(())
-            }
+            WorkerRequest::EditLivingArtifact(its) => self.may_edit_living_artifact(&its.request),
+            WorkerRequest::ReadLivingArtifact(its) => self.may_read_living_artifact(&its.request),
             WorkerRequest::MutateLivingArtifactState(its) => {
-                self.may_access_existing_artifact(its.request.thread, its.request.artifact)?;
-                Ok(())
+                self.may_mutate_living_artifact_state(&its.request)
             }
-            WorkerRequest::ListLivingArtifacts(its) => {
-                self.may_speak_for_artifact_thread(its.request.thread)?;
-                if let Some(scope) = its.request.scope {
-                    let allowed = self.accessible_artifact_scopes(its.request.thread);
-                    only_if(allowed.contains(&scope), ARTIFACT_OUT_OF_SCOPE)?;
-                }
-                Ok(())
-            }
+            WorkerRequest::ListLivingArtifacts(its) => self.may_list_living_artifacts(&its.request),
             WorkerRequest::ManageLivingArtifact(its) => {
-                let current_scope =
-                    self.may_access_existing_artifact(its.request.thread, its.request.artifact)?;
-                if let meh_link::api::living_artifacts::ManageArtifactAction::Promote { target } =
-                    its.request.action
-                {
-                    self.may_promote_artifact(its.request.thread, current_scope, target)?;
-                }
-                Ok(())
+                self.may_manage_living_artifact(&its.request)
             }
             WorkerRequest::ListAutomations(its) => {
                 self.may_manage_automations(its.thread, its.owner)
@@ -505,6 +534,54 @@ pub fn accessible_scopes(
     thread: ThreadId,
 ) -> BTreeSet<LivingArtifactScope> {
     Rights { index, device }.accessible_artifact_scopes(thread)
+}
+
+pub(super) fn may_create_living_artifact(
+    index: &Index,
+    device: DeviceId,
+    request: &CreateLivingArtifactRequest,
+) -> Result<()> {
+    Rights { index, device }.may_create_living_artifact(request)
+}
+
+pub(super) fn may_edit_living_artifact(
+    index: &Index,
+    device: DeviceId,
+    request: &EditLivingArtifactRequest,
+) -> Result<()> {
+    Rights { index, device }.may_edit_living_artifact(request)
+}
+
+pub(super) fn may_read_living_artifact(
+    index: &Index,
+    device: DeviceId,
+    request: &WorkerReadLivingArtifactRequest,
+) -> Result<()> {
+    Rights { index, device }.may_read_living_artifact(request)
+}
+
+pub(super) fn may_mutate_living_artifact_state(
+    index: &Index,
+    device: DeviceId,
+    request: &WorkerMutateLivingArtifactStateRequest,
+) -> Result<()> {
+    Rights { index, device }.may_mutate_living_artifact_state(request)
+}
+
+pub(super) fn may_list_living_artifacts(
+    index: &Index,
+    device: DeviceId,
+    request: &WorkerListLivingArtifactsRequest,
+) -> Result<()> {
+    Rights { index, device }.may_list_living_artifacts(request)
+}
+
+pub(super) fn may_manage_living_artifact(
+    index: &Index,
+    device: DeviceId,
+    request: &WorkerManageLivingArtifactRequest,
+) -> Result<()> {
+    Rights { index, device }.may_manage_living_artifact(request)
 }
 
 pub(crate) fn may_access_space(
