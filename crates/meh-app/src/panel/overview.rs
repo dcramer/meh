@@ -1,3 +1,4 @@
+mod context;
 mod details;
 mod tasks;
 
@@ -233,6 +234,7 @@ impl Shell {
             .flex()
             .flex_col()
             .child(ui::vertical_scroll("overview-body", &self.side.overview_scroll, body).flex_1())
+            .children(self.render_context(cx))
             .children(self.render_details(&up, window, cx))
             .into_any_element()
     }

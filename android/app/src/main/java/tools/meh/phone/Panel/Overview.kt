@@ -1,5 +1,7 @@
 package tools.meh.phone
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,6 +15,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +56,7 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
         }
     }
     val listed = gateway.overview(thread)
+    val context = listed?.obj("context")
     val space = listed?.obj("space")
     val subthreads = listed?.obj("subthreads")
     val subRows = subthreads?.rows("rows").orEmpty()
@@ -77,6 +81,7 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
     Column(Modifier.fillMaxSize()) {
         PanelHeader(header, "Overview")
         LazyColumn(Modifier.fillMaxSize(), trail.listAt, contentPadding = around) {
+            item("context") { if (context != null) ContextCard(context) }
             items(listed?.rows("panels").orEmpty(), { it.str("panel") }) { panel ->
                 ListRow(
                     panel.str("icon"), panel.str("name"), panel.str("about"), panel.str("says"),
@@ -182,6 +187,33 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                 }
             }
             if (listed?.bool("is_loading") == true) item("loading") { PanelLoading(Modifier.fillMaxWidth().height(48.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ContextCard(context: JSONObject) {
+    val look = LocalLook.current
+    val says = context.str("says")
+    val level = if (context.bool("is_high")) look.text else look.quiet
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(look.raise)
+            .padding(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 14.dp)
+            .clearAndSetSemantics { contentDescription = "Context, $says" },
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Context", Modifier.weight(1f), style = Type.control, color = look.text)
+            Text(says, style = Type.control, color = level)
+        }
+        context.optDouble("share").takeIf { it.isFinite() }?.let {
+            val share by animateFloatAsState(
+                it.toFloat(), tween(if (LocalStill.current) 0 else Motion.usual, easing = Motion.curve)
+            )
+            HatchMeter(share, level, Modifier.height(6.dp))
         }
     }
 }

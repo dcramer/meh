@@ -150,8 +150,11 @@ async function turn(run, words, handover) {
   let hears = () => say('Noted. I\'ll keep that in mind.');
   const end = (more) => {
     turns += 1;
-    const modelUsage = { 'claude-pretend': { inputTokens: 1200 * turns, outputTokens: 340 * turns, cacheReadInputTokens: 41_000 * turns, costUSD: 0.04 * turns } };
+    const modelUsage = { 'claude-pretend': { inputTokens: 1200 * turns, outputTokens: 340 * turns, cacheReadInputTokens: 64_230 * turns * (turns + 1), costUSD: 0.04 * turns, contextWindow: 1_000_000 } };
     const usage = { input_tokens: 1200, output_tokens: 340 };
+    message({ type: 'system', subtype: 'status', status: 'requesting' });
+    message({ type: 'stream_event', event: { type: 'message_start', message: { model: 'claude-pretend', usage: { ...usage, cache_read_input_tokens: 128_460 * turns } } } });
+    message({ type: 'stream_event', event: { type: 'message_delta', usage } });
     message({ type: 'result', subtype: 'success', is_error: false, result: 'ok', usage, modelUsage, total_cost_usd: 0.04 * turns, user_message_uuids: read, ...more });
   };
 

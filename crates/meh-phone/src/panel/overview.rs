@@ -1,6 +1,7 @@
 use crate::panel::space::{details, panel_rows, shown_space};
 use meh_client::{
     client_state::ClientState,
+    context_usage,
     empty_states::{Moment, say},
     formatting::{age, sentence},
     now_ms,
@@ -341,6 +342,7 @@ impl Overview {
         json!({
             "heard": "overview",
             "thread": on.thread,
+            "context": context_usage::of_thread(&listed.summary),
             "panels": panels,
             "space": space.map(|(_, its)| details(index, its)),
             "subthreads": subthreads,

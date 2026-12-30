@@ -2,7 +2,7 @@ use super::*;
 use meh_link::api::{There, threads::ThingPage};
 use meh_proto::{
     content::{Data, Looks},
-    event::{Event, EventKind},
+    event::{ContextUsed, Event, EventKind},
     shown_item::ShownItem,
     ui::Glance,
 };
@@ -171,6 +171,29 @@ fn the_panels_are_there_at_once_and_say_more_later() {
     its.ask(json!({"ask": "list_away"}));
     its.has(Some(vec![place(TOY, &[])]));
     its.hears_no_more("overview");
+}
+
+#[test]
+fn how_much_context_is_used_comes_first_once_its_known() {
+    let mut its = listing();
+    its.lists(json!({}));
+    assert_eq!(its.hears("overview")["context"], Value::Null);
+    let index = &its.bench.actor.board.index;
+    let mut listed = index.threads[&its.thread].clone();
+    listed.summary.context = Some(ContextUsed {
+        tokens: 500_000,
+        window: Some(1_000_000),
+        model: None,
+    });
+    let thread = its.thread;
+    let listed = Box::new(listed);
+    its.bench
+        .actor
+        .told(Told::News(News::Thread { thread, listed }));
+    its.draws();
+    let said = its.list_with(|said| !said["context"].is_null());
+    let context = json!({"says": "500k of 1M", "share": 0.5, "is_high": true});
+    assert_eq!(said["context"], context);
 }
 
 #[test]

@@ -23,6 +23,7 @@ pub mod client_state;
 pub mod column;
 pub mod compose;
 pub mod connectors;
+pub mod context_usage;
 pub mod conversation;
 pub mod conversation_status;
 pub mod corners;
