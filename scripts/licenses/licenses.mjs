@@ -24,7 +24,7 @@ const PHONE_TARGETS = ['aarch64-apple-ios', 'aarch64-linux-android'];
 
 const ENGINE = ['--manifest-path', join(root, 'crates/meh-extensions/engine/Cargo.toml')];
 const ENGINE_TARGET = 'wasm32-wasip1';
-const LICENSES_FURTHER_DOWN = { 'rquickjs-sys': ['quickjs/LICENSE'] };
+const LICENSES_FURTHER_DOWN = { 'rquickjs-sys': ['quickjs/LICENSE'], 'tikv-jemalloc-sys': ['jemalloc/COPYING'] };
 
 const NPM_FOLDERS = [
   { folder: 'web/conversation', usedOnlyToBuild: ['@ast-grep/cli', '@types/node', '@types/three', 'esbuild', 'typescript'] },
