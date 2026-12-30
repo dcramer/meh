@@ -68,7 +68,7 @@ impl AccountsTrait for Accounts {
         self.filled_in(SignIn::logout, folder)
     }
 
-    fn seems_signed_in(&self) -> bool {
+    fn seems_signed_in(&self, _: &Path) -> bool {
         false
     }
 

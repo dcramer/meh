@@ -365,7 +365,7 @@ impl LocalDevice {
             };
             held.places.iter().any(|its| place(its) || is_kept(its))
                 || held.settings.state().profiles.iter().any(lent)
-                || held.described.accounts(of).seems_signed_in()
+                || held.described.accounts(of).seems_signed_in(&self.0.user)
         };
         let has_a_profile = |of: Harness| {
             let mut on = held.settings.state().profiles_on();

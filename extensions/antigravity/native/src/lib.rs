@@ -108,7 +108,7 @@ impl AccountsTrait for Accounts {
         vec!["logout".to_owned()]
     }
 
-    fn seems_signed_in(&self) -> bool {
+    fn seems_signed_in(&self, _: &Path) -> bool {
         false
     }
 

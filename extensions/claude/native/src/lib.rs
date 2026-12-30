@@ -9,7 +9,7 @@ use axum::http::Method;
 use meh_harness::{
     Asks, Inspected, KeyCheck, LiveEnv, LiveHarness, LiveStart, Native, NotStarted,
     Probes as ProbesTrait, Reply, Setup, Shop, SignInSpec, SignOfASignIn, StartSession, Work,
-    folder_from, given_in,
+    folder_from, folder_within, given_in,
     model_service::{GetsToItsModels, KeyIn, ModelService, Told},
     processes::Environment,
     servers::{self, Known, OwnSettings},
@@ -292,8 +292,8 @@ impl meh_harness::Accounts for Accounts {
         ["auth", "logout"].map(str::to_owned).into()
     }
 
-    fn seems_signed_in(&self) -> bool {
-        let settings = self.settings_folder().join("settings.json");
+    fn seems_signed_in(&self, home: &Path) -> bool {
+        let settings = folder_within(home, HOME, ".claude").join("settings.json");
         let settings = std::fs::read(settings).unwrap_or_default();
         has_another_way_in(&settings, |name| std::env::var(name).ok())
     }
