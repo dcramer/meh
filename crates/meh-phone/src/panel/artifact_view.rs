@@ -4,6 +4,7 @@ use meh_client::{
         ArtifactAction, ArtifactBundleServer, ArtifactHost, ArtifactRequestRef, ArtifactViewInput,
     },
     client_state::ClientState,
+    link::{ArtifactInspectState, new_artifact_frame_id},
     theme::ThemePalette,
 };
 use meh_proto::{
@@ -12,7 +13,7 @@ use meh_proto::{
 };
 use serde_json::{Value, json};
 use std::ops::{Deref, DerefMut};
-use tokio::task::AbortHandle;
+use tokio::{sync::watch, task::AbortHandle};
 
 pub struct ArtifactView {
     host: ArtifactHost<ToApp>,
@@ -25,8 +26,15 @@ pub struct ArtifactView {
     loaded_version: Option<u64>,
     generation: u64,
     follow_generation: u64,
+    frame_id: String,
+    eval_allowed: bool,
+    inspect_seq: u64,
+    inspect_state: watch::Sender<ArtifactInspectState>,
+    active_eval: Option<(String, Option<String>)>,
     fetch_abort: Option<AbortHandle>,
     follow_abort: Option<AbortHandle>,
+    inspect_abort: Option<AbortHandle>,
+    eval_timeout_abort: Option<AbortHandle>,
     drain_abort: Option<AbortHandle>,
 }
 
@@ -51,6 +59,11 @@ impl ArtifactView {
         } else {
             "meh-app://frame/".to_owned()
         };
+        let (inspect_state, _) = watch::channel(ArtifactInspectState {
+            version: 0,
+            visible: false,
+            eval_allowed: true,
+        });
         Self {
             host: ArtifactHost::new(to, base_url, meh_proto::ui::html_page::Platform::Mobile),
             active: None,
@@ -62,8 +75,15 @@ impl ArtifactView {
             loaded_version: None,
             generation: 0,
             follow_generation: 0,
+            frame_id: new_artifact_frame_id("mob"),
+            eval_allowed: true,
+            inspect_seq: 0,
+            inspect_state,
+            active_eval: None,
             fetch_abort: None,
             follow_abort: None,
+            inspect_abort: None,
+            eval_timeout_abort: None,
             drain_abort: None,
         }
     }
@@ -110,6 +130,84 @@ impl ArtifactView {
         }
     }
 
+    pub fn set_inspect_abort(&mut self, handle: Option<AbortHandle>) {
+        if let Some(old) = self.inspect_abort.replace_opt(handle) {
+            old.abort();
+        }
+    }
+
+    pub fn set_eval_timeout_abort(&mut self, handle: Option<AbortHandle>) {
+        if let Some(old) = self.eval_timeout_abort.replace_opt(handle) {
+            old.abort();
+        }
+    }
+
+    pub fn frame_id(&self) -> &str {
+        &self.frame_id
+    }
+
+    pub fn loaded_version(&self) -> Option<u64> {
+        self.loaded_version
+    }
+
+    pub fn eval_allowed(&self) -> bool {
+        self.eval_allowed
+    }
+
+    pub fn set_eval_allowed(&mut self, allowed: bool) {
+        self.eval_allowed = allowed;
+    }
+
+    pub fn active_eval(&self) -> Option<&(String, Option<String>)> {
+        self.active_eval.as_ref()
+    }
+
+    pub fn set_active_eval(&mut self, eval: Option<(String, Option<String>)>) {
+        self.active_eval = eval;
+    }
+
+    pub fn take_active_eval(&mut self) -> Option<(String, Option<String>)> {
+        self.active_eval.take()
+    }
+
+    pub fn current_inspect_state(&self) -> ArtifactInspectState {
+        ArtifactInspectState {
+            version: self.loaded_version.unwrap_or(0),
+            visible: self.active.is_some()
+                && self.visible
+                && !self.deleted
+                && self.host.is_visible(),
+            eval_allowed: self.eval_allowed,
+        }
+    }
+
+    pub fn sync_inspect_watch(&mut self) -> ArtifactInspectState {
+        let state = self.current_inspect_state();
+        self.inspect_state.send_replace(state);
+        state
+    }
+
+    pub fn inspect_state_rx(&self) -> watch::Receiver<ArtifactInspectState> {
+        self.inspect_state.subscribe()
+    }
+
+    pub fn next_inspect_seq(&mut self) -> u64 {
+        self.inspect_seq = self.inspect_seq.saturating_add(1);
+        self.inspect_seq
+    }
+
+    pub fn start_eval(&mut self, eval_id: String, script: String) -> Result<(), &'static str> {
+        self.host.start_eval(eval_id, script)
+    }
+
+    pub fn cancel_eval(&mut self) -> Option<String> {
+        self.host.cancel_eval()
+    }
+
+    pub fn reset_for_recreate(&mut self) {
+        self.host.reset_for_recreate();
+    }
+
     pub fn open(&mut self, thread: Option<ThreadId>, artifact: LivingArtifactId) -> u64 {
         self.abort_tasks();
         self.generation = self.generation.wrapping_add(1);
@@ -120,6 +218,11 @@ impl ArtifactView {
         self.error = None;
         self.draining = false;
         self.loaded_version = None;
+        self.eval_allowed = true;
+        self.inspect_seq = 0;
+        self.active_eval = None;
+        self.frame_id = new_artifact_frame_id("mob");
+        self.sync_inspect_watch();
         self.host.resume();
         self.generation
     }
@@ -134,6 +237,8 @@ impl ArtifactView {
         self.error = None;
         self.draining = false;
         self.loaded_version = None;
+        self.active_eval = None;
+        self.sync_inspect_watch();
         self.host.pause();
         self.host.unload();
     }
@@ -306,6 +411,9 @@ impl ArtifactView {
             "deleted": self.deleted,
             "loading": self.loading && !self.host.is_visible(),
             "error": self.error.as_deref().or_else(|| self.host.problem()),
+            "inspecting": self.active_eval.is_some(),
+            "inspecting_agent": self.active_eval.as_ref().and_then(|(_, a)| a.as_deref()),
+            "eval_paused": !self.eval_allowed,
             "conflict": conflict,
             "promote": promote.map(|(label, kind, id)| json!({
                 "label": label,
@@ -320,6 +428,12 @@ impl ArtifactView {
             h.abort();
         }
         if let Some(h) = self.follow_abort.take() {
+            h.abort();
+        }
+        if let Some(h) = self.inspect_abort.take() {
+            h.abort();
+        }
+        if let Some(h) = self.eval_timeout_abort.take() {
             h.abort();
         }
         if let Some(h) = self.drain_abort.take() {

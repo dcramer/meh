@@ -185,6 +185,20 @@ enum Done {
         bool,
         Result<meh_proto::living_artifact::LivingArtifactSummary, ClientError>,
     ),
+    ArtifactInspectEvent(
+        u64,
+        meh_proto::id::LivingArtifactId,
+        meh_link::api::living_artifacts::ArtifactInspectEvent,
+    ),
+    ArtifactEvalClaimed(
+        u64,
+        meh_proto::id::LivingArtifactId,
+        u64,
+        String,
+        Option<String>,
+        Result<meh_link::api::living_artifacts::ClaimArtifactEvalReply, ClientError>,
+    ),
+    ArtifactEvalTimedOut(u64, meh_proto::id::LivingArtifactId, String),
     Waited,
 }
 
@@ -944,6 +958,17 @@ impl Actor {
             Done::ArtifactManaged(generation, artifact, reload_after, res) => {
                 self.finish_artifact_managed(generation, artifact, reload_after, res);
             }
+            Done::ArtifactInspectEvent(generation, artifact, event) => {
+                self.finish_artifact_inspect_event(generation, artifact, event);
+            }
+            Done::ArtifactEvalClaimed(generation, artifact, version, eval_id, agent_name, res) => {
+                self.finish_artifact_eval_claimed(
+                    generation, artifact, version, eval_id, agent_name, res,
+                );
+            }
+            Done::ArtifactEvalTimedOut(generation, artifact, eval_id) => {
+                self.finish_artifact_eval_timeout(generation, artifact, eval_id);
+            }
             Done::Waited => self.dirty = true,
             Done::KeptBlock(generation, _) if generation != self.gateway_generation => {}
             Done::KeptBlock(_, Ok(path)) => {
@@ -1428,6 +1453,8 @@ impl Actor {
                 self.resolve_artifact_conflict(retry_mine)
             }
             Ask::ArtifactReload => self.reload_artifact(),
+            Ask::ArtifactStopEval => self.stop_artifact_eval(),
+            Ask::ArtifactResumeEval => self.resume_artifact_eval(),
             Ask::ArtifactManage {
                 action,
                 version,

@@ -269,6 +269,7 @@ const postRaw = (req) => parent.postMessage({ request: JSON.stringify(req) }, "*
 
 const pendingCalls = new Map();
 let lastId = 0;
+let evalSeq = 0;
 let curTheme = boot.theme;
 const curPlatform = boot.platform;
 let curState = (boot.state && typeof boot.state === "object" && !Array.isArray(boot.state)) ? boot.state : {};
@@ -398,6 +399,67 @@ port.onmessage = ({ data }) => {
     const call = pendingCalls.get(ev.id);
     pendingCalls.delete(ev.id);
     if (call) call.reject(new Error(ev.reason || "rejected"));
+  } else if (ev.type === "eval" && typeof ev.eval_id === "string" && typeof ev.script === "string") {
+    runEval(ev.eval_id, ev.script);
+  }
+};
+
+const runEval = (evalId, script) => {
+  const key = "__meh_ev_" + (++evalSeq) + "_" + Math.random().toString(36).slice(2);
+  let settled = false;
+  const finish = (ok, value, error) => {
+    if (settled) return;
+    settled = true;
+    try { delete window[key]; } catch (_) {}
+    const msg = { type: "eval_result", eval_id: String(evalId), ok: Boolean(ok) };
+    if (ok) {
+      try {
+        const json = JSON.stringify(value === undefined ? null : value);
+        if (json === undefined) {
+          msg.value = null;
+        } else if (encoder.encode(json).length > 65536) {
+          msg.ok = false;
+          msg.error = "Eval result exceeds 64 KiB limit";
+        } else {
+          msg.value = JSON.parse(json);
+        }
+      } catch (e) {
+        msg.ok = false;
+        msg.error = "Eval result is not JSON-serializable: " + String(e?.message || e);
+      }
+    } else {
+      msg.error = String(error || "Eval error").slice(0, 4096);
+    }
+    postRaw(msg);
+  };
+  const onSyntaxErr = (e) => {
+    if (settled) return;
+    e.stopImmediatePropagation?.();
+    finish(false, null, e.message || String(e.error || "SyntaxError"));
+  };
+  Object.defineProperty(window, key, {
+    configurable: true,
+    enumerable: false,
+    value: (promise) => {
+      Promise.resolve(promise).then(
+        (v) => finish(true, v, null),
+        (err) => finish(false, null, err?.stack || err?.message || String(err))
+      );
+    },
+  });
+  const el = document.createElement("script");
+  el.textContent = "(function(cb){delete window[" + JSON.stringify(key) + "];cb((async function(){\n" + String(script) + "\n})());})(window[" + JSON.stringify(key) + "]);";
+  addEventListener("error", onSyntaxErr, true);
+  try {
+    (document.head || document.documentElement).appendChild(el);
+  } catch (err) {
+    finish(false, null, err?.message || String(err));
+  } finally {
+    removeEventListener("error", onSyntaxErr, true);
+    try { el.remove(); } catch (_) {}
+  }
+  if (!settled && Object.prototype.hasOwnProperty.call(window, key)) {
+    finish(false, null, "Script failed to parse");
   }
 };
 

@@ -5,7 +5,8 @@ use meh_link::{
     api::{
         living_artifacts::{
             CreateLivingArtifactReply, CreateLivingArtifactRequest, EditLivingArtifactReply,
-            EditLivingArtifactRequest, ListLivingArtifactsReply, WorkerListLivingArtifactsRequest,
+            EditLivingArtifactRequest, EvalLivingArtifactOutcome, ListLivingArtifactsReply,
+            WorkerEvalLivingArtifactRequest, WorkerListLivingArtifactsRequest,
             WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
             WorkerReadLivingArtifactReply, WorkerReadLivingArtifactRequest,
         },
@@ -94,6 +95,28 @@ impl LocalDevice {
             .await
             .map_err(crate::panels::extension::not_from_the_gateway)
             .map_err(error_string)
+    }
+
+    pub(crate) async fn eval_artifact_from_agent(
+        &self,
+        req: WorkerEvalLivingArtifactRequest,
+    ) -> Result<EvalLivingArtifactOutcome, String> {
+        let frame_hint = req.frame_id.clone().unwrap_or_default();
+        match self
+            .ask_once_tracking_uncertainty(worker_rpc::EvalLivingArtifact {
+                request: Box::new(req),
+            })
+            .await
+        {
+            Ok(outcome) => Ok(outcome),
+            Err((_, true)) => Ok(EvalLivingArtifactOutcome::Indeterminate {
+                frame_id: frame_hint,
+                reason: "lost connection to gateway while evaluation was in flight".to_owned(),
+            }),
+            Err((err, false)) => Err(error_string(
+                crate::panels::extension::not_from_the_gateway(err),
+            )),
+        }
     }
 
     pub(crate) fn resolve_artifact_scope(

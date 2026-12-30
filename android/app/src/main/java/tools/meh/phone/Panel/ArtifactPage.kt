@@ -45,6 +45,12 @@ class ArtifactPageController(private val gateway: Gateway) {
                 state = if (event.bool("open")) event else null
             }
             "reload_page" -> page?.reload() ?: run { recreations += 1 }
+            "recreate_artifact_web" -> {
+                closing?.cancel()
+                page?.release()
+                page = null
+                recreations += 1
+            }
         }
     }
 
@@ -75,6 +81,14 @@ class ArtifactPageController(private val gateway: Gateway) {
 
     fun reload() {
         gateway.ask("artifact_reload")
+    }
+
+    fun stopEval() {
+        gateway.ask("artifact_stop_eval")
+    }
+
+    fun resumeEval() {
+        gateway.ask("artifact_resume_eval")
     }
 
     fun manage(
@@ -181,6 +195,9 @@ fun ArtifactPage(
     val deleted = current?.bool("deleted") == true
     val loading = current == null || current.bool("loading")
     val error = current?.str("error")?.ifEmpty { null }
+    val inspecting = current?.bool("inspecting") == true
+    val inspectingAgent = current?.str("inspecting_agent")?.ifEmpty { null }
+    val evalPaused = current?.bool("eval_paused") == true
     val conflict = current?.obj("conflict")
     val version = current?.optInt("version", 0) ?: 0
     val promote = current?.obj("promote")
@@ -239,6 +256,19 @@ fun ArtifactPage(
                         DropdownMenuItem(
                             text = {
                                 Text(
+                                    if (evalPaused) "Resume inspection" else "Pause inspection",
+                                    style = Type.control,
+                                    color = look.text
+                                )
+                            },
+                            onClick = {
+                                menuOpen = false
+                                if (evalPaused) gateway.artifact.resumeEval() else gateway.artifact.stopEval()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
                                     if (archived) "Restore artifact" else "Archive",
                                     style = Type.control,
                                     color = look.text
@@ -251,6 +281,17 @@ fun ArtifactPage(
                         )
                     }
                 }
+            }
+        }
+
+        if (inspecting) {
+            val label = if (inspectingAgent != null) "$inspectingAgent inspecting" else "Agent inspecting"
+            ArtifactBanner(label) {
+                PlainButton("Stop") { gateway.artifact.stopEval() }
+            }
+        } else if (evalPaused) {
+            ArtifactBanner("Inspection paused") {
+                PlainButton("Resume") { gateway.artifact.resumeEval() }
             }
         }
 

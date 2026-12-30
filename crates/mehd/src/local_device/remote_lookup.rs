@@ -141,6 +141,20 @@ impl LocalDevice {
         read::<R>(answer.map_err(|_| Self::gateway_unreachable())??)
     }
 
+    pub async fn ask_once_tracking_uncertainty<R: RpcRequest + Into<WorkerRequest>>(
+        &self,
+        request: R,
+    ) -> Result<R::Reply, (RpcError, bool)> {
+        match self.send_query(request.into()).await {
+            Ok(answer) => {
+                let raw = answer.map_err(|err| (err, false))?;
+                read::<R>(raw).map_err(|err| (err, false))
+            }
+            Err(QueryError::UncertainDelivery) => Err((uncertain_delivery_error(), true)),
+            Err(QueryError::NotSent) => Err((Self::gateway_unreachable(), false)),
+        }
+    }
+
     pub async fn ask_with_retry<R: RpcRequest + Into<WorkerRequest>>(
         &self,
         request: R,

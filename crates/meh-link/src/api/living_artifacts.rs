@@ -398,6 +398,131 @@ pub struct WorkerManageLivingArtifactRequest {
     pub action: ManageArtifactAction,
 }
 
+pub const MAX_EVAL_SCRIPT_BYTES: usize = 32 * 1024;
+pub const MAX_EVAL_RESULT_BYTES: usize = 64 * 1024;
+pub const DEFAULT_EVAL_TIMEOUT_MS: u64 = 5_000;
+pub const MAX_EVAL_TIMEOUT_MS: u64 = 15_000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum ArtifactInspectEvent {
+    EvalPending {
+        eval_id: String,
+        deadline_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_name: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InspectLivingArtifact {
+    pub artifact: LivingArtifactId,
+    pub frame_id: String,
+    pub version: u64,
+    #[serde(default)]
+    pub visible: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadId>,
+    #[serde(default)]
+    pub eval_allowed: bool,
+}
+
+endpoint!(InspectLivingArtifact: GET "/v2/living-artifacts/{artifact}/inspect" (artifact), Operate => Live<ArtifactInspectEvent>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateArtifactFrame {
+    pub artifact: LivingArtifactId,
+    pub frame_id: String,
+    pub seq: u64,
+    pub version: u64,
+    pub visible: bool,
+    pub eval_allowed: bool,
+}
+
+endpoint!(UpdateArtifactFrame: POST "/v2/living-artifacts/{artifact}/frames/{frame_id}" (artifact, frame_id), Operate => ());
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClaimArtifactEval {
+    pub artifact: LivingArtifactId,
+    pub eval_id: String,
+    pub frame_id: String,
+    pub version: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClaimArtifactEvalReply {
+    pub script: String,
+    pub deadline_ms: u64,
+}
+
+endpoint!(ClaimArtifactEval: POST "/v2/living-artifacts/{artifact}/eval/{eval_id}/claim" (artifact, eval_id), Operate => ClaimArtifactEvalReply);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ClientEvalReply {
+    Ok { value: Value },
+    Error { message: String },
+    Indeterminate { reason: String },
+    StoppedByUser,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReplyArtifactEval {
+    pub artifact: LivingArtifactId,
+    pub eval_id: String,
+    pub frame_id: String,
+    #[serde(flatten)]
+    pub reply: ClientEvalReply,
+}
+
+endpoint!(ReplyArtifactEval: POST "/v2/living-artifacts/{artifact}/eval/{eval_id}/reply" (artifact, eval_id), Operate => () {
+    const MOST: usize = MAX_EVAL_RESULT_BYTES + 16 * 1024;
+});
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerEvalLivingArtifactRequest {
+    pub thread: ThreadId,
+    pub artifact: LivingArtifactId,
+    pub script: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum EvalLivingArtifactOutcome {
+    Ok {
+        frame_id: String,
+        device_name: String,
+        value: Value,
+    },
+    Error {
+        frame_id: String,
+        device_name: String,
+        message: String,
+    },
+    Indeterminate {
+        frame_id: String,
+        reason: String,
+    },
+    NoVisibleFrame {
+        reason: String,
+    },
+    FrameOutdated {
+        frame_id: String,
+        frame_version: u64,
+        current_version: u64,
+    },
+    Busy {
+        frame_id: String,
+    },
+    StoppedByUser {
+        frame_id: String,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,5 +577,43 @@ mod tests {
                 icon: Some(Some("chart".into())),
             }
         );
+    }
+
+    #[test]
+    fn inspect_and_reply_eval_endpoints_round_trip() {
+        let artifact = LivingArtifactId::made_at(9);
+        let inspect = InspectLivingArtifact {
+            artifact,
+            frame_id: "frame_1".to_owned(),
+            version: 3,
+            visible: true,
+            thread: Some(ThreadId::made_at(7)),
+            eval_allowed: true,
+        };
+        let written = endpoint::write(&inspect).unwrap();
+        let query = written.path.split_once('?').unwrap().1;
+        let decoded: InspectLivingArtifact =
+            endpoint::read(&[("artifact".into(), artifact.to_string())], query, &[]).unwrap();
+        assert_eq!(decoded, inspect);
+
+        let reply = ReplyArtifactEval {
+            artifact,
+            eval_id: "eval-1".to_owned(),
+            frame_id: "frame_1".to_owned(),
+            reply: ClientEvalReply::Ok {
+                value: serde_json::json!({"ok": true}),
+            },
+        };
+        let written = endpoint::write(&reply).unwrap();
+        let decoded: ReplyArtifactEval = endpoint::read(
+            &[
+                ("artifact".into(), artifact.to_string()),
+                ("eval_id".into(), "eval-1".into()),
+            ],
+            "",
+            written.body.as_deref().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(decoded, reply);
     }
 }

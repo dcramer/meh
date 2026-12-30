@@ -15,8 +15,9 @@ use meh_link::{
         ThreadCommand, ThreadRequest, WorkerInfo, WorkerRequest, gateway_rpc,
         living_artifacts::{
             CreateLivingArtifactRequest, EditLivingArtifactRequest, ManageArtifactAction,
-            WorkerListLivingArtifactsRequest, WorkerManageLivingArtifactRequest,
-            WorkerMutateLivingArtifactStateRequest, WorkerReadLivingArtifactRequest,
+            WorkerEvalLivingArtifactRequest, WorkerListLivingArtifactsRequest,
+            WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
+            WorkerReadLivingArtifactRequest,
         },
         mismatches::{Mismatch, NumberedMismatch, Was},
         spaces::{
@@ -612,7 +613,17 @@ fn next(
             }),
         }
         .into(),
-        Some(WorkerRequest::ReportAutomationRun(_)) => return vec![],
+        Some(WorkerRequest::ReportAutomationRun(_)) => worker_rpc::EvalLivingArtifact {
+            request: Box::new(WorkerEvalLivingArtifactRequest {
+                thread: parent(),
+                artifact,
+                script: "return document.title;".into(),
+                frame_id: None,
+                timeout_ms: Some(1_000),
+            }),
+        }
+        .into(),
+        Some(WorkerRequest::EvalLivingArtifact(_)) => return vec![],
     };
     vec![one]
 }

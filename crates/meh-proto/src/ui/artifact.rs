@@ -14,6 +14,7 @@ pub const MAX_ARTIFACT_DOWNLOAD_BYTES: usize = 256 * 1024;
 pub const MAX_ARTIFACT_PENDING_REQUESTS: usize = 16;
 pub const MAX_ARTIFACT_OPS_PER_MUTATION: usize = 64;
 pub const MAX_ARTIFACT_COPY_BYTES: usize = 256 * 1024;
+pub const MAX_ARTIFACT_EVAL_RESULT_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -50,6 +51,16 @@ pub enum ArtifactRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "typescript", ts(optional))]
         line: Option<u32>,
+    },
+    EvalResult {
+        eval_id: String,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional, type = "unknown"))]
+        value: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "typescript", ts(optional))]
+        error: Option<String>,
     },
     KeyDown {
         key: String,
@@ -90,6 +101,7 @@ impl ArtifactRequest {
             | Self::Copy { id, .. }
             | Self::Download { id, .. } => Some(*id),
             Self::Diagnostic { .. }
+            | Self::EvalResult { .. }
             | Self::KeyDown { .. }
             | Self::KeyUp { .. }
             | Self::PointerDown => None,
@@ -138,6 +150,12 @@ impl ArtifactRequest {
                     return Err(format!(
                         "download exceeds {MAX_ARTIFACT_DOWNLOAD_BYTES} bytes"
                     ));
+                }
+                Ok(())
+            }
+            Self::EvalResult { eval_id, .. } => {
+                if eval_id.is_empty() || eval_id.len() > 128 {
+                    return Err("invalid eval_id".to_owned());
                 }
                 Ok(())
             }
@@ -201,6 +219,10 @@ pub enum ArtifactEvent {
         #[cfg_attr(feature = "typescript", ts(type = "number"))]
         id: u64,
         reason: String,
+    },
+    Eval {
+        eval_id: String,
+        script: String,
     },
 }
 

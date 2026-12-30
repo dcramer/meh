@@ -230,6 +230,8 @@ pub enum Ask {
         retry_mine: bool,
     },
     ArtifactReload,
+    ArtifactStopEval,
+    ArtifactResumeEval,
     ArtifactManage {
         action: String,
         #[serde(default)]
@@ -546,6 +548,8 @@ impl Ask {
             | Self::ArtifactVisible { .. }
             | Self::ArtifactResolveConflict { .. }
             | Self::ArtifactReload
+            | Self::ArtifactStopEval
+            | Self::ArtifactResumeEval
             | Self::ArtifactManage { .. }
             | Self::SendArtifactMessage { .. }
             | Self::Open { .. }

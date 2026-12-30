@@ -1,6 +1,7 @@
 mod artifact_check;
 mod artifact_create;
 mod artifact_edit;
+mod artifact_eval;
 mod artifact_list;
 mod artifact_manage;
 mod artifact_read;
@@ -10,6 +11,7 @@ mod mcp;
 pub use artifact_check::TOOL_NAME as ARTIFACT_CHECK_TOOL;
 pub use artifact_create::TOOL_NAME as ARTIFACT_CREATE_TOOL;
 pub use artifact_edit::TOOL_NAME as ARTIFACT_EDIT_TOOL;
+pub use artifact_eval::TOOL_NAME as ARTIFACT_EVAL_TOOL;
 pub use artifact_list::TOOL_NAME as ARTIFACT_LIST_TOOL;
 pub use artifact_manage::TOOL_NAME as ARTIFACT_MANAGE_TOOL;
 pub use artifact_read::TOOL_NAME as ARTIFACT_READ_TOOL;
@@ -19,7 +21,8 @@ pub use mcp::{McpError, handle_request, tools_list};
 use meh_link::{
     api::living_artifacts::{
         CreateLivingArtifactReply, CreateLivingArtifactRequest, EditLivingArtifactReply,
-        EditLivingArtifactRequest, ListLivingArtifactsReply, WorkerListLivingArtifactsRequest,
+        EditLivingArtifactRequest, EvalLivingArtifactOutcome, ListLivingArtifactsReply,
+        WorkerEvalLivingArtifactRequest, WorkerListLivingArtifactsRequest,
         WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
         WorkerReadLivingArtifactReply, WorkerReadLivingArtifactRequest,
     },
@@ -48,7 +51,9 @@ Multi-file bundles support co-located relative imports (`./app.js`, `./styles.cs
 artifact without accessing local files. Workflow: build with `artifact_create` (from `html`, \
 inline `files`, or a workspace `source_path`), verify layout and console output with \
 `artifact_check`, update code with `artifact_edit` (targeted `old`/`new` edits or file updates), \
-and patch live state with `artifact_state`. Use `artifact_read`, `artifact_list`, and \
+and patch live state with `artifact_state`. Use `artifact_eval` to run a short inspection script \
+in a live, currently visible Artifact frame when you need to inspect runtime DOM/UI behavior \
+(users can pause inspection at any time). Use `artifact_read`, `artifact_list`, and \
 `artifact_manage` to inspect, search, promote across scopes, archive, or restore versions.";
 
 pub fn instructions() -> &'static str {
@@ -134,6 +139,11 @@ pub trait ArtifactHost: Send + Sync {
         &'a self,
         req: CheckArtifactRequest,
     ) -> Work<'a, Result<CheckArtifactReply, String>>;
+
+    fn eval_artifact<'a>(
+        &'a self,
+        req: WorkerEvalLivingArtifactRequest,
+    ) -> Work<'a, Result<EvalLivingArtifactOutcome, String>>;
 }
 
 pub(crate) fn parse_artifact_id(raw: &str) -> Result<LivingArtifactId, String> {

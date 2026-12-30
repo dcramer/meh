@@ -1,6 +1,6 @@
 use crate::{
-    ArtifactHost, SERVER_NAME, artifact_check, artifact_create, artifact_edit, artifact_list,
-    artifact_manage, artifact_read, artifact_state, instructions,
+    ArtifactHost, SERVER_NAME, artifact_check, artifact_create, artifact_edit, artifact_eval,
+    artifact_list, artifact_manage, artifact_read, artifact_state, instructions,
 };
 #[cfg(test)]
 pub use meh_mcp_server::{INVALID_PARAMS, NO_METHOD};
@@ -19,7 +19,8 @@ pub fn tools_list(host: &dyn ArtifactHost) -> Value {
             artifact_state::definition(lazy.clone()),
             artifact_list::definition(eager),
             artifact_manage::definition(lazy.clone()),
-            artifact_check::definition(lazy),
+            artifact_check::definition(lazy.clone()),
+            artifact_eval::definition(lazy),
         ],
     })
 }
@@ -49,6 +50,7 @@ pub async fn handle_request(
                 artifact_list::TOOL_NAME => artifact_list::execute(host, call.arguments).await,
                 artifact_manage::TOOL_NAME => artifact_manage::execute(host, call.arguments).await,
                 artifact_check::TOOL_NAME => artifact_check::execute(host, call.arguments).await,
+                artifact_eval::TOOL_NAME => artifact_eval::execute(host, call.arguments).await,
                 other => return Err(McpError::unknown_tool(SERVER_NAME, other)),
             };
             Ok(tool_result(outcome))

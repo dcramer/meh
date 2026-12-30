@@ -356,7 +356,8 @@ impl Retarget for WorkerRequest {
             | Self::ListAutomations(_)
             | Self::ProposeCreateAutomation(_)
             | Self::ProposeUpdateAutomation(_)
-            | Self::ReportAutomationRun(_) => {}
+            | Self::ReportAutomationRun(_)
+            | Self::EvalLivingArtifact(_) => {}
         }
     }
 }

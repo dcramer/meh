@@ -1,4 +1,5 @@
 mod blobs;
+mod inspect;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -12,6 +13,7 @@ pub use store::{
 use crate::{
     Gateway, Keep, Result, While,
     base::{GatewayStorage, Tx},
+    now_ms,
     shared::{
         access::Caller,
         api::{Goes, Listener, Routes},
@@ -23,11 +25,15 @@ use meh_link::{
         Index,
         endpoint::File,
         living_artifacts::{
-            CreateLivingArtifactReply, CreateLivingArtifactRequest, DeleteLivingArtifact,
-            EditLivingArtifactReply, EditLivingArtifactRequest, FollowLivingArtifact,
+            ArtifactInspectEvent, ClaimArtifactEval, ClaimArtifactEvalReply,
+            CreateLivingArtifactReply, CreateLivingArtifactRequest, DEFAULT_EVAL_TIMEOUT_MS,
+            DeleteLivingArtifact, EditLivingArtifactReply, EditLivingArtifactRequest,
+            EvalLivingArtifactOutcome, FollowLivingArtifact, InspectLivingArtifact,
             ListLivingArtifacts, ListLivingArtifactsReply, LivingArtifactEvent,
-            ManageLivingArtifact, MutateLivingArtifactState, PinLivingArtifact, ReadLivingArtifact,
-            ReadLivingArtifactBlob, ReadLivingArtifactReply, WorkerListLivingArtifactsRequest,
+            MAX_EVAL_SCRIPT_BYTES, MAX_EVAL_TIMEOUT_MS, ManageLivingArtifact,
+            MutateLivingArtifactState, PinLivingArtifact, ReadLivingArtifact,
+            ReadLivingArtifactBlob, ReadLivingArtifactReply, ReplyArtifactEval,
+            UpdateArtifactFrame, WorkerEvalLivingArtifactRequest, WorkerListLivingArtifactsRequest,
             WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
             WorkerReadLivingArtifactReply, WorkerReadLivingArtifactRequest,
         },
@@ -41,7 +47,10 @@ use meh_proto::{
         LivingArtifactScope, LivingArtifactSummary, StateMutationOutcome, validate_rel_path,
     },
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 use tokio::sync::broadcast;
 
 const EVENT_CHANNEL_CAPACITY: usize = 64;
@@ -54,6 +63,7 @@ pub struct State {
     channels: BTreeMap<LivingArtifactId, broadcast::Sender<LivingArtifactEvent>>,
     diagnostic_seen: BTreeMap<(LivingArtifactId, u64, String), u64>,
     diagnostic_window: BTreeMap<LivingArtifactId, Vec<u64>>,
+    inspect: inspect::InspectRegistry,
 }
 
 impl State {
@@ -65,6 +75,7 @@ impl State {
             channels: BTreeMap::new(),
             diagnostic_seen: BTreeMap::new(),
             diagnostic_window: BTreeMap::new(),
+            inspect: inspect::InspectRegistry::default(),
         })
     }
 
@@ -106,6 +117,13 @@ impl State {
     }
 
     pub(super) fn publish_event(&mut self, artifact: LivingArtifactId, event: LivingArtifactEvent) {
+        if matches!(
+            event,
+            LivingArtifactEvent::VersionUpdated { .. } | LivingArtifactEvent::Deleted
+        ) {
+            self.inspect
+                .invalidate_artifact(artifact, "artifact changed");
+        }
         if let Some(tx) = self.channels.get(&artifact) {
             let _ = tx.send(event.clone());
             if matches!(event, LivingArtifactEvent::Deleted) || tx.receiver_count() == 0 {
@@ -124,7 +142,11 @@ pub fn routes() -> Routes {
         .on(set::<PinLivingArtifact>)
         .on(manage_http)
         .on(delete_http)
+        .on(update_frame_http)
+        .on(claim_eval_http)
+        .on(reply_eval_http)
         .live::<FollowLivingArtifact, _, _, _>(follow_http)
+        .live::<InspectLivingArtifact, _, _, _>(inspect_http)
 }
 
 async fn list_http(
@@ -287,6 +309,221 @@ async fn follow_http(
             }
         }
     }))
+}
+
+fn validate_frame_id(raw: &str) -> Result<()> {
+    if raw.is_empty()
+        || raw.len() > 128
+        || !raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(RpcError::from("invalid frame_id").into());
+    }
+    Ok(())
+}
+
+struct FrameDropGuard {
+    gateway: Gateway,
+    artifact: LivingArtifactId,
+    frame_id: String,
+    conn_gen: u64,
+}
+
+impl Drop for FrameDropGuard {
+    fn drop(&mut self) {
+        self.gateway.with(|core| {
+            core.view().mine_mut::<State>().inspect.unregister(
+                self.artifact,
+                &self.frame_id,
+                self.conn_gen,
+            );
+        });
+    }
+}
+
+async fn inspect_http(
+    gateway: Gateway,
+    caller: Caller,
+    asked: InspectLivingArtifact,
+    listener: Listener<ArtifactInspectEvent>,
+) -> Result<Goes> {
+    validate_frame_id(&asked.frame_id)?;
+    let device = caller.device();
+    let (conn_gen, mut rx) = gateway.with(|core| -> Result<_> {
+        let mut view = core.view();
+        view.read(|db| Ok(store::load_summary(db, asked.artifact)))??;
+        let device_name = view
+            .index()
+            .state
+            .devices
+            .get(&device)
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| "device".to_owned());
+        view.mine_mut::<State>()
+            .inspect
+            .register(inspect::RegisterFrame {
+                artifact: asked.artifact,
+                frame_id: asked.frame_id.clone(),
+                device,
+                device_name,
+                version: asked.version,
+                visible: asked.visible,
+                thread: asked.thread,
+                eval_allowed: asked.eval_allowed,
+                now_ms: now_ms(),
+            })
+            .map_err(|msg| RpcError::from(msg).into())
+    })?;
+    let guard = FrameDropGuard {
+        gateway,
+        artifact: asked.artifact,
+        frame_id: asked.frame_id,
+        conn_gen,
+    };
+    Ok(Box::pin(async move {
+        let _guard = guard;
+        loop {
+            let received = tokio::select! {
+                biased;
+                () = listener.leaves() => return,
+                event = rx.recv() => event,
+            };
+            match received {
+                Some(event) => {
+                    if !listener.hears(&event).await {
+                        return;
+                    }
+                }
+                None => return,
+            }
+        }
+    }))
+}
+
+async fn update_frame_http(
+    gateway: Gateway,
+    caller: Caller,
+    asked: UpdateArtifactFrame,
+) -> Result<()> {
+    validate_frame_id(&asked.frame_id)?;
+    let device = caller.device();
+    gateway.with(|core| {
+        core.view()
+            .mine_mut::<State>()
+            .inspect
+            .update(device, &asked, now_ms())
+            .map_err(|msg| RpcError::from(msg).into())
+    })
+}
+
+async fn claim_eval_http(
+    gateway: Gateway,
+    caller: Caller,
+    asked: ClaimArtifactEval,
+) -> Result<ClaimArtifactEvalReply> {
+    validate_frame_id(&asked.frame_id)?;
+    let device = caller.device();
+    gateway.with(|core| {
+        let mut view = core.view();
+        let summary = view.read(|db| Ok(store::load_summary(db, asked.artifact)))??;
+        view.mine_mut::<State>()
+            .inspect
+            .claim(device, &asked, summary.latest_version, now_ms())
+            .map_err(|msg| RpcError::from(msg).into())
+    })
+}
+
+async fn reply_eval_http(gateway: Gateway, caller: Caller, asked: ReplyArtifactEval) -> Result<()> {
+    validate_frame_id(&asked.frame_id)?;
+    let device = caller.device();
+    gateway.with(|core| {
+        core.view()
+            .mine_mut::<State>()
+            .inspect
+            .reply(device, asked)
+            .map_err(|msg| RpcError::from(msg).into())
+    })
+}
+
+pub async fn eval_for_worker(
+    gateway: &Gateway,
+    req: &WorkerEvalLivingArtifactRequest,
+    authorize: impl FnOnce(&Index) -> Result<()>,
+) -> Result<EvalLivingArtifactOutcome> {
+    if req.script.trim().is_empty() {
+        return Err(RpcError::from("script cannot be empty").into());
+    }
+    if req.script.len() > MAX_EVAL_SCRIPT_BYTES {
+        return Err(RpcError::from(format!(
+            "script exceeds maximum size of {MAX_EVAL_SCRIPT_BYTES} bytes"
+        ))
+        .into());
+    }
+    if let Some(frame_id) = req.frame_id.as_deref() {
+        validate_frame_id(frame_id)?;
+    }
+    let timeout_ms = req
+        .timeout_ms
+        .unwrap_or(DEFAULT_EVAL_TIMEOUT_MS)
+        .clamp(500, MAX_EVAL_TIMEOUT_MS);
+    let reserved = gateway.with(|core| -> Result<_> {
+        let mut view = core.view();
+        authorize(view.index())?;
+        let (summary, sandbox_tainted, _) =
+            view.read(|db| Ok(store::load_routing_meta(db, req.artifact)))??;
+        let caller_thread = view.index().threads.get(&req.thread);
+        let thread_sandboxed = caller_thread.is_some_and(|t| t.summary.is_sandboxed);
+        if sandbox_tainted && !thread_sandboxed {
+            return Err(RpcError::from(
+                "cannot inspect a sandbox-tainted artifact from an unsandboxed thread",
+            )
+            .into());
+        }
+        if !sandbox_tainted && thread_sandboxed {
+            return Err(RpcError::from(
+                "cannot inspect an untainted artifact from a sandboxed thread",
+            )
+            .into());
+        }
+        let agent_name = caller_thread.and_then(|t| {
+            view.index()
+                .state
+                .profiles
+                .get(&t.summary.profile)
+                .map(|p| p.name.clone())
+        });
+        let deadline_ms = now_ms().saturating_add(timeout_ms);
+        Ok(view
+            .mine_mut::<State>()
+            .inspect
+            .reserve(inspect::ReserveEval {
+                artifact: req.artifact,
+                caller_thread: req.thread,
+                requested_frame: req.frame_id.as_deref(),
+                current_version: summary.latest_version,
+                script: req.script.clone(),
+                agent_name,
+                deadline_ms,
+            }))
+    })?;
+    let (frame_id, eval_id, rx) = match reserved {
+        Ok(pair) => pair,
+        Err(outcome) => return Ok(outcome),
+    };
+    match tokio::time::timeout(Duration::from_millis(timeout_ms), rx).await {
+        Ok(Ok(outcome)) => Ok(outcome),
+        Ok(Err(_)) => Ok(EvalLivingArtifactOutcome::Indeterminate {
+            frame_id,
+            reason: "live frame disconnected during evaluation".to_owned(),
+        }),
+        Err(_) => Ok(gateway.with(|core| {
+            core.view()
+                .mine_mut::<State>()
+                .inspect
+                .timeout(req.artifact, &frame_id, &eval_id)
+        })),
+    }
 }
 
 pub fn create_for_worker(

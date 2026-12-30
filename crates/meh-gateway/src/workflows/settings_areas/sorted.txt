@@ -160,6 +160,7 @@ A thread's own
   CallInlineApp
   CancelWait
   ChooseModel
+  ClaimArtifactEval
   ClearGoal
   ClickInPanel
   CountExpiring
@@ -181,6 +182,7 @@ A thread's own
   GetThreadUsage
   GetVersion
   GetVideo
+  InspectLivingArtifact
   InterruptThread
   KeepNote
   KeepThread
@@ -207,6 +209,7 @@ A thread's own
   ReadTurn
   RemoveMessage
   RenameThread
+  ReplyArtifactEval
   ReportLivingArtifactDiagnostic
   RestoreThread
   ResumeGoal
@@ -221,6 +224,7 @@ A thread's own
   StopTask
   StopThread
   StopTrial
+  UpdateArtifactFrame
   UsePanel
   UseScreen
   WatchFolder

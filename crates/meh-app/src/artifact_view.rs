@@ -259,6 +259,34 @@ impl ArtifactView {
         cx.notify();
     }
 
+    pub fn recreate_web(&mut self, cx: &mut Context<Self>) {
+        self.unloading = None;
+        self.failed = None;
+        if let Some(mounted) = self.mounted.take() {
+            mounted.frame.update(cx, |frame, _| frame.host.unload());
+        }
+        cx.notify();
+    }
+
+    pub fn start_eval(
+        &mut self,
+        eval_id: String,
+        script: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        let mounted = self.mounted.as_ref().ok_or("frame is not mounted")?;
+        mounted
+            .frame
+            .update(cx, |frame, _| frame.host.start_eval(eval_id, script))
+    }
+
+    pub fn cancel_eval(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let mounted = self.mounted.as_ref()?;
+        mounted
+            .frame
+            .update(cx, |frame, _| frame.host.cancel_eval())
+    }
+
     pub fn show(
         &mut self,
         input: ArtifactViewInput,

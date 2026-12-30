@@ -7,7 +7,9 @@ use meh_link::{
         extensions::GetDrawing,
         files::About,
         icons::GetIcon,
-        living_artifacts::{FollowLivingArtifact, LivingArtifactEvent},
+        living_artifacts::{
+            ArtifactInspectEvent, FollowLivingArtifact, InspectLivingArtifact, LivingArtifactEvent,
+        },
         members::Leave,
         screen::FollowScreen,
         terminals::{FollowTerminal, TerminalNews},
@@ -46,6 +48,18 @@ use disconnect_tracker::Absence;
 pub use fake::{BoxFuture, Fake, Pretends, unavailable};
 pub use frames::{Drawing, Frames};
 pub use meh_link::client::ReconnectBackoff;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArtifactInspectState {
+    pub version: u64,
+    pub visible: bool,
+    pub eval_allowed: bool,
+}
+
+pub fn new_artifact_frame_id(prefix: &str) -> String {
+    use rand::RngExt as _;
+    format!("{prefix}-{:016x}", rand::rng().random::<u64>())
+}
 
 pub fn needs_a_newer_mehd(gateway: &str) -> String {
     let gateway = gateway.to_owned();
@@ -649,6 +663,49 @@ impl Link {
                         }
                         return;
                     }
+                    Err(_) => {}
+                }
+                patience.wait(&client).await;
+            }
+        })
+    }
+
+    pub fn inspect_living_artifact(
+        &self,
+        artifact: LivingArtifactId,
+        frame_id: String,
+        thread: Option<ThreadId>,
+        state: tokio::sync::watch::Receiver<ArtifactInspectState>,
+    ) -> Following<ArtifactInspectEvent> {
+        let client = match &self.peer {
+            Peer::Remote(client) => client.clone(),
+            Peer::Fake(_) => return self.following(|_out| async {}),
+        };
+        self.following(move |out| async move {
+            let mut patience = ReconnectBackoff::of_an_app();
+            loop {
+                let current = *state.borrow();
+                let req = InspectLivingArtifact {
+                    artifact,
+                    frame_id: frame_id.clone(),
+                    version: current.version,
+                    visible: current.visible,
+                    thread,
+                    eval_allowed: current.eval_allowed,
+                };
+                match client.follow(req).await {
+                    Ok(mut stream) => loop {
+                        let event = match stream.next().await {
+                            Ok(event) => event,
+                            Err(ClientError::Unreadable(_)) => continue,
+                            Err(_) => break,
+                        };
+                        patience.connected();
+                        if out.send(event).is_err() {
+                            return;
+                        }
+                    },
+                    Err(error) if !error.is_no_answer() => return,
                     Err(_) => {}
                 }
                 patience.wait(&client).await;

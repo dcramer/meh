@@ -1378,6 +1378,16 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
         Box::pin(self.local_device.manage_artifact_from_agent(req))
     }
 
+    fn eval_artifact<'a>(
+        &'a self,
+        req: meh_link::api::living_artifacts::WorkerEvalLivingArtifactRequest,
+    ) -> meh_artifacts::Work<
+        'a,
+        Result<meh_link::api::living_artifacts::EvalLivingArtifactOutcome, String>,
+    > {
+        Box::pin(self.local_device.eval_artifact_from_agent(req))
+    }
+
     fn check_artifact<'a>(
         &'a self,
         req: meh_artifacts::CheckArtifactRequest,

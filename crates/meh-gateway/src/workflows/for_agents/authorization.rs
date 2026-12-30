@@ -497,6 +497,10 @@ impl Rights<'_> {
             WorkerRequest::ReportAutomationRun(its) => {
                 self.may_report_automation_run(its.thread, its.automation, its.run)
             }
+            WorkerRequest::EvalLivingArtifact(its) => {
+                self.may_access_existing_artifact(its.request.thread, its.request.artifact)?;
+                Ok(())
+            }
             WorkerRequest::Pr(_)
             | WorkerRequest::OpenPr(_)
             | WorkerRequest::ChangePr(_)

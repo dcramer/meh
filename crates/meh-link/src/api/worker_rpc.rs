@@ -4,9 +4,10 @@ use super::{
     gateway_rpc::{Commits, Describe, Finished},
     living_artifacts::{
         CreateLivingArtifactReply, CreateLivingArtifactRequest, EditLivingArtifactReply,
-        EditLivingArtifactRequest, WorkerListLivingArtifactsRequest,
-        WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
-        WorkerReadLivingArtifactReply, WorkerReadLivingArtifactRequest,
+        EditLivingArtifactRequest, EvalLivingArtifactOutcome, WorkerEvalLivingArtifactRequest,
+        WorkerListLivingArtifactsRequest, WorkerManageLivingArtifactRequest,
+        WorkerMutateLivingArtifactStateRequest, WorkerReadLivingArtifactReply,
+        WorkerReadLivingArtifactRequest,
     },
     mismatches::NumberedMismatch,
     permissions::PermissionAnswer,
@@ -229,6 +230,9 @@ requests! {
             run: AutomationRunId,
             report: Box<super::automations::AutomationReportInput>,
         } => super::automations::AutomationReportReply;
+        EvalLivingArtifact {
+            request: Box<WorkerEvalLivingArtifactRequest>,
+        } => EvalLivingArtifactOutcome;
         Describe;
         Commits;
         Finished;

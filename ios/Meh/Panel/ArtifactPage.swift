@@ -31,6 +31,9 @@ struct ArtifactState: Decodable, Equatable, Sendable {
     let deleted: Bool?
     let loading: Bool?
     let error: String?
+    let inspecting: Bool?
+    let inspectingAgent: String?
+    let evalPaused: Bool?
     let conflict: ArtifactConflict?
     let promote: ArtifactPromote?
 }
@@ -82,6 +85,26 @@ final class ArtifactPageController {
 
     func reload() {
         gateway?.tell(["ask": "artifact_reload"])
+    }
+
+    func stopEval() {
+        gateway?.tell(["ask": "artifact_stop_eval"])
+    }
+
+    func resumeEval() {
+        gateway?.tell(["ask": "artifact_resume_eval"])
+    }
+
+    func recreateWeb() {
+        closing?.cancel()
+        host?.close()
+        host = nil
+        if let current = container, let gateway {
+            let fresh = PageHost(gateway: gateway, of: Self.name)
+            host = fresh
+            fresh.setGround(current.look)
+            current.hold(fresh.webView)
+        }
     }
 
     func manage(action: String, version: Int? = nil, expectedVersion: Int? = nil, scopeKind: String? = nil, scopeId: String? = nil) {
@@ -236,6 +259,11 @@ struct ArtifactPage: View {
                             gateway.artifact.pin(artifact: artifactId, pinned: current.pinned != true)
                         }
                         Button("Reload") { gateway.artifact.reload() }
+                        if current.evalPaused == true {
+                            Button("Resume inspection") { gateway.artifact.resumeEval() }
+                        } else {
+                            Button("Pause inspection") { gateway.artifact.stopEval() }
+                        }
                         if current.archived == true {
                             Button("Restore artifact") { gateway.artifact.manage(action: "restore_archived") }
                         } else {
@@ -250,6 +278,17 @@ struct ArtifactPage: View {
                     .accessibilityLabel("Artifact actions")
                 }
                 buttons
+            }
+            if state?.inspecting == true {
+                let agent = state?.inspectingAgent
+                let label = (agent?.isEmpty == false) ? "\(agent!) inspecting" : "Agent inspecting"
+                banner(label) {
+                    PlainButton(words: "Stop") { gateway.artifact.stopEval() }
+                }
+            } else if state?.evalPaused == true {
+                banner("Inspection paused") {
+                    PlainButton(words: "Resume") { gateway.artifact.resumeEval() }
+                }
             }
             if state?.archived == true {
                 banner("Archived artifact") {

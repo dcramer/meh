@@ -5,9 +5,10 @@ use meh_link::{
     api::{
         ErrorCode,
         living_artifacts::{
-            LivingArtifactEvent, ManageArtifactAction, ManageLivingArtifact,
+            ArtifactInspectEvent, ClaimArtifactEval, ClaimArtifactEvalReply, ClientEvalReply,
+            LivingArtifactEvent, MAX_EVAL_TIMEOUT_MS, ManageArtifactAction, ManageLivingArtifact,
             MutateLivingArtifactState, ReadLivingArtifact, ReadLivingArtifactReply,
-            ReportLivingArtifactDiagnostic,
+            ReplyArtifactEval, ReportLivingArtifactDiagnostic, UpdateArtifactFrame,
         },
     },
     client::ClientError,
@@ -19,6 +20,7 @@ use meh_proto::{
     },
 };
 use serde_json::{Value, json};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 impl Actor {
     pub(super) fn tell_artifact(&self) {
@@ -31,22 +33,33 @@ impl Actor {
         self.tell_artifact();
         self.fetch_artifact();
         self.follow_artifact();
+        self.inspect_artifact();
         self.drain_artifact_mutations();
     }
 
     pub(super) fn close_artifact(&mut self) {
-        if let Some((_, artifact)) = self.artifact.active()
-            && let Some(gateway) = self.board.link.as_ref().map(|l| l.paired().gateway)
-        {
-            let sub_id = self.artifact.follow_generation();
-            if sub_id > 0 {
-                self.board
-                    .artifacts_mut()
-                    .unsubscribe(gateway, artifact, sub_id);
-            } else {
-                self.board
-                    .artifacts_mut()
-                    .release_in_flight(gateway, artifact, None);
+        if let Some((_, artifact)) = self.artifact.active() {
+            if let Some((eval_id, _)) = self.artifact.take_active_eval() {
+                self.artifact.cancel_eval();
+                self.send_artifact_eval_reply(
+                    artifact,
+                    eval_id,
+                    ClientEvalReply::Indeterminate {
+                        reason: "artifact closed while script was running".to_owned(),
+                    },
+                );
+            }
+            if let Some(gateway) = self.board.link.as_ref().map(|l| l.paired().gateway) {
+                let sub_id = self.artifact.follow_generation();
+                if sub_id > 0 {
+                    self.board
+                        .artifacts_mut()
+                        .unsubscribe(gateway, artifact, sub_id);
+                } else {
+                    self.board
+                        .artifacts_mut()
+                        .release_in_flight(gateway, artifact, None);
+                }
             }
         }
         self.artifact.close();
@@ -55,6 +68,22 @@ impl Actor {
 
     pub(super) fn artifact_visible(&mut self, on: bool) {
         self.artifact.set_visible(on);
+        if !on
+            && let Some((_, artifact)) = self.artifact.active()
+            && let Some((eval_id, _)) = self.artifact.take_active_eval()
+        {
+            self.artifact.set_eval_timeout_abort(None);
+            self.artifact.cancel_eval();
+            self.send_artifact_eval_reply(
+                artifact,
+                eval_id,
+                ClientEvalReply::Indeterminate {
+                    reason: "frame hidden while script was running".to_owned(),
+                },
+            );
+            self.tell_artifact();
+        }
+        self.push_artifact_inspect_state();
         if on && self.artifact.active().is_some() {
             if let Some(gateway) = self.board.link.as_ref().map(|l| l.paired().gateway) {
                 self.artifact
@@ -62,6 +91,254 @@ impl Actor {
             }
             self.drain_artifact_mutations();
         }
+    }
+
+    pub(super) fn inspect_artifact(&mut self) {
+        let Some((thread, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let Some(link) = self.board.link.clone() else {
+            return;
+        };
+        self.artifact.sync_inspect_watch();
+        let rx = self.artifact.inspect_state_rx();
+        let frame_id = self.artifact.frame_id().to_owned();
+        let generation = self.artifact.generation();
+        let mut following = link.inspect_living_artifact(artifact, frame_id, thread, rx);
+        let done = self.done.clone();
+        let handle = self.runtime.spawn(async move {
+            while let Some(event) = following.news.recv().await {
+                if done
+                    .send(Done::ArtifactInspectEvent(generation, artifact, event))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        self.artifact.set_inspect_abort(Some(handle.abort_handle()));
+    }
+
+    pub(super) fn push_artifact_inspect_state(&mut self) {
+        let state = self.artifact.sync_inspect_watch();
+        let Some((_, artifact)) = self.artifact.active() else {
+            return;
+        };
+        let Some(link) = self.board.link.clone() else {
+            return;
+        };
+        let seq = self.artifact.next_inspect_seq();
+        let req = UpdateArtifactFrame {
+            artifact,
+            frame_id: self.artifact.frame_id().to_owned(),
+            seq,
+            version: state.version,
+            visible: state.visible,
+            eval_allowed: state.eval_allowed,
+        };
+        self.runtime.spawn(async move {
+            let _ = link.tell(req).await;
+        });
+    }
+
+    fn send_artifact_eval_reply(
+        &self,
+        artifact: LivingArtifactId,
+        eval_id: String,
+        reply: ClientEvalReply,
+    ) {
+        let Some(link) = self.board.link.clone() else {
+            return;
+        };
+        let req = ReplyArtifactEval {
+            artifact,
+            eval_id,
+            frame_id: self.artifact.frame_id().to_owned(),
+            reply,
+        };
+        self.runtime.spawn(async move {
+            let _ = link.tell(req).await;
+        });
+    }
+
+    pub(super) fn finish_artifact_inspect_event(
+        &mut self,
+        generation: u64,
+        artifact: LivingArtifactId,
+        event: ArtifactInspectEvent,
+    ) {
+        if self.artifact.generation() != generation
+            || self.artifact.active().map(|(_, id)| id) != Some(artifact)
+        {
+            return;
+        }
+        let ArtifactInspectEvent::EvalPending {
+            eval_id,
+            agent_name,
+            ..
+        } = event;
+        if !self.artifact.eval_allowed()
+            || !self.artifact.is_open_and_visible()
+            || !self.artifact.is_visible()
+            || self.artifact.active_eval().is_some()
+        {
+            return;
+        }
+        let Some(version) = self.artifact.loaded_version() else {
+            return;
+        };
+        let Some(link) = self.board.link.clone() else {
+            return;
+        };
+        let frame_id = self.artifact.frame_id().to_owned();
+        let done = self.done.clone();
+        self.runtime.spawn(async move {
+            let res = link
+                .tell(ClaimArtifactEval {
+                    artifact,
+                    eval_id: eval_id.clone(),
+                    frame_id,
+                    version,
+                })
+                .await;
+            let _ = done.send(Done::ArtifactEvalClaimed(
+                generation, artifact, version, eval_id, agent_name, res,
+            ));
+        });
+    }
+
+    pub(super) fn finish_artifact_eval_claimed(
+        &mut self,
+        generation: u64,
+        artifact: LivingArtifactId,
+        version: u64,
+        eval_id: String,
+        agent_name: Option<String>,
+        res: Result<ClaimArtifactEvalReply, ClientError>,
+    ) {
+        let Ok(reply) = res else {
+            return;
+        };
+        if self.artifact.generation() != generation
+            || self.artifact.active().map(|(_, id)| id) != Some(artifact)
+        {
+            self.send_artifact_eval_reply(
+                artifact,
+                eval_id,
+                ClientEvalReply::Indeterminate {
+                    reason: "artifact closed before script ran".to_owned(),
+                },
+            );
+            return;
+        }
+        if !self.artifact.eval_allowed() {
+            self.send_artifact_eval_reply(artifact, eval_id, ClientEvalReply::StoppedByUser);
+            return;
+        }
+        if self.artifact.loaded_version() != Some(version)
+            || !self.artifact.is_open_and_visible()
+            || !self.artifact.is_visible()
+        {
+            self.send_artifact_eval_reply(
+                artifact,
+                eval_id,
+                ClientEvalReply::Indeterminate {
+                    reason: "frame reloaded or hidden before script ran".to_owned(),
+                },
+            );
+            return;
+        }
+        match self.artifact.start_eval(eval_id.clone(), reply.script) {
+            Ok(()) => {
+                self.artifact
+                    .set_active_eval(Some((eval_id.clone(), agent_name)));
+                let now_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                let wait_ms = reply
+                    .deadline_ms
+                    .saturating_sub(now_ms)
+                    .clamp(250, MAX_EVAL_TIMEOUT_MS);
+                let done = self.done.clone();
+                let handle = self.runtime.spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                    let _ = done.send(Done::ArtifactEvalTimedOut(generation, artifact, eval_id));
+                });
+                self.artifact
+                    .set_eval_timeout_abort(Some(handle.abort_handle()));
+                self.tell_artifact();
+            }
+            Err(why) => {
+                self.send_artifact_eval_reply(
+                    artifact,
+                    eval_id,
+                    ClientEvalReply::Indeterminate {
+                        reason: why.to_owned(),
+                    },
+                );
+            }
+        }
+    }
+
+    pub(super) fn finish_artifact_eval_timeout(
+        &mut self,
+        generation: u64,
+        artifact: LivingArtifactId,
+        eval_id: String,
+    ) {
+        if self.artifact.generation() != generation
+            || self.artifact.active().map(|(_, id)| id) != Some(artifact)
+        {
+            return;
+        }
+        if self
+            .artifact
+            .active_eval()
+            .is_some_and(|(active, _)| active == &eval_id)
+        {
+            self.artifact.set_active_eval(None);
+            self.artifact.set_eval_timeout_abort(None);
+            self.artifact.cancel_eval();
+            self.send_artifact_eval_reply(
+                artifact,
+                eval_id,
+                ClientEvalReply::Indeterminate {
+                    reason: "frame timed out while running script".to_owned(),
+                },
+            );
+            self.artifact.reset_for_recreate();
+            self.tell(json!({"heard": "recreate_artifact_web"}));
+            self.push_artifact_inspect_state();
+            self.tell_artifact();
+        }
+    }
+
+    pub(super) fn stop_artifact_eval(&mut self) {
+        let Some((_, artifact)) = self.artifact.active() else {
+            return;
+        };
+        self.artifact.set_eval_allowed(false);
+        self.artifact.set_eval_timeout_abort(None);
+        let running = self.artifact.take_active_eval();
+        self.push_artifact_inspect_state();
+        if let Some((eval_id, _)) = running {
+            self.artifact.cancel_eval();
+            self.send_artifact_eval_reply(artifact, eval_id, ClientEvalReply::StoppedByUser);
+            self.artifact.reset_for_recreate();
+            self.tell(json!({"heard": "recreate_artifact_web"}));
+            self.push_artifact_inspect_state();
+        }
+        self.tell_artifact();
+    }
+
+    pub(super) fn resume_artifact_eval(&mut self) {
+        if self.artifact.active().is_none() {
+            return;
+        }
+        self.artifact.set_eval_allowed(true);
+        self.push_artifact_inspect_state();
+        self.tell_artifact();
     }
 
     pub(super) fn fetch_artifact(&mut self) {
@@ -395,6 +672,19 @@ impl Actor {
         };
         match action {
             ArtifactAction::Loaded => {
+                self.push_artifact_inspect_state();
+                self.tell_artifact();
+            }
+            ArtifactAction::EvalFinished { eval_id, reply } => {
+                self.artifact.set_eval_timeout_abort(None);
+                if self
+                    .artifact
+                    .active_eval()
+                    .is_some_and(|(active, _)| active == &eval_id)
+                {
+                    self.artifact.set_active_eval(None);
+                }
+                self.send_artifact_eval_reply(artifact, eval_id, reply);
                 self.tell_artifact();
             }
             ArtifactAction::StateMutate {

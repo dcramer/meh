@@ -211,6 +211,15 @@ pub async fn answers(agent: &AgentGateway, what: WorkerRequest) -> RpcResult {
         WorkerRequest::ReportAutomationRun(asked) => answer_now(asked, |its| {
             agent.report_automation_run(its.thread, its.automation, its.run, *its.report)
         }),
+        WorkerRequest::EvalLivingArtifact(asked) => {
+            answer(asked, |its| {
+                let for_check = WorkerRequest::EvalLivingArtifact(its.clone());
+                let check = move |index: &Index| may_ask(index, device, &for_check);
+                let request = its.request;
+                async move { agent.eval_living_artifact(&request, check).await }
+            })
+            .await
+        }
         WorkerRequest::Measured(measured) => {
             answer_now(measured, |its| agent.record_measurements(&its))
         }

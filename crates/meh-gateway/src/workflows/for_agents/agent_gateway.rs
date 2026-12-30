@@ -119,6 +119,14 @@ impl AgentGateway {
         living_artifacts::manage_for_worker(&self.gateway, req, authorize)
     }
 
+    pub async fn eval_living_artifact(
+        &self,
+        req: &meh_link::api::living_artifacts::WorkerEvalLivingArtifactRequest,
+        authorize: impl FnOnce(&Index) -> Result<()>,
+    ) -> Result<meh_link::api::living_artifacts::EvalLivingArtifactOutcome> {
+        living_artifacts::eval_for_worker(&self.gateway, req, authorize).await
+    }
+
     pub fn device(&self) -> DeviceId {
         self.device
     }

@@ -111,7 +111,11 @@ GET    /v2/living-artifacts             read     ListLivingArtifacts
 GET    /v2/living-artifacts/blobs/{hash} read     ReadLivingArtifactBlob
 DELETE /v2/living-artifacts/{artifact}  admin    DeleteLivingArtifact
 POST   /v2/living-artifacts/{artifact}/diagnostics operate  ReportLivingArtifactDiagnostic
+POST   /v2/living-artifacts/{artifact}/eval/{eval_id}/claim operate  ClaimArtifactEval
+POST   /v2/living-artifacts/{artifact}/eval/{eval_id}/reply operate  ReplyArtifactEval 1 MB
 GET    /v2/living-artifacts/{artifact}/events read     FollowLivingArtifact
+POST   /v2/living-artifacts/{artifact}/frames/{frame_id} operate  UpdateArtifactFrame
+GET    /v2/living-artifacts/{artifact}/inspect operate  InspectLivingArtifact
 POST   /v2/living-artifacts/{artifact}/manage operate  ManageLivingArtifact
 POST   /v2/living-artifacts/{artifact}/messages operate  SendArtifactMessage
 PUT    /v2/living-artifacts/{artifact}/pinned operate  PinLivingArtifact

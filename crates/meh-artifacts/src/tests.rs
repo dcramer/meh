@@ -6,10 +6,10 @@ use crate::{
 use meh_link::{
     api::living_artifacts::{
         CreateLivingArtifactReply, CreateLivingArtifactRequest, EditLivingArtifactReply,
-        EditLivingArtifactRequest, ListLivingArtifactsReply, ManageArtifactAction,
-        WorkerListLivingArtifactsRequest, WorkerManageLivingArtifactRequest,
-        WorkerMutateLivingArtifactStateRequest, WorkerReadLivingArtifactReply,
-        WorkerReadLivingArtifactRequest,
+        EditLivingArtifactRequest, EvalLivingArtifactOutcome, ListLivingArtifactsReply,
+        ManageArtifactAction, WorkerEvalLivingArtifactRequest, WorkerListLivingArtifactsRequest,
+        WorkerManageLivingArtifactRequest, WorkerMutateLivingArtifactStateRequest,
+        WorkerReadLivingArtifactReply, WorkerReadLivingArtifactRequest,
     },
     pairing::Bytes,
 };
@@ -35,6 +35,8 @@ struct MockHost {
     last_state: Mutex<Option<WorkerMutateLivingArtifactStateRequest>>,
     last_list: Mutex<Option<WorkerListLivingArtifactsRequest>>,
     last_check: Mutex<Option<CheckArtifactRequest>>,
+    last_eval: Mutex<Option<WorkerEvalLivingArtifactRequest>>,
+    eval_outcome: Mutex<EvalLivingArtifactOutcome>,
 }
 
 impl MockHost {
@@ -54,6 +56,12 @@ impl MockHost {
             last_state: Mutex::new(None),
             last_list: Mutex::new(None),
             last_check: Mutex::new(None),
+            last_eval: Mutex::new(None),
+            eval_outcome: Mutex::new(EvalLivingArtifactOutcome::Ok {
+                frame_id: "frame-1".to_owned(),
+                device_name: "MacBook".to_owned(),
+                value: json!({"rows": 12}),
+            }),
         }
     }
 
@@ -284,10 +292,19 @@ impl ArtifactHost for MockHost {
             })
         })
     }
+
+    fn eval_artifact<'a>(
+        &'a self,
+        req: WorkerEvalLivingArtifactRequest,
+    ) -> Work<'a, Result<EvalLivingArtifactOutcome, String>> {
+        *self.last_eval.lock().unwrap() = Some(req);
+        let outcome = self.eval_outcome.lock().unwrap().clone();
+        Box::pin(async move { Ok(outcome) })
+    }
 }
 
 #[tokio::test]
-async fn initialize_and_tools_list_expose_all_seven_tools() {
+async fn initialize_and_tools_list_expose_all_eight_tools() {
     let host = MockHost::new();
     let init = handle_request(
         &host,
@@ -319,6 +336,7 @@ async fn initialize_and_tools_list_expose_all_seven_tools() {
             "artifact_list",
             "artifact_manage",
             "artifact_check",
+            "artifact_eval",
         ]
     );
     assert_eq!(tools[0]["_meta"]["eager"], json!(true));
@@ -580,4 +598,71 @@ async fn create_edit_read_state_list_manage_and_check_round_trip() {
     .await
     .unwrap();
     assert_eq!(too_big["isError"], true);
+
+    let eval_ok = handle_request(
+        &host,
+        "tools/call",
+        json!({
+            "name": "artifact_eval",
+            "arguments": {
+                "id": id,
+                "script": "return { rows: document.querySelectorAll('tr').length };",
+                "timeout_ms": 3000
+            }
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(eval_ok["isError"], false);
+    let eval_body: Value =
+        serde_json::from_str(eval_ok["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(eval_body["status"], "ok");
+    assert_eq!(eval_body["value"]["rows"], 12);
+    assert_eq!(
+        host.last_eval.lock().unwrap().as_ref().unwrap().timeout_ms,
+        Some(3000)
+    );
+
+    *host.eval_outcome.lock().unwrap() = EvalLivingArtifactOutcome::Indeterminate {
+        frame_id: "frame-1".to_owned(),
+        reason: "stopped by user while script was executing".to_owned(),
+    };
+    let eval_indet = handle_request(
+        &host,
+        "tools/call",
+        json!({
+            "name": "artifact_eval",
+            "arguments": {
+                "id": id,
+                "script": "return 1;"
+            }
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(eval_indet["isError"], false);
+    let indet_body: Value =
+        serde_json::from_str(eval_indet["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(indet_body["status"], "indeterminate");
+    assert!(
+        indet_body["note"]
+            .as_str()
+            .unwrap()
+            .contains("Inspect state")
+    );
+
+    let empty_eval = handle_request(
+        &host,
+        "tools/call",
+        json!({
+            "name": "artifact_eval",
+            "arguments": {
+                "id": id,
+                "script": "   "
+            }
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(empty_eval["isError"], true);
 }

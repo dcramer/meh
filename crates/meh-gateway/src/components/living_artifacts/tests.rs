@@ -1051,3 +1051,333 @@ fn sandbox_taint_persists_across_edits_and_diagnostic_forwarding_dedups_and_rate
     });
     assert_eq!(dedup_results, (true, false, 4, true));
 }
+
+#[tokio::test]
+async fn eval_inspect_registry_claim_stop_and_bidirectional_sandbox_isolation() {
+    use meh_link::api::living_artifacts::{
+        ArtifactInspectEvent, ClaimArtifactEval, ClientEvalReply, EvalLivingArtifactOutcome,
+        ReplyArtifactEval, UpdateArtifactFrame, WorkerEvalLivingArtifactRequest,
+    };
+
+    let bench = Bench::new();
+    let project = ProjectId::made_at(1);
+    let clean_thread = ThreadId::made_at(20);
+    let sandbox_thread = ThreadId::made_at(21);
+    let dev_a = meh_proto::id::DeviceId::made_at(1);
+    let dev_b = meh_proto::id::DeviceId::made_at(2);
+
+    bench
+        .edits(|state| {
+            state.projects.insert(project, Project::default());
+        })
+        .unwrap();
+    seed_thread(&bench, clean_thread, project);
+    let mut sandbox_summary = summary(ProfileId::made_at(1));
+    sandbox_summary.is_sandboxed = true;
+    let sandbox_listed = Listed::new(dev_a, project, sandbox_summary);
+    bench.gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.show(meh_link::api::News::Thread {
+                thread: sandbox_thread,
+                listed: Box::new(sandbox_listed),
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+
+    let allow = |_: &Index| Ok(());
+    let clean_art = create_for_worker(
+        &bench.gateway,
+        &CreateLivingArtifactRequest {
+            thread: clean_thread,
+            kind: LivingArtifactKind::Widget,
+            scope: LivingArtifactScope::Project(project),
+            name: "Clean Widget".into(),
+            icon: None,
+            files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Clean</h1>".to_vec()))]),
+            initial_state: Some(serde_json::json!({})),
+            idempotency_key: None,
+        },
+        allow,
+    )
+    .unwrap()
+    .summary
+    .id;
+    let tainted_art = create_for_worker(
+        &bench.gateway,
+        &CreateLivingArtifactRequest {
+            thread: sandbox_thread,
+            kind: LivingArtifactKind::Widget,
+            scope: LivingArtifactScope::Project(project),
+            name: "Tainted Widget".into(),
+            icon: None,
+            files: BTreeMap::from([("index.html".into(), Bytes(b"<h1>Sand</h1>".to_vec()))]),
+            initial_state: Some(serde_json::json!({})),
+            idempotency_key: None,
+        },
+        allow,
+    )
+    .unwrap()
+    .summary
+    .id;
+
+    let err_unsandboxed = eval_for_worker(
+        &bench.gateway,
+        &WorkerEvalLivingArtifactRequest {
+            thread: clean_thread,
+            artifact: tainted_art,
+            script: "return 1;".into(),
+            frame_id: None,
+            timeout_ms: Some(1000),
+        },
+        allow,
+    )
+    .await
+    .unwrap_err();
+    assert!(err_unsandboxed.to_string().contains("sandbox-tainted"));
+
+    let err_sandboxed = eval_for_worker(
+        &bench.gateway,
+        &WorkerEvalLivingArtifactRequest {
+            thread: sandbox_thread,
+            artifact: clean_art,
+            script: "return 1;".into(),
+            frame_id: None,
+            timeout_ms: Some(1000),
+        },
+        allow,
+    )
+    .await
+    .unwrap_err();
+    assert!(err_sandboxed.to_string().contains("untainted"));
+
+    let (conn_gen, mut rx) = bench.gateway.with(|core| {
+        core.view()
+            .mine_mut::<State>()
+            .inspect
+            .register(inspect::RegisterFrame {
+                artifact: clean_art,
+                frame_id: "frame_a".into(),
+                device: dev_a,
+                device_name: "Laptop".into(),
+                version: 1,
+                visible: true,
+                thread: Some(clean_thread),
+                eval_allowed: true,
+                now_ms: 1000,
+            })
+            .unwrap()
+    });
+
+    let gateway_clone = bench.gateway.clone();
+    let eval_task = tokio::spawn(async move {
+        eval_for_worker(
+            &gateway_clone,
+            &WorkerEvalLivingArtifactRequest {
+                thread: clean_thread,
+                artifact: clean_art,
+                script: "return 42;".into(),
+                frame_id: None,
+                timeout_ms: Some(3000),
+            },
+            |_| Ok(()),
+        )
+        .await
+    });
+
+    let ArtifactInspectEvent::EvalPending { eval_id, .. } = rx.recv().await.unwrap();
+    let wrong_device_claim = bench.gateway.with(|core| {
+        core.view().mine_mut::<State>().inspect.claim(
+            dev_b,
+            &ClaimArtifactEval {
+                artifact: clean_art,
+                eval_id: eval_id.clone(),
+                frame_id: "frame_a".into(),
+                version: 1,
+            },
+            1,
+            now_ms(),
+        )
+    });
+    assert!(wrong_device_claim.is_err());
+
+    let claimed = bench.gateway.with(|core| {
+        core.view()
+            .mine_mut::<State>()
+            .inspect
+            .claim(
+                dev_a,
+                &ClaimArtifactEval {
+                    artifact: clean_art,
+                    eval_id: eval_id.clone(),
+                    frame_id: "frame_a".into(),
+                    version: 1,
+                },
+                1,
+                now_ms(),
+            )
+            .unwrap()
+    });
+    assert_eq!(claimed.script, "return 42;");
+
+    bench.gateway.with(|core| {
+        core.view()
+            .mine_mut::<State>()
+            .inspect
+            .reply(
+                dev_a,
+                ReplyArtifactEval {
+                    artifact: clean_art,
+                    eval_id,
+                    frame_id: "frame_a".into(),
+                    reply: ClientEvalReply::Ok {
+                        value: serde_json::json!(42),
+                    },
+                },
+            )
+            .unwrap();
+    });
+
+    let outcome = eval_task.await.unwrap().unwrap();
+    assert_eq!(
+        outcome,
+        EvalLivingArtifactOutcome::Ok {
+            frame_id: "frame_a".into(),
+            device_name: "Laptop".into(),
+            value: serde_json::json!(42),
+        }
+    );
+
+    bench.gateway.with(|core| {
+        let mut view = core.view();
+        let inspect = &mut view.mine_mut::<State>().inspect;
+        inspect
+            .update(
+                dev_a,
+                &UpdateArtifactFrame {
+                    artifact: clean_art,
+                    frame_id: "frame_a".into(),
+                    seq: 2,
+                    version: 1,
+                    visible: true,
+                    eval_allowed: false,
+                },
+                2000,
+            )
+            .unwrap();
+        inspect
+            .update(
+                dev_a,
+                &UpdateArtifactFrame {
+                    artifact: clean_art,
+                    frame_id: "frame_a".into(),
+                    seq: 1,
+                    version: 1,
+                    visible: true,
+                    eval_allowed: true,
+                },
+                2001,
+            )
+            .unwrap();
+    });
+
+    let stopped = eval_for_worker(
+        &bench.gateway,
+        &WorkerEvalLivingArtifactRequest {
+            thread: clean_thread,
+            artifact: clean_art,
+            script: "return 1;".into(),
+            frame_id: None,
+            timeout_ms: Some(1000),
+        },
+        allow,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        stopped,
+        EvalLivingArtifactOutcome::StoppedByUser {
+            frame_id: "frame_a".into()
+        }
+    );
+
+    bench.gateway.with(|core| {
+        let mut view = core.view();
+        let inspect = &mut view.mine_mut::<State>().inspect;
+        inspect
+            .update(
+                dev_a,
+                &UpdateArtifactFrame {
+                    artifact: clean_art,
+                    frame_id: "frame_a".into(),
+                    seq: 3,
+                    version: 1,
+                    visible: true,
+                    eval_allowed: true,
+                },
+                3000,
+            )
+            .unwrap();
+    });
+
+    let gateway_clone = bench.gateway.clone();
+    let stop_after_claim = tokio::spawn(async move {
+        eval_for_worker(
+            &gateway_clone,
+            &WorkerEvalLivingArtifactRequest {
+                thread: clean_thread,
+                artifact: clean_art,
+                script: "while(true){}".into(),
+                frame_id: None,
+                timeout_ms: Some(3000),
+            },
+            |_| Ok(()),
+        )
+        .await
+    });
+    let ArtifactInspectEvent::EvalPending { eval_id, .. } = rx.recv().await.unwrap();
+    bench.gateway.with(|core| {
+        let mut view = core.view();
+        let inspect = &mut view.mine_mut::<State>().inspect;
+        inspect
+            .claim(
+                dev_a,
+                &ClaimArtifactEval {
+                    artifact: clean_art,
+                    eval_id,
+                    frame_id: "frame_a".into(),
+                    version: 1,
+                },
+                1,
+                now_ms(),
+            )
+            .unwrap();
+        inspect
+            .update(
+                dev_a,
+                &UpdateArtifactFrame {
+                    artifact: clean_art,
+                    frame_id: "frame_a".into(),
+                    seq: 4,
+                    version: 1,
+                    visible: true,
+                    eval_allowed: false,
+                },
+                4000,
+            )
+            .unwrap();
+    });
+    let indet = stop_after_claim.await.unwrap().unwrap();
+    assert!(matches!(
+        indet,
+        EvalLivingArtifactOutcome::Indeterminate { .. }
+    ));
+
+    bench.gateway.with(|core| {
+        core.view()
+            .mine_mut::<State>()
+            .inspect
+            .unregister(clean_art, "frame_a", conn_gen);
+    });
+}

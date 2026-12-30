@@ -9,13 +9,14 @@ use crate::{
     theme::ThemePalette,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use meh_link::api::living_artifacts::ClientEvalReply;
 use meh_proto::{
     id::{DeviceId, LivingArtifactId},
     living_artifact::{LivingArtifactSummary, StateOp},
     ui::{
         artifact::{
             ArtifactEvent, ArtifactRequest, MAX_ARTIFACT_DOWNLOAD_BYTES,
-            MAX_ARTIFACT_PENDING_REQUESTS,
+            MAX_ARTIFACT_EVAL_RESULT_BYTES, MAX_ARTIFACT_PENDING_REQUESTS,
         },
         html_page::{NO_USER_ACTIVATION, Platform, sanitize_prompt},
     },
@@ -37,6 +38,7 @@ const KEEPS_LEAVING: &str = "It went to another address, so meh closed it";
 const TOO_MANY_PENDING: &str = "It already waits for too much";
 const NOT_SHOWN: &str = "The artifact isn't shown";
 const COVERED: &str = "Something is open over the artifact";
+const BLOCKED_DURING_EVAL: &str = "Disabled while agent inspection is running";
 const SEND_COOLDOWN_MS: u128 = 500;
 const DIAG_DEDUP_LIMIT: usize = 16;
 
@@ -84,6 +86,10 @@ pub enum ArtifactAction {
         message: String,
         source: Option<String>,
         line: Option<u32>,
+    },
+    EvalFinished {
+        eval_id: String,
+        reply: ClientEvalReply,
     },
     KeyDown {
         key: String,
@@ -153,6 +159,7 @@ pub struct ArtifactHost<V> {
     crashes: Crashes,
     loaded: Option<LoadedArtifact>,
     closed: Option<(ArtifactKey, &'static str)>,
+    in_eval: Option<(u64, String)>,
 }
 
 impl<V: View> ArtifactHost<V> {
@@ -174,6 +181,7 @@ impl<V: View> ArtifactHost<V> {
             crashes: Crashes::default(),
             loaded: None,
             closed: None,
+            in_eval: None,
         }
     }
 
@@ -202,6 +210,42 @@ impl<V: View> ArtifactHost<V> {
 
     pub fn is_visible(&self) -> bool {
         self.loaded.as_ref().is_some_and(|loaded| loaded.has_loaded) && self.closed.is_none()
+    }
+
+    pub fn active_eval_id(&self) -> Option<&str> {
+        self.in_eval.as_ref().map(|(_, id)| id.as_str())
+    }
+
+    pub fn start_eval(&mut self, eval_id: String, script: String) -> Result<(), &'static str> {
+        if self.paused || !self.is_visible() {
+            return Err("frame is not visible");
+        }
+        if self.in_eval.is_some() {
+            return Err("another evaluation is already running");
+        }
+        let document = self.loaded.as_ref().ok_or("no loaded artifact")?.document;
+        self.in_eval = Some((document, eval_id.clone()));
+        self.post_now(&ArtifactEvent::Eval { eval_id, script });
+        Ok(())
+    }
+
+    pub fn cancel_eval(&mut self) -> Option<String> {
+        self.in_eval.take().map(|(_, id)| id)
+    }
+
+    pub fn reset_for_recreate(&mut self) {
+        self.is_ready = false;
+        self.in_eval = None;
+        self.closed = None;
+        self.crashes.clear();
+        if let Some(loaded) = &mut self.loaded {
+            loaded.has_loaded = false;
+            loaded.document = 0;
+            loaded.loads = 0;
+            loaded.pending_requests.clear();
+        }
+        let mut store = self.server.0.lock().unwrap_or_else(PoisonError::into_inner);
+        store.clear();
     }
 
     pub fn set_covered(&mut self, is_covered: bool) {
@@ -326,6 +370,7 @@ impl<V: View> ArtifactHost<V> {
 
     pub fn crashed(&mut self) {
         self.is_ready = false;
+        self.in_eval = None;
         self.crashes.add();
         if let Some(loaded) = &mut self.loaded {
             loaded.has_loaded = false;
@@ -339,6 +384,7 @@ impl<V: View> ArtifactHost<V> {
 
     pub fn unload(&mut self) {
         self.closed = None;
+        self.in_eval = None;
         self.crashes.clear();
         self.reload_pending = false;
         self.state_dirty = false;
@@ -471,6 +517,62 @@ impl<V: View> ArtifactHost<V> {
                 return None;
             }
         };
+
+        if let ArtifactRequest::EvalResult {
+            eval_id,
+            ok,
+            value,
+            error,
+        } = request
+        {
+            let expected_doc = self.loaded.as_ref().map(|l| l.document);
+            let matches = self
+                .in_eval
+                .as_ref()
+                .is_some_and(|(doc, id)| Some(*doc) == expected_doc && id == &eval_id);
+            if !matches {
+                return None;
+            }
+            self.in_eval = None;
+            let reply = if ok {
+                let val = value.unwrap_or(Value::Null);
+                let size = serde_json::to_string(&val).unwrap_or_default().len();
+                if size > MAX_ARTIFACT_EVAL_RESULT_BYTES {
+                    ClientEvalReply::Error {
+                        message: format!(
+                            "Eval result exceeds maximum size of {MAX_ARTIFACT_EVAL_RESULT_BYTES} bytes"
+                        ),
+                    }
+                } else {
+                    ClientEvalReply::Ok { value: val }
+                }
+            } else {
+                ClientEvalReply::Error {
+                    message: error
+                        .unwrap_or_else(|| "Eval error".to_owned())
+                        .chars()
+                        .take(4096)
+                        .collect(),
+                }
+            };
+            return Some(ArtifactAction::EvalFinished { eval_id, reply });
+        }
+
+        if self.in_eval.is_some() {
+            match request {
+                ArtifactRequest::Send { id, .. }
+                | ArtifactRequest::Copy { id, .. }
+                | ArtifactRequest::Download { id, .. } => {
+                    self.post_now(&ArtifactEvent::Rejected {
+                        id,
+                        reason: BLOCKED_DURING_EVAL.to_owned(),
+                    });
+                    return None;
+                }
+                ArtifactRequest::Diagnostic { .. } => return None,
+                _ => {}
+            }
+        }
 
         if self.paused {
             return match request {
@@ -656,6 +758,7 @@ impl<V: View> ArtifactHost<V> {
             }
             ArtifactRequest::KeyUp { key } => Some(ArtifactAction::KeyUp(key)),
             ArtifactRequest::PointerDown => has_activation.then_some(ArtifactAction::PointerDown),
+            ArtifactRequest::EvalResult { .. } => None,
         }
     }
 
@@ -690,6 +793,7 @@ impl<V: View> ArtifactHost<V> {
             return;
         };
         self.reload_pending = false;
+        self.in_eval = None;
         loaded.document = NEXT_ARTIFACT_DOCUMENT.fetch_add(1, Ordering::Relaxed);
         loaded.loads += 1;
         loaded.has_loaded = false;
@@ -885,5 +989,73 @@ mod tests {
             "user_activation": true
         }));
         assert!(rapid_second.is_none());
+    }
+
+    #[test]
+    fn active_eval_gates_privileged_actions_suppresses_diagnostics_and_resolves_matching_id() {
+        let mut host = ArtifactHost::new(
+            MockView::default(),
+            "meh-app://frame/".into(),
+            Platform::Desktop,
+        );
+        host.set_look(&ThemePalette::of(crate::theme::Theme::MehDark, true));
+        host.show(input(1, json!({"count": 1})));
+        host.handle_message(&json!({"type": "ready"}));
+        let token = host.token.clone();
+        let doc = host.loaded.as_ref().unwrap().document;
+        assert_eq!(
+            host.handle_message(&json!({"token": token, "type": "loaded", "document": doc})),
+            Some(ArtifactAction::Loaded)
+        );
+
+        host.start_eval("eval-7".into(), "return 1;".into())
+            .unwrap();
+        assert_eq!(host.active_eval_id(), Some("eval-7"));
+
+        let blocked_send = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc,
+            "message": json!({"type": "send", "id": 10, "text": "Sneaky"}).to_string(),
+            "user_activation": true
+        }));
+        assert!(blocked_send.is_none());
+
+        let suppressed_diag = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc,
+            "message": json!({"type": "diagnostic", "message": "Eval syntax oops"}).to_string(),
+            "user_activation": false
+        }));
+        assert!(suppressed_diag.is_none());
+
+        let wrong_id = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc,
+            "message": json!({"type": "eval_result", "eval_id": "eval-other", "ok": true, "value": 99}).to_string(),
+            "user_activation": false
+        }));
+        assert!(wrong_id.is_none());
+        assert_eq!(host.active_eval_id(), Some("eval-7"));
+
+        let matched = host.handle_message(&json!({
+            "token": token,
+            "type": "message",
+            "document": doc,
+            "message": json!({"type": "eval_result", "eval_id": "eval-7", "ok": true, "value": {"rows": 3}}).to_string(),
+            "user_activation": false
+        }));
+        assert_eq!(
+            matched,
+            Some(ArtifactAction::EvalFinished {
+                eval_id: "eval-7".into(),
+                reply: ClientEvalReply::Ok {
+                    value: json!({"rows": 3})
+                }
+            })
+        );
+        assert_eq!(host.active_eval_id(), None);
     }
 }
