@@ -240,8 +240,11 @@ pub enum CardEvent {
     CoverPressed,
     PagePressed,
     PageUsed,
+    OpenArtifactExtension {
+        artifact: meh_proto::id::ArtifactId,
+        extension: String,
+    },
     RunPanelAction(Box<PanelAction>),
-    RunArtifactAction(Box<ArtifactExtensionAction>),
     ReadThreadDetails {
         frame: WeakEntity<Frame>,
         request: RequestRef,

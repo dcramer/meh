@@ -79,8 +79,9 @@ use meh_link::{
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
         views::{
-            ClickInPanel, Clicked, Did, GetPanels, LookAtPage, LookAtPanel, NoteOpened,
-            ReadThreadDetails, WaitForViews,
+            ArtifactGlanceItem, ArtifactGlances, ClickInArtifact, ClickInPanel, Clicked, Did,
+            GetArtifactGlances, GetPanels, LookAtArtifact, LookAtPage, LookAtPanel, Looked,
+            NoteOpened, ReadThreadDetails, Saw, WaitForViews,
         },
     },
     archived::archived,
@@ -97,7 +98,7 @@ use meh_proto::{
     content::{Block, words},
     event::{Archived, Event, EventKind, TurnEnd, Usage},
     excerpt, goal,
-    id::{BlobId, DeviceId, MessageId, ThreadId},
+    id::{ArtifactId, BlobId, DeviceId, MessageId, ThreadId},
     pr::{PrCard, PrId},
     shown_item::ShownItem,
     thread::Summary,
@@ -143,6 +144,7 @@ struct World {
     news: Vec<UnboundedSender<Told>>,
     thread_news: HashMap<ThreadId, Vec<UnboundedSender<ThreadNews>>>,
     has_failed: bool,
+    published_artifacts: BTreeMap<ArtifactId, bool>,
 }
 
 impl World {
@@ -166,6 +168,7 @@ impl World {
             news: vec![],
             thread_news: HashMap::new(),
             has_failed: false,
+            published_artifacts: BTreeMap::new(),
         }
     }
 
@@ -822,6 +825,97 @@ impl Mock {
             meh_link::api::notifications::SayHere::NAME
             | meh_link::api::notifications::SayWhatRings::NAME
             | meh_link::api::notifications::RegisterPush::NAME => reply(&()),
+            GetArtifactGlances::NAME => {
+                let asked: GetArtifactGlances = parse(body)?;
+                let items = if world.published_artifacts.contains_key(&asked.artifact) {
+                    vec![ArtifactGlanceItem {
+                        extension: "own:meh-public-artifacts".to_owned(),
+                        name: "Share publicly".to_owned(),
+                        icon: "globe".to_owned(),
+                        says: "Public".to_owned(),
+                        tone: Some(meh_proto::ui::Tone::Good),
+                        failed: false,
+                    }]
+                } else {
+                    vec![ArtifactGlanceItem {
+                        extension: "own:meh-public-artifacts".to_owned(),
+                        name: "Share publicly".to_owned(),
+                        icon: "globe".to_owned(),
+                        says: "Share".to_owned(),
+                        tone: None,
+                        failed: false,
+                    }]
+                };
+                reply(&ArtifactGlances {
+                    items,
+                    as_of: String::new(),
+                })
+            }
+            LookAtArtifact::NAME => {
+                let asked: LookAtArtifact = parse(body)?;
+                let published = world.published_artifacts.get(&asked.artifact).copied();
+                reply(&mock_artifact_extension_view(
+                    asked.artifact,
+                    published,
+                    asked.at.as_ref(),
+                ))
+            }
+            ClickInArtifact::NAME => {
+                let asked: ClickInArtifact = parse(body)?;
+                let does = asked.action["does"].as_str().unwrap_or_default();
+                let include_state = asked.action["about"]["include_state"]
+                    .as_bool()
+                    .unwrap_or(true);
+                let (did, published) = match does {
+                    "publish" => {
+                        world
+                            .published_artifacts
+                            .insert(asked.artifact, include_state);
+                        (
+                            Did::Done {
+                                says: Some("Published and copied link".to_owned()),
+                                copy: Some(format!(
+                                    "https://mehusercontent.com/a/{}",
+                                    asked.artifact
+                                )),
+                                thread: None,
+                                but: None,
+                                nothing: false,
+                            },
+                            Some(include_state),
+                        )
+                    }
+                    "unpublish" => {
+                        world.published_artifacts.remove(&asked.artifact);
+                        (
+                            Did::Done {
+                                says: Some("Unpublished artifact".to_owned()),
+                                copy: None,
+                                thread: None,
+                                but: None,
+                                nothing: false,
+                            },
+                            None,
+                        )
+                    }
+                    _ => (
+                        Did::Done {
+                            says: Some("Updated public link".to_owned()),
+                            copy: None,
+                            thread: None,
+                            but: None,
+                            nothing: false,
+                        },
+                        world.published_artifacts.get(&asked.artifact).copied(),
+                    ),
+                };
+                let now = Some(mock_artifact_extension_view(
+                    asked.artifact,
+                    published,
+                    asked.at.as_ref(),
+                ));
+                reply(&Clicked { did, now })
+            }
             LookAtPage::NAME => {
                 let LookAtPage {
                     extension,
@@ -1517,4 +1611,113 @@ fn parse<T: DeserializeOwned>(value: Value) -> Result<T, ClientError> {
 
 fn reply(value: &impl Serialize) -> Result<Value, ClientError> {
     serde_json::to_value(value).map_err(|e| ClientError::Unreadable(e.to_string()))
+}
+
+fn mock_artifact_extension_view(
+    artifact: ArtifactId,
+    published: Option<bool>,
+    at: Option<&Value>,
+) -> Looked {
+    use meh_proto::ui::{Around, Button, Choice, Does, View};
+    use serde_json::json;
+
+    let view = if let Some(included_state) = published {
+        let url = format!("https://mehusercontent.com/a/{artifact}");
+        View::Column {
+            children: vec![
+                View::Facts {
+                    rows: vec![
+                        ("Status".to_owned(), "Public (v2)".to_owned()),
+                        ("Link".to_owned(), url.clone()),
+                        (
+                            "Data".to_owned(),
+                            if included_state {
+                                "Included".to_owned()
+                            } else {
+                                "Excluded".to_owned()
+                            },
+                        ),
+                        ("Expires".to_owned(), "Jan 29, 2027".to_owned()),
+                    ],
+                    code: vec!["Link".to_owned()],
+                },
+                View::Buttons {
+                    buttons: vec![
+                        Button {
+                            label: "Copy link".to_owned(),
+                            does: Does::Copy(url.clone()),
+                            primary: true,
+                            confirm: None,
+                            ask: None,
+                        },
+                        Button::link("Open", url),
+                    ],
+                },
+                View::Buttons {
+                    buttons: vec![
+                        Button::new(
+                            "Extend 30 days",
+                            json!({ "does": "update", "about": { "include_state": included_state } }),
+                        ),
+                        Button {
+                            label: "Unpublish".to_owned(),
+                            does: Does::Action(json!({ "does": "unpublish" })),
+                            primary: false,
+                            confirm: Some("Take down this public link?".to_owned()),
+                            ask: None,
+                        },
+                    ],
+                },
+            ],
+        }
+    } else {
+        let include_state = at
+            .and_then(|v| v.get("include_state"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        View::Column {
+            children: vec![
+                View::Quiet {
+                    text: "Anyone with the secret link on mehusercontent.com can view a static snapshot of this artifact (v2). Links expire after 30 days.".to_owned(),
+                },
+                View::Pick {
+                    label: "Data".to_owned(),
+                    choices: vec![
+                        Choice {
+                            label: "Include current data (1 KB)".to_owned(),
+                            value: json!({ "include_state": true }),
+                        },
+                        Choice {
+                            label: "Exclude data (empty template)".to_owned(),
+                            value: json!({ "include_state": false }),
+                        },
+                    ],
+                    chosen: Some(json!({ "include_state": include_state })),
+                    does: None,
+                    none: None,
+                    create: None,
+                    detail: None,
+                },
+                View::Buttons {
+                    buttons: vec![Button {
+                        label: "Publish & copy link".to_owned(),
+                        does: Does::Action(json!({
+                            "does": "publish",
+                            "about": { "include_state": include_state }
+                        })),
+                        primary: true,
+                        confirm: None,
+                        ask: None,
+                    }],
+                },
+            ],
+        }
+    };
+    Looked {
+        is: Saw::View(Box::new(view)),
+        around: Around::default(),
+        from: "mock".to_owned(),
+        as_of: String::new(),
+        page: None,
+    }
 }

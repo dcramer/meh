@@ -131,6 +131,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.artifact_extension = None;
         self.let_go_of_page(cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);

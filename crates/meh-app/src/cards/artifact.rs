@@ -1,6 +1,3 @@
-mod extension_drawer;
-
-use self::extension_drawer::ArtifactExtensionDrawer;
 use super::{CardEvent, CardMenuLine, OpenCard, OpenCardArgs, RenderCardCtx, WebSurface, watch};
 use crate::{
     app_state::AppState,
@@ -93,7 +90,6 @@ struct ArtifactCardView {
     source_open: bool,
     source_file: Option<String>,
     glances: Option<LiveQuery<GetArtifactGlances>>,
-    ext_drawer: Option<ArtifactExtensionDrawer>,
     history_scroll: ScrollHandle,
     source_scroll: ScrollHandle,
     _fetch_task: Option<Task<()>>,
@@ -214,7 +210,6 @@ impl ArtifactCardView {
             source_open: false,
             source_file: None,
             glances: None,
-            ext_drawer: None,
             history_scroll: ScrollHandle::new(),
             source_scroll: ScrollHandle::new(),
             _fetch_task: None,
@@ -230,35 +225,21 @@ impl ArtifactCardView {
     }
 
     fn sync_covered(&mut self, cx: &mut Context<Self>) {
-        let covered = self.shell_covered
-            || self.history_open
-            || self.source_open
-            || self.ext_drawer.is_some();
+        let covered = self.shell_covered || self.history_open || self.source_open;
         self.view.update(cx, |v, cx| v.set_covered(covered, cx));
     }
 
     fn sync_ext_glances(&mut self, cx: &mut Context<Self>) {
-        let (has_any, drawer_still_there) = {
+        let has_any = {
             let hub = self.hub.read(cx);
-            let has_any = self.is_shown
+            self.is_shown
                 && !self.deleted
                 && !needs_a_newer_gateway(&hub.index)
-                && places(&hub.index, Inside::Artifact).next().is_some();
-            let drawer_still_there = self.ext_drawer.as_ref().is_none_or(|drawer| {
-                places(&hub.index, Inside::Artifact).any(|p| p.extension == drawer.extension)
-            });
-            (has_any, drawer_still_there)
+                && places(&hub.index, Inside::Artifact).next().is_some()
         };
         if !has_any {
             self.glances = None;
-            if self.ext_drawer.take().is_some() {
-                self.sync_covered(cx);
-            }
             return;
-        }
-        if !drawer_still_there {
-            self.ext_drawer = None;
-            self.sync_covered(cx);
         }
         if self.glances.is_none() {
             let artifact = self.artifact;
@@ -269,36 +250,6 @@ impl ArtifactCardView {
                     .shows(GetArtifactGlances { artifact }),
             );
         }
-    }
-
-    fn open_extension(&mut self, extension: String, name: String, cx: &mut Context<Self>) {
-        if self
-            .ext_drawer
-            .as_ref()
-            .is_some_and(|d| d.extension == extension)
-        {
-            self.close_extension(cx);
-            return;
-        }
-        self.history_open = false;
-        self.source_open = false;
-        let board = &self.hub.read(cx).board;
-        self.ext_drawer = Some(ArtifactExtensionDrawer::open(
-            board,
-            self.artifact,
-            extension,
-            name,
-        ));
-        self.sync_covered(cx);
-        self.push_inspect_state(cx);
-        cx.notify();
-    }
-
-    fn close_extension(&mut self, cx: &mut Context<Self>) {
-        self.ext_drawer = None;
-        self.sync_covered(cx);
-        self.push_inspect_state(cx);
-        cx.notify();
     }
 
     fn diagnostics_for_latest(&self, cx: &App) -> Vec<ArtifactDiagnostic> {
@@ -325,7 +276,6 @@ impl ArtifactCardView {
 
     fn open_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.source_open = false;
-        self.ext_drawer = None;
         self.history_open = true;
         self.sync_covered(cx);
         self.push_inspect_state(cx);
@@ -342,7 +292,6 @@ impl ArtifactCardView {
 
     fn open_source(&mut self, cx: &mut Context<Self>) {
         self.history_open = false;
-        self.ext_drawer = None;
         self.source_open = true;
         if self.source_file.is_none() {
             self.source_file = Some(meh_proto::artifact::INDEX_HTML.to_owned());
@@ -1921,13 +1870,8 @@ impl ArtifactCardView {
             .iter()
             .take(2)
             .enumerate()
-            .map(|(idx, (ext_id, ext_name, icon, says, tone))| {
+            .map(|(idx, (ext_id, _ext_name, icon, says, tone))| {
                 let ext_id = ext_id.clone();
-                let ext_name = ext_name.clone();
-                let is_open = self
-                    .ext_drawer
-                    .as_ref()
-                    .is_some_and(|d| d.extension == ext_id);
                 let dot_color = tone.map(|t| match t {
                     Tone::Good => look_now.added,
                     Tone::Warn => look_now.needs_you,
@@ -1949,7 +1893,6 @@ impl ArtifactCardView {
                     .items_center()
                     .gap(px(5.))
                     .cursor_pointer()
-                    .when(is_open, |s| s.bg(rgb(colours.raise_2.0)))
                     .hover(move |s| s.bg(rgb(colours.raise_2.0)))
                     .child(if let Some(color) = dot_color {
                         div()
@@ -1966,7 +1909,7 @@ impl ArtifactCardView {
                     .child(
                         div()
                             .text_size(px(12.))
-                            .text_color(rgb(if dot_color.is_some() || is_open {
+                            .text_color(rgb(if dot_color.is_some() {
                                 colours.text.0
                             } else {
                                 colours.quiet.0
@@ -1974,15 +1917,18 @@ impl ArtifactCardView {
                             .child(says.clone()),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_extension(ext_id.clone(), ext_name.clone(), cx);
+                        cx.emit(CardEvent::OpenArtifactExtension {
+                            artifact: this.artifact,
+                            extension: ext_id.clone(),
+                        });
                     }))
                     .into_any_element()
             })
             .collect();
-        let overflow_exts: Vec<(String, String, String)> = ext_items
+        let overflow_exts: Vec<(String, String)> = ext_items
             .iter()
             .skip(2)
-            .map(|(id, name, _, says, _)| (id.clone(), name.clone(), says.clone()))
+            .map(|(id, _, _, says, _)| (id.clone(), says.clone()))
             .collect();
         let in_tab = ctx.in_tab;
         let ask_btn = self.shows_header_ask(in_tab, cx).then(|| {
@@ -2079,24 +2025,22 @@ impl ArtifactCardView {
                         }),
                     });
                 }
-                for (ext_id, ext_name, says) in &overflow_exts {
+                for (ext_id, says) in &overflow_exts {
                     let entity = entity.clone();
                     let ext_id = ext_id.clone();
-                    let ext_name = ext_name.clone();
-                    let is_open = this
-                        .ext_drawer
-                        .as_ref()
-                        .is_some_and(|d| d.extension == ext_id);
                     lines.push(CardMenuLine {
                         label: says.clone(),
                         icon: None,
                         project_icon: None,
-                        on: is_open,
+                        on: false,
                         danger: false,
                         run: Rc::new(move |_, cx| {
-                            let (ext_id, ext_name) = (ext_id.clone(), ext_name.clone());
+                            let ext_id = ext_id.clone();
                             entity.update(cx, |this, cx| {
-                                this.open_extension(ext_id, ext_name, cx);
+                                cx.emit(CardEvent::OpenArtifactExtension {
+                                    artifact: this.artifact,
+                                    extension: ext_id,
+                                });
                             });
                         }),
                     });
@@ -3162,12 +3106,7 @@ impl ArtifactCardView {
         )
     }
 
-    fn render_body(
-        &mut self,
-        ctx: &RenderCardCtx<'_>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_body(&mut self, ctx: &RenderCardCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
         if self.is_shown {
             self.sync_theme(cx);
         }
@@ -3223,20 +3162,6 @@ impl ArtifactCardView {
                         .flex_1()
                         .min_h_0()
                         .child(self.render_source_drawer(cx)),
-                )
-                .into_any_element();
-        }
-        if self.ext_drawer.is_some() {
-            return div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .children(tab_menu)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .child(self.render_extension_drawer(ctx, window, cx)),
                 )
                 .into_any_element();
         }
@@ -3386,9 +3311,13 @@ impl OpenCard for ArtifactCard {
         });
     }
 
-    fn render(&mut self, ctx: &RenderCardCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-        self.entity
-            .update(cx, |view, cx| view.render_body(ctx, window, cx))
+    fn render(
+        &mut self,
+        ctx: &RenderCardCtx<'_>,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        self.entity.update(cx, |view, cx| view.render_body(ctx, cx))
     }
 
     fn header_action(&self, ctx: &RenderCardCtx<'_>, cx: &mut App) -> Option<AnyElement> {

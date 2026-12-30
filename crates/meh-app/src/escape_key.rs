@@ -84,6 +84,9 @@ impl Shell {
         if self.over.is_none() && self.close_extension_dialog(window, cx) {
             return true;
         }
+        if self.over.is_none() && self.close_artifact_extension_dialog(window, cx) {
+            return true;
+        }
         if self.over.is_some() || self.setup.is_some() {
             self.dismiss(window, cx);
             return true;

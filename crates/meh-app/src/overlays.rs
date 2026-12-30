@@ -1,3 +1,4 @@
+pub mod artifact_extension;
 pub mod confirmation;
 pub mod devices;
 mod permission;

@@ -31,7 +31,11 @@ impl Shell {
             return self.stop_talking(cx);
         }
         self.close_skills(cx);
-        let is_covered = self.setup.is_some() || self.over.is_some() || self.shows_trouble;
+        let is_covered = self.setup.is_some()
+            || self.over.is_some()
+            || self.has_extension_dialog()
+            || self.has_artifact_extension_dialog()
+            || self.shows_trouble;
         let is_covered = is_covered || self.expired(cx).is_some();
         let Some(draft) = draft_of(self.at).filter(|_| !is_covered) else {
             return;

@@ -63,6 +63,7 @@ impl Shell {
         self.over.is_some() && !is_typing_a_skill
             || self.setup.is_some()
             || self.has_extension_dialog()
+            || self.has_artifact_extension_dialog()
             || self.letting_in.is_some()
             || self.hub.read(cx).shut_out().is_some()
     }

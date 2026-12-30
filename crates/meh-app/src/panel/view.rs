@@ -85,6 +85,7 @@ pub(crate) fn render_view<H: ViewHost>(
                 };
                 div()
                     .flex()
+                    .items_baseline()
                     .gap(px(12.))
                     .child(
                         div()

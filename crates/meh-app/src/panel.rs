@@ -691,11 +691,14 @@ impl Shell {
                     cx,
                 );
             }
-            CardEvent::RunArtifactAction(action) => {
+            CardEvent::OpenArtifactExtension {
+                artifact,
+                extension,
+            } => {
                 if !self.is_on_main_tab() {
                     self.pin_active_preview(cx);
                 }
-                self.run_artifact_action(action, window, cx);
+                self.open_artifact_extension(*artifact, extension.clone(), window, cx);
             }
             CardEvent::ReadThreadDetails {
                 frame,

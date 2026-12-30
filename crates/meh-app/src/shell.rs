@@ -280,6 +280,8 @@ pub struct Shell {
     pub talk: Option<Talk>,
     pub talk_key: TalkKey,
     pub(crate) standalone_artifact: Option<(ArtifactId, crate::cards::artifact::ArtifactCard)>,
+    pub(crate) artifact_extension:
+        Option<crate::overlays::artifact_extension::ArtifactExtensionDialog>,
     launching: Option<StartupTrace>,
 }
 
@@ -637,6 +639,7 @@ impl Shell {
             talk: None,
             talk_key: TalkKey::default(),
             standalone_artifact: None,
+            artifact_extension: None,
             launching: None,
         };
         if role == Role::Main {
@@ -1018,6 +1021,7 @@ impl Shell {
         self.your_threads_changed(cx);
         self.its_view_changed(window, cx);
         self.follow_extension_dialog(window, cx);
+        self.follow_artifact_extension_dialog(window, cx);
         cx.notify();
     }
 
@@ -1341,6 +1345,7 @@ impl Shell {
         self.left_unread = None;
         self.peek = None;
         self.over = None;
+        self.artifact_extension = None;
         self.tab_drag = None;
         self.settling = None;
         self.savings.clear();
@@ -1465,6 +1470,7 @@ impl Shell {
         });
         self.shows_trouble = false;
         self.leave_over(window, cx);
+        self.artifact_extension = None;
         self.hub.update(cx, |hub, cx| {
             let index = &hub.board.index;
             let thread = to_reopen(index, at.thread(), hub.prefs.thread);
@@ -1568,6 +1574,7 @@ impl Shell {
         }
         match self.at {
             _ if self.focus_extension_dialog(window, cx) => {}
+            _ if self.focus_artifact_extension_dialog(window, cx) => {}
             At::Thread(_) if self.expired(cx).is_some() => self.focus.focus(window, cx),
             At::Thread(_) | At::New(_) if self.setup.is_none() && !self.shows_trouble => {
                 self.composer.focus(window, cx)
@@ -1965,6 +1972,8 @@ impl Shell {
         }
         if !self.has_just_opened_over() && self.leave_over(window, cx) {
             cx.notify();
+        } else if self.over.is_none() && self.close_artifact_extension_dialog(window, cx) {
+            return;
         }
         self.page_took_focus(window, cx);
     }
@@ -3189,6 +3198,7 @@ impl Render for Shell {
             .child(body)
             .children(self.render_setup_dialog(window, cx))
             .children(self.render_extension_dialog(window, cx))
+            .children(self.render_artifact_extension_dialog(window, cx))
             .children(self.render_over(window, cx))
             .children(self.render_toasts(window, cx))
             .children(titlebar::render_buttons(sky, window, cx))
@@ -3238,6 +3248,12 @@ impl Shell {
             return;
         }
         if let Some(focus) = self.extension_dialog_focus() {
+            if focus.is_rendered(window) && !focus.contains_focused(window, cx) {
+                focus.focus(window, cx);
+            }
+            return;
+        }
+        if let Some(focus) = self.artifact_extension_dialog_focus() {
             if focus.is_rendered(window) && !focus.contains_focused(window, cx) {
                 focus.focus(window, cx);
             }

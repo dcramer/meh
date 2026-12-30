@@ -667,6 +667,7 @@ impl Shell {
             || self.setup.is_some()
             || self.is_covered(cx)
             || self.has_extension_dialog()
+            || self.has_artifact_extension_dialog()
         {
             return false;
         }

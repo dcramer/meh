@@ -173,17 +173,27 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let artifact = run.artifact;
+        let extension = run.extension.clone();
+        let opened = self
+            .artifact_extension
+            .as_ref()
+            .filter(|dialog| dialog.artifact == artifact && dialog.extension == extension)
+            .map(|dialog| dialog.opened);
         let seen = LookAtArtifact {
-            artifact: run.artifact,
-            extension: run.extension.clone(),
+            artifact,
+            extension: extension.clone(),
             at: run.at.clone(),
         };
         let clicks = Clicks::in_artifact(seen, run.from.clone(), run.action.clone());
-        self.does_then(clicks, window, cx, move |shell, ended, _, cx| {
+        self.does_then(clicks, window, cx, move |shell, ended, window, cx| {
             let Some(clicked) = ended.transpose()? else {
                 return Ok(());
             };
-            if let Did::Done { says, copy, .. } = &clicked.did {
+            if let Did::Done {
+                says, copy, thread, ..
+            } = &clicked.did
+            {
                 if let Some(text) = copy {
                     #[expect(clippy::disallowed_methods, reason = "toast shows it was copied")]
                     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
@@ -192,6 +202,15 @@ impl Shell {
                     shell.done_unseen(says.clone(), cx);
                 } else if copy.is_some() {
                     shell.done_unseen("Copied", cx);
+                }
+                if let Some(started) = thread
+                    && let Some(opened) = opened
+                    && shell
+                        .artifact_extension
+                        .as_ref()
+                        .is_some_and(|dialog| dialog.opened == opened)
+                {
+                    shell.go(At::Thread(*started), window, cx);
                 }
             }
             Ok(())
