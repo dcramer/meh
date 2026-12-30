@@ -35,6 +35,12 @@ struct AllSubthreads: Decodable, Equatable, Sendable {
 }
 
 struct Overview: Decodable, Equatable, Sendable {
+    struct Context: Decodable, Equatable, Sendable {
+        let says: String
+        let share: Double?
+        let isHigh: Bool
+    }
+
     struct Place: Decodable, Equatable, Identifiable, Sendable {
         let panel: String
         let name: String
@@ -69,6 +75,7 @@ struct Overview: Decodable, Equatable, Sendable {
     }
 
     let thread: String
+    let context: Context?
     let panels: [Place]
     let space: Space?
     let subthreads: SubthreadsSection?

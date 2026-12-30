@@ -1,0 +1,38 @@
+use crate::{settings::meters::bar, shell::Shell, theme::look, ui};
+use gpui_kit::*;
+use meh_client::context_usage::of_thread;
+
+impl Shell {
+    pub(super) fn render_context(&self, cx: &App) -> Option<AnyElement> {
+        let index = &self.hub.read(cx).index;
+        let used = of_thread(&index.threads.get(&self.side.thread?)?.summary)?;
+        let look = look(cx);
+        let level = if used.is_high { look.text } else { look.quiet };
+        let words = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .child("Context")
+            .child(div().text_color(level).child(used.says.clone()));
+        let card = div()
+            .id("context")
+            .role(Role::Meter)
+            .aria_label(format!("Context, {}", used.says))
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(6.))
+            .mx(px(8.))
+            .mb(px(8.))
+            .px(px(12.))
+            .pt(px(9.))
+            .pb(px(12.))
+            .rounded(px(8.))
+            .bg(look.ink)
+            .text_size(ui::CONTROL)
+            .child(words)
+            .children(used.share.map(|share| bar(share, level, cx)));
+        Some(card.into_any_element())
+    }
+}

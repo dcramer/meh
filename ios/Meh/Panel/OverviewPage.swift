@@ -19,6 +19,7 @@ struct OverviewPage: View {
         VStack(spacing: 0) {
             PanelHeader(title: "Overview") { buttons }
             RowsOfAList(says: shown?.says, isLoading: shown?.isLoading == true) {
+                if let context = shown?.context { ContextCard(context: context) }
                 ForEach(shown?.panels ?? []) { its in
                     ListRow(
                         icon: its.icon, name: its.name, about: its.about, note: its.says, counts: its.counts,
@@ -132,6 +133,33 @@ struct OverviewPage: View {
             .padding(.horizontal, aroundARow)
             .padding(.top, 18)
             .padding(.bottom, 4)
+    }
+}
+
+private struct ContextCard: View {
+    let context: Overview.Context
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let level = context.isHigh ? look.text : look.quiet
+        VStack(alignment: .leading, spacing: 6) {
+            BesideOrBelow(spacing: 8) {
+                Text("Context").font(.control).foregroundStyle(look.text)
+            } second: {
+                Text(context.says).font(.control).foregroundStyle(level).fixedSize()
+            }
+            if let share = context.share {
+                HatchMeter(percent: share * 100, colour: level)
+                    .frame(height: 6)
+                    .animation(Motion.usual, value: share)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 14)
+        .background(look.raise, in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Context, \(context.says)")
     }
 }
 
