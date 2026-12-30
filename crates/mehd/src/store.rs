@@ -1224,13 +1224,6 @@ fn write(
         events.push(add(&mut summary, stopped)?);
     }
     let told = inbox::tell_the_parent(db, thread, &summary, &change.events)?;
-    if matches!(told, Some(Told::Here { is_for_you, .. }) if is_for_you) {
-        let unread = EventKind::Unread {
-            unread: true,
-            because: None,
-        };
-        events.push(add(&mut summary, unread)?);
-    }
     if summary != before {
         write_summary(db, thread, &summary)?;
     }

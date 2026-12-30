@@ -240,25 +240,32 @@ async fn a_thread_on_a_device_thats_off_is_read_and_its_device_hears_of_it_later
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_subthread_nobody_waits_for_is_unread_until_its_parent_is_read() {
+async fn a_subthread_nobody_waits_for_is_never_unread() {
     let remote = remote().await;
     remote.ready().await;
     tokio::spawn(remote.local_device.clone().follow());
     let parent = remote.finished("one").await;
     remote.reads(parent, 1_000).await;
     let child = remote.start_below(Some(parent), "two").await;
-    let is_unread = async || {
+    let is_done = async || {
         let index = remote.net.gateway.index();
-        index.threads[&child].summary.is_unread()
+        index
+            .threads
+            .get(&child)
+            .is_some_and(|it| it.summary.seq > 1 && !it.status.is_busy())
     };
-    meh_testing::until(is_unread, |is| *is).await;
+    meh_testing::until(is_done, |done| *done).await;
     remote.after_minutes(6);
-    assert!(remote.unread().contains_key(&child));
-
-    remote.reads(parent, 1_000).await;
+    assert!(
+        !remote.net.gateway.index().threads[&child]
+            .summary
+            .is_unread()
+    );
     assert!(remote.unread().is_empty());
-    let there = async || remote.local_device.worker().summary(child).unwrap().unread;
-    meh_testing::until(there, Option::is_none).await;
+    assert_eq!(
+        remote.local_device.worker().summary(child).unwrap().unread,
+        None
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

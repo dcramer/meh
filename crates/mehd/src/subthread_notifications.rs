@@ -1,14 +1,11 @@
 use crate::{
-    local_device::LocalDevice,
-    log_error, now_ms,
-    store::{inbox::Letter, subthread_summary},
-    tools::in_another,
+    local_device::LocalDevice, log_error, now_ms, store::inbox::Letter, tools::in_another,
 };
 use meh_link::{
     api::{Finished, Listed, gateway_rpc},
     rpc::{RpcError, RpcErrorKind},
 };
-use meh_proto::{event::SubthreadEnd, id::ThreadId, thread::ThreadTarget};
+use meh_proto::{id::ThreadId, thread::ThreadTarget};
 use std::{collections::BTreeSet, time::Duration};
 use tokio::task::JoinSet;
 
@@ -69,22 +66,7 @@ impl LocalDevice {
 
     async fn send_subthread_notification(&self, letter: Letter) {
         let finished = letter.finished.clone();
-        let thread = finished.thread;
-        let mark_unread = self.should_mark_unread(&finished).await;
-        let finished_by_itself = finished.end != SubthreadEnd::Stopped && !finished.waits_for_you;
         let sent = self.ask(gateway_rpc::Finished { finished }).await;
-        let mark_unread = match &sent {
-            Ok(()) => mark_unread,
-            Err(why) => {
-                why.kind == RpcErrorKind::NoThread
-                    && finished_by_itself
-                    && self.worker().summary(thread).is_ok()
-            }
-        };
-        if mark_unread {
-            let marked = self.worker().unread(thread).await;
-            log_error("couldn't mark a subthread as unread", marked);
-        }
         let noted = match sent {
             Ok(()) => self.worker().letter_arrived(&letter),
             Err(error) if error.kind == RpcErrorKind::NoThread => {
@@ -101,18 +83,6 @@ impl LocalDevice {
         if log_error("couldn't note what another device was told", noted).is_none() {
             tokio::time::sleep(INITIAL_RETRY_DELAY).await;
         }
-    }
-
-    async fn should_mark_unread(&self, finished: &Finished) -> bool {
-        let thread = finished.thread;
-        let (Ok(target), Ok(own)) = (self.worker().target(thread), self.worker().summary(thread))
-        else {
-            return false;
-        };
-        let parent = self.find_thread(target, finished.parent).await;
-        let parent = parent.ok().flatten();
-        !own.goes_on_by_itself()
-            && parent.is_some_and(|parent| subthread_summary::is_for_you(finished, &parent.summary))
     }
 
     async fn find_thread(

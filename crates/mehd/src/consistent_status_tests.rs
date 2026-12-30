@@ -125,16 +125,16 @@ fn all_say(device: Device, changes: &[Change]) -> Says {
         index.threads.insert(id, listed);
     }
     index.workers.insert(worker, info);
-    let news = whats_news(child, &index.threads[&child]);
+    let news = whats_news(solo, &index.threads[&solo]);
     let news = news.map(|what| Notification {
         id: String::new(),
-        thread: child,
+        thread: solo,
         at_ms: 0,
         came_ms: 0,
         read_ms: None,
         what,
     });
-    index.notifications.unread = news.into_iter().map(|is| (child, is)).collect();
+    index.notifications.unread = news.into_iter().map(|is| (solo, is)).collect();
     let bell = unread(&index, 0).pop();
 
     let showing = sidebar::Showing {
@@ -148,7 +148,22 @@ fn all_say(device: Device, changes: &[Change]) -> Says {
         .find(|row| row.thread == solo)
         .unwrap();
     let on_the_page = subthreads::of(&index, parent).remove(&child).unwrap();
-    assert_eq!(on_the_page.state, row.state);
+    let expected_child_state = match row.state {
+        meh_proto::thread::State::Unread | meh_proto::thread::State::Failed => {
+            meh_proto::thread::State::Quiet
+        }
+        other => other,
+    };
+    assert_eq!(on_the_page.state, expected_child_state);
+    assert!(!index.threads[&child].status.is_unread);
+    let child_news = whats_news(child, &index.threads[&child]);
+    let child_is_an_account = index.threads[&child].status.needs == Some(Needs::SignIn);
+    assert_eq!(
+        child_news.is_some(),
+        on_the_page.state == meh_proto::thread::State::NeedsYou && !child_is_an_account,
+        "subthreads only notify when they need you: {:?}",
+        child_news
+    );
     assert_eq!(on_the_page.is_working, index.threads[&child].status.moves());
     if on_the_page.state == meh_proto::thread::State::Working {
         assert!(on_the_page.is_working);
@@ -158,14 +173,14 @@ fn all_say(device: Device, changes: &[Change]) -> Says {
     if let Some(bell) = &bell {
         assert_eq!(bell.state, row.state, "{}: {}", bell.what, row.says);
     }
-    let is_an_account = index.threads[&child].status.needs == Some(Needs::SignIn);
+    let is_an_account = index.threads[&solo].status.needs == Some(Needs::SignIn);
     let rings = row.state.is_for_you() && !is_an_account;
     assert_eq!(rings, bell.is_some(), "{}", row.says);
     Says {
         sidebar: row.says,
         detail: row.detail,
         bell: bell.map(|bell| bell.what).unwrap_or_default(),
-        agents: tools::state(&index.threads[&child]),
+        agents: tools::state(&index.threads[&solo]),
     }
 }
 

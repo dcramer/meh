@@ -54,8 +54,7 @@ through the gateway across restarts and offline gaps. What happens next depends 
 **If the parent is idle and delegated that work**, the worker wakes it automatically once its active subthreads finish, or right
 away if one fails or asks a question the parent can answer.
 
-**If a subthread ran on a follow-up you sent directly**, the notice queues for the parent's next turn without starting one on its own, and meh
-marks the subthread unread so you notice it.
+**If a subthread ran on a follow-up you sent directly**, the notice queues for the parent's next turn without starting one on its own.
 
 A parent can answer a direct subthread's ordinary questions with `thread_answer`, stop or archive a descendant, or take over an
 existing open thread you ask it to coordinate with `thread_adopt`. Requests that only a person should answer, such as a

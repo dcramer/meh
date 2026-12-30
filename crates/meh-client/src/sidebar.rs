@@ -265,7 +265,10 @@ fn is_family_older(
         if showing.is_put_away(id, listed) {
             continue;
         }
-        if listed.summary.pinned || (id != top && showing.state(id, listed).is_for_you()) {
+        if listed.summary.pinned
+            || (id != top
+                && (showing.state(id, listed) == State::NeedsYou || showing.unsent.contains(&id)))
+        {
             return false;
         }
         let member_since = listed
@@ -519,7 +522,11 @@ pub fn unread(index: &Index) -> Vec<ThreadId> {
     let threads = index.threads.iter();
     let mut unread: Vec<_> = threads
         .filter(|(_, listed)| crate::spaces::is_shown(index, listed.target))
-        .filter(|(_, listed)| listed.summary.archived.is_none() && listed.status.is_unread)
+        .filter(|(_, listed)| {
+            listed.summary.parent.is_none()
+                && listed.summary.archived.is_none()
+                && listed.status.is_unread
+        })
         .map(|(&id, listed)| (listed.summary.last_active_ms, id))
         .collect();
     unread.sort();
@@ -546,6 +553,9 @@ pub enum Marks {
 impl Marks {
     pub fn of(listed: &Listed) -> Option<Self> {
         let summary = &listed.summary;
+        if summary.parent.is_some() {
+            return None;
+        }
         if summary.unread.is_some() {
             return Some(Self::Read);
         }
@@ -1486,17 +1496,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn family_stays_in_recent_for_unread_or_recently_read_subthread() {
+    fn family_stays_in_recent_for_recently_read_or_pinned_subthread_but_not_stale_unread() {
         let hour = 60 * 60 * 1000;
         let day = 24 * hour;
         let now = 20 * day;
         let mut bench = Bench::new();
 
-        let unread_parent = bench.thread("Has unread child", |s| {
+        let stale_unread_parent = bench.thread("Has stale unread child", |s| {
             s.last_active_ms = now - 3 * day;
         });
-        bench.thread("Unread child", |s| {
-            s.parent = Some(unread_parent);
+        bench.thread("Stale unread child", |s| {
+            s.parent = Some(stale_unread_parent);
             s.last_active_ms = now - 3 * day;
             s.unread = Some(1);
         });
@@ -1545,17 +1555,17 @@ pub(crate) mod tests {
                 "recent",
                 "  Has pinned child 3d",
                 "  Has freshly read child 3d",
-                "  Has unread child 3d",
                 "other",
                 "  Has archived child 3d",
+                "  Has stale unread child 3d",
             ]
         );
-        let unread_row = shown[0]
+        let stale_row = shown[1]
             .rows
             .iter()
-            .find(|row| row.thread == unread_parent)
+            .find(|row| row.thread == stale_unread_parent)
             .unwrap();
-        assert_eq!(unread_row.state, State::Quiet);
+        assert_eq!(stale_row.state, State::Quiet);
     }
 
     #[test]
@@ -2086,6 +2096,48 @@ pub(crate) mod tests {
         assert_eq!(
             lines(&sections(&bench.index, &showing, 0)),
             ["spaces", "  Launch", "recent", "  songs-of-syx"]
+        );
+    }
+
+    #[test]
+    fn subthreads_never_offer_mark_as_unread() {
+        let mut bench = Bench::new();
+        let parent = bench.thread("Parent", |_| {});
+        let child = bench.thread("Child", |s| s.parent = Some(parent));
+        assert_eq!(
+            Marks::of(&bench.index.threads[&parent]),
+            Some(Marks::Unread)
+        );
+        assert_eq!(Marks::of(&bench.index.threads[&child]), None);
+
+        let older_gateway_child = bench.index.threads.get_mut(&child).unwrap();
+        older_gateway_child.summary.unread = Some(1);
+        older_gateway_child.status.is_unread = true;
+        older_gateway_child.status.is = State::Unread;
+        assert_eq!(unread(&bench.index), []);
+        let day = 24 * 60 * 60 * 1000;
+        let now = 20 * day;
+        bench
+            .index
+            .threads
+            .get_mut(&parent)
+            .unwrap()
+            .summary
+            .last_active_ms = now - 3 * day;
+        bench
+            .index
+            .threads
+            .get_mut(&child)
+            .unwrap()
+            .summary
+            .last_active_ms = now - 3 * day;
+        let showing = Showing {
+            other_expanded: true,
+            ..Showing::default()
+        };
+        assert_eq!(
+            lines(&sections(&bench.index, &showing, now)),
+            ["other", "  Parent 3d"]
         );
     }
 }

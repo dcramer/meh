@@ -849,12 +849,13 @@ impl Actor {
                 })?;
             }
             Command::Read(_) => {}
-            Command::Unread(because) => {
+            Command::Unread(because) if self.summary.parent.is_none() => {
                 self.log(EventKind::Unread {
                     unread: true,
                     because,
                 })?;
             }
+            Command::Unread(_) => {}
             Command::Archive(why) => self.archive(why, None).await?,
             Command::ArchiveAsThread(from) => self.archive_as_thread(from).await?,
             Command::Expire { archived_at_ms } => self.expire(archived_at_ms).await?,

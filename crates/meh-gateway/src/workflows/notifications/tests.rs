@@ -508,7 +508,10 @@ fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
         0,
         "subthread finishing stays silent"
     );
-    assert!(gateway.index().notifications.unread.contains_key(&child));
+    assert!(
+        !gateway.index().notifications.unread.contains_key(&child),
+        "subthread finishing never becomes unread"
+    );
 
     apply(&mut summary, EventKind::TurnStarted);
     apply(
@@ -532,6 +535,10 @@ fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
         0,
         "subthread failure reports to its parent instead of ringing"
     );
+    assert!(
+        !gateway.index().notifications.unread.contains_key(&child),
+        "subthread failure never becomes unread"
+    );
 
     apply(&mut summary, EventKind::TurnStarted);
     apply(
@@ -550,6 +557,7 @@ fn subthreads_ring_only_when_directly_blocked_and_held_writes_stay_quiet() {
         1,
         "a subthread directly blocked on you rings"
     );
+    assert!(gateway.index().notifications.unread.contains_key(&child));
 
     let mut parent = gateway
         .index()
@@ -739,4 +747,124 @@ fn a_space_rings_in_an_app_that_shows_it() {
     assert!(rings_in().is_empty());
     assert!(due().pushes.is_empty());
     assert!(gateway.index().spaces.contains_key(&space));
+}
+
+#[test]
+fn pre_upgrade_unread_subthread_notifications_are_cleared_on_restart() {
+    use meh_link::api::notifications::Happened;
+    use meh_proto::event::Archived;
+
+    let home = Home::new();
+    let now = now_ms();
+    let [shown_sub, pending_sub, archived_sub, blocked_sub] =
+        [21, 22, 23, 24].map(ThreadId::made_at);
+    let make_child = |title: &str, archived: Option<Archived>| {
+        let mut s = meh_testing::thread_summary(title, ProfileId::made_at(1), now);
+        s.parent = Some(home.thread);
+        s.archived = archived;
+        s.archived_at_ms = archived.map(|_| now);
+        s
+    };
+    home.says(shown_sub, make_child("Shown", None)).unwrap();
+    home.says(pending_sub, make_child("Pending", None)).unwrap();
+    home.says(archived_sub, make_child("Merged", Some(Archived::Merged)))
+        .unwrap();
+    home.says(blocked_sub, make_child("Blocked", None)).unwrap();
+
+    let insert =
+        |tx: &crate::base::Tx, thread: ThreadId, id: &str, came_ms: u64, what: Happened| {
+            let row = serde_json::json!({
+                "is": {
+                    "id": id,
+                    "thread": thread,
+                    "at_ms": now,
+                    "came_ms": came_ms,
+                    "read_ms": null,
+                    "what": what,
+                },
+                "rang": false,
+            });
+            tx.execute(
+                "INSERT INTO notifications (id, thread, at_ms, is_read, row)
+             VALUES (?1, ?2, ?3, 0, ?4)",
+                rusqlite::params![id, thread.to_string(), now.cast_signed(), row.to_string()],
+            )
+            .unwrap();
+        };
+    home.bench
+        .gateway
+        .with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                insert(
+                    step.tx(),
+                    home.thread,
+                    "root-fin",
+                    now - 10,
+                    Happened::Finished,
+                );
+                insert(
+                    step.tx(),
+                    shown_sub,
+                    "sub-shown",
+                    now - 10,
+                    Happened::Finished,
+                );
+                insert(
+                    step.tx(),
+                    pending_sub,
+                    "sub-pending",
+                    now + 5 * MINUTE_MS,
+                    Happened::Finished,
+                );
+                insert(
+                    step.tx(),
+                    archived_sub,
+                    "sub-merged",
+                    now - 10,
+                    Happened::Archived {
+                        why: Archived::Merged,
+                        pr: Some(7),
+                    },
+                );
+                insert(
+                    step.tx(),
+                    blocked_sub,
+                    "sub-needs",
+                    now - 10,
+                    Happened::NeedsYou {
+                        text: "Which?".into(),
+                        sign_in: false,
+                    },
+                );
+                Ok(())
+            })
+        })
+        .unwrap();
+
+    let again = home.bench.opened_again();
+    let unread: std::collections::BTreeSet<_> =
+        again.index().notifications.unread.keys().copied().collect();
+    assert_eq!(
+        unread,
+        std::collections::BTreeSet::from([home.thread, blocked_sub]),
+        "only top-level unread and subthread NeedsYou remain unread after restart"
+    );
+
+    let caller = again.lets_in(home.laptop.id, &[Scope::Admin]).unwrap();
+    let page = at_once(list_notifications(
+        again.clone(),
+        caller,
+        ListNotifications::default(),
+    ))
+    .unwrap();
+    let history: std::collections::BTreeMap<_, _> = page
+        .items
+        .into_iter()
+        .map(|is| (is.id, is.read_ms.is_some()))
+        .collect();
+    assert_eq!(history.get("sub-shown"), Some(&true));
+    assert_eq!(history.get("sub-merged"), Some(&true));
+    assert_eq!(history.get("sub-pending"), None);
+    assert_eq!(history.get("sub-needs"), Some(&false));
+    assert_eq!(history.get("root-fin"), Some(&false));
 }

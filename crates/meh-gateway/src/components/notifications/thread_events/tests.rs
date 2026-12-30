@@ -255,17 +255,95 @@ fn reading_the_thread_reads_it() {
 }
 
 #[test]
-fn what_you_archived_is_read_and_what_went_along_by_itself_isnt() {
-    let archived = |why, is_put_away_by_you| {
+fn archiving_a_thread_reads_its_notification() {
+    let archived = |why| {
         let mut bench = Bench::new();
         bench.turn(TurnEnd::Finished);
-        bench.around.is_put_away_by_you = is_put_away_by_you;
         bench.hears(EventKind::archived(why));
         bench.row.is_some()
     };
-    assert!(!archived(Archived::ByHand, true));
-    assert!(!archived(Archived::WithParent, true));
-    assert!(archived(Archived::WithParent, false));
+    assert!(!archived(Archived::ByHand));
+    assert!(!archived(Archived::WithParent));
+}
+
+#[test]
+fn subthreads_only_notify_when_they_need_you() {
+    let mut bench = Bench::new();
+    bench
+        .listed
+        .changes(|summary| summary.parent = Some(ThreadId::made_at(9)));
+
+    bench.at(MINUTE).turn(TurnEnd::Finished);
+    assert!(bench.row.is_none());
+
+    bench.at(2 * MINUTE).hears(EventKind::Unread {
+        unread: true,
+        because: None,
+    });
+    assert!(bench.row.is_none());
+
+    let error = "boom".into();
+    bench.at(3 * MINUTE).turn(TurnEnd::Failed { error });
+    assert!(bench.row.is_none());
+
+    let before = bench.listed.clone();
+    bench.listed.changes(|summary| summary.unread = Some(99));
+    bench.at(4 * MINUTE).reported(Some(&before));
+    assert!(
+        bench.row.is_none(),
+        "stale unread from an older worker never notifies on a subthread"
+    );
+
+    let question = QuestionId::made_at(1);
+    bench
+        .at(5 * MINUTE)
+        .hears(EventKind::TurnStarted)
+        .hears(asked(question));
+    assert!(bench.what().needs_you());
+
+    bench.at(6 * MINUTE).hears(EventKind::Answered {
+        id: question,
+        answer: "yes".into(),
+        device: DeviceId::made_at(1),
+        queued: false,
+        from: None,
+    });
+    assert!(bench.row.is_none());
+
+    bench
+        .at(7 * MINUTE)
+        .hears(merged())
+        .hears(EventKind::archived(Archived::Merged));
+    assert!(
+        bench.row.is_none(),
+        "auto-archiving a merged subthread does not create an unread entry"
+    );
+
+    let mut adopted = Bench::new();
+    adopted.at(MINUTE).turn(TurnEnd::Finished);
+    assert!(adopted.row.is_some());
+    adopted.hears(EventKind::ParentChanged {
+        parent: Some(meh_proto::event::Sender {
+            thread: ThreadId::made_at(9),
+            title: "Parent".into(),
+        }),
+    });
+    assert!(adopted.row.is_none());
+    assert_eq!(adopted.read, [Happened::Finished]);
+
+    let mut legacy = Bench::new();
+    legacy.listed.changes(|summary| {
+        summary.parent = Some(ThreadId::made_at(9));
+        summary.unread = Some(4);
+        summary.unread_because = Some("old".into());
+    });
+    legacy
+        .at(8 * MINUTE)
+        .hears(EventKind::ParentChanged { parent: None });
+    assert!(
+        legacy.row.is_none(),
+        "detaching a pre-upgrade subthread never resurrects a stale unread notification"
+    );
 }
 
 #[test]

@@ -848,3 +848,24 @@ async fn an_older_device_drops_ambient_open_file_reply_instead_of_refusing() {
     home.near.answers(&home.gateway, order, &Value::Null);
     sent.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn marking_a_subthread_unread_is_a_no_op() {
+    let mut home = Home::new();
+    let parent = ThreadId::made_at(99);
+    let mut sub = home.its();
+    sub.parent = Some(parent);
+    home.has(&home.near, &[(home.start.id, sub)]);
+    home.marks_unread().await.unwrap();
+    assert_eq!(home.unread(), None);
+    assert!(home.near.wasnt_asked(is_told(ThreadCommand::Unread)));
+    assert!(
+        !home
+            .gateway
+            .index()
+            .notifications
+            .unread
+            .contains_key(&home.start.id)
+    );
+    assert!(ThreadCommand::Unread.is_too_late(&home.listed().summary));
+}

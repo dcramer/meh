@@ -686,25 +686,17 @@ async fn a_subthread_deleted_on_another_device_was_stopped() {
 }
 
 #[tokio::test]
-async fn a_subthread_that_ends_keeps_the_reason_you_should_look() {
+async fn a_subthread_is_never_marked_unread() {
     let its = Family::new().await;
+    let is_unread = || its.worker().summary(its.child).unwrap().unread.is_some();
     let why = "maria asked for changes on #65.".to_owned();
-    let noted = its.worker().unread_because(its.child, why.clone());
-    noted.await.unwrap();
+    its.worker().unread_because(its.child, why).await.unwrap();
     its.ends().await;
     its.simulation.settles().await;
     let summary = its.worker().summary(its.child).unwrap();
-    assert!(summary.is_unread());
-    assert_eq!(summary.unread_because, Some(why));
-}
-
-#[tokio::test]
-async fn a_subthread_is_unread_if_its_parent_rests_and_doesnt_wait_for_it() {
-    let its = Family::new().await;
-    let is_unread = || its.worker().summary(its.child).unwrap().unread.is_some();
-    its.ends().await;
-    its.simulation.settles().await;
-    assert!(is_unread());
+    assert!(!summary.is_unread());
+    assert_eq!(summary.unread, None);
+    assert_eq!(summary.unread_because, None);
 
     let wait = wait_for(Awaited::Threads {
         threads: vec![its.child],
@@ -713,7 +705,7 @@ async fn a_subthread_is_unread_if_its_parent_rests_and_doesnt_wait_for_it() {
     its.worker().wait(its.parent, wait).await.unwrap();
     its.ends().await;
     its.simulation.until_delivered(its.parent, 2).await;
-    assert!(!is_unread(), "its parent waited for it");
+    assert!(!is_unread());
 
     its.simulation.tell(LOCAL_DEVICE, its.child, "go on").await;
     its.ends().await;
@@ -721,5 +713,5 @@ async fn a_subthread_is_unread_if_its_parent_rests_and_doesnt_wait_for_it() {
         .ends(LOCAL_DEVICE, its.parent, "Parent")
         .await;
     its.simulation.settles().await;
-    assert!(!is_unread(), "its parent was at work");
+    assert!(!is_unread());
 }

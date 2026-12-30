@@ -101,7 +101,8 @@ impl Actor {
             change.and(changes(decided));
         }
         let says_it_waits = self.says_it_waits(&change, &self.local.hold);
-        let asks_you = asks_you.filter(|_| says_it_waits.is_none());
+        let asks_you =
+            asks_you.filter(|_| says_it_waits.is_none() && self.summary.parent.is_none());
         let unread = asks_you.map(|because| EventKind::Unread {
             unread: true,
             because: Some(because),

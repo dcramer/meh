@@ -490,11 +490,17 @@ async fn an_agent_starts_threads_in_another_project_of_its_group() {
     meh_testing::until(has_moved, |has_moved| *has_moved).await;
     let beside = called(&two.own, "Beside");
     settled(two.own.worker()).await;
+    let before = two.own.worker().summary(beside).unwrap().seq;
     let heard = told().await;
     two.remote.send(beside, "Once more").await.unwrap();
-    let is_unread = async || two.own.worker().summary(beside).unwrap().unread.is_some();
-    meh_testing::until(is_unread, |is_unread| *is_unread).await;
-    assert_eq!(told().await, heard, "only the person hears of it now");
+    let is_done = async || {
+        let summary = two.own.worker().summary(beside).unwrap();
+        let sent = two.own.worker().letters().unwrap().next.is_empty();
+        summary.seq > before && !summary.goes_on_by_itself() && sent
+    };
+    meh_testing::until(is_done, |done| *done).await;
+    assert_eq!(two.own.worker().summary(beside).unwrap().unread, None);
+    assert_eq!(told().await, heard, "parent in another group does not hear");
     assert_eq!(
         serde_json::from_str::<Value>(&use_tool("thread_list", json!({})).await.unwrap()).unwrap(),
         json!({"threads": [], "total": 0})

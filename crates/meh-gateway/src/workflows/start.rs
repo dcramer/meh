@@ -74,6 +74,7 @@ pub fn settle(core: &mut Core) {
             step.edit(|_| Ok(()))?;
         }
         forget_files_without_request(step.tx())?;
+        notifications::settle_subthreads(step)?;
         exports::forget(step)
     });
     if let Err(error) = settled {

@@ -56,7 +56,8 @@ fn newest(thread: ThreadId, listed: &Listed) -> Option<Newest> {
         })
     };
     if let Some(why) = summary.archived {
-        let is_news = matches!(why, Archived::Merged | Archived::Closed);
+        let is_news =
+            summary.parent.is_none() && matches!(why, Archived::Merged | Archived::Closed);
         let at = summary.archived_at_ms.filter(|_| is_news)?;
         let pr = summary.stays_for().map(|pr| pr.number);
         return is(format!("archived-{at}"), at, Happened::Archived { why, pr });
@@ -72,14 +73,20 @@ fn newest(thread: ThreadId, listed: &Listed) -> Option<Newest> {
                 is(question.or(secret)?, since, needs_you(summary.said.clone()))
             }
             Needs::Message => {
-                let told = summary.unread_because.clone();
+                let told = summary
+                    .unread_because
+                    .as_ref()
+                    .filter(|_| summary.parent.is_none())
+                    .cloned();
                 let stuck = summary.stuck().map(|stuck| stuck.words().to_owned());
                 let text = stuck.or(told).or_else(|| status.held.map(waits_for_you));
                 is(format!("held-{since}"), since, needs_you(text))
             }
         };
     }
-    let over = summary.unread.filter(|_| status.is_unread)?;
+    let over = summary
+        .unread
+        .filter(|_| status.is_unread && summary.parent.is_none())?;
     let has_failed = status.went == Went::Failed;
     let error = summary.said.as_deref().filter(|_| has_failed);
     let why = summary.unread_because.as_deref();
@@ -112,7 +119,6 @@ pub(super) struct Around {
     pub(super) now_ms: u64,
     pub(super) is_away: bool,
     pub(super) is_put_back: bool,
-    pub(super) is_put_away_by_you: bool,
     pub(super) was_held_back: bool,
 }
 
@@ -126,11 +132,10 @@ pub(super) fn next(
     let summary = &listed.summary;
     let Some(new) = newest(thread, listed) else {
         let still_needs_you = row.is_some_and(|row| row.is.what.needs_you());
-        let goes_on_unread = summary.unread.is_some() && !still_needs_you;
-        let went_along =
-            summary.archived == Some(Archived::WithParent) && !around.is_put_away_by_you;
+        let goes_on_unread =
+            summary.parent.is_none() && summary.unread.is_some() && !still_needs_you;
         return match row {
-            Some(_) if !goes_on_unread && !went_along => Next::Read,
+            Some(_) if !goes_on_unread => Next::Read,
             _ => Next::Stay,
         };
     };

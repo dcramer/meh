@@ -1463,18 +1463,24 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
             .unwrap()
     };
     read(pinned_thread).await;
-    meh_testing::until(
-        async || {
-            remote
-                .local_device
-                .worker()
-                .summary(below_pinned)
-                .unwrap()
-                .unread
-        },
-        Option::is_none,
-    )
-    .await;
+    assert_eq!(
+        remote
+            .local_device
+            .worker()
+            .summary(below_pinned)
+            .unwrap()
+            .unread,
+        None
+    );
+    assert_eq!(
+        remote
+            .local_device
+            .worker()
+            .summary(below_unread)
+            .unwrap()
+            .unread,
+        None
+    );
     pin(true).await;
 
     let at_once = Archiving {
@@ -1483,14 +1489,6 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
     };
     let archived = || all.map(|id| remote.local_device.worker().summary(id).unwrap().archived);
     let unused = Some(Archived::Unused);
-    remote
-        .local_device
-        .archive_finished(|| at_once)
-        .await
-        .unwrap();
-    assert_eq!(archived(), [None, unused, None, None]);
-
-    read(below_unread).await;
     remote
         .local_device
         .archive_finished(|| at_once)

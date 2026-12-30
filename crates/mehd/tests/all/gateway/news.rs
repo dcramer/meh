@@ -311,7 +311,7 @@ async fn deleting_a_subthread_that_a_wait_is_for_is_told_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_subthread_on_another_device_is_unread_if_nobody_waits_for_it() {
+async fn a_subthread_on_another_device_is_never_marked_unread() {
     let mut apart = Apart::new().await;
     apart.links().await;
     let parent = apart.starts(&apart.there, "Parent", None).await;
@@ -319,9 +319,17 @@ async fn a_subthread_on_another_device_is_unread_if_nobody_waits_for_it() {
     let known = async || apart.net.gateway.index().threads[&parent].summary.clone();
     meh_testing::until(known, |its| its.seq > 2 && !its.goes_on_by_itself()).await;
     let child = apart.starts(&apart.here, "Child", Some(parent)).await;
-    let unread = async || apart.here.worker().summary(child).unwrap().unread;
-    meh_testing::until(unread, Option::is_some).await;
     apart.hears(&apart.there, parent, &["Child"]).await;
+    assert_eq!(apart.here.worker().summary(child).unwrap().unread, None);
+    assert!(
+        !apart
+            .net
+            .gateway
+            .index()
+            .notifications
+            .unread
+            .contains_key(&child)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

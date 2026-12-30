@@ -201,7 +201,7 @@ fn line(named: Named, is: &Notification, when: String) -> Option<Line> {
         when,
         state,
         can_read: state != State::Quiet && !needs_you,
-        can_put_back: state == State::Quiet && !needs_you,
+        can_put_back: state == State::Quiet && !needs_you && summary.parent.is_none(),
         can_restore: is_archived
             && !summary.has_expired()
             && matches!(is.what, Happened::Archived { .. }),
@@ -736,6 +736,15 @@ mod tests {
             lines[1].aloud(),
             "Fix the menus, unread, Finished, 1h",
             "the mark isn't only a colour"
+        );
+
+        let subthread = bench.thread("Helper", |s| s.parent = Some(done));
+        let mut read_sub = note(subthread, NOW - 2 * HOUR, Happened::Finished);
+        read_sub.read_ms = Some(NOW - HOUR);
+        let sub_line = line(Named::new(&bench.index, &NONE), &read_sub, "2h".into()).unwrap();
+        assert!(
+            !sub_line.can_put_back,
+            "subthreads cannot be marked unread from notification history"
         );
     }
 

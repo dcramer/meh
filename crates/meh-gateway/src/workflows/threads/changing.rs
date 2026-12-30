@@ -113,7 +113,11 @@ pub async fn mark_unread(gateway: Gateway, caller: Caller, asked: MarkUnread) ->
         let view = core.view();
         let device = where_it_runs(&view, thread)?;
         isnt_expired(&view, thread)?;
-        let is_archived = view.index().threads[&thread].summary.archived.is_some();
+        let summary = &view.index().threads[&thread].summary;
+        if summary.parent.is_some() {
+            return Ok(true);
+        }
+        let is_archived = summary.archived.is_some();
         if !is_archived && !view.is_linked(device) {
             return Ok(false);
         }

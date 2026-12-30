@@ -119,6 +119,31 @@ pub fn load(tx: &Tx, key: DeviceKey) -> Result<State> {
     })
 }
 
+pub fn settle_subthreads(step: &mut Step) -> Result<()> {
+    let now_ms = step.now_ms();
+    let threads = &step.index().threads;
+    let stale: Vec<_> = step
+        .mine::<State>()
+        .unread
+        .values()
+        .filter(|row| {
+            !row.is.what.needs_you()
+                && threads
+                    .get(&row.is.thread)
+                    .is_some_and(|listed| listed.summary.parent.is_some())
+        })
+        .map(|row| (row.is.thread, row.is.came_ms <= now_ms))
+        .collect();
+    for (thread, was_shown) in stale {
+        if was_shown {
+            keep_as_read(step, thread)?;
+        } else {
+            drop_or_read(step, thread)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn show(view: &mut View, now_ms: u64) {
     match view.read(|db| stored_values::load_all::<String, u64>(db, ValueKind::Notifications)) {
         Ok(kept) => {
@@ -175,11 +200,6 @@ impl<'a> Now<'a> {
         let parent = |id| self.get(id)?.1.summary.parent;
         let line = once(thread).chain(ancestors(thread, parent));
         line.filter_map(|id| self.get(id))
-    }
-
-    fn is_put_away_by_you(&self, thread: ThreadId) -> bool {
-        let mut line = self.and_above(thread);
-        line.any(|(_, its)| is_by_hand(its))
     }
 }
 
@@ -285,8 +305,7 @@ fn changed(step: &mut Step, turned: &[Turned], put_back: &BTreeSet<ThreadId>) ->
     for its in turned {
         let row = step.mine::<State>().unread.get(&its.thread);
         let row = row.filter(|_| !dropped.contains(&its.thread));
-        let is_put_away = now.is_put_away_by_you(its.thread);
-        has_changed(step, its, row, put_back.contains(&its.thread), is_put_away)?;
+        has_changed(step, its, row, put_back.contains(&its.thread))?;
     }
     Ok(())
 }
@@ -320,7 +339,6 @@ fn has_changed(
     turned: &Turned,
     row: Option<&Row>,
     is_put_back: bool,
-    is_put_away_by_you: bool,
 ) -> Result<()> {
     let (thread, before, after) = (turned.thread, turned.before.as_ref(), &turned.now);
     let (state, index, now_ms) = (step.mine::<State>(), step.index(), step.now_ms());
@@ -329,7 +347,6 @@ fn has_changed(
         now_ms,
         is_away: is_away(last_used_ms(state, index), now_ms),
         is_put_back,
-        is_put_away_by_you,
         was_held_back: false,
     };
     let asks_permission = index.waiting_permission(thread).is_some();
@@ -436,6 +453,9 @@ pub fn threads_of(step: &Step, ids: &[String]) -> Vec<ThreadId> {
 
 pub fn put_back(step: &mut Step, thread: ThreadId) -> Result<bool> {
     let listed = step.index().threads.get(&thread);
+    if listed.is_some_and(|listed| listed.summary.parent.is_some()) {
+        return Ok(true);
+    }
     if listed.is_none_or(|listed| listed.summary.archived.is_none()) {
         step.change(move |state: &mut State| {
             state.put_back.insert(thread);

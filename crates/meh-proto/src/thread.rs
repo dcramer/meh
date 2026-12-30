@@ -285,7 +285,11 @@ impl Summary {
             EventKind::Created { .. } => return Err(ApplyError::NotCreated),
             EventKind::Renamed { title } => self.title.clone_from(title),
             EventKind::ParentChanged { parent } => {
+                let was_subthread = self.parent.is_some();
                 self.parent = parent.as_ref().map(|parent| parent.thread);
+                if self.parent.is_some() || was_subthread {
+                    self.read();
+                }
             }
             EventKind::Shown { .. } | EventKind::ScreenUsed { .. } => {
                 self.last_shown = Some(event.seq);
@@ -420,7 +424,8 @@ impl Summary {
             EventKind::Unread {
                 unread: true,
                 because,
-            } => self.is_unread_from(event.seq, because.clone()),
+            } if self.parent.is_none() => self.is_unread_from(event.seq, because.clone()),
+            EventKind::Unread { unread: true, .. } => {}
             EventKind::Unread { unread: false, .. } => self.read(),
             EventKind::Trying { folder, agreed } => {
                 let before = self.trying.take();
@@ -1183,6 +1188,48 @@ mod tests {
         log.0.parent = Some(ThreadId::made_at(1));
         log.push(finished(TurnEnd::Finished));
         assert!(!log.0.is_unread());
+        log.push(EventKind::Unread {
+            unread: true,
+            because: Some("why".into()),
+        });
+        assert!(!log.0.is_unread());
+        assert_eq!(log.0.unread, None);
+        assert_eq!(log.0.unread_because, None);
+
+        let mut adopted = Log::new();
+        adopted.push(finished(TurnEnd::Finished));
+        assert!(adopted.0.is_unread());
+        adopted.push(EventKind::ParentChanged {
+            parent: Some(Sender {
+                thread: ThreadId::made_at(1),
+                title: "Parent".into(),
+            }),
+        });
+        assert!(!adopted.0.is_unread());
+        assert_eq!(adopted.0.unread, None);
+        adopted.push(EventKind::ParentChanged { parent: None });
+        assert!(
+            !adopted.0.is_unread(),
+            "detaching does not resurrect old unread state"
+        );
+
+        let mut legacy = Log::new();
+        legacy.0.parent = Some(ThreadId::made_at(1));
+        legacy.0.unread = Some(3);
+        legacy.0.unread_because = Some("old".into());
+        legacy.push(EventKind::ParentChanged { parent: None });
+        assert!(!legacy.0.is_unread());
+        assert_eq!(legacy.0.unread, None);
+        assert_eq!(legacy.0.unread_because, None);
+
+        let mut top_level = Log::new();
+        top_level.push(finished(TurnEnd::Finished));
+        assert!(top_level.0.is_unread());
+        top_level.push(EventKind::ParentChanged { parent: None });
+        assert!(
+            top_level.0.is_unread(),
+            "a no-op parent change on a top-level thread preserves unread"
+        );
     }
 
     #[test]

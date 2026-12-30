@@ -43,7 +43,7 @@ fn due(summary: &Summary, kept_ms: u64, rules: &Archiving, now_ms: u64) -> Optio
     let unused = idle.min(now_ms.saturating_sub(kept_ms));
     let has_open = summary.open_pull_requests().next().is_some();
     let is_due = rules.unused_after_ms.is_some_and(|after| unused >= after);
-    (is_due && !has_open && summary.unread.is_none()).then_some(Archived::Unused)
+    (is_due && !has_open && !summary.is_unread()).then_some(Archived::Unused)
 }
 
 fn stale(summary: &Summary, kept_ms: u64, now_ms: u64) -> bool {
@@ -317,7 +317,7 @@ pub mod tests {
             let unused = Some(Archived::Unused);
             assert_eq!(due(&its, 0, &like_others, month), unused);
             its.unread = Some(1);
-            assert_eq!(due(&its, 0, &like_others, month), None);
+            assert_eq!(due(&its, 0, &like_others, month), unused);
         }
         let never = Archiving {
             completed_after_ms: None,
@@ -455,7 +455,11 @@ pub mod tests {
         assert_eq!(unread(thread(None)), None, "its answer is all there is");
         assert_eq!(unread(thread(Some(PrState::Merged))), None);
         assert_eq!(unread(thread(Some(PrState::Closed))), None);
-        assert_eq!(unread(subthread(None)), None, "its answer is all there is");
+        assert_eq!(
+            unread(subthread(None)),
+            Some(Archived::Unused),
+            "subthreads are never unread"
+        );
         assert_eq!(
             unread(subthread(Some(PrState::Merged))),
             Some(Archived::Merged)
@@ -517,6 +521,13 @@ pub mod tests {
         assert_eq!(leaves(&all, space, HOUR), None);
         assert_eq!(leaves(&all, space, month), None);
         assert_eq!(leaves_after(&all[&space].summary, &rules), None);
+        let mut stale_unread_child = all[&child].summary.clone();
+        stale_unread_child.pr = None;
+        stale_unread_child.unread = Some(1);
+        assert_eq!(
+            leaves_in(&all, child, &stale_unread_child, 0, &rules, month),
+            Some(Archived::Unused)
+        );
     }
 
     #[test]

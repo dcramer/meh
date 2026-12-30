@@ -198,7 +198,7 @@ impl Summary {
     }
 
     pub fn is_unread(&self) -> bool {
-        let is_news = self.unread.is_some() && self.archived.is_none();
+        let is_news = self.parent.is_none() && self.unread.is_some() && self.archived.is_none();
         is_news
             && match self.mark() {
                 Mark::Idle | Mark::Done | Mark::Failed => true,

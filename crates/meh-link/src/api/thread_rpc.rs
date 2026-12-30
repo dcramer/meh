@@ -180,7 +180,9 @@ impl ThreadCommand {
                 })
             }
             Self::Unread => {
-                let is_new = summary.unread.is_none() && summary.archived.is_none();
+                let is_new = summary.parent.is_none()
+                    && summary.unread.is_none()
+                    && summary.archived.is_none();
                 is_new.then_some(EventKind::Unread {
                     unread: true,
                     because: None,
@@ -248,7 +250,7 @@ impl ThreadCommand {
                 let now = summary.pause().map(|pause| pause.until_ms);
                 now.is_none() || until_ms.is_some() && now != *until_ms
             }
-            Self::Unread => summary.archived.is_some(),
+            Self::Unread => summary.archived.is_some() || summary.parent.is_some(),
             Self::EditGoal { goal, .. } | Self::ResumeGoal { goal } => !summary.has_the_goal(*goal),
             _ => false,
         }

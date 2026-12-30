@@ -198,7 +198,7 @@ pub struct Letters {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Told {
-    Here { parent: ThreadId, is_for_you: bool },
+    Here { parent: ThreadId },
     Elsewhere,
 }
 
@@ -419,17 +419,16 @@ pub fn tell_of_deleting(db: &Connection, thread: ThreadId) -> Result<Option<Told
 
 fn tell(db: &Connection, parent: ThreadId, finished: Finished) -> Result<Option<Told>> {
     let elsewhere = elsewhere(db, finished.thread, parent)?;
-    let own = match elsewhere {
-        Some(_) => None,
-        None => read_summary(db, parent)?,
+    let has_parent = match elsewhere {
+        Some(_) => false,
+        None => read_summary(db, parent)?.is_some(),
     };
-    let Some(own) = own else {
+    if !has_parent {
         send(db, finished.from(elsewhere))?;
         return Ok(Some(Told::Elsewhere));
-    };
-    let is_for_you = subthread_summary::is_for_you(&finished, &own);
+    }
     put_news(db, finished, None)?;
-    Ok(Some(Told::Here { parent, is_for_you }))
+    Ok(Some(Told::Here { parent }))
 }
 
 fn elsewhere(db: &Connection, thread: ThreadId, parent: ThreadId) -> Result<Option<ThreadTarget>> {

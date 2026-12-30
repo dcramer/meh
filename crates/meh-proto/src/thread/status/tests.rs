@@ -354,3 +354,19 @@ fn a_thread_that_asks_for_permission_needs_you_until_you_said_yes() {
         }
     }
 }
+
+#[test]
+fn subthreads_are_never_unread_even_with_stale_unread_markers() {
+    let mut summary = idle();
+    summary.parent = Some(crate::id::ThreadId::made_at(9));
+    summary.unread = Some(4);
+    let quiet = Status::of(&summary, HERE);
+    assert_eq!((quiet.is, quiet.is_unread), (Quiet, false));
+
+    summary.failed = true;
+    let failed = Status::of(&summary, HERE);
+    assert_eq!(
+        (failed.is, failed.went, failed.is_unread),
+        (Quiet, Went::Failed, false)
+    );
+}
