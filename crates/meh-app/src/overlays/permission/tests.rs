@@ -671,21 +671,48 @@ fn reading_one_keeps_the_ticks_and_the_place_and_is_no_yes() {
                     assert!(list(shell).is_none(), "Enter does nothing here");
                     shell.turn_open_skill_on(window, cx);
                     match way {
-                        "button" => shell.dismiss(window, cx),
-                        "page" => shell.a_page_was_pressed(window, cx),
+                        "button" => {
+                            shell.dismiss(window, cx);
+                        }
+                        "page" => {
+                            shell.a_page_was_pressed(window, cx);
+                        }
                         _ => {}
                     }
                 });
                 match way {
-                    "escape" => its.presses("escape", cx).await,
-                    "beside" => its.is_sent(click_beside(), cx).await,
-                    _ => draws(2, window, cx).await,
+                    "escape" => {
+                        let pressed = Keystroke::parse("escape").unwrap();
+                        its.does(cx, |shell, _, _| {
+                            shell
+                                .prompt_enter_guard
+                                .release_enter(Instant::now().checked_sub(READ).unwrap());
+                        });
+                        window
+                            .update(cx, |_, window, cx| window.dispatch_keystroke(pressed, cx))
+                            .unwrap();
+                    }
+                    "beside" => {
+                        window
+                            .update(cx, |_, window, cx| {
+                                window.dispatch_event(click_beside(), cx)
+                            })
+                            .unwrap();
+                    }
+                    _ => {}
                 }
+                its.does(cx, |shell, _, _| {
+                    assert!(list(shell).is_some(), "{way}");
+                    assert!(
+                        shell.blocks_prompt_enter(),
+                        "Enter may still be down ({way})"
+                    );
+                });
+                draws(2, window, cx).await;
                 its.does(cx, |shell, _, _| {
                     let list = list(shell).expect(way);
                     assert_eq!(list.scroll.offset(), place, "{way}");
                     assert_eq!(leaves_out(shell), ["changelog"], "{way}");
-                    assert!(shell.blocks_prompt_enter(), "Enter may still be down");
                 });
                 let stage = its.row(permission, cx).unwrap().stage;
                 assert_eq!(stage, PermissionStage::Waiting, "{way}");
