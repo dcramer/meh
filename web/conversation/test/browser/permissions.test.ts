@@ -54,7 +54,7 @@ test("a request keeps the keyboard as it changes, and is said once", async () =>
   await tell([]);
   assert.equal(await tab.run("return !!document.querySelector('.permission')"), false);
   await tell(scene.permissions!);
-  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.permission button')].map((button) => button.hidden)"), [false, false]);
+  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.permission button')].filter((button) => !button.hidden).map((button) => button.textContent)"), ["Not now", "Review"]);
 });
 
 test("a declined request is said once it says so, and not in another thread", async () => {
