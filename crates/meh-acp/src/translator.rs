@@ -2,7 +2,11 @@ mod response_timing;
 
 use crate::protocol::SIGN_IN_NEEDED;
 use meh_harness::{
-    Output, rpc::RpcError, shown, shows_itself, thinking_summary::ThoughtLine, within,
+    Output,
+    rpc::{INTERNAL, RpcError},
+    shown, shows_itself,
+    thinking_summary::ThoughtLine,
+    within,
 };
 use meh_proto::{
     content::Block,
@@ -51,6 +55,7 @@ pub struct TranslatorConfig {
     pub agent_name: String,
     pub mcp_tool_parser: McpToolParser,
     pub parse_pause_ms: Option<fn(&str) -> Option<u64>>,
+    pub parse_error_chunk: Option<fn(&str) -> Option<&str>>,
     pub hide_elicited_tool: Option<&'static str>,
     pub qualify_mcp_tool_name: bool,
     pub raw_input_path_keys: &'static [&'static str],
@@ -64,6 +69,7 @@ impl TranslatorConfig {
             agent_name: agent_name.into(),
             mcp_tool_parser: default_mcp_tool_parser(servers),
             parse_pause_ms: None,
+            parse_error_chunk: None,
             hide_elicited_tool: None,
             qualify_mcp_tool_name: true,
             raw_input_path_keys: &["Path", "path"],
@@ -77,6 +83,11 @@ struct Said {
     by: Option<String>,
     id: MessageId,
     text: String,
+}
+
+struct ErrorChunk {
+    update: Value,
+    error: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +137,7 @@ pub struct Translator {
     folder: PathBuf,
     config: TranslatorConfig,
     said: Option<Said>,
+    error_chunk: Option<ErrorChunk>,
     thought: ThoughtLine,
     calls: HashMap<String, Map<String, Value>>,
     elicited_calls: HashSet<String>,
@@ -146,6 +158,7 @@ impl Translator {
             folder: folder.into(),
             config,
             said: None,
+            error_chunk: None,
             thought: ThoughtLine::default(),
             calls: HashMap::new(),
             elicited_calls: HashSet::new(),
@@ -181,10 +194,41 @@ impl Translator {
     }
 
     pub fn update(&mut self, update: &Value, now_ms: u64) -> Vec<Output> {
+        let mut outputs = match update["sessionUpdate"].as_str() {
+            Some(
+                "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update",
+            ) => self.release_error_chunk(now_ms),
+            _ => vec![],
+        };
+        outputs.extend(self.translate(update, now_ms));
+        outputs
+    }
+
+    fn release_error_chunk(&mut self, now_ms: u64) -> Vec<Output> {
+        let held = self.error_chunk.take();
+        held.map_or_else(Vec::new, |held| self.chunk(&held.update, now_ms))
+    }
+
+    fn hold_error_chunk(&mut self, update: &Value) -> bool {
+        let text = update["content"]["text"].as_str();
+        let parse = self.config.parse_error_chunk;
+        let error = text.and_then(|text| parse?(text));
+        self.error_chunk = error.map(|error| ErrorChunk {
+            update: update.clone(),
+            error: error.to_owned(),
+        });
+        self.error_chunk.is_some()
+    }
+
+    fn translate(&mut self, update: &Value, now_ms: u64) -> Vec<Output> {
         match update["sessionUpdate"].as_str() {
             Some("agent_message_chunk") => {
                 self.thought.clear();
                 let mut outputs = told(self.response_timing.writes());
+                if self.hold_error_chunk(update) {
+                    outputs.extend(self.finish_message());
+                    return outputs;
+                }
                 outputs.extend(self.chunk(update, now_ms));
                 outputs
             }
@@ -335,7 +379,8 @@ impl Translator {
     }
 
     pub fn is_gone(&mut self, now_ms: u64) -> Vec<Output> {
-        let mut outputs = self.finish_message();
+        let mut outputs = self.release_error_chunk(now_ms);
+        outputs.extend(self.finish_message());
         outputs.extend(told(self.response_timing.ends(true, now_ms)));
         outputs
     }
@@ -571,7 +616,12 @@ impl Translator {
         self.thought.clear();
         let mut outputs = self.finish_message();
         outputs.extend(self.leave_calls());
-        let end = std::mem::replace(&mut self.end, Ok(TurnEnd::Finished));
+        let mut end = std::mem::replace(&mut self.end, Ok(TurnEnd::Finished));
+        if let Some(ErrorChunk { error, .. }) = self.error_chunk.take()
+            && matches!(end, Ok(TurnEnd::Finished))
+        {
+            end = Err(RpcError::Refused(INTERNAL, error, Value::Null));
+        }
         let was_cut_off = was_stopped || end.is_err();
         outputs.extend(told(self.response_timing.ends(was_cut_off, now_ms)));
         if std::mem::take(&mut self.was_blocked) {

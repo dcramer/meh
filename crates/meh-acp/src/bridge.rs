@@ -758,6 +758,7 @@ async fn handle_start(
             agent_name: adapter.name().to_owned(),
             mcp_tool_parser: adapter.mcp_tool_parser(&start),
             parse_pause_ms: None,
+            parse_error_chunk: None,
             hide_elicited_tool: None,
             qualify_mcp_tool_name: true,
             raw_input_path_keys: &["Path", "path"],

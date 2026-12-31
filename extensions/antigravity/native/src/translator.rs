@@ -20,6 +20,7 @@ pub fn translator(folder: impl Into<PathBuf>) -> Translator {
             agent_name: "Antigravity".to_owned(),
             mcp_tool_parser: static_mcp_tool_parser(parse_prefixed_tool),
             parse_pause_ms: Some(resets_in),
+            parse_error_chunk: Some(error_in_chunk),
             hide_elicited_tool: Some("ask_question"),
             qualify_mcp_tool_name: false,
             raw_input_path_keys: &["Path"],
@@ -31,6 +32,10 @@ pub fn translator(folder: impl Into<PathBuf>) -> Translator {
             usage_update_splits_message: true,
         },
     )
+}
+
+fn error_in_chunk(text: &str) -> Option<&str> {
+    text.strip_prefix("\n⚠ ")?.strip_suffix('\n')
 }
 
 fn resets_in(error: &str) -> Option<u64> {
@@ -64,6 +69,7 @@ fn resets_in(error: &str) -> Option<u64> {
 mod tests {
     use super::*;
     use meh_harness::{Output, rpc::RpcError};
+    use meh_proto::content::Block;
     use meh_proto::event::{EventKind, Step, StepStatus, TurnEnd};
     use serde_json::{Value, json};
 
@@ -229,6 +235,58 @@ mod tests {
         ));
         assert_eq!(resets_in("Resets in 36m46s."), Some((36 * 60 + 46) * 1000));
         assert_eq!(resets_in("Resets in a while"), None);
+    }
+
+    #[test]
+    fn an_error_written_as_the_last_text_ends_the_turn_like_a_refusal() {
+        let chunk = |text: &str| {
+            json!({"sessionUpdate": "agent_message_chunk", "messageId": "step-1",
+                "content": {"type": "text", "text": text}})
+        };
+        let end = |texts: &[&str]| {
+            let mut agent = translator("/work/api");
+            let mut outputs = vec![];
+            for text in texts {
+                outputs.extend(agent.update(&chunk(text), NOW));
+            }
+            agent.reply(Ok(json!({"stopReason": "end_turn"})));
+            outputs.extend(agent.finish_message());
+            outputs.extend(agent.finish(false, NOW));
+            events(outputs)
+        };
+        let said = |event: &EventKind| match event {
+            EventKind::AgentMessage { content, .. } => content.clone(),
+            other => panic!("{other:?}"),
+        };
+        let quota = "\n⚠ Individual quota reached. Please upgrade your subscription to increase \
+                     your limits. Resets in 35h6m38s.\n";
+        let until = NOW + (35 * 3600 + 6 * 60 + 38) * 1000;
+
+        let ended = end(&["Started both.", quota]);
+        assert_eq!(said(&ended[0]), [Block::text("Started both.")]);
+        assert!(
+            matches!(&ended[1..], [
+                EventKind::Paused { until_ms, auto_resume: true, .. },
+                EventKind::TurnFinished { end: TurnEnd::Interrupted, .. },
+            ] if *until_ms == until),
+            "{ended:?}"
+        );
+        assert!(matches!(
+            &end(&["\n⚠ API key not valid.\n"])[..],
+            [EventKind::TurnFinished { end: TurnEnd::Failed { error }, .. }]
+                if error == "API key not valid."
+        ));
+
+        let went_on = end(&[quota, "Going on."]);
+        let text = format!("{}Going on.", quota.trim_start());
+        assert_eq!(said(&went_on[0]), [Block::text(text)]);
+        assert!(matches!(
+            &went_on[1..],
+            [EventKind::TurnFinished {
+                end: TurnEnd::Finished,
+                ..
+            }]
+        ));
     }
 
     #[test]

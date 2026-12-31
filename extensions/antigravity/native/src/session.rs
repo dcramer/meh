@@ -2284,6 +2284,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_limit_written_as_text_pauses_the_thread() {
+        let (session, mut outputs, mut agy) = started().await;
+        let (fix, any) = (says("Fix it."), choice("", None));
+        session.send(HANDOVER, &fix, &any).await.unwrap();
+        let first = agy.hears("session/prompt").await;
+        agy.writes("\n⚠ Individual quota reached. Resets in 10m.\n")
+            .await;
+        agy.answer(&first, json!({"stopReason": "end_turn"})).await;
+        let mut events = vec![];
+        while !matches!(events.last(), Some(EventKind::TurnFinished { .. })) {
+            if let Output::Event(event) = meh_testing::soon(outputs.recv()).await.unwrap() {
+                events.push(event);
+            }
+        }
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                EventKind::Paused {
+                    auto_resume: true,
+                    ..
+                }
+            )),
+            "{events:?}"
+        );
+        let wrote = |event: &EventKind| matches!(event, EventKind::AgentMessage { .. });
+        assert!(!events.iter().any(wrote), "{events:?}");
+        assert!(matches!(
+            events.last(),
+            Some(EventKind::TurnFinished {
+                end: TurnEnd::Interrupted,
+                ..
+            })
+        ));
+    }
+
+    #[tokio::test]
     async fn a_message_it_couldnt_take_yet_is_handed_back() {
         let (session, mut outputs, mut agy) = started().await;
         let (fix, any) = (says("Fix it."), choice("", None));
