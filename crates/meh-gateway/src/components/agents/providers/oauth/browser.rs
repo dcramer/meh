@@ -1,4 +1,4 @@
-use super::{MAX_ID, TokenReply, post_oauth};
+use super::http::{MAX_ID, TokenReply, post_oauth};
 use crate::{
     Result,
     shared::{

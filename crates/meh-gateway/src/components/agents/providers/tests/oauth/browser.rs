@@ -1,4 +1,4 @@
-use super::super::*;
+use super::super::super::*;
 use crate::{
     shared::access::Caller,
     test_harness::{Bench, Laptop, Worker, on_the_internet},
@@ -389,9 +389,9 @@ impl Office {
         }
     }
 
-    fn session(&self, key: KeyId) -> oauth::ProviderSession {
+    fn session(&self, key: KeyId) -> oauth::session::ProviderSession {
         let kept = self.bench.holds(&SecretId::ProviderSession { key });
-        oauth::ProviderSession::read(&kept.unwrap()).unwrap()
+        oauth::session::ProviderSession::read(&kept.unwrap()).unwrap()
     }
 
     fn account(&self, profile: ProfileId) -> Account {
@@ -419,7 +419,7 @@ impl Office {
             },
         };
         let gateway = self.bench.gateway.clone();
-        let added = super::super::super::adding::add(gateway, self.caller(), asked);
+        let added = super::super::super::super::adding::add(gateway, self.caller(), asked);
         soon(added).await
     }
 }

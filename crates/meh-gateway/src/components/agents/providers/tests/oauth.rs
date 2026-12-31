@@ -1,3 +1,5 @@
+mod browser;
+
 use super::super::*;
 use crate::{
     shared::access::Caller,
@@ -635,7 +637,7 @@ async fn provider_oauth_reactive_401_single_flight_refresh_and_invalid_grant_tod
             .unwrap()
             .reveal()
             .to_owned();
-        let mut session = oauth::ProviderSession::read(&raw).unwrap();
+        let mut session = oauth::session::ProviderSession::read(&raw).unwrap();
         session.tokens.as_mut().unwrap().ends_ms = now_ms().saturating_sub(1);
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             step.secrets().renew(&secret_id.to_string(), session.kept());
@@ -878,7 +880,7 @@ async fn provider_oauth_invalid_client_with_expired_access_emits_todo() {
     };
     let secret_id = SecretId::ProviderSession { key };
     let stored = office.bench.holds(&secret_id).unwrap();
-    let session = oauth::ProviderSession::read(&stored).unwrap();
+    let session = oauth::session::ProviderSession::read(&stored).unwrap();
     assert_eq!(session.tokens.as_ref().unwrap().lasts_ms, 10_000);
 
     office.bench.gateway.with(|core| {
