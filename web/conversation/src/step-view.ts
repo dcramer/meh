@@ -27,7 +27,7 @@ const openKey = ({ id }: PlacedStep) => `step ${id}`;
 
 type ShownStep = PlacedStep & { isGroup?: boolean };
 
-const holding = (id: string, subject: string, its: PlacedStep[]): ShownStep => ({ id, action: "other", subject, status: "done", seq: 0, workedMs: 0, began: null, took: null, pictures: [], its });
+const holding = (id: string, subject: string, its: PlacedStep[]): ShownStep => ({ id, action: "other", subject, status: "done", seq: 0, began: null, took: null, pictures: [], its });
 
 const shownSteps = ({ key, helper, name, steps }: ItemOf<"steps">): ShownStep[] => (helper === null ? steps : [holding(`${helper} from ${key}`, name, steps)]);
 

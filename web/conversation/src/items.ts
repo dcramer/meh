@@ -5,7 +5,7 @@ import { parse } from "./markdown.ts";
 import { closingWords, progressNotes } from "./progress-notes.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
-export type PlacedStep = Step & { seq: number; workedMs: number; began: number | null; took: number | null; cutOff?: boolean; pictures: Picture[]; its: PlacedStep[] };
+export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean; pictures: Picture[]; its: PlacedStep[] };
 export type PlacedWidget = { seq: number; widget: Widget };
 export type Answers = { question: string; device: Id | null };
 export type Result = { thread: Id; title: string; tookMs: number | null; end: SubthreadEnd; said: string; asks: boolean; isLatest: boolean; now: SubthreadNow | null; shown: Delivered | null };
@@ -35,7 +35,7 @@ export type Item = { key: string; at: number; rev: number; workedMs: number } & 
   | { is: "waited"; text: string; isTimer: boolean }
   | { is: "yourTurn"; text: string }
   | { is: "contact"; did: "told" | "began" | "adopted" | "read" | "stopped" | "started"; thread: Id; title: string; message: string; files: FileLink[]; project?: string }
-  | { is: "away"; seq: number; last: number; calls: number }
+  | { is: "away"; seq: number; last: number }
   | { is: "stopped"; canResume: boolean }
   | { is: "failed"; error: string }
 );
@@ -167,7 +167,6 @@ export interface Stretch {
   settled: boolean;
   items: Item[];
   until: Item | null;
-  fromMs: number;
   work: Set<Item>;
   answer: Answer | null;
   plan: ItemOf<"plan"> | null;
@@ -252,7 +251,6 @@ export function stretches(turn: Turn, options?: StretchOptions): Stretch[] {
       settled: true,
       items: folded,
       until: null,
-      fromMs: 0,
       work: new Set(folded),
       answer: null,
       plan: null,
@@ -305,7 +303,6 @@ function split(turn: Turn, all: Item[], section: Section, found: Stretch[], opti
       work: new Set(items.filter((item) => isWork(turn, item, notes, compact) && !answers.has(item))),
       answer: compact && isSteer(all) ? null : (items.find((item): item is Answer => answers.has(item)) ?? null),
       plan: null,
-      fromMs: before,
       workedMs: workedMs - before,
     });
     before = Math.max(before, workedMs);

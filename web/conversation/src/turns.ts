@@ -611,7 +611,7 @@ export class Turns {
     this.#startClock(turn, at);
     this.#endStepGroups(turn);
     for (const file of files ?? []) change(turn, file, 1);
-    if (steps) this.#push(turn, { key: `away ${seq}`, is: "away", seq, last, calls: steps }, at);
+    if (steps) this.#push(turn, { key: `away ${seq}`, is: "away", seq, last }, at);
     this.#skippedRanges.push({ first: seq, last, turn, after: this.#latest(turn) ?? null, at });
     const placed: [number, Widget][] = [];
     for (const [atSeq, widget] of this.#widgets) {
@@ -895,8 +895,7 @@ export class Turns {
     const took = event.status === "running" || began === null ? null : at - began;
     const lifted = place(event.result ?? [], seq).filter(({ block }) => standsAlone(block));
     const pictures = lifted.filter(({ block }) => isPicture(block)).map((placed) => ({ ...placed, key: `${event.id}/${placed.ref.index}`, by: what }));
-    const workedMs = known?.step.workedMs ?? workedAt(now, at);
-    const step: PlacedStep = { ...what, seq, workedMs, began, took, pictures, its: known?.step.its ?? [] };
+    const step: PlacedStep = { ...what, seq, began, took, pictures, its: known?.step.its ?? [] };
     const begun = known ?? this.#begin(step, now, at);
     const { turn, group } = begun;
     if (known) {

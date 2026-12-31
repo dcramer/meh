@@ -343,7 +343,7 @@ export function statusParts({ state, workingSince, items }: Turn, { trouble, isA
   return ["Thinking."];
 }
 
-export function textOf(parts: Part[]): string {
+function textOf(parts: Part[]): string {
   return parts.map((part) => (typeof part === "string" ? part : "code" in part ? `${part.code}${part.end ?? ""}` : "said" in part ? part.said : "")).join("");
 }
 
