@@ -359,7 +359,7 @@ fun ArtifactPage(
                 Text(
                     "Updating",
                     Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(CircleShape)
                         .background(look.raise)
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                     style = Type.note,

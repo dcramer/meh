@@ -87,7 +87,7 @@ struct OverviewPage: View {
                                         Icon(name: item.icon, size: 16)
                                             .foregroundStyle(look.text)
                                             .frame(width: 34, height: 34)
-                                            .background(look.panel, in: RoundedRectangle(cornerRadius: 8))
+                                            .background(look.panel, in: RoundedRectangle(cornerRadius: Rounded.control))
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(item.name)
                                                 .font(.sans(Size.control, .medium))

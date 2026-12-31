@@ -438,10 +438,10 @@ struct PermissionSheet: View {
                     gateway.togglePermissionSkill(skill.id)
                 } label: {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 5)
+                        RoundedRectangle(cornerRadius: Rounded.small)
                             .fill(skill.checked ? look.text : Color.clear)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 5)
+                                RoundedRectangle(cornerRadius: Rounded.small)
                                     .stroke(skill.checked ? look.text : look.line, lineWidth: 1.5)
                             )
                             .frame(width: 22, height: 22)

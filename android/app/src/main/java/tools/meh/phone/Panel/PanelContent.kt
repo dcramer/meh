@@ -354,7 +354,7 @@ private fun PanelStatus(node: JSONObject) {
         if (label.isNotEmpty()) {
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(CircleShape)
                     .background(accent?.copy(alpha = 0.14f) ?: look.raise)
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,

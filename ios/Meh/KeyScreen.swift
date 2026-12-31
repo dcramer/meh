@@ -473,7 +473,7 @@ private struct Tick: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 5)
+        RoundedRectangle(cornerRadius: Rounded.small)
             .fill(ticked == .none ? look.raise3 : look.text)
             .frame(width: 20, height: 20)
             .overlay {

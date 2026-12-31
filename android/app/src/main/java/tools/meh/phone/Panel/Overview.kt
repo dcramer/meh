@@ -175,7 +175,7 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                         Box(
                             Modifier
                                 .size(34.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(Rounded.control))
                                 .background(look.panel),
                             contentAlignment = Alignment.Center
                         ) {

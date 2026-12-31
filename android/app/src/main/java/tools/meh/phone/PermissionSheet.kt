@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -338,9 +339,9 @@ private fun ReviewContent(
                             Box(
                                 Modifier
                                     .size(22.dp)
-                                    .clip(RoundedCornerShape(5.dp))
+                                    .clip(RoundedCornerShape(Rounded.small))
                                     .background(if (checked) look.text else look.ink.copy(alpha = 0f))
-                                    .border(1.5.dp, if (checked) look.text else look.line, RoundedCornerShape(5.dp)),
+                                    .border(1.5.dp, if (checked) look.text else look.line, RoundedCornerShape(Rounded.small)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (checked) Icon("check", 14.dp, look.ink)
@@ -434,7 +435,7 @@ private fun PermissionLineRow(line: JSONObject) {
                         Text(
                             "New",
                             Modifier
-                                .background(look.raise2, RoundedCornerShape(99.dp))
+                                .background(look.raise2, CircleShape)
                                 .padding(horizontal = 6.dp, vertical = 1.dp),
                             style = Type.note,
                             color = look.quiet

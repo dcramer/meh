@@ -73,3 +73,33 @@ rule:
 constraints:
   SIZE:
     regex: '^(\d|1[0-5])(\.\d+)?\.sp$'
+---
+id: corners-in-one-place-swift
+language: swift
+severity: error
+message: >-
+  Corners have names, once for every app, in Rounded (from meh_client::corners). Use Rounded.small, control, card, popup or
+  frame, or Capsule() for a pill. Only a mark of a few points has its own, under 5.
+files:
+  - 'ios/Meh/**'
+rule:
+  any:
+    - pattern: 'RoundedRectangle(cornerRadius: $CORNER)'
+    - pattern: 'RoundedRectangle(cornerRadius: $CORNER, $$$)'
+constraints:
+  CORNER:
+    regex: '^([5-9]|\d{2,})(\.\d+)?$'
+---
+id: corners-in-one-place-kotlin
+language: kotlin
+severity: error
+message: >-
+  Corners have names, once for every app, in Rounded (from meh_client::corners). Use Rounded.small, control, card, popup or
+  frame, or CircleShape for a pill. Only a mark of a few dp has its own, under 5.
+files:
+  - 'android/app/src/main/java/tools/meh/phone/**'
+rule:
+  pattern: RoundedCornerShape($CORNER)
+constraints:
+  CORNER:
+    regex: '^([5-9]|\d{2,})(\.\d+)?\.dp$'
