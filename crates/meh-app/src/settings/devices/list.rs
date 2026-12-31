@@ -419,9 +419,12 @@ impl Shell {
 }
 
 fn titles(columns: Columns, cx: &App) -> Div {
-    columns.table.titles([
-        title("CPU", columns.cpu, cx),
-        title("Memory", columns.memory, cx),
-        title("Disk", columns.disk, cx),
-    ])
+    columns.table.titles(
+        None,
+        [
+            title("CPU", columns.cpu, cx),
+            title("Memory", columns.memory, cx),
+            title("Disk", columns.disk, cx),
+        ],
+    )
 }

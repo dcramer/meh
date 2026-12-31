@@ -157,6 +157,8 @@ pub struct Summary {
     pub words: String,
     pub age: Option<String>,
     pub is_low: bool,
+    pub percent: Option<f64>,
+    remaining: Option<String>,
 }
 
 impl Summary {
@@ -173,6 +175,32 @@ impl Summary {
             None => self.words.clone(),
         }
     }
+
+    pub fn remaining(&self) -> &str {
+        self.remaining
+            .as_deref()
+            .unwrap_or(match self.words.as_str() {
+                "" => "—",
+                words => words.strip_suffix(" left").unwrap_or(words),
+            })
+    }
+}
+
+fn back_at(until: u64, now: u64) -> String {
+    let at = formatting::local(until);
+    match (at.date() - formatting::local(now).date()).get_days() {
+        0 => format!("Back {}", clock(until)),
+        1..=6 => format!("Back {} {}", at.strftime("%a"), clock(until)),
+        _ => format!("Back {}", at.strftime("%-d %b")),
+    }
+}
+
+fn remaining_share(percent: f64, window: &str) -> String {
+    let duration = window.split_once('-').and_then(|(number, unit)| {
+        let count = number.parse().ok()?;
+        matches!(unit, "minute" | "hour" | "day").then(|| formatting::count(count, unit))
+    });
+    format!("{percent:.0}% of {}", duration.as_deref().unwrap_or(window))
 }
 
 pub fn summary(its: &ProfileState, credit: Option<String>, now: u64) -> Summary {
@@ -186,11 +214,16 @@ pub fn summary(its: &ProfileState, credit: Option<String>, now: u64) -> Summary 
             words: formatting::share_left(percent, &window),
             age: is_old(as_of_ms, now).then(|| ago(as_of_ms, now)),
             is_low: percent < LOW,
+            percent: Some(percent),
+            remaining: Some(remaining_share(percent, &window)),
         },
-        Some(room) => Summary {
-            is_low: room.is_out(),
+        Some(room @ Room::Out { until_ms }) => Summary {
+            is_low: true,
+            percent: Some(0.),
+            remaining: Some(back_at(until_ms, now)),
             ..Summary::plain(formatting::room(&room, now))
         },
+        Some(room) => Summary::plain(formatting::room(&room, now)),
         None => Summary::plain(
             credit
                 .or_else(|| last_reset(its, now))
@@ -255,6 +288,39 @@ mod tests {
             resets_at_ms: Some(resets),
             as_of_ms: as_of,
         }
+    }
+
+    #[test]
+    fn remaining_shows_the_meter_only_for_a_known_limit() {
+        let remaining = |room| {
+            let its = ProfileState {
+                room,
+                ..ProfileState::default()
+            };
+            summary(&its, Some("$4.00 left".into()), NOW)
+        };
+        let left = remaining(Room::Left {
+            percent: 9.4,
+            window: "5-hour".into(),
+            as_of_ms: NOW - HOUR,
+            resets_at_ms: None,
+        });
+        assert_eq!(left.remaining(), "9% of 5 hours");
+        assert_eq!(left.percent, Some(9.4));
+        assert_eq!(left.in_full(), "9% of 5-hour left, 1 hour ago");
+        assert_eq!(remaining_share(95., "week"), "95% of week");
+        assert_eq!(remaining_share(15., "1-day"), "15% of 1 day");
+
+        let until = NOW + 36 * HOUR;
+        let out = remaining(Room::Out { until_ms: until });
+        let day = formatting::local(until).strftime("%a").to_string();
+        assert_eq!(out.remaining(), format!("Back {day} {}", clock(until)));
+        assert_eq!(out.percent, Some(0.));
+        assert_eq!(out.in_full(), format!("Out until {}", when(until, NOW)));
+        let credit = remaining(Room::PerUse);
+        assert_eq!(credit.remaining(), "$4.00");
+        assert_eq!(credit.percent, None);
+        assert_eq!(Summary::default().remaining(), "—");
     }
 
     #[test]

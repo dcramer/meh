@@ -9,11 +9,20 @@ use gpui_kit::*;
 const NARROW: f32 = 560.;
 const SMALL: Pixels = ui::text::NOTE;
 const CHEVRON: Pixels = px(16.);
+const ICON: Pixels = px(18.);
+const ICON_GAP: Pixels = px(12.);
+
+#[derive(Clone, Copy)]
+enum Layout {
+    Wrap,
+    SingleLine,
+    TwoLines,
+}
 
 #[derive(Clone, Copy)]
 pub struct Table {
     gap: Pixels,
-    wrap: bool,
+    layout: Layout,
     pub is_wide: bool,
 }
 
@@ -35,25 +44,37 @@ impl Table {
         Self {
             gap,
             is_wide,
-            wrap: true,
+            layout: Layout::Wrap,
         }
     }
 
     pub fn single_line(self) -> Self {
         Self {
-            wrap: false,
+            layout: Layout::SingleLine,
             ..self
         }
     }
 
-    pub fn titles(self, titles: impl IntoIterator<Item = Div>) -> Div {
+    pub fn two_lines(self) -> Self {
+        Self {
+            layout: Layout::TwoLines,
+            ..self
+        }
+    }
+
+    pub fn titles(self, first: Option<Div>, titles: impl IntoIterator<Item = Div>) -> Div {
         div()
             .w_full()
             .flex()
             .pl(px(16.))
             .pr(px(14.))
             .gap_x(self.gap)
-            .child(div().flex_1().min_w_0())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .children(first.map(|title| title.pl(ICON + ICON_GAP).truncate())),
+            )
             .children(titles)
             .children(self.is_wide.then(|| div().flex_none().w(CHEVRON)))
     }
@@ -83,19 +104,33 @@ impl Table {
             })
             .when(row.is_faint, |name| name.text_color(look.quiet))
             .child(row.name.clone());
-        let words = div()
-            .flex_1()
-            .min_w(px(40.))
-            .flex()
-            .when(self.wrap, |words| words.flex_wrap())
-            .items_center()
-            .gap_x(px(8.))
-            .child(name)
-            .children(row.beside);
+        let words = div().flex_1().min_w_0().flex();
+        let words = match self.layout {
+            Layout::TwoLines => words
+                .flex_col()
+                .child(name.line_height(relative(1.25)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .h(px(20.))
+                        .children(row.beside),
+                ),
+            Layout::Wrap | Layout::SingleLine => words
+                .min_w(px(40.))
+                .when(matches!(self.layout, Layout::Wrap), |words| {
+                    words.flex_wrap()
+                })
+                .items_center()
+                .gap_x(px(8.))
+                .child(name)
+                .children(row.beside),
+        };
         let icon = div()
             .flex()
             .flex_none()
-            .w(px(18.))
+            .w(ICON)
             .justify_center()
             .child(row.icon);
         let first = div()
@@ -103,7 +138,7 @@ impl Table {
             .min_w_0()
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(ICON_GAP)
             .child(icon)
             .child(words);
         let chevron = row
@@ -116,6 +151,9 @@ impl Table {
             .relative()
             .flex_nowrap()
             .min_h(px(40.))
+            .when(matches!(self.layout, Layout::TwoLines), |row| {
+                row.h(px(56.)).flex_none()
+            })
             .py(px(6.))
             .pr(px(14.))
             .gap_x(self.gap)

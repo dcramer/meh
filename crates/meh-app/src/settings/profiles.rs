@@ -13,7 +13,7 @@ use crate::{
     shell::{At, Shell},
     theme::{button_ground, look},
     ui::{
-        self, Weight,
+        self, Compact as _, Weight,
         rows::{Head, Row, group, needs_you, panel, section},
         table::{Table, TableRow, small, title},
     },
@@ -62,10 +62,10 @@ struct Columns {
 
 impl Columns {
     fn for_width(width: f32) -> Self {
-        let table = Table::for_width(width);
+        let table = Table::for_width(width).two_lines();
         Self {
-            left: px(180.),
-            used: px(144.),
+            left: px(136.),
+            used: px(110.),
             table,
         }
     }
@@ -74,9 +74,10 @@ impl Columns {
         let used = self
             .table
             .is_wide
-            .then(|| title(format!("Tokens, {DAYS_SHOWN} days"), self.used, cx).text_right());
-        let left = title("Left", self.left, cx).text_right();
-        self.table.titles(iter::once(left).chain(used))
+            .then(|| title(format!("Tokens · {DAYS_SHOWN} days"), self.used, cx).text_right());
+        let left = title("Remaining", self.left, cx).text_right();
+        self.table
+            .titles(Some(small("Profile", cx)), iter::once(left).chain(used))
     }
 }
 
@@ -142,59 +143,88 @@ impl Shell {
             Some(why) => limits::Summary::plain(why),
             None => self.limit_summary(id, &profile, cx),
         };
+        let level = if left.is_low { look.text } else { look.quiet };
+        let wide = columns.table.is_wide;
+        let act = self.required_action(id, &profile, !wide, cx);
+        let stacked = !wide && act.is_some();
+        let has_summary = !left.words.is_empty();
         let left = div()
             .id(SharedString::from(format!("left-{id}")))
-            .map(|cell| match columns.table.is_wide {
-                true => cell.flex_none().w(columns.left),
-                false => cell.min_w_0().max_w(columns.left),
-            })
-            .truncate()
+            .flex_none()
+            .w(columns.left)
+            .flex()
+            .flex_col()
+            .gap(px(4.))
             .text_right()
             .text_size(ui::text::CONTROL)
-            .text_color(if left.is_low { look.text } else { look.quiet })
-            .when(!left.words.is_empty(), |cell| {
-                cell.tooltip(ui::tip(left.in_full(), &self.holes))
+            .font_features(ui::even_digits())
+            .text_color(level)
+            .when(stacked, |cell| {
+                cell.text_size(ui::text::NOTE).line_height(px(16.))
             })
-            .when(left.age.is_some(), |cell| {
-                cell.opacity(ui::OLD)
-                    .role(Role::Label)
-                    .aria_label(left.in_full())
+            .when(has_summary, |cell| {
+                let label = left.in_full();
+                cell.role(if left.percent.is_some() {
+                    Role::Meter
+                } else {
+                    Role::Label
+                })
+                .aria_label(label.clone())
+                .tooltip(ui::tip(label, &self.holes))
             })
-            .child(left.words);
-        let used = self.used(id, cx).filter(|used| used.tokens > 0);
-        let used = used.map(|used| formatting::tokens(used.tokens));
-        let used = columns.table.is_wide.then(|| {
-            small(used.unwrap_or_default(), cx)
-                .flex_none()
-                .w(columns.used)
-                .text_right()
-        });
-        let act = self.required_action(id, &profile, cx);
-        let last = act.map_or_else(
-            || used.map(IntoElement::into_any_element),
-            |act| {
-                let act = act.when(columns.table.is_wide, |act| act.min_w(columns.used));
-                Some(act.justify_end().into_any_element())
-            },
-        );
+            .when(left.age.is_some(), |cell| cell.opacity(ui::OLD))
+            .child(div().truncate().child(left.remaining().to_owned()))
+            .children(left.percent.filter(|_| !stacked).map(|percent| {
+                crate::chart_marks::meter_static((percent / 100.) as f32, level, 1)
+            }));
+        let cells = match act {
+            Some(act) if !wide => vec![
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .gap(px(4.))
+                    .children(has_summary.then_some(left))
+                    .child(act)
+                    .into_any_element(),
+            ],
+            Some(act) => vec![
+                left.into_any_element(),
+                act.min_w(columns.used).justify_end().into_any_element(),
+            ],
+            None if wide => {
+                let tokens = self
+                    .used(id, cx)
+                    .filter(|used| used.tokens > 0)
+                    .map(|used| formatting::tokens(used.tokens));
+                let used = ui::quiet(tokens.unwrap_or_else(|| "—".into()), cx)
+                    .font_features(ui::even_digits())
+                    .flex_none()
+                    .w(columns.used)
+                    .text_right();
+                vec![left.into_any_element(), used.into_any_element()]
+            }
+            None => vec![left.into_any_element()],
+        };
         let state = &self.hub.read(cx).index.state;
-        let plan = columns.table.is_wide.then(|| {
-            div()
-                .id(SharedString::from(format!("plan-{id}")))
-                .min_w_0()
-                .truncate()
-                .tooltip(ui::tip(formatting::pays_with(state, &profile), &self.holes))
-                .child(small(formatting::plan_or_key(state, &profile), cx).truncate())
+        let plan = div()
+            .id(SharedString::from(format!("plan-{id}")))
+            .min_w_0()
+            .truncate()
+            .tooltip(ui::tip(formatting::pays_with(state, &profile), &self.holes))
+            .child(small(formatting::plan_or_key(state, &profile), cx).truncate());
+        let group = profile.group.clone().map(|group| {
+            ui::tag(group.clone(), true, cx)
+                .id(SharedString::from(format!("group-{id}")))
+                .max_w(relative(0.5))
+                .tooltip(ui::tip(group, &self.holes))
         });
-        let group = profile.group.clone();
         let mark = match profile.account.provider_key() {
             Some(_) => None,
             None => self.agent_mark(id, profile.harness, cx),
         };
-        let group = group.map(|group| ui::tag(group, true, cx));
-        let beside = plan
-            .map(IntoElement::into_any_element)
-            .into_iter()
+        let beside = iter::once(plan.into_any_element())
             .chain(group.map(IntoElement::into_any_element))
             .chain(mark.map(IntoElement::into_any_element));
         let row = TableRow {
@@ -202,7 +232,7 @@ impl Shell {
             name: profile.name.clone(),
             icon: self.key_logo(&profile, cx).size(px(18.)),
             beside: beside.collect(),
-            cells: iter::once(left.into_any_element()).chain(last).collect(),
+            cells,
             chevron: Some("chevron-right"),
             is_nested: false,
             is_faint: false,
@@ -220,6 +250,7 @@ impl Shell {
         &self,
         id: ProfileId,
         profile: &Profile,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let index = &self.hub.read(cx).index;
@@ -242,6 +273,7 @@ impl Shell {
             Weight::Plain,
             cx,
         )
+        .when(compact, |button| button.compact())
         .on_click(cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();
             match (to_models, wanted) {
