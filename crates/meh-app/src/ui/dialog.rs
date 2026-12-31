@@ -21,6 +21,7 @@ const MOST_TROUBLE: Pixels = px(66.);
 const CORNER: Pixels = ui::corner::POPUP;
 const TITLE: Pixels = ui::text::DIALOG_TITLE;
 const SCROLL_BAR: Pixels = px(5.);
+const HINT: Pixels = px(20.);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DialogSize {
@@ -366,19 +367,36 @@ pub fn trouble(why: &str, cx: &App) -> impl IntoElement + use<> {
         .child(ui::trouble_line(why, cx))
 }
 
-fn more_below(cx: &App) -> Div {
+fn next_page(offset: Pixels, max_offset: Pixels, visible: Pixels) -> Pixels {
+    let step = (visible - HINT * 2.).max(HINT);
+    (offset - step).max(-max_offset)
+}
+
+fn more_below(scroll: &ScrollHandle, cx: &App) -> Div {
+    let scroll = scroll.clone();
+    let text = look(cx).text;
     let ground = look(cx).pop;
     let fade = linear_gradient(
         180.,
         linear_color_stop(ground.opacity(0.), 0.),
         linear_color_stop(ground, 1.),
     );
-    let words = div()
+    let words = ui::clickable(div().id("more-below"), "More below")
+        .role(Role::Button)
+        .block_mouse_except_scroll()
+        .on_click(move |_, window, _| {
+            let now = scroll.offset();
+            let visible = scroll.bounds().size.height;
+            let y = next_page(now.y, scroll.max_offset().y, visible);
+            scroll.set_offset(point(now.x, y));
+            window.refresh();
+        })
+        .hover(move |style| style.text_color(text))
         .flex()
         .items_center()
         .justify_center()
         .gap(px(4.))
-        .h(px(20.))
+        .h(HINT)
         .bg(ground)
         .text_size(ui::text::NOTE)
         .text_color(look(cx).quiet)
@@ -393,7 +411,7 @@ fn more_below(cx: &App) -> Div {
         .flex()
         .flex_col()
         .justify_end()
-        .child(div().h(px(20.)).bg(fade))
+        .child(div().h(HINT).bg(fade))
         .child(words)
 }
 
@@ -424,7 +442,7 @@ pub fn scrolls(
         .right(-gutter)
         .w(SCROLL_BAR)
         .child(scroll_bar(scroll));
-    let (scroll, more) = (scroll.clone(), more_below(cx));
+    let (scroll, more) = (scroll.clone(), more_below(scroll, cx));
     let hint = canvas(
         move |bounds, window, cx| {
             let hidden = scroll.max_offset().y + scroll.offset().y;
@@ -472,6 +490,13 @@ mod tests {
         DialogSize::Steps,
         DialogSize::Reader,
     ];
+
+    #[test]
+    fn more_below_goes_on_by_a_page_and_stops_at_the_end() {
+        assert_eq!(next_page(px(0.), px(900.), px(400.)), px(-360.));
+        assert_eq!(next_page(px(-800.), px(900.), px(400.)), px(-900.));
+        assert_eq!(next_page(px(0.), px(900.), px(30.)), px(-20.));
+    }
 
     #[test]
     fn it_stays_inside_any_window() {

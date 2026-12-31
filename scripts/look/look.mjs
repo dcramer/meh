@@ -299,7 +299,6 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
     }
     return JSON.parse(read(names) || '[]');
   };
-  const middle = ({ at: [x, y, width, height] }) => [x + width / 2, y + height / 2].map(Math.round);
 
   async function find(name, scrolls = () => false) {
     if (/^\d+,\d+$/.test(name)) return name.split(',');
@@ -333,7 +332,7 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
   const reach = (name) => {
     let left = 100;
     return find(name, () => {
-      const hidden = furtherOn(spots(), name);
+      const hidden = furtherOn(spots(), name) ?? underMoreBelow(spots(), name);
       if (!hidden || !left--) return false;
       mouse('mousemove', ...middle({ at: hidden.beyond }), 'sleep', '0.05', 'click', hidden.at[1] < hidden.beyond[1] ? '4' : '5');
       return true;
@@ -443,6 +442,7 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
   }).listen(socket);
 }
 
+const middle = ({ at: [x, y, width, height] }) => [x + width / 2, y + height / 2].map(Math.round);
 const whole = ({ name, tab }) => (tab ? `${name} in ${tab}` : name);
 const called = (spot) => [spot.name, whole(spot)].map((name) => name.toLowerCase());
 
@@ -461,6 +461,16 @@ export function furtherOn(spots, name) {
   const seen = pick(spots.filter(isSeen), name);
   const isBetter = isJust(hidden) && !isJust(seen[0]);
   return another || (seen.length && !isBetter) ? undefined : hidden;
+}
+
+export function underMoreBelow(spots, name) {
+  const hint = spots.find((spot) => spot.name === 'More below' && isSeen(spot));
+  const [its, another] = pick(spots.filter(isSeen), name);
+  if (!hint || !its || another || its === hint) return undefined;
+  const [x, y] = middle(its);
+  const [left, top, width, height] = hint.at;
+  const isUnder = x >= left && x <= left + width && y >= top && y <= top + height;
+  return isUnder ? { ...its, beyond: [left, top - height * 2, width, height] } : undefined;
 }
 
 function listed(spots, between = ' | ') {
