@@ -1605,7 +1605,7 @@ impl Actor {
                     }
                 }
                 EphemeralOutput::Quota(readings) => {
-                    let profile = self.summary.profile;
+                    let profile = self.process.profile().unwrap_or(self.summary.profile);
                     {
                         let mut quotas = self.shared.quotas.lock().unwrap();
                         keep_newest(quotas.entry(profile).or_default(), readings.clone());
