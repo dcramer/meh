@@ -1,0 +1,16 @@
+[package]
+name = "meh-acp-extensions"
+description = "What meh adds to ACP v2, typed for agents and the client alike"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+agent-client-protocol-schema.workspace = true
+meh-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true

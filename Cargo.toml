@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "extensions/*/native"]
 exclude = ["crates/meh-extensions/engine"]
-default-members = ["crates/meh-acp", "crates/meh-artifact-bundle", "crates/meh-artifacts", "crates/meh-automations", "crates/meh-bundle", "crates/meh-cards", "crates/meh-client", "crates/meh-client-mock", "crates/meh-daemon-common", "crates/meh-desktop", "crates/meh-extensions", "crates/meh-gateway", "crates/meh-harness", "crates/meh-link", "crates/meh-mcp-server", "crates/meh-proto", "crates/meh-screens", "crates/meh-spaces", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd", "extensions/antigravity/native", "extensions/claude/native", "extensions/codex/native"]
+default-members = ["crates/meh-acp", "crates/meh-acp-client", "crates/meh-acp-extensions", "crates/meh-artifact-bundle", "crates/meh-artifacts", "crates/meh-automations", "crates/meh-bundle", "crates/meh-cards", "crates/meh-client", "crates/meh-client-mock", "crates/meh-daemon-common", "crates/meh-desktop", "crates/meh-extensions", "crates/meh-gateway", "crates/meh-harness", "crates/meh-link", "crates/meh-mcp-server", "crates/meh-proto", "crates/meh-screens", "crates/meh-spaces", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd", "extensions/antigravity/native", "extensions/claude/native", "extensions/codex/native"]
 
 [workspace.package]
 version = "0.0.0"
@@ -75,6 +75,7 @@ opt-level = 1
 
 [workspace.dependencies]
 meh-acp = { path = "crates/meh-acp" }
+meh-acp-extensions = { path = "crates/meh-acp-extensions" }
 meh-app-web = { path = "crates/meh-app-web" }
 meh-artifact-bundle = { path = "crates/meh-artifact-bundle" }
 meh-artifacts = { path = "crates/meh-artifacts" }
@@ -104,6 +105,7 @@ meh-testing = { path = "crates/meh-testing" }
 meh-thread = { path = "crates/meh-thread" }
 meh-video = { path = "crates/meh-video" }
 meh-version = { path = "crates/meh-version" }
+agent-client-protocol-schema = { version = "=1.26.1", default-features = false, features = ["unstable_protocol_v2", "unstable_quota", "unstable_token_usage"] }
 schemars = "1"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
