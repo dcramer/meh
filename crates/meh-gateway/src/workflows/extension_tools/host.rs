@@ -31,7 +31,6 @@ use super::action::ExtensionToolAction;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const ALLOWED_HEADERS: [&str; 4] = ["authorization", "content-type", "accept", "idempotency-key"];
-pub const OFFICIAL_PUBLIC_ARTIFACTS_HOST: &str = "mehusercontent.com";
 
 type Said<T> = std::result::Result<T, String>;
 
@@ -180,11 +179,8 @@ impl AutoToolHost {
 
 #[derive(Default)]
 struct ApprovedState {
-    last_http_status: Option<u16>,
-    last_http_method: Option<Method>,
     last_host: Option<String>,
     may_have_worked: Option<String>,
-    cleared_stale_on_404: bool,
     had_uncertain_write: bool,
 }
 
@@ -222,10 +218,6 @@ impl ApprovedToolHost {
         self.state.lock().unwrap().may_have_worked.clone()
     }
 
-    pub fn cleared_stale_on_404(&self) -> bool {
-        self.state.lock().unwrap().cleared_stale_on_404
-    }
-
     pub fn had_uncertain_write(&self) -> bool {
         self.state.lock().unwrap().had_uncertain_write
     }
@@ -261,13 +253,6 @@ impl ApprovedToolHost {
                 let artifact_id = snapshot.summary.id;
                 let extension_id = self.approval.action().extension.as_str().to_owned();
                 let by = Some(self.approval.by());
-                let clear_receipt_after_404 = {
-                    let st = self.state.lock().unwrap();
-                    next.is_none()
-                        && st.last_http_status == Some(404)
-                        && st.last_http_method == Some(Method::PUT)
-                };
-                let receipt_key = self.approval.action().idempotency_key.clone();
                 let saved = self.gateway.with(|core| {
                     core.save_by(by, While::ItsTheGateway, Keep::ForSure, |step| {
                         artifacts::save_extension_note(
@@ -275,19 +260,10 @@ impl ApprovedToolHost {
                             artifact_id,
                             &extension_id,
                             next.as_ref(),
-                        )?;
-                        if clear_receipt_after_404 {
-                            delete_tool_receipt(step, &receipt_key)?;
-                        }
-                        Ok(())
+                        )
                     })
                 });
                 saved.map_err(|err| err.to_string())?;
-                if clear_receipt_after_404 {
-                    let mut st = self.state.lock().unwrap();
-                    st.cleared_stale_on_404 = true;
-                    st.had_uncertain_write = false;
-                }
                 Ok(Value::Null)
             }
             Ask::Artifact(of) => {
@@ -335,13 +311,10 @@ impl ApprovedToolHost {
                 .await;
                 match outcome {
                     Ok(done) => {
-                        let is_client_error = (400..500).contains(&done.status);
-                        if is_client_error && done.method != Method::GET {
+                        if done.wrote_started && (400..500).contains(&done.status) {
                             self.clear_started_receipt();
                         }
                         let mut st = self.state.lock().unwrap();
-                        st.last_http_status = Some(done.status);
-                        st.last_http_method = Some(done.method);
                         st.last_host = Some(done.host);
                         st.had_uncertain_write = false;
                         Ok(done.response)
@@ -385,7 +358,7 @@ struct PreWriteReceipt<'a> {
 
 struct HttpDone {
     status: u16,
-    method: Method,
+    wrote_started: bool,
     host: String,
     response: Value,
 }
@@ -408,10 +381,13 @@ impl From<String> for HttpErr {
     }
 }
 
-pub fn host_is_idempotent(gateway: &Gateway, host: &str) -> bool {
-    if host == OFFICIAL_PUBLIC_ARTIFACTS_HOST {
-        return true;
-    }
+pub fn may_have_run(host: &str, why: &str) -> String {
+    format!(
+        "It may have worked on {host} ({why}), and {host} hasn't confirmed that trying again is safe. Check {host} first."
+    )
+}
+
+fn host_is_idempotent(gateway: &Gateway, host: &str) -> bool {
     let found = gateway.with(|core| core.view().read(|db| host_supports_idempotency(db, host)));
     found.unwrap_or(false)
 }
@@ -526,8 +502,7 @@ async fn execute_http(
     let http = http.map_err(str::to_owned)?;
 
     let is_write = req_method != Method::GET;
-    let is_post = req_method == Method::POST;
-    let known_idempotent = host_is_idempotent(gateway, &host);
+    let is_unsafe_to_repeat = is_write && !host_is_idempotent(gateway, &host);
     let mut wrote_started = false;
 
     if is_write && let Some(receipt) = pre_write {
@@ -560,15 +535,7 @@ async fn execute_http(
         builder = builder.body(bytes);
     }
 
-    let may_have_msg = |reason: &str| {
-        if is_post && !known_idempotent {
-            Some(format!(
-                "It may have published to {host} ({reason}), and {host} hasn't confirmed idempotent retries. Check {host} before trying again."
-            ))
-        } else {
-            None
-        }
-    };
+    let may_have_msg = |reason: &str| is_unsafe_to_repeat.then(|| may_have_run(&host, reason));
 
     let sent = timeout(HTTP_TIMEOUT, builder.send()).await;
     let response = match sent {
@@ -610,7 +577,7 @@ async fn execute_http(
             Some((k.as_str().to_ascii_lowercase(), val.to_owned()))
         })
         .collect();
-    let confirmed_idempotent = is_post
+    let confirmed_idempotent = req_method == Method::POST
         && has_idempotency_key
         && status.is_success()
         && resp_headers
@@ -634,29 +601,16 @@ async fn execute_http(
     }
     if status.is_server_error() {
         let msg = format!("{host} answered {}", status.as_u16());
-        let uncertain = if is_post && !known_idempotent {
-            Some(format!(
-                "It may have published to {host} ({msg}), and {host} hasn't confirmed idempotent retries. Check {host} before trying again."
-            ))
-        } else {
-            None
-        };
         return Err(HttpErr {
+            uncertain_post: may_have_msg(&msg),
             message: msg,
-            uncertain_post: uncertain,
             definitive_no_mutation: false,
             wrote_started,
         });
     }
 
     let bytes = read_bounded(response, &host).await.map_err(|why| HttpErr {
-        uncertain_post: if is_post && !known_idempotent && !confirmed_idempotent {
-            Some(format!(
-                "It may have published to {host} ({why}), and {host} hasn't confirmed idempotent retries. Check {host} before trying again."
-            ))
-        } else {
-            None
-        },
+        uncertain_post: may_have_msg(&why).filter(|_| !confirmed_idempotent),
         message: why,
         definitive_no_mutation: status.is_client_error(),
         wrote_started,
@@ -675,7 +629,7 @@ async fn execute_http(
 
     Ok(HttpDone {
         status: status.as_u16(),
-        method: req_method,
+        wrote_started,
         host,
         response: json!({
             "status": status.as_u16(),

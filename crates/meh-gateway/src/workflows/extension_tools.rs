@@ -13,7 +13,7 @@ use crate::{
     now_ms,
     shared::{api::once, permissions::AnyAction},
     workflows::{
-        artifacts::snapshot::{load_metadata_view, load_pinned_snapshot},
+        artifacts::snapshot::{load_metadata_view, load_pinned_snapshot, saved_hash},
         for_agents::may_access_existing_artifact,
         permissions::ask_internal,
         views::render::{in_turn, turns},
@@ -42,7 +42,7 @@ use tracing::Instrument as _;
 
 const FROM_SANDBOXED_THREAD: &str =
     "sandboxed threads can't request permission for external actions";
-const FROM_SANDBOXED_ARTIFACT: &str = "sandboxed artifacts can't be published or shared externally";
+const FROM_SANDBOXED_ARTIFACT: &str = "sandboxed artifacts can't be sent outside meh";
 const FROM_ARCHIVED_ARTIFACT: &str = "archived artifacts can't be used here";
 const FROM_UNATTENDED: &str = "an unattended automation run cannot ask for permission";
 const FROM_SUBTHREAD_ARTIFACT: &str =
@@ -519,25 +519,14 @@ async fn request_gated_tool(
             .and_then(|h| h.include_state)
             .or_else(|| arguments.get("include_state").and_then(Value::as_bool))
             .unwrap_or(false);
-        let now = now_ms();
-        let had_active_note = snap
-            .saved
-            .as_ref()
-            .and_then(Value::as_object)
-            .is_some_and(|obj| {
-                obj.get("expires_at_ms")
-                    .and_then(Value::as_u64)
-                    .is_some_and(|exp| exp > now)
-                    && obj.get("host").and_then(Value::as_str) == hosts.first().map(String::as_str)
-            });
         ArtifactPin {
             artifact_id: snap.summary.id,
             ownership_generation: snap.summary.ownership_generation,
             pinned_version: snap.version.version,
-            manifest_hash: snap.identity.manifest_hash.clone(),
+            manifest_hash: snap.manifest_hash.clone(),
             pinned_state_rev: include_state.then_some(snap.summary.state_rev),
             include_state,
-            had_active_note,
+            saved_hash: Some(saved_hash(snap.saved.as_ref())),
             file_count: snap.file_count(),
             total_bytes: snap.total_bytes(),
             state_bytes: snap.state_bytes,

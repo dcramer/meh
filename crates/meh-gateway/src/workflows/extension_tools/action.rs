@@ -1,14 +1,13 @@
-use super::host::{ApprovedToolHost, OFFICIAL_PUBLIC_ARTIFACTS_HOST, host_is_idempotent};
+use super::host::{ApprovedToolHost, may_have_run};
 use crate::{
     Keep, Result, Step, View,
     components::{artifacts, extensions, permissions::is_subthread},
-    now_ms,
     shared::permissions::{
         Approval, GuardedAction, Look, Moot, Outcome, Prompt, ToolReceiptStatus, asker,
-        load_tool_receipt, save_tool_receipt_done, save_tool_receipt_may_have_worked,
+        host_supports_idempotency, load_tool_receipt, save_tool_receipt_done,
     },
     workflows::{
-        artifacts::snapshot::{SnapshotIdentity, load_pinned_snapshot},
+        artifacts::snapshot::{load_pinned_snapshot, saved_hash},
         for_agents::may_access_existing_artifact,
         views::render::{in_turn, turns},
     },
@@ -19,7 +18,7 @@ use meh_link::{
         Scope,
         permissions::{Asked, ICONS, Line, Question, QuestionTone},
     },
-    rpc::RpcError,
+    rpc::{RpcError, RpcErrorKind},
     text_sanitize::on_one_line,
 };
 use meh_proto::{
@@ -50,8 +49,8 @@ pub struct ArtifactPin {
     pub pinned_state_rev: Option<u64>,
     #[serde(default)]
     pub include_state: bool,
-    #[serde(default)]
-    pub had_active_note: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_hash: Option<String>,
     #[serde(default)]
     pub file_count: usize,
     #[serde(default)]
@@ -171,34 +170,6 @@ fn scope_label(index: &meh_link::api::Index, owner: ThreadId) -> &'static str {
     }
 }
 
-fn active_saved_link(
-    saved: Option<&Value>,
-    host: Option<&str>,
-    now: u64,
-) -> Option<(String, u64, String)> {
-    let obj = saved?.as_object()?;
-    let saved_host = obj.get("host")?.as_str()?;
-    if let Some(expected) = host
-        && saved_host != expected
-    {
-        return None;
-    }
-    let token = obj.get("token")?.as_str()?.to_owned();
-    let url = obj.get("url")?.as_str()?.to_owned();
-    let published_version = obj.get("published_version")?.as_u64()?;
-    let expires_at_ms = obj.get("expires_at_ms")?.as_u64()?;
-    if expires_at_ms <= now {
-        return None;
-    }
-    Some((token, published_version, url))
-}
-
-fn strip_scheme(url: &str) -> &str {
-    url.strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .unwrap_or(url)
-}
-
 impl GuardedAction for ExtensionToolAction {
     const NAME: &'static str = "extension_tool";
     const SCOPES: &'static [Scope] = &[Scope::Operate];
@@ -245,39 +216,9 @@ impl GuardedAction for ExtensionToolAction {
                     return Ok(Err(Moot::Gone(why)));
                 }
                 ToolReceiptStatus::Started => {
-                    let host = receipt
-                        .host
-                        .as_deref()
-                        .unwrap_or(OFFICIAL_PUBLIC_ARTIFACTS_HOST);
-                    let is_live_update = self.target_artifact.as_ref().is_some_and(|pin| {
-                        pin.had_active_note
-                            && view
-                                .read(|db| {
-                                    Ok(artifacts::load_extension_note(
-                                        db,
-                                        pin.artifact_id,
-                                        self.extension.as_str(),
-                                    )
-                                    .ok()
-                                    .flatten())
-                                })
-                                .ok()
-                                .flatten()
-                                .is_some_and(|note| {
-                                    active_saved_link(Some(&note), Some(host), now_ms()).is_some()
-                                })
-                    });
-                    let host_ok = host == OFFICIAL_PUBLIC_ARTIFACTS_HOST
-                        || view
-                            .read(|db| {
-                                crate::shared::permissions::host_supports_idempotency(db, host)
-                            })
-                            .unwrap_or(false);
-                    if !is_live_update && !host_ok {
-                        let why = format!(
-                            "It may have published to {host} — meh stopped after the upload started and {host} hasn't confirmed idempotent retries. Check {host} before trying again."
-                        );
-                        return Ok(Err(Moot::Gone(why)));
+                    let host = receipt.host.as_deref().unwrap_or("its server");
+                    if !view.read(|db| host_supports_idempotency(db, host))? {
+                        return Ok(Err(Moot::Gone(may_have_run(host, "meh stopped halfway"))));
                     }
                 }
             }
@@ -340,7 +281,13 @@ impl GuardedAction for ExtensionToolAction {
         let ext_name = state.extension_name(ext_id);
         let hosts = kept.hosts();
         let primary_host = hosts.first().cloned();
-        let now = now_ms();
+        let mut tokens = vec![(
+            "{host}",
+            primary_host
+                .clone()
+                .unwrap_or_else(|| "configured host".to_owned()),
+        )];
+        let mut facts = Vec::new();
 
         if let Some(pin) = &self.target_artifact {
             if tool_def.target != Some(ToolTarget::Artifact) {
@@ -372,7 +319,7 @@ impl GuardedAction for ExtensionToolAction {
             }
             if summary.is_sandboxed {
                 return Ok(Err(Moot::Gone(
-                    "sandboxed artifacts can't be published or shared externally".to_owned(),
+                    "sandboxed artifacts can't be sent outside meh".to_owned(),
                 )));
             }
             if summary.ownership_generation != pin.ownership_generation {
@@ -387,391 +334,93 @@ impl GuardedAction for ExtensionToolAction {
                 ))));
             }
 
-            let live_state_rev = summary.state_rev;
-            let live_state_bytes = if pin.pinned_state_rev == Some(live_state_rev) {
-                Some(pin.state_bytes)
-            } else {
-                None
-            };
-            let active_link = active_saved_link(saved_note.as_ref(), primary_host.as_deref(), now);
-            let has_active_link = active_link.is_some();
-            let note_flipped = pin.had_active_note && !has_active_link;
-
-            let quoted_name = quote_one_line_capped(&summary.name, MAX_QUOTED_NAME);
-            let plain_name = sanitize_cap(&summary.name, MAX_QUOTED_NAME);
-            let file_count = pin.file_count;
-            let total_bytes = pin.total_bytes;
-            let total_size = format_bytes(total_bytes);
-            let files_word = if file_count == 1 { "file" } else { "files" };
-            let state_kb = match live_state_bytes {
-                Some(0) => "0 B".to_owned(),
-                Some(bytes) => format_bytes(bytes),
-                None => "live state".to_owned(),
-            };
-            let scope_word = scope_label(view.index(), summary.owner);
-            let host_display = primary_host.as_deref().unwrap_or("configured host");
-
-            let hint = self.prompt_hint.as_ref().filter(|_| !note_flipped);
-            let version_label = format!("v{}", summary.latest_version);
-            let rev_label = live_state_rev.to_string();
-            let expand = |s: &str| {
-                expand_tokens(
-                    s,
-                    &[
-                        ("{name}", quoted_name.as_str()),
-                        ("{version}", version_label.as_str()),
-                        ("{state_rev}", rev_label.as_str()),
-                        ("{state_kb}", state_kb.as_str()),
-                        ("{host}", host_display),
-                    ],
-                )
-            };
-
-            let (
-                title,
-                text,
-                caution,
-                button,
-                badge_icon,
-                tone,
-                card_says,
-                doing,
-                done,
-                declined,
-                facts,
-            ) = if let Some((_token, prev_ver, url)) = &active_link {
-                let title = hint
-                    .and_then(|h| h.title.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_TITLE))
-                    .unwrap_or_else(|| format!("Update public link for {quoted_name}"));
-                let text = hint
-                    .and_then(|h| h.text.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_TEXT))
-                    .unwrap_or_else(|| {
-                        "Replaces the live public copy in place and resets its 30-day expiry."
-                            .to_owned()
-                    });
-                let default_caution = if pin.include_state {
-                    format!(
-                        "Everything in v{}’s files and saved state ({state_kb}) immediately replaces the public version at this URL.",
-                        summary.latest_version
-                    )
-                } else {
-                    format!(
-                        "Everything in v{}’s files immediately replaces the public version at this URL.",
-                        summary.latest_version
-                    )
-                };
-                let caution = hint
-                    .and_then(|h| h.caution.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_CAUTION))
-                    .unwrap_or(default_caution);
-                let button = hint
-                    .and_then(|h| h.button.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_BUTTON))
-                    .unwrap_or_else(|| "Update public link".to_owned());
-                let badge_icon =
-                    safe_icon(hint.and_then(|h| h.badge_icon.as_deref()), "refresh-cw");
-                let tone = parse_tone(hint.and_then(|h| h.tone.as_deref()))
-                    .unwrap_or(QuestionTone::Caution);
-                let card_says = hint
-                    .and_then(|h| h.says.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_SAYS))
-                    .unwrap_or_else(|| format!("{ext_name} · Updates existing link"));
-                let doing = hint
-                    .and_then(|h| h.doing.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_TITLE))
-                    .unwrap_or_else(|| format!("Updating public link for {quoted_name}…"));
-                let done = hint
-                    .and_then(|h| h.done.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_TITLE))
-                    .unwrap_or_else(|| {
-                        format!(
-                            "Updated public link for {quoted_name} (v{})",
-                            summary.latest_version
-                        )
-                    });
-                let declined = hint
-                    .and_then(|h| h.declined.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_TITLE))
-                    .unwrap_or_else(|| format!("Declined — {title}"));
-                let ver_words = if *prev_ver != summary.latest_version {
-                    format!("v{prev_ver} → v{}", summary.latest_version)
-                } else {
-                    format!("v{}", summary.latest_version)
-                };
-                let state_detail = if pin.include_state {
-                    format!("saved state included · rev {live_state_rev} ({state_kb})")
-                } else {
-                    "saved state not included".to_owned()
-                };
-                let mut facts = vec![
-                    Line {
-                        icon: "diff".to_owned(),
-                        words: ver_words,
-                        more: Some(format!(
-                            "{file_count} {files_word} ({total_size}) · {state_detail}"
-                        )),
-                        ..Line::default()
-                    },
-                    Line {
-                        icon: "link".to_owned(),
-                        words: strip_scheme(url).to_owned(),
-                        more: Some("Same link · expiry resets to 30 days from now".to_owned()),
-                        is_mono: true,
-                        ..Line::default()
-                    },
-                ];
-                if pin.include_state {
-                    facts.insert(
-                        1,
-                        Line {
-                            icon: "database".to_owned(),
-                            words: format!(
-                                "Saved state snapshot · rev {live_state_rev} ({state_kb})"
-                            ),
-                            more: Some(
-                                "Includes saved state — check for private details".to_owned(),
-                            ),
-                            ..Line::default()
-                        },
-                    );
-                }
-                (
-                    title, text, caution, button, badge_icon, tone, card_says, doing, done,
-                    declined, facts,
-                )
-            } else {
-                let default_title = if pin.include_state {
-                    format!("Publish {quoted_name} with state")
-                } else {
-                    format!("Publish {quoted_name} publicly")
-                };
-                let title = hint
-                    .and_then(|h| h.title.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_TITLE))
-                    .unwrap_or(default_title);
-                let default_text = if pin.include_state {
-                    "Publishes this artifact and a snapshot of its saved state for 30 days."
-                        .to_owned()
-                } else {
-                    "Anyone with the link can view this artifact for 30 days.".to_owned()
-                };
-                let text = hint
-                    .and_then(|h| h.text.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_TEXT))
-                    .unwrap_or(default_text);
-                let default_caution = if pin.include_state {
-                    format!(
-                        "Everything in the artifact’s files and its saved state ({state_kb}) becomes public. Live meh workspace queries won’t run on the public copy."
-                    )
-                } else {
-                    "Everything in this artifact’s files becomes public. Check for private data or hardcoded tokens before publishing."
-                            .to_owned()
-                };
-                let caution = hint
-                    .and_then(|h| h.caution.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_CAUTION))
-                    .unwrap_or(default_caution);
-                let default_button = if pin.include_state {
-                    "Publish with state".to_owned()
-                } else {
-                    "Publish publicly".to_owned()
-                };
-                let button = hint
-                    .and_then(|h| h.button.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_BUTTON))
-                    .unwrap_or(default_button);
-                let badge_icon = safe_icon(hint.and_then(|h| h.badge_icon.as_deref()), "globe");
-                let tone = parse_tone(hint.and_then(|h| h.tone.as_deref()))
-                    .unwrap_or(QuestionTone::Caution);
-                let default_says = if pin.include_state {
-                    format!("{ext_name} · {host_display} · Includes saved state")
-                } else {
-                    format!("{ext_name} · {host_display}")
-                };
-                let card_says = hint
-                    .and_then(|h| h.says.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_SAYS))
-                    .unwrap_or(default_says);
-                let doing = hint
-                    .and_then(|h| h.doing.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_TITLE))
-                    .unwrap_or_else(|| format!("Publishing {quoted_name}…"));
-                let done = hint
-                    .and_then(|h| h.done.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_TITLE))
-                    .unwrap_or_else(|| {
-                        if pin.include_state {
-                            format!(
-                                "Published {quoted_name} v{} with saved state",
-                                summary.latest_version
-                            )
-                        } else {
-                            format!("Published {quoted_name} v{}", summary.latest_version)
-                        }
-                    });
-                let declined = hint
-                    .and_then(|h| h.declined.as_deref())
-                    .map(|s| sanitize_cap(&expand(s), MAX_HINT_TITLE))
-                    .unwrap_or_else(|| format!("Declined — {title}"));
-                let mut facts = vec![Line {
-                    icon: "layout-dashboard".to_owned(),
-                    words: format!("{plain_name} · v{}", summary.latest_version),
-                    more: Some(if pin.include_state {
-                        format!("{scope_word} artifact · {file_count} {files_word} ({total_size})")
-                    } else {
-                        format!(
-                            "{scope_word} artifact · {file_count} {files_word} ({total_size}) · Saved state not included"
-                        )
-                    }),
-                    ..Line::default()
-                }];
-                if pin.include_state {
-                    facts.push(Line {
-                        icon: "database".to_owned(),
-                        words: format!("Saved state snapshot · rev {live_state_rev} ({state_kb})"),
-                        more: Some("Includes saved state — check for private details".to_owned()),
-                        ..Line::default()
-                    });
-                }
-                if let Some(host) = &primary_host {
-                    facts.push(Line {
-                        icon: "globe".to_owned(),
-                        words: host.clone(),
-                        more: Some("New public link · expires after 30 days".to_owned()),
-                        ..Line::default()
-                    });
-                }
-                (
-                    title, text, caution, button, badge_icon, tone, card_says, doing, done,
-                    declined, facts,
-                )
-            };
-
-            let mut facts = facts;
-            if let Some(hint) = hint {
-                for fact in hint.facts.iter().take(MAX_HINT_FACTS) {
-                    let words = sanitize_cap(&expand(&fact.words), MAX_HINT_SAYS);
-                    if words.is_empty() {
-                        continue;
-                    }
-                    let more = fact
-                        .more
-                        .as_deref()
-                        .map(|m| sanitize_cap(&expand(m), MAX_HINT_TEXT))
-                        .filter(|m| !m.is_empty());
-                    facts.push(Line {
-                        icon: safe_icon(fact.icon.as_deref(), "info"),
-                        words,
-                        more,
-                        is_mono: fact.is_mono,
-                        ..Line::default()
-                    });
-                }
+            if let Some(hash) = &pin.saved_hash
+                && *hash != saved_hash(saved_note.as_ref())
+            {
+                return Ok(Err(Moot::Gone(format!(
+                    "{ext_name} changed what it keeps about this artifact since the request was made. Ask again"
+                ))));
             }
 
-            let question = Question {
-                title: title.clone(),
-                text,
-                caution: Some(caution),
-                tone: Some(tone),
-                badge_icon: Some(badge_icon),
-                button,
-                asker: Some(asker(view.index(), self.thread)),
-                extensions: vec![Asked {
-                    name: ext_name,
-                    may: facts,
-                    ..Asked::default()
-                }],
-                ..Question::default()
-            };
-
-            let basis = json!({
-                "mark": self.extension_mark,
-                "host": primary_host,
-                "artifact": pin.artifact_id,
-                "ownership_generation": pin.ownership_generation,
-                "version": summary.latest_version,
-                "manifest_hash": pin.manifest_hash,
-                "state_rev": pin.include_state.then_some(live_state_rev),
-                "existing_token": active_link.as_ref().map(|(tok, _, _)| tok),
-                "include_state": pin.include_state,
-            })
-            .to_string();
-
-            return Ok(Ok(Prompt {
-                title,
-                doing,
-                done,
-                declined,
-                question,
-                basis,
-                card_says: Some(card_says),
-                target_artifact: Some(pin.artifact_id),
-            }));
+            let state_size = format_bytes(pin.state_bytes);
+            let files_word = if pin.file_count == 1 { "file" } else { "files" };
+            let mut more = format!(
+                "{} artifact · {} {files_word} ({})",
+                scope_label(view.index(), summary.owner),
+                pin.file_count,
+                format_bytes(pin.total_bytes),
+            );
+            if !pin.include_state {
+                more.push_str(" · Saved state not included");
+            }
+            facts.push(Line {
+                icon: "layout-dashboard".to_owned(),
+                words: format!(
+                    "{} · v{}",
+                    sanitize_cap(&summary.name, MAX_QUOTED_NAME),
+                    summary.latest_version
+                ),
+                more: Some(more),
+                ..Line::default()
+            });
+            if pin.include_state {
+                facts.push(Line {
+                    icon: "database".to_owned(),
+                    words: format!("Saved state ({state_size})"),
+                    more: Some("As it is when this runs".to_owned()),
+                    ..Line::default()
+                });
+            }
+            let state_rev = pin.pinned_state_rev.unwrap_or(summary.state_rev);
+            tokens.extend([
+                (
+                    "{name}",
+                    quote_one_line_capped(&summary.name, MAX_QUOTED_NAME),
+                ),
+                ("{version}", format!("v{}", summary.latest_version)),
+                ("{state_rev}", state_rev.to_string()),
+                ("{state_kb}", state_size),
+            ]);
         }
 
-        let hint = self.prompt_hint.as_ref();
-        let title = hint
-            .and_then(|h| h.title.as_deref())
-            .map(|s| sanitize_cap(s, MAX_HINT_TITLE))
+        let hint = self.prompt_hint.clone().unwrap_or_default();
+        let fill =
+            |words: &str, max_chars: usize| sanitize_cap(&expand_tokens(words, &tokens), max_chars);
+        let given = |words: &Option<String>, max_chars: usize| {
+            words.as_deref().map(|its| fill(its, max_chars))
+        };
+        let title = given(&hint.title, MAX_HINT_TITLE)
             .unwrap_or_else(|| format!("Run \"{}\" on {ext_name}", self.tool));
-        let text = hint
-            .and_then(|h| h.text.as_deref())
-            .map(|s| sanitize_cap(s, MAX_HINT_TEXT))
+        let text = given(&hint.text, MAX_HINT_TEXT)
             .unwrap_or_else(|| sanitize_cap(&tool_def.description, MAX_HINT_TEXT));
-        let caution = hint
-            .and_then(|h| h.caution.as_deref())
-            .map(|s| sanitize_cap(s, MAX_HINT_CAUTION));
-        let button = hint
-            .and_then(|h| h.button.as_deref())
-            .map(|s| sanitize_cap(s, MAX_HINT_BUTTON))
-            .unwrap_or_else(|| "Allow".to_owned());
-        let badge_icon = safe_icon(
-            hint.and_then(|h| h.badge_icon.as_deref()),
-            meh_proto::icons::CONNECTOR,
-        );
-        let tone =
-            parse_tone(hint.and_then(|h| h.tone.as_deref())).unwrap_or(if caution.is_some() {
-                QuestionTone::Caution
-            } else {
-                QuestionTone::Plain
-            });
-        let card_says = hint
-            .and_then(|h| h.says.as_deref())
-            .map(|s| sanitize_cap(s, MAX_HINT_SAYS))
-            .unwrap_or_else(|| match &primary_host {
-                Some(host) => format!("{ext_name} · {host}"),
-                None => ext_name.clone(),
-            });
-        let doing = hint
-            .and_then(|h| h.doing.as_deref())
-            .map(|s| sanitize_cap(s, MAX_HINT_TITLE))
+        let caution = given(&hint.caution, MAX_HINT_CAUTION);
+        let button = given(&hint.button, MAX_HINT_BUTTON).unwrap_or_else(|| "Allow".to_owned());
+        let badge_icon = safe_icon(hint.badge_icon.as_deref(), meh_proto::icons::CONNECTOR);
+        let tone = parse_tone(hint.tone.as_deref()).unwrap_or(if caution.is_some() {
+            QuestionTone::Caution
+        } else {
+            QuestionTone::Plain
+        });
+        let card_says = given(&hint.says, MAX_HINT_SAYS).unwrap_or_else(|| match &primary_host {
+            Some(host) => format!("{ext_name} · {host}"),
+            None => ext_name.clone(),
+        });
+        let doing = given(&hint.doing, MAX_HINT_TITLE)
             .unwrap_or_else(|| format!("Running \"{}\"…", self.tool));
-        let done = hint
-            .and_then(|h| h.done.as_deref())
-            .map(|s| sanitize_cap(s, MAX_HINT_TITLE))
+        let done = given(&hint.done, MAX_HINT_TITLE)
             .unwrap_or_else(|| format!("Ran \"{}\" on {ext_name}", self.tool));
-        let declined = hint
-            .and_then(|h| h.declined.as_deref())
-            .map(|s| sanitize_cap(s, MAX_HINT_TITLE))
-            .unwrap_or_else(|| format!("Declined — {title}"));
-        let mut facts: Vec<Line> = hint
-            .map(|h| {
-                h.facts
-                    .iter()
-                    .take(MAX_HINT_FACTS)
-                    .map(|f| Line {
-                        icon: safe_icon(f.icon.as_deref(), "wrench"),
-                        words: sanitize_cap(&f.words, MAX_HINT_TITLE),
-                        more: f.more.as_deref().map(|m| sanitize_cap(m, MAX_HINT_TEXT)),
-                        is_mono: f.is_mono,
-                        ..Line::default()
-                    })
-                    .collect()
+        let declined =
+            given(&hint.declined, MAX_HINT_TITLE).unwrap_or_else(|| format!("Declined — {title}"));
+        facts.extend(hint.facts.iter().take(MAX_HINT_FACTS).filter_map(|fact| {
+            let words = fill(&fact.words, MAX_HINT_TITLE);
+            (!words.is_empty()).then(|| Line {
+                icon: safe_icon(fact.icon.as_deref(), "wrench"),
+                words,
+                more: given(&fact.more, MAX_HINT_TEXT).filter(|its| !its.is_empty()),
+                is_mono: fact.is_mono,
+                ..Line::default()
             })
-            .unwrap_or_default();
+        }));
         if facts.is_empty() {
             facts.push(Line {
                 icon: "wrench".to_owned(),
@@ -818,118 +467,27 @@ impl GuardedAction for ExtensionToolAction {
             question,
             basis,
             card_says: Some(card_says),
-            target_artifact: None,
+            target_artifact: self.pinned_target_artifact(),
         }))
-    }
-
-    async fn why_not(look: &Look, approval: &Approval<Self>) -> Result<Option<String>> {
-        let action = approval.action();
-        let gateway = look.gateway();
-        let receipt = gateway.with(|core| {
-            core.view()
-                .read(|db| load_tool_receipt(db, &action.idempotency_key))
-        })?;
-        let Some(receipt) = receipt else {
-            return Ok(None);
-        };
-        match receipt.status {
-            ToolReceiptStatus::Done => Ok(None),
-            ToolReceiptStatus::MayHaveWorked => {
-                Ok(Some(receipt.result_text.unwrap_or_else(|| {
-                    "It may have already run before meh stopped.".to_owned()
-                })))
-            }
-            ToolReceiptStatus::Started => {
-                let host = receipt
-                    .host
-                    .as_deref()
-                    .unwrap_or(OFFICIAL_PUBLIC_ARTIFACTS_HOST);
-                let is_update = action.target_artifact.as_ref().is_some_and(|pin| {
-                    if !pin.had_active_note {
-                        return false;
-                    }
-                    let note = gateway.with(|core| {
-                        core.view().read(|db| {
-                            Ok(artifacts::load_extension_note(
-                                db,
-                                pin.artifact_id,
-                                action.extension.as_str(),
-                            )
-                            .ok()
-                            .flatten())
-                        })
-                    });
-                    note.ok().flatten().is_some_and(|n| {
-                        active_saved_link(Some(&n), Some(host), now_ms()).is_some()
-                    })
-                });
-                if is_update || host_is_idempotent(gateway, host) {
-                    return Ok(None);
-                }
-                let why = format!(
-                    "It may have published to {host} — meh stopped after the upload started and {host} hasn't confirmed idempotent retries. Check {host} before trying again."
-                );
-                let key = action.idempotency_key.clone();
-                let by = Some(approval.by());
-                let _ = gateway.with(|core| {
-                    core.save_by(by, crate::While::ItsTheGateway, Keep::ForSure, |step| {
-                        save_tool_receipt_may_have_worked(step, &key, &why)
-                    })
-                });
-                Ok(Some(why))
-            }
-        }
     }
 
     async fn prepare(look: &Look, approval: &Approval<Self>) -> Result<Self::Prepared> {
         let gateway = look.gateway().clone();
         let action = approval.action().clone();
 
-        if let Some(receipt) = gateway.with(|core| {
-            core.view()
-                .read(|db| load_tool_receipt(db, &action.idempotency_key))
-        })? {
-            match receipt.status {
-                ToolReceiptStatus::Done => {
-                    return Ok(ToolPrepared::Done(Outcome {
-                        says: receipt
-                            .result_text
-                            .unwrap_or_else(|| "Completed.".to_owned()),
-                        renews_agent: false,
-                        awaits: None,
-                    }));
-                }
-                ToolReceiptStatus::MayHaveWorked => {
-                    return Ok(ToolPrepared::Gone(
-                        receipt
-                            .result_text
-                            .unwrap_or_else(|| "It may have already run.".to_owned()),
-                    ));
-                }
-                ToolReceiptStatus::Started => {}
-            }
-        }
-
-        let (package, hosts, approved_state_rev) =
-            look.as_approved(approval, |view| -> Result<_> {
-                let ext_id = action.extension.as_str();
-                let package = extensions::package(view, ext_id)
-                    .ok_or_else(|| RpcError::from("that extension is no longer installed"))?;
-                let hosts = view
-                    .index()
-                    .state
-                    .extensions
-                    .get(ext_id)
-                    .map(|kept| kept.hosts())
-                    .unwrap_or_default();
-                let approved_state_rev = match &action.target_artifact {
-                    Some(pin) if pin.include_state => view
-                        .read(|db| Ok(artifacts::load_summary(db, pin.artifact_id).ok()))?
-                        .map(|s| s.state_rev),
-                    _ => None,
-                };
-                Ok((package, hosts, approved_state_rev))
-            })??;
+        let (package, hosts) = look.as_approved(approval, |view| -> Result<_> {
+            let ext_id = action.extension.as_str();
+            let package = extensions::package(view, ext_id)
+                .ok_or_else(|| RpcError::from("that extension is no longer installed"))?;
+            let hosts = view
+                .index()
+                .state
+                .extensions
+                .get(ext_id)
+                .map(|kept| kept.hosts())
+                .unwrap_or_default();
+            Ok((package, hosts))
+        })??;
 
         let snapshot = match &action.target_artifact {
             Some(pin) => {
@@ -943,17 +501,20 @@ impl GuardedAction for ExtensionToolAction {
                     action.extension.as_str(),
                 )
                 .await?;
-                let expected = SnapshotIdentity {
-                    artifact_id: pin.artifact_id,
-                    ownership_generation: pin.ownership_generation,
-                    version: pin.pinned_version,
-                    manifest_hash: pin.manifest_hash.clone(),
-                    state_rev: pin
-                        .include_state
-                        .then_some(approved_state_rev.or(pin.pinned_state_rev))
-                        .flatten(),
-                };
-                snap.verify_identity(&expected)?;
+                let has_same_files =
+                    pin.manifest_hash.is_empty() || snap.manifest_hash == pin.manifest_hash;
+                let has_same_note = pin
+                    .saved_hash
+                    .as_ref()
+                    .is_none_or(|hash| *hash == saved_hash(snap.saved.as_ref()));
+                let is_latest = snap.summary.latest_version == pin.pinned_version;
+                if !(has_same_files && has_same_note && is_latest) {
+                    return Err(RpcError::new(
+                        RpcErrorKind::MovedOn,
+                        "the artifact changed since permission was requested",
+                    )
+                    .into());
+                }
                 Some(snap)
             }
             None => None,
@@ -1037,14 +598,13 @@ impl GuardedAction for ExtensionToolAction {
                 if let Some(why) = host.may_have_worked() {
                     return Ok(ToolPrepared::Gone(why));
                 }
-                if host.cleared_stale_on_404() || !host.had_uncertain_write() {
+                if !host.had_uncertain_write() {
                     host.clear_started_receipt();
                 }
                 Err(err)
             }
         }
     }
-
     fn apply(step: &mut Step, approval: Approval<Self>, ready: Self::Prepared) -> Result<Outcome> {
         let _ = (step, approval);
         match ready {
@@ -1054,7 +614,7 @@ impl GuardedAction for ExtensionToolAction {
     }
 }
 
-fn expand_tokens(input: &str, tokens: &[(&str, &str)]) -> String {
+fn expand_tokens(input: &str, tokens: &[(&str, String)]) -> String {
     let mut out = String::with_capacity(input.len());
     let mut rest = input;
     while !rest.is_empty() {

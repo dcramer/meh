@@ -4,7 +4,7 @@ use crate::{
     components::{artifacts, permissions::set_subthread, spaces},
     shared::permissions::{
         GuardedAction as _, Moot, ToolReceiptStatus, load_tool_receipt, one,
-        save_tool_receipt_done, save_tool_receipt_started,
+        save_tool_receipt_started,
     },
     test_harness::{acme::Acme, summary},
     workflows::{
@@ -772,52 +772,6 @@ async fn decline_anti_nagging_concurrent_waiting_and_toctou() {
     .unwrap_err();
     assert!(diff_err.message.contains("waiting for approval"));
 
-    let q1 = meh_testing::soon(get_permission(
-        acme.gateway.clone(),
-        acme.caller(),
-        GetPermission { permission: perm1 },
-    ))
-    .await
-    .unwrap();
-    artifacts::mutate_state_for_worker(
-        &acme.gateway,
-        acme.gateway.id(),
-        &meh_link::api::artifacts::WorkerMutateArtifactStateRequest {
-            thread,
-            artifact: art_a,
-            mutation: StateMutation {
-                operation_id: "op-state-1".into(),
-                state_schema_version: 1,
-                base_content_version: None,
-                base_state_rev: 0,
-                ops: vec![StateOp::Set {
-                    path: vec!["x".into()],
-                    value: json!(2),
-                }],
-            },
-        },
-        |_| Ok(()),
-    )
-    .await
-    .unwrap();
-    let changed = meh_testing::soon(approve_permission(
-        acme.gateway.clone(),
-        acme.caller(),
-        ApprovePermission {
-            permission: perm1,
-            hash: q1.hash,
-            format: q1.format,
-            leaves_out: Default::default(),
-            automation: None,
-        },
-    ))
-    .await
-    .unwrap();
-    assert!(
-        changed.changed.is_some(),
-        "state_rev drift must return Approved::Changed"
-    );
-
     artifacts::edit_for_worker(
         &acme.gateway,
         acme.gateway.id(),
@@ -909,7 +863,7 @@ async fn decline_anti_nagging_concurrent_waiting_and_toctou() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn older_server_crash_ends_as_may_have_published_and_404_update_reasks() {
+async fn an_unconfirmed_host_isnt_asked_twice_and_a_dead_link_gets_a_new_one() {
     let (acme, _bench) = Acme::opens().await;
     let _worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
         acme.gateway.clone(),
@@ -1001,8 +955,8 @@ async fn older_server_crash_ends_as_may_have_published_and_404_update_reasks() {
             .outcome()
             .unwrap()
             .for_the_agent
-            .contains("may have published"),
-        "expected 'may have published', got: {:?}",
+            .contains("may have worked on acme.dev"),
+        "expected 'may have worked', got: {:?}",
         ended.outcome()
     );
 
@@ -1028,11 +982,39 @@ async fn older_server_crash_ends_as_may_have_published_and_404_update_reasks() {
         })
         .unwrap();
     });
+    let gone = "https://acme.dev/api/publish/tok_gone123456789012345";
+    acme.says(gone, 500, None, json!({"error": "Down"}));
+    let args = json!({"artifact_id": art});
+    let asked = call_ext_tool(&acme, thread, target, "cut-off", "publish", args).await;
+    let Ok(ConnectorReply::Permission(cut_off)) = asked else {
+        panic!("expected update permission");
+    };
+    let cut_off = cut_off.permission.unwrap();
+    approve_and_wait(&acme, cut_off).await;
+    let ended = acme
+        .gateway
+        .with(|core| core.view().read(|db| one(db, cut_off)));
+    let ended = ended.unwrap().unwrap();
+    assert_eq!(ended.state(), PermissionState::Over);
+    let says = &ended.outcome().unwrap().for_the_agent;
+    assert!(says.contains("may have worked on acme.dev"), "{says}");
+
     acme.says(
         "https://acme.dev/api/publish/tok_gone123456789012345",
         404,
         None,
         json!({"error": "Not found"}),
+    );
+    acme.says(
+        "https://acme.dev/api/publish",
+        201,
+        None,
+        json!({
+            "token": "tok_new1234567890123456",
+            "manage_token": "v1.new",
+            "url": "https://acme.dev/s/tok_new1234567890123456",
+            "expires_at_ms": future,
+        }),
     );
 
     let ConnectorReply::Permission(upd) = call_ext_tool(
@@ -1064,29 +1046,14 @@ async fn older_server_crash_ends_as_may_have_published_and_404_update_reasks() {
         .gateway
         .with(|core| core.view().read(|db| one(db, perm_upd)).unwrap())
         .unwrap();
-    assert_eq!(after_404.state(), PermissionState::Waiting);
-    let q_fresh = meh_testing::soon(get_permission(
-        acme.gateway.clone(),
-        acme.caller(),
-        GetPermission {
-            permission: perm_upd,
-        },
-    ))
-    .await
-    .unwrap();
-    assert!(
-        q_fresh.question.title.starts_with("Publish "),
-        "expected fresh Publish title after 404, got: {}",
-        q_fresh.question.title
-    );
+    assert_eq!(after_404.state(), PermissionState::Done);
     let saved_after = acme.gateway.with(|core| {
         core.view()
             .read(|db| Ok(artifacts::load_extension_note(db, art, acme.id.as_str())))
             .unwrap()
             .unwrap()
     });
-    assert!(saved_after.is_none());
-    let _ = save_tool_receipt_done;
+    assert_eq!(saved_after.unwrap()["token"], "tok_new1234567890123456");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1650,4 +1617,135 @@ async fn only_one_publish_of_an_artifact_runs_at_a_time() {
         acme.answers_again();
     };
     let (_, ()) = tokio::join!(replaces, meanwhile);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approval_takes_the_state_as_it_is_and_ends_once_the_note_changed() {
+    let (acme, _bench) = Acme::opens().await;
+    let worker = crate::test_harness::artifact_worker::ArtifactWorkerHandle::spawn_for_device(
+        acme.gateway.clone(),
+        acme.gateway.id(),
+    );
+    acme.keeps(tool_publisher_package());
+    let project = ProjectId::made_at(1);
+    let thread = ThreadId::made_at(80);
+    seed_project_and_thread(&acme, project, thread, false);
+    let target = ThreadTarget::Project(project);
+    let art = create_artifact(&acme, thread, "Board", Some(json!({"x": 1}))).await;
+    let asks = async |call_id: &str| {
+        let args = json!({"artifact_id": art, "include_state": true});
+        let asked = call_ext_tool(&acme, thread, target, call_id, "publish", args).await;
+        let Ok(ConnectorReply::Permission(answer)) = asked else {
+            panic!("expected permission");
+        };
+        answer.permission.unwrap()
+    };
+    let shown = async |permission: PermissionId| {
+        let asked = GetPermission { permission };
+        meh_testing::soon(get_permission(acme.gateway.clone(), acme.caller(), asked)).await
+    };
+    let perm = asks("n1").await;
+    let question = shown(perm).await.unwrap();
+
+    artifacts::mutate_state_for_worker(
+        &acme.gateway,
+        acme.gateway.id(),
+        &meh_link::api::artifacts::WorkerMutateArtifactStateRequest {
+            thread,
+            artifact: art,
+            mutation: StateMutation {
+                operation_id: "op-state-1".into(),
+                state_schema_version: 1,
+                base_content_version: None,
+                base_state_rev: 0,
+                ops: vec![StateOp::Set {
+                    path: vec!["x".into()],
+                    value: json!(2),
+                }],
+            },
+        },
+        |_| Ok(()),
+    )
+    .await
+    .unwrap();
+    acme.says_with(
+        "https://acme.dev/api/publish",
+        201,
+        Some(("x-meh-idempotent", "1")),
+        json!({
+            "token": "tok_now1234567890123456",
+            "manage_token": "v1.now",
+            "url": "https://acme.dev/s/tok_now1234567890123456",
+            "expires_at_ms": now_ms() + 1_000_000,
+        }),
+    );
+    let approved = meh_testing::soon(approve_permission(
+        acme.gateway.clone(),
+        acme.caller(),
+        ApprovePermission {
+            permission: perm,
+            hash: question.hash,
+            format: question.format,
+            leaves_out: Default::default(),
+            automation: None,
+        },
+    ))
+    .await
+    .unwrap();
+    assert!(
+        approved.changed.is_none(),
+        "changed state asks nobody again"
+    );
+    let is_over = || {
+        acme.gateway
+            .with(|core| core.view().read(|db| one(db, perm)).unwrap())
+            .unwrap()
+            .state()
+    };
+    acme.while_it_works(async {
+        meh_testing::until(
+            async || is_over(),
+            |state| *state != PermissionState::Approved,
+        )
+        .await;
+    })
+    .await;
+    assert_eq!(is_over(), PermissionState::Done);
+    let note = |acme: &Acme| {
+        acme.gateway.with(|core| {
+            core.view()
+                .read(|db| Ok(artifacts::load_extension_note(db, art, acme.id.as_str())))
+                .unwrap()
+                .unwrap()
+        })
+    };
+    assert_eq!(note(&acme).unwrap()["published_state_rev"], 1);
+
+    let perm = asks("n2").await;
+    let question = shown(perm).await.unwrap().question;
+    assert!(question.title.starts_with("Update public link"));
+    acme.asked();
+    worker.change_there(art, |its| its.latest_version = 2);
+    approve_and_wait(&acme, perm).await;
+    let request = acme
+        .gateway
+        .with(|core| core.view().read(|db| one(db, perm)));
+    let request = request.unwrap().unwrap();
+    assert_eq!(request.state(), PermissionState::Waiting);
+    assert!(
+        acme.asked().is_empty(),
+        "nothing goes out for a newer version"
+    );
+    acme.gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            artifacts::save_extension_note(step, art, acme.id.as_str(), None)
+        })
+        .unwrap();
+        let request = core.view().read(|db| one(db, perm)).unwrap().unwrap();
+        let action: ExtensionToolAction = serde_json::from_value(request.values().clone()).unwrap();
+        assert!(matches!(
+            action.prompt(&core.view()),
+            Ok(Err(Moot::Gone(_)))
+        ));
+    });
 }

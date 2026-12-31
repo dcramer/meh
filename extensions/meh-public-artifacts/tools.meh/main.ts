@@ -7,6 +7,7 @@ import {
   type Json,
   type ReadOnlyToolContext,
   type ToolContext,
+  type ToolPromptHint,
 } from "meh";
 
 type SavedPublication = {
@@ -367,6 +368,45 @@ const artifactPanel: ArtifactPanel<At> = {
   },
 };
 
+function publishPrompt(artifact: Artifact, includeState: boolean): ToolPromptHint {
+  const saved = readSaved(artifact);
+  const active = saved && Date.now() < saved.expires_at_ms ? saved : null;
+  if (active) {
+    return {
+      title: "Update public link for {name}",
+      text: "Replaces the live public copy in place and resets its 30-day expiry. If that link is gone, you get a new one.",
+      caution: `Everything in {version}’s files${includeState ? " and saved state" : ""} immediately replaces the public version at this URL.`,
+      button: "Update public link",
+      badge_icon: "refresh-cw",
+      says: "Public Artifacts · Updates existing link",
+      doing: "Updating public link for {name}…",
+      done: "Updated public link for {name} ({version})",
+      facts: [
+        {
+          icon: "link",
+          words: active.url.replace(/^https?:\/\//, ""),
+          more: `Same link · now shows v${active.published_version}`,
+          is_mono: true,
+        },
+      ],
+    };
+  }
+  return {
+    title: includeState ? "Publish {name} with state" : "Publish {name} publicly",
+    text: includeState
+      ? "Publishes this artifact and a snapshot of its saved state for 30 days."
+      : "Anyone with the link can view this artifact for 30 days.",
+    caution: includeState
+      ? "Everything in the artifact’s files and its saved state becomes public. Live meh workspace queries won’t run on the public copy."
+      : "Everything in this artifact’s files becomes public. Check for private data or hardcoded tokens before publishing.",
+    button: includeState ? "Publish with state" : "Publish publicly",
+    badge_icon: "globe",
+    says: `Public Artifacts · {host}${includeState ? " · Includes saved state" : ""}`,
+    doing: "Publishing {name}…",
+    done: `Published {name} {version}${includeState ? " with saved state" : ""}`,
+  };
+}
+
 type ToolArgs = {
   artifact_id?: string;
   include_state?: boolean;
@@ -375,6 +415,19 @@ type ToolArgs = {
 function requireArtifact<T extends Artifact>(artifact: T | undefined): T {
   if (!artifact) throw new Error("An artifact context is required");
   return artifact;
+}
+
+function publishedResult(artifact: Artifact, saved: SavedPublication) {
+  return {
+    text: `Published "${artifact.name}" v${artifact.version} to ${saved.url} (expires ${formatDate(saved.expires_at_ms)}).`,
+    data: {
+      action: "published",
+      url: saved.url,
+      published_version: saved.published_version,
+      included_state: saved.included_state,
+      expires_at_ms: saved.expires_at_ms,
+    },
+  };
 }
 
 const tools = {
@@ -429,7 +482,7 @@ const tools = {
         );
       }
       const includeState = typeof args.include_state === "boolean" ? args.include_state : false;
-      return { include_state: includeState };
+      return { ...publishPrompt(artifact, includeState), include_state: includeState };
     },
 
     async run(ctx: ToolContext, args: ToolArgs) {
@@ -464,12 +517,7 @@ const tools = {
               compress: "gzip",
             },
           );
-          if (res.status === 404) {
-            await artifact.save(undefined);
-            throw new Error(
-              `The previous public link no longer exists on ${host}. Review and approve again to publish a new public link.`,
-            );
-          }
+          if (res.status === 404) return publishedResult(artifact, await publishFresh(artifact, includeState));
           const reply = res.json;
           if (res.status < 200 || res.status >= 300) {
             throw new Error(reply?.error || `${host} answered ${res.status}`);
@@ -496,17 +544,7 @@ const tools = {
           };
         }
 
-        const saved = await publishFresh(artifact, includeState);
-        return {
-          text: `Published "${artifact.name}" v${artifact.version} to ${saved.url} (expires ${formatDate(saved.expires_at_ms)}).`,
-          data: {
-            action: "published",
-            url: saved.url,
-            published_version: saved.published_version,
-            included_state: saved.included_state,
-            expires_at_ms: saved.expires_at_ms,
-          },
-        };
+        return publishedResult(artifact, await publishFresh(artifact, includeState));
       });
     },
   },

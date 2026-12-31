@@ -9,7 +9,6 @@ use meh_proto::{
     artifact::{ArtifactManifest, ArtifactSummary, ArtifactVersion, validate_rel_path},
     id::ArtifactId,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -20,16 +19,6 @@ use std::{
 pub const MAX_ARTIFACT_READ_BYTES: usize = 256 * 1024;
 pub const MAX_BUNDLES_PER_CALL: usize = 4;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SnapshotIdentity {
-    pub artifact_id: ArtifactId,
-    pub ownership_generation: u64,
-    pub version: u64,
-    pub manifest_hash: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state_rev: Option<u64>,
-}
-
 #[derive(Clone, Debug)]
 pub struct ArtifactMetadataView {
     pub summary: ArtifactSummary,
@@ -38,7 +27,7 @@ pub struct ArtifactMetadataView {
 
 #[derive(Clone, Debug)]
 pub struct PinnedArtifactSnapshot {
-    pub identity: SnapshotIdentity,
+    pub manifest_hash: String,
     pub summary: ArtifactSummary,
     pub version: ArtifactVersion,
     pub files: BTreeMap<String, Vec<u8>>,
@@ -55,51 +44,6 @@ impl PinnedArtifactSnapshot {
     pub fn total_bytes(&self) -> u64 {
         self.version.files.values().map(|m| m.bytes).sum()
     }
-
-    pub fn verify_identity(&self, expected: &SnapshotIdentity) -> Result<()> {
-        if self.identity.artifact_id != expected.artifact_id {
-            return Err(RpcError::new(RpcErrorKind::MovedOn, "artifact identity mismatch").into());
-        }
-        if self.identity.ownership_generation != expected.ownership_generation {
-            return Err(RpcError::new(
-                RpcErrorKind::MovedOn,
-                "artifact was moved since permission was requested",
-            )
-            .into());
-        }
-        if self.identity.version != expected.version {
-            return Err(RpcError::new(
-                RpcErrorKind::MovedOn,
-                format!(
-                    "artifact changed to v{} (was v{})",
-                    self.identity.version, expected.version
-                ),
-            )
-            .into());
-        }
-        if !expected.manifest_hash.is_empty()
-            && self.identity.manifest_hash != expected.manifest_hash
-        {
-            return Err(RpcError::new(
-                RpcErrorKind::MovedOn,
-                "artifact files changed since permission was requested",
-            )
-            .into());
-        }
-        if let Some(expected_rev) = expected.state_rev
-            && self.identity.state_rev != Some(expected_rev)
-        {
-            return Err(RpcError::new(
-                RpcErrorKind::MovedOn,
-                format!(
-                    "artifact state changed to rev {} (was rev {expected_rev})",
-                    self.identity.state_rev.unwrap_or(self.summary.state_rev)
-                ),
-            )
-            .into());
-        }
-        Ok(())
-    }
 }
 
 pub fn compute_manifest_hash(manifest: &ArtifactManifest) -> String {
@@ -115,6 +59,10 @@ pub fn compute_manifest_hash(manifest: &ArtifactManifest) -> String {
         hasher.update(b"\n");
     }
     sha256_hex_digest(hasher.finalize())
+}
+
+pub fn saved_hash(saved: Option<&Value>) -> String {
+    sha256_hex(json!(saved).to_string().as_bytes())
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -222,16 +170,8 @@ pub async fn load_pinned_snapshot(
         .map_or(0, |v| v.len() as u64);
 
     let manifest_hash = compute_manifest_hash(&data.version.files);
-    let identity = SnapshotIdentity {
-        artifact_id: summary.id,
-        ownership_generation: summary.ownership_generation,
-        version: data.version.version,
-        manifest_hash,
-        state_rev: include_state.then_some(summary.state_rev),
-    };
-
     Ok(PinnedArtifactSnapshot {
-        identity,
+        manifest_hash,
         summary,
         version: data.version,
         files,
