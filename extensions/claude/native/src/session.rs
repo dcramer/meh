@@ -5,8 +5,8 @@ use super::{
     translator::{CAPABILITIES, Translator},
 };
 use meh_harness::{
-    Asks, Capabilities, GivenBack, Host, ItsSkills, Known, LiveAgent, NotSent, NotStarted, Output,
-    Reply, SignInSpec, StartSession,
+    Capabilities, GivenBack, Host, ItsSkills, Known, LiveAgent, NotSent, NotStarted, Output, Reply,
+    SignInSpec, StartSession,
     background::POLL_INTERVAL,
     new_uuid,
     notes::noted,
@@ -41,7 +41,7 @@ use tokio::{
 };
 
 const NOT_RUNNING: i64 = -32001;
-const GOES_ON_WITHIN: Duration = Duration::from_secs(3);
+pub const GOES_ON_WITHIN: Duration = Duration::from_secs(3);
 
 type Routes = Arc<Mutex<HashMap<u64, Route>>>;
 
@@ -51,13 +51,21 @@ struct Route {
     notes: mpsc::UnboundedSender<Note>,
 }
 
-enum Note {
+pub enum Note {
     Message(Value),
     Title(String),
     WakeUps(Value),
     OnDisk(Value),
     Reached(oneshot::Sender<()>),
     Closed(Option<String>),
+}
+
+pub struct Opened {
+    pub peer: Peer,
+    pub run: u64,
+    pub session: String,
+    pub notes: mpsc::UnboundedReceiver<Note>,
+    pub paid_by: Option<String>,
 }
 
 pub struct Sidecar {
@@ -194,10 +202,12 @@ impl Sidecar {
     pub async fn what_it_heard(
         &self,
         sign_in: &SignInSpec,
-        asks: &Asks,
+        session: &str,
+        handovers: &[String],
+        last_known: Option<&str>,
     ) -> Result<Known, RpcError> {
-        let params = json!({"session": asks.session, "config_dir": sign_in.home,
-            "handovers": asks.handovers, "last_known": asks.last_known});
+        let params = json!({"session": session, "config_dir": sign_in.home,
+            "handovers": handovers, "last_known": last_known});
         let reply = self.peer.request("what_it_heard", params).await?;
         let Some(has) = reply["has"].as_array() else {
             return Ok(Known::NoSession);
@@ -209,12 +219,12 @@ impl Sidecar {
         })
     }
 
-    pub async fn start(
+    pub async fn open(
         &self,
-        spec: StartSession,
+        spec: &StartSession,
         environment: &BTreeMap<String, String>,
         program: &Path,
-    ) -> Result<(Claude, mpsc::UnboundedReceiver<Output>), NotStarted> {
+    ) -> Result<Opened, NotStarted> {
         let (notes, inbox) = mpsc::unbounded_channel();
         let run = self.runs.fetch_add(1, Ordering::Relaxed);
         let thread = spec.thread;
@@ -259,23 +269,40 @@ impl Sidecar {
                 });
             }
         };
+        Ok(Opened {
+            peer: self.peer.clone(),
+            run,
+            session,
+            notes: inbox,
+            paid_by: pays_instead(&started["account"], sign_in),
+        })
+    }
+
+    pub async fn start(
+        &self,
+        spec: StartSession,
+        environment: &BTreeMap<String, String>,
+        program: &Path,
+    ) -> Result<(Claude, mpsc::UnboundedReceiver<Output>), NotStarted> {
+        let opened = self.open(&spec, environment, program).await?;
+        let sign_in = &spec.sign_in;
         let (outputs, receiver) = mpsc::unbounded_channel();
         let mut translator = match spec.resume {
             Some(_) => Translator::going_on(spec.folder, spec.counted, spec.has_no_plans),
             None => Translator::new(spec.folder),
         };
-        translator.session.clone_from(&session);
+        translator.session.clone_from(&opened.session);
         translator.thinks_in_notes = is_anthropics_own(sign_in);
         let translator = Arc::new(Mutex::new(translator));
         let claude = Claude {
-            peer: self.peer.clone(),
-            run,
-            session,
+            peer: opened.peer,
+            run: opened.run,
+            session: opened.session,
             translator: translator.clone(),
             outputs: outputs.downgrade(),
         };
-        tokio::spawn(pump(inbox, translator, outputs));
-        match pays_instead(&started["account"], sign_in) {
+        tokio::spawn(pump(opened.notes, translator, outputs));
+        match opened.paid_by {
             Some(way) => Err(paid_by_another(&way).into()),
             None => Ok((claude, receiver)),
         }
@@ -501,7 +528,7 @@ fn read_way(account: &Value) -> Option<Account> {
     way_it_pays(account).map(Account::on_device)
 }
 
-fn is_anthropics_own(sign_in: &SignInSpec) -> bool {
+pub fn is_anthropics_own(sign_in: &SignInSpec) -> bool {
     sign_in.provider.is_none() && (sign_in.on_plan || !sign_in.as_it_is)
 }
 
@@ -525,7 +552,7 @@ fn pays_instead(account: &Value, sign_in: &SignInSpec) -> Option<String> {
     way.map(str::to_owned)
 }
 
-fn paid_by_another(way: &str) -> String {
+pub fn paid_by_another(way: &str) -> String {
     let way = AuthMethods::as_built(Harness::ClaudeCode)
         .unwrap_or_default()
         .name_of(way);
@@ -603,16 +630,19 @@ fn read_skills(reply: &Value) -> Vec<Skill> {
     listed.filter_map(read).collect()
 }
 
-impl Claude {
-    fn its_skills(&self) -> ItsSkills {
-        let (peer, run) = (self.peer.clone(), self.run);
-        Box::pin(async move {
-            let reply = peer.request("skills", json!({"run": run})).await;
-            let reply = reply.map_err(|error| error.to_string())?;
-            Ok(read_skills(&reply))
-        })
-    }
+pub fn its_skills(peer: Peer, run: u64) -> ItsSkills {
+    Box::pin(async move {
+        let reply = peer.request("skills", json!({"run": run})).await;
+        let reply = reply.map_err(|error| error.to_string())?;
+        Ok(read_skills(&reply))
+    })
+}
 
+pub fn spelled(name: &str) -> String {
+    format!("/{name}")
+}
+
+impl Claude {
     async fn hand(&self, method: &str, handover: &str, params: Value) -> Result<(), NotSent> {
         let translator = || self.translator.lock().unwrap();
         translator().is_handed(handover);
@@ -624,9 +654,9 @@ impl Claude {
     }
 
     async fn input(&self, content: &[Block]) -> Vec<Value> {
-        let spell = |name: &str| format!("/{name}");
-        let content = as_it_reads_them(content, self.its_skills(), spell).await;
-        input(&with_a_skill_last(content.into_owned()))
+        let skills = its_skills(self.peer.clone(), self.run);
+        let content = as_it_reads_them(content, skills, spelled).await;
+        input(content.into_owned())
     }
 }
 
@@ -641,7 +671,8 @@ fn with_a_skill_last(mut content: Vec<Block>) -> Vec<Block> {
     content
 }
 
-fn input(content: &[Block]) -> Vec<Value> {
+pub fn input(content: Vec<Block>) -> Vec<Value> {
+    let content = with_a_skill_last(content);
     let text = |text: &str| json!({"type": "text", "text": text});
     content
         .iter()
@@ -666,7 +697,7 @@ fn input(content: &[Block]) -> Vec<Value> {
         .collect()
 }
 
-fn not_sent(error: RpcError) -> NotSent {
+pub fn not_sent(error: RpcError) -> NotSent {
     match error {
         RpcError::Refused(NOT_RUNNING, ..) => NotSent::Stopped,
         error => error.into(),

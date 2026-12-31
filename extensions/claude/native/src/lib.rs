@@ -1,15 +1,15 @@
-mod background;
+pub mod background;
 mod provider;
-mod session;
-mod translator;
-mod workflow;
+pub mod session;
+pub mod translator;
+pub mod workflow;
 
 use self::session::Sidecar;
 use axum::http::Method;
 use meh_harness::{
     Asks, Inspected, KeyCheck, LiveEnv, LiveHarness, LiveStart, Native, NotStarted,
-    Probes as ProbesTrait, Reply, Setup, Shop, SignInSpec, SignOfASignIn, StartSession, Work,
-    folder_from, folder_within, given_in,
+    Probes as ProbesTrait, Reply, Setup, Shop, SidecarSpec, SignInSpec, SignOfASignIn,
+    StartSession, Work, folder_from, folder_within, given_in,
     model_service::{GetsToItsModels, KeyIn, ModelService, Told},
     processes::Environment,
     servers::{self, Known, OwnSettings},
@@ -493,8 +493,12 @@ impl ProbesTrait for Probes {
     ) -> Reply<'a, meh_harness::Known> {
         Box::pin(async move {
             let lease = self.lease(shop).await?;
-            let asked = lease.sidecar.what_it_heard(sign_in, asks).await;
-            asked.map_err(|error| error.to_string())
+            let last_known = asks.last_known.as_deref();
+            let asked =
+                lease
+                    .sidecar
+                    .what_it_heard(sign_in, &asks.session, &asks.handovers, last_known);
+            asked.await.map_err(|error| error.to_string())
         })
     }
 
@@ -595,6 +599,26 @@ impl Live {
     }
 }
 
+impl Live {
+    pub async fn sidecar_for(
+        &self,
+        env: &LiveEnv,
+        spec: &StartSession,
+        mut environment: Environment,
+    ) -> Result<(Arc<Sidecar>, Environment), String> {
+        if let Some(commands) = &spec.commands {
+            let first = shell::puts_it_first(commands).display().to_string();
+            environment.insert(BEFORE_EACH_COMMAND.to_owned(), first);
+        }
+        let Some(SidecarSpec { node, script }) = &spec.sidecar else {
+            return Err("Claude Code needs its sidecar".to_owned());
+        };
+        let path = spec.path.as_deref();
+        let sidecar = self.sidecar(node, script, env, path).await?;
+        Ok((sidecar, environment))
+    }
+}
+
 impl LiveHarness for Live {
     fn start<'a>(
         &'a self,
@@ -603,22 +627,7 @@ impl LiveHarness for Live {
         environment: Environment,
     ) -> Reply<'a, LiveStart> {
         Box::pin(async move {
-            let mut environment = environment;
-            if let Some(commands) = &spec.commands {
-                let first = shell::puts_it_first(commands).display().to_string();
-                environment.insert(BEFORE_EACH_COMMAND.to_owned(), first);
-            }
-            let Some(sidecar_spec) = &spec.sidecar else {
-                return Err("Claude Code needs its sidecar".to_owned());
-            };
-            let sidecar = self
-                .sidecar(
-                    &sidecar_spec.node,
-                    &sidecar_spec.script,
-                    env,
-                    spec.path.as_deref(),
-                )
-                .await?;
+            let (sidecar, environment) = self.sidecar_for(env, &spec, environment).await?;
             match sidecar.start(spec, &environment, &env.program).await {
                 Ok((claude, outputs)) => Ok(LiveStart::Started {
                     agent: Box::new(claude),

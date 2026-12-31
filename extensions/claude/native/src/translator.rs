@@ -18,7 +18,7 @@ use meh_proto::{
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 pub const CAPABILITIES: Capabilities = Capabilities {
@@ -28,17 +28,17 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     says_when_blocked: true,
 };
 
-const LATE_MS: u64 = 60 * 1000;
+pub const LATE_MS: u64 = 60 * 1000;
 
-struct Responding {
-    began_ms: u64,
-    first_chunk_ms: Option<u64>,
-    model: Option<String>,
+pub struct Responding {
+    pub began_ms: u64,
+    pub first_chunk_ms: Option<u64>,
+    pub model: Option<String>,
     asked_with: Value,
 }
 
 impl Responding {
-    fn since(began_ms: u64) -> Self {
+    pub fn since(began_ms: u64) -> Self {
         Self {
             began_ms,
             first_chunk_ms: None,
@@ -47,7 +47,7 @@ impl Responding {
         }
     }
 
-    fn hears(&mut self, event: &Value, now_ms: u64) {
+    pub fn hears(&mut self, event: &Value, now_ms: u64) {
         if event["type"] == "message_start" {
             let message = &event["message"];
             self.model = message["model"].as_str().map(str::to_owned);
@@ -58,7 +58,7 @@ impl Responding {
         }
     }
 
-    fn used(&self, told: &Value) -> Option<Usage> {
+    pub fn used(&self, told: &Value) -> Option<Usage> {
         let count = |key: &str| told[key].as_u64().or(self.asked_with[key].as_u64());
         Some(Usage {
             input: count("input_tokens")?,
@@ -140,7 +140,7 @@ pub struct Translator {
 
 const STRUCTURED_OUTPUT_TOOL: &str = "StructuredOutput";
 
-fn tool_kind(tool: &str) -> StepKind {
+pub fn tool_kind(tool: &str) -> StepKind {
     match tool {
         "Read" | "WebFetch" => StepKind::Read,
         "Edit" | "Write" | "NotebookEdit" => StepKind::Edit,
@@ -150,7 +150,7 @@ fn tool_kind(tool: &str) -> StepKind {
     }
 }
 
-fn tool_label(tool: &str) -> Option<String> {
+pub fn tool_label(tool: &str) -> Option<String> {
     if tool == "ToolSearch" {
         return None;
     }
@@ -160,6 +160,19 @@ fn tool_label(tool: &str) -> Option<String> {
         Some((server, tool)) => Some(shown(server, tool)),
         None => Some(name.to_owned()),
     }
+}
+
+pub fn activity(folder: &Path, tool: &str, summary: &str) -> Option<(StepKind, String)> {
+    if tool == STRUCTURED_OUTPUT_TOOL {
+        return None;
+    }
+    let kind = tool_kind(tool);
+    let subject = match kind {
+        StepKind::Other => tool_label(tool)?,
+        StepKind::Read | StepKind::Edit => within(folder, summary),
+        StepKind::Run | StepKind::Search => summary.to_owned(),
+    };
+    (!subject.is_empty()).then_some((kind, subject))
 }
 
 impl Translator {
@@ -641,21 +654,10 @@ impl Translator {
             return;
         }
         let mut progress = self.workflows.remove(task).unwrap_or_default();
-        progress.update(entries, |tool, summary| self.activity(tool, summary));
+        progress.update(entries, |tool, summary| {
+            activity(&self.folder, tool, summary)
+        });
         self.workflows.insert(task.to_owned(), progress);
-    }
-
-    fn activity(&self, tool: &str, summary: &str) -> Option<(StepKind, String)> {
-        if tool == STRUCTURED_OUTPUT_TOOL {
-            return None;
-        }
-        let kind = tool_kind(tool);
-        let subject = match kind {
-            StepKind::Other => tool_label(tool)?,
-            StepKind::Read | StepKind::Edit => self.relative(summary),
-            StepKind::Run | StepKind::Search => summary.to_owned(),
-        };
-        (!subject.is_empty()).then_some((kind, subject))
     }
 
     fn helper_of(&self, task: &str) -> Option<String> {
@@ -1066,7 +1068,7 @@ impl Translator {
     }
 }
 
-fn wake_up(planned: &Value) -> Option<WakeUp> {
+pub fn wake_up(planned: &Value) -> Option<WakeUp> {
     let prompt = planned["prompt"].as_str().unwrap_or_default();
     let is_for_people = !prompt.starts_with("<<");
     let text = is_for_people.then(|| excerpt::line(prompt)).flatten();
@@ -1077,7 +1079,7 @@ fn wake_up(planned: &Value) -> Option<WakeUp> {
     })
 }
 
-fn plan_status(status: &Value) -> PlanStatus {
+pub fn plan_status(status: &Value) -> PlanStatus {
     match status.as_str() {
         Some("completed") => PlanStatus::Done,
         Some("in_progress") => PlanStatus::Doing,
@@ -1085,7 +1087,7 @@ fn plan_status(status: &Value) -> PlanStatus {
     }
 }
 
-fn window_name(name: &str) -> (String, String) {
+pub fn window_name(name: &str) -> (String, String) {
     let (window, model) = match name.strip_prefix("seven_day") {
         Some(model) => ("week", model.trim_start_matches('_')),
         None if name == "five_hour" => ("5-hour", ""),
@@ -1099,7 +1101,7 @@ fn window_name(name: &str) -> (String, String) {
     (limit.to_owned(), window.replace('_', " "))
 }
 
-fn error_text(result: &Value) -> String {
+pub fn error_text(result: &Value) -> String {
     let errors = result["errors"]
         .as_array()
         .into_iter()
@@ -1122,11 +1124,11 @@ fn undated_model(name: &str) -> &str {
     }
 }
 
-fn is_same_model(one: &str, other: &str) -> bool {
+pub fn is_same_model(one: &str, other: &str) -> bool {
     undated_model(one) == undated_model(other)
 }
 
-fn context_window(result: &Value, model: &str) -> Option<u64> {
+pub fn context_window(result: &Value, model: &str) -> Option<u64> {
     let models = result["modelUsage"].as_object()?;
     let mut all = models.iter();
     let similar = all.find(|(name, its)| {
@@ -1137,7 +1139,7 @@ fn context_window(result: &Value, model: &str) -> Option<u64> {
     its["contextWindow"].as_u64()
 }
 
-fn read_total(result: &Value) -> UsageTotals {
+pub fn read_total(result: &Value) -> UsageTotals {
     let micros = |usd: &Value| {
         usd.as_f64()
             .filter(|usd| usd.is_finite() && *usd >= 0.0 && *usd < 1e9)
@@ -1180,7 +1182,7 @@ fn read_total(result: &Value) -> UsageTotals {
     }
 }
 
-fn read_block(item: &Value) -> Option<Block> {
+pub fn read_block(item: &Value) -> Option<Block> {
     let source = &item["source"];
     if item["type"] == "image" && source["type"] == "base64" {
         return Some(Block::Image {
@@ -1223,7 +1225,6 @@ mod tests {
     use meh_harness::fuzz_helpers as odd;
     use rand::RngExt;
     use serde_json::json;
-    use std::path::Path;
 
     const NOW: u64 = 1_797_310_000_000;
     const RECORDING: &str = include_str!("recording.jsonl");
