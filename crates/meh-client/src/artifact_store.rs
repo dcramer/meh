@@ -883,9 +883,7 @@ impl ArtifactStore {
                 state_schema_version,
                 state,
             } => {
-                if state_rev <= entry.confirmed_rev
-                    && state_schema_version == entry.confirmed_schema_version
-                {
+                if state_rev <= entry.confirmed_rev {
                     return ApplyEventResult::Ignored;
                 }
                 entry.confirmed_rev = state_rev;
@@ -1107,9 +1105,7 @@ impl ArtifactStore {
                         }
                     }
                 }
-                if state_rev >= entry.confirmed_rev
-                    || state_schema_version != entry.confirmed_schema_version
-                {
+                if state_rev >= entry.confirmed_rev {
                     entry.confirmed_rev = state_rev;
                     entry.confirmed_schema_version = state_schema_version;
                     entry.confirmed_state = state;
@@ -1127,9 +1123,7 @@ impl ArtifactStore {
                 state,
                 reason,
             } => {
-                if current_state_rev >= entry.confirmed_rev
-                    || current_state_schema_version != entry.confirmed_schema_version
-                {
+                if current_state_rev >= entry.confirmed_rev {
                     entry.confirmed_rev = current_state_rev;
                     entry.confirmed_version = current_content_version;
                     entry.confirmed_schema_version = current_state_schema_version;
@@ -1985,6 +1979,52 @@ mod tests {
             },
         );
         assert!(store.entry(gw, art).unwrap().deleted);
+    }
+
+    #[test]
+    fn an_answer_that_comes_late_doesnt_bring_back_the_state_before_a_migration() {
+        let mut store = ArtifactStore::memory();
+        let (gw, art) = (DeviceId::made_at(1), ArtifactId::made_at(4));
+        let view = store.subscribe(gw, art);
+        let mut summary = sample_summary(art, 7, 2);
+        summary.state_schema_version = 2;
+        let migrated = ArtifactEvent::Snapshot {
+            summary,
+            state: json!({"new": 7}),
+            diagnostics: vec![],
+        };
+        store.apply_event(gw, art, view, migrated);
+        let late = [
+            StateMutationOutcome::Applied {
+                state_rev: 6,
+                state_schema_version: 1,
+                state: json!({"old": 6}),
+            },
+            StateMutationOutcome::Conflict {
+                current_state_rev: 6,
+                current_content_version: 1,
+                current_state_schema_version: 1,
+                state: json!({"old": 6}),
+                reason: "it changed".into(),
+            },
+        ];
+        for outcome in late {
+            store.finish_mutation_outcome(gw, art, "op", outcome);
+        }
+        let event = ArtifactEvent::StateUpdated {
+            state_rev: 6,
+            state_schema_version: 1,
+            state: json!({"old": 6}),
+        };
+        let ignored = store.apply_event(gw, art, view, event);
+        assert_eq!(ignored, ApplyEventResult::Ignored);
+        let entry = store.entry(gw, art).unwrap();
+        assert_eq!(entry.confirmed_state, json!({"new": 7}));
+        assert_eq!(
+            (entry.confirmed_rev, entry.confirmed_schema_version),
+            (7, 2)
+        );
+        assert_eq!(entry.confirmed_version, 2);
     }
 
     #[test]
