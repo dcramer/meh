@@ -408,6 +408,10 @@ pub fn group(rows: impl IntoIterator<Item = Stateful<Div>>) -> AnyElement {
 }
 
 pub fn grid(cells: Vec<Div>, columns: usize) -> AnyElement {
+    grid_under(false, cells, columns)
+}
+
+pub fn grid_under(has_rows_above: bool, cells: Vec<Div>, columns: usize) -> AnyElement {
     let all = cells.len();
     let blanks = all.next_multiple_of(columns) - all;
     let blanks = std::iter::repeat_with(div).take(blanks);
@@ -422,10 +426,11 @@ pub fn grid(cells: Vec<Div>, columns: usize) -> AnyElement {
             let is_left = side == 0;
             let is_right = side + 1 == columns || here + 1 == all;
             let is_lowest = here + columns >= all;
+            let is_highest = at == 0 && !has_rows_above;
             cell.flex_1()
                 .min_w_0()
-                .when(at == 0 && is_left, |cell| cell.rounded_tl(CORNER))
-                .when(at == 0 && is_right, |cell| cell.rounded_tr(CORNER))
+                .when(is_highest && is_left, |cell| cell.rounded_tl(CORNER))
+                .when(is_highest && is_right, |cell| cell.rounded_tr(CORNER))
                 .when(is_lowest && is_left, |cell| cell.rounded_bl(CORNER))
                 .when(is_lowest && is_right, |cell| cell.rounded_br(CORNER))
         });

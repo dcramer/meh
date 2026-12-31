@@ -469,7 +469,7 @@ impl Shell {
         let trouble = trouble.or(self.fields.extensions.trouble.as_ref());
         let trouble = trouble.map(|why| dialog::trouble(why, cx).into_any_element());
         let size = match dialog.adds_an_agent() {
-            true => DialogSize::Steps,
+            true => DialogSize::TallSteps,
             false => DialogSize::Form,
         };
         let body = dialog::scrolls("dialog-body", px(10.), body, &dialog.scroll, cx);

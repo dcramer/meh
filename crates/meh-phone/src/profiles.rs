@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 
 const PROVIDER: &str = "provider";
 const PROVIDER_OAUTH: &str = "provider_oauth";
+const MOST_KEYS_NAMED: usize = 3;
 pub fn list(index: &Index) -> Vec<Value> {
     let mut all: Vec<_> = provider_keys::listed(&index.state)
         .into_iter()
@@ -83,7 +84,7 @@ pub fn ways_to_pay(state: &State) -> Value {
     json!({
         "plans": plans.collect::<Vec<_>>(),
         "oauth_providers": oauth_providers.iter().map(|its| oauth_provider_choice(state, its)).collect::<Vec<_>>(),
-        "whose_keys": (!keys.is_empty()).then(|| billing_options::whose_keys(&keys)),
+        "whose_keys": (!keys.is_empty()).then(|| billing_options::whose_keys(&keys, MOST_KEYS_NAMED)),
         "keys": keys.iter().map(|from| key_from(state, from)).collect::<Vec<_>>(),
     })
 }

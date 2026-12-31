@@ -28,6 +28,7 @@ pub enum DialogSize {
     Question,
     Form,
     Steps,
+    TallSteps,
     Reader,
 }
 
@@ -35,7 +36,7 @@ impl DialogSize {
     fn width(self) -> Pixels {
         match self {
             Self::Question => px(400.),
-            Self::Form | Self::Steps => px(520.),
+            Self::Form | Self::Steps | Self::TallSteps => px(520.),
             Self::Reader => px(980.),
         }
     }
@@ -47,12 +48,17 @@ impl DialogSize {
         }
     }
 
+    pub fn width_in(self, window: Size<Pixels>) -> Pixels {
+        self.place(window).width
+    }
+
     fn place(self, window: Size<Pixels>) -> Place {
         let top = self.top(window.height);
         let tallest = (window.height - top - AROUND).max(px(0.));
         let (height, tallest) = match self {
             Self::Question | Self::Form => (None, tallest.min(px(720.))),
-            Self::Steps => (Some(px(540.).min(tallest)), tallest),
+            Self::Steps => (Some(px(420.).min(tallest)), tallest),
+            Self::TallSteps => (Some(px(540.).min(tallest)), tallest),
             Self::Reader => (Some(px(900.).min(tallest)), tallest),
         };
         Place {
@@ -451,10 +457,11 @@ mod tests {
     use super::*;
     use std::prelude::v1::test;
 
-    const ALL: [DialogSize; 4] = [
+    const ALL: [DialogSize; 5] = [
         DialogSize::Question,
         DialogSize::Form,
         DialogSize::Steps,
+        DialogSize::TallSteps,
         DialogSize::Reader,
     ];
 

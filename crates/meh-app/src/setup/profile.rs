@@ -6,21 +6,16 @@ use crate::{
     setup::{Setup, Step, handoff::Handoff, listen, new_field, next_id},
     shell::{At, Shell},
     theme::look,
-    ui::{
-        self, Hangs as _, Weight, busy, failed, field,
-        rows::{CORNER, Row, grid, group},
-        text,
-    },
+    ui::{self, Hangs as _, Tile, Weight, busy, failed, field, rows::CORNER, text},
     ui_inspector,
 };
 use agent::{SetsUp, could_sign_in_on};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
     billing_options::{self, KeyFrom},
     client_state::ClientState,
     formatting,
-    harness::{BillingKind, CHATGPT, shown},
+    harness::{BillingKind, CHATGPT, agent_icon, shown},
     now_ms,
     oauth_callback::OAuthCallbackServer,
     provider_keys::{
@@ -810,7 +805,11 @@ impl Shell {
         cx.notify();
     }
 
-    pub fn render_add_profile(&self, cx: &mut Context<Self>) -> (String, Vec<AnyElement>) {
+    pub fn render_add_profile(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (String, Vec<AnyElement>) {
         let Some(Setup {
             step: Step::Profile(adding),
             field: typed,
@@ -825,14 +824,17 @@ impl Shell {
         let ready = !typed.read(cx).value().trim().is_empty();
         let sign_in = format!("Sign in to {agent} on {device}");
         match &adding.stage {
-            Stage::SetUp => self.render_set_up_agent(cx),
+            Stage::SetUp => self.render_set_up_agent(window, cx),
             Stage::Devices => self.render_where_it_installs(cx),
             Stage::Kind | Stage::Keys if adding.again.is_some() => {
                 let again = self.next_button("Try again", true, cx);
                 (sign_in, vec![self.foot(None, vec![again], cx)])
             }
-            Stage::Kind => ("Add a profile".into(), self.render_kind(adding, cx)),
-            Stage::Keys => ("Add an API key".into(), self.render_keys(adding, cx)),
+            Stage::Kind => ("Add a profile".into(), self.render_kind(adding, window, cx)),
+            Stage::Keys => (
+                "Add an API key".into(),
+                self.render_keys(adding, window, cx),
+            ),
             Stage::Provider(asked) => (
                 KeyFrom::Provider(asked.its.clone()).title(),
                 self.render_provider(asked, cx),
@@ -940,42 +942,43 @@ impl Shell {
         })
     }
 
-    fn render_kind(&self, adding: &Adding, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_kind(
+        &self,
+        adding: &Adding,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let on = self.agents_that_run(adding, cx);
         let agents: Vec<_> = on.keys().copied().collect();
         let state = &self.hub.read(cx).index.state;
         let oauth_providers = billing_options::oauth_providers(state);
         let keys = billing_options::keys(state, &agents);
-        let mut ways = self.ways(adding, &on, cx);
+        let mut tiles = self.billing_tiles(adding, &on, cx);
         for (at, provider) in oauth_providers.into_iter().enumerate() {
-            let name = provider.name.clone();
+            let (icon, name) = (provider.icon.clone(), provider.name.clone());
             let runs = billing_options::names(&provider.agents);
             let open = cx.listener(move |shell, _, window, cx| {
                 shell.asks_for_provider_oauth(provider.clone(), window, cx);
             });
-            let row = Row::new(name)
-                .detail("Sign in in your browser")
-                .state(runs, cx)
-                .on_one_line();
-            ways.push(row.opens(("oauth-provider", at), open).render(cx));
+            tiles.push(Tile::new(("oauth-provider", at), icon, name, open).detail(runs));
         }
         if !keys.is_empty() {
             let open = cx.listener(|shell, _, _, cx| shell.shows(Stage::Keys, cx));
-            let row = Row::new("API key").detail(billing_options::whose_keys(&keys));
-            ways.push(row.opens("keys", open).render(cx));
+            let whose = billing_options::whose_keys(&keys, 2);
+            tiles.push(Tile::new("keys", "key", "API key", open).detail(whose));
         }
-        let mut content = vec![group(ways)];
+        let mut content = vec![ui::tiles(tiles, &self.holes, window, cx)];
         content.extend(self.group_of_new(cx));
         content.push(self.foot(None, vec![], cx));
         content
     }
 
-    fn ways(
+    fn billing_tiles(
         &self,
         adding: &Adding,
         on: &BTreeMap<Harness, DeviceId>,
         cx: &mut Context<Self>,
-    ) -> Vec<Stateful<Div>> {
+    ) -> Vec<Tile> {
         let state = &self.hub.read(cx).index.state;
         let agents: Vec<_> = on.keys().copied().collect();
         let device = self.hub.read(cx).device_name(adding.here.of().device);
@@ -984,15 +987,26 @@ impl Shell {
         let here = here.filter(|its| on.contains_key(&its.harness));
         let here = here.map(|its| {
             let who = formatting::account(state, its.harness, &its.account);
-            let detail = format!("Already signed in on {device}");
+            let agent = its.harness.name();
+            let detail = match adding.sets_up {
+                Some(_) => format!("Already signed in on {device}"),
+                None => format!("{agent}, already signed in on {device}"),
+            };
             (How::Here(its.clone()), its.harness, who, detail)
         });
         let plans = billing_options::plans(state, &agents)
             .into_iter()
-            .map(|(agent, by, way)| (How::Signing(by), agent, way.name, way.detail));
-        let ways = here.chain(plans).enumerate();
-        let ways = ways.map(|(at, (how, agent, name, detail))| {
+            .map(|(agent, by, way)| {
+                let detail = match adding.sets_up {
+                    Some(_) => way.detail,
+                    None => agent.name().to_owned(),
+                };
+                (How::Signing(by), agent, way.name, detail)
+            });
+        let options = here.chain(plans).enumerate();
+        let tiles = options.map(|(at, (how, agent, name, detail))| {
             let worker = on[&agent];
+            let is_wide = adding.sets_up.is_some() || matches!(how, How::Here(_));
             let begin = cx.listener(move |shell, _, window, cx| {
                 shell.asks_for_the_agent(cx);
                 if let Some(adding) = shell.adding() {
@@ -1001,14 +1015,11 @@ impl Shell {
                 shell.trouble_is_over();
                 shell.begin(window, cx);
             });
-            Row::new(name)
+            Tile::new(("billing-option", at), agent_icon(agent), name, begin)
                 .detail(detail)
-                .state(agent.name(), cx)
-                .on_one_line()
-                .opens(("way", at), begin)
-                .render(cx)
+                .wide(is_wide)
         });
-        ways.collect()
+        tiles.collect()
     }
 
     fn agents_that_run(&self, adding: &Adding, cx: &App) -> BTreeMap<Harness, DeviceId> {
@@ -1031,7 +1042,12 @@ impl Shell {
         all.collect()
     }
 
-    fn render_keys(&self, adding: &Adding, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_keys(
+        &self,
+        adding: &Adding,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let on = self.agents_that_run(adding, cx);
         let agents: Vec<_> = on.keys().copied().collect();
         let keys = billing_options::keys(&self.hub.read(cx).index.state, &agents);
@@ -1040,46 +1056,27 @@ impl Shell {
                 KeyFrom::Maker(agent, _) => on.get(agent).copied(),
                 KeyFrom::Provider(_) => None,
             };
-            let name = SharedString::from(from.name().to_owned());
-            let runs = ui::quiet(billing_options::names(from.agents()), cx).truncate();
-            let shown = div()
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
-                .child(runs);
-            self.key_tile(from, device, px(60.), shown, cx)
+            let runs = billing_options::names(from.agents());
+            self.key_tile(from, device, cx).detail(runs)
         });
         let tiles = tiles.collect();
-        vec![grid(tiles, 2), self.foot(None, vec![], cx)]
+        vec![
+            ui::tiles(tiles, &self.holes, window, cx),
+            self.foot(None, vec![], cx),
+        ]
     }
 
-    fn key_tile(
-        &self,
-        from: KeyFrom,
-        device: Option<DeviceId>,
-        height: Pixels,
-        shown: Div,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let look = look(cx);
-        let tile = div()
-            .id(SharedString::from(format!("key-of-{}", from.id())))
-            .relative()
-            .size_full()
-            .min_h(height)
-            .px(px(16.))
-            .py(px(10.))
-            .flex()
-            .flex_col()
-            .justify_center()
-            .map(|row| ui::pressable_row(row, from.name().to_owned(), &look))
-            .role(Role::Link)
-            .child(shown)
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.asks_for_a_key(from.clone(), device, window, cx);
-            }));
-        div().bg(look.panel).overflow_hidden().child(tile)
+    fn key_tile(&self, from: KeyFrom, device: Option<DeviceId>, cx: &mut Context<Self>) -> Tile {
+        let id = SharedString::from(format!("key-of-{}", from.id()));
+        let name = from.name().to_owned();
+        let icon = match &from {
+            KeyFrom::Maker(agent, _) => agent_icon(*agent),
+            KeyFrom::Provider(its) => its.icon.clone(),
+        };
+        let open = cx.listener(move |shell, _, window, cx| {
+            shell.asks_for_a_key(from.clone(), device, window, cx);
+        });
+        Tile::new(id, icon, name, open)
     }
 
     fn asks_for_a_key(

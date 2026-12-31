@@ -24,6 +24,7 @@ mod switch;
 pub mod table;
 mod tag;
 pub mod text;
+mod tile;
 mod tooltip;
 
 pub use button::{
@@ -66,4 +67,5 @@ pub use tag::{add_tag, experimental, tag, tag_off, tag_width};
 pub use text::{
     card_title, even_digits, gets, heading, label, mono, quiet, steady, text, width_of,
 };
+pub use tile::{Tile, tiles};
 pub use tooltip::{tip, tip_in_list};

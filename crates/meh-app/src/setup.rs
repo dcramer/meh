@@ -1450,16 +1450,17 @@ impl Shell {
             } => self.render_folder(setup, *project, *worker, *moves, cx),
             Step::New(making) => self.render_new_project(making, cx),
             Step::Space(creating) => self.render_new_space(creating, cx),
-            _ => self.render_add_profile(cx),
+            _ => self.render_add_profile(window, cx),
         };
         let foot = content.pop();
         let keeps_its_size = matches!(&setup.step, Step::Profile(it) if it.is_new());
-        let size = match keeps_its_size {
-            true => DialogSize::Steps,
-            false => DialogSize::Form,
-        };
         let is_there_already =
             matches!(&setup.step, Step::Profile(it) if it.follows_its_question());
+        let size = match (keeps_its_size, is_there_already) {
+            (true, true) => DialogSize::TallSteps,
+            (true, false) => DialogSize::Steps,
+            (false, _) => DialogSize::Form,
+        };
         let header =
             Header::new(dialog::title(title.clone())).end(self.how_far_it_is_installed(cx));
         let content = dialog::scrolls("setup-body", px(18.), content, &setup.scroll, cx);

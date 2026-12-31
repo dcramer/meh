@@ -5,7 +5,7 @@ use crate::{
     theme::look,
     ui::{
         self, Weight,
-        rows::{CORNER, Row, grid, group},
+        rows::{Row, group},
     },
 };
 use gpui_kit::*;
@@ -32,8 +32,6 @@ use meh_proto::{
     profile::Harness,
 };
 use std::sync::Arc;
-
-const TILE: Pixels = px(52.);
 
 #[derive(Clone, Copy)]
 pub(super) struct SetsUp {
@@ -230,7 +228,11 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(super) fn render_set_up_agent(&self, cx: &mut Context<Self>) -> (String, Vec<AnyElement>) {
+    pub(super) fn render_set_up_agent(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (String, Vec<AnyElement>) {
         let (Some((its, adding)), Some(page)) = (self.sets_up(), self.page_of_its_agent()) else {
             return (String::new(), vec![self.foot(None, vec![], cx)]);
         };
@@ -249,18 +251,11 @@ impl Shell {
         let from: Vec<_> = from.collect();
         let has_plans = !billing_options::plans(state, &[its.agent]).is_empty();
         let tiles = from.into_iter().map(|from| {
-            let (icon, device) = match &from {
-                KeyFrom::Maker(agent, _) => (ui::agent(*agent, &look(cx)), on.get(agent).copied()),
-                KeyFrom::Provider(its) => (ui::icon(&its.icon).text_color(look(cx).text), None),
+            let device = match &from {
+                KeyFrom::Maker(agent, _) => on.get(agent).copied(),
+                KeyFrom::Provider(_) => None,
             };
-            let name = SharedString::from(from.name().to_owned());
-            let shown = div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(icon.size(px(16.)).flex_none())
-                .child(div().font_weight(FontWeight::MEDIUM).child(name));
-            self.key_tile(from, device, TILE, shown, cx)
+            self.key_tile(from, device, cx)
         });
         let tiles: Vec<_> = tiles.collect();
         let part = |label: &'static str, what: AnyElement| {
@@ -272,30 +267,23 @@ impl Shell {
             all.push(part("Your keys", group(keys)));
         }
         if !tiles.is_empty() {
-            all.push(part("Add a key", grid(tiles, 2)));
+            all.push(part("Add a key", ui::tiles(tiles, &self.holes, window, cx)));
         }
         if has_plans {
-            let ways = self.ways(adding, &on, cx);
-            all.push(match ways.is_empty() {
+            let tiles = self.billing_tiles(adding, &on, cx);
+            all.push(match tiles.is_empty() {
                 true => ui::quiet(NOWHERE, cx).flex_none(),
-                false => div().flex_none().child(group(ways)),
+                false => div()
+                    .flex_none()
+                    .child(ui::tiles(tiles, &self.holes, window, cx)),
             });
         }
-        let body = div()
-            .id("ways-to-pay")
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap(px(18.))
-            .overflow_y_scroll()
-            .rounded(CORNER)
-            .children(all);
         let may_go_on = agent.next != NextStep::Waits;
         let needs = format!("{} needs a {}", page.name, agent.pays_with);
         let needs = (!may_go_on).then(|| ui::quiet(needs, cx).into_any_element());
         let next = self.next_button("Next", may_go_on, cx);
-        let content = vec![body.into_any_element(), self.foot(needs, vec![next], cx)];
+        let content = all.into_iter().map(IntoElement::into_any_element);
+        let content = content.chain([self.foot(needs, vec![next], cx)]).collect();
         (format!("Set up {}", page.name), content)
     }
 

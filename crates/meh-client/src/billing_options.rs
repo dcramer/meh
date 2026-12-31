@@ -6,8 +6,6 @@ use crate::{
 use meh_link::shared::State;
 use meh_proto::profile::{Account, Harness};
 
-const MOST_NAMED: usize = 3;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyFrom {
     Maker(Harness, Key),
@@ -77,9 +75,9 @@ pub fn keys(state: &State, agents: &[Harness]) -> Vec<KeyFrom> {
     makers.chain(providers).collect()
 }
 
-pub fn whose_keys(keys: &[KeyFrom]) -> String {
+pub fn whose_keys(keys: &[KeyFrom], most: usize) -> String {
     let names: Vec<_> = keys.iter().map(|its| its.name().to_owned()).collect();
-    formatting::some(&names, MOST_NAMED)
+    formatting::some(&names, most)
 }
 
 pub fn names(agents: &[Harness]) -> String {

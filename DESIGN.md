@@ -191,6 +191,10 @@ has none, so if you'd need the tooltip, use words.
 exceptions. In a dialog that asks how to go on, the choices are lines with a circle, one below the other. If each choice has a
 number or a picture to show, it's a tile.
 
+**In a dialog with steps, more than a few choices that each open the next step are tiles,** two to a row, with a logo, a name and one
+short line. On a phone they're rows in a sheet, since two columns would cut the names off. Every step is the same size,
+and what it usually shows fits. If more does come, a scroll bar and a fade say so, never words.
+
 ### Rows and tabs
 
 **A list of things is rows,** and the whole row opens it. Everything else you can do with a thing is behind "More" at its end. One
