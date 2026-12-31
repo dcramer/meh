@@ -413,7 +413,7 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .text_color(look(cx).faint)
             .when_some(elsewhere, |notes, elsewhere| {
                 let manage = ui::button("manage-usage", "Manage usage", ui::Weight::Quiet, cx);
@@ -424,7 +424,7 @@ impl Shell {
                         .items_center()
                         .justify_between()
                         .child(format!("Using {} plan", elsewhere.on))
-                        .child(manage.hangs_right().text_size(px(12.))),
+                        .child(manage.hangs_right().text_size(ui::text::NOTE)),
                 )
             })
             .when(running, |notes| {

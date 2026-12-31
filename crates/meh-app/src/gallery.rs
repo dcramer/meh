@@ -151,7 +151,7 @@ impl Gallery {
             div()
                 .px(px(12.))
                 .py(px(8.))
-                .rounded(px(8.))
+                .rounded(ui::corner::CARD)
                 .bg(look.raise)
                 .child(words)
         };
@@ -255,7 +255,7 @@ impl Gallery {
                 .items_center()
                 .h(px(32.))
                 .px(px(9.))
-                .rounded(px(6.))
+                .rounded(ui::corner::CONTROL)
                 .cursor_pointer()
                 .hover(|style| style.bg(look.pick))
                 .child(ROWS[at])
@@ -358,7 +358,7 @@ impl Render for Gallery {
                         .child(
                             div()
                                 .text_color(look.quiet)
-                                .text_size(ui::CONTROL)
+                                .text_size(ui::text::CONTROL)
                                 .child(about),
                         ),
                 )
@@ -402,7 +402,7 @@ impl Render for Gallery {
             .bg(look.ink)
             .text_color(look.text)
             .font_family(theme::SANS)
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .flex()
             .flex_col()
             .child(self.controls(cx).p(px(24.)).pb(px(14.)))

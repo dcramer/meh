@@ -119,7 +119,7 @@ impl LicenseList {
             Some(Row::Heading(name)) => div()
                 .pt(px(if row == 0 { 4. } else { 22. }))
                 .pb(px(6.))
-                .text_size(px(15.))
+                .text_size(ui::text::BODY)
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(*name)
                 .into_any_element(),
@@ -156,7 +156,7 @@ impl LicenseList {
             .mx(px(-10.))
             .px(px(10.))
             .py(px(5.))
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .cursor_pointer()
             .lit(chosen.then_some(look.raise_3), look.raise_2)
             .child(
@@ -182,13 +182,13 @@ impl LicenseList {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .text_color(look.beside(chosen))
                             .child(package.version.as_str()),
                     )
                     .child(
                         div()
-                            .text_size(ui::CONTROL)
+                            .text_size(ui::text::CONTROL)
                             .text_color(look.quiet)
                             .child(package.license.as_str()),
                     ),
@@ -212,7 +212,7 @@ impl LicenseList {
                 )
                 .children(LICENSES.texts(package).map(|text| {
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .line_height(relative(1.5))
                         .text_color(look.quiet)
                         .child(text)

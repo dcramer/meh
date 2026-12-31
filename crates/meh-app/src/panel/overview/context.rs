@@ -28,9 +28,9 @@ impl Shell {
             .px(px(12.))
             .pt(px(9.))
             .pb(px(12.))
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .bg(look.ink)
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .child(words)
             .children(used.share.map(|share| bar(share, level, cx)));
         Some(card.into_any_element())

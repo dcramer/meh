@@ -11,7 +11,7 @@ use gpui_kit::*;
 
 const FIELD: Pixels = px(300.);
 const STAYS_IN_VIEW: Pixels = px(40.);
-pub const CORNER: Pixels = px(10.);
+pub const CORNER: Pixels = ui::corner::POPUP;
 pub const TWO_LINES: Pixels = px(48.);
 pub const BETWEEN_ROWS: f32 = 2.;
 const IN_BRIEF: Pixels = px(62.);
@@ -229,7 +229,7 @@ impl Row {
             .text_size(if self.title_mono {
                 px(13.)
             } else {
-                ui::CONTROL
+                ui::text::CONTROL
             })
             .when(self.title_mono, |name| name.font_family(crate::theme::MONO))
             .font_weight(weight)
@@ -460,7 +460,7 @@ pub fn section_of(
     content: impl IntoElement,
 ) -> AnyElement {
     let title = div()
-        .text_size(px(15.))
+        .text_size(ui::text::BODY)
         .line_height(relative(1.3))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title.into());
@@ -573,7 +573,7 @@ pub fn segments(choices: impl IntoIterator<Item = Stateful<Div>>, cx: &App) -> D
         .flex_none()
         .gap(px(2.))
         .p(px(2.))
-        .rounded(px(8.))
+        .rounded(ui::corner::CARD)
         .bg(if look.dark { look.deep } else { look.raise_2 })
         .children(choices)
 }
@@ -602,8 +602,8 @@ pub fn segment(
         .items_center()
         .h(px(26.))
         .px(px(11.))
-        .rounded(px(6.))
-        .text_size(ui::CONTROL)
+        .rounded(ui::corner::CONTROL)
+        .text_size(ui::text::CONTROL)
         .cursor_pointer()
         .text_color(if on { look.text } else { look.quiet })
         .when(on, |it| it.bg(chosen_segment(cx)))
@@ -634,7 +634,7 @@ pub fn icon_segment(
         .justify_center()
         .w(px(34.))
         .h(px(26.))
-        .rounded(px(6.))
+        .rounded(ui::corner::CONTROL)
         .cursor_pointer()
         .when(on, |it| it.bg(chosen_segment(cx)))
         .when(!on, |it| it.hover(|style| style.bg(look.hover)))
@@ -710,7 +710,7 @@ impl Shell {
             Standing::Saved => done("Saved", cx),
             Standing::Unsaved => ui::quiet("Press Enter to save", cx).into_any_element(),
         };
-        Some(div().flex_none().text_size(ui::CONTROL).child(note))
+        Some(div().flex_none().text_size(ui::text::CONTROL).child(note))
     }
 }
 

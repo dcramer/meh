@@ -271,7 +271,7 @@ impl Shell {
                 .flex_col()
                 .gap(BETWEEN)
                 .pt(BETWEEN)
-                .rounded(px(8.))
+                .rounded(ui::corner::CARD)
                 .when(pin_lit, |d| d.bg(look.pick))
                 .child(self.record_sidebar_pin_bounds())
                 .children(pinned),

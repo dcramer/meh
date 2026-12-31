@@ -48,7 +48,7 @@ const ALSO_READ_BY = [
   { files: /^web\/site\/src\/content\/docs\/docs\/agent-tools\.mdx$/, crates: ['mehd'] },
   { files: /^web\/site\/src\/docs\/commands\.json$/, crates: ['mehd'] },
   { files: /^web\/site\/src\/docs\/tools\.json$/, crates: ['mehd'] },
-  { files: /^(ios\/Meh\/|android\/app\/src\/main\/java\/tools\/meh\/phone\/)(Column|CornerRadius|Icons|Theme)\.(swift|kt)$/, crates: ['meh-client'] },
+  { files: /^(ios\/Meh\/|android\/app\/src\/main\/java\/tools\/meh\/phone\/)(Column|CornerRadius|Icons|Sizes|Theme)\.(swift|kt)$/, crates: ['meh-client'] },
   { files: /^(ios\/Meh\/Assets\.xcassets\/Icons\/|scripts\/phone-icons\.mjs$)/, crates: ['meh-phone'] },
 ];
 const DECIDES_WHAT_A_MAC_LINKS =
@@ -218,7 +218,7 @@ const FULL_RULES = /^sgconfig\.yml$|^rules\//;
 const CONVERSATION_CHECK = /^(web\/conversation\/|crates\/meh-pages\/(view|shown)\.html$|crates\/meh-extensions\/meh\.d\.ts$|crates\/meh-proto\/(src|tests)\/cards\.json$|scripts\/(pages|packages)\.sh$|scripts\/packages-to-install\.mjs$|scripts\/extension-icons\.mjs$)/;
 const EXTENSION_TYPES_CHECK = /^(crates\/meh-extensions\/(tsconfig.*\.json|meh\.d\.ts|thread_activity\.d\.ts|types\.test\.ts|starter\/|examples\/|api\/)|extensions\/.*\.ts$|web\/conversation\/package(-lock)?\.json$)/;
 const EXTENSION_ICONS_CHECK = /^(scripts\/extension-icons\.mjs$|web\/conversation\/src\/frame\/icons\.ts$|Cargo\.lock$)/;
-const SITE_CHECK = /^(web\/site\/|DESIGN\.md$|brand\/|ios\/(Meh\/Typography\.swift|project\.yml)$|crates\/meh-app\/src\/(theme|motion)\.rs$|crates\/meh-client\/src\/empty_states\.rs$|web\/conversation\/dev\/looks\.ts$|scripts\/package\.sh$)/;
+const SITE_CHECK = /^(web\/site\/|DESIGN\.md$|brand\/|ios\/(Meh\/Sizes\.swift|project\.yml)$|crates\/meh-app\/src\/(theme|motion)\.rs$|crates\/meh-client\/src\/empty_states\.rs$|web\/conversation\/dev\/looks\.ts$|scripts\/package\.sh$)/;
 const PUBLIC_ARTIFACTS_CHECK = /^meh-public-artifacts\//;
 const LICENSES_CHECK = /(^|\/)(Cargo\.(toml|lock)|package(-lock)?\.json|Package\.resolved|build\.gradle(\.kts)?|libs\.versions\.toml|.*\.lockfile)$|^ios\/project\.yml$|^crates\/meh-client\/assets\/licenses\.json$|^scripts\/licenses\//;
 const ALL_SCRIPTS_CHECK = /^(scripts\/|agents\/|\.githooks\/|\.github\/|mise\.(toml|lock)$|rust-toolchain\.toml$|Cargo\.(toml|lock)$|rules\/|sgconfig\.yml$|release-notes\/)/;

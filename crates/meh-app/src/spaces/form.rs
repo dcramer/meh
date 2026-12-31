@@ -870,7 +870,7 @@ impl SpaceForm {
                 .rounded(px(5.))
                 .bg(look.raise_3)
                 .text_color(look.text)
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .children(tile)
                 .child(div().min_w_0().truncate().child(name))
                 .child(off)
@@ -914,7 +914,7 @@ impl SpaceForm {
         (self.existing.is_none() && !self.is_promoting).then(|| {
             let field = Textarea::new(&self.brief)
                 .bordered(false)
-                .text_size(ui::CONTROL)
+                .text_size(ui::text::CONTROL)
                 .bg(look.raise_2)
                 .aria_label("Brief");
             div()
@@ -932,7 +932,7 @@ impl SpaceForm {
     fn render_end(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let device = self.existing.as_ref()?.saved.owner_device_id;
         let runs = runs_directly_on(&self.hub.read(cx).index, device);
-        let runs = ui::quiet(runs, cx).text_size(px(12.));
+        let runs = ui::quiet(runs, cx).text_size(ui::text::NOTE);
         let space = self.its.id;
         let delete = ui::button("delete-space", "Delete space…", Weight::Plain, cx)
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(CardEvent::DeleteSpace(space))));
@@ -955,7 +955,7 @@ impl Render for SpaceForm {
             .flex_col()
             .flex_none()
             .gap(px(crate::panel::layout::SECTION_GAP))
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .child(ui::field("Name", &self.name, cx))
             .children(self.render_icon(cx))
             .children(self.render_device(cx))

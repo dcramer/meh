@@ -51,7 +51,7 @@ struct OverviewPage: View {
                     let artifacts = showArchivedArtifacts ? allArtifacts : allArtifacts.filter { $0.archived != true }
                     HStack(alignment: .center, spacing: 8) {
                         Text("Artifacts")
-                            .font(.besideTitle)
+                            .font(.label)
                             .foregroundStyle(look.quiet)
                             .accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 8)
@@ -60,7 +60,7 @@ struct OverviewPage: View {
                                 showArchivedArtifacts.toggle()
                             } label: {
                                 Text(showArchivedArtifacts ? "Hide archived" : "Show archived (\(archivedCount))")
-                                    .font(.besideTitle)
+                                    .font(.label)
                                     .foregroundStyle(look.quiet)
                                     .padding(.horizontal, 4)
                                     .holdsText(Size.row)
@@ -94,7 +94,7 @@ struct OverviewPage: View {
                                                 .foregroundStyle(look.text)
                                                 .lineLimit(1)
                                             Text((item.hasErrors && !isArchived) ? "Error · \(subtitle)" : subtitle)
-                                                .font(.besideTitle)
+                                                .font(.label)
                                                 .foregroundStyle((item.hasErrors && !isArchived) ? look.failed : look.quiet)
                                                 .lineLimit(1)
                                         }
@@ -104,7 +104,7 @@ struct OverviewPage: View {
                                     }
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 9)
-                                    .background(look.raise, in: RoundedRectangle(cornerRadius: 10))
+                                    .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.control))
                                     .opacity(isArchived ? 0.65 : 1)
                                     .contentShape(Rectangle())
                                 }
@@ -145,7 +145,7 @@ struct OverviewPage: View {
                     heading("About this Space")
                     ForEach(space.facts) { SpaceFactRow(name: $0.name, says: $0.says) }
                     Text(space.note)
-                        .font(.besideTitle)
+                        .font(.label)
                         .foregroundStyle(look.quiet)
                         .padding(.horizontal, aroundARow)
                         .padding(.top, 8)
@@ -158,7 +158,7 @@ struct OverviewPage: View {
 
     private func heading(_ title: String) -> some View {
         Text(title)
-            .font(.besideTitle)
+            .font(.label)
             .foregroundStyle(look.quiet)
             .accessibilityAddTraits(.isHeader)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -189,7 +189,7 @@ private struct ContextCard: View {
         .padding(.horizontal, 14)
         .padding(.top, 12)
         .padding(.bottom, 14)
-        .background(look.raise, in: RoundedRectangle(cornerRadius: 14))
+        .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Context, \(context.says)")
     }
@@ -223,7 +223,7 @@ struct AllSubthreadsPage: View {
                 ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                     HStack {
                         Text(group.name)
-                            .font(.besideTitle)
+                            .font(.label)
                             .foregroundStyle(look.quiet)
                         Spacer()
                         Text("\(group.count)")
@@ -410,7 +410,7 @@ private struct SpaceOverviewCard: View {
                             CompactMarkdownPreview(blocks: blocks, truncated: doc.truncated)
                         } else if let message = doc.message, !message.isEmpty {
                             Text(message)
-                                .font(.besideTitle)
+                                .font(.label)
                                 .foregroundStyle(look.faint)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
@@ -539,7 +539,7 @@ private struct SubthreadPanelRow: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let asks {
                         Text(asks)
-                            .font(.besideTitle)
+                            .font(.label)
                             .foregroundStyle(look.quiet)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
@@ -600,7 +600,7 @@ private struct ListRow: View {
                 BesideOrBelow(spacing: 12, isApart: false) {
                     Text(name).font(.reading).foregroundStyle(isQuiet ? look.quiet : look.text).lineLimitIfUsual()
                 } second: {
-                    if !about.isEmpty { Text(about).font(.besideTitle).foregroundStyle(look.quiet).lineLimitIfUsual() }
+                    if !about.isEmpty { Text(about).font(.label).foregroundStyle(look.quiet).lineLimitIfUsual() }
                 }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)

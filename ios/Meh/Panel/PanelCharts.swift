@@ -70,7 +70,7 @@ struct BigTrend: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(points[at].says)
-                .font(.besideTitle.monospacedDigit())
+                .font(.label.monospacedDigit())
                 .foregroundStyle(look.quiet)
                 .lineLimitIfUsual()
                 .accessibilityHidden(true)
@@ -531,7 +531,7 @@ struct PanelChartView: View {
                         Spacer()
                         Text(chart.yTicks[0])
                     }
-                    .font(.mono(11))
+                    .font(.mono(Size.fine))
                     .foregroundStyle(look.quiet)
                     .frame(width: yAxis, height: Self.height, alignment: .trailing)
                 }
@@ -540,7 +540,7 @@ struct PanelChartView: View {
                 ChartXAxis(positions: chart.xTicks.map(\.position)) {
                     ForEach(Array(chart.xTicks.enumerated()), id: \.offset) { _, tick in
                         Text(tick.label)
-                            .font(.mono(11))
+                            .font(.mono(Size.fine))
                             .foregroundStyle(look.quiet)
                             .lineLimit(1)
                     }

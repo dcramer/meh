@@ -109,7 +109,7 @@ impl Chip {
 }
 
 fn text_width(words: &str, window: &Window) -> f32 {
-    ui::width_of(words, ui::CONTROL, FontWeight::NORMAL, window)
+    ui::width_of(words, ui::text::CONTROL, FontWeight::NORMAL, window)
 }
 
 impl Shell {
@@ -314,8 +314,8 @@ impl Shell {
                 true => row.flex_none().w(px(SQUARE)).justify_center(),
                 false => row.px(px(PADDING)),
             })
-            .rounded(px(6.))
-            .text_size(ui::CONTROL)
+            .rounded(ui::corner::CONTROL)
+            .text_size(ui::text::CONTROL)
             .ring(look.focus)
             .when(has_ground, |row| row.bg(look.raise_2))
             .when(!has_ground && !signs_in, |row| row.text_color(look.quiet))

@@ -62,7 +62,7 @@ fn slab(size: Pixels) -> Div {
 
 fn small(words: impl Into<SharedString>, cx: &App) -> Div {
     div()
-        .text_size(px(12.))
+        .text_size(ui::text::NOTE)
         .line_height(px(16.))
         .text_color(look(cx).quiet)
         .child(words.into())
@@ -70,7 +70,7 @@ fn small(words: impl Into<SharedString>, cx: &App) -> Div {
 
 fn name(words: &'static str) -> Div {
     div()
-        .text_size(px(13.))
+        .text_size(ui::text::LABEL)
         .line_height(px(18.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(words)

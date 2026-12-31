@@ -249,9 +249,9 @@ impl ActivityView {
                 .min_w_0()
                 .h(px(28.))
                 .pl(px(10.))
-                .rounded(px(6.))
+                .rounded(ui::corner::CONTROL)
                 .bg(look.raise)
-                .text_size(px(13.))
+                .text_size(ui::text::LABEL)
                 .child(div().min_w_0().truncate().child(chip.label))
                 .child(remove)
         });
@@ -265,8 +265,8 @@ impl ActivityView {
                 .items_center()
                 .h(px(28.))
                 .px(px(10.))
-                .rounded(px(6.))
-                .text_size(px(13.))
+                .rounded(ui::corner::CONTROL)
+                .text_size(ui::text::LABEL)
                 .text_color(look.quiet)
                 .cursor_pointer()
                 .hover(|style| style.bg(look.raise).text_color(look.text))
@@ -339,12 +339,17 @@ impl ActivityView {
                 .flex_1()
                 .min_w(MEASURE)
                 .p(px(10.))
-                .rounded(px(8.))
+                .rounded(ui::corner::CARD)
                 .cursor_pointer()
                 .lit(on.then_some(look.raise_2), look.raise)
                 .ring(look.focus)
                 .tooltip(ui::tip(tip, &self.holes))
-                .child(div().text_size(px(13.)).truncate().child(measure.name()))
+                .child(
+                    div()
+                        .text_size(ui::text::LABEL)
+                        .truncate()
+                        .child(measure.name()),
+                )
                 .child(
                     div()
                         .text_size(px(23.))
@@ -355,7 +360,7 @@ impl ActivityView {
                 )
                 .child(
                     ui::quiet(beside(found, measure), cx)
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .truncate(),
                 )
                 .on_click(cx.listener(move |view, _, _, cx| {
@@ -414,7 +419,7 @@ impl ActivityView {
                     .gap(px(12.))
                     .min_w_0()
                     .child(title(built.heading.clone()))
-                    .child(ui::quiet(readout, cx).text_size(px(12.)).truncate()),
+                    .child(ui::quiet(readout, cx).text_size(ui::text::NOTE).truncate()),
             )
             .children(gran_toggle);
 
@@ -438,7 +443,7 @@ impl ActivityView {
                     .px(px(3.))
                     .mb(px(4.))
                     .bg(look.ink)
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .font_weight(FontWeight::MEDIUM)
                     .whitespace_nowrap()
                     .child(bar.value.clone())
@@ -516,7 +521,7 @@ impl ActivityView {
                     .left_0()
                     .when(has_all && !dense, |mark| mark.right_0().text_center())
                     .whitespace_nowrap()
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .child(text)
             });
             div()
@@ -538,7 +543,7 @@ impl ActivityView {
                 .flex_col()
                 .justify_between()
                 .items_end()
-                .text_size(px(11.))
+                .text_size(ui::text::FINE)
                 .line_height(px(12.))
                 .child(ui::quiet(built.axis_top, cx))
                 .child(ui::quiet(built.axis_mid, cx))
@@ -679,7 +684,7 @@ impl ActivityView {
                 .role(Role::Button)
                 .named(label.clone())
                 .tab_index(0)
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .text_color(look.quiet)
                 .cursor_pointer()
                 .hover(|style| style.text_color(look.text))
@@ -698,7 +703,7 @@ impl ActivityView {
 
         let summary = shown
             .summary
-            .map(|words| ui::quiet(words, cx).text_size(px(13.)));
+            .map(|words| ui::quiet(words, cx).text_size(ui::text::LABEL));
 
         let footer = (!is_empty || searching || expanded).then(|| {
             div()
@@ -707,7 +712,7 @@ impl ActivityView {
                 .justify_between()
                 .gap(px(8.))
                 .pt(px(4.))
-                .child(ui::quiet(shown.hint, cx).text_size(px(12.)))
+                .child(ui::quiet(shown.hint, cx).text_size(ui::text::NOTE))
                 .children(toggle)
         });
 
@@ -752,7 +757,7 @@ impl ActivityView {
                 .w(px(50.))
                 .flex_none()
                 .text_right()
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
         });
         let tip = row.name.clone();
         let line = div()
@@ -763,8 +768,8 @@ impl ActivityView {
             .gap(px(12.))
             .h(px(ROW))
             .px(px(8.))
-            .rounded(px(6.))
-            .text_size(px(13.))
+            .rounded(ui::corner::CONTROL)
+            .text_size(ui::text::LABEL)
             .tooltip(ui::tip(tip, &self.holes))
             .child(
                 div()
@@ -880,7 +885,7 @@ impl ActivityView {
                 .justify_between()
                 .gap(px(8.))
                 .h(px(28.))
-                .text_size(px(13.))
+                .text_size(ui::text::LABEL)
                 .child(
                     div()
                         .flex()
@@ -896,7 +901,7 @@ impl ActivityView {
                 .mt(px(12.))
                 .px(px(12.))
                 .py(px(10.))
-                .rounded(px(8.))
+                .rounded(ui::corner::CARD)
                 .bg(look.raise)
                 .child(
                     div()
@@ -904,17 +909,17 @@ impl ActivityView {
                         .items_center()
                         .justify_between()
                         .gap(px(8.))
-                        .child(div().text_size(px(13.)).child("Estimated API cost"))
+                        .child(div().text_size(ui::text::LABEL).child("Estimated API cost"))
                         .child(
                             div()
-                                .text_size(px(16.))
+                                .text_size(ui::text::DIALOG_TITLE)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(amount),
                         ),
                 )
                 .child(
                     ui::quiet("Known rates only. Your bill may differ.", cx)
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .mt(px(4.)),
                 )
         });
@@ -949,7 +954,7 @@ impl ActivityView {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(ui::quiet(cov.summary, cx).text_size(px(12.)))
+                    .child(ui::quiet(cov.summary, cx).text_size(ui::text::NOTE))
                     .child(
                         ui::icon(if open { "minus" } else { "plus" })
                             .size(px(14.))
@@ -967,7 +972,7 @@ impl ActivityView {
                     .items_center()
                     .justify_between()
                     .h(px(26.))
-                    .text_size(px(13.))
+                    .text_size(ui::text::LABEL)
                     .child(name)
                     .child(ui::quiet(says, cx))
             });
@@ -976,10 +981,10 @@ impl ActivityView {
                 .flex_col()
                 .pt(px(8.))
                 .children(rows)
-                .child(ui::quiet(cov.note, cx).text_size(px(12.)).pt(px(6.)))
+                .child(ui::quiet(cov.note, cx).text_size(ui::text::NOTE).pt(px(6.)))
         });
         div()
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .bg(look.raise)
             .px(px(12.))
             .py(px(10.))
@@ -1014,7 +1019,7 @@ impl Render for ActivityView {
             .size_full()
             .overflow_y_scroll()
             .text_color(look(cx).text)
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .font_features(ui::even_digits())
             .child(centred(page))
     }
@@ -1031,7 +1036,7 @@ fn token_tone_color(tone: TokenTone, look: &crate::theme::AppTheme) -> Rgba {
 
 fn title(words: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(14.))
+        .text_size(ui::text::CONTROL)
         .font_weight(FontWeight::SEMIBOLD)
         .child(words.into())
 }
@@ -1044,7 +1049,7 @@ fn render_agent_facts(facts: Vec<Fact>, cx: &App) -> impl IntoElement + use<> {
             .justify_between()
             .gap(px(8.))
             .h(px(28.))
-            .text_size(px(13.))
+            .text_size(ui::text::LABEL)
             .child(name)
             .child(ui::quiet(says, cx))
     });

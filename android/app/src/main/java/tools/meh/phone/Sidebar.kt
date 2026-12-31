@@ -687,7 +687,7 @@ private fun SectionToggle(name: String, folded: Boolean, hides: JSONObject?, act
         Text(
             name,
             color = look.quiet,
-            style = Type.besideTitle.copy(fontWeight = FontWeight.Medium),
+            style = Type.label.copy(fontWeight = FontWeight.Medium),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -810,7 +810,7 @@ private fun ThreadRow(
                     Text(
                         asks,
                         color = look.quiet,
-                        style = Type.besideTitle,
+                        style = Type.label,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -827,7 +827,7 @@ private fun Beside(words: String, modifier: Modifier = Modifier.widthIn(max = 96
         words,
         modifier,
         color = LocalLook.current.faint,
-        style = Type.besideTitle.copy(fontFeatureSettings = "tnum"),
+        style = Type.label.copy(fontFeatureSettings = "tnum"),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis
     )
@@ -885,7 +885,7 @@ private fun ConnectionBox(gateway: Gateway, device: String, action: () -> Unit) 
 
     Row(
         Modifier.fillMaxWidth().heightIn(min = Size.row.grown)
-            .background(ground, RoundedCornerShape(14.dp)),
+            .background(ground, RoundedCornerShape(Rounded.card)),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
@@ -912,7 +912,7 @@ private fun ConnectionBox(gateway: Gateway, device: String, action: () -> Unit) 
                 Text(
                     unsent,
                     Modifier.padding(start = 8.dp),
-                    style = Type.besideTitle.copy(fontFeatureSettings = "tnum"),
+                    style = Type.label.copy(fontFeatureSettings = "tnum"),
                     color = look.quiet,
                     maxLines = 1
                 )
@@ -934,7 +934,7 @@ private fun ConnectionBox(gateway: Gateway, device: String, action: () -> Unit) 
             ) {
                 Box(
                     Modifier.heightIn(min = 32.dp)
-                        .background(look.text, RoundedCornerShape(10.dp))
+                        .background(look.text, RoundedCornerShape(Rounded.control))
                         .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center
                 ) {

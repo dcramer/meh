@@ -264,7 +264,7 @@ private struct StartingAt: View {
                             .layoutPriority(-Double(at))
                         }
                     }
-                    .font(.besideTitle)
+                    .font(.label)
                     .foregroundStyle(look.quiet)
                     .frame(height: hasSideButtons && !scale.isLarge ? Self.under : nil)
                 }

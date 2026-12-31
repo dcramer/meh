@@ -130,7 +130,7 @@ impl CardFrame {
             .size_full()
             .flex()
             .flex_col()
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .children(bars)
             .children(banners)
             .child(

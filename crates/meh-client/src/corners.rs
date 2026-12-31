@@ -1,4 +1,5 @@
 pub struct Corners {
+    pub small: f32,
     pub control: f32,
     pub card: f32,
     pub popup: f32,
@@ -7,12 +8,14 @@ pub struct Corners {
 
 impl Corners {
     pub const DESKTOP: Self = Self {
+        small: 4.,
         control: 6.,
         card: 8.,
         popup: 10.,
         frame: 12.,
     };
     pub const PHONE: Self = Self {
+        small: 6.,
         control: 10.,
         card: 14.,
         popup: 20.,

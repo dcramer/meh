@@ -194,7 +194,7 @@ impl Render for DragGhost {
             .bg(look.raise_3)
             .text_color(look.text)
             .font_family(crate::theme::SANS)
-            .text_size(px(13.))
+            .text_size(ui::text::LABEL)
             .shadow(vec![BoxShadow {
                 color: hsla(0., 0., 0., 0.2),
                 offset: point(px(0.), px(1.)),

@@ -203,7 +203,7 @@ fn button(
                 .items_center()
                 .justify_center()
                 .size(px(GROUND))
-                .rounded(px(6.))
+                .rounded(ui::corner::CONTROL)
                 .group_hover(id, |button| button.bg(ground))
                 .child(ui::icon(icon).size(px(14.)).text_color(ink)),
         )

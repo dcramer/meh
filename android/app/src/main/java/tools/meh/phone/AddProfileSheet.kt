@@ -440,7 +440,7 @@ private fun AgentSignIn(signIn: SignIn) {
                 Panel {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         SelectionContainer(Modifier.weight(1f)) {
-                            Text(deviceCode, style = Type.mono(22.sp, FontWeight.SemiBold), letterSpacing = 3.sp, color = look.text)
+                            Text(deviceCode, style = Type.mono(Size.title, FontWeight.SemiBold), letterSpacing = 3.sp, color = look.text)
                         }
                         PlainButton("Copy code") {
                             context.getSystemService(ClipboardManager::class.java)

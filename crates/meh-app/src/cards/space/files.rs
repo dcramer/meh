@@ -309,7 +309,7 @@ impl FilesView {
                 let heading = |level: u8| match level {
                     1 => px(18.),
                     2 => px(16.),
-                    _ => ui::CONTROL,
+                    _ => ui::text::CONTROL,
                 };
                 let ground = Some(look(cx).raise_2);
                 let rendered = ui::parsed_markdown(&parsed.view, heading, ground, cx, follow);
@@ -399,7 +399,7 @@ impl FilesView {
                 }
                 div()
                     .font_family(MONO)
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .line_height(px(20.))
                     .text_color(look.text)
                     .child(SelectableText::with_handle(
@@ -513,7 +513,7 @@ impl FilesView {
             .px(px(AROUND - overview::BESIDE_A_ROW))
             .pt(host.top_inset())
             .pb(px(AROUND))
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .children(lines);
         ui::vertical_scroll("space-files", &self.scroll, rows)
             .size_full()

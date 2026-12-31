@@ -60,7 +60,7 @@ pub(crate) fn render_view<H: ViewHost>(
         View::Text { text } => div()
             .w_full()
             .max_w(WIDEST_TEXT)
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .line_height(relative(1.5))
             .child(text.clone())
             .into_any_element(),
@@ -96,7 +96,7 @@ pub(crate) fn render_view<H: ViewHost>(
             .flex()
             .flex_col()
             .gap(px(8.))
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .children(rows.iter().map(|(name, value)| {
                 let value = if code.contains(name) {
                     mono(value.clone())
@@ -356,7 +356,7 @@ fn render_status(label: &str, tone: Option<Tone>, detail: Option<&str>, cx: &App
             .px(px(9.))
             .rounded_full()
             .bg(bg)
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .line_height(px(16.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
@@ -417,7 +417,7 @@ fn render_notice(text: &str, tone: Option<Tone>, title: Option<&str>, cx: &App) 
         .gap(px(9.))
         .px(px(12.))
         .py(px(9.))
-        .rounded(px(8.))
+        .rounded(ui::corner::CARD)
         .bg(bg)
         .child(
             div()
@@ -488,8 +488,8 @@ fn render_copy_field<H: ViewHost>(
         .gap(px(5.))
         .h(px(28.))
         .px(px(10.))
-        .rounded(px(6.))
-        .text_size(px(13.))
+        .rounded(ui::corner::CONTROL)
+        .text_size(ui::text::LABEL)
         .bg(copy_bg)
         .text_color(copy_fg)
         .font_weight(if primary {
@@ -549,7 +549,7 @@ fn render_copy_field<H: ViewHost>(
         .pl(px(12.))
         .pr(px(5.))
         .py(px(5.))
-        .rounded(px(8.))
+        .rounded(ui::corner::CARD)
         .bg(look.raise_2)
         .child(value_el)
         .child(copy_btn)
@@ -726,7 +726,7 @@ fn render_waterfall_header(total_ms: f64, cx: &App) -> AnyElement {
     let tick_text = |label: String| {
         div()
             .font_family(crate::theme::MONO)
-            .text_size(px(11.))
+            .text_size(ui::text::FINE)
             .text_color(look.quiet)
             .font_features(ui::even_digits())
             .whitespace_nowrap()
@@ -801,7 +801,7 @@ fn render_waterfall_header(total_ms: f64, cx: &App) -> AnyElement {
                 .flex_none()
                 .w(px(72.))
                 .text_right()
-                .text_size(px(11.))
+                .text_size(ui::text::FINE)
                 .text_color(look.quiet)
                 .child("Duration"),
         )
@@ -884,7 +884,7 @@ fn render_waterfall_row<H: ViewHost>(
     let title = if row.mono {
         mono(name.clone())
     } else {
-        div().text_size(ui::CONTROL).child(name.clone())
+        div().text_size(ui::text::CONTROL).child(name.clone())
     };
     let title = title.children(ui_inspector::room(name.clone().into()));
     let (bar, has_counts, has_trend) = waterfall_row_parts(row, total_ms);
@@ -897,7 +897,7 @@ fn render_waterfall_row<H: ViewHost>(
                 .flex_none()
                 .gap(px(6.))
                 .font_family(crate::theme::MONO)
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .child(div().text_color(look.added).child(format!("+{added}")))
                 .child(div().text_color(look.removed).child(format!("−{removed}")))
         });
@@ -925,7 +925,7 @@ fn render_waterfall_row<H: ViewHost>(
                     .max_w(relative(0.45))
                     .truncate()
                     .text_color(look.faint)
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .font_features(ui::even_digits())
                     .child(row.detail.clone()),
             )
@@ -935,7 +935,7 @@ fn render_waterfall_row<H: ViewHost>(
         .flex_none()
         .w(px(72.))
         .text_right()
-        .text_size(ui::CONTROL)
+        .text_size(ui::text::CONTROL)
         .text_color(look.text)
         .font_features(ui::even_digits())
         .truncate()
@@ -953,7 +953,7 @@ fn render_waterfall_row<H: ViewHost>(
         div()
             .pb(px(6.))
             .pl(px(row.indent as f32 * 14. + 22.))
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .text_color(look.quiet)
             .line_height(relative(1.5))
             .child(body)
@@ -964,7 +964,7 @@ fn render_waterfall_row<H: ViewHost>(
         .relative()
         .when(is_marked, |line| line.bg(look.raise_2))
         .children(into_view)
-        .rounded(px(6.))
+        .rounded(ui::corner::CONTROL)
         .child(head)
         .children(trend)
         .children(body)
@@ -1117,7 +1117,7 @@ fn render_told_row<H: ViewHost>(
             .flex_none()
             .gap(px(6.))
             .font_family(crate::theme::MONO)
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .child(div().text_color(look.added).child(format!("+{added}")))
             .child(div().text_color(look.removed).child(format!("−{removed}")))
     });
@@ -1193,7 +1193,7 @@ fn render_view_row<H: ViewHost>(host: &H, row: &Row, key: String, cx: &App) -> A
     let title = if row.mono {
         mono(name.clone())
     } else {
-        div().text_size(ui::CONTROL).child(name.clone())
+        div().text_size(ui::text::CONTROL).child(name.clone())
     };
     let title = title.children(ui_inspector::room(name.clone().into()));
     let is_a_place = row.mono && !row.detail.is_empty();
@@ -1219,7 +1219,7 @@ fn render_view_row<H: ViewHost>(host: &H, row: &Row, key: String, cx: &App) -> A
                         false => detail.flex_none().max_w(relative(0.5)).truncate(),
                     })
                     .text_color(look.faint)
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .child(row.detail.clone()),
             )
         })
@@ -1231,7 +1231,7 @@ fn render_view_row<H: ViewHost>(host: &H, row: &Row, key: String, cx: &App) -> A
         div()
             .pb(px(6.))
             .pl(px(22.))
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .text_color(look.quiet)
             .line_height(relative(1.5))
             .child(body)
@@ -1244,7 +1244,7 @@ fn render_view_row<H: ViewHost>(host: &H, row: &Row, key: String, cx: &App) -> A
         .when(is_marked, |line| line.bg(look.raise_2))
         .children(into_view.flatten())
         .pl(px(row.indent as f32 * 16.))
-        .rounded(px(6.))
+        .rounded(ui::corner::CONTROL)
         .child(head)
         .children(body)
         .children(buttons);
@@ -1367,7 +1367,14 @@ pub(crate) fn markdown_with(
 ) -> AnyElement {
     let id = SharedString::from(format!("text-{key}"));
     let under_code = Some(look(cx).raise_2);
-    ui::markdown(id, text.to_owned(), |_| ui::CONTROL, under_code, cx, follow)
+    ui::markdown(
+        id,
+        text.to_owned(),
+        |_| ui::text::CONTROL,
+        under_code,
+        cx,
+        follow,
+    )
 }
 
 #[cfg(test)]

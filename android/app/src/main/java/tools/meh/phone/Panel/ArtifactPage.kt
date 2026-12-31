@@ -633,14 +633,14 @@ fun ArtifactPage(
                         Column(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(Rounded.small))
                                 .background(look.ink)
                                 .padding(6.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
                                 diag.str("message"),
-                                style = Type.note.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
+                                style = Type.note.copy(fontFamily = FontFamily.Monospace, fontSize = Size.fine),
                                 color = look.text
                             )
                             val src = diag.str("source")
@@ -901,7 +901,7 @@ fun ArtifactPage(
             Text(
                 active?.str("content").orEmpty().ifEmpty { "No source files loaded." },
                 Modifier.fillMaxWidth().background(look.ink, RoundedCornerShape(Rounded.control)).padding(12.dp),
-                style = Type.note.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
+                style = Type.note.copy(fontFamily = FontFamily.Monospace, fontSize = Size.fine),
                 color = look.text
             )
         }

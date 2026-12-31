@@ -161,7 +161,7 @@ fun SettingsBar(
                 Text(title, Modifier.semantics { heading() }, style = Type.barTitle, color = look.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (note.isNotEmpty()) {
-                    Text(note, style = Type.besideTitle, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(note, style = Type.label, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             trailing()

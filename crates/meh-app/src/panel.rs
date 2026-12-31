@@ -1475,7 +1475,7 @@ impl Shell {
             .flex()
             .flex_col()
             .bg(look.panel)
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .overflow_hidden()
             .child(header)
             .children(trial)
@@ -1489,8 +1489,8 @@ impl Shell {
                 .p(px(GAP))
                 .when(lit, |wrap| {
                     wrap.bg(look.raise_2)
-                        .rounded_tr(px(10.))
-                        .rounded_br(px(10.))
+                        .rounded_tr(ui::corner::POPUP)
+                        .rounded_br(ui::corner::POPUP)
                 })
                 .child(inner)
                 .child(self.render_edge(ResizeEdge::Split, cx))
@@ -1513,14 +1513,14 @@ impl Shell {
                 .w(px(split_w + GAP * 2.))
                 .p(px(GAP))
                 .bg(look.ink)
-                .rounded_tr(px(10.))
-                .rounded_br(px(10.))
+                .rounded_tr(ui::corner::POPUP)
+                .rounded_br(ui::corner::POPUP)
                 .child(self.holes.record())
                 .child(
                     div()
                         .id("side-drop-zone")
                         .size_full()
-                        .rounded(px(8.))
+                        .rounded(ui::corner::CARD)
                         .bg(look.raise_2)
                         .flex()
                         .flex_col()
@@ -1530,7 +1530,7 @@ impl Shell {
                         .child(ui::icon("columns-2").size(px(20.)).text_color(look.quiet))
                         .child(
                             div()
-                                .text_size(px(14.))
+                                .text_size(ui::text::CONTROL)
                                 .text_color(look.text)
                                 .child("Move beside chat"),
                         ),

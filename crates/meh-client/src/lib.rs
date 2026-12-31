@@ -87,6 +87,7 @@ pub mod session_restore;
 pub mod settings;
 pub mod sidebar;
 pub mod sign_ins;
+pub mod sizes;
 pub mod skills;
 pub mod space_icon;
 pub mod spaces;

@@ -11,7 +11,7 @@ use meh_proto::id::ThreadId;
 
 pub(super) const AFTER: Pixels = px(18.);
 const BEFORE: Pixels = px(26.);
-const SMALL: Pixels = px(12.);
+const SMALL: Pixels = ui::text::NOTE;
 const TEXT: Pixels = px(20.);
 const PLACE: Pixels = px(230.);
 
@@ -214,7 +214,7 @@ impl Shell {
             .min_h(px(if below.is_some() { 48. } else { 34. }))
             .mx(px(-9.))
             .px(px(9.))
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .child(ui::icon(line.icon).flex_none().text_color(match is_unread {
                 true => look.text,
                 false => look.faint,

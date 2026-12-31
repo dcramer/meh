@@ -97,7 +97,7 @@ fun CodeLine(
         Text(
             label,
             Modifier.width(width).padding(start = 4.dp, top = 2.dp, bottom = 2.dp, end = 8.dp).alignByBaseline().clearAndSetSemantics {},
-            style = Type.mono(11.sp), maxLines = 1, color = accent ?: LocalLook.current.faint, textAlign = TextAlign.End
+            style = Type.mono(Size.fine), maxLines = 1, color = accent ?: LocalLook.current.faint, textAlign = TextAlign.End
         )
         if (sign != null) {
             Text(sign, Modifier.width(14.dp.grown).padding(vertical = 2.dp).alignByBaseline(), style = style, color = accent ?: color)

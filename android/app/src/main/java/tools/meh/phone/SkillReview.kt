@@ -111,7 +111,7 @@ private fun Shown(read: JSONObject) {
         Text(
             read.str("sheet"),
             Modifier.fillMaxWidth().background(look.deep, RoundedCornerShape(Rounded.control)).padding(12.dp),
-            style = Type.mono(13.sp), color = look.text
+            style = Type.mono(Size.label), color = look.text
         )
     }
     val files = read.rows("files")
@@ -122,7 +122,7 @@ private fun Shown(read: JSONObject) {
                 Modifier.semantics(mergeDescendants = true) {},
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(file.str("path"), Modifier.weight(1f), style = Type.mono(13.sp), color = look.text)
+                Text(file.str("path"), Modifier.weight(1f), style = Type.mono(Size.label), color = look.text)
                 for (note in listOf(file.str("since")).filter { it.isNotEmpty() } + file.strings("notes")) {
                     Text(note, style = Type.note, color = look.quiet)
                 }

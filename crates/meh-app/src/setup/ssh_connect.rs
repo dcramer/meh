@@ -472,7 +472,7 @@ impl Shell {
                 let words = "This computer hasn't connected to it before. If you know its fingerprint, compare it.";
                 let key = mono(key.clone())
                     .p(px(10.))
-                    .rounded(px(8.))
+                    .rounded(ui::corner::CARD)
                     .bg(look(cx).raise_2);
                 let content = vec![text(words, cx).into_any_element(), key.into_any_element()];
                 let yes = answers("trust", "Yes, connect", "yes", Weight::Main);

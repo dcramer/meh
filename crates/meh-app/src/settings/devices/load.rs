@@ -89,7 +89,7 @@ pub(super) fn thread_list(
         let who = div()
             .flex_1()
             .min_w_0()
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .line_height(px(THREAD_LINE))
             .child(title.child(line.title.clone()))
             .child(ui::quiet(line.about, cx).truncate());
@@ -230,8 +230,8 @@ impl Shell {
             .gap(px(6.))
             .px(px(11.))
             .py(px(9.))
-            .rounded(px(6.))
-            .text_size(ui::CONTROL)
+            .rounded(ui::corner::CONTROL)
+            .text_size(ui::text::CONTROL)
             .line_height(px(20.))
             .cursor_pointer()
             .when(on, |it| it.bg(chosen_segment(cx)))
@@ -301,7 +301,7 @@ impl Shell {
         let beside = div()
             .flex()
             .gap(px(4.))
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .child(bytes(its.bytes))
             .child(ui::quiet(format!("of {used} used"), cx));
         if its.parts.is_empty() {
@@ -336,7 +336,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .text_size(ui::CONTROL)
+                    .text_size(ui::text::CONTROL)
                     .child(swatch(colour))
                     .child(name)
                     .children(is_known.then(|| ui::quiet(much, cx)))

@@ -77,7 +77,7 @@ struct SkillReview: View {
         }
         ForEach(read.notices, id: \.self) { words in WarningLine(words: words) }
         Text(read.sheet)
-            .font(.mono(13))
+            .font(.mono(Size.label))
             .foregroundStyle(look.text)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -89,7 +89,7 @@ struct SkillReview: View {
                 ForEach(Array(read.files.enumerated()), id: \.offset) { _, file in
                     HStack(spacing: 12) {
                         Text(file.path)
-                            .font(.mono(13))
+                            .font(.mono(Size.label))
                             .foregroundStyle(look.text)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         ForEach([file.since].compactMap { $0 } + file.notes, id: \.self) { note in

@@ -20,7 +20,7 @@ struct SyncNoteLabel: View {
             if note.isUpdating { Spinner(size: 12).accessibilityHidden(true) }
             Text(note.words).lineLimit(1)
         }
-        .font(.besideTitle)
+        .font(.label)
         .foregroundStyle(look.quiet)
         .fixedSize()
     }

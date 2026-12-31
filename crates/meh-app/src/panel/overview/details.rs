@@ -55,7 +55,7 @@ impl Shell {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(15.))
+                            .text_size(ui::text::BODY)
                             .line_height(px(20.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(first),
@@ -63,7 +63,7 @@ impl Shell {
                     .children(lines.next().map(|second| {
                         div()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .line_height(px(18.))
                             .text_color(look.quiet)
                             .child(second)
@@ -98,7 +98,7 @@ impl Shell {
             .gap(px(12.))
             .px(px(11.))
             .py(px(9.))
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .cursor_pointer()
             .hover(|style| style.bg(look.raise_2))
             .ring(look.focus)
@@ -117,7 +117,7 @@ impl Shell {
             .max_h(relative(0.75))
             .mx(px(8.))
             .mb(px(8.))
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .bg(look.ink)
             .child(head)
             .children(more);
@@ -180,7 +180,7 @@ impl Shell {
             .enumerate()
             .map(|(at, (slice, says))| slice.id(("slice", at)).tooltip(ui::tip(says, &self.holes)));
         let ends = waited.ends.iter().cloned();
-        let ends = ends.map(|end| ui::quiet(end, cx).text_size(px(12.)));
+        let ends = ends.map(|end| ui::quiet(end, cx).text_size(ui::text::NOTE));
         let rows = waited.rows.iter().enumerate().map(|(at, (name, time))| {
             div()
                 .flex()
@@ -192,7 +192,7 @@ impl Shell {
                 .child(time.clone())
         });
         div()
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .line_height(px(20.))
             .child(strip(built.colours, slices, cx).h(px(20.)))
             .child(
@@ -256,7 +256,7 @@ impl Shell {
             false => "This thread",
         };
         let facts = div()
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .line_height(px(20.))
             .child(ui::label(title, cx).pb(px(2.)))
             .children(rows)
@@ -334,7 +334,7 @@ fn render_place(
         .tab_index(0)
         .mx(px(-8.))
         .px(px(7.))
-        .rounded(px(6.))
+        .rounded(ui::corner::CONTROL)
         .cursor_pointer()
         .hover(|style| style.bg(look.raise_2))
         .ring(look.focus)
@@ -394,9 +394,9 @@ fn render_below(at: usize, it: &OneBelow, cx: &mut Context<Shell>) -> AnyElement
         .gap(px(12.))
         .h(px(28.))
         .px(px(7.))
-        .rounded(px(6.))
+        .rounded(ui::corner::CONTROL)
         .ring(look.focus)
-        .text_size(ui::CONTROL)
+        .text_size(ui::text::CONTROL)
         .child(div().flex_1().min_w_0().truncate().child(it.title.clone()))
         .child(note(formatting::tokens(it.tokens), &look));
     let Some(thread) = it.thread else {

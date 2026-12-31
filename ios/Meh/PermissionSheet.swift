@@ -371,7 +371,7 @@ struct PermissionSheet: View {
                     .foregroundStyle(look.quiet)
                     .padding(.top, 2)
                 Text(runs)
-                    .font(.mono(13))
+                    .font(.mono(Size.label))
                     .foregroundStyle(look.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -409,7 +409,7 @@ struct PermissionSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(line.words)
-                            .font(line.isMono ? .mono(13) : .control)
+                            .font(line.isMono ? .mono(Size.label) : .control)
                             .foregroundStyle(look.text)
                         if line.isNew {
                             Text("New")
@@ -547,7 +547,7 @@ private struct RequestedSkillView: View {
                     }
                     ForEach(read.notices, id: \.self) { words in WarningLine(words: words) }
                     Text(read.sheet)
-                        .font(.mono(13))
+                        .font(.mono(Size.label))
                         .foregroundStyle(look.text)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -558,7 +558,7 @@ private struct RequestedSkillView: View {
                             ForEach(Array(read.files.enumerated()), id: \.offset) { _, file in
                                 HStack(spacing: 12) {
                                     Text(file.path)
-                                        .font(.mono(13))
+                                        .font(.mono(Size.label))
                                         .foregroundStyle(look.text)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     ForEach([file.since].compactMap { $0 } + file.notes, id: \.self) { note in

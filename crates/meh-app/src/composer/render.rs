@@ -56,7 +56,7 @@ impl Shell {
             .items_center()
             .justify_center()
             .size(px(28.))
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .bg(look.text)
             .ring_outside(&look)
             .cursor_pointer()
@@ -110,7 +110,7 @@ impl Shell {
         let looks_off = empty || is_missing_a_choice || is_arriving;
         let shell = cx.weak_entity();
         let field = Textarea::new(self.composer.field())
-            .text_size(px(15.))
+            .text_size(ui::text::BODY)
             .appearance(false)
             .bordered(false)
             .aria_label("Message")
@@ -162,7 +162,7 @@ impl Shell {
             .items_center()
             .justify_center()
             .size(px(28.))
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .bg(if looks_off { look.raise_3 } else { look.text })
             .ring_outside(&look)
             .when(!empty, |button| button.cursor_pointer())
@@ -175,7 +175,7 @@ impl Shell {
                 button
                     .w_auto()
                     .px(px(10.))
-                    .text_size(ui::CONTROL)
+                    .text_size(ui::text::CONTROL)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(if looks_off { look.faint } else { look.ink })
                     .child(format!("Send at {}", formatting::when(until, now)))
@@ -263,7 +263,7 @@ impl Shell {
             .w_full()
             .max_w(widest)
             .relative()
-            .rounded(px(12.))
+            .rounded(ui::corner::FRAME)
             .when(joined, |box_| {
                 box_.rounded_t(px(0.)).border_t_1().border_color(look.line)
             })
@@ -278,7 +278,7 @@ impl Shell {
             .child(
                 div()
                     .mx(bleed - px(21.))
-                    .text_size(px(15.))
+                    .text_size(ui::text::BODY)
                     .line_height(px(23.))
                     .on_middle_click_paste(pastes)
                     .child(field)
@@ -311,7 +311,7 @@ impl Shell {
                 .px(px(12.))
                 .py(px(6.))
                 .bg(look.ink)
-                .text_size(ui::CONTROL)
+                .text_size(ui::text::CONTROL)
                 .text_color(look.quiet)
                 .child(div().min_w_0().child(words))
                 .when(offers, |line| {
@@ -455,7 +455,7 @@ impl Shell {
                 .gap(px(8.))
                 .px(px(10.))
                 .py(px(6.))
-                .rounded(px(8.))
+                .rounded(ui::corner::CARD)
                 .bg(look.raise_2)
                 .child(
                     div()
@@ -463,7 +463,7 @@ impl Shell {
                         .min_w_0()
                         .items_center()
                         .gap(px(6.))
-                        .text_size(ui::CONTROL)
+                        .text_size(ui::text::CONTROL)
                         .child(ui::icon("layout-grid").text_color(look.quiet))
                         .child(div().text_color(look.quiet).child("From artifact"))
                         .child(
@@ -570,7 +570,7 @@ impl Shell {
             .gap(px(6.))
             .when(shown.can_jump, |row| {
                 row.cursor_pointer()
-                    .rounded(px(6.))
+                    .rounded(ui::corner::CONTROL)
                     .hover(|style| style.bg(look.raise_3))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.open_reply_destination(thread, destination.clone(), window, cx);
@@ -584,7 +584,7 @@ impl Shell {
                     img(path)
                         .size(px(20.))
                         .flex_none()
-                        .rounded(px(4.))
+                        .rounded(ui::corner::SMALL)
                         .object_fit(ObjectFit::Cover),
                 )
             })
@@ -594,7 +594,11 @@ impl Shell {
             .child(
                 div()
                     .flex_none()
-                    .text_size(if is_file { px(13.) } else { px(12.) })
+                    .text_size(if is_file {
+                        ui::text::LABEL
+                    } else {
+                        ui::text::NOTE
+                    })
                     .text_color(if is_file { look.quiet } else { look.faint })
                     .child(shown.title),
             )
@@ -602,7 +606,7 @@ impl Shell {
                 row.child(
                     div()
                         .flex_none()
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .text_color(look.faint)
                         .child(format!("· {detail}")),
                 )
@@ -613,7 +617,7 @@ impl Shell {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(ui::text::LABEL)
                         .text_color(look.quiet)
                         .child(shown.snippet),
                 )
@@ -626,7 +630,7 @@ impl Shell {
                 .gap(px(6.))
                 .px(px(6.))
                 .py(px(4.))
-                .rounded(px(8.))
+                .rounded(ui::corner::CARD)
                 .bg(look.raise_2)
                 .child(jump)
                 .child(clear)
@@ -681,7 +685,7 @@ impl Shell {
                     .h(px(42.))
                     .pl(px(4.))
                     .pr(px(5.))
-                    .rounded(px(8.))
+                    .rounded(ui::corner::CARD)
                     .bg(look.raise_2)
                     .tooltip(ui::tip(label, &self.holes))
                     .child(thumb)
@@ -695,9 +699,9 @@ impl Shell {
                     .h(px(42.))
                     .pl(px(10.))
                     .pr(px(6.))
-                    .rounded(px(8.))
+                    .rounded(ui::corner::CARD)
                     .bg(look.raise_2)
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .child(ui::icon("file").text_color(look.quiet))
                     .child(div().max_w(px(180.)).truncate().child(label))
                     .child(remove)
@@ -736,7 +740,7 @@ impl Shell {
                     .h(px(42.))
                     .pl(px(4.))
                     .pr(px(5.))
-                    .rounded(px(8.))
+                    .rounded(ui::corner::CARD)
                     .bg(look.raise_2)
                     .tooltip(ui::tip(item.name, &self.holes))
                     .child(frame)
@@ -750,9 +754,9 @@ impl Shell {
                     .h(px(42.))
                     .pl(px(10.))
                     .pr(px(6.))
-                    .rounded(px(8.))
+                    .rounded(ui::corner::CARD)
                     .bg(look.raise_2)
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .child(ui::spinner(&look))
                     .child(
                         div()

@@ -409,7 +409,7 @@ private fun RunsRow(runs: String) {
     Panel {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
             Icon("terminal", 16.dp, look.quiet)
-            Text(runs, Modifier.weight(1f), style = Type.mono(13.sp), color = look.text)
+            Text(runs, Modifier.weight(1f), style = Type.mono(Size.label), color = look.text)
         }
     }
 }
@@ -427,7 +427,7 @@ private fun PermissionLineRow(line: JSONObject) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         line.str("words"),
-                        style = if (isMono) Type.mono(13.sp) else Type.control,
+                        style = if (isMono) Type.mono(Size.label) else Type.control,
                         color = look.text
                     )
                     if (isNew) {
@@ -494,7 +494,7 @@ private fun RequestedSkillReader(gateway: Gateway, skill: JSONObject, modifier: 
                 Text(
                     shown.str("sheet"),
                     Modifier.fillMaxWidth().background(look.deep, RoundedCornerShape(Rounded.control)).padding(12.dp),
-                    style = Type.mono(13.sp),
+                    style = Type.mono(Size.label),
                     color = look.text
                 )
             }
@@ -507,7 +507,7 @@ private fun RequestedSkillReader(gateway: Gateway, skill: JSONObject, modifier: 
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(file.str("path"), Modifier.weight(1f), style = Type.mono(13.sp), color = look.text)
+                            Text(file.str("path"), Modifier.weight(1f), style = Type.mono(Size.label), color = look.text)
                             for (note in listOf(file.str("since")).filter { it.isNotEmpty() } + file.strings("notes")) {
                                 Text(note, style = Type.note, color = look.quiet)
                             }

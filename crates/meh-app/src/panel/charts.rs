@@ -155,7 +155,7 @@ fn card(ground: Rgba) -> Div {
         .flex_col()
         .bg(ground)
         .rounded(CORNER)
-        .text_size(ui::CONTROL)
+        .text_size(ui::text::CONTROL)
 }
 
 pub fn shares(shares: &[Share], ground: Rgba, cx: &App) -> AnyElement {
@@ -222,7 +222,7 @@ pub fn stats(stats: &[Stat], ground: Rgba, cx: &App) -> AnyElement {
             .gap(px(3.))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .text_color(look.quiet)
                     .truncate()
                     .child(stat.label.clone()),
@@ -240,7 +240,7 @@ pub fn stats(stats: &[Stat], ground: Rgba, cx: &App) -> AnyElement {
             .when(!stat.detail.is_empty(), |cell| {
                 cell.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .text_color(detail_colour)
                         .font_features(ui::even_digits())
                         .truncate()
@@ -302,7 +302,7 @@ pub fn chart(
                 .child(div().w(px(10.)).h(px(2.)).rounded_full().bg(colour))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .text_color(look.quiet)
                         .whitespace_nowrap()
                         .child(its.label.clone()),
@@ -324,7 +324,7 @@ pub fn chart(
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(ui::CONTROL)
+                        .text_size(ui::text::CONTROL)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(look.text)
                         .child(label.to_owned()),
@@ -499,7 +499,7 @@ pub fn chart(
     let y_tick = |text: &str| {
         div()
             .font_family(MONO)
-            .text_size(px(11.))
+            .text_size(ui::text::FINE)
             .text_color(look.quiet)
             .font_features(ui::even_digits())
             .whitespace_nowrap()
@@ -538,7 +538,7 @@ pub fn chart(
         .map(|tick| {
             let text = div()
                 .font_family(MONO)
-                .text_size(px(11.))
+                .text_size(ui::text::FINE)
                 .text_color(look.quiet)
                 .whitespace_nowrap()
                 .child(tick.label.clone());
@@ -605,7 +605,9 @@ pub fn table(head: &[String], rows: &[Vec<String>], ground: Rgba, cx: &App) -> A
             .py(px(7.))
             .children(cells)
     };
-    let head = line(head).text_size(px(12.)).text_color(look(cx).quiet);
+    let head = line(head)
+        .text_size(ui::text::NOTE)
+        .text_color(look(cx).quiet);
     let rows = rows.iter().map(|row| line(row));
     card(ground).child(head).children(rows).into_any_element()
 }
@@ -666,8 +668,8 @@ pub fn bars(
             div()
                 .flex()
                 .justify_between()
-                .child(ui::quiet(first.to_owned(), cx).text_size(px(12.)))
-                .child(ui::quiet(last.to_owned(), cx).text_size(px(12.))),
+                .child(ui::quiet(first.to_owned(), cx).text_size(ui::text::NOTE))
+                .child(ui::quiet(last.to_owned(), cx).text_size(ui::text::NOTE)),
         )
         .into_any_element()
 }
@@ -682,7 +684,7 @@ pub fn meter(id: impl Into<SharedString>, label: &str, percent: f64, cx: &App) -
         .gap(px(6.))
         .role(Role::Meter)
         .aria_label(label.to_owned())
-        .child(div().text_size(ui::CONTROL).child(label.to_owned()))
+        .child(div().text_size(ui::text::CONTROL).child(label.to_owned()))
         .child(chart_marks::meter(share, look.quiet, 2, cx))
         .into_any_element()
 }

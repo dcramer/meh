@@ -47,8 +47,8 @@ fn row(id: impl Into<SharedString>) -> Stateful<Div> {
         .gap(px(10.))
         .min_h(px(32.))
         .px(px(8.))
-        .rounded(px(6.))
-        .text_size(ui::CONTROL)
+        .rounded(ui::corner::CONTROL)
+        .text_size(ui::text::CONTROL)
 }
 
 fn is_long(body: &str) -> bool {
@@ -158,7 +158,7 @@ impl PanelView {
                         .truncate()
                         .child(group.name.clone()),
                 )
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .text_color(look.quiet)
                 .children((!is_finding).then(|| arrow(is_open, &look)));
             let head = match is_finding {
@@ -228,12 +228,12 @@ impl PanelView {
             .items_center()
             .gap(px(8.))
             .h(px(20.))
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .text_color(look.quiet)
             .child(format!("#{}", drawn.number))
             .children(its.size.map(|size| self.render_size(size, ctx.holes, cx)));
         let title = div()
-            .text_size(px(15.))
+            .text_size(ui::text::BODY)
             .line_height(px(20.))
             .font_weight(FontWeight::SEMIBOLD)
             .line_clamp(3)
@@ -279,7 +279,7 @@ impl PanelView {
             .named("Changes")
             .tab_index(0)
             .cursor_pointer()
-            .rounded(px(4.))
+            .rounded(ui::corner::SMALL)
             .hover(|style| style.text_color(look.text))
             .ring(look.focus)
             .tooltip(ui::tip("Changes", holes))
@@ -327,7 +327,7 @@ impl PanelView {
             .flex()
             .flex_col()
             .p(px(6.))
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .bg(if self.in_tab {
                 look(cx).raise
             } else {
@@ -440,7 +440,7 @@ impl PanelView {
             .children(took.map(|took| {
                 div()
                     .flex_none()
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .text_color(look.faint)
                     .child(took)
             }));
@@ -466,7 +466,7 @@ impl PanelView {
             view::render_view_button(&host, button, key.clone(), cx)
                 .h(px(24.))
                 .px(px(9.))
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .tooltip(ui::tip("Ask the agent to fix this", ctx.holes))
         });
         let about = div()
@@ -476,7 +476,7 @@ impl PanelView {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis_start()
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .text_color(look.quiet)
             .child(said.about.clone())
             .when(!said.about.is_empty(), |about| {
@@ -487,7 +487,7 @@ impl PanelView {
             .items_center()
             .gap(px(8.))
             .min_h(px(24.))
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .child(
                 div()
                     .flex_none()

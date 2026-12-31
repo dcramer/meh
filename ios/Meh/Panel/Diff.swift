@@ -107,7 +107,7 @@ struct CodeLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(number.map(String.init) ?? "")
-                .font(.mono(11))
+                .font(.mono(Size.fine))
                 .foregroundStyle(accent ?? look.faint)
                 .lineLimit(1)
                 .padding(.leading, 4)

@@ -66,7 +66,7 @@ private fun ColumnScope.DialogParts(
             }
         }
         Column(Modifier.weight(1f).align(Alignment.CenterVertically), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, Modifier.semantics { heading() }, style = Type.barTitle, color = look.text)
+            Text(title, Modifier.semantics { heading() }, style = Type.dialogTitle, color = look.text)
             if (subtitle.isNotEmpty()) {
                 Text(subtitle, style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

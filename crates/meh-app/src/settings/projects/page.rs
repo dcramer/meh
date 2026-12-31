@@ -321,7 +321,7 @@ impl Shell {
                     .gap(px(1.))
                     .child(
                         div()
-                            .text_size(ui::CONTROL)
+                            .text_size(ui::text::CONTROL)
                             .font_weight(FontWeight::MEDIUM)
                             .child("Icon"),
                     )
@@ -574,7 +574,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap(px(12.))
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .child(
                 div()
                     .flex_none()
@@ -820,8 +820,8 @@ fn steady_action_button(
         .w(width)
         .h(px(28.))
         .px(px(11.))
-        .rounded(px(6.))
-        .text_size(ui::CONTROL)
+        .rounded(ui::corner::CONTROL)
+        .text_size(ui::text::CONTROL)
         .ring(look.focus)
         .bg(ground)
         .text_color(if busy_label.is_some() {
@@ -846,7 +846,8 @@ fn steady_action_button(
 }
 
 fn width_of_names<'a>(names: impl Iterator<Item = &'a str>, window: &Window) -> Pixels {
-    let widths = names.map(|name| ui::width_of(name, ui::CONTROL, FontWeight::SEMIBOLD, window));
+    let widths =
+        names.map(|name| ui::width_of(name, ui::text::CONTROL, FontWeight::SEMIBOLD, window));
     px(widths.fold(LEAST_NAME, f32::max).min(MOST_NAME).ceil())
 }
 

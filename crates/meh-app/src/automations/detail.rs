@@ -411,7 +411,7 @@ impl AutomationDetailView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .text_color(if attention { look.failed } else { look.quiet })
                             .child(status_text),
                     ),
@@ -425,7 +425,7 @@ impl AutomationDetailView {
                     .child(
                         ui::button_named("auto-run-now", "Run now", "Run now", Weight::Plain, cx)
                             .h(px(28.))
-                            .text_size(px(13.))
+                            .text_size(ui::text::LABEL)
                             .children(ui::working(self.running, Weight::Plain, cx))
                             .on_click(cx.listener(|view, _, _, cx| view.run_now(cx))),
                     )
@@ -438,14 +438,14 @@ impl AutomationDetailView {
                             cx,
                         )
                         .h(px(28.))
-                        .text_size(px(13.))
+                        .text_size(ui::text::LABEL)
                         .on_click(cx.listener(|view, _, window, cx| view.toggle_pause(window, cx))),
                     )
                     .when(is_dirty, |row| {
                         row.child(
                             ui::button_named("auto-save", "Save", "Save", Weight::Main, cx)
                                 .h(px(28.))
-                                .text_size(px(13.))
+                                .text_size(ui::text::LABEL)
                                 .children(ui::working(self.saving, Weight::Main, cx))
                                 .on_click(cx.listener(|view, _, window, cx| view.save(window, cx))),
                         )
@@ -461,7 +461,7 @@ impl AutomationDetailView {
                                 cx,
                             )
                             .h(px(28.))
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.confirm_delete = false;
                                 cx.notify();
@@ -476,7 +476,7 @@ impl AutomationDetailView {
                                 cx,
                             )
                             .h(px(28.))
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .text_color(look.failed)
                             .on_click(cx.listener(|view, _, _, cx| view.delete_automation(cx))),
                         )
@@ -485,7 +485,7 @@ impl AutomationDetailView {
                         row.child(
                             ui::button_named("auto-delete", "Delete", "Delete", Weight::Quiet, cx)
                                 .h(px(28.))
-                                .text_size(px(12.))
+                                .text_size(ui::text::NOTE)
                                 .text_color(look.failed)
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.confirm_delete = true;
@@ -540,7 +540,7 @@ impl AutomationDetailView {
                 )
                 .h(px(24.))
                 .px(px(8.))
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .text_color(look.quiet)
                 .on_click(cx.listener(|view, _, _, cx| view.toggle_quiet(cx))),
             );
@@ -574,7 +574,7 @@ impl AutomationDetailView {
                     cx,
                 )
                 .h(px(28.))
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .children(ui::working(self.loading_more, Weight::Plain, cx))
                 .on_click(cx.listener(move |view, _, _, cx| view.load_more_runs(before, cx)))
                 .into_any_element()
@@ -639,7 +639,7 @@ impl AutomationDetailView {
             .gap(px(3.))
             .px(px(10.))
             .py(px(8.))
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .bg(look.raise)
             .child(
                 div()
@@ -655,7 +655,7 @@ impl AutomationDetailView {
                             .child(div().size(px(6.)).rounded_full().bg(dot_color).flex_none())
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(ui::text::NOTE)
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(look.text)
                                     .child(status_label),
@@ -678,7 +678,7 @@ impl AutomationDetailView {
             )
             .children(text.map(|t| {
                 div()
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .line_height(px(17.))
                     .text_color(look.quiet)
                     .overflow_hidden()

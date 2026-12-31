@@ -73,7 +73,7 @@ impl Shell {
         let look = look(cx);
         let faint = |words: String| {
             ui::quiet(words, cx)
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .line_height(px(LABEL))
         };
         let marks = [0., TALLEST / 2., TALLEST];

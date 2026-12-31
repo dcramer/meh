@@ -38,7 +38,7 @@ use meh_proto::id::DeviceId;
 const FACE_WIDTH: Pixels = px(440.);
 const ROOM_FOR_A_FACE: Pixels = px(900.);
 const ROOM_TO_SPARE: Pixels = px(700.);
-const CORNER: Pixels = px(10.);
+const CORNER: Pixels = ui::corner::POPUP;
 const MANY_SYSTEMS: usize = 4;
 const MOST_OFFERS: usize = 100;
 const WHERE_LINKS_ARE: &str = "On your other computer: Add device, Computer, Copy a link.";
@@ -99,7 +99,7 @@ pub(super) fn led_by(
                 .children((!detail.is_empty()).then(|| {
                     div()
                         .text_color(look.quiet)
-                        .text_size(ui::CONTROL)
+                        .text_size(ui::text::CONTROL)
                         .line_height(relative(1.45))
                         .child(detail)
                 })),
@@ -394,7 +394,7 @@ impl Shell {
                                     "Crashes, errors, what you open and how long it takes. Never your messages, code or commands.",
                                     cx,
                                 )
-                                .text_size(ui::CONTROL),
+                                .text_size(ui::text::CONTROL),
                             ),
                     )
                     .child(switch)
@@ -700,7 +700,7 @@ impl Shell {
                 div()
                     .flex_none()
                     .text_color(look.quiet)
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .child(formatting::ago(used_ms, now))
             });
             let is_next = at == 0 && is_typed;

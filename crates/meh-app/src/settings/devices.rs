@@ -561,7 +561,7 @@ impl Shell {
         content.extend(self.render_cleaned_up(id, cx));
         let versions = devices::versions(&info);
         if !versions.is_empty() {
-            let versions = ui::quiet(versions, cx).text_size(px(12.));
+            let versions = ui::quiet(versions, cx).text_size(ui::text::NOTE);
             content.push(versions.text_color(look(cx).faint).into_any_element());
         }
         content
@@ -646,7 +646,7 @@ impl Shell {
         let own = self.hub.read(cx).index.tags_by_itself(id);
         let tags = self.render_tags(id, &device.name, &own, &device.tags, cx);
         let name = div()
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .font_weight(FontWeight::MEDIUM)
             .child("Tags");
         let tags = panel(cx)

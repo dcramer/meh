@@ -69,8 +69,8 @@ pub(crate) fn header_action_button(
         .gap(px(5.))
         .h(px(header_action_height(in_tab)))
         .px(px(8.))
-        .rounded(px(6.))
-        .text_size(px(12.))
+        .rounded(ui::corner::CONTROL)
+        .text_size(ui::text::NOTE)
         .text_color(look.quiet)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg).text_color(look.text))
@@ -2139,7 +2139,7 @@ impl ArtifactCardView {
                 .gap(px(10.))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .text_color(rgb(colours.text.0))
                         .child(format!("Previewing v{ver_num} · Read-only")),
                 )
@@ -2154,11 +2154,11 @@ impl ArtifactCardView {
                                 .named("Back to latest")
                                 .px(px(10.))
                                 .py(px(4.))
-                                .rounded(px(6.))
+                                .rounded(ui::corner::CONTROL)
                                 .bg(button_ground(&look_now))
                                 .hover(move |s| s.bg(button_pointed_at(&look_now)))
                                 .cursor_pointer()
-                                .text_size(px(12.))
+                                .text_size(ui::text::NOTE)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(colours.text.0))
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -2172,11 +2172,11 @@ impl ArtifactCardView {
                                 .named(format!("Restore v{ver_num}…"))
                                 .px(px(10.))
                                 .py(px(4.))
-                                .rounded(px(6.))
+                                .rounded(ui::corner::CONTROL)
                                 .bg(button_ground(&look_now))
                                 .hover(move |s| s.bg(button_pointed_at(&look_now)))
                                 .cursor_pointer()
-                                .text_size(px(12.))
+                                .text_size(ui::text::NOTE)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(colours.text.0))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -2224,7 +2224,7 @@ impl ArtifactCardView {
                         _ => String::new(),
                     };
                     div()
-                        .rounded(px(6.))
+                        .rounded(ui::corner::CONTROL)
                         .bg(rgb(colours.ink.0))
                         .px(px(8.))
                         .py(px(5.))
@@ -2279,7 +2279,7 @@ impl ArtifactCardView {
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(12.))
+                                        .text_size(ui::text::NOTE)
                                         .text_color(rgb(colours.text.0))
                                         .child(summary_text),
                                 ),
@@ -2296,13 +2296,13 @@ impl ArtifactCardView {
                                         .named("Details")
                                         .px(px(8.))
                                         .py(px(3.))
-                                        .rounded(px(6.))
+                                        .rounded(ui::corner::CONTROL)
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(rgb(colours.raise_2.0)))
                                         .flex()
                                         .items_center()
                                         .gap(px(4.))
-                                        .text_size(px(12.))
+                                        .text_size(ui::text::NOTE)
                                         .text_color(rgb(colours.quiet.0))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.error_details_open = !this.error_details_open;
@@ -2328,11 +2328,11 @@ impl ArtifactCardView {
                                                 .named("Fix")
                                                 .px(px(10.))
                                                 .py(px(3.))
-                                                .rounded(px(6.))
+                                                .rounded(ui::corner::CONTROL)
                                                 .bg(button_ground(&look_now))
                                                 .hover(move |s| s.bg(button_pointed_at(&look_now)))
                                                 .cursor_pointer()
-                                                .text_size(px(12.))
+                                                .text_size(ui::text::NOTE)
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(rgb(colours.text.0))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -2384,7 +2384,7 @@ impl ArtifactCardView {
             .justify_between()
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(ui::text::LABEL)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(colours.text.0))
                     .child("Version history"),
@@ -2395,10 +2395,10 @@ impl ArtifactCardView {
                     .named("Close version history")
                     .px(px(8.))
                     .py(px(4.))
-                    .rounded(px(6.))
+                    .rounded(ui::corner::CONTROL)
                     .cursor_pointer()
                     .hover(move |s| s.bg(rgb(colours.raise_2.0)))
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .text_color(rgb(colours.quiet.0))
                     .on_click(cx.listener(|this, _, _, cx| this.close_history(cx)))
                     .child("Close"),
@@ -2420,10 +2420,10 @@ impl ArtifactCardView {
                         .id("artifact-history-retry")
                         .px(px(10.))
                         .py(px(4.))
-                        .rounded(px(6.))
+                        .rounded(ui::corner::CONTROL)
                         .bg(button_ground(&look_now))
                         .cursor_pointer()
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .text_color(rgb(colours.text.0))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.fetch_versions(window, cx);
@@ -2458,7 +2458,7 @@ impl ArtifactCardView {
                     .w_full()
                     .px(px(12.))
                     .py(px(10.))
-                    .rounded(px(8.))
+                    .rounded(ui::corner::CARD)
                     .bg(rgb(colours.raise.0))
                     .border_1()
                     .border_color(look_now.line)
@@ -2480,7 +2480,7 @@ impl ArtifactCardView {
                                     .gap(px(6.))
                                     .child(
                                         div()
-                                            .text_size(px(13.))
+                                            .text_size(ui::text::LABEL)
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(rgb(colours.text.0))
                                             .child(format!("v{ver_num}")),
@@ -2515,7 +2515,7 @@ impl ArtifactCardView {
                                 |col, note| {
                                     col.child(
                                         div()
-                                            .text_size(px(12.))
+                                            .text_size(ui::text::NOTE)
                                             .text_color(rgb(colours.text.0))
                                             .child(note.to_owned()),
                                     )
@@ -2541,11 +2541,11 @@ impl ArtifactCardView {
                                         .named(format!("Preview v{ver_num}"))
                                         .px(px(9.))
                                         .py(px(4.))
-                                        .rounded(px(6.))
+                                        .rounded(ui::corner::CONTROL)
                                         .bg(button_ground(&look_now))
                                         .hover(move |s| s.bg(button_pointed_at(&look_now)))
                                         .cursor_pointer()
-                                        .text_size(px(12.))
+                                        .text_size(ui::text::NOTE)
                                         .text_color(rgb(colours.text.0))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.start_preview(ver_num, window, cx);
@@ -2562,11 +2562,11 @@ impl ArtifactCardView {
                                         .named(format!("Restore v{ver_num}…"))
                                         .px(px(9.))
                                         .py(px(4.))
-                                        .rounded(px(6.))
+                                        .rounded(ui::corner::CONTROL)
                                         .bg(button_ground(&look_now))
                                         .hover(move |s| s.bg(button_pointed_at(&look_now)))
                                         .cursor_pointer()
-                                        .text_size(px(12.))
+                                        .text_size(ui::text::NOTE)
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(rgb(colours.text.0))
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -2647,7 +2647,7 @@ impl ArtifactCardView {
             .gap(px(8.))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(ui::text::LABEL)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(colours.text.0))
                     .child(if let Some(p) = &self.preview {
@@ -2668,14 +2668,14 @@ impl ArtifactCardView {
                                 .named("Copy source")
                                 .px(px(9.))
                                 .py(px(4.))
-                                .rounded(px(6.))
+                                .rounded(ui::corner::CONTROL)
                                 .bg(button_ground(&look_now))
                                 .hover(move |s| s.bg(button_pointed_at(&look_now)))
                                 .cursor_pointer()
                                 .flex()
                                 .items_center()
                                 .gap(px(5.))
-                                .text_size(px(12.))
+                                .text_size(ui::text::NOTE)
                                 .text_color(rgb(colours.text.0))
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.emit(CardEvent::Copy(copy_text.clone()));
@@ -2695,10 +2695,10 @@ impl ArtifactCardView {
                             .named("Close source")
                             .px(px(8.))
                             .py(px(4.))
-                            .rounded(px(6.))
+                            .rounded(ui::corner::CONTROL)
                             .cursor_pointer()
                             .hover(move |s| s.bg(rgb(colours.raise_2.0)))
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .text_color(rgb(colours.quiet.0))
                             .on_click(cx.listener(|this, _, _, cx| this.close_source(cx)))
                             .child("Close"),
@@ -2724,7 +2724,7 @@ impl ArtifactCardView {
                         .rounded(px(5.))
                         .cursor_pointer()
                         .when(selected, |el| el.bg(rgb(colours.raise_2.0)))
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .font_family(MONO)
                         .text_color(if selected {
                             rgb(colours.text.0)
@@ -2744,7 +2744,7 @@ impl ArtifactCardView {
             div()
                 .p(px(14.))
                 .font_family(MONO)
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .text_color(rgb(colours.text.0))
                 .child(if active_text.is_empty() {
                     "No source files loaded.".to_owned()
@@ -2790,7 +2790,7 @@ impl ArtifactCardView {
                             .child(div().size(px(6.)).rounded(px(999.)).bg(rgb(colours.ring.0)))
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(ui::text::NOTE)
                                     .text_color(rgb(colours.text.0))
                                     .child(label),
                             ),
@@ -2801,11 +2801,11 @@ impl ArtifactCardView {
                             .named("Stop inspection")
                             .px(px(10.))
                             .py(px(3.))
-                            .rounded(px(6.))
+                            .rounded(ui::corner::CONTROL)
                             .bg(button_ground(&look_now))
                             .hover(move |s| s.bg(button_pointed_at(&look_now)))
                             .cursor_pointer()
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(colours.text.0))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -2829,7 +2829,7 @@ impl ArtifactCardView {
                     .gap(px(10.))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .text_color(rgb(colours.quiet.0))
                             .child("Inspection paused"),
                     )
@@ -2839,11 +2839,11 @@ impl ArtifactCardView {
                             .named("Resume inspection")
                             .px(px(10.))
                             .py(px(3.))
-                            .rounded(px(6.))
+                            .rounded(ui::corner::CONTROL)
                             .bg(button_ground(&look_now))
                             .hover(move |s| s.bg(button_pointed_at(&look_now)))
                             .cursor_pointer()
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(colours.text.0))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -2874,7 +2874,7 @@ impl ArtifactCardView {
                     .gap(px(10.))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .text_color(rgb(colours.quiet.0))
                             .child("Archived artifact"),
                     )
@@ -2884,11 +2884,11 @@ impl ArtifactCardView {
                             .named("Restore artifact")
                             .px(px(10.))
                             .py(px(4.))
-                            .rounded(px(6.))
+                            .rounded(ui::corner::CONTROL)
                             .bg(button_ground(&look))
                             .hover(move |s| s.bg(button_pointed_at(&look)))
                             .cursor_pointer()
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(colours.text.0))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -2924,7 +2924,7 @@ impl ArtifactCardView {
                 .gap(px(10.))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .text_color(rgb(colours.text.0))
                         .child(label),
                 )
@@ -2939,11 +2939,11 @@ impl ArtifactCardView {
                                 .named("Use latest")
                                 .px(px(10.))
                                 .py(px(4.))
-                                .rounded(px(6.))
+                                .rounded(ui::corner::CONTROL)
                                 .bg(button_ground(&look))
                                 .hover(move |s| s.bg(button_pointed_at(&look)))
                                 .cursor_pointer()
-                                .text_size(px(12.))
+                                .text_size(ui::text::NOTE)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(colours.text.0))
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -2958,11 +2958,11 @@ impl ArtifactCardView {
                                     .named("Retry mine")
                                     .px(px(10.))
                                     .py(px(4.))
-                                    .rounded(px(6.))
+                                    .rounded(ui::corner::CONTROL)
                                     .bg(button_ground(&look))
                                     .hover(move |s| s.bg(button_pointed_at(&look)))
                                     .cursor_pointer()
-                                    .text_size(px(12.))
+                                    .text_size(ui::text::NOTE)
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(rgb(colours.text.0))
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3057,7 +3057,7 @@ impl ArtifactCardView {
                         .p(px(24.))
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(ui::text::LABEL)
                                 .text_color(rgb(colours.quiet.0))
                                 .child(problem),
                         )
@@ -3067,11 +3067,11 @@ impl ArtifactCardView {
                                 .named("Retry")
                                 .px(px(12.))
                                 .py(px(6.))
-                                .rounded(px(6.))
+                                .rounded(ui::corner::CONTROL)
                                 .bg(button_ground(&look))
                                 .hover(move |s| s.bg(button_pointed_at(&look)))
                                 .cursor_pointer()
-                                .text_size(px(12.))
+                                .text_size(ui::text::NOTE)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(colours.text.0))
                                 .on_click(cx.listener(|this, _, window, cx| {

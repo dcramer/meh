@@ -281,8 +281,8 @@ impl Shell {
             .h(px(TAB_HEIGHT))
             .when(show_label, |el| el.px(px(8.)))
             .when(!show_label, |el| el.w(px(OVERVIEW_ICON_WIDTH)))
-            .rounded(px(6.))
-            .text_size(px(13.))
+            .rounded(ui::corner::CONTROL)
+            .text_size(ui::text::LABEL)
             .cursor_pointer()
             .when(active, |el| {
                 el.bg(look.raise_2)
@@ -352,7 +352,7 @@ impl Shell {
             .items_center()
             .justify_center()
             .size(px(TAB_CLOSE))
-            .rounded(px(4.))
+            .rounded(ui::corner::SMALL)
             .text_color(look.quiet)
             .cursor_pointer()
             .when(!active, |btn| {
@@ -404,8 +404,8 @@ impl Shell {
             .max_w(px(PANE_TAB_MAX))
             .when_some(shrunk_width, |el, w| el.w(px(w)).flex_none())
             .when(shrunk_width.is_none(), |el| el.flex_shrink(1.))
-            .rounded(px(6.))
-            .text_size(px(13.))
+            .rounded(ui::corner::CONTROL)
+            .text_size(ui::text::LABEL)
             .cursor_pointer()
             .when(active, |el| {
                 el.bg(look.raise_2)
@@ -611,7 +611,7 @@ fn render_split_slot(width: f32, cx: &App) -> AnyElement {
         .min_w(px(12.))
         .w(px(width))
         .h(px(TAB_HEIGHT))
-        .rounded(px(6.))
+        .rounded(ui::corner::CONTROL)
         .bg(look.raise_2)
         .into_any_element()
 }

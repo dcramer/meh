@@ -308,7 +308,7 @@ impl Shell {
                 .flex_col()
                 .mb(px(6.))
                 .p(px(3.))
-                .rounded(px(8.))
+                .rounded(ui::corner::CARD)
                 .bg(look(cx).raise_2)
                 .children(rows)
                 .into_any_element()

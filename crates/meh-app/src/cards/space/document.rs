@@ -790,9 +790,9 @@ impl DocumentView {
         let body = div()
             .w_full()
             .p(px(12.))
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .bg(look.raise)
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .line_height(relative(1.5))
             .text_color(look.text)
             .child(SelectableText::with_handle(
@@ -822,7 +822,7 @@ impl DocumentView {
         let heading = |level: u8| match level {
             1 => px(18.),
             2 => px(16.),
-            _ => ui::CONTROL,
+            _ => ui::text::CONTROL,
         };
         let ground = Some(look(cx).raise_2);
         let text = ui::parsed_markdown(&parsed.view, heading, ground, cx, follow);
@@ -886,7 +886,7 @@ impl DocumentView {
         };
         let field = Textarea::new(&self.field)
             .appearance(false)
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .readonly(!self.stands.can_edit())
             .h(relative(1.))
             .aria_label(label);

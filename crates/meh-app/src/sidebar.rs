@@ -112,11 +112,11 @@ impl Render for Dragged {
         div()
             .px(px(10.))
             .py(px(5.))
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .bg(look.raise_3)
             .text_color(look.text)
             .font_family(crate::theme::SANS)
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .child(self.title.clone())
     }
 }
@@ -150,7 +150,7 @@ impl Shell {
                     .items_center()
                     .h(px(32.))
                     .px(px(11.))
-                    .rounded(px(6.))
+                    .rounded(ui::corner::CONTROL)
                     .cursor_pointer()
                     .text_color(if on { look.text } else { look.quiet })
                     .lit(on.then_some(look.pick), look.hover)
@@ -218,7 +218,7 @@ impl Shell {
             .flex_none()
             .w(px(self.widths(window).sidebar()))
             .h_full()
-            .text_size(ui::CONTROL);
+            .text_size(ui::text::CONTROL);
         if self.at.page().is_some() {
             return self.render_pages(frame, window, cx);
         }
@@ -329,7 +329,7 @@ impl Shell {
             .pl(AROUND_WORDS)
             .pr(px(5.))
             .min_w_0()
-            .rounded_l(px(6.))
+            .rounded_l(ui::corner::CONTROL)
             .cursor_pointer()
             .text_color(if new { look.text } else { look.quiet })
             .hover(|style| style.text_color(look.text))
@@ -389,7 +389,7 @@ impl Shell {
             .items_center()
             .min_w_0()
             .h(LINE)
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .lit(new.then_some(look.pick), look.hover)
             .when(menu_open && !new, |el| el.bg(look.hover))
             .child(self.spots.record(NEW_MENU.into()))
@@ -483,7 +483,7 @@ impl Shell {
             .gap(px(9.))
             .h(LINE)
             .px(AROUND_WORDS)
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .cursor_pointer()
             .text_color(if on { look.text } else { look.quiet })
             .when(unreviewed > 0 || attention, |row| {
@@ -599,7 +599,7 @@ impl Shell {
             .gap(px(9.))
             .h(LINE)
             .px(AROUND_WORDS)
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .cursor_pointer()
             .lit(self.shows_trouble.then_some(look.pick), look.hover)
             .ring(look.focus)
@@ -624,7 +624,7 @@ impl Shell {
                 it.child(
                     div()
                         .flex_none()
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .text_color(look.faint)
                         .font_features(ui::even_digits())
                         .child(right),
@@ -694,7 +694,7 @@ impl Shell {
                     .map(|row| self.render_row(row, window, cx)),
             )
             .when(!is_of_spaces, |it| {
-                it.rounded(px(8.))
+                it.rounded(ui::corner::CARD)
                     .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
                     .on_drop(cx.listener(move |shell, dragged: &Dragged, window, cx| {
                         shell.drop_row(dragged.thread, is_pinned, window, cx)
@@ -745,7 +745,7 @@ impl Shell {
                 .gap(px(5.))
                 .h(DISCLOSURE)
                 .px(AROUND_WORDS)
-                .rounded(px(6.))
+                .rounded(ui::corner::CONTROL)
                 .cursor_pointer()
                 .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
@@ -912,7 +912,7 @@ impl Shell {
         let trailing = (pr.is_some() || !detail.is_empty()).then(|| {
             div()
                 .flex_none()
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .font_weight(FontWeight::NORMAL)
                 .text_color(look.faint)
                 .font_features(ui::even_digits())
@@ -952,7 +952,7 @@ impl Shell {
             .map(|asks| {
                 div()
                     .h(px(16.))
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .font_weight(FontWeight::NORMAL)
                     .text_color(look.quiet)
                     .truncate()
@@ -972,9 +972,9 @@ impl Shell {
             .gap(px(9.))
             .h(if is_two_line { NEEDS_YOU_ROW } else { ROW })
             .px(AROUND_WORDS)
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .cursor_pointer()
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .text_color(if row_lit || is_for_you {
                 look.text
             } else {
@@ -1247,7 +1247,7 @@ impl Shell {
                         .px(px(6.))
                         .rounded(px(5.))
                         .cursor_pointer()
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .text_color(look.faint)
                         .hover(move |s| s.bg(look.hover).text_color(look.text))
                         .ring(look.focus)
@@ -1667,7 +1667,7 @@ fn line_with_unread(
         .gap(px(9.))
         .h(LINE)
         .px(AROUND_WORDS)
-        .rounded(px(6.))
+        .rounded(ui::corner::CONTROL)
         .cursor_pointer()
         .text_color(if on { look.text } else { look.quiet })
         .lit(on.then_some(look.pick), look.hover)
@@ -1694,7 +1694,7 @@ fn line_with_unread(
                 div()
                     .ml_auto()
                     .text_color(look.faint)
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .child(right.to_owned()),
             )
         })

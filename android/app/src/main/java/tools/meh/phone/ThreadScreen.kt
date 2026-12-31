@@ -242,7 +242,7 @@ private fun BesideProject(tile: JSONObject?, fallbackIcon: String, words: String
         } else {
             Icon(fallbackIcon, 12.dp, look.faint)
         }
-        Text(words, style = Type.besideTitle, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(words, style = Type.label, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -332,7 +332,7 @@ private fun BesideTitle(icon: String, words: String?, spokenName: String? = null
     } else Modifier
     Row(described, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, 12.dp, look.faint)
-        if (words != null) Text(words, style = Type.besideTitle, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (words != null) Text(words, style = Type.label, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -345,7 +345,7 @@ private fun PullRequestNumber(pr: JSONObject) {
     ) {
         PullRequestIcon(pr)
         Text(
-            pr.str("words"), style = Type.besideTitle.copy(fontFeatureSettings = "tnum"),
+            pr.str("words"), style = Type.label.copy(fontFeatureSettings = "tnum"),
             color = LocalLook.current.quiet, maxLines = 1
         )
     }

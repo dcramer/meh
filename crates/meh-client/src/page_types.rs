@@ -13,7 +13,9 @@ use crate::{
     outbox::{Item, Row},
     permissions::{PermissionRow, PermissionStage},
     pull_request::Together,
-    sidebar, subthreads,
+    sidebar,
+    sizes::{PhoneSizes, PhoneTextSizes, TextSizes},
+    subthreads,
     task_output::{Printed, Says, tests::every as every_printed},
     theme::{Theme, ThemePalette},
     unavailable::{Absent, Why},
@@ -73,6 +75,7 @@ const COLUMN_FOR_THE_PAGE: &str = "../../web/conversation/src/column.css";
 const COLUMN_FOR_SWIFT: &str = "../../ios/Meh/Column.swift";
 const CORNERS_FOR_THE_PAGE: &str = "../../web/conversation/src/corners.css";
 const CORNERS_FOR_SWIFT: &str = "../../ios/Meh/CornerRadius.swift";
+const SIZES_FOR_SWIFT: &str = "../../ios/Meh/Sizes.swift";
 const ICONS_FOR_SWIFT: &str = "../../ios/Meh/Icons.swift";
 const TOKENS_FOR_EXTENSIONS: &str = "../../web/conversation/src/frame/tokens.css";
 const FOR_AN_EXTENSION: &str = "../meh-extensions/thread_activity.d.ts";
@@ -1153,6 +1156,7 @@ data class ReadingColumn(val margin: Dp, val bleed: Dp) {{
 fn corners_for_the_page() -> String {
     let of = |on: &str, corners: Corners, bubble: Bubble| {
         let Corners {
+            small: _,
             control,
             card,
             popup,
@@ -1219,6 +1223,7 @@ fn tokens_for_extensions() -> String {
 
 fn corners_for_swift() -> String {
     let Corners {
+        small,
         control,
         card,
         popup,
@@ -1229,6 +1234,7 @@ fn corners_for_swift() -> String {
         "import CoreGraphics
 
 enum Rounded {{
+    static let small: CGFloat = {small}
     static let control: CGFloat = {control}
     static let card: CGFloat = {card}
     static let popup: CGFloat = {popup}
@@ -1246,6 +1252,7 @@ enum Bubble {{
 
 fn corners_for_kotlin() -> String {
     let Corners {
+        small,
         control,
         card,
         popup,
@@ -1256,6 +1263,7 @@ fn corners_for_kotlin() -> String {
         "import androidx.compose.ui.unit.dp
 
 object Rounded {{
+    val small = {small}.dp
     val control = {control}.dp
     val card = {card}.dp
     val popup = {popup}.dp
@@ -1267,6 +1275,96 @@ object Bubble {{
     val over = {over}.dp
 }}
 "
+    )
+}
+
+type NamedSizes = Vec<(&'static str, f32)>;
+
+fn phone_sizes() -> (NamedSizes, NamedSizes) {
+    let TextSizes {
+        title,
+        dialog_title,
+        body,
+        control,
+        label,
+        note,
+        fine,
+    } = TextSizes::PHONE;
+    let PhoneTextSizes {
+        name,
+        name_by_camera: _,
+        bar_title,
+        thread_title,
+        greeting,
+    } = PhoneTextSizes::USUAL;
+    let PhoneSizes {
+        row,
+        thread,
+        needs_you_thread,
+        project,
+        between_threads,
+        above_project,
+        above_section,
+        project_tile,
+        bar,
+        icon,
+        icon_alone,
+        mark_column,
+    } = PhoneSizes::USUAL;
+    let text = vec![
+        ("title", title),
+        ("dialogTitle", dialog_title),
+        ("body", body),
+        ("control", control),
+        ("label", label),
+        ("note", note),
+        ("fine", fine),
+        ("name", name),
+        ("barTitle", bar_title),
+        ("threadTitle", thread_title),
+        ("greeting", greeting),
+    ];
+    let lengths = vec![
+        ("row", row),
+        ("thread", thread),
+        ("needsYouThread", needs_you_thread),
+        ("project", project),
+        ("betweenThreads", between_threads),
+        ("aboveProject", above_project),
+        ("aboveSection", above_section),
+        ("projectTile", project_tile),
+        ("bar", bar),
+        ("icon", icon),
+        ("iconAlone", icon_alone),
+        ("markColumn", mark_column),
+    ];
+    (text, lengths)
+}
+
+fn sizes_for_swift() -> String {
+    let (text, lengths) = phone_sizes();
+    let entries: String = text
+        .into_iter()
+        .chain([("nameByCamera", PhoneTextSizes::USUAL.name_by_camera)])
+        .chain(lengths)
+        .map(|(name, size)| format!("    static let {name}: CGFloat = {size}\n"))
+        .collect();
+    format!("import CoreGraphics\n\nenum Size {{\n{entries}}}\n")
+}
+
+fn sizes_for_kotlin() -> String {
+    let (text, lengths) = phone_sizes();
+    let entries: String = text
+        .into_iter()
+        .map(|(name, size)| format!("    val {name} = {size}.sp\n"))
+        .chain(
+            lengths
+                .into_iter()
+                .map(|(name, size)| format!("    val {name} = {size}.dp\n")),
+        )
+        .collect();
+    format!(
+        "import androidx.compose.ui.unit.dp\nimport androidx.compose.ui.unit.sp\n\nobject Size {{\n{entries}}}\n"
     )
 }
 
@@ -1424,6 +1522,12 @@ fn the_page_and_the_mobile_apps_are_as_round() {
     is_up_to_date(TOKENS_FOR_EXTENSIONS, &tokens_for_extensions());
     is_up_to_date(CORNERS_FOR_SWIFT, &corners_for_swift());
     kotlin_is_up_to_date("CornerRadius.kt", &corners_for_kotlin());
+}
+
+#[test]
+fn the_mobile_apps_have_the_sizes_of_rust() {
+    is_up_to_date(SIZES_FOR_SWIFT, &sizes_for_swift());
+    kotlin_is_up_to_date("Sizes.kt", &sizes_for_kotlin());
 }
 
 #[test]

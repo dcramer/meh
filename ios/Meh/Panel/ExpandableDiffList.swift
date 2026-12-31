@@ -109,7 +109,7 @@ struct UnfoldingFiles: View {
                     .rotationEffect(.degrees(isUnfolded ? 0 : -90))
                     .animation(Motion.quick, value: isUnfolded)
                 Text("\(Text(file.folder).foregroundStyle(look.quiet))\(Text(file.name).foregroundStyle(look.text))")
-                    .font(.mono(13))
+                    .font(.mono(Size.label))
                     .multilineTextAlignment(.leading)
                     .lineLimitIfUsual()
                     .truncationMode(.head)

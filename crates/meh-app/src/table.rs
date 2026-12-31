@@ -8,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 const NARROW: f32 = 560.;
-const SMALL: Pixels = px(12.);
+const SMALL: Pixels = ui::text::NOTE;
 const CHEVRON: Pixels = px(16.);
 
 #[derive(Clone, Copy)]
@@ -77,7 +77,7 @@ impl Table {
             .min_w_0()
             .truncate()
             .tooltip(ui::tip(row.name.clone(), holes))
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .font_weight(match row.is_nested {
                 true => FontWeight::MEDIUM,
                 false => FontWeight::SEMIBOLD,

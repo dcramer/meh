@@ -45,7 +45,7 @@ fn what_it_is(role: String, name: String) -> Div {
     div()
         .flex()
         .gap(px(6.))
-        .text_size(px(12.))
+        .text_size(ui::text::NOTE)
         .whitespace_nowrap()
         .overflow_hidden()
         .children(role)
@@ -61,7 +61,14 @@ impl Screen {
         let over = self.over.as_ref().filter(|over| !is_chosen(over))?;
         let its = bounds(over.bounds(self.sight.view()?)?);
         let room = self.sight.space().size;
-        let long = |words: &str| px(ui::width_of(words, px(12.), FontWeight::NORMAL, window));
+        let long = |words: &str| {
+            px(ui::width_of(
+                words,
+                ui::text::NOTE,
+                FontWeight::NORMAL,
+                window,
+            ))
+        };
         let role = match over.role.is_empty() {
             true => px(0.),
             false => long(&over.role) + px(6.),
@@ -86,7 +93,7 @@ impl Screen {
             .h(TAG)
             .w(width)
             .px(px(8.))
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .bg(tones.dark)
             .text_color(tones.light);
         Some(tag)
@@ -107,7 +114,7 @@ impl Screen {
             .items_center()
             .justify_center()
             .size(px(26.))
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .bg(look.text)
             .when(is_empty, |send| send.opacity(0.3))
             .when(!is_empty, |send| {
@@ -121,7 +128,7 @@ impl Screen {
         let note = div()
             .relative()
             .p(px(8.))
-            .rounded(px(10.))
+            .rounded(ui::corner::POPUP)
             .bg(look.pop)
             .child(what_it_is(role, name).px(px(4.)).pb(px(6.)))
             .child(ui_inspector::field("What should change?", words));

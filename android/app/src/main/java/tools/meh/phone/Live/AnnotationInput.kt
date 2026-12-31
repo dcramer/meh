@@ -38,8 +38,8 @@ internal fun Note(line: NoteLine, picture: LivePicture, modifier: Modifier, send
             .background(look.pop, RoundedCornerShape(Rounded.card)).padding(8.dp)
     ) {
         Row(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (line.role.isNotEmpty()) Text(line.role, style = Type.besideTitle, color = look.quiet, maxLines = 1)
-            Text(line.name, style = Type.besideTitle, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (line.role.isNotEmpty()) Text(line.role, style = Type.label, color = look.quiet, maxLines = 1)
+            Text(line.name, style = Type.label, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Row(
             Modifier.background(look.raise2, RoundedCornerShape(Rounded.control)).padding(start = 12.dp),

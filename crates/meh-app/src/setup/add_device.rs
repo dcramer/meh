@@ -1467,7 +1467,7 @@ pub fn notice(title: impl Into<SharedString>, words: &str, cx: &App) -> AnyEleme
         .gap(px(3.))
         .px(px(14.))
         .py(px(11.))
-        .rounded(px(8.))
+        .rounded(ui::corner::CARD)
         .bg(look.raise_2)
         .child(div().font_weight(FontWeight::MEDIUM).child(title.into()))
         .child(text(words.to_owned(), cx))

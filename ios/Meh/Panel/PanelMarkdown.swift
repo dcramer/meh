@@ -256,7 +256,7 @@ private struct MarkdownBlockView: View {
         case .paragraph(let runs):
             MarkdownRunsText(
                 runs: runs,
-                size: preview ? Size.besideTitle : Size.body,
+                size: preview ? Size.label : Size.body,
                 baseWeight: .regular,
                 color: muted ? look.quiet : look.text,
                 preview: preview
@@ -302,7 +302,7 @@ private struct MarkdownBlockView: View {
     @ViewBuilder
     private func headingView(level: Int, runs: [MarkdownInline]) -> some View {
         if preview {
-            let size: CGFloat = level == 1 ? Size.control : Size.besideTitle
+            let size: CGFloat = level == 1 ? Size.control : Size.label
             let color = level == 1 ? look.text : look.quiet
             MarkdownRunsText(runs: runs, size: size, baseWeight: .semibold, color: color, preview: true)
                 .lineSpacing(2)
@@ -420,7 +420,7 @@ private struct MarkdownCodeBlock: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(look.raise2, in: RoundedRectangle(cornerRadius: 6))
+                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.small))
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 if let lang, !lang.isEmpty {
@@ -435,7 +435,7 @@ private struct MarkdownCodeBlock: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(text)
-                        .font(.mono(13))
+                        .font(.mono(Size.label))
                         .foregroundStyle(look.code)
                         .lineSpacing(4)
                         .fixedSize(horizontal: true, vertical: true)
@@ -530,7 +530,7 @@ private struct MarkdownTableView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(look.raise2, in: RoundedRectangle(cornerRadius: 6))
+                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.small))
             } else {
                 let widths = columnWidths
                 let tableWidth = max(widths.reduce(0, +), containerWidth)

@@ -413,7 +413,7 @@ impl Shell {
             div()
                 .flex()
                 .flex_col()
-                .rounded(px(8.))
+                .rounded(ui::corner::CARD)
                 .bg(look.ink)
                 .overflow_hidden()
                 .child(brief)
@@ -453,7 +453,7 @@ impl Shell {
             )
             .h(px(22.))
             .px(px(7.))
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .text_color(look.quiet)
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -470,7 +470,7 @@ impl Shell {
             .child(
                 div()
                     .flex_none()
-                    .text_size(ui::CONTROL)
+                    .text_size(ui::text::CONTROL)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(look.text)
                     .child(name),
@@ -535,7 +535,7 @@ impl Shell {
             }
             SpaceDocumentPreview::Message(message) => Some(
                 div()
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .line_height(px(17.))
                     .text_color(look.faint)
                     .overflow_hidden()
@@ -548,7 +548,7 @@ impl Shell {
         };
         let status_note = status_note.map(|says| {
             div()
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .line_height(px(16.))
                 .text_color(look.quiet)
                 .overflow_hidden()
@@ -655,7 +655,7 @@ impl Shell {
         .my(px(-3.))
         .px(px(6.))
         .mr(px(-6.))
-        .text_size(px(12.))
+        .text_size(ui::text::NOTE)
         .text_color(look.quiet)
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.open_create_automation(Some(owner), window, cx);
@@ -673,7 +673,7 @@ impl Shell {
                 div()
                     .px(px(BESIDE_A_ROW))
                     .py(px(4.))
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .text_color(look.faint)
                     .child("No automations yet.")
                     .into_any_element(),
@@ -725,7 +725,7 @@ impl Shell {
                                     div()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(13.))
+                                        .text_size(ui::text::LABEL)
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(look.text)
                                         .child(name),
@@ -779,7 +779,7 @@ impl Shell {
                     .gap(px(6.))
                     .h(px(24.))
                     .px(px(7.))
-                    .rounded(px(6.))
+                    .rounded(ui::corner::CONTROL)
                     .bg(button_ground(&look))
                     .text_size(px(12.5))
                     .cursor_pointer()
@@ -990,7 +990,7 @@ impl Shell {
                     .w_full()
                     .px(px(10.))
                     .py(px(9.))
-                    .rounded(px(10.))
+                    .rounded(ui::corner::POPUP)
                     .bg(look.raise)
                     .border_1()
                     .border_color(look.line)
@@ -1005,7 +1005,7 @@ impl Shell {
                         div()
                             .size(px(32.))
                             .flex_none()
-                            .rounded(px(8.))
+                            .rounded(ui::corner::CARD)
                             .bg(look.panel)
                             .flex()
                             .items_center()
@@ -1029,7 +1029,7 @@ impl Shell {
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
-                                            .text_size(ui::CONTROL)
+                                            .text_size(ui::text::CONTROL)
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(look.text)
                                             .child(name),
@@ -1427,9 +1427,9 @@ fn button(
         .gap(px(7.))
         .h(px(32.))
         .px(px(9.))
-        .rounded(px(6.))
+        .rounded(ui::corner::CONTROL)
         .bg(button_ground(&look))
-        .text_size(ui::CONTROL)
+        .text_size(ui::text::CONTROL)
         .cursor_pointer()
         .hover(move |style| style.bg(button_pointed_at(&look)))
         .ring(look.focus)
@@ -1495,7 +1495,7 @@ pub(super) fn section_action(
         .mr(px(-6.))
         .rounded(px(5.))
         .cursor_pointer()
-        .text_size(px(12.))
+        .text_size(ui::text::NOTE)
         .line_height(px(16.))
         .text_color(look.faint)
         .hover(move |style| style.bg(look.raise_2).text_color(look.text))
@@ -1540,7 +1540,7 @@ pub(crate) fn quietly(words: String, look: &AppTheme) -> Div {
 pub(crate) fn note(words: String, look: &AppTheme) -> Div {
     div()
         .flex_none()
-        .text_size(px(12.))
+        .text_size(ui::text::NOTE)
         .text_color(look.faint)
         .child(words)
 }
@@ -1551,7 +1551,7 @@ pub fn added_and_removed((added, removed): (impl Display, impl Display), look: &
         .flex_none()
         .gap(px(6.))
         .font_family(MONO)
-        .text_size(px(12.))
+        .text_size(ui::text::NOTE)
         .child(div().text_color(look.added).child(format!("+{added}")))
         .child(div().text_color(look.removed).child(format!("−{removed}")))
 }
@@ -1562,8 +1562,8 @@ fn row(id: impl Into<ElementId>) -> Stateful<Div> {
         .flex()
         .gap(px(12.))
         .px(px(BESIDE_A_ROW))
-        .rounded(px(6.))
-        .text_size(ui::CONTROL)
+        .rounded(ui::corner::CONTROL)
+        .text_size(ui::text::CONTROL)
         .line_height(px(20.))
 }
 

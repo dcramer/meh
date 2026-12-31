@@ -405,7 +405,7 @@ fn tab_shell(
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover_bg))
         })
-        .text_size(px(13.))
+        .text_size(ui::text::LABEL)
         .tooltip(ui::tip(tip, holes))
         .children(leading.map(|leading| div().flex().flex_none().items_center().child(leading)))
         .child(
@@ -1133,7 +1133,7 @@ impl Shell {
                     .mb(px(INACTIVE_TAB_BOTTOM))
                     .px(px(9.))
                     .rounded(px(INACTIVE_TAB_RADIUS))
-                    .text_size(px(13.))
+                    .text_size(ui::text::LABEL)
                     .text_color(look.quiet)
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover_bg).text_color(look.text))
@@ -1868,7 +1868,7 @@ impl Shell {
             .mb(px(INACTIVE_TAB_BOTTOM))
             .px(px(9.))
             .rounded(px(INACTIVE_TAB_RADIUS))
-            .text_size(px(13.))
+            .text_size(ui::text::LABEL)
             .text_color(look.quiet)
             .cursor_pointer()
             .hover(move |style| style.bg(hover_bg).text_color(look.text))
@@ -1953,7 +1953,7 @@ impl Shell {
             .gap(px(7.))
             .h(px(ICON_BUTTON))
             .px(px(8.))
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .cursor_pointer()
             .hover(move |style| style.bg(button_ground(&look)))
             .ring(look.focus)
@@ -1965,12 +1965,17 @@ impl Shell {
                     .flex_none(),
             )
             .when(!compact, |button| {
-                button.child(div().text_size(px(13.)).text_color(look.text).child(words))
+                button.child(
+                    div()
+                        .text_size(ui::text::LABEL)
+                        .text_color(look.text)
+                        .child(words),
+                )
             })
             .when_some(right, |button, right| {
                 button.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .text_color(look.quiet)
                         .font_features(ui::even_digits())
                         .child(right),

@@ -250,7 +250,7 @@ private fun StartingAt(name: String, choices: JSONObject?, choosing: Choosing) {
                 one.obj("mark")?.let { ChoiceMarkView(it, 12.dp) }
                 Text(
                     one.str("name"), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = Type.besideTitle, color = look.quiet
+                    style = Type.label, color = look.quiet
                 )
             }
         }

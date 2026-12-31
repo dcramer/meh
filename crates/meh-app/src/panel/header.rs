@@ -27,7 +27,7 @@ impl Shell {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(ui::CONTROL)
+                        .text_size(ui::text::CONTROL)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(look.text)
                         .child("Overview"),
@@ -62,7 +62,7 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(ui::CONTROL)
+                    .text_size(ui::text::CONTROL)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(look.text)
                     .child("Subthreads"),

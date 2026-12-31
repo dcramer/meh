@@ -189,7 +189,7 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
         }
         "heading" -> Text(text, Modifier.semantics { heading() }, style = Type.heading, color = look.text)
         "text" -> Text(text, style = Type.reading, color = look.text)
-        "quiet" -> Text(text, style = Type.besideTitle, color = look.quiet)
+        "quiet" -> Text(text, style = Type.label, color = look.quiet)
         "status" -> PanelStatus(node)
         "notice" -> PanelNotice(node)
         "copy_field" -> PanelCopyField(on, node)

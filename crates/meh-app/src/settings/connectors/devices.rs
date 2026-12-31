@@ -70,7 +70,7 @@ impl Shell {
             .pl(px(12.))
             .pr(px(6.))
             .py(px(6.))
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .bg(look(cx).deep)
             .flex()
             .gap(px(12.))

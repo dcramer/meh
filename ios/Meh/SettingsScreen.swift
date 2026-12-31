@@ -469,7 +469,7 @@ struct SpeechScreen: View {
                         }
                         .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                         Text("Your voice never leaves this \(Platform.device).")
-                            .font(.besideTitle)
+                            .font(.label)
                             .foregroundStyle(look.quiet)
                             .padding(.horizontal, 16)
                     }

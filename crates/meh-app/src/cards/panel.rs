@@ -1202,7 +1202,7 @@ impl PanelView {
                         .px(px(AROUND))
                         .pt(body_top)
                         .text_color(look.quiet)
-                        .text_size(ui::CONTROL)
+                        .text_size(ui::text::CONTROL)
                         .children(self.is_slow().then(|| ui::busy("Loading", cx)))
                         .into_any_element(),
                 }

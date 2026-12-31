@@ -175,7 +175,7 @@ private fun FileHeading(file: ChangedFile, unfolded: Boolean, toggle: () -> Unit
             addStyle(SpanStyle(color = look.quiet), 0, file.path.lastIndexOf('/') + 1)
         }
         Text(
-            label, Modifier.weight(1f), style = Type.mono(13.sp), color = look.text,
+            label, Modifier.weight(1f), style = Type.mono(Size.label), color = look.text,
             maxLines = 1, overflow = TextOverflow.StartEllipsis
         )
         file.counts?.let { LineCounts(it) }

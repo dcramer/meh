@@ -18,8 +18,8 @@ const ABOVE: Pixels = px(120.);
 const AROUND: Pixels = px(24.);
 const NARROWEST: Pixels = px(280.);
 const MOST_TROUBLE: Pixels = px(66.);
-const CORNER: Pixels = px(10.);
-const TITLE: Pixels = px(16.);
+const CORNER: Pixels = ui::corner::POPUP;
+const TITLE: Pixels = ui::text::DIALOG_TITLE;
 const SCROLL_BAR: Pixels = px(5.);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,7 +93,7 @@ pub fn badge(icon_name: &str, tone: BadgeTone, cx: &App) -> Div {
         .justify_center()
         .size(px(32.))
         .mt(px(1.))
-        .rounded(px(8.))
+        .rounded(ui::corner::CARD)
         .bg(bg)
         .child(ui::icon(icon_name).size(px(16.)).text_color(fg))
 }
@@ -112,7 +112,9 @@ pub fn title(words: impl IntoElement) -> Div {
 }
 
 pub fn subtitle(words: impl Into<SharedString>, cx: &App) -> Div {
-    ui::quiet(words, cx).text_size(px(13.)).line_height(px(19.))
+    ui::quiet(words, cx)
+        .text_size(ui::text::LABEL)
+        .line_height(px(19.))
 }
 
 pub struct Header {
@@ -378,7 +380,7 @@ fn more_below(cx: &App) -> Div {
         .gap(px(4.))
         .h(px(20.))
         .bg(ground)
-        .text_size(px(12.))
+        .text_size(ui::text::NOTE)
         .text_color(look(cx).quiet)
         .child(
             ui::icon("chevron-down")

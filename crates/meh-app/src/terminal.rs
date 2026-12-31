@@ -686,12 +686,12 @@ impl Render for Terminal {
             let text = window.text_system().clone();
             let id = text.resolve_font(&font(MONO));
             let cell = text
-                .advance(id, ui::CONTROL, 'm')
+                .advance(id, ui::text::CONTROL, 'm')
                 .map_or(px(7.8), |size| size.width);
             terminal.update(cx, |terminal, _| terminal.fit(bounds, cell));
             let lines: Vec<_> = rows
                 .into_iter()
-                .map(|(line, runs)| text.shape_line(line, ui::CONTROL, &runs, Some(cell)))
+                .map(|(line, runs)| text.shape_line(line, ui::text::CONTROL, &runs, Some(cell)))
                 .collect();
             (lines, cell)
         };

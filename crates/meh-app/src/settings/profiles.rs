@@ -148,7 +148,7 @@ impl Shell {
             })
             .truncate()
             .text_right()
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .text_color(if left.is_low { look.text } else { look.quiet })
             .when(!left.words.is_empty(), |cell| {
                 cell.tooltip(ui::tip(left.in_full(), &self.holes))

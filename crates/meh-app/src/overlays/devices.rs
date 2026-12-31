@@ -45,7 +45,7 @@ impl Shell {
             .px(px(9.))
             .pt(px(4.))
             .pb(px(4.))
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(look.quiet)
             .child(
@@ -165,7 +165,7 @@ impl Shell {
                     .flex_none()
                     .justify_end()
                     .w(AGENTS)
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .font_features(ui::even_digits())
                     .child(agents);
                 let is_short = load.cpu_short && !device.is_old;

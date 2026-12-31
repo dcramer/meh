@@ -720,7 +720,7 @@ private struct SectionToggle: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Text(section.name)
-                    .font(.sans(Size.besideTitle, .medium))
+                    .font(.sans(Size.label, .medium))
                     .foregroundStyle(look.quiet)
                     .lineLimit(1)
                 Icon(name: isFolded ? "chevron-right" : "chevron-down", size: 13)
@@ -849,7 +849,7 @@ private struct ConnectionBox: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let unsent {
                         Text(unsent)
-                            .font(.besideTitle)
+                            .font(.label)
                             .monospacedDigit()
                             .foregroundStyle(look.quiet)
                             .fixedSize()
@@ -879,7 +879,7 @@ private struct ConnectionBox: View {
                         .foregroundStyle(look.ink)
                         .padding(.horizontal, 14)
                         .frame(minHeight: 32)
-                        .background(look.text, in: RoundedRectangle(cornerRadius: 10))
+                        .background(look.text, in: RoundedRectangle(cornerRadius: Rounded.control))
                         .padding(.leading, 8)
                         .padding(.trailing, 6)
                         .frame(minHeight: Size.row)
@@ -890,7 +890,7 @@ private struct ConnectionBox: View {
                 .named("Update")
             }
         }
-        .background(look.isDark ? look.raise : look.raise2, in: RoundedRectangle(cornerRadius: 14))
+        .background(look.isDark ? look.raise : look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
     }
 }
 
@@ -1113,7 +1113,7 @@ private struct RowView: View {
                     }
                     if let asks {
                         Text(asks)
-                            .font(.besideTitle)
+                            .font(.label)
                             .foregroundStyle(look.quiet)
                             .lineLimit(1)
                     }
@@ -1143,7 +1143,7 @@ private struct Beside: View {
 
     var body: some View {
         Text(words)
-            .font(.besideTitle)
+            .font(.label)
             .monospacedDigit()
             .foregroundStyle(look.faint)
             .lineLimit(1)

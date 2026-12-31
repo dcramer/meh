@@ -1505,7 +1505,7 @@ impl PanelView {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .child(
                         div()
                             .text_color(look.quiet)
@@ -1633,9 +1633,9 @@ impl PanelView {
                 )
                 .map(|el| {
                     if *is_open {
-                        el.rounded_t(px(8.))
+                        el.rounded_t(ui::corner::CARD)
                     } else {
-                        el.rounded(px(8.))
+                        el.rounded(ui::corner::CARD)
                     }
                 });
                 div()
@@ -1683,7 +1683,7 @@ impl PanelView {
                     },
                     &look,
                 )
-                .rounded_t(px(8.));
+                .rounded_t(ui::corner::CARD);
                 div().w_full().px(px(AROUND)).child(head).into_any_element()
             }
             DiffListRow::DiffEmpty {
@@ -1698,8 +1698,8 @@ impl PanelView {
                         .px(px(12.))
                         .py(px(10.))
                         .bg(look.panel)
-                        .rounded_b(px(8.))
-                        .text_size(ui::CONTROL)
+                        .rounded_b(ui::corner::CARD)
+                        .text_size(ui::text::CONTROL)
                         .text_color(look.quiet)
                         .child(*message),
                 )
@@ -1821,7 +1821,7 @@ impl PanelView {
                 .w_full()
                 .px(px(AROUND))
                 .when(!*standalone, |el| el.pb(px(8.)))
-                .child(div().h(px(4.)).bg(look.panel).rounded_b(px(8.)))
+                .child(div().h(px(4.)).bg(look.panel).rounded_b(ui::corner::CARD))
                 .into_any_element(),
             DiffListRow::UnfoldedLoading { is_slow } => div()
                 .w_full()
@@ -1832,12 +1832,12 @@ impl PanelView {
                         .px(px(12.))
                         .py(px(10.))
                         .bg(look.panel)
-                        .rounded_b(px(8.))
-                        .text_size(ui::CONTROL)
+                        .rounded_b(ui::corner::CARD)
+                        .text_size(ui::text::CONTROL)
                         .text_color(look.quiet)
                         .child(ui::busy("Loading", cx))
                 } else {
-                    div().h(px(36.)).bg(look.panel).rounded_b(px(8.))
+                    div().h(px(36.)).bg(look.panel).rounded_b(ui::corner::CARD)
                 })
                 .into_any_element(),
             DiffListRow::UnfoldedError { card_key, why } => div()
@@ -1847,7 +1847,7 @@ impl PanelView {
                 .child(
                     div()
                         .bg(look.panel)
-                        .rounded_b(px(8.))
+                        .rounded_b(ui::corner::CARD)
                         .child(render_unfolded_error(entity, card_key, why, cx)),
                 )
                 .into_any_element(),
@@ -1878,7 +1878,7 @@ impl PanelView {
                         div()
                             .p(px(12.))
                             .bg(look.panel)
-                            .rounded_b(px(8.))
+                            .rounded_b(ui::corner::CARD)
                             .child(rendered),
                     )
                     .into_any_element()
@@ -1906,7 +1906,7 @@ fn render_unfolded_error(
         .gap(px(10.))
         .px(px(12.))
         .py(px(10.))
-        .text_size(ui::CONTROL)
+        .text_size(ui::text::CONTROL)
         .child(
             div()
                 .flex_1()
@@ -1923,8 +1923,8 @@ fn render_unfolded_error(
                 .cursor_pointer()
                 .px(px(8.))
                 .py(px(4.))
-                .rounded(px(6.))
-                .text_size(px(12.))
+                .rounded(ui::corner::CONTROL)
+                .text_size(ui::text::NOTE)
                 .text_color(look.text)
                 .bg(look.raise)
                 .hover(|s| s.bg(look.raise_2))

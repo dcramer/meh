@@ -92,10 +92,10 @@ impl Shell {
                         ui::button("welcome", "Continue", Weight::Main, cx)
                             .h(px(36.))
                             .px(px(20.))
-                            .rounded(px(8.))
+                            .rounded(ui::corner::CARD)
                             .bg(sky.ink)
                             .text_color(sky.ground)
-                            .text_size(px(15.))
+                            .text_size(ui::text::BODY)
                             .focus_visible(|style| style.shadow(focus_ring(sky)))
                             .on_click(
                                 cx.listener(|shell, _, window, cx| shell.setup_next(window, cx)),

@@ -14,7 +14,7 @@ const LEAST_FOR_WORDS: f32 = 64.;
 const ICON_BUTTON: f32 = 28.;
 const CHEVRON: f32 = 16.;
 const MARK: f32 = 16.;
-const HOST: Pixels = px(12.);
+const HOST: Pixels = ui::text::NOTE;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Wants {
@@ -167,9 +167,10 @@ pub struct Drawn {
 
 impl Entry {
     fn fit(&self, room: f32, window: &Window) -> Fit {
-        let quiet = |words: &str| ui::width_of(words, ui::CONTROL, FontWeight::NORMAL, window);
+        let quiet =
+            |words: &str| ui::width_of(words, ui::text::CONTROL, FontWeight::NORMAL, window);
         let from = self.from.as_deref().map(quiet);
-        let name = ui::width_of(&self.name, ui::CONTROL, FontWeight::SEMIBOLD, window);
+        let name = ui::width_of(&self.name, ui::text::CONTROL, FontWeight::SEMIBOLD, window);
         let is_a_host = matches!(self.leads_to, LeadsTo::Host(_));
         let host = host_width(self.leads_to.as_str(), window);
         let who = |host| wants_for_who(name, from, host, is_a_host);
@@ -183,7 +184,8 @@ impl Entry {
     }
 
     fn wants(&self, window: &Window) -> Wants {
-        let quiet = |words: &str| ui::width_of(words, ui::CONTROL, FontWeight::NORMAL, window);
+        let quiet =
+            |words: &str| ui::width_of(words, ui::text::CONTROL, FontWeight::NORMAL, window);
         let button = |act: &Act| {
             let words = act.words.map(|words| ui::button_width(words, window));
             words.unwrap_or(ICON_BUTTON)
@@ -206,8 +208,8 @@ impl Entry {
         let fit = self.fit(room, window);
         let host = self.host_within(fit.who, window);
         let from = self.from.map(|from| {
-            let name = ui::width_of(&self.name, ui::CONTROL, FontWeight::SEMIBOLD, window);
-            let whole = ui::width_of(&from, ui::CONTROL, FontWeight::NORMAL, window);
+            let name = ui::width_of(&self.name, ui::text::CONTROL, FontWeight::SEMIBOLD, window);
+            let whole = ui::width_of(&from, ui::text::CONTROL, FontWeight::NORMAL, window);
             (from, room_for_from(fit.who, name, whole))
         });
         let words = self.words.filter(|_| fit.words > 0.).map(|words| {
@@ -252,7 +254,7 @@ pub fn name_and_host(
 ) -> Div {
     let line = || div().min_w_0().line_height(px(18.)).truncate();
     let name = line()
-        .text_size(ui::CONTROL)
+        .text_size(ui::text::CONTROL)
         .font_weight(FontWeight::SEMIBOLD)
         .child(name);
     let from = from.map(|(from, width)| {

@@ -195,7 +195,7 @@ private fun PagesSheetRow(page: JSONObject, open: () -> Unit, togglePin: () -> U
             if (LocalDensity.current.isLargeText) {
                 Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                     Text(name, style = Type.threadTitle, color = look.text)
-                    if (by.isNotEmpty()) Text(by, style = Type.besideTitle, color = look.quiet)
+                    if (by.isNotEmpty()) Text(by, style = Type.label, color = look.quiet)
                 }
             } else {
                 Row(
@@ -214,7 +214,7 @@ private fun PagesSheetRow(page: JSONObject, open: () -> Unit, togglePin: () -> U
                     if (by.isNotEmpty()) {
                         Text(
                             by,
-                            style = Type.besideTitle,
+                            style = Type.label,
                             color = look.quiet,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

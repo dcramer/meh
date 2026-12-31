@@ -2115,14 +2115,16 @@ impl Shell {
             .children(worker.map(|name| {
                 div()
                     .flex_none()
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .text_color(look.quiet)
                     .child(name)
             }))
-            .children(
-                self.trouble(cx)
-                    .map(|words| div().text_size(px(12.)).text_color(look.quiet).child(words)),
-            )
+            .children(self.trouble(cx).map(|words| {
+                div()
+                    .text_size(ui::text::NOTE)
+                    .text_color(look.quiet)
+                    .child(words)
+            }))
     }
 
     fn render_pane_info(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2186,7 +2188,7 @@ impl Shell {
                                 .id("pane-info-title")
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(15.))
+                                .text_size(ui::text::BODY)
                                 .line_height(px(20.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(look.text)
@@ -2233,8 +2235,8 @@ impl Shell {
                 .h(px(24.))
                 .when(compact, |el| el.w(px(26.)))
                 .when(!compact, |el| el.px(px(8.)))
-                .rounded(px(4.))
-                .text_size(px(12.))
+                .rounded(ui::corner::SMALL)
+                .text_size(ui::text::NOTE)
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
                 .when(active, |el| el.bg(look.raise_2).text_color(look.text))
@@ -2262,7 +2264,7 @@ impl Shell {
             .items_center()
             .gap(px(2.))
             .p(px(2.))
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .bg(look.raise)
             .child(segment(
                 "conversation-view-summary",
@@ -2323,7 +2325,7 @@ impl Shell {
             .h(px(38.))
             .px(px(16.))
             .bg(look.pick)
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .text_color(look.quiet)
             .child(div().min_w_0().truncate().child(note.text.clone()));
         for (at, (label, told)) in note.choices().into_iter().enumerate() {
@@ -2402,7 +2404,7 @@ impl Shell {
                     .child(
                         div()
                             .text_color(look.quiet)
-                            .text_size(ui::CONTROL)
+                            .text_size(ui::text::CONTROL)
                             .child(words),
                     )
                     .children(way_back),
@@ -2540,7 +2542,7 @@ impl Shell {
                 .items_baseline()
                 .gap(px(14.))
                 .py(px(10.))
-                .text_size(px(15.))
+                .text_size(ui::text::BODY)
                 .line_height(relative(1.35))
                 .child(
                     div()
@@ -2814,7 +2816,7 @@ fn render_banner(words: String, cx: &App) -> Div {
         .px(px(16.))
         .py(px(8.))
         .bg(look.pick)
-        .text_size(ui::CONTROL)
+        .text_size(ui::text::CONTROL)
         .text_color(look.text)
         .child(div().min_w_0().child(words))
 }
@@ -2899,7 +2901,7 @@ impl Render for Shell {
                 .bg(bg)
                 .text_color(look.text)
                 .font_family(crate::theme::SANS)
-                .text_size(ui::CONTROL)
+                .text_size(ui::text::CONTROL)
                 .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
                     let enter =
                         event.keystroke.key == "enter" && !event.keystroke.modifiers.modified();
@@ -2966,10 +2968,10 @@ impl Render for Shell {
                         .h_full()
                         .flex()
                         .bg(look.ink)
-                        .rounded_tr(px(10.))
-                        .rounded_bl(px(10.))
-                        .rounded_br(px(10.))
-                        .when(!square_tl, |pane| pane.rounded_tl(px(10.)))
+                        .rounded_tr(ui::corner::POPUP)
+                        .rounded_bl(ui::corner::POPUP)
+                        .rounded_br(ui::corner::POPUP)
+                        .when(!square_tl, |pane| pane.rounded_tl(ui::corner::POPUP))
                         .overflow_hidden()
                         .child(self.render_main(window, cx))
                         .children(right_pane)
@@ -3072,7 +3074,7 @@ impl Render for Shell {
             .bg(look.rail)
             .text_color(look.text)
             .font_family(crate::theme::SANS)
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
                 let enter = event.keystroke.key == "enter" && !event.keystroke.modifiers.modified();
                 if enter

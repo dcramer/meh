@@ -81,7 +81,7 @@ impl Gauge {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .text_color(look.quiet)
                     .child(self.about),
             )
@@ -152,7 +152,7 @@ impl Shell {
         let notes = [limits.pace, spent.map(|spent| format!("{spent}.")), about];
         let notes = notes.into_iter().flatten().map(|note| {
             div()
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .line_height(relative(1.45))
                 .text_color(look.quiet)
                 .child(note)
@@ -225,7 +225,7 @@ fn render_head(
         .gap(px(8.))
         .h(px(32.))
         .px(px(8.))
-        .rounded(px(6.))
+        .rounded(ui::corner::CONTROL)
         .cursor_pointer()
         .hover(|style| style.bg(look.raise_2))
         .ring(look.focus)
@@ -243,7 +243,7 @@ fn render_head(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .text_color(look.quiet)
                 .child(about),
         )

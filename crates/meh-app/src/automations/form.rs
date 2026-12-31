@@ -352,7 +352,7 @@ impl AutomationForm {
             .iter()
             .map(|r| {
                 div()
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .line_height(px(17.))
                     .text_color(look.needs_you)
                     .child(format!("• {r}"))
@@ -361,7 +361,7 @@ impl AutomationForm {
             .chain(changes.iter().map(|diff| {
                 let label = humanize_diff_field(&diff.field);
                 div()
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .line_height(px(17.))
                     .text_color(look.quiet)
                     .child(format!("{label}: {} → {}", diff.before, diff.after))
@@ -375,7 +375,7 @@ impl AutomationForm {
                 .gap(px(3.))
                 .px(px(11.))
                 .py(px(8.))
-                .rounded(px(8.))
+                .rounded(ui::corner::CARD)
                 .bg(look.raise_2)
                 .child(
                     div()
@@ -418,7 +418,7 @@ impl AutomationForm {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .text_color(look.quiet)
                     .child(label),
             )
@@ -432,7 +432,7 @@ impl AutomationForm {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(ui::text::LABEL)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(look.text)
                             .child(value),
@@ -484,9 +484,9 @@ impl AutomationForm {
             .gap(px(8.))
             .min_h(px(28.))
             .px(px(8.))
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .cursor_pointer()
-            .text_size(px(13.))
+            .text_size(ui::text::LABEL)
             .text_color(if selected { look.text } else { look.quiet })
             .when(selected, |row| row.bg(look.pick))
             .hover(move |style| style.bg(look.hover))
@@ -648,7 +648,7 @@ impl AutomationForm {
                                         cx,
                                     )
                                     .h(px(24.))
-                                    .text_size(px(12.))
+                                    .text_size(ui::text::NOTE)
                                     .on_click(cx.listener(
                                         |form, _, _, cx| {
                                             form.open_picker = Some(OpenPicker::Model);
@@ -667,7 +667,7 @@ impl AutomationForm {
                                 cx,
                             )
                             .h(px(24.))
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .on_click(cx.listener(|form, _, _, cx| {
                                 form.open_picker = Some(OpenPicker::Effort);
                                 cx.notify();
@@ -787,7 +787,7 @@ impl AutomationForm {
         div()
             .flex()
             .flex_col()
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .bg(look.raise)
             .overflow_hidden()
             .children(children)
@@ -923,7 +923,7 @@ impl AutomationForm {
                     .py(px(6.))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .text_color(look.quiet)
                             .child("Cron (5-field)"),
                     )
@@ -1117,7 +1117,7 @@ impl AutomationForm {
                     cx,
                 )
                 .h(px(24.))
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .text_color(look.needs_you)
                 .on_click(cx.listener(|form, _, _, cx| {
                     form.update_draft(|d| d.clear_state = false, cx);
@@ -1132,14 +1132,14 @@ impl AutomationForm {
                     cx,
                 )
                 .h(px(24.))
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .on_click(cx.listener(|form, _, _, cx| {
                     form.update_draft(|d| d.clear_state = true, cx);
                 }))
                 .into_any_element()
             } else {
                 div()
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .text_color(look.faint)
                     .child("None")
                     .into_any_element()
@@ -1154,7 +1154,7 @@ impl AutomationForm {
                     .py(px(6.))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .text_color(look.quiet)
                             .child("Saved state"),
                     )
@@ -1166,7 +1166,7 @@ impl AutomationForm {
         div()
             .flex()
             .flex_col()
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .bg(look.raise)
             .overflow_hidden()
             .children(children)
@@ -1201,7 +1201,7 @@ impl Render for AutomationForm {
             "Automation prompt",
             Textarea::new(&self.prompt_input)
                 .bordered(false)
-                .text_size(px(13.))
+                .text_size(ui::text::LABEL)
                 .bg(look.raise_2)
                 .aria_label("Automation prompt"),
         );
@@ -1225,7 +1225,7 @@ impl Render for AutomationForm {
             .gap(px(4.))
             .py(px(2.))
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .text_color(look.quiet)
             .hover(move |s| s.text_color(look.text))
             .ring(look.focus)
@@ -1245,7 +1245,7 @@ impl Render for AutomationForm {
             .gap(px(10.))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .line_height(px(17.))
                     .text_color(look.quiet)
                     .child(schedule_summary),
@@ -1256,7 +1256,7 @@ impl Render for AutomationForm {
             .child(self.render_core_rows(cx))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .line_height(px(17.))
                     .text_color(if is_warn { look.needs_you } else { look.quiet })
                     .child(connector_note),

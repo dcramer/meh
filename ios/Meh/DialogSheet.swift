@@ -86,7 +86,7 @@ struct DialogSheet<Content: View, Footer: View>: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.barTitle)
+                    .font(.dialogTitle)
                     .foregroundStyle(look.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)

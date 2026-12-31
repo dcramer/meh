@@ -101,7 +101,7 @@ impl Shell {
             let tokens = formatting::tokens(day.tokens);
             let label = (peak == Some(at)).then(|| {
                 ui::quiet(tokens.clone(), cx)
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .whitespace_nowrap()
             });
             div()
@@ -135,7 +135,7 @@ impl Shell {
         });
         let ends = [days.first(), days.last()].map(|day| {
             let name = day.map(|day| day.name.clone()).unwrap_or_default();
-            ui::quiet(name, cx).text_size(px(12.))
+            ui::quiet(name, cx).text_size(ui::text::NOTE)
         });
         let told: Vec<_> = days
             .iter()

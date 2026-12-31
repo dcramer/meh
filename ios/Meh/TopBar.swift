@@ -107,7 +107,7 @@ struct TopBar<Trailing: View>: View {
                         oneLineDetail(deviceName: device?.name, showsProfileName: true, showsNoteName: true)
                     }
                 }
-                .font(.besideTitle)
+                .font(.label)
                 .foregroundStyle(look.quiet)
             }
             Spacer(minLength: 0)
@@ -153,7 +153,7 @@ struct TopBar<Trailing: View>: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(Press())
-                .frame(height: scale.holds(Size.besideTitle))
+                .frame(height: scale.holds(Size.label))
                 .accessibilityLabel("In \(parent.title)")
                 .accessibilityHint("Opens \(parent.title)")
                 .named("Back to \(parent.title)")
@@ -217,7 +217,7 @@ struct TopBar<Trailing: View>: View {
                         noteLine(deviceName: device?.name, showsProfileName: true, showsNoteName: true)
                     }
                 }
-                .font(.besideTitle)
+                .font(.label)
                 .foregroundStyle(look.quiet)
             }
         }

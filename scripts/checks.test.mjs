@@ -72,7 +72,7 @@ test('staged quick checks scope rules, types, site, licenses, and script tests t
   for (const file of ['crates/meh-pages/view.html', 'crates/meh-pages/shown.html', 'crates/meh-extensions/meh.d.ts', 'crates/meh-proto/tests/cards.json']) {
     assert.ok(names([file]).includes('conversation'), file);
   }
-  for (const file of ['web/site/src/pages/index.astro', 'DESIGN.md', 'brand/ios/icon.png', 'ios/Meh/Typography.swift', 'crates/meh-app/src/motion.rs', 'crates/meh-app/src/theme.rs', 'crates/meh-client/src/empty_states.rs', 'scripts/package.sh']) {
+  for (const file of ['web/site/src/pages/index.astro', 'DESIGN.md', 'brand/ios/icon.png', 'ios/Meh/Sizes.swift', 'crates/meh-app/src/motion.rs', 'crates/meh-app/src/theme.rs', 'crates/meh-client/src/empty_states.rs', 'scripts/package.sh']) {
     assert.ok(names([file]).includes('site'), file);
   }
   assert.ok(names(['crates/mehd/src/deleted.rs'], () => false).includes('site'), 'deletions check site code links');

@@ -59,7 +59,7 @@ impl Toasts {
     }
 }
 
-pub const CORNER: Pixels = px(10.);
+pub const CORNER: Pixels = ui::corner::POPUP;
 
 pub fn close_button(
     paper: &Colours<Rgba>,
@@ -77,7 +77,7 @@ pub fn close_button(
         .items_center()
         .justify_center()
         .size(px(22.))
-        .rounded(px(6.))
+        .rounded(ui::corner::CONTROL)
         .cursor_pointer()
         .hover(move |style| style.bg(ground))
         .ring(paper.focus)
@@ -96,7 +96,7 @@ pub fn card(look: &AppTheme) -> Div {
         .rounded(CORNER)
         .bg(look.text)
         .text_color(look.ink)
-        .text_size(ui::CONTROL)
+        .text_size(ui::text::CONTROL)
         .line_height(px(20.))
 }
 

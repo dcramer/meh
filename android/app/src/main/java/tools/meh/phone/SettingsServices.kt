@@ -295,7 +295,7 @@ internal fun SkillSourceScreen(
                     Text(
                         "And more, which meh left out",
                         Modifier.padding(horizontal = 16.dp),
-                        style = Type.besideTitle, color = look.quiet
+                        style = Type.label, color = look.quiet
                     )
                 }
             }
@@ -323,7 +323,7 @@ internal fun SkillSourceScreen(
             Text(
                 "Review and change skills in the desktop app.",
                 Modifier.padding(horizontal = 16.dp),
-                style = Type.besideTitle, color = look.quiet
+                style = Type.label, color = look.quiet
             )
         }
     }
@@ -547,7 +547,7 @@ internal fun ExtensionScreen(
             Text(
                 "Manage this extension in the desktop app.",
                 Modifier.padding(horizontal = 16.dp),
-                style = Type.besideTitle, color = look.quiet
+                style = Type.label, color = look.quiet
             )
         }
     }
@@ -588,7 +588,7 @@ private fun ServiceAccountCard(gateway: Gateway, account: JSONObject) {
             Text(
                 desktopNote,
                 Modifier.padding(horizontal = 16.dp),
-                style = Type.besideTitle, color = look.quiet
+                style = Type.label, color = look.quiet
             )
         }
     }

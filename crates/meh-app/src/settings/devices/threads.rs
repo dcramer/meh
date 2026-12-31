@@ -364,7 +364,7 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(ui::CONTROL)
+                    .text_size(ui::text::CONTROL)
                     .children(manages.its.says()),
             )
             .child(deletes.when(!can_expire, |it| it.hangs_right()))

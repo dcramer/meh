@@ -653,7 +653,7 @@ impl Shell {
         let contents = (!contents.is_empty()).then(|| {
             ui::quiet(contents.clone(), cx)
                 .flex_none()
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .font_weight(FontWeight::NORMAL)
         });
         let row = Row::new(name.clone())
@@ -693,32 +693,31 @@ impl Shell {
         match step {
             ConnectStep::SignIn { whose, host, .. } => {
                 if let Some(words) = self.how_far_it_is(*whose, cx) {
-                    let row =
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(10.))
-                            .px(px(12.))
-                            .py(px(10.))
-                            .rounded(px(9.))
-                            .bg(look.ink)
-                            .child(ui::spinner(&look))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(look.text)
-                                            .child(words),
-                                    )
-                                    .children(host.clone().map(|host| {
-                                        ui::quiet(host, cx).text_size(px(12.)).mt(px(1.))
-                                    })),
-                            );
+                    let row = div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(12.))
+                        .py(px(10.))
+                        .rounded(px(9.))
+                        .bg(look.ink)
+                        .child(ui::spinner(&look))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_size(ui::text::LABEL)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(look.text)
+                                        .child(words),
+                                )
+                                .children(host.clone().map(|host| {
+                                    ui::quiet(host, cx).text_size(ui::text::NOTE).mt(px(1.))
+                                })),
+                        );
                     return vec![row.into_any_element()];
                 }
                 vec![]
@@ -737,7 +736,7 @@ impl Shell {
                         .flex_col()
                         .flex_none()
                         .gap(px(4.))
-                        .child(ui::quiet(label, cx).text_size(px(12.)))
+                        .child(ui::quiet(label, cx).text_size(ui::text::NOTE))
                         .child(wrapped)
                         .into_any_element()
                 };

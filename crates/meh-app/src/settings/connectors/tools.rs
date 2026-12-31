@@ -167,7 +167,7 @@ impl Shell {
             .when(is_chosen.is_none(), |head| head.tab_index(0))
             .relative()
             .cursor_pointer()
-            .rounded(px(10.))
+            .rounded(ui::corner::POPUP)
             .ring(look.focus)
             .child(ui::icon(chevron).text_color(look.faint))
             .on_action(cx.listener(move |shell, _: &Confirm, _, cx| turn(shell, cx)))
@@ -186,7 +186,7 @@ impl Shell {
 fn render_details(its: &Details, server: &str, cx: &App) -> Div {
     let look = look(cx);
     let about = (!its.about.is_empty()).then(|| {
-        let about = div().text_size(ui::CONTROL).child(its.about.clone());
+        let about = div().text_size(ui::text::CONTROL).child(its.about.clone());
         about.line_height(relative(LINE))
     });
     let takes = (!its.takes.is_empty()).then(|| {
@@ -199,7 +199,7 @@ fn render_details(its: &Details, server: &str, cx: &App) -> Div {
             .gap(px(10.))
             .px(px(12.))
             .py(px(10.))
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .bg(look.deep)
             .child(title)
             .children(all)

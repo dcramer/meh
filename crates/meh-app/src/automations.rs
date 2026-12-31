@@ -186,7 +186,7 @@ impl AutomationsView {
             cx,
         )
         .h(px(28.))
-        .text_size(px(13.))
+        .text_size(ui::text::LABEL)
         .on_click(cx.listener(|_, _, _, cx| cx.emit(AutomationsEvent::CreateNew)));
 
         let mark_all = (self.tab == GlobalTab::Inbox && inbox_count > 0).then(|| {
@@ -198,7 +198,7 @@ impl AutomationsView {
                 cx,
             )
             .h(px(28.))
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .text_color(look(cx).quiet)
             .on_click(cx.listener(|view, _, _, cx| view.mark_all_reviewed(cx)))
         });
@@ -280,7 +280,7 @@ impl AutomationsView {
             .gap(px(6.))
             .px(px(14.))
             .py(px(11.))
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .bg(look.panel)
             .child(
                 div()
@@ -297,24 +297,29 @@ impl AutomationsView {
                             .child(div().size(px(7.)).rounded_full().bg(dot_color).flex_none())
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(ui::text::NOTE)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(look.text)
                                     .child(owner),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(ui::text::NOTE)
                                     .text_color(look.quiet)
                                     .truncate()
                                     .child(format!("· {}", finding.automation_name)),
                             ),
                     )
-                    .child(div().text_size(px(12.)).text_color(look.quiet).child(when)),
+                    .child(
+                        div()
+                            .text_size(ui::text::NOTE)
+                            .text_color(look.quiet)
+                            .child(when),
+                    ),
             )
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(ui::text::LABEL)
                     .line_height(px(19.))
                     .text_color(look.text)
                     .child(body),
@@ -335,7 +340,7 @@ impl AutomationsView {
                                 cx,
                             )
                             .h(px(26.))
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .on_click(cx.listener(
                                 move |_, _, _, cx| {
                                     cx.emit(AutomationsEvent::OpenThread(tid));
@@ -352,7 +357,7 @@ impl AutomationsView {
                             cx,
                         )
                         .h(px(26.))
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .text_color(look.quiet)
                         .on_click(cx.listener(
                             move |view, _, window, cx| {
@@ -369,7 +374,7 @@ impl AutomationsView {
                             cx,
                         )
                         .h(px(26.))
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .text_color(look.quiet)
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.dismiss_finding(run_id, cx);
@@ -491,7 +496,7 @@ impl AutomationsView {
             .gap(px(6.))
             .px(px(14.))
             .py(px(11.))
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .bg(look.panel)
             .child(
                 div()
@@ -508,7 +513,7 @@ impl AutomationsView {
                             .child(div().size(px(7.)).rounded_full().bg(dot_color).flex_none())
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(ui::text::LABEL)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(look.text)
                                     .truncate()
@@ -516,7 +521,7 @@ impl AutomationsView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(ui::text::NOTE)
                                     .text_color(look.quiet)
                                     .flex_none()
                                     .child(format!("· {owner}")),
@@ -524,7 +529,7 @@ impl AutomationsView {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .text_color(if attention { look.failed } else { look.quiet })
                             .flex_none()
                             .child(right_label),
@@ -532,7 +537,7 @@ impl AutomationsView {
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .text_color(look.quiet)
                     .truncate()
                     .child(subtitle),
@@ -553,7 +558,7 @@ impl AutomationsView {
                                 cx,
                             )
                             .h(px(26.))
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .on_click(cx.listener(
                                 move |view, _, window, cx| {
                                     view.select_automation(auto_id, window, cx);
@@ -571,7 +576,7 @@ impl AutomationsView {
                                 cx,
                             )
                             .h(px(26.))
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .on_click(cx.listener(
                                 move |view, _, _, cx| {
                                     view.run_now(auto_id, cx);
@@ -591,7 +596,7 @@ impl AutomationsView {
                                 cx,
                             )
                             .h(px(26.))
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .text_color(look.quiet)
                             .on_click(cx.listener(
                                 move |view, _, _, cx| {
@@ -609,7 +614,7 @@ impl AutomationsView {
                             cx,
                         )
                         .h(px(26.))
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .text_color(look.quiet)
                         .on_click(cx.listener(
                             move |view, _, window, cx| {
@@ -668,7 +673,7 @@ impl Render for AutomationsView {
                 .items_center()
                 .gap(px(5.))
                 .cursor_pointer()
-                .text_size(px(13.))
+                .text_size(ui::text::LABEL)
                 .text_color(look.quiet)
                 .hover(move |s| s.text_color(look.text))
                 .ring(look.focus)

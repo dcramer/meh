@@ -837,7 +837,7 @@ struct AddProfileSheet: View {
                     Panel {
                         BesideOrBelow(spacing: 8) {
                             Text(deviceCode)
-                                .font(.mono(22, .semibold))
+                                .font(.mono(Size.title, .semibold))
                                 .kerning(3)
                                 .foregroundStyle(look.text)
                                 .textSelection(.enabled)

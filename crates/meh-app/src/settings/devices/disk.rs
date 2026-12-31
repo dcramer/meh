@@ -36,7 +36,7 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .text_size(ui::CONTROL)
+                .text_size(ui::text::CONTROL)
                 .tooltip(ui::tip(part.holds.clone(), &self.holes))
                 .child(name.child(part.name.clone()))
                 .child(div().flex_1().min_w_0().child(bar))

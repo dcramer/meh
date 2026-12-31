@@ -2,6 +2,7 @@ use crate::{
     Jump, NextWaiting, ToggleTerminal, keys,
     motion::{self, News, USUAL},
     theme::{MONO, SANS, look},
+    ui,
 };
 use gpui_kit::*;
 use std::time::Duration;
@@ -131,7 +132,7 @@ impl Render for Tips {
             strikethrough: None,
         });
         let tip = div()
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .line_height(px(18.))
             .child(StyledText::new(written(&parts)).with_runs(runs.collect()));
         match self.news.of("tip", self.at, USUAL, cx) {

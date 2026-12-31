@@ -18,6 +18,6 @@ fun SyncNoteLabel(note: SyncNote) {
         if (note.isUpdating) {
             CircularProgressIndicator(Modifier.size(11.dp), look.quiet, 1.5.dp, trackColor = Color.Transparent)
         }
-        Text(note.words, style = Type.besideTitle, color = look.quiet, maxLines = 1)
+        Text(note.words, style = Type.label, color = look.quiet, maxLines = 1)
     }
 }

@@ -140,13 +140,13 @@ impl Shell {
         });
         let line = || div().min_w_0().line_height(px(18.)).truncate();
         let name = line()
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .font_weight(FontWeight::SEMIBOLD)
             .child(it.is.name.clone());
         let tag = it.only_for.clone().map(|name| ui::tag(name, true, cx));
         let named = div().flex().items_center().gap(px(6.)).child(name);
         let detail = line()
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .text_color(if is_loud { look.text } else { look.quiet })
             .child(about.clone());
         let detail = div()
@@ -235,7 +235,7 @@ impl Shell {
             true => {
                 let tag = source.only_for.clone().map(|name| ui::tag(name, true, cx));
                 let its = ui::quiet(source.is.name.clone(), cx)
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .font_weight(FontWeight::NORMAL);
                 let its = its.min_w_0().truncate();
                 let beside = div().min_w_0().flex().items_center().gap(px(6.));

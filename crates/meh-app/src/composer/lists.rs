@@ -50,7 +50,7 @@ pub fn render(token: &InlineTokenContext, _window: &mut Window, cx: &mut App) ->
             .min_w(px(24.))
             .pl(px(6.))
             .pr(px(6.))
-            .text_size(px(15.))
+            .text_size(ui::text::BODY)
             .line_height(height)
             .font_features(ui::even_digits())
             .text_color(color)
@@ -100,7 +100,7 @@ pub fn render(token: &InlineTokenContext, _window: &mut Window, cx: &mut App) ->
             .px(px(5.))
             .rounded(px(5.))
             .bg(look.pick)
-            .text_size(px(14.))
+            .text_size(ui::text::CONTROL)
             .text_color(look.text)
             .child(label.to_owned())
             .into_any_element();

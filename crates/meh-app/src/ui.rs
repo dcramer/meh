@@ -1,3 +1,6 @@
+pub mod corner;
+pub mod text;
+
 use crate::{
     logos,
     middle_click::MiddleClick as _,
@@ -50,7 +53,6 @@ impl Holes {
 pub struct Spots(Rc<RefCell<HashMap<ElementId, Bounds<Pixels>>>>);
 
 pub const MENU: Pixels = px(236.);
-pub const CONTROL: Pixels = px(14.);
 pub const MARK: Pixels = px(RING_SIZE);
 
 impl Spots {
@@ -728,8 +730,8 @@ pub fn button_on(
         .items_center()
         .gap(px(6.))
         .h(px(28.))
-        .rounded(px(6.))
-        .text_size(CONTROL)
+        .rounded(corner::CONTROL)
+        .text_size(text::CONTROL)
         .cursor_pointer()
         .active(|style| style.opacity(PRESSED))
         .child(div().min_w_0().truncate().child(label));
@@ -807,9 +809,9 @@ pub fn select(
         .gap(px(7.))
         .h(px(28.))
         .px(px(8.))
-        .rounded(px(6.))
+        .rounded(corner::CONTROL)
         .bg(button_ground(&look))
-        .text_size(CONTROL)
+        .text_size(text::CONTROL)
         .cursor_pointer()
         .hover(|style| style.bg(button_pointed_at(&look)))
         .active(|style| style.opacity(PRESSED))
@@ -877,7 +879,7 @@ fn ticked(id: impl Into<ElementId>, tick: Tick, cx: &App) -> Stateful<Div> {
         .items_center()
         .justify_center()
         .size(px(16.))
-        .rounded(px(4.))
+        .rounded(corner::SMALL)
         .border_1()
         .border_color(look.faint)
         .child(motion::follow(
@@ -937,7 +939,7 @@ pub fn icon_button_with(
         .items_center()
         .justify_center()
         .size(px(28.))
-        .rounded(px(6.))
+        .rounded(corner::CONTROL)
         .text_color(look.quiet)
         .cursor_pointer()
         .hover(|style| style.bg(button_ground(&look)).text_color(look.text))
@@ -997,11 +999,11 @@ impl Render for Tip {
             .max_w(px(360.))
             .px(px(8.))
             .py(px(4.))
-            .rounded(px(6.))
+            .rounded(corner::CONTROL)
             .bg(look.raise_3)
             .text_color(look.text)
             .font_family(crate::theme::SANS)
-            .text_size(px(12.))
+            .text_size(text::NOTE)
             .child(self.text.clone())
             .child(self.holes.record())
     }
@@ -1028,12 +1030,12 @@ pub fn popup(cx: &App) -> Div {
         .occlude()
         .flex()
         .flex_col()
-        .rounded(px(12.))
+        .rounded(corner::FRAME)
         .border_1()
         .border_color(look.line)
         .bg(look.pop)
         .text_color(look.text)
-        .text_size(CONTROL)
+        .text_size(text::CONTROL)
         .p(px(6.))
 }
 
@@ -1047,7 +1049,7 @@ pub fn item(id: impl Into<ElementId>, chosen: bool, cx: &App) -> Stateful<Div> {
         .gap(px(8.))
         .min_h(px(30.))
         .px(px(9.))
-        .rounded(px(6.))
+        .rounded(corner::CONTROL)
         .cursor_pointer()
         .when(chosen, |row| row.bg(look.raise_3))
 }
@@ -1055,14 +1057,14 @@ pub fn item(id: impl Into<ElementId>, chosen: bool, cx: &App) -> Stateful<Div> {
 pub fn mono(text: impl Into<SharedString>) -> Div {
     div()
         .font_family(MONO)
-        .text_size(px(12.))
+        .text_size(text::NOTE)
         .child(text.into())
 }
 
 pub fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_color(look(cx).quiet)
-        .text_size(CONTROL)
+        .text_size(text::CONTROL)
         .child(text.into())
 }
 
@@ -1071,7 +1073,7 @@ pub fn why_old(why: String, holes: &Holes, cx: &App) -> Stateful<Div> {
         .id("why-old")
         .min_w_0()
         .truncate()
-        .text_size(px(12.))
+        .text_size(text::NOTE)
         .tooltip(tip(why, holes))
 }
 
@@ -1082,7 +1084,7 @@ pub fn nothing_found(cx: &App) -> AnyElement {
 pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_color(look(cx).quiet)
-        .text_size(px(12.))
+        .text_size(text::NOTE)
         .font_weight(FontWeight::SEMIBOLD)
         .child(text.into())
 }
@@ -1147,7 +1149,7 @@ pub fn compact_markdown(state: &Entity<TextViewState>, cx: &App) -> AnyElement {
         .style(style)
         .selectable(false)
         .cursor_pointer()
-        .text_size(px(12.))
+        .text_size(text::NOTE)
         .line_height(px(17.))
         .text_color(look.quiet)
         .into_any_element()
@@ -1178,7 +1180,7 @@ fn styled_markdown(
         .style(style)
         .on_link_click(move |url, _, window, cx| follow(url, window, cx))
         .selectable(true)
-        .text_size(CONTROL)
+        .text_size(text::CONTROL)
         .line_height(relative(1.5))
         .text_color(look.text)
         .into_any_element()
@@ -1186,7 +1188,7 @@ fn styled_markdown(
 
 pub fn heading(text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(22.))
+        .text_size(text::TITLE)
         .line_height(relative(1.2))
         .font_weight(FontWeight::SEMIBOLD)
         .child(text.into())
@@ -1198,7 +1200,7 @@ pub fn trouble_line(trouble: &str, cx: &App) -> AnyElement {
         .flex()
         .gap(px(8.))
         .items_start()
-        .text_size(CONTROL)
+        .text_size(text::CONTROL)
         .role(Role::Alert)
         .child(
             div()
@@ -1223,7 +1225,7 @@ pub fn gets(words: &'static str, cx: &App) -> AnyElement {
         .flex()
         .gap(px(8.))
         .items_start()
-        .text_size(CONTROL)
+        .text_size(text::CONTROL)
         .line_height(relative(1.5))
         .child(
             div()
@@ -1246,7 +1248,7 @@ pub struct Field {
 }
 
 pub fn input(state: &Entity<InputState>) -> Field {
-    let input = Input::new(state).bordered(false).text_size(CONTROL);
+    let input = Input::new(state).bordered(false).text_size(text::CONTROL);
     let state = state.clone();
     Field { state, input }
 }
@@ -1278,7 +1280,7 @@ impl Field {
     }
 
     pub fn large(self) -> Self {
-        let input = self.input.with_size(Size::Large).text_size(px(15.));
+        let input = self.input.with_size(Size::Large).text_size(text::BODY);
         Self { input, ..self }
     }
 
@@ -1396,11 +1398,11 @@ pub fn width_of(words: &str, size: Pixels, weight: FontWeight, window: &Window) 
 }
 
 pub fn button_width(label: &str, window: &Window) -> f32 {
-    width_of(label, CONTROL, FontWeight::NORMAL, window) + BUTTON_SIDES * 2.
+    width_of(label, text::CONTROL, FontWeight::NORMAL, window) + BUTTON_SIDES * 2.
 }
 
 pub fn tag_width(word: &str, window: &Window) -> f32 {
-    width_of(word, px(12.), FontWeight::NORMAL, window) + TAG_SIDES * 2.
+    width_of(word, text::NOTE, FontWeight::NORMAL, window) + TAG_SIDES * 2.
 }
 
 pub fn tag(word: impl Into<SharedString>, own: bool, cx: &App) -> Div {
@@ -1415,7 +1417,7 @@ pub fn tag(word: impl Into<SharedString>, own: bool, cx: &App) -> Div {
         .rounded(px(5.))
         .bg(if own { look.raise_3 } else { look.raise_2 })
         .text_color(if own { look.text } else { look.quiet })
-        .text_size(px(12.))
+        .text_size(text::NOTE)
         .child(div().min_w_0().truncate().child(word.into()))
 }
 
@@ -1431,7 +1433,7 @@ pub fn tag_off(id: impl Into<ElementId>, name: impl Into<SharedString>, cx: &App
         .items_center()
         .justify_center()
         .size(px(15.))
-        .rounded(px(4.))
+        .rounded(corner::SMALL)
         .cursor_pointer()
         .hover(move |style| style.bg(pointed_at))
         .ring(look.focus)
@@ -1443,7 +1445,7 @@ pub fn add_tag(id: impl Into<ElementId>, name: impl Into<SharedString>, cx: &App
         .h(px(20.))
         .px(px(7.))
         .rounded(px(5.))
-        .text_size(px(12.))
+        .text_size(text::NOTE)
         .text_color(look(cx).faint)
 }
 
@@ -1505,8 +1507,8 @@ pub fn choice(
         .h(px(26.))
         .flex()
         .items_center()
-        .rounded(px(6.))
-        .text_size(CONTROL)
+        .rounded(corner::CONTROL)
+        .text_size(text::CONTROL)
         .cursor_pointer()
         .text_color(if on { look.text } else { look.quiet })
         .lit(on.then_some(look.raise_3), look.raise_2)

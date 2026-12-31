@@ -61,7 +61,7 @@ impl SwitchList {
                 .font_features(ui::even_digits())
         });
         let title = div()
-            .text_size(px(15.))
+            .text_size(ui::text::BODY)
             .line_height(relative(1.3))
             .font_weight(FontWeight::SEMIBOLD)
             .child(self.title);

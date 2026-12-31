@@ -80,7 +80,7 @@ fun WordsScreen(gateway: Gateway, back: () -> Unit) {
     SettingsPage("Names and words", back, spacing = 16.dp) {
         Text(
             "Speech to text writes these when it hears something like them, on all your devices.",
-            style = Type.besideTitle, color = look.quiet
+            style = Type.label, color = look.quiet
         )
         if (canEdit || words.isNotEmpty()) {
             SettingsGroup {

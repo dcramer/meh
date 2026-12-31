@@ -142,7 +142,7 @@ struct PanelNodeView: View {
         case .text(let text):
             Text(text).font(.reading).foregroundStyle(look.text).fixedSize(horizontal: false, vertical: true)
         case .quiet(let text):
-            Text(text).font(.besideTitle).foregroundStyle(look.quiet).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(.label).foregroundStyle(look.quiet).fixedSize(horizontal: false, vertical: true)
         case .status(let label, let tone, let detail):
             statusView(label: label, tone: tone, detail: detail)
         case .notice(let text, let tone, let title):

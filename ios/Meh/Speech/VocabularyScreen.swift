@@ -23,7 +23,7 @@ struct WordsScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("Speech to text writes these when it hears something like them, on all your devices.")
-                        .font(.besideTitle)
+                        .font(.label)
                         .foregroundStyle(look.quiet)
                         .fixedSize(horizontal: false, vertical: true)
                     if gateway.manages || !gateway.words.isEmpty {

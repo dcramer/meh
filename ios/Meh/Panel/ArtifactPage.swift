@@ -657,7 +657,7 @@ struct ArtifactPage: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(6)
-                            .background(look.ink, in: RoundedRectangle(cornerRadius: 6))
+                            .background(look.ink, in: RoundedRectangle(cornerRadius: Rounded.small))
                         }
                     }
                 }

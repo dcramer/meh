@@ -29,7 +29,7 @@ pub fn render_said_in_a_row(said: &Quoted, look: &AppTheme) -> Div {
         .items_center()
         .gap(px(6.))
         .text_color(look.quiet)
-        .text_size(px(12.))
+        .text_size(ui::text::NOTE)
         .line_height(relative(1.4))
         .children(said.icon.map(|name| did(name, look)))
         .child(
@@ -88,7 +88,7 @@ fn render_preview(about: Preview, connected: bool, cx: &App) -> Div {
     let look = look(cx);
     let title = div()
         .flex_none()
-        .text_size(px(15.))
+        .text_size(ui::text::BODY)
         .line_height(px(20.))
         .font_weight(FontWeight::SEMIBOLD)
         .line_clamp(2)
@@ -142,9 +142,9 @@ fn render_preview(about: Preview, connected: bool, cx: &App) -> Div {
         .overflow_hidden()
         .px(px(16.))
         .py(px(14.))
-        .rounded(px(6.))
+        .rounded(ui::corner::CONTROL)
         .bg(look.panel)
-        .text_size(px(12.))
+        .text_size(ui::text::NOTE)
         .line_height(px(18.))
         .child(title)
         .children(says)
@@ -182,7 +182,7 @@ fn render_said(said: &Quoted, look: &AppTheme) -> Div {
     let size = if said.icon.is_some() {
         px(12.)
     } else {
-        ui::CONTROL
+        ui::text::CONTROL
     };
     let line = render_line(said, "", look)
         .text_color(look.quiet)

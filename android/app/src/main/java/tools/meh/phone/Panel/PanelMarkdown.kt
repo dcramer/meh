@@ -271,7 +271,7 @@ private fun MarkdownBlockView(
     when (block) {
         is MarkdownBlock.Heading -> {
             if (preview) {
-                val size = if (block.level == 1) Size.control else Size.besideTitle
+                val size = if (block.level == 1) Size.control else Size.label
                 val lineHeight = if (block.level == 1) 19.sp else 18.sp
                 val color = if (block.level == 1) look.text else look.quiet
                 Text(
@@ -310,8 +310,8 @@ private fun MarkdownBlockView(
         }
         is MarkdownBlock.Paragraph -> {
             val color = if (muted) look.quiet else look.text
-            val size = if (preview) Size.besideTitle else Size.body
-            val style = if (preview) Type.besideTitle.copy(lineHeight = 18.sp) else Type.reading.copy(lineHeight = 22.5.sp)
+            val size = if (preview) Size.label else Size.body
+            val style = if (preview) Type.label.copy(lineHeight = 18.sp) else Type.reading.copy(lineHeight = 22.5.sp)
             Text(
                 text = buildRuns(gateway, block.runs, size, FontWeight.Normal, color, look, preview = preview),
                 modifier = Modifier.fillMaxWidth(),
@@ -445,7 +445,7 @@ private fun MarkdownCodeBlock(lang: String?, text: String, preview: Boolean) {
     if (preview) {
         Box(
             Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(Rounded.small))
                 .background(look.raise2)
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
@@ -478,7 +478,7 @@ private fun MarkdownCodeBlock(lang: String?, text: String, preview: Boolean) {
         ) {
             Text(
                 text = text,
-                style = Type.mono(13.sp).copy(lineHeight = 19.sp),
+                style = Type.mono(Size.label).copy(lineHeight = 19.sp),
                 color = look.code,
                 softWrap = false
             )
@@ -499,7 +499,7 @@ private fun MarkdownTableView(gateway: Gateway, table: MarkdownBlock.Table, prev
         val cellStyle = Type.note
         Column(
             Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(Rounded.small))
                 .background(look.raise2)
         ) {
             Row(

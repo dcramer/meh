@@ -207,7 +207,7 @@ impl Shell {
                 .items_center()
                 .justify_center()
                 .size(px(28.))
-                .rounded(px(6.))
+                .rounded(ui::corner::CONTROL)
                 .bg(look.raise_3)
                 .child(match talk.is_over {
                     false => speech.read(cx).meter.clone().into_any_element(),

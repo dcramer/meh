@@ -79,7 +79,7 @@ struct BlockedScreen: View {
                     Icon(name: Icons.mehAsleep, size: 44)
                         .foregroundStyle(look.text)
                     Text("This \(device) is blocked")
-                        .font(.sans(22, .semibold))
+                        .font(.sans(Size.title, .semibold))
                         .foregroundStyle(look.text)
                         .multilineTextAlignment(.center)
                         .padding(.top, 22)
@@ -102,14 +102,14 @@ struct BlockedScreen: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(look.raise, in: RoundedRectangle(cornerRadius: 14))
+                    .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
                     .padding(.top, 22)
                     Spacer()
                     Button {
                         gateway.pairingFromBlocked = true
                     } label: {
                         Text("Pair with another gateway")
-                            .font(.sans(15, .medium))
+                            .font(.sans(Size.body, .medium))
                             .foregroundStyle(look.quiet)
                             .holdsText()
                     }

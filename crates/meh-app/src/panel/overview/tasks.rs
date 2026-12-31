@@ -195,7 +195,10 @@ impl Shell {
             .as_ref()
             .is_some_and(|it| self.side.prints.contains(it));
         let latest = printed.and_then(|printed| {
-            let words = div().truncate().text_size(px(12.)).text_color(look.quiet);
+            let words = div()
+                .truncate()
+                .text_size(ui::text::NOTE)
+                .text_color(look.quiet);
             Some(match printed.says(is_open, now_ms())? {
                 Says::Line(line) => words.child(line),
                 Says::When(when) => words.child(when),
@@ -206,7 +209,7 @@ impl Shell {
         let progress = progress.map(|line| {
             div()
                 .truncate()
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .text_color(look.quiet)
                 .child(line)
         });
@@ -226,7 +229,7 @@ impl Shell {
                 .pl(OUTPUT_INDENT)
                 .pr(px(7.))
                 .font_family(MONO)
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .line_height(px(18.))
                 .text_color(look.quiet)
                 .children(command)
@@ -339,7 +342,7 @@ impl Shell {
             .flex()
             .flex_col()
             .p(px(6.))
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .bg(look.ink)
             .children(prs.into_iter().flatten())
             .children(between)

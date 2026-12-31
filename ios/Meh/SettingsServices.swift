@@ -501,7 +501,7 @@ struct SkillSourceScreen: View {
                                 }
                                 if source.hasMore {
                                     Text("And more, which meh left out")
-                                        .font(.besideTitle)
+                                        .font(.label)
                                         .foregroundStyle(look.quiet)
                                         .padding(.horizontal, 16)
                                 }
@@ -534,7 +534,7 @@ struct SkillSourceScreen: View {
                         }
                         if !gateway.manages {
                             Text("Review and change skills in the desktop app.")
-                                .font(.besideTitle)
+                                .font(.label)
                                 .foregroundStyle(look.quiet)
                                 .padding(.horizontal, 16)
                         }
@@ -832,7 +832,7 @@ struct ExtensionScreen: View {
                         }
                         if item.account == nil, item.setupNote == nil, item.profiles.isEmpty, item.pages.isEmpty, item.skills == nil {
                             Text("Manage this extension in the desktop app.")
-                                .font(.besideTitle)
+                                .font(.label)
                                 .foregroundStyle(look.quiet)
                                 .padding(.horizontal, 16)
                         }
@@ -890,7 +890,7 @@ private struct ServiceAccountCard: View {
             .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
             if let note = account.desktopNote {
                 Text(note)
-                    .font(.besideTitle)
+                    .font(.label)
                     .foregroundStyle(look.quiet)
                     .padding(.horizontal, 16)
             }

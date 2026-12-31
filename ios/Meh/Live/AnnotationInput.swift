@@ -27,7 +27,7 @@ struct Note: View {
                 if !line.role.isEmpty { Text(line.role).foregroundStyle(look.quiet) }
                 Text(line.name).foregroundStyle(look.text).truncationMode(.tail)
             }
-            .font(.besideTitle)
+            .font(.label)
             .lineLimit(1)
             .padding(.horizontal, 4)
             HStack(alignment: .bottom, spacing: 0) {

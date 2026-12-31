@@ -895,7 +895,7 @@ impl Shell {
             .items_center()
             .justify_center()
             .size(px(28.))
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .cursor_pointer()
             .hover(|style| style.bg(look.hover))
             .active(|style| style.opacity(ui::PRESSED))
@@ -914,12 +914,17 @@ impl Shell {
             .when_some(updated, |row, label| {
                 row.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .text_color(look.quiet)
                         .whitespace_nowrap()
                         .child(label),
                 )
-                .child(div().text_size(px(12.)).text_color(look.faint).child("·"))
+                .child(
+                    div()
+                        .text_size(ui::text::NOTE)
+                        .text_color(look.faint)
+                        .child("·"),
+                )
             })
             .child(reload)
     }
@@ -996,7 +1001,7 @@ impl Shell {
                             .named(step.label.clone())
                             .relative()
                             .tab_index(0)
-                            .rounded(px(4.))
+                            .rounded(ui::corner::SMALL)
                             .cursor_pointer()
                             .text_color(look.quiet)
                             .hover(|style| style.text_color(look.text))
@@ -1033,7 +1038,7 @@ impl Shell {
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .text_color(look.quiet)
                     .child(format!("From {label}"))
             });
@@ -1691,7 +1696,7 @@ fn render_loading_badge(cx: &App) -> Div {
         .items_center()
         .gap(px(6.))
         .child(ui::spinner(&look(cx)))
-        .child(ui::quiet("Loading", cx).text_size(px(12.)))
+        .child(ui::quiet("Loading", cx).text_size(ui::text::NOTE))
 }
 
 fn uses_wide_layout(view: &View) -> bool {

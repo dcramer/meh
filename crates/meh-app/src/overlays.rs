@@ -160,7 +160,7 @@ fn render_usage(usage: Usage, column: &[String], cx: &App) -> Div {
                 .min_w_0()
                 .truncate()
                 .text_color(look.beside(false))
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .child(usage.about),
         )
 }
@@ -493,7 +493,7 @@ impl DialogOption {
             .gap(px(8.))
             .pt(px(4.))
             .cursor_pointer()
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .child(
                 ui::checkbox("dialog-option", self.label.clone(), self.is_on(), cx).on_click(
                     move |event, window, cx| {
@@ -1773,7 +1773,7 @@ impl Shell {
                     .pt(px(6.))
                     .pb(px(5.))
                     .text_color(look.faint)
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .line_height(relative(1.4))
                     .child(line.title.clone())
                     .into_any_element();
@@ -1904,7 +1904,7 @@ impl Shell {
                 .flex_1()
                 .min_w_0()
                 .text_color(look.faint)
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .line_height(relative(1.45))
                 .child(line.title.clone())
         } else if let Some(said) = said {
@@ -1926,7 +1926,7 @@ impl Shell {
                     words.child(
                         div()
                             .text_color(if line.off { look.faint } else { look.quiet })
-                            .text_size(px(12.))
+                            .text_size(ui::text::NOTE)
                             .line_height(relative(1.4))
                             .child(line.detail.clone()),
                     )
@@ -1960,7 +1960,7 @@ impl Shell {
                         .min_w_0()
                         .truncate()
                         .text_color(look.beside(chosen))
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .child(line.detail.clone()),
                 )
         };
@@ -1977,7 +1977,9 @@ impl Shell {
             Some(tail.draw(cx))
         } else {
             line.key.map(|key| {
-                let hint = div().text_size(px(12.)).text_color(look.beside(chosen));
+                let hint = div()
+                    .text_size(ui::text::NOTE)
+                    .text_color(look.beside(chosen));
                 let shown = key.to_ascii_uppercase().to_string();
                 hint.child(shown).into_any_element()
             })
@@ -2035,7 +2037,7 @@ impl Shell {
                         .max_w(px(if line.pin.is_some() { 96. } else { 190. }))
                         .truncate()
                         .text_color(if line.off { look.faint } else { look.quiet })
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .child(line.right.clone()),
                 )
             })
@@ -2046,7 +2048,7 @@ impl Shell {
                         .min_w(px(46.))
                         .text_right()
                         .text_color(look.quiet)
-                        .text_size(px(12.))
+                        .text_size(ui::text::NOTE)
                         .child(line.age.clone()),
                 )
             })
@@ -2238,7 +2240,7 @@ impl Shell {
                     .gap(px(4.))
                     .pt(px(4.))
                     .pb(px(6.))
-                    .child(ui::quiet(label.clone(), cx).text_size(px(12.)))
+                    .child(ui::quiet(label.clone(), cx).text_size(ui::text::NOTE))
                     .child(self.command_box(command.clone(), cx))
                     .into_any_element()
             });

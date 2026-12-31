@@ -177,7 +177,7 @@ fn heading_size(level: u8) -> Pixels {
     match level {
         1 => px(18.),
         2 => px(16.),
-        _ => ui::CONTROL,
+        _ => ui::text::CONTROL,
     }
 }
 
@@ -559,14 +559,14 @@ impl Shell {
         let is_open = file.path == dialog.open;
         let since = file.since.map(|words| {
             ui::quiet(words, cx)
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .flex_none()
                 .into_any_element()
         });
         let others = file.notes.iter().skip(usize::from(file.has_hidden));
         let others: Vec<_> = others
             .map(|words| {
-                let words = ui::quiet(*words, cx).text_size(px(12.)).flex_none();
+                let words = ui::quiet(*words, cx).text_size(ui::text::NOTE).flex_none();
                 words.into_any_element()
             })
             .collect();
@@ -591,7 +591,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap(px(8.))
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .text_color(colour)
             .bg(if is_open {
                 button_pointed_at(&look)

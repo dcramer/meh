@@ -168,10 +168,10 @@ fun PickRow(on: OnPanel, picks: List<JSONObject>, modifier: Modifier = Modifier)
 fun PanelPick(on: OnPanel, pick: JSONObject) {
     val look = LocalLook.current
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(pick.str("label"), style = Type.besideTitle, color = look.quiet)
+        Text(pick.str("label"), style = Type.label, color = look.quiet)
         PickButton(on, pick, Modifier.fillMaxWidth())
         val detail = pick.str("detail")
-        if (detail.isNotEmpty()) Text(detail, style = Type.besideTitle, color = look.quiet)
+        if (detail.isNotEmpty()) Text(detail, style = Type.label, color = look.quiet)
     }
 }
 

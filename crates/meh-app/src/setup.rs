@@ -1621,7 +1621,7 @@ impl Shell {
             .items_center()
             .gap(px(12.))
             .p(px(12.))
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .bg(look.deep)
             .child(command_words(&command).flex_1())
             .child(self.copies(command, cx))
@@ -1636,7 +1636,7 @@ impl Shell {
     ) -> AnyElement {
         let words = command_words(&command)
             .p(px(12.))
-            .rounded(px(8.))
+            .rounded(ui::corner::CARD)
             .bg(look(cx).deep);
         let under = div()
             .flex()
@@ -1679,7 +1679,7 @@ pub fn terminal_box(terminal: Entity<Terminal>) -> AnyElement {
     div()
         .w_full()
         .h(px(320.))
-        .rounded(px(8.))
+        .rounded(ui::corner::CARD)
         .overflow_hidden()
         .child(terminal)
         .into_any_element()

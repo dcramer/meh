@@ -331,7 +331,7 @@ impl Shell {
             .items_center()
             .justify_center()
             .h(px(32.))
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .text_color(look.quiet)
             .cursor_pointer()
             .hover(|style| style.bg(look.raise_2).text_color(look.text))
@@ -458,7 +458,7 @@ impl Shell {
             .flex_none()
             .items_center()
             .gap(px(8.))
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .text_color(look.beside(is_chosen))
             .children((!line.detail.is_empty()).then(|| line.detail.clone()))
             .child(line.when.clone())
@@ -504,7 +504,7 @@ impl Shell {
             div()
                 .flex()
                 .gap(px(10.))
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .text_color(look.quiet)
                 .children(within)
                 .children(words)
@@ -548,7 +548,7 @@ impl Shell {
             .gap(px(10.))
             .h(if below.is_some() { TWO_LINES } else { ROW })
             .px(px(9.))
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .child(icon)
             .child(
                 div()
@@ -659,7 +659,7 @@ impl Shell {
             Some(Row::Day(name)) => div()
                 .pt(px(if at == 0 { 4. } else { 22. }))
                 .pb(px(6.))
-                .text_size(px(15.))
+                .text_size(ui::text::BODY)
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(name.clone())
                 .into_any_element(),
@@ -706,7 +706,7 @@ impl Shell {
             .flex()
             .flex_col()
             .text_color(look(cx).text)
-            .text_size(ui::CONTROL)
+            .text_size(ui::text::CONTROL)
             .child(
                 centred(
                     div()

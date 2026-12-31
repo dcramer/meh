@@ -74,7 +74,7 @@ impl Shell {
             .h(ROW)
             .pl(px(9.))
             .pr(px(6.))
-            .rounded(px(6.))
+            .rounded(ui::corner::CONTROL)
             .cursor_pointer()
             .hover(|style| style.bg(look.raise_2))
             .ring(look.focus)
@@ -86,7 +86,7 @@ impl Shell {
                     .flex_none()
                     .items_center()
                     .gap(px(8.))
-                    .text_size(px(12.))
+                    .text_size(ui::text::NOTE)
                     .text_color(look.quiet)
                     .child(row.status())
                     .child(ring),
@@ -110,7 +110,7 @@ pub(super) fn name_and_version(name: &str, version: Option<&String>, look: &AppT
     let version = version.map(|version| {
         div()
             .flex_none()
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .text_color(look.quiet)
             .child(version.clone())
     });

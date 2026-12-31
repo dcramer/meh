@@ -128,7 +128,7 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                         Text(
                             "Artifacts",
                             Modifier.weight(1f).semantics { heading() },
-                            style = Type.besideTitle,
+                            style = Type.label,
                             color = look.quiet
                         )
                         if (archivedArtifactsCount > 0) {
@@ -141,7 +141,7 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                             ) {
                                 Text(
                                     if (showArchivedArtifacts) "Hide archived" else "Show archived ($archivedArtifactsCount)",
-                                    style = Type.besideTitle,
+                                    style = Type.label,
                                     color = look.quiet
                                 )
                             }
@@ -163,7 +163,7 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                             .alpha(if (isArchived) 0.65f else 1f)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(Rounded.control))
                             .background(look.raise)
                             .press {
                                 trail.opens(json("artifact" to item.str("id"), "name" to item.str("name")))
@@ -191,7 +191,7 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                             )
                             Text(
                                 subtitle,
-                                style = Type.besideTitle,
+                                style = Type.label,
                                 color = if (hasErrors) look.failed else look.quiet,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -228,7 +228,7 @@ fun OverviewPage(gateway: Gateway, thread: String, trail: Trail, header: AroundP
                 item("space-note") {
                     Text(
                         space.str("note"), Modifier.padding(start = 10.dp, top = 8.dp, end = 10.dp),
-                        style = Type.besideTitle, color = LocalLook.current.quiet
+                        style = Type.label, color = LocalLook.current.quiet
                     )
                 }
             }
@@ -293,7 +293,7 @@ private fun SpaceOverviewCard(
                 } else if (message.isNotEmpty()) {
                     Text(
                         message,
-                        style = Type.besideTitle,
+                        style = Type.label,
                         color = look.faint,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -360,7 +360,7 @@ private fun ContextCard(context: JSONObject) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(Rounded.card))
             .background(look.raise)
             .padding(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 14.dp)
             .clearAndSetSemantics { contentDescription = "Context, $says" },
@@ -397,7 +397,7 @@ private fun SectionHeading(title: String) {
     Text(
         title,
         Modifier.padding(start = 10.dp, top = 18.dp, end = 10.dp, bottom = 4.dp).semantics { heading() },
-        style = Type.besideTitle, color = LocalLook.current.quiet
+        style = Type.label, color = LocalLook.current.quiet
     )
 }
 
@@ -459,7 +459,7 @@ fun AllSubthreadsPage(gateway: Gateway, thread: String, trail: Trail, header: Ar
                             .semantics(mergeDescendants = true) { heading() },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(name, Modifier.weight(1f), style = Type.besideTitle, color = look.quiet)
+                        Text(name, Modifier.weight(1f), style = Type.label, color = look.quiet)
                         Text(
                             group.optInt("count").toString(),
                             style = Type.note.copy(fontFeatureSettings = "tnum"),
@@ -599,7 +599,7 @@ private fun SubthreadPanelRow(row: JSONObject, turnIndex: Int, turnCount: Int, p
             if (hasAsks) {
                 Text(
                     asks,
-                    style = Type.besideTitle,
+                    style = Type.label,
                     color = look.quiet,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -649,7 +649,7 @@ private fun ListRow(
         SharesItsRoom(Modifier.weight(1f)) {
             Text(name, style = Type.reading, color = if (isQuiet) look.quiet else look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (about.isNotEmpty()) {
-                Text(about, style = Type.besideTitle, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(about, style = Type.label, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (hasFailed) Dot(look.failed, Modifier.semantics { contentDescription = "Failed" })

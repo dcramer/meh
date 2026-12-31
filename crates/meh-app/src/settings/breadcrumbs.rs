@@ -3,7 +3,7 @@ use crate::{
     rows::{Head, chevron},
     shell::{At, Shell},
     theme::look,
-    ui::{Ring as _, heading},
+    ui::{self, Ring as _, heading},
     ui_inspector::Named as _,
 };
 use gpui_kit::*;
@@ -63,7 +63,7 @@ fn crumb(
         .px(px(RING_AND_ROOM - 1.))
         .mx(px(-RING_AND_ROOM))
         .my(px(-1.))
-        .rounded(px(6.))
+        .rounded(ui::corner::CONTROL)
         .text_color(look.quiet)
         .cursor_pointer()
         .hover(|style| style.text_color(look.text))

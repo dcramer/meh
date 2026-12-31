@@ -48,14 +48,14 @@ fun BlockedScreen(gateway: Gateway) {
             Text(
                 "This $device is blocked",
                 Modifier.semantics { heading() },
-                style = Type.sans(22.sp, FontWeight.SemiBold),
+                style = Type.sans(Size.title, FontWeight.SemiBold),
                 color = look.text,
                 textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(22.dp))
             Column(
                 Modifier.fillMaxWidth()
-                    .background(look.raise, RoundedCornerShape(14.dp))
+                    .background(look.raise, RoundedCornerShape(Rounded.card))
                     .padding(horizontal = 16.dp, vertical = 6.dp)
             ) {
                 BlockedStep("1", AnnotatedString("Open meh on your computer"))
@@ -91,7 +91,7 @@ fun BlockedScreen(gateway: Gateway) {
             ) {
                 Text(
                     "Pair with another gateway",
-                    style = Type.sans(15.sp, FontWeight.Medium),
+                    style = Type.sans(Size.body, FontWeight.Medium),
                     color = look.quiet
                 )
             }

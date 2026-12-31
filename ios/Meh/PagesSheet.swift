@@ -157,7 +157,7 @@ private struct PagesSheetRow: View {
                     } second: {
                         if let by = page.by, !by.isEmpty {
                             Text(by)
-                                .font(.besideTitle)
+                                .font(.label)
                                 .foregroundStyle(look.quiet)
                                 .lineLimitIfUsual()
                                 .layoutPriority(1)

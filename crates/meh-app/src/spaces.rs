@@ -169,7 +169,7 @@ impl Shell {
             promote_note(&promoting.title, same_group, promoting.can_adopt)
         });
         let says = ui::text(says, cx)
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .text_color(look(cx).quiet);
         let create = self.next_button("Create space", ready, cx);
         let title = match creating.promoting {
@@ -180,7 +180,7 @@ impl Shell {
         if let Some(note) = note {
             let note = ui::text(note, cx)
                 .mt(px(-10.))
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .text_color(look(cx).quiet);
             content.push(note.into_any_element());
         }

@@ -114,7 +114,7 @@ fun BigTrend(row: JSONObject) {
         setProgress { reads(it.roundToInt()); true }
     }
     Text(
-        says, Modifier.padding(top = 12.dp).clearAndSetSemantics {}, style = Type.figures.copy(fontSize = Size.besideTitle), color = look.quiet,
+        says, Modifier.padding(top = 12.dp).clearAndSetSemantics {}, style = Type.figures.copy(fontSize = Size.label), color = look.quiet,
         maxLines = 1, overflow = TextOverflow.Ellipsis
     )
     Canvas(Modifier.padding(top = 6.dp).fillMaxWidth().height(84.dp).then(steps).then(finger)) {
@@ -534,7 +534,7 @@ fun PanelChart(node: JSONObject) {
                         verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.End
                     ) {
-                        val tickStyle = Type.code.copy(fontSize = 11.sp)
+                        val tickStyle = Type.code.copy(fontSize = Size.fine)
                         Text(yTicks[2], style = tickStyle, color = look.quiet, maxLines = 1)
                         Text(yTicks[1], style = tickStyle, color = look.quiet, maxLines = 1)
                         Text(yTicks[0], style = tickStyle, color = look.quiet, maxLines = 1)
@@ -542,7 +542,7 @@ fun PanelChart(node: JSONObject) {
                 }
             }
             if (xTicks.isNotEmpty()) {
-                val tickStyle = Type.code.copy(fontSize = 11.sp)
+                val tickStyle = Type.code.copy(fontSize = Size.fine)
                 Layout(
                     modifier = Modifier.fillMaxWidth().padding(end = if (yTicks.size == 3) yAxisWidth + 8.dp else 0.dp),
                     content = {

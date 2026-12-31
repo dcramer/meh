@@ -22,7 +22,7 @@ fun SpeechScreen(gateway: Gateway, back: () -> Unit, openWords: () -> Unit) {
             }
             Text(
                 "Your voice never leaves this $device.", Modifier.padding(horizontal = 16.dp),
-                style = Type.besideTitle, color = LocalLook.current.quiet
+                style = Type.label, color = LocalLook.current.quiet
             )
         }
         RowGroup("Shared on gateway") {

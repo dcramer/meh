@@ -157,7 +157,7 @@ struct PanelPickView: View {
             PickButton(on: on, pick: pick)
             if let detail = pick.detail { Text(detail).fixedSize(horizontal: false, vertical: true) }
         }
-        .font(.besideTitle)
+        .font(.label)
         .foregroundStyle(look.quiet)
     }
 }

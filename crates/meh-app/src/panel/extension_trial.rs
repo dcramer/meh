@@ -63,7 +63,7 @@ impl Shell {
         let tried = self.trial_for(key, cx)?;
         let trouble = tried.problem.as_deref().map(|why| {
             mono(sentence(why))
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .text_color(look(cx).failed)
                 .min_w_0()
         });

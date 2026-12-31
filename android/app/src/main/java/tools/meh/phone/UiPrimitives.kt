@@ -650,7 +650,7 @@ fun Within(title: String) {
     val look = LocalLook.current
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon("corner-left-up", 12.dp, look.faint)
-        Text(title, style = Type.besideTitle, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, style = Type.label, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

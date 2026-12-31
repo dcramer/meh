@@ -354,7 +354,7 @@ impl PanelView {
                 .named(step.label.clone())
                 .relative()
                 .tab_index(0)
-                .rounded(px(4.))
+                .rounded(ui::corner::SMALL)
                 .cursor_pointer()
                 .text_color(look.quiet)
                 .hover(|style| style.text_color(look.text))

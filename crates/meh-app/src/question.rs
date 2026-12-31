@@ -28,7 +28,7 @@ pub fn caution_banner(words: &str, tone: BadgeTone, cx: &App) -> Div {
         .gap(px(8.))
         .px(px(11.))
         .py(px(8.))
-        .rounded(px(8.))
+        .rounded(ui::corner::CARD)
         .bg(look.ink.blend(accent.opacity(0.11)))
         .text_size(px(12.5))
         .line_height(px(18.))
@@ -54,9 +54,9 @@ pub fn provenance_strip(asker: &Asker, cx: &App) -> Div {
         .gap(px(7.))
         .px(px(9.))
         .py(px(5.))
-        .rounded(px(6.))
+        .rounded(ui::corner::CONTROL)
         .bg(look.ink)
-        .text_size(px(12.))
+        .text_size(ui::text::NOTE)
         .text_color(look.quiet)
         .child(ui::icon("bot").size(px(14.)).text_color(look.quiet))
         .child(
@@ -107,10 +107,11 @@ fn line(it: &Line, runs: Option<&str>, cx: &App) -> Div {
         .min_w_0()
         .line_height(px(20.))
         .child(primary)
-        .children(
-            more.clone()
-                .map(|more| ui::quiet(more, cx).text_size(px(12.)).line_height(px(18.))),
-        )
+        .children(more.clone().map(|more| {
+            ui::quiet(more, cx)
+                .text_size(ui::text::NOTE)
+                .line_height(px(18.))
+        }))
         .when(*is_program, |line| {
             line.children(runs.map(|runs| command(runs, cx)))
         });
@@ -139,7 +140,7 @@ fn card_row(it: &Line, runs: Option<&str>, has_top_border: bool, cx: &App) -> Di
         .justify_center()
         .size(px(24.))
         .mt(px(1.))
-        .rounded(px(6.))
+        .rounded(ui::corner::CONTROL)
         .bg(look.raise)
         .child(ui::icon(icon).size(px(14.)).text_color(look.quiet));
     let primary = if *is_mono {
@@ -148,7 +149,7 @@ fn card_row(it: &Line, runs: Option<&str>, has_top_border: bool, cx: &App) -> Di
             .text_color(look.text)
     } else {
         div()
-            .text_size(px(13.))
+            .text_size(ui::text::LABEL)
             .font_weight(FontWeight::MEDIUM)
             .line_height(px(18.))
             .text_color(look.text)
@@ -160,7 +161,7 @@ fn card_row(it: &Line, runs: Option<&str>, has_top_border: bool, cx: &App) -> Di
         .child(primary)
         .children(more.clone().map(|more| {
             ui::quiet(more, cx)
-                .text_size(px(12.))
+                .text_size(ui::text::NOTE)
                 .line_height(px(17.))
                 .mt(px(1.))
         }))
@@ -208,11 +209,11 @@ pub fn inset_card(all: &[Line], runs: Option<&str>, cx: &App) -> Div {
 }
 
 fn section(title: &'static str, cx: &App) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(ui::quiet(title, cx).text_size(px(12.)).line_height(px(16.)))
+    div().flex().flex_col().gap(px(8.)).child(
+        ui::quiet(title, cx)
+            .text_size(ui::text::NOTE)
+            .line_height(px(16.)),
+    )
 }
 
 fn group(title: &'static str, all: &[Line], runs: Option<&str>, cx: &App) -> Div {
@@ -273,11 +274,12 @@ pub fn source_link(source: &Source, on_page: bool, cx: &App) -> Stateful<Div> {
                 .child(name.clone()),
         )
         .when(!detail.is_empty(), |words| {
-            words
-                .child(ui::quiet(detail.clone(), cx).when(!on_page, |text| text.text_size(px(12.))))
+            words.child(
+                ui::quiet(detail.clone(), cx).when(!on_page, |text| text.text_size(ui::text::NOTE)),
+            )
         })
         .when(!on_page && !address.is_empty(), |words| {
-            let address = ui::quiet(address, cx).text_size(px(12.));
+            let address = ui::quiet(address, cx).text_size(ui::text::NOTE);
             words.child(address.line_height(px(18.)))
         });
     div()

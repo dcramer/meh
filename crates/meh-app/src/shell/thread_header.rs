@@ -162,7 +162,7 @@ impl Shell {
             .items_center()
             .gap(px(12. - 2. * AROUND))
             .mx(px(-AROUND - 1.))
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .line_height(px(16.))
             .text_color(look.quiet)
             .children(within)
@@ -195,7 +195,7 @@ impl Shell {
             .flex()
             .items_center()
             .mx(px(-AROUND - 1.))
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .line_height(px(16.))
             .text_color(look.quiet)
             .child(place)
@@ -205,7 +205,7 @@ impl Shell {
         let look = look(cx);
         let line = div()
             .flex()
-            .text_size(px(12.))
+            .text_size(ui::text::NOTE)
             .line_height(px(16.))
             .text_color(look.quiet);
         let project = match at {
