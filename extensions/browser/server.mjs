@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -731,20 +731,33 @@ const launch = async (flags) => {
   }
 };
 
-const disablePrinting = (profile) => {
+const readPreferences = (file) => {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return {};
+  }
+};
+
+const writePreferences = (profile) => {
   const folder = join(profile, "Default");
   const file = join(folder, "Preferences");
   mkdirSync(folder, { recursive: true });
-  const preferences = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
-  if (preferences.printing?.enabled === false) return;
-  writeFileSync(file, JSON.stringify({ ...preferences, printing: { ...preferences.printing, enabled: false } }));
+  const { printing, policy, ...others } = readPreferences(file);
+  const isolated = { printing: { ...printing, enabled: false }, policy: { ...policy, url_blocklist: ["mailto:*"] } };
+  writeFileSync(file, JSON.stringify({ ...others, ...isolated }));
+};
+
+const isolatedEnv = (hidden) => {
+  const { DISPLAY, ...env } = process.env;
+  return { ...env, WAYLAND_DISPLAY: "disabled", DBUS_SESSION_BUS_ADDRESS: "disabled:", ...(hidden && { DISPLAY: hidden.name }) };
 };
 
 const launchChrome = async (flags, hidden) => {
   if (isEnding) throw new Error("The browser is closing.");
   const profile = join(data, "profile");
   mkdirSync(profile, { recursive: true });
-  if (hidden) disablePrinting(profile);
+  writePreferences(profile);
   const its = spawn(
     CHROME,
     [
@@ -756,10 +769,11 @@ const launchChrome = async (flags, hidden) => {
       "--no-default-browser-check",
       "--password-store=basic",
       "--use-mock-keychain",
+      "--mute-audio",
       ...flags,
       BLANK,
     ],
-    { stdio: ["ignore", "ignore", "pipe"], env: hidden ? { ...process.env, DISPLAY: hidden.name } : process.env },
+    { stdio: ["ignore", "ignore", "pipe"], env: isolatedEnv(hidden) },
   );
   launching = its;
   let said = "";
@@ -965,7 +979,7 @@ createInterface({ input: screen }).on("line", (line) => {
 
 const tools = spawn(command, [...args, "--cdp-endpoint", at, "--output-dir", join(data, "output")], {
   stdio: ["pipe", "pipe", "inherit"],
-  env: { npm_config_fetch_retry_mintimeout: "1000", npm_config_fetch_retry_maxtimeout: "5000", ...process.env, ...NOT_THEIR_NPM_SETTINGS },
+  env: { npm_config_fetch_retry_mintimeout: "1000", npm_config_fetch_retry_maxtimeout: "5000", ...isolatedEnv(), ...NOT_THEIR_NPM_SETTINGS },
 });
 
 const closeChrome = async () => {

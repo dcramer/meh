@@ -77,6 +77,15 @@ const pretendTools = (endpoint) => {
       return "dropped";
     },
     endpoint: () => endpoint,
+    mail: async ({ url }) => {
+      const { id } = JSON.parse(await ask(`new?${url}`, "PUT"));
+      const expression = `new Promise((done) => {
+        location.href = "mailto:x@example.invalid";
+        setTimeout(done, 1500);
+      })`;
+      await sends(id, "Runtime.evaluate", { expression, awaitPromise: true, userGesture: true });
+      return "asked";
+    },
     identity: async ({ url }) => {
       const { id } = JSON.parse(await ask(`new?${url}`, "PUT"));
       const expression = `new Promise((done) => document.readyState === "complete" ? done() : addEventListener("load", done)).then(async () => {
@@ -525,16 +534,18 @@ const tests = ({ name, path }) => {
   });
 };
 
-const startsWith = async (it, { name, path }, withGpu, xvfb) => {
+const startsWith = async (it, { name, path }, withGpu, xvfb, desktop) => {
   const folder = mkdtempSync(join(tmpdir(), "meh-browser-"));
   const [log, chrome] = [join(folder, "starts"), join(folder, "chrome")];
-  const script = `#!/bin/sh\necho "$$ $*" >> "${log}"\ncase "$*" in *--use-angle*) ${withGpu};; esac\nexec "$REAL_CHROME" "$@"\n`;
+  const script = `#!/bin/sh\necho "$$ $*" >> "${log}"\nenv > "${log}.env"\ncase "$*" in *--use-angle*) ${withGpu};; esac\nexec "$REAL_CHROME" "$@"\n`;
   writeFileSync(chrome, script, { mode: 0o755 });
+  const opened = join(folder, "opened");
+  for (const opener of ["xdg-email", "xdg-open"]) writeFileSync(join(folder, opener), `#!/bin/sh\necho "$*" >> "${opened}"\n`, { mode: 0o755 });
   if (xvfb) writeFileSync(join(folder, "Xvfb"), `#!/bin/sh\n${xvfb}\n`, { mode: 0o755 });
   const listening = createServer((socket) => socket.resume());
   await new Promise((done) => listening.listen(join(folder, "screen"), done));
   const server = spawn(process.execPath, [join(import.meta.dirname, "..", "server.mjs"), "video_stream.mjs", process.execPath, import.meta.filename, "tools"], {
-    env: { ...process.env, REAL_CHROME: path, NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen"), MEH_PROGRAMS: JSON.stringify({ [name]: chrome }), ...(xvfb && { PATH: `${folder}${delimiter}${process.env.PATH}` }) },
+    env: { ...process.env, ...desktop, REAL_CHROME: path, NODE_TEST_CONTEXT: "", PLUGIN_DATA: folder, MEH_SCREEN: join(folder, "screen"), MEH_PROGRAMS: JSON.stringify({ [name]: chrome }), PATH: `${folder}${delimiter}${process.env.PATH}` },
     stdio: ["pipe", "pipe", "inherit"],
   });
   const isOver = new Promise((done) => server.once("exit", done));
@@ -559,7 +570,8 @@ const startsWith = async (it, { name, path }, withGpu, xvfb) => {
     return lines.map((line) => ({ pid: Number.parseInt(line, 10), usesGpu: line.includes("--use-angle") }));
   };
   const running = () => Number(readlinkSync(join(folder, "profile", "SingletonLock")).split("-").at(-1));
-  return { call, end, starts, running };
+  const launchedWith = () => ({ env: readFileSync(`${log}.env`, "utf8").split("\n"), args: readFileSync(log, "utf8") });
+  return { call, end, starts, running, launchedWith, opensApp: () => existsSync(opened) };
 };
 
 const BROKEN_GPUS = {
@@ -614,6 +626,20 @@ const testsGpu = (browser) => {
   test("when the hidden display doesn't start, the browser runs without it", async (it) => {
     assert.match((await identity(it, "exit 1")).userAgent, /Headless/);
   });
+
+  for (const [how, xvfb] of [["on a hidden display", undefined], ["without one", "exit 1"]])
+    test(`${how}, it never reaches the desktop of who uses the computer`, { skip: !xvfb && !hasDisplay && "needs Xvfb" }, async (it) => {
+      const desktop = { DISPLAY: ":its-desktop", WAYLAND_DISPLAY: "its-desktop", DBUS_SESSION_BUS_ADDRESS: "unix:path=/its-desktop" };
+      const { call, launchedWith, opensApp } = await startsWith(it, browser, ":", xvfb, desktop);
+      await call("mail", { url: "data:text/html,hi" });
+      assert.ok(!opensApp());
+      const { env, args } = launchedWith();
+      assert.ok(!env.some((it) => it.includes("its-desktop")));
+      assert.ok(env.includes("DBUS_SESSION_BUS_ADDRESS=disabled:"));
+      assert.equal(env.some((it) => it.startsWith("DISPLAY=")), !xvfb);
+      assert.match(args, /--mute-audio/);
+      assert.match(args, xvfb ? /--headless=new/ : /--ozone-platform=x11/);
+    });
 
   test("ending it while Chrome starts leaves no Chrome", async (it) => {
     const { call, end, starts } = await startsWith(it, browser, "exec sleep 60");
