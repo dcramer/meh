@@ -8,7 +8,7 @@ use meh_link::{
         Listed,
         artifacts::{
             CreateArtifactRequest, EditArtifactRequest, ListArtifacts, ListArtifactsFilter,
-            ManageArtifactAction, WorkerReadArtifactRequest,
+            ManageArtifactAction, WorkerManageArtifactRequest, WorkerReadArtifactRequest,
         },
     },
     pairing::Bytes,
@@ -2683,4 +2683,51 @@ async fn phase2_forget_devices_removes_orphaned_non_space_artifacts() {
         })
         .unwrap();
     assert!(!bench.gateway.index().artifacts.contains_key(&id));
+}
+
+#[tokio::test]
+async fn an_agent_may_manage_an_artifact_only_if_it_still_may_once_its_turn_comes() {
+    let bench = Bench::new();
+    let _worker = ArtifactWorkerHandle::spawn_for_device(bench.gateway.clone(), bench.gateway.id());
+    let device = bench.gateway.id();
+    let project = ProjectId::made_at(1);
+    let thread = ThreadId::made_at(1);
+    bench
+        .edits(|state| {
+            state.projects.insert(project, Project::default());
+        })
+        .unwrap();
+    seed_thread(&bench, thread, project);
+    let create = create_req(thread, "Board", None);
+    let created = create_for_worker(&bench.gateway, device, &create, allow).await;
+    let artifact = created.unwrap().summary.id;
+
+    let another_change = bench
+        .gateway
+        .with(|core| core.view().mine_mut::<State>().locks.get(artifact));
+    let its_turn = another_change.lock().await;
+    let request = WorkerManageArtifactRequest {
+        thread,
+        artifact,
+        action: ManageArtifactAction::Archive,
+    };
+    let was_checked = std::cell::Cell::new(false);
+    let manages = manage_for_worker(&bench.gateway, device, &request, |_| {
+        was_checked.set(true);
+        Err(store::bad("it moved away"))
+    });
+    tokio::pin!(manages);
+    tokio::select! {
+        biased;
+        _ = &mut manages => panic!("another change is still being made"),
+        () = std::future::ready(()) => {}
+    }
+    assert!(!was_checked.get(), "what it may do can still change");
+    drop(its_turn);
+    let refused = manages.await.unwrap_err();
+    assert_eq!(refused.to_string(), "it moved away");
+    assert_eq!(
+        bench.gateway.index().artifacts[&artifact].archived_at_ms,
+        None
+    );
 }

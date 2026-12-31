@@ -505,7 +505,8 @@ pub(crate) async fn manage_http(
     caller: Caller,
     asked: ManageArtifact,
 ) -> Result<ArtifactSummary> {
-    manage_inner(&gateway, &caller, asked.artifact, asked.action, None, false).await
+    let ManageArtifact { artifact, action } = asked;
+    manage_inner(&gateway, &caller, artifact, action, None, false, |_| Ok(())).await
 }
 
 pub async fn move_for_delete(
@@ -525,6 +526,7 @@ pub async fn move_for_delete(
         },
         None,
         true,
+        |_| Ok(()),
     )
     .await
 }
@@ -536,12 +538,14 @@ async fn manage_inner(
     action: ManageArtifactAction,
     actor_thread: Option<ThreadId>,
     allow_archived_move: bool,
+    authorize: impl FnOnce(&Index) -> Result<()>,
 ) -> Result<ArtifactSummary> {
     let lock = gateway.with(|core| core.view().mine_mut::<State>().locks.get(artifact));
     let _alone = lock.lock().await;
 
     let (owner_device, actor_sandboxed, move_target, is_move) = gateway.with(|core| -> Result<_> {
         let view = core.view();
+        authorize(view.index())?;
         let (summary, owner_device) =
             view.read(|db| Ok(store::load_summary_with_device(db, artifact)))??;
         let actor_sandboxed = match actor_thread {
@@ -1425,7 +1429,6 @@ pub async fn manage_for_worker(
     authorize: impl FnOnce(&Index) -> Result<()>,
 ) -> Result<ArtifactSummary> {
     let _by = gateway.admits_worker(caller_worker)?;
-    gateway.with(|core| authorize(core.view().index()))?;
     manage_inner(
         gateway,
         caller_worker,
@@ -1433,6 +1436,7 @@ pub async fn manage_for_worker(
         req.action.clone(),
         Some(req.thread),
         false,
+        authorize,
     )
     .await
 }
