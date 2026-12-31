@@ -39,8 +39,56 @@ pub struct PendingArtifactMutation {
     pub base_content_version: u64,
     pub state_schema_version: u32,
     pub ops: Vec<StateOp>,
+    #[serde(default)]
+    pub replaced: Vec<Option<Value>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub submitted: bool,
+}
+
+struct ChangedValue {
+    before: Option<Value>,
+    after: Option<Value>,
+}
+
+fn apply_and_compare(state: &mut Value, ops: &[StateOp]) -> Result<Vec<ChangedValue>, String> {
+    let mut changed = vec![];
+    for op in ops {
+        let values: Vec<(Vec<&String>, Option<Value>)> = match op {
+            StateOp::Set { path, value } => vec![(path.iter().collect(), Some(value.clone()))],
+            StateOp::Delete { path } => vec![(path.iter().collect(), None)],
+            StateOp::Merge { path, value } => {
+                let at = |key| path.iter().chain([key]).collect();
+                let each = value.iter().map(|(key, its)| (at(key), Some(its.clone())));
+                each.collect()
+            }
+            StateOp::ReplaceRoot { value } => vec![(vec![], Some(value.clone().into()))],
+        };
+        changed.extend(values.into_iter().map(|(path, after)| {
+            let before = path.iter().try_fold(&*state, |value, key| value.get(key));
+            let before = before.cloned();
+            ChangedValue { before, after }
+        }));
+        apply_state_ops(state, std::slice::from_ref(op))?;
+    }
+    Ok(changed)
+}
+
+fn replaced_values(state: &mut Value, ops: &[StateOp]) -> Vec<Option<Value>> {
+    let changed = apply_and_compare(state, ops).unwrap_or_default();
+    changed.into_iter().map(|its| its.before).collect()
+}
+
+fn can_rebase(pending: &[PendingArtifactMutation], state: &Value, schema_version: u32) -> bool {
+    let mut state = state.clone();
+    pending.iter().all(|its| {
+        its.state_schema_version == schema_version
+            && apply_and_compare(&mut state, &its.ops).is_ok_and(|changed| {
+                let fits = |(now, replaced): (&ChangedValue, &Option<Value>)| {
+                    now.before == *replaced || now.before == now.after
+                };
+                changed.len() == its.replaced.len() && changed.iter().zip(&its.replaced).all(fits)
+            })
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -961,6 +1009,7 @@ impl ArtifactStore {
             return Err("archived artifact is read-only".to_owned());
         }
         let mut preview = entry.optimistic_state();
+        let replaced = replaced_values(&mut preview.clone(), &ops);
         apply_state_ops(&mut preview, &ops)?;
 
         let prev_pending = entry.pending.clone();
@@ -973,13 +1022,16 @@ impl ArtifactStore {
 
         if can_coalesce && let Some(last) = entry.pending.last_mut() {
             last.ops.extend(ops);
+            last.replaced.extend(replaced);
         } else {
+            let made_on = entry.pending.last().map(|last| last.base_state_rev);
             entry.pending.push(PendingArtifactMutation {
                 operation_id: next_operation_id(),
-                base_state_rev: entry.confirmed_rev,
+                base_state_rev: made_on.unwrap_or(entry.confirmed_rev),
                 base_content_version: entry.confirmed_version,
                 state_schema_version: entry.confirmed_schema_version,
                 ops,
+                replaced,
                 submitted: false,
             });
         }
@@ -1123,18 +1175,23 @@ impl ArtifactStore {
                 state,
                 reason,
             } => {
+                if can_rebase(&entry.pending, &state, current_state_schema_version) {
+                    for pending in &mut entry.pending {
+                        pending.base_state_rev = current_state_rev;
+                        pending.base_content_version = current_content_version;
+                    }
+                } else {
+                    entry.conflict_reason = Some(reason);
+                }
                 if current_state_rev >= entry.confirmed_rev {
                     entry.confirmed_rev = current_state_rev;
-                    entry.confirmed_version = current_content_version;
                     entry.confirmed_schema_version = current_state_schema_version;
                     entry.confirmed_state = state;
                     if let Some(summary) = &mut entry.summary {
                         summary.state_rev = current_state_rev;
-                        summary.latest_version = current_content_version;
                         summary.state_schema_version = current_state_schema_version;
                     }
                 }
-                entry.conflict_reason = Some(reason);
             }
         }
         entry.touch_state();
@@ -1172,7 +1229,9 @@ impl ArtifactStore {
         }
         let rev = entry.confirmed_rev;
         let version = entry.confirmed_version;
+        let mut state = entry.confirmed_state.clone();
         for pending in &mut entry.pending {
+            pending.replaced = replaced_values(&mut state, &pending.ops);
             pending.operation_id = next_operation_id();
             pending.base_state_rev = rev;
             pending.base_content_version = version;
@@ -1281,7 +1340,9 @@ impl ArtifactStore {
         let (Some(summary), Some(version)) = (&entry.summary, &entry.version) else {
             return;
         };
-        if version.version != entry.confirmed_version {
+        if version.version != entry.confirmed_version
+            || version.state_schema_version != entry.confirmed_schema_version
+        {
             return;
         }
         if let Some(dir) = &self.blob_dir {
@@ -1979,6 +2040,252 @@ mod tests {
             },
         );
         assert!(store.entry(gw, art).unwrap().deleted);
+    }
+
+    fn changed(
+        ops: Vec<Vec<StateOp>>,
+        its: impl FnOnce(&mut StateMutationOutcome),
+    ) -> (ArtifactStore, Option<StateMutation>) {
+        let mut store = ArtifactStore::memory();
+        let (gw, art) = (DeviceId::made_at(1), ArtifactId::made_at(4));
+        let view = store.subscribe(gw, art);
+        let snapshot = ArtifactEvent::Snapshot {
+            summary: sample_summary(art, 3, 1),
+            state: json!({"done": false, "count": 1, "list": ["a"]}),
+            diagnostics: vec![],
+        };
+        store.apply_event(gw, art, view, snapshot);
+        let mut sent = None;
+        for ops in ops {
+            store.enqueue_mutation(gw, art, ops).unwrap();
+            sent = sent.or_else(|| store.next_mutation_to_send(gw, art, Some(view)));
+        }
+        let mut outcome = StateMutationOutcome::Conflict {
+            current_state_rev: 4,
+            current_content_version: 1,
+            current_state_schema_version: 1,
+            state: json!({"done": false, "count": 2, "list": ["a"]}),
+            reason: "it changed".into(),
+        };
+        its(&mut outcome);
+        let sent = sent.unwrap().operation_id;
+        store.finish_mutation_outcome(gw, art, &sent, outcome);
+        let next = store.next_mutation_to_send(gw, art, Some(view));
+        if let Some(next) = &next {
+            assert_eq!(next.operation_id, sent);
+        }
+        (store, next)
+    }
+
+    fn sets(path: &str, value: Value) -> Vec<StateOp> {
+        let path = vec![path.to_owned()];
+        vec![StateOp::Set { path, value }]
+    }
+
+    fn now(state: Value) -> impl FnOnce(&mut StateMutationOutcome) {
+        move |outcome| {
+            if let StateMutationOutcome::Conflict { state: its, .. } = outcome {
+                *its = state;
+            }
+        }
+    }
+
+    #[test]
+    fn a_change_is_sent_again_by_itself_if_nobody_changed_the_same_value() {
+        let merge = StateOp::Merge {
+            path: vec![],
+            value: serde_json::from_value(json!({"done": true, "new": 1})).unwrap(),
+        };
+        for ops in [
+            vec![sets("done", json!(true))],
+            vec![sets("done", json!(true)), sets("done", json!(false))],
+            vec![vec![merge]],
+        ] {
+            let (store, next) = changed(ops, |_| {});
+            assert_eq!(next.unwrap().base_state_rev, 4);
+            let entry = store.entries.values().next().unwrap();
+            assert!(entry.conflict().is_none());
+            assert_eq!(entry.optimistic_state()["count"], json!(2));
+        }
+        let same = || now(json!({"done": true, "count": 1, "list": ["a"]}));
+        let (_, next) = changed(vec![sets("done", json!(true))], same());
+        assert!(next.is_some(), "both made the same change");
+        let both = StateOp::Merge {
+            path: vec![],
+            value: serde_json::from_value(json!({"done": true, "new": 1})).unwrap(),
+        };
+        let (_, next) = changed(vec![vec![both]], same());
+        assert!(next.is_some(), "both made a part of the same change");
+    }
+
+    #[test]
+    fn the_person_chooses_if_somebody_changed_the_same_value() {
+        let longer = now(json!({"done": false, "count": 1, "list": ["a", "b"]}));
+        let (store, next) = changed(vec![sets("list", json!(["a", "c"]))], longer);
+        assert!(next.is_none());
+        assert!(store.entries.values().next().unwrap().conflict().is_some());
+
+        let theirs = now(json!({"done": false, "count": 2, "list": ["a"]}));
+        let (mut store, _) = changed(vec![sets("count", json!(5))], theirs);
+        let (gw, art) = *store.entries.keys().next().unwrap();
+        store.resolve_retry_mine(gw, art).unwrap();
+        let mine = store.next_mutation_to_send(gw, art, None).unwrap();
+        let another = StateMutationOutcome::Conflict {
+            current_state_rev: 5,
+            current_content_version: 1,
+            current_state_schema_version: 1,
+            state: json!({"done": true, "count": 2, "list": ["a"]}),
+            reason: "it changed".into(),
+        };
+        store.finish_mutation_outcome(gw, art, &mine.operation_id, another);
+        assert!(store.next_mutation_to_send(gw, art, None).is_some());
+
+        let second = vec![sets("done", json!(true)), sets("count", json!(5))];
+        assert!(changed(second, |_| {}).1.is_none());
+
+        let empty = now(json!({"done": false, "count": 1, "list": ["a"], "new": null}));
+        assert!(changed(vec![sets("new", json!(1))], empty).1.is_none());
+
+        let everything = StateOp::ReplaceRoot {
+            value: serde_json::Map::new(),
+        };
+        assert!(changed(vec![vec![everything]], |_| {}).1.is_none());
+    }
+
+    #[test]
+    fn a_change_from_a_page_that_has_a_new_version_is_sent_again_and_the_page_still_reloads() {
+        let (mut store, next) = changed(vec![sets("done", json!(true))], |outcome| {
+            if let StateMutationOutcome::Conflict {
+                current_content_version,
+                ..
+            } = outcome
+            {
+                *current_content_version = 2;
+            }
+        });
+        assert_eq!(next.unwrap().base_content_version, Some(2));
+        let (gw, art) = *store.entries.keys().next().unwrap();
+        let summary = sample_summary(art, 4, 2);
+        let view = store.subscribe(gw, art);
+        let effect = store.apply_event(gw, art, view, ArtifactEvent::VersionUpdated { summary });
+        let ApplyEventResult::Applied(effect) = effect else {
+            panic!("{effect:?}")
+        };
+        assert!(effect.reload_content);
+
+        let (_, next) = changed(vec![sets("done", json!(true))], |outcome| {
+            if let StateMutationOutcome::Conflict {
+                current_state_schema_version,
+                ..
+            } = outcome
+            {
+                *current_state_schema_version = 2;
+            }
+        });
+        assert!(next.is_none(), "another schema is for the person");
+    }
+
+    #[test]
+    fn a_change_made_on_top_of_one_not_yet_confirmed_doesnt_overwrite_what_came_between() {
+        let mut store = ArtifactStore::memory();
+        let (gw, art) = (DeviceId::made_at(1), ArtifactId::made_at(4));
+        let view = store.subscribe(gw, art);
+        let snapshot = ArtifactEvent::Snapshot {
+            summary: sample_summary(art, 1, 1),
+            state: json!({"x": 0}),
+            diagnostics: vec![],
+        };
+        store.apply_event(gw, art, view, snapshot);
+        store
+            .enqueue_mutation(gw, art, sets("x", json!(1)))
+            .unwrap();
+        let first = store.next_mutation_to_send(gw, art, Some(view)).unwrap();
+        let theirs = ArtifactEvent::StateUpdated {
+            state_rev: 3,
+            state_schema_version: 1,
+            state: json!({"x": 99}),
+        };
+        store.apply_event(gw, art, view, theirs);
+        store
+            .enqueue_mutation(gw, art, sets("x", json!(2)))
+            .unwrap();
+        let applied = StateMutationOutcome::Applied {
+            state_rev: 2,
+            state_schema_version: 1,
+            state: json!({"x": 1}),
+        };
+        store.finish_mutation_outcome(gw, art, &first.operation_id, applied);
+        let second = store.next_mutation_to_send(gw, art, Some(view)).unwrap();
+        assert_eq!(second.base_state_rev, 2);
+        let refused = StateMutationOutcome::Conflict {
+            current_state_rev: 3,
+            current_content_version: 1,
+            current_state_schema_version: 1,
+            state: json!({"x": 99}),
+            reason: "it changed".into(),
+        };
+        store.finish_mutation_outcome(gw, art, &second.operation_id, refused);
+        assert!(store.entry(gw, art).unwrap().conflict().is_some());
+    }
+
+    #[test]
+    fn state_of_a_newer_page_isnt_kept_on_disk_with_the_old_page() {
+        let dir = TestDir::new();
+        let open = || ArtifactStore::on_disk(dir.join("cache"), dir.join("data"));
+        let (gw, art) = (DeviceId::made_at(1), ArtifactId::made_at(4));
+        let mut store = open();
+        let reply = ReadArtifactReply {
+            summary: sample_summary(art, 1, 1),
+            version: ArtifactVersion {
+                version: 1,
+                files: BTreeMap::new(),
+                state_schema_version: 1,
+                state_checkpoint_hash: None,
+                note: None,
+                created_at_ms: 1,
+            },
+            state: Some(json!({"old": 1})),
+            checkpoint_state: None,
+            blobs: BTreeMap::new(),
+            diagnostics: vec![],
+        };
+        store.apply_read_reply(gw, art, reply);
+        store
+            .enqueue_mutation(gw, art, sets("old", json!(2)))
+            .unwrap();
+        let sent = store.next_mutation_to_send(gw, art, None).unwrap();
+        let refused = StateMutationOutcome::Conflict {
+            current_state_rev: 2,
+            current_content_version: 2,
+            current_state_schema_version: 2,
+            state: json!({"new": 1}),
+            reason: "it changed".into(),
+        };
+        let applied_before_that = StateMutationOutcome::Applied {
+            state_rev: 3,
+            state_schema_version: 2,
+            state: json!({"new": 1}),
+        };
+        for outcome in [refused, applied_before_that] {
+            store.finish_mutation_outcome(gw, art, &sent.operation_id, outcome);
+        }
+        let mut restarted = open();
+        assert!(restarted.has_cached_snapshot(gw, art));
+        let entry = restarted.entry(gw, art).unwrap();
+        assert_eq!(entry.confirmed_state, json!({"old": 1}));
+    }
+
+    #[test]
+    fn a_change_from_before_the_app_noted_what_it_replaces_asks_as_it_did() {
+        let old = json!({
+            "operation_id": "op",
+            "base_state_rev": 3,
+            "base_content_version": 1,
+            "state_schema_version": 1,
+            "ops": [{"op": "set", "path": ["done"], "value": true}],
+        });
+        let old: PendingArtifactMutation = serde_json::from_value(old).unwrap();
+        assert!(!can_rebase(&[old], &json!({"done": false}), 1));
     }
 
     #[test]

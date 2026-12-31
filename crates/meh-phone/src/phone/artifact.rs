@@ -783,11 +783,10 @@ impl Actor {
         self.artifact.set_draining(false);
         let continue_draining = match outcome {
             Ok(outcome) => {
-                let is_conflict = matches!(outcome, StateMutationOutcome::Conflict { .. });
                 self.board
                     .artifacts_mut()
                     .finish_mutation_outcome(gateway, artifact, &op_id, outcome);
-                !is_conflict
+                true
             }
             Err(err) => {
                 if err.is_no_answer() {

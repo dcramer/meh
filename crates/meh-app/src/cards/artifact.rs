@@ -35,9 +35,7 @@ use meh_link::api::{
     views::{GetArtifactGlances, Inside},
 };
 use meh_proto::{
-    artifact::{
-        ArtifactDiagnostic, ArtifactKind, ArtifactSummary, ArtifactVersion, StateMutationOutcome,
-    },
+    artifact::{ArtifactDiagnostic, ArtifactKind, ArtifactSummary, ArtifactVersion},
     id::{ArtifactId, DeviceId, ThreadId},
     ui::Tone,
 };
@@ -1417,8 +1415,6 @@ impl ArtifactCardView {
                         Ok(outcome) => {
                             this.drain_retries = 0;
                             this._drain_retry_task = None;
-                            let is_conflict =
-                                matches!(outcome, StateMutationOutcome::Conflict { .. });
                             this.hub.update(cx, |hub, _| {
                                 hub.board
                                     .artifacts_mut()
@@ -1426,10 +1422,6 @@ impl ArtifactCardView {
                             });
                             this.push_state_to_host(cx);
                             cx.notify();
-                            if is_conflict {
-                                this.draining = false;
-                                return None;
-                            }
                         }
                         Err(err) => {
                             let is_transport = err.is_no_answer();

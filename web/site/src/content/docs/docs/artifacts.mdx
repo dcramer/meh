@@ -92,9 +92,9 @@ the gateway to every open app and to agents. Creating or updating an artifact al
 without triggering an unread alert on its own.
 
 Because two devices or an agent can change state at the same time, every write carries a revision number and schema version. If
-someone else changed the state first, the owning device refuses the stale write instead of silently overwriting it. On desktop
-and mobile, a banner offers **Use latest** or **Retry mine**; agents receive a conflict reply with the current state so they can
-retry cleanly. If an agent upgrades the state schema, only **Use latest** is offered because older pending edits no longer match
+someone else changed the state first, the owning device refuses the stale write instead of silently overwriting it. Your app then
+sends your change again by itself, unless someone changed the same value: then a banner offers **Use latest** or **Retry mine**.
+Agents receive a conflict reply with the current state so they can retry cleanly. If an agent upgrades the state schema, only **Use latest** is offered because older pending edits no longer match
 the new shape.
 
 Each edit publishes a new version, and the owning device keeps the last **20** versions alongside **10** state checkpoints taken
