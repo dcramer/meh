@@ -1987,10 +1987,7 @@ mod tests {
                 is_narrow: false,
             });
             if !is_macos || is_fullscreen {
-                assert_eq!(
-                    shown.sidebar_toggle_x() + ICON_BUTTON / 2.,
-                    crate::sidebar::icon_center()
-                );
+                assert_eq!(shown.sidebar_toggle_x() + ICON_BUTTON / 2., 26.);
             }
             assert_eq!(
                 shown.search_x().unwrap() + ICON_BUTTON / 2.,

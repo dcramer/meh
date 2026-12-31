@@ -34,12 +34,13 @@ const NEEDS_YOU_ROW: Pixels = px(46.);
 const ICON_TILE: Pixels = px(20.);
 const AROUND_WORDS: Pixels = px(7.);
 const ROW_INSET: Pixels = px(8.);
+const FOCUS_BORDER: Pixels = px(1.);
 const TITLE: Pixels = px(20.);
 const MORE: Pixels = px(22.);
 const NEW_MENU: &str = "new-menu";
 
 pub(crate) fn icon_center() -> f32 {
-    f32::from(ROW_INSET + AROUND_WORDS + ICON_TILE / 2.)
+    f32::from(ROW_INSET + FOCUS_BORDER + AROUND_WORDS + ICON_TILE / 2.)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
