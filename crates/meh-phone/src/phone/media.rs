@@ -1,6 +1,9 @@
 use super::{Actor, Done, ISNT_THERE, answer_to};
 use crate::{
-    commands::PageOf, downloads, paired, panel::expanded_item::ShownId, temp_files::Handed,
+    commands::PageOf,
+    downloads, paired,
+    panel::{expanded_item::ShownId, overview::news_key},
+    temp_files::Handed,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
@@ -9,6 +12,7 @@ use meh_client::{
     files::{self, Linked, Opened},
     link::Link,
     overview::Row,
+    tabs::Key,
     views::FILE,
     webview_inbound::{BlockRef, GalleryItem},
 };
@@ -325,6 +329,24 @@ impl Actor {
                 opened.map_err(|error| (format!("Couldn't open {name}"), error.to_string()));
             let _ = done.send(Done::Opened(generation, open_seq, thread, opened));
         });
+    }
+
+    pub(super) fn opens_listed_file(&mut self, linked: Linked) {
+        let Linked { thread, path } = linked;
+        if let Some(listed) = self.board.index.threads.get(&thread) {
+            let key = news_key(listed, &Key::File(path.clone()));
+            self.sees(thread, &key);
+        }
+        if meh_client::attachments::picture(&path).is_some() {
+            let picture = GalleryItem::File {
+                path,
+                mime: None,
+                bytes: None,
+            };
+            self.opens_gallery(thread, vec![picture], 0);
+        } else if let Some(link) = self.board.link.clone() {
+            self.opens_file(&link, Linked { thread, path });
+        }
     }
 
     pub(super) fn opens_resource(&mut self, link: &Link, thread: ThreadId, at: BlockRef) {

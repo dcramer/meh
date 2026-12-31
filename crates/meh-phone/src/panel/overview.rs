@@ -1,4 +1,4 @@
-use crate::panel::space::{details, panel_rows, shown_space};
+use crate::panel::space::{details, panel_rows, root_space};
 use meh_client::{
     client_state::ClientState,
     context_usage,
@@ -19,6 +19,7 @@ use meh_client::{
 use meh_link::{
     api::{
         Index, Listed, OnScreen, UnseenItems,
+        devices::DeviceIs,
         spaces::{GetSpaceBrief, GetSpaceMemory},
         threads::ThingPage,
         views::{GetPanels, Inside},
@@ -32,7 +33,7 @@ use meh_proto::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Instant};
+use std::{collections::BTreeSet, sync::Arc, time::Instant};
 use url::{Host, Url};
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -77,6 +78,14 @@ pub struct Around<'a> {
     pub connected: bool,
 }
 
+impl Around<'_> {
+    fn can_reach_screens(&self, listed: &Listed) -> bool {
+        let device = self.board.index.device(listed.worker);
+        let is_away = matches!(device.is, DeviceIs::Offline | DeviceIs::Suspended);
+        self.connected && self.why_no_screens.is_none() && !is_away
+    }
+}
+
 impl Listing {
     fn all(&self) -> Option<ThreadArtifacts> {
         let words = self.words.as_ref()?.trim().to_owned();
@@ -94,7 +103,14 @@ impl Listing {
 }
 
 pub fn is_only_for_a_computer(thing: &ShownItem) -> bool {
-    thing.kind == Kind::Page && thing.url.as_deref().is_some_and(is_local)
+    let Key::Page(url) = Tab::thing(thing).key else {
+        return false;
+    };
+    names_no_file(&url) || thing.kind == Kind::Page && is_local(&url)
+}
+
+fn names_no_file(url: &str) -> bool {
+    url.starts_with("file:")
 }
 
 fn is_local(url: &str) -> bool {
@@ -177,6 +193,11 @@ impl Overview {
         self.on.as_ref().map(|on| on.thread)
     }
 
+    pub fn lists_screens_of(&self) -> Option<ThreadId> {
+        let on = self.on.as_ref().filter(|on| !on.subthreads);
+        on.map(|on| on.thread)
+    }
+
     pub fn follows(&mut self, board: &ClientState, is_looked_at: bool) {
         let has_started = |on: &&Listing| {
             let listed = board.index.threads.get(&on.thread);
@@ -188,7 +209,7 @@ impl Overview {
             .as_ref()
             .filter(|on| is_looked_at && !on.subthreads && on.words.is_none());
         let space = active_overview
-            .and_then(|on| shown_space(&board.index, on.thread))
+            .and_then(|on| root_space(&board.index, on.thread))
             .map(|(space, _)| space);
         if space != self.held_space {
             self.space_brief
@@ -283,7 +304,7 @@ impl Overview {
         listed: &Listed,
     ) -> Value {
         let index = &around.board.index;
-        let space = shown_space(index, on.thread);
+        let space = root_space(index, on.thread);
         let is_an_empty_space =
             space.is_some() && index.threads.get(&on.thread).is_some_and(is_starting);
         let things = self.things_of(is_an_empty_space);
@@ -298,7 +319,7 @@ impl Overview {
         let is_here = shown.is_some();
         let made = shown.unwrap_or_default();
         let space_has_files_panel = space.is_some_and(|(_, its)| !its.unavailable);
-        let (panels, is_all_quiet) = match is_an_empty_space {
+        let (panels, are_panels_known) = match is_an_empty_space {
             true => (vec![], true),
             false => self.panels(on, index, space_has_files_panel),
         };
@@ -309,24 +330,11 @@ impl Overview {
         let panels: Vec<_> = of_space.chain(panels).collect();
         let unsent = around.board.not_sent();
         let is_live = around.connected;
-        let subthreads = subthreads::section(index, on.thread, &unsent, now_ms()).map(|sec| {
-            json!({
-                "rows": subthread_rows(&sec.rows, is_live),
-                "total": sec.total,
-                "all": sec.all,
-            })
-        });
-        let is_nothing = is_here
-            && subthreads.is_none()
-            && made.live.is_empty()
-            && made.things.is_empty()
-            && made.all.is_none();
-        let is_nothing = is_nothing && space.is_none();
+        let subthreads = listed_subthreads(index, on.thread, &unsent, is_live);
         let why = around.why_none.filter(|_| !is_an_empty_space);
         let why = why.map(sentence);
         let why_not = why_no_things.or_else(|| around.why_no_screens.map(str::to_owned));
         let why = why.or(why_not.filter(|_| is_here));
-        let nothing = (is_nothing && is_all_quiet).then(|| NOTHING_YET.to_owned());
         let shown_keys: Vec<_> = made.things.iter().map(|row| row.tab.key.clone()).collect();
         let new = listed.whats_new.as_ref();
         let new = new.map_or(&[][..], UnseenItems::things).iter();
@@ -352,6 +360,21 @@ impl Overview {
                 })
             })
             .collect();
+        let context = context_usage::of_thread(&listed.summary);
+        let has_rows = !(panels.is_empty()
+            && artifacts.is_empty()
+            && made.live.is_empty()
+            && made.things.is_empty());
+        let is_nothing = is_here
+            && are_panels_known
+            && !has_rows
+            && made.all.is_none()
+            && subthreads.is_none()
+            && space.is_none()
+            && context.is_none()
+            && !listed.status.moves();
+        let nothing = is_nothing.then(|| NOTHING_YET.to_owned());
+        let can_reach_screens = around.can_reach_screens(listed);
         let has_older_news = new.any(|its| !shown_keys.contains(&Tab::thing(its).key));
         let space_details = space.map(|(space_id, its)| {
             let brief = self
@@ -369,15 +392,15 @@ impl Overview {
         json!({
             "heard": "overview",
             "thread": on.thread,
-            "context": context_usage::of_thread(&listed.summary),
+            "context": context,
             "panels": panels,
             "space": space_details,
             "subthreads": subthreads,
             "artifacts": artifacts,
             "archived_artifacts_count": archived_artifacts_count,
             "from": from(index, listed),
-            "live": rows(&made.live, listed),
-            "things": rows(&made.things, listed),
+            "live": rows(&made.live, listed, can_reach_screens),
+            "things": rows(&made.things, listed, can_reach_screens),
             "all": made.all,
             "all_has_news": made.all.is_some() && has_older_news,
             "says": why.or(nothing),
@@ -421,7 +444,6 @@ impl Overview {
         let said = self.panels.now(&on.panels());
         let tabs = said.answer().map_or(&[][..], |panels| &panels.tabs);
         let is_heard = !matches!(said, Shows::NotYet { .. } | Shows::Before { .. });
-        let mut has_said = false;
         let is_shown = |id: &str| match said.answer().filter(|its| !its.is_away) {
             Some(_) => tabs.iter().any(|tab| tab.id == id),
             None => true,
@@ -437,7 +459,6 @@ impl Overview {
         let rows = there.map(|its| {
             let tab = tabs.iter().find(|tab| tab.id == its.extension);
             let glance = tab.and_then(|tab| tab.glance.clone());
-            has_said |= glance.is_some();
             let Glance {
                 says,
                 counts,
@@ -455,7 +476,7 @@ impl Overview {
             })
         });
         let rows = rows.collect();
-        (rows, !has_said && is_heard)
+        (rows, is_heard)
     }
 
     fn everything(
@@ -513,13 +534,34 @@ impl Overview {
             "words": asked.words,
             "from": from(index, listed),
             "search": search,
-            "rows": rows(&all, listed),
+            "rows": rows(&all, listed, around.can_reach_screens(listed)),
             "asks_from": all.len().saturating_sub(ASKS_BEFORE_THE_END),
             "at_least": more,
             "says": why.or_else(|| nothing.map(str::to_owned)),
             "is_loading": is_loading,
         })
     }
+}
+
+fn listed_subthreads(
+    index: &Index,
+    parent: ThreadId,
+    unsent: &BTreeSet<ThreadId>,
+    is_live: bool,
+) -> Option<Value> {
+    let section = subthreads::space_section(index, parent, unsent, now_ms())?;
+    let shown: Vec<_> = section
+        .groups
+        .into_iter()
+        .flat_map(|group| group.rows)
+        .collect();
+    (!shown.is_empty()).then(|| {
+        json!({
+            "rows": subthread_rows(&shown, is_live),
+            "total": section.total,
+            "all": section.all,
+        })
+    })
 }
 
 fn subthread_rows(all: &[subthreads::Row], is_live: bool) -> Vec<Value> {
@@ -540,11 +582,21 @@ fn subthread_rows(all: &[subthreads::Row], is_live: bool) -> Vec<Value> {
         .collect()
 }
 
+pub fn news_key(listed: &Listed, key: &Key) -> Key {
+    let of_file = |its: &&ShownItem| Tab::thing(its).key == *key;
+    let new = listed
+        .whats_new
+        .as_ref()
+        .filter(|_| matches!(key, Key::File(_)));
+    new.and_then(|new| new.things().iter().find(of_file)?.url.clone())
+        .map_or_else(|| key.clone(), Key::Page)
+}
+
 fn from(index: &Index, listed: &Listed) -> String {
     shown_by(index.state.profiles.get(&listed.summary.profile))
 }
 
-fn rows(all: &[Row], listed: &Listed) -> Vec<Value> {
+fn rows(all: &[Row], listed: &Listed, can_reach_screens: bool) -> Vec<Value> {
     let rows = all.iter().map(|row| {
         let Row { tab, about, .. } = row;
         let opens = match &tab.key {
@@ -554,22 +606,25 @@ fn rows(all: &[Row], listed: &Listed) -> Vec<Value> {
                 json!({"thing": ShownItemRef { seq: *seq, index: *index }})
             }
             Key::Artifact(id) => json!({"artifact": id}),
+            Key::File(path) | Key::Picture(path) => json!({"file": path}),
             Key::Tool(_)
-            | Key::Picture(_)
-            | Key::File(_)
             | Key::Gallery(_)
             | Key::Things
             | Key::PullRequest(_)
             | Key::Space(_)
             | Key::Automation(_) => Value::Null,
         };
+        let when = match &tab.key {
+            Key::Screen { .. } if !can_reach_screens => "Offline".to_owned(),
+            _ => row.when(age),
+        };
         json!({
             "id": serde_json::to_string(&tab.key).unwrap_or_default(),
             "name": tab.name,
             "icon": tab.icon,
             "about": about,
-            "when": row.when(age),
-            "is_new": tab.key.new_in(listed, None).is_some(),
+            "when": when,
+            "is_new": news_key(listed, &tab.key).new_in(listed, None).is_some(),
             "opens": opens,
         })
     });

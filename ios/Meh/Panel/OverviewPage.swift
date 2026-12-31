@@ -1,170 +1,154 @@
 import SwiftUI
 
-private let aroundARow: CGFloat = 10
-
 struct OverviewPage: View {
+    private static let mostArtifacts = 4
+
     @Binding var open: OpenPanel
     let buttons: PanelButtons
     let openThread: (String) -> Void
     let openProject: (String) -> Void
-    @State private var showArchivedArtifacts = false
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     private var shown: Overview? { gateway.looks.overview(of: open.thread) }
 
     var body: some View {
-        let subRows = shown?.subthreads?.rows ?? []
-        let workingSubs = subRows.filter { $0.state == .working && $0.working }.map(\.thread)
-        let subTurnCount = max(workingSubs.count, 1)
         VStack(spacing: 0) {
             PanelHeader(title: "Overview") { buttons }
-            RowsOfAList(says: shown?.says, isLoading: shown?.isLoading == true) {
-                if let context = shown?.context { ContextCard(context: context) }
-                if let space = shown?.space,
-                    !(space.documents ?? []).isEmpty || !(space.projects ?? []).isEmpty
-                {
-                    SpaceOverviewCard(
-                        documents: space.documents ?? [],
-                        projects: space.projects ?? [],
-                        openDocument: { doc in
-                            Keyboard.dismiss()
-                            open.looking = Looking(on: Where(thread: open.thread, panel: doc.panel), name: doc.name)
-                        },
-                        openProject: { project in
-                            Keyboard.dismiss()
-                            openProject(project)
-                        }
-                    )
-                    .padding(.horizontal, aroundARow)
-                    .padding(.top, 4)
-                    .padding(.bottom, 6)
-                }
-                ForEach(shown?.panels ?? []) { its in
-                    ListRow(
-                        icon: its.icon, name: its.name, about: its.about, note: its.says, counts: its.counts,
-                        hasFailed: its.failed
-                    ) { open.looking = Looking(on: Where(thread: open.thread, panel: its.panel), name: its.name) }
-                }
-                if let allArtifacts = shown?.artifacts, !allArtifacts.isEmpty {
-                    let archivedCount = shown?.archivedArtifactsCount ?? allArtifacts.filter { $0.archived == true }.count
-                    let artifacts = showArchivedArtifacts ? allArtifacts : allArtifacts.filter { $0.archived != true }
-                    HStack(alignment: .center, spacing: 8) {
-                        Text("Artifacts")
-                            .font(.label)
-                            .foregroundStyle(look.quiet)
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: 8)
-                        if archivedCount > 0 {
-                            Button {
-                                showArchivedArtifacts.toggle()
-                            } label: {
-                                Text(showArchivedArtifacts ? "Hide archived" : "Show archived (\(archivedCount))")
-                                    .font(.label)
-                                    .foregroundStyle(look.quiet)
-                                    .padding(.horizontal, 4)
-                                    .holdsText(Size.row)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(Press())
-                        }
+            OverviewScroll(spacing: OverviewLayout.betweenSections, says: shown?.says, isLoading: shown?.isLoading == true) {
+                if let shown {
+                    if let all = shown.subthreads { subthreads(all) }
+                    if let all = shown.artifacts, !all.isEmpty {
+                        ArtifactsSection(all: all, most: Self.mostArtifacts, open: $open)
                     }
-                    .padding(.horizontal, aroundARow)
-                    .padding(.top, archivedCount > 0 ? 6 : 18)
-                    .padding(.bottom, archivedCount > 0 ? 0 : 4)
-                    if !artifacts.isEmpty {
-                        VStack(spacing: 8) {
-                            ForEach(artifacts) { item in
-                                let isArchived = item.archived == true
-                                let ver = item.version.map { "v\($0)" } ?? ""
-                                let subtitle = [isArchived ? "Archived" : "", item.scope, ver, item.when]
-                                    .filter { !$0.isEmpty }
-                                    .joined(separator: " · ")
-                                Button {
-                                    open.path.append(.artifact(id: item.id, name: item.name))
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Icon(name: item.icon, size: 16)
-                                            .foregroundStyle(look.text)
-                                            .frame(width: 34, height: 34)
-                                            .background(look.panel, in: RoundedRectangle(cornerRadius: Rounded.control))
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(item.name)
-                                                .font(.sans(Size.control, .medium))
-                                                .foregroundStyle(look.text)
-                                                .lineLimit(1)
-                                            Text((item.hasErrors && !isArchived) ? "Error · \(subtitle)" : subtitle)
-                                                .font(.label)
-                                                .foregroundStyle((item.hasErrors && !isArchived) ? look.failed : look.quiet)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer(minLength: 0)
-                                        Icon(name: "chevron-right", size: 14)
-                                            .foregroundStyle(look.faint)
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 9)
-                                    .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.control))
-                                    .opacity(isArchived ? 0.65 : 1)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(Press())
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 6)
-                    }
-                }
-                if let subthreads = shown?.subthreads {
-                    heading("Subthreads")
-                    ForEach(subthreads.rows) { row in
-                        let turnIndex = workingSubs.firstIndex(of: row.thread) ?? 0
-                        SubthreadPanelRow(row: row, turnIndex: turnIndex, turnCount: subTurnCount) {
-                            Keyboard.dismiss()
-                            openThread(row.thread)
-                        }
-                    }
-                    if let all = subthreads.all {
-                        ListRow(icon: "list", name: all, isQuiet: true, hasChevron: true) {
-                            open.typed = ""
-                            open.path = [.subthreads]
-                        }
-                    }
-                }
-                if let shown, !shown.live.isEmpty || !shown.things.isEmpty {
-                    heading(shown.from)
-                    ForEach(shown.live + shown.things) { ThingRow(thing: $0, open: $open) }
-                }
-                if let all = shown?.all {
-                    ListRow(icon: "list", name: all, isNew: shown?.allHasNews == true, isQuiet: true, hasChevron: true) {
-                        open.typed = ""
-                        open.path = [.all]
-                    }
-                }
-                if let space = shown?.space {
-                    heading("About this Space")
-                    ForEach(space.facts) { SpaceFactRow(name: $0.name, says: $0.says) }
-                    Text(space.note)
-                        .font(.label)
-                        .foregroundStyle(look.quiet)
-                        .padding(.horizontal, aroundARow)
-                        .padding(.top, 8)
+                    if !shown.panels.isEmpty { tools(shown.panels) }
+                    if let space = shown.space { documents(of: space) }
+                    if !shown.live.isEmpty || !shown.things.isEmpty || shown.all != nil { things(shown) }
+                    if let context = shown.context { ContextCard(context: context) }
+                    if let space = shown.space { about(space) }
                 }
             }
         }
         .background(look.ink)
-        .onChange(of: open.thread) { _, _ in showArchivedArtifacts = false }
+        .onChange(of: open.thread) { _, _ in open.showsArchived = false }
     }
 
-    private func heading(_ title: String) -> some View {
-        Text(title)
-            .font(.label)
-            .foregroundStyle(look.quiet)
-            .accessibilityAddTraits(.isHeader)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, aroundARow)
-            .padding(.top, 18)
-            .padding(.bottom, 4)
+    private func subthreads(_ all: SubthreadsSection) -> some View {
+        let working = all.rows.filter { $0.state == .working && $0.working }.map(\.thread)
+        return OverviewSection(title: "Subthreads", count: all.total) {
+            ForEach(all.rows) { row in
+                SubthreadPanelRow(
+                    row: row, turnIndex: working.firstIndex(of: row.thread) ?? 0, turnCount: max(working.count, 1)
+                ) {
+                    Keyboard.dismiss()
+                    openThread(row.thread)
+                }
+            }
+            if let name = all.all {
+                OverviewRow(icon: "list", name: name, isQuiet: true) {
+                    open.typed = ""
+                    open.path = [.subthreads]
+                }
+            }
+        }
+    }
+
+    private func tools(_ panels: [Overview.Place]) -> some View {
+        OverviewSection(title: "Tools") {
+            ForEach(panels) { its in
+                OverviewRow(
+                    icon: its.icon, name: its.name, about: its.about, note: its.says, counts: its.counts,
+                    hasFailed: its.failed
+                ) { looks(at: its.panel, name: its.name) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func documents(of space: Overview.Space) -> some View {
+        let label = gateway.canOperate ? space.newThread : nil
+        if !(space.documents ?? []).isEmpty || label != nil {
+            OverviewSection(title: "Space") {
+                ForEach(space.documents ?? []) { document in
+                    SpaceDocumentRow(document: document) { looks(at: document.panel, name: document.name) }
+                }
+                if let label { NewThreadRow(label: label, projects: space.projects ?? [], open: starts) }
+            }
+        }
+    }
+
+    private func things(_ shown: Overview) -> some View {
+        OverviewSection(title: shown.from) {
+            ForEach(shown.live + shown.things) { ThingRow(thing: $0, open: $open) }
+            if let all = shown.all {
+                OverviewRow(icon: "list", name: all, isNew: shown.allHasNews, isQuiet: true) {
+                    open.typed = ""
+                    open.path = [.all]
+                }
+            }
+        }
+    }
+
+    private func about(_ space: Overview.Space) -> some View {
+        OverviewSection(title: "About this Space") {
+            ForEach(space.facts) { SpaceFactRow(name: $0.name, says: $0.says) }
+            Text(space.note)
+                .font(.label)
+                .foregroundStyle(look.quiet)
+                .padding(OverviewLayout.inset)
+        }
+    }
+
+    private func looks(at panel: String, name: String) {
+        Keyboard.dismiss()
+        open.looking = Looking(on: Where(thread: open.thread, panel: panel), name: name)
+    }
+
+    private func starts(_ project: String) {
+        Keyboard.dismiss()
+        openProject(project)
+    }
+}
+
+private struct ArtifactsSection: View {
+    let all: [Overview.ListedArtifact]
+    let most: Int
+    @Binding var open: OpenPanel
+
+    var body: some View {
+        let archived = all.filter { $0.archived == true }.count
+        let listed = open.showsArchived ? all : all.filter { $0.archived != true }
+        VStack(alignment: .leading, spacing: OverviewLayout.underHeading) {
+            if archived > 0 {
+                ArtifactsHeading(count: listed.count, archived: archived, showsArchived: $open.showsArchived)
+            } else {
+                OverviewHeading(title: "Artifacts", count: listed.count)
+            }
+            if !listed.isEmpty {
+                OverviewCard {
+                    ForEach(listed.prefix(most)) { artifact in
+                        ArtifactRow(artifact: artifact) { open.path.append(.artifact(id: artifact.id, name: artifact.name)) }
+                    }
+                    if listed.count > most {
+                        OverviewRow(icon: "list", name: "All \(listed.count)", isQuiet: true) { open.path = [.artifacts] }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct ArtifactsHeading: View {
+    let count: Int
+    let archived: Int
+    @Binding var showsArchived: Bool
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            OverviewHeading(title: "Artifacts", count: count > 0 ? count : nil)
+            ArchivedToggle(count: archived, isOn: $showsArchived)
+        }
+        .padding(.top, -OverviewLayout.top)
     }
 }
 
@@ -175,10 +159,18 @@ private struct ContextCard: View {
     var body: some View {
         let level = context.isHigh ? look.text : look.quiet
         VStack(alignment: .leading, spacing: 6) {
-            BesideOrBelow(spacing: 8) {
-                Text("Context").font(.control).foregroundStyle(look.text)
-            } second: {
-                Text(context.says).font(.control).foregroundStyle(level).fixedSize()
+            let name = Text("Context").font(.control).foregroundStyle(look.text)
+            let says = Text(context.says).font(.control).monospacedDigit().foregroundStyle(level)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    name
+                    Spacer(minLength: 0)
+                    says
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    name
+                    says
+                }
             }
             if let share = context.share {
                 HatchMeter(percent: share * 100, colour: level)
@@ -186,12 +178,38 @@ private struct ContextCard: View {
                     .animation(Motion.usual, value: share)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 14)
-        .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
+        .padding(OverviewLayout.inset)
+        .inOverviewCard(isFirst: true, isLast: true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Context, \(context.says)")
+    }
+}
+
+struct AllArtifactsPage: View {
+    @Binding var open: OpenPanel
+    let buttons: PanelButtons
+    let back: () -> Void
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let all = gateway.looks.overview(of: open.thread)?.artifacts ?? []
+        let archived = all.filter { $0.archived == true }.count
+        let listed = open.showsArchived ? all : all.filter { $0.archived != true }
+        VStack(spacing: 0) {
+            PanelHeader(title: "Artifacts", back: back) { buttons }
+            OverviewScroll(says: nil, isLoading: false) {
+                if archived > 0 {
+                    ArtifactsHeading(count: listed.count, archived: archived, showsArchived: $open.showsArchived)
+                        .padding(.bottom, OverviewLayout.underHeading)
+                }
+                ForEach(listed) { artifact in
+                    ArtifactRow(artifact: artifact) { open.path.append(.artifact(id: artifact.id, name: artifact.name)) }
+                        .inOverviewCard(isFirst: artifact.id == listed.first?.id, isLast: artifact.id == listed.last?.id)
+                }
+            }
+        }
+        .background(look.ink)
     }
 }
 
@@ -216,32 +234,21 @@ struct AllSubthreadsPage: View {
         VStack(spacing: 0) {
             PanelHeader(title: "Subthreads", back: back) { buttons }
             FilterField(words: shown?.search ?? "Search subthreads", typed: $open.typed, hasIcon: true)
-                .padding(.horizontal, 10)
-                .padding(.top, 10)
-                .padding(.bottom, 4)
-            RowsOfAList(says: shown?.says, isLoading: false) {
+                .inOverviewColumn()
+            OverviewScroll(says: shown?.says, isLoading: false) {
                 ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
-                    HStack {
-                        Text(group.name)
-                            .font(.label)
-                            .foregroundStyle(look.quiet)
-                        Spacer()
-                        Text("\(group.count)")
-                            .font(.note)
-                            .monospacedDigit()
-                            .foregroundStyle(look.faint)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, aroundARow)
-                    .padding(.top, index == 0 ? 10 : 18)
-                    .padding(.bottom, 4)
+                    OverviewHeading(title: group.name, count: group.count)
+                        .padding(.top, index == 0 ? 0 : OverviewLayout.betweenSections)
+                        .padding(.bottom, OverviewLayout.underHeading)
                     ForEach(group.rows) { row in
                         let turnIndex = workingIds.firstIndex(of: row.thread) ?? 0
                         SubthreadPanelRow(row: row, turnIndex: turnIndex, turnCount: turnCount) {
                             Keyboard.dismiss()
                             openThread(row.thread)
                         }
+                        .inOverviewCard(
+                            isFirst: row.thread == group.rows.first?.thread, isLast: row.thread == group.rows.last?.thread
+                        )
                         .onScrollVisibilityChange(threshold: 0.25) { visible in
                             if visible {
                                 visibleRows.insert(row.thread)
@@ -275,12 +282,11 @@ struct AllThingsPage: View {
         VStack(spacing: 0) {
             PanelHeader(title: shown?.from ?? gateway.looks.overview(of: open.thread)?.from ?? "", back: back) { buttons }
             FilterField(words: shown?.search ?? "Search", typed: $open.typed, hasIcon: true)
-                .padding(.horizontal, 10)
-                .padding(.top, 10)
-                .padding(.bottom, 4)
-            RowsOfAList(says: shown?.says, isLoading: shown?.isLoading == true) {
+                .inOverviewColumn()
+            OverviewScroll(says: shown?.says, isLoading: shown?.isLoading == true) {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { at, thing in
                     ThingRow(thing: thing, open: $open)
+                        .inOverviewCard(isFirst: at == 0, isLast: at == rows.count - 1)
                         .onAppear { if at >= shown?.asksFrom ?? 0 { reachesOlder() } }
                 }
             }
@@ -351,120 +357,71 @@ struct DrawnThing: View {
     }
 }
 
-private struct RowsOfAList<Rows: View>: View {
-    let says: String?
-    let isLoading: Bool
-    @ViewBuilder let rows: Rows
+private struct SpaceDocumentRow: View {
+    let document: Overview.SpaceDocument
+    let action: () -> Void
     @Environment(\.look) private var look
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                rows
-                if let says {
-                    Text(says)
-                        .font(.control)
-                        .foregroundStyle(look.quiet)
-                        .padding(.horizontal, aroundARow)
-                        .padding(.vertical, 14)
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: OverviewLayout.iconGap) {
+                    Icon(name: document.icon).foregroundStyle(look.quiet).frame(width: Size.markColumn)
+                    Text(document.name)
+                        .font(.sans(Size.body, .medium))
+                        .foregroundStyle(look.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    OverviewChevron()
                 }
-                if isLoading { ProgressView().frame(maxWidth: .infinity, minHeight: ListRow.height) }
+                VStack(alignment: .leading, spacing: 4) {
+                    if let blocks = document.blocks, !blocks.isEmpty {
+                        CompactMarkdownPreview(blocks: blocks, truncated: document.truncated)
+                    }
+                    if let message = document.message { words(message, .label, look.quiet) }
+                    if let note = document.note { words(note, .note, look.faint) }
+                }
+                .padding(.leading, Size.markColumn + OverviewLayout.iconGap)
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 8)
-            .padding(.bottom, 20)
+            .padding(.horizontal, OverviewLayout.inset)
+            .padding(.vertical, 10)
+            .holdsText(OverviewLayout.row)
+            .contentShape(Rectangle())
         }
-        .scrollDismissesKeyboard(.interactively)
+        .buttonStyle(Press())
+        .accessibilityElement(children: .combine)
+        .named(document.name)
+    }
+
+    private func words(_ words: String, _ lettering: Lettering, _ colour: Color) -> some View {
+        Text(words)
+            .font(lettering)
+            .foregroundStyle(colour)
+            .lineLimitIfUsual(2)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-private struct SpaceOverviewCard: View {
-    let documents: [Overview.SpaceDocument]
+private struct NewThreadRow: View {
+    let label: String
     let projects: [Overview.SpaceProject]
-    let openDocument: (Overview.SpaceDocument) -> Void
-    let openProject: (String) -> Void
-    @Environment(\.look) private var look
+    let open: (String) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(documents.enumerated()), id: \.element.id) { index, doc in
-                if index > 0 {
-                    Rectangle()
-                        .fill(look.line)
-                        .frame(height: 1)
+        if projects.count == 1, let project = projects.first {
+            OverviewRow(icon: "plus", name: label) { open(project.id) }
+        } else {
+            Menu {
+                ForEach(projects) { project in
+                    Button(project.name) { open(project.id) }.named("Project: \(project.name)")
                 }
-                Button { openDocument(doc) } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            Icon(name: doc.icon, size: 15)
-                                .foregroundStyle(look.quiet)
-                            Text(doc.name)
-                                .font(.sans(Size.control, .medium))
-                                .foregroundStyle(look.text)
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            Icon(name: "chevron-right", size: 14)
-                                .foregroundStyle(look.faint)
-                        }
-                        if let blocks = doc.blocks, !blocks.isEmpty {
-                            CompactMarkdownPreview(blocks: blocks, truncated: doc.truncated)
-                        } else if let message = doc.message, !message.isEmpty {
-                            Text(message)
-                                .font(.label)
-                                .foregroundStyle(look.faint)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 11)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(Press())
-                .accessibilityElement(children: .combine)
-                .named(doc.name)
+            } label: {
+                OverviewRowLabel(icon: "plus", name: label)
             }
-            if !projects.isEmpty {
-                if !documents.isEmpty {
-                    Rectangle()
-                        .fill(look.line)
-                        .frame(height: 1)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Projects")
-                        .font(.note)
-                        .foregroundStyle(look.faint)
-                        .accessibilityAddTraits(.isHeader)
-                    Wrapping(gap: 8) {
-                        ForEach(projects) { project in
-                            Button { openProject(project.id) } label: {
-                                HStack(spacing: 6) {
-                                    ProjectIconView(icon: project.projectIcon, size: 16)
-                                    Text(project.name)
-                                        .font(.control)
-                                        .foregroundStyle(look.text)
-                                        .lineLimit(1)
-                                }
-                                .padding(.horizontal, 10)
-                                .holdsText(38)
-                                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(Press())
-                            .accessibilityLabel("Project: \(project.name)")
-                            .accessibilityHint("Starts a new thread in \(project.name)")
-                            .named("Project: \(project.name)")
-                        }
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-            }
+            .buttonStyle(Press())
+            .accessibilityLabel(label)
+            .named(label)
         }
-        .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
-        .clipShape(RoundedRectangle(cornerRadius: Rounded.card))
     }
 }
 
@@ -477,10 +434,9 @@ private struct SpaceFactRow: View {
         BesideOrBelow(alignment: .firstTextBaseline, spacing: 12) {
             Text(name).font(.reading).foregroundStyle(look.quiet)
         } second: {
-            Text(says).font(.reading).foregroundStyle(look.text).multilineTextAlignment(.trailing)
+            Text(says).font(.reading).foregroundStyle(look.text)
         }
-        .padding(.horizontal, aroundARow)
-        .padding(.vertical, 6)
+        .padding(OverviewLayout.inset)
         .accessibilityElement(children: .combine)
     }
 }
@@ -491,134 +447,15 @@ private struct ThingRow: View {
     @Environment(Gateway.self) private var gateway
 
     var body: some View {
-        ListRow(icon: thing.icon, name: thing.name, about: thing.about, note: thing.when, isNew: thing.isNew) {
+        OverviewRow(icon: thing.icon, name: thing.name, about: thing.about, note: thing.when, isNew: thing.isNew) {
             Keyboard.dismiss()
             if let url = thing.opens?.url {
                 gateway.tell(["ask": "open_page", "thread": open.thread, "url": url])
+            } else if let path = thing.opens?.file {
+                gateway.tell(["ask": "open_file", "thread": open.thread, "path": path])
             } else if let page = thing.page {
                 open.path.append(page)
             }
         }
-    }
-}
-
-private struct SubthreadPanelRow: View {
-    let row: SubthreadRowItem
-    let turnIndex: Int
-    let turnCount: Int
-    let action: () -> Void
-    @Environment(\.look) private var look
-
-    private var asks: String? {
-        guard row.group == "needs_you", let asks = row.asks, !asks.isEmpty else { return nil }
-        return asks
-    }
-
-    private var isDone: Bool { row.group == "done" }
-
-    private var said: String {
-        [row.title, asks ?? "", row.says, row.age].filter { !$0.isEmpty }.joined(separator: ", ")
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(alignment: asks != nil ? .top : .center, spacing: 10) {
-                StateMark(
-                    state: row.state,
-                    working: row.working,
-                    turnIndex: turnIndex,
-                    turnCount: turnCount,
-                    boxSize: Size.markColumn
-                )
-                .padding(.top, asks != nil ? 2 : 0)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title)
-                        .font(.sans(Size.body, isDone ? .regular : .medium))
-                        .foregroundStyle(isDone ? look.quiet : look.text)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if let asks {
-                        Text(asks)
-                            .font(.label)
-                            .foregroundStyle(look.quiet)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                if row.pr != nil || !row.age.isEmpty {
-                    HStack(spacing: 4) {
-                        if let pr = row.pr { PullRequestIcon(pr: pr) }
-                        if !row.age.isEmpty {
-                            Text(row.age)
-                                .font(.note)
-                                .monospacedDigit()
-                                .foregroundStyle(look.faint)
-                                .lineLimit(1)
-                        }
-                    }
-                    .fixedSize()
-                    .padding(.top, asks != nil ? 3 : 0)
-                }
-            }
-            .padding(.horizontal, aroundARow)
-            .padding(.vertical, asks != nil ? 10 : 0)
-            .holdsText(ListRow.height)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(Press())
-        .accessibilityLabel(said)
-        .named(row.title)
-    }
-}
-
-private struct ListRow: View {
-    static let height: CGFloat = 48
-
-    let icon: String
-    let name: String
-    var about = ""
-    var note = ""
-    var counts: [Int]?
-    var isNew = false
-    var hasFailed = false
-    var isQuiet = false
-    var hasChevron = false
-    let action: () -> Void
-    @Environment(\.look) private var look
-
-    private var says: String {
-        let changed = counts.map { "\($0[0]) added, \($0[1]) removed" }
-        let all = [name, about, hasFailed ? "Failed" : "", isNew ? "New" : "", note, changed ?? ""]
-        return all.filter { !$0.isEmpty }.joined(separator: ", ")
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Icon(name: icon, size: Size.iconAlone).foregroundStyle(look.quiet)
-                BesideOrBelow(spacing: 12, isApart: false) {
-                    Text(name).font(.reading).foregroundStyle(isQuiet ? look.quiet : look.text).lineLimitIfUsual()
-                } second: {
-                    if !about.isEmpty { Text(about).font(.label).foregroundStyle(look.quiet).lineLimitIfUsual() }
-                }
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 12) {
-                    if hasFailed { Circle().fill(look.failed).frame(width: 8, height: 8) }
-                    if isNew { Circle().fill(look.news).frame(width: 8, height: 8) }
-                    if !note.isEmpty { Text(note).font(.note).foregroundStyle(look.faint).lineLimit(1) }
-                    if let counts { Counts(of: counts).font(.mono(Size.note)) }
-                    if hasChevron { Icon(name: "chevron-right", size: 16).foregroundStyle(look.faint) }
-                }
-                .fixedSize()
-            }
-            .padding(.horizontal, aroundARow)
-            .holdsText(Self.height)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(Press())
-        .accessibilityLabel(says)
-        .named(name)
     }
 }

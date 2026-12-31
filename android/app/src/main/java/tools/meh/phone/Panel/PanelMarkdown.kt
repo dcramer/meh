@@ -19,12 +19,15 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as ComposeSize
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -182,12 +185,11 @@ private class OverflowState(var overflows: Boolean)
 
 @Composable
 fun CompactMarkdownPreview(gateway: Gateway, blocks: JSONArray, truncated: Boolean) {
-    val parsed = remember(blocks) { parseBlockArray(blocks) }
+    val parsed = remember(blocks) { parseBlockArray(blocks).filter { it != MarkdownBlock.Rule } }
     if (parsed.isEmpty()) return
-    val look = LocalLook.current
-    val maxHeight = 96.dp.grown
+    val maxHeight = 36.dp.grown
+    val fade = 12.dp.grown
     val overflow = remember(parsed, truncated) { OverflowState(truncated) }
-    val fadeColors = remember(look.raise) { listOf(look.raise.copy(alpha = 0f), look.raise) }
     Layout(
         content = {
             MarkdownBlocks(gateway, parsed, listDepth = 0, muted = true, compact = true, preview = true)
@@ -195,21 +197,13 @@ fun CompactMarkdownPreview(gateway: Gateway, blocks: JSONArray, truncated: Boole
         modifier = Modifier
             .fillMaxWidth()
             .clipToBounds()
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
                 drawContent()
-                if (overflow.overflows && size.height > 0f) {
-                    val fadeHeight = 28.dp.toPx().coerceAtMost(size.height)
-                    val top = size.height - fadeHeight
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = fadeColors,
-                            startY = top,
-                            endY = size.height
-                        ),
-                        topLeft = Offset(0f, top),
-                        size = ComposeSize(size.width, fadeHeight)
-                    )
-                }
+                if (overflow.overflows) drawRect(
+                    Brush.verticalGradient(listOf(Color.Black, Color.Transparent), size.height - fade.toPx(), size.height),
+                    blendMode = BlendMode.DstIn
+                )
             }
     ) { measurables, constraints ->
         val maxHeightPx = maxHeight.roundToPx()
@@ -242,14 +236,7 @@ private fun MarkdownBlocks(
 }
 
 private fun betweenBlocks(before: MarkdownBlock, next: MarkdownBlock, compact: Boolean, preview: Boolean): Dp {
-    if (preview) {
-        return when {
-            next is MarkdownBlock.Heading -> 6.dp
-            before is MarkdownBlock.Heading -> 3.dp
-            before is MarkdownBlock.Rule || next is MarkdownBlock.Rule -> 6.dp
-            else -> 4.dp
-        }
-    }
+    if (preview) return 1.dp
     return when {
         next is MarkdownBlock.Heading -> if (next.level <= 2) 18.dp else 14.dp
         before is MarkdownBlock.Heading -> 6.dp
@@ -271,14 +258,11 @@ private fun MarkdownBlockView(
     when (block) {
         is MarkdownBlock.Heading -> {
             if (preview) {
-                val size = if (block.level == 1) Size.control else Size.label
-                val lineHeight = if (block.level == 1) 19.sp else 18.sp
-                val color = if (block.level == 1) look.text else look.quiet
                 Text(
-                    text = buildRuns(gateway, block.runs, size, FontWeight.SemiBold, color, look, preview = true),
+                    text = buildRuns(gateway, block.runs, Size.label, FontWeight.Normal, look.quiet, look, preview = true),
                     modifier = Modifier.fillMaxWidth(),
-                    style = Type.sans(size, FontWeight.SemiBold).copy(lineHeight = lineHeight),
-                    color = color
+                    style = Type.label.copy(lineHeight = 18.sp),
+                    color = look.quiet
                 )
             } else {
                 val size = when (block.level) {
@@ -322,7 +306,7 @@ private fun MarkdownBlockView(
         is MarkdownBlock.ListBlock -> {
             Column(
                 Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(if (preview) 3.dp else if (listDepth == 0) 6.dp else 4.dp)
+                verticalArrangement = Arrangement.spacedBy(if (preview) 1.dp else if (listDepth == 0) 6.dp else 4.dp)
             ) {
                 block.items.forEachIndexed { index, item ->
                     MarkdownListItemView(
@@ -443,18 +427,7 @@ private fun TaskBox(checked: Boolean, size: Dp = 15.dp, modifier: Modifier = Mod
 private fun MarkdownCodeBlock(lang: String?, text: String, preview: Boolean) {
     val look = LocalLook.current
     if (preview) {
-        Box(
-            Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(Rounded.small))
-                .background(look.raise2)
-                .padding(horizontal = 8.dp, vertical = 6.dp)
-        ) {
-            Text(
-                text = text,
-                style = Type.mono(Size.note).copy(lineHeight = 16.sp),
-                color = look.quiet
-            )
-        }
+        Text(text, Modifier.fillMaxWidth(), style = Type.mono(Size.note).copy(lineHeight = 18.sp), color = look.quiet)
         return
     }
     Column(
@@ -495,45 +468,16 @@ private fun MarkdownTableView(gateway: Gateway, table: MarkdownBlock.Table, prev
     if (cols == 0) return
 
     if (preview) {
-        val headStyle = Type.sans(Size.note, FontWeight.SemiBold)
-        val cellStyle = Type.note
-        Column(
-            Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(Rounded.small))
-                .background(look.raise2)
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                table.head.forEachIndexed { col, runs ->
-                    val align = table.align.getOrElse(col) { TextAlign.Start }
-                    Text(
-                        text = buildRuns(gateway, runs, Size.note, FontWeight.SemiBold, look.quiet, look, preview = true),
-                        modifier = Modifier.weight(1f),
-                        style = headStyle,
-                        color = look.quiet,
-                        textAlign = align
-                    )
-                }
-            }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(look.line))
-            table.rows.forEachIndexed { rowIndex, row ->
-                if (rowIndex > 0) {
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(look.line.copy(alpha = 0.6f)))
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            for (row in listOf(table.head) + table.rows) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEachIndexed { col, runs ->
-                        val align = table.align.getOrElse(col) { TextAlign.Start }
                         Text(
-                            text = buildRuns(gateway, runs, Size.note, FontWeight.Normal, look.quiet, look, preview = true),
+                            text = buildRuns(gateway, runs, Size.label, FontWeight.Normal, look.quiet, look, preview = true),
                             modifier = Modifier.weight(1f),
-                            style = cellStyle,
+                            style = Type.label.copy(lineHeight = 18.sp),
                             color = look.quiet,
-                            textAlign = align
+                            textAlign = table.align.getOrElse(col) { TextAlign.Start }
                         )
                     }
                 }
@@ -647,7 +591,7 @@ private fun buildRuns(
             fontWeight = weight,
             fontStyle = italic,
             fontFamily = if (run.code) Face.mono else Face.sans,
-            background = if (run.code) (if (preview) look.raise2 else look.raise) else Color.Unspecified,
+            background = if (run.code && !preview) look.raise else Color.Unspecified,
             textDecoration = decoration
         )
         val url = if (preview) null else run.link

@@ -758,6 +758,44 @@ fn the_details_say_what_its_linked_to_and_where_to_manage_it() {
 }
 
 #[test]
+fn only_the_main_thread_of_a_space_shows_whats_of_the_space() {
+    let mut its = visit();
+    let main = its.space("Launch");
+    let (space, _) = meh_client::spaces::of_thread(&its.index, main).expect("a space");
+    let is_child = |listed: &meh_link::api::Listed| listed.summary.parent == Some(main);
+    let mut index = its.index.clone();
+    let mut threads = index.threads.iter_mut();
+    let (&child, listed) = threads.find(|(_, its)| is_child(its)).expect("a child");
+    listed.target = meh_proto::thread::ThreadTarget::Space(space);
+    its.told(index);
+    its.ask(json!({"ask": "list", "thread": child}));
+    let said = its.until(|said| said["heard"] == "overview" && said["thread"] == json!(child));
+    assert_eq!(said["space"], Value::Null);
+    let panels = said["panels"].as_array().expect("panels");
+    let is_of_space = |row: &Value| row["panel"].as_str().unwrap().starts_with("space/");
+    assert!(!panels.iter().any(is_of_space), "{panels:?}");
+}
+
+#[test]
+fn a_new_thread_names_the_project_if_theres_just_one() {
+    let mut its = visit();
+    let label = |its: &mut Visit, name| its.overview(name)["space"]["new_thread"].clone();
+    assert_eq!(label(&mut its, "Launch"), "New thread in…");
+    assert_eq!(label(&mut its, "Home"), Value::Null);
+    let mut index = its.index.clone();
+    let mut spaces = index.spaces.values_mut();
+    let launch = spaces.find(|its| its.name == "Launch").expect("a space");
+    launch.linked_projects.pop_last();
+    its.told(index);
+    let said = its.overview("Launch");
+    let project = said["space"]["projects"][0]["name"].as_str().unwrap();
+    assert_eq!(
+        said["space"]["new_thread"],
+        format!("New thread in {project}")
+    );
+}
+
+#[test]
 fn space_overview_includes_brief_and_memory_previews() {
     let mut its = visit();
     let home = its.overview_until("Home", |said| {

@@ -75,6 +75,8 @@ data class PanelAt(
     val one: JSONObject? = null,
     val isAll: Boolean = false,
     val isSubthreads: Boolean = false,
+    val isArtifacts: Boolean = false,
+    val showsArchived: Boolean = false,
     val typed: String = "",
     val atLeast: Int = 0
 ) {
@@ -82,6 +84,8 @@ data class PanelAt(
         "one" to one,
         "is_all" to isAll,
         "is_subthreads" to isSubthreads,
+        "is_artifacts" to isArtifacts,
+        "shows_archived" to showsArchived,
         "typed" to typed,
         "at_least" to atLeast
     ).toString()
@@ -93,6 +97,8 @@ data class PanelAt(
                 saved.obj("one"),
                 saved.bool("is_all"),
                 saved.bool("is_subthreads"),
+                saved.bool("is_artifacts"),
+                saved.bool("shows_archived"),
                 saved.str("typed"),
                 saved.optInt("at_least")
             )
@@ -140,6 +146,7 @@ class Trail(initial: Place, drawer: Boolean) {
             val one = panel?.one ?: return when {
                 panel?.isAll == true -> "all"
                 panel?.isSubthreads == true -> "subthreads"
+                panel?.isArtifacts == true -> "artifacts"
                 else -> "list"
             }
             return looking?.run { "look ${now.number}" } ?: one.toString()
@@ -188,16 +195,27 @@ class Trail(initial: Place, drawer: Boolean) {
         page = from
     }
 
-    fun lists() = shows(PanelAt())
+    fun lists() = shows(listing())
+
+    private fun listing() = PanelAt(showsArchived = panel?.showsArchived == true)
 
     fun listsAll() {
         allAt = LazyListState()
-        shows(PanelAt(isAll = true))
+        shows(listing().copy(isAll = true))
     }
 
     fun listsSubthreads() {
         allAt = LazyListState()
-        shows(PanelAt(isSubthreads = true))
+        shows(listing().copy(isSubthreads = true))
+    }
+
+    fun listsArtifacts() {
+        allAt = LazyListState()
+        shows(listing().copy(isArtifacts = true))
+    }
+
+    fun togglesArchived() {
+        panel = panel?.let { it.copy(showsArchived = !it.showsArchived) }
     }
 
     fun finds(typed: String) {
@@ -225,7 +243,7 @@ class Trail(initial: Place, drawer: Boolean) {
         when {
             before != null -> looking = before
             now.one != null -> shows(now.copy(one = null))
-            now.isAll || now.isSubthreads -> lists()
+            now.isAll || now.isSubthreads || now.isArtifacts -> lists()
             else -> closePanel()
         }
     }

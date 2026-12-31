@@ -505,6 +505,10 @@ pub enum Ask {
         thread: ThreadId,
         url: String,
     },
+    OpenFile {
+        thread: ThreadId,
+        path: String,
+    },
     PinPage {
         extension: ExtensionId,
         #[serde(default)]
@@ -731,6 +735,7 @@ impl Ask {
             | Self::Open { .. }
             | Self::OpenLink { .. }
             | Self::OpenPage { .. }
+            | Self::OpenFile { .. }
             | Self::OpenThing(_)
             | Self::Close
             | Self::Picture { .. }

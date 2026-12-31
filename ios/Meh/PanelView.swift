@@ -3,6 +3,7 @@ import SwiftUI
 enum PanelPage: Hashable, Sendable {
     case all
     case subthreads
+    case artifacts
     case screen(ScreenRef, title: String)
     case thing(Thing)
     case artifact(id: String, name: String)
@@ -27,6 +28,7 @@ struct OpenPanel: Equatable, Sendable {
         didSet { if typed != oldValue { atLeast = 0 } }
     }
     var atLeast = 0
+    var showsArchived = false
 
     init(thread: String, page: PanelPage? = nil, looking: Looking? = nil) {
         (self.thread, others, self.looking) = (thread, page.map { [$0] } ?? [], looking)
@@ -51,7 +53,7 @@ struct OpenPanel: Equatable, Sendable {
         case .screen: .screen
         case .thing(let thing): .thing(thread: thread, at: thing.at)
         case .artifact: .screen
-        case .look, nil: .list(thread: thread, words: nil, atLeast: 0, subthreads: false)
+        case .artifacts, .look, nil: .list(thread: thread, words: nil, atLeast: 0, subthreads: false)
         }
     }
 
@@ -101,11 +103,12 @@ struct PanelHeader<Buttons: View>: View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 if let back { IconButton(icon: "chevron-left", name: hasSideButtons ? "Up" : "Back", action: back) }
-                titles.padding(.leading, back == nil ? 8 : 0)
+                titles
                 Spacer(minLength: 8)
                 buttons
             }
-            .padding(.horizontal, 10)
+            .padding(.leading, back == nil ? Layout.margin : Layout.margin - IconButton.around)
+            .padding(.trailing, Layout.margin - IconButton.around)
             .onTopLine(height: hasSideButtons ? 42 : Size.bar)
             if !hasSideButtons { Rectangle().fill(look.line).frame(height: 1) }
         }
@@ -213,6 +216,8 @@ private struct PanelPages: View {
             AllThingsPage(open: $open, buttons: buttons, back: back)
         case .subthreads:
             AllSubthreadsPage(open: $open, buttons: buttons, back: back, openThread: openThread)
+        case .artifacts:
+            AllArtifactsPage(open: $open, buttons: buttons, back: back)
         case .screen(let screen, let title):
             LivePane(thread: open.thread, screen: screen, name: title, showMessage: showMessage, back: back) { buttons }
                 .id(screen)

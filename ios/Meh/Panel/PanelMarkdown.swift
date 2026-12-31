@@ -161,37 +161,32 @@ struct PanelMarkdownView: View {
 }
 
 struct CompactMarkdownPreview: View {
-    private static let baseMaxHeight: CGFloat = 96
-    private static let fadeHeight: CGFloat = 28
+    private static let baseMaxHeight: CGFloat = 36
+    private static let fadeHeight: CGFloat = 12
 
     let blocks: [MarkdownBlock]
     let truncated: Bool
     @State private var contentHeight: CGFloat = 0
-    @Environment(\.look) private var look
     @Environment(\.textScale) private var scale
 
     private var maxHeight: CGFloat { scale.holds(Self.baseMaxHeight) }
     private var overflows: Bool { truncated || contentHeight > maxHeight + 1 }
 
     var body: some View {
-        let visible = blocks.filter { $0 != .unsupported }
+        let visible = blocks.filter { $0 != .unsupported && $0 != .rule }
         if !visible.isEmpty {
             MarkdownBlocksView(blocks: visible, listDepth: 0, muted: true, compact: true, preview: true)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { contentHeight = $0 }
                 .frame(maxWidth: .infinity, maxHeight: maxHeight, alignment: .topLeading)
-                .overlay(alignment: .bottom) {
-                    if overflows {
-                        LinearGradient(
-                            colors: [look.raise.opacity(0), look.raise],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: Self.fadeHeight)
-                        .allowsHitTesting(false)
+                .clipped()
+                .mask {
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, overflows ? .clear : .black], startPoint: .top, endPoint: .bottom)
+                            .frame(height: scale.holds(Self.fadeHeight))
                     }
                 }
-                .clipped()
         }
     }
 }
@@ -218,14 +213,7 @@ private struct MarkdownBlocksView: View {
     }
 
     private static func between(_ before: MarkdownBlock, _ next: MarkdownBlock, compact: Bool, preview: Bool) -> CGFloat {
-        if preview {
-            return switch (before, next) {
-            case (_, .heading): 6
-            case (.heading, _): 3
-            case (.rule, _), (_, .rule): 6
-            default: 4
-            }
-        }
+        if preview { return 1 }
         switch (before, next) {
         case (_, .heading(let level, _)):
             return level <= 2 ? 18 : 14
@@ -261,9 +249,9 @@ private struct MarkdownBlockView: View {
                 color: muted ? look.quiet : look.text,
                 preview: preview
             )
-            .lineSpacing(preview ? 3 : 5)
+            .lineSpacing(preview ? 1 : 5)
         case .list(let ordered, let start, let items):
-            VStack(alignment: .leading, spacing: preview ? 3 : (listDepth == 0 ? 6 : 4)) {
+            VStack(alignment: .leading, spacing: preview ? 1 : (listDepth == 0 ? 6 : 4)) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     MarkdownListItemView(
                         ordered: ordered,
@@ -302,10 +290,8 @@ private struct MarkdownBlockView: View {
     @ViewBuilder
     private func headingView(level: Int, runs: [MarkdownInline]) -> some View {
         if preview {
-            let size: CGFloat = level == 1 ? Size.control : Size.label
-            let color = level == 1 ? look.text : look.quiet
-            MarkdownRunsText(runs: runs, size: size, baseWeight: .semibold, color: color, preview: true)
-                .lineSpacing(2)
+            MarkdownRunsText(runs: runs, size: Size.label, baseWeight: .regular, color: look.quiet, preview: true)
+                .lineSpacing(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             let size: CGFloat = switch level {
@@ -417,10 +403,7 @@ private struct MarkdownCodeBlock: View {
                 .font(.mono(Size.note))
                 .foregroundStyle(look.quiet)
                 .lineSpacing(2)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.small))
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 if let lang, !lang.isEmpty {
@@ -487,50 +470,23 @@ private struct MarkdownTableView: View {
     var body: some View {
         if !head.isEmpty {
             if preview {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .top, spacing: 8) {
-                        ForEach(Array(head.enumerated()), id: \.offset) { col, runs in
-                            let colAlign = col < align.count ? align[col] : .left
-                            MarkdownRunsText(
-                                runs: runs,
-                                size: Size.note,
-                                baseWeight: .semibold,
-                                color: look.quiet,
-                                alignment: colAlign,
-                                preview: true
-                            )
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    Rectangle()
-                        .fill(look.line)
-                        .frame(height: 1)
-                    ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
-                        if rowIndex > 0 {
-                            Rectangle()
-                                .fill(look.line.opacity(0.6))
-                                .frame(height: 1)
-                        }
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(Array(([head] + rows).enumerated()), id: \.offset) { _, row in
                         HStack(alignment: .top, spacing: 8) {
                             ForEach(Array(row.enumerated()), id: \.offset) { col, runs in
-                                let colAlign = col < align.count ? align[col] : .left
                                 MarkdownRunsText(
                                     runs: runs,
-                                    size: Size.note,
+                                    size: Size.label,
                                     baseWeight: .regular,
                                     color: look.quiet,
-                                    alignment: colAlign,
+                                    alignment: col < align.count ? align[col] : .left,
                                     preview: true
                                 )
                             }
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.small))
             } else {
                 let widths = columnWidths
                 let tableWidth = max(widths.reduce(0, +), containerWidth)
@@ -615,7 +571,7 @@ private struct MarkdownRunsText: View {
                 let codeSize = max(size * 0.92, Size.note) * scale.factor
                 part.font = Font(markdownUIFont(size: codeSize, bold: isBold, italic: run.italic, code: true))
                 part.foregroundColor = run.link != nil ? color : (color == look.quiet ? look.quiet : look.code)
-                part.backgroundColor = preview ? look.raise2 : look.raise
+                if !preview { part.backgroundColor = look.raise }
             } else {
                 part.font = Font(markdownUIFont(size: size * scale.factor, bold: isBold, italic: run.italic, code: false))
                 part.foregroundColor = color

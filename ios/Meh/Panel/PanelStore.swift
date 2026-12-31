@@ -65,10 +65,11 @@ struct Overview: Decodable, Equatable, Sendable {
         let blocks: [MarkdownBlock]?
         let truncated: Bool
         let message: String?
+        let note: String?
         var id: String { panel }
 
         private enum CodingKeys: String, CodingKey {
-            case panel, name, icon, blocks, truncated, message
+            case panel, name, icon, blocks, truncated, message, note
         }
 
         init(from decoder: Decoder) throws {
@@ -79,6 +80,7 @@ struct Overview: Decodable, Equatable, Sendable {
             blocks = try c.decodeIfPresent([MarkdownBlock].self, forKey: .blocks)
             truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
             message = try c.decodeIfPresent(String.self, forKey: .message)
+            note = try c.decodeIfPresent(String.self, forKey: .note)
         }
     }
 
@@ -91,6 +93,7 @@ struct Overview: Decodable, Equatable, Sendable {
     struct Space: Decodable, Equatable, Sendable {
         let documents: [SpaceDocument]?
         let projects: [SpaceProject]?
+        let newThread: String?
         let facts: [Fact]
         let note: String
     }
@@ -112,7 +115,6 @@ struct Overview: Decodable, Equatable, Sendable {
     let space: Space?
     let subthreads: SubthreadsSection?
     let artifacts: [ListedArtifact]?
-    let archivedArtifactsCount: Int?
     let from: String
     let live: [ListedThing]
     let things: [ListedThing]
@@ -120,12 +122,18 @@ struct Overview: Decodable, Equatable, Sendable {
     let allHasNews: Bool
     let says: String?
     let isLoading: Bool
+
+    var hasRows: Bool {
+        space != nil || subthreads != nil || context != nil
+            || !(panels.isEmpty && live.isEmpty && things.isEmpty && (artifacts ?? []).isEmpty)
+    }
 }
 
 struct ListedThing: Decodable, Equatable, Identifiable, Sendable {
     struct Opens: Decodable, Equatable, Sendable {
         let screen: ScreenRef?
         let url: String?
+        let file: String?
         let thing: String?
     }
 
@@ -309,7 +317,7 @@ final class Looks {
             }
             if words == nil {
                 guard let shown = overview(of: thread) else { return false }
-                return shown.space != nil || shown.subthreads != nil || !(shown.artifacts ?? []).isEmpty || !shown.things.isEmpty || shown.says != nil
+                return shown.hasRows || shown.says != nil
             }
             return things(of: thread).map { !$0.rows.isEmpty || $0.says != nil } ?? false
         case .look(let asked):

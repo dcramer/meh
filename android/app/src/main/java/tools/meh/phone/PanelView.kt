@@ -85,6 +85,7 @@ private fun PanelPages(
             when {
                 one == null && panel.isAll -> AllThingsPage(gateway, thread, trail, around)
                 one == null && panel.isSubthreads -> AllSubthreadsPage(gateway, thread, trail, around)
+                one == null && panel.isArtifacts -> AllArtifactsPage(gateway, thread, trail, around)
                 one == null -> OverviewPage(gateway, thread, trail, around)
                 one.has("artifact") -> key(page) {
                     ArtifactPage(gateway, thread, one.str("artifact"), one.str("name"), around)
@@ -494,13 +495,13 @@ fun PanelHeader(
     val look = LocalLook.current
     Column(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().height(Size.bar.grown).padding(horizontal = 10.dp),
+            Modifier.fillMaxWidth().height(Size.bar.grown).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (around.back != null) IconButton("chevron-left", "Back", action = around.back)
             Column(
-                Modifier.weight(1f).padding(start = if (around.back == null) 8.dp else 0.dp),
+                Modifier.weight(1f).padding(start = if (around.back == null) 12.dp else 0.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Text(title, Modifier.semantics { heading() }, style = Type.heading, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)

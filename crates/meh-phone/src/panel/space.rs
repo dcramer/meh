@@ -6,6 +6,7 @@ use meh_client::{
     files::LARGEST_WORDS,
     formatting::{ago, bytes, sentence},
     markdown, now_ms,
+    project_icon::ProjectIcon,
     query::{Fresh, LiveQuery, Shows},
     spaces::{self, MEMORY_FILE, Memory, file_within, files_in_order, linked_projects},
     tabs::SpacePanel,
@@ -16,7 +17,7 @@ use meh_link::api::{
     views::{Looked, Saw},
 };
 use meh_proto::{
-    id::{SpaceId, ThreadId},
+    id::{ProjectId, SpaceId, ThreadId},
     thread::ThreadTarget,
     ui::{Around, Icon, Row, Tone, View},
 };
@@ -84,6 +85,10 @@ pub fn shown_space(index: &Index, thread: ThreadId) -> Option<(SpaceId, &SpaceSu
     found.filter(|_| spaces::is_shown(index, target))
 }
 
+pub fn root_space(index: &Index, thread: ThreadId) -> Option<(SpaceId, &SpaceSummary)> {
+    shown_space(index, thread).filter(|_| spaces::is_main_thread(index, thread))
+}
+
 pub fn panel_rows(index: &Index, space: SpaceId, its: &SpaceSummary) -> Vec<Value> {
     let views = spaces::panels(its)
         .into_iter()
@@ -139,87 +144,89 @@ pub fn panel_rows(index: &Index, space: SpaceId, its: &SpaceSummary) -> Vec<Valu
     rows
 }
 
-fn document_preview_json(
-    view: SpaceView,
-    panel: SpacePanel,
-    markdown_source: Option<&str>,
-    message: Option<String>,
-) -> Value {
-    let (blocks, truncated, message) = match markdown_source {
-        Some(raw) if !raw.trim().is_empty() => {
-            let (snippet, truncated) = markdown::preview_snippet(raw);
-            let blocks = markdown::parse(snippet);
-            if blocks.is_empty() {
-                (None, false, message)
-            } else {
-                (Some(blocks), truncated, None)
-            }
-        }
-        _ => (None, false, message),
-    };
+fn freshness_note(is: Fresh) -> Option<String> {
+    match is {
+        Fresh::AsOf(when) => Some(format!("{when}.")),
+        Fresh::Failed(why) => Some(sentence(&why)),
+        Fresh::Now | Fresh::Coming => None,
+    }
+}
+
+#[derive(Default)]
+struct Preview<'a> {
+    markdown: Option<&'a str>,
+    placeholder: Option<String>,
+    note: Option<String>,
+}
+
+fn preview_json(view: SpaceView, panel: SpacePanel, preview: Preview) -> Value {
+    let Preview {
+        markdown,
+        placeholder,
+        note,
+    } = preview;
+    let (snippet, truncated) = markdown.map_or(("", false), markdown::preview_snippet);
+    let blocks = Some(markdown::parse(snippet)).filter(|blocks| !blocks.is_empty());
     json!({
         "panel": view,
         "name": panel.name(),
         "icon": panel.icon(),
+        "truncated": truncated && blocks.is_some(),
+        "message": placeholder.filter(|_| blocks.is_none()),
         "blocks": blocks,
-        "truncated": truncated,
-        "message": message,
+        "note": note,
     })
 }
 
-fn brief_preview(brief: Option<Shows<SpaceBrief>>) -> Value {
-    match brief {
-        Some(Shows::Here { answer, .. }) => document_preview_json(
-            SpaceView::Brief,
-            SpacePanel::Brief,
-            Some(&answer.text),
-            Some("No brief yet.".to_owned()),
-        ),
-        Some(Shows::Not { why }) => document_preview_json(
-            SpaceView::Brief,
-            SpacePanel::Brief,
-            None,
-            Some(sentence(&why)),
-        ),
-        Some(Shows::NotYet { is_slow: true } | Shows::Before { is_slow: true, .. }) => {
-            document_preview_json(
-                SpaceView::Brief,
-                SpacePanel::Brief,
-                None,
-                Some("Loading…".to_owned()),
-            )
-        }
-        _ => document_preview_json(SpaceView::Brief, SpacePanel::Brief, None, None),
+fn loading(is_slow: bool) -> Preview<'static> {
+    Preview {
+        placeholder: is_slow.then(|| "Loading…".to_owned()),
+        ..Preview::default()
     }
 }
 
-fn memory_preview(memory: Option<Memory>) -> Value {
-    match memory {
-        Some(Memory::Live { memory, .. }) => document_preview_json(
-            SpaceView::Memory,
-            SpacePanel::Memory,
-            Some(&memory.text),
-            Some("Nothing in MEMORY.md yet.".to_owned()),
-        ),
-        Some(Memory::Snapshot { memory, says }) => document_preview_json(
-            SpaceView::Memory,
-            SpacePanel::Memory,
-            Some(&memory.text),
-            Some(says),
-        ),
-        Some(Memory::Unknown { why } | Memory::Not { why }) => document_preview_json(
-            SpaceView::Memory,
-            SpacePanel::Memory,
-            None,
-            Some(sentence(&why)),
-        ),
-        Some(Memory::NotYet { is_slow: true }) => document_preview_json(
-            SpaceView::Memory,
-            SpacePanel::Memory,
-            None,
-            Some("Loading…".to_owned()),
-        ),
-        _ => document_preview_json(SpaceView::Memory, SpacePanel::Memory, None, None),
+fn unavailable(why: &str) -> Preview<'static> {
+    Preview {
+        placeholder: Some(sentence(why)),
+        ..Preview::default()
+    }
+}
+
+fn brief_preview(brief: Option<&Shows<SpaceBrief>>) -> Value {
+    let preview = match brief {
+        Some(Shows::Here { answer, is }) => Preview {
+            markdown: Some(&answer.text),
+            placeholder: Some("No brief yet.".to_owned()),
+            note: freshness_note(is.clone()),
+        },
+        Some(Shows::Not { why }) => unavailable(why),
+        Some(Shows::NotYet { is_slow } | Shows::Before { is_slow, .. }) => loading(*is_slow),
+        None => Preview::default(),
+    };
+    preview_json(SpaceView::Brief, SpacePanel::Brief, preview)
+}
+
+fn memory_preview(memory: Option<&Memory>) -> Value {
+    let kept = |text, note| Preview {
+        markdown: Some(text),
+        placeholder: Some("Nothing in MEMORY.md yet.".to_owned()),
+        note,
+    };
+    let preview = match memory {
+        Some(Memory::Live { memory, .. }) => kept(memory.text.as_str(), None),
+        Some(Memory::Snapshot { memory, says }) => kept(memory.text.as_str(), Some(says.clone())),
+        Some(Memory::Unknown { why } | Memory::Not { why }) => unavailable(why),
+        Some(Memory::NotYet { is_slow }) => loading(*is_slow),
+        None => Preview::default(),
+    };
+    preview_json(SpaceView::Memory, SpacePanel::Memory, preview)
+}
+
+fn new_thread_label(projects: &[(ProjectId, String, ProjectIcon)]) -> Option<String> {
+    match projects {
+        [] => None,
+        [(_, name, _)] => Some(format!("New thread in {name}")),
+        _ => Some("New thread in…".to_owned()),
     }
 }
 
@@ -230,8 +237,13 @@ pub fn details(
     brief: Option<Shows<SpaceBrief>>,
     memory: Option<Memory>,
 ) -> Value {
-    let documents = vec![brief_preview(brief), memory_preview(memory)];
-    let projects: Vec<Value> = linked_projects(index, its)
+    let documents = vec![
+        brief_preview(brief.as_ref()),
+        memory_preview(memory.as_ref()),
+    ];
+    let projects = linked_projects(index, its);
+    let new_thread = new_thread_label(&projects);
+    let projects: Vec<Value> = projects
         .into_iter()
         .map(|(id, name, icon)| {
             json!({
@@ -260,6 +272,7 @@ pub fn details(
     json!({
         "documents": documents,
         "projects": projects,
+        "new_thread": new_thread,
         "facts": facts,
         "note": MANAGED_ELSEWHERE,
     })
@@ -388,14 +401,7 @@ fn drawn<T>(
     draw: impl FnOnce(&T, Option<String>) -> Shows<Looked>,
 ) -> Shows<Looked> {
     match shown {
-        Shows::Here { answer, is } => {
-            let note = match is {
-                Fresh::AsOf(when) => Some(format!("{when}.")),
-                Fresh::Failed(why) => Some(sentence(&why)),
-                Fresh::Now | Fresh::Coming => None,
-            };
-            draw(&answer, note)
-        }
+        Shows::Here { answer, is } => draw(&answer, freshness_note(is)),
         Shows::Before { is_slow, .. } | Shows::NotYet { is_slow } => Shows::NotYet { is_slow },
         Shows::Not { why } => Shows::Not { why },
     }
@@ -564,28 +570,66 @@ fn draw_automations(index: &Index, space: SpaceId, as_of: Option<String>) -> Sho
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::api::spaces::SpaceMemory;
+
+    fn brief(text: &str, is: Fresh) -> Value {
+        let answer = Arc::new(SpaceBrief {
+            text: text.to_owned(),
+            content_hash: String::new(),
+            rendered_preview: String::new(),
+        });
+        brief_preview(Some(&Shows::Here { answer, is }))
+    }
+
+    fn memory_of(text: &str) -> Arc<SpaceMemory> {
+        Arc::new(SpaceMemory {
+            text: text.to_owned(),
+            ..SpaceMemory::default()
+        })
+    }
 
     #[test]
-    fn document_preview_falls_back_when_markdown_has_no_blocks_and_flags_truncation() {
-        let comment_only = document_preview_json(
-            SpaceView::Brief,
-            SpacePanel::Brief,
-            Some("<!-- hidden -->"),
-            Some("No brief yet.".to_owned()),
-        );
+    fn a_preview_without_blocks_says_so_and_a_long_one_is_truncated() {
+        let comment_only = brief("<!-- hidden -->", Fresh::Now);
         assert_eq!(comment_only["blocks"], Value::Null);
         assert_eq!(comment_only["truncated"], false);
         assert_eq!(comment_only["message"], "No brief yet.");
 
         let long = (0..40).map(|i| format!("- item {i}\n")).collect::<String>();
-        let clipped = document_preview_json(
-            SpaceView::Memory,
-            SpacePanel::Memory,
-            Some(&long),
-            Some("Nothing in MEMORY.md yet.".to_owned()),
-        );
+        let clipped = memory_preview(Some(&Memory::Live {
+            memory: memory_of(&long),
+            is_held: false,
+        }));
         assert_eq!(clipped["truncated"], true);
         assert_eq!(clipped["message"], Value::Null);
+        assert_eq!(clipped["note"], Value::Null);
         assert!(clipped["blocks"].is_array());
+    }
+
+    #[test]
+    fn an_old_preview_keeps_its_text_and_says_how_old_it_is() {
+        let old = brief("Ship it.", Fresh::AsOf("As of 14:30".to_owned()));
+        assert!(old["blocks"].is_array());
+        assert_eq!(old["note"], "As of 14:30.");
+        let failed = brief("Ship it.", Fresh::Failed("the disk is full".to_owned()));
+        assert!(failed["blocks"].is_array());
+        assert_eq!(failed["note"], "The disk is full.");
+
+        let says = "As of 2h ago. studio is offline.";
+        let snapshot = |text| {
+            memory_preview(Some(&Memory::Snapshot {
+                memory: memory_of(text),
+                says: says.to_owned(),
+            }))
+        };
+        let kept = snapshot("# House");
+        assert!(kept["blocks"].is_array());
+        assert_eq!(
+            (&kept["message"], &kept["note"]),
+            (&Value::Null, &json!(says))
+        );
+        let empty = snapshot("");
+        assert_eq!(empty["message"], "Nothing in MEMORY.md yet.");
+        assert_eq!(empty["note"], says);
     }
 }

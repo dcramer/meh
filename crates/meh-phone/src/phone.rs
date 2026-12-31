@@ -2083,6 +2083,9 @@ impl Actor {
                 self.open_link(&url);
                 self.sees(thread, &Key::Page(url));
             }
+            Ask::OpenFile { thread, path } => {
+                self.opens_listed_file(Linked { thread, path });
+            }
             Ask::Click(click) => return self.clicks(id, click),
             Ask::AnswerHtmlConfirmation { number, yes } => {
                 self.answer_html_confirmation(number, yes);

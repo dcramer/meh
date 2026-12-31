@@ -2,7 +2,7 @@ use super::*;
 use meh_link::api::{There, threads::ThingPage};
 use meh_proto::{
     content::{Data, Looks},
-    event::{ContextUsed, Event, EventKind},
+    event::{Archived, ContextUsed, Event, EventKind},
     shown_item::ShownItem,
     ui::Glance,
 };
@@ -93,6 +93,16 @@ impl Shown {
         let thread = self.thread;
         let news = News::Thread { thread, listed };
         self.bench.actor.told(Told::News(news));
+        self.draws();
+    }
+
+    fn device_is(&mut self, online: bool) {
+        let thread = self.thread;
+        self.bench.actor.board.index.beneath(|index| {
+            let worker = index.threads[&thread].worker;
+            index.workers.entry(worker).or_default().online = online;
+        });
+        self.bench.actor.dirty = true;
         self.draws();
     }
 
@@ -772,14 +782,15 @@ fn overview_and_all_subthreads_list_direct_children_and_search() {
     its.on_screen(&[]);
     let said = its.list_with(|said| !said["subthreads"].is_null());
     assert_eq!(said["subthreads"]["total"], 3);
-    assert_eq!(said["subthreads"]["all"], "All 3");
-    assert_eq!(said["subthreads"]["rows"].as_array().map(Vec::len), Some(2));
+    assert_eq!(said["subthreads"]["all"], Value::Null, "all are in view");
+    assert_eq!(said["subthreads"]["rows"].as_array().map(Vec::len), Some(3));
     assert_eq!(said["subthreads"]["rows"][0]["title"], "Check offsets");
     assert_eq!(
         said["subthreads"]["rows"][0]["asks"],
         "Should -0 C print as 0 C?"
     );
     assert_eq!(said["subthreads"]["rows"][1]["title"], "Parse units");
+    assert_eq!(said["subthreads"]["rows"][2]["title"], "Old review");
 
     its.heard.clear();
     its.lists(json!({"words": "", "subthreads": true}));
@@ -803,6 +814,149 @@ fn overview_and_all_subthreads_list_direct_children_and_search() {
     its.lists(json!({"words": "", "subthreads": true}));
     let offline = its.until(|said| said["heard"] == "subthreads");
     assert_eq!(offline["groups"][1]["rows"][0]["working"], false);
+}
+
+#[test]
+fn a_failed_subthread_shows_beside_newer_finished_ones_and_archived_ones_alone_dont() {
+    let mut its = listing();
+    let parent = its.thread;
+    let failed = its.bench.thread(None);
+    let done: Vec<_> = (0..6).map(|_| its.bench.thread(None)).collect();
+    let children: Vec<_> = std::iter::once(failed).chain(done).collect();
+    its.bench.actor.board.index.beneath(|index| {
+        for (at, id) in (1..).zip(&children) {
+            let listed = index.threads.get_mut(id).unwrap();
+            listed.changes(|s| {
+                s.parent = Some(parent);
+                s.title = format!("Child {at}");
+                s.last_active_ms = at * 1_000;
+            });
+        }
+        index
+            .threads
+            .get_mut(&failed)
+            .unwrap()
+            .changes(|s| s.patch("failed", true));
+    });
+    its.lists(json!({}));
+    its.on_screen(&[]);
+    let said = its.list_with(|said| !said["subthreads"].is_null());
+    let rows = said["subthreads"]["rows"].as_array().expect("rows");
+    assert_eq!(rows[0]["title"], "Child 1");
+    assert_eq!(rows[0]["state"], "failed");
+    assert_eq!(rows[1]["title"], "Child 7", "then what finished last");
+    assert!(rows.len() < 7);
+    assert_eq!(said["subthreads"]["all"], "All 7");
+
+    its.bench.actor.board.index.beneath(|index| {
+        for id in &children {
+            let listed = index.threads.get_mut(id).unwrap();
+            listed.changes(|s| s.archived = Some(Archived::ByHand));
+        }
+    });
+    its.bench.actor.dirty = true;
+    its.draws();
+    its.list_with(|said| said["subthreads"].is_null());
+}
+
+#[test]
+fn what_cant_be_reached_isnt_live() {
+    let mut its = listing();
+    its.lists(json!({}));
+    its.has_things(&[]);
+    its.on_screen(&[screen("Sign in")]);
+    let when = |now: &'static str| move |said: &Value| said["live"][0]["when"] == now;
+    its.list_with(when("Live"));
+    its.device_is(false);
+    its.list_with(when("Offline"));
+    its.device_is(true);
+    its.list_with(when("Live"));
+    its.bench
+        .actor
+        .told(Told::Offline("nobody answers".to_owned()));
+    its.draws();
+    its.list_with(when("Offline"));
+}
+
+#[test]
+fn a_linked_file_opens_and_a_link_that_names_none_is_left_out() {
+    let mut its = listing();
+    its.lists(json!({}));
+    its.has_things(&[
+        link_at(2, "file:///srv/site/report.md"),
+        link_at(3, "file:///srv/site/after.png"),
+        link_at(4, "file://"),
+    ]);
+    its.on_screen(&[]);
+    let said = its.list_with(|said| said["things"] != json!([]));
+    assert_eq!(names(&said["things"]), ["after.png", "report.md"]);
+    let path = "/srv/site/report.md";
+    assert_eq!(said["things"][1]["opens"], json!({"file": path}));
+
+    let picture = "/srv/site/after.png";
+    its.ask(json!({"ask": "open_file", "thread": its.thread, "path": picture}));
+    let opened = its.hears("open_panel");
+    assert_eq!(opened["thing"], format!("file:{picture}"));
+}
+
+#[test]
+fn a_list_with_anything_in_it_isnt_called_empty() {
+    let has_nothing = |its: &mut Shown| {
+        its.lists(json!({}));
+        its.has_things(&[]);
+        its.on_screen(&[]);
+        its.says
+            .will_say_to(PANELS, Ok(json!({"tabs": [], "as_of": "1"})));
+    };
+    let is_empty = |said: &Value| said["says"] == "Nothing to look at yet.";
+    let mut its = listing();
+    has_nothing(&mut its);
+    its.list_with(is_empty);
+    let thread = its.thread;
+    its.bench.actor.board.index.beneath(|index| {
+        let listed = index.threads.get_mut(&thread).unwrap();
+        listed.changes(|s| s.patch("running", true));
+    });
+    its.bench.actor.dirty = true;
+    its.draws();
+    its.list_with(|said| !is_empty(said));
+
+    let mut its = listing();
+    let used = ContextUsed {
+        tokens: 500_000,
+        window: Some(1_000_000),
+        model: None,
+    };
+    let thread = its.thread;
+    its.bench.actor.board.index.beneath(|index| {
+        let listed = index.threads.get_mut(&thread).unwrap();
+        listed.changes(|s| s.context = Some(used));
+    });
+    has_nothing(&mut its);
+    let said = its.list_with(|said| said["panels"] == json!([]) && said["is_loading"] == false);
+    assert!(!said["context"].is_null() && !is_empty(&said), "{said}");
+
+    let mut its = listing();
+    its.lists(json!({}));
+    its.has_things(&[]);
+    its.on_screen(&[]);
+    let tab = json!({"id": TOY, "name": "Toy"});
+    its.says
+        .will_say_to(PANELS, Ok(json!({"tabs": [tab], "as_of": "1"})));
+    its.waits_for_a_wait();
+    its.draws();
+    assert!(!its.heard.iter().any(is_empty), "a tool is there");
+}
+
+#[test]
+fn all_subthreads_follow_no_screens() {
+    let mut its = listing();
+    its.lists(json!({}));
+    assert_eq!(its.bench.actor.screens.of(), Some(its.thread));
+    its.lists(json!({"words": "", "subthreads": true}));
+    assert_eq!(its.bench.actor.screens.of(), None);
+    its.lists(json!({}));
+    assert_eq!(its.bench.actor.screens.of(), Some(its.thread));
 }
 
 #[test]

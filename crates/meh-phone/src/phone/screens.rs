@@ -53,7 +53,7 @@ impl Actor {
 
     pub(super) fn follow_screens(&mut self) {
         let has_some = |thread: &ThreadId| {
-            self.panel.overview.of() == Some(*thread)
+            self.panel.overview.lists_screens_of() == Some(*thread)
                 || self.screens.watched(*thread).next().is_some()
                 || self.page.shows_a_screen()
         };
