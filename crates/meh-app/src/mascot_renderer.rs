@@ -32,10 +32,6 @@ pub const LARGE: Grain = Grain {
     line_gap: 3.6,
     dot_gap: 2.5,
 };
-pub const SMALL: Grain = Grain {
-    line_gap: 2.6,
-    dot_gap: 1.6,
-};
 pub const FINE: Grain = Grain {
     line_gap: 1.95,
     dot_gap: 1.25,

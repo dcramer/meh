@@ -22,8 +22,7 @@ The app's are in `meh-app/src/motion.rs`, and the page's in `web/conversation/sr
 
 ## Rules
 
-- **Only news moves.** Coming back to a screen isn't news. `News::of` remembers what you've seen, by a lasting key. The moon
-  or sun on a new thread is the one exception. Don't add a second.
+- **Only news moves.** Coming back to a screen isn't news. `News::of` remembers what you've seen, by a lasting key.
 - **Working rings take turns, and dots never flash.** Only waiting for meh — and a working thread's sidebar corner badge — turns.
 - **What never ends stays cheap:** 30 frames a second at most, and nothing laid out again.
 - **Nothing pushes and nothing waits.** Fade and shift a few pixels, never move a neighbour, and take clicks meanwhile.

@@ -39,6 +39,10 @@ targetTemplates:
       - package: FluidAudio
     sources:
       - path: Meh
+      - path: ../brand/greetings
+        buildPhase: resources
+        excludes:
+          - "*-writing.png"
       - path: ../target/Lucide.xcassets
       - path: Platform
       - path: Shared

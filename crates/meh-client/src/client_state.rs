@@ -133,6 +133,7 @@ impl Stores {
 }
 
 pub struct ClientState {
+    pub illustrations: crate::empty_states::Illustrations,
     pub index: Shown,
     pub link: Option<Link>,
     drafts: Drafts,
@@ -286,6 +287,7 @@ impl ClientState {
         let drawings = ImageCache::on(local.clone());
         let board = Self {
             index: Shown::default(),
+            illustrations: Default::default(),
             link: None,
             drafts,
             outbox,
@@ -1290,6 +1292,9 @@ impl ClientState {
 
     fn takes_the_draft_of(&mut self, message: MessageId, origin: Option<Origin>) {
         let is_kept = self.outbox.is_kept(message);
+        if origin.as_ref().is_some_and(|from| from.of == Of::New) {
+            self.illustrations.advance();
+        }
         self.drafts.takes(origin, is_kept, now_ms());
     }
 

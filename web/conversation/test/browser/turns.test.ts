@@ -4220,3 +4220,38 @@ test("artifact cards collapse per turn, omit opened cards, clamp long notes, and
   assert.deepEqual(mobile.errors, []);
   await mobile.close();
 });
+
+test("activity grows only for new calls, stays inspectable in miniature and leaves the fold button alone", async () => {
+  const { tab, scene } = await host.open("running");
+  const tell = teller(tab, scene);
+  const ridge = "const ridge = document.querySelector('.fold .mountains');";
+  assert.equal(await tab.run(ridge + "return ridge.querySelectorAll('.growing').length"), 0);
+  await tell({ kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "done" });
+  assert.equal(await tab.run(ridge + "return ridge.querySelectorAll('.growing').length"), 0);
+  await tell({ kind: "step", id: "s3", action: "read", subject: "results.log", status: "done" });
+  assert.equal(await tab.run(ridge + "return ridge.querySelectorAll('.growing').length"), 1);
+  await tell(finished);
+  assert.equal(await tab.run(ridge + "return ridge.matches('.mini') && ridge.checkVisibility()"), true);
+  const read = (key: string) => tab.run<string>(ridge + `ridge.focus(); ridge.dispatchEvent(new KeyboardEvent("keydown", {key:"${key}"})); return ridge.innerText;`);
+  assert.match(await read("End"), /Read results.log/);
+  assert.doesNotMatch(await read("ArrowLeft"), /results.log/);
+  assert.equal(await read("Escape"), "");
+  assert.equal(await tab.run("return document.querySelector('.fold .act').getAttribute('aria-expanded')"), "false");
+});
+
+test("on a narrow phone a peak can be tapped without moving the time or animating against reduced motion", async () => {
+  const { tab, scene } = await host.open("running", { width: 360, platform: "mobile" });
+  await tab.wantsLessMotion();
+  const tell = teller(tab, scene);
+  await tell({ kind: "step", id: "s3", action: "read", subject: "results.log", status: "done" });
+  const [height, animations, what] = await tab.run<[number, number, string]>(`
+    const ridge = document.querySelector(".mountains");
+    const box = ridge.getBoundingClientRect();
+    ridge.dispatchEvent(new PointerEvent("pointerdown", {pointerType: "touch", clientX: box.right - 1}));
+    ridge.dispatchEvent(new PointerEvent("pointerleave", {pointerType: "touch"}));
+    return [document.querySelector(".fold .act").offsetHeight, ridge.getAnimations({subtree:true}).length, ridge.innerText];
+  `);
+  assert.ok(height <= 24);
+  assert.equal(animations, 0);
+  assert.match(what, /Read results.log/);
+});

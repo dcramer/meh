@@ -681,10 +681,12 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
             "ends_with": ends_with,
         })
     });
+    let now = now_ms();
     let mut view = json!({
         "heard": "view",
         "synced": synced,
-        "greeting": say(Moment::NewThread, now_ms()),
+        "greeting": say(Moment::NewThread, now),
+        "illustration": board.illustrations.drawing(now),
         "all_quiet": say(Moment::AllQuiet, now_ms()),
         "workers": index.workers.len(),
         "pages": pages,

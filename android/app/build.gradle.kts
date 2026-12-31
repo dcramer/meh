@@ -32,6 +32,11 @@ val phoneResources by tasks.registering(Sync::class) {
         eachFile { path = "assets/icons/$name" }
         includeEmptyDirs = false
     }
+    from(repo.resolve("brand/greetings")) {
+        include("*.png")
+        exclude("*-writing.png")
+        into("assets/greetings")
+    }
     from(repo.resolve("brand/android/foreground.png")) {
         into("res/drawable-nodpi")
     }

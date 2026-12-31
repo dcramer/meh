@@ -18,7 +18,6 @@ use crate::{
     file_download::FileDownload,
     html_page::{HtmlView, HtmlViewEvent},
     keys,
-    mascot_peek::MascotPeek,
     motion::{News, pace},
     overlays::{Answer, Kind, Overlay, then},
     page::{self, PageEvent},
@@ -232,7 +231,6 @@ pub struct Shell {
     was_there: bool,
     back: Vec<At>,
     pub composer: Composer,
-    pub peek: Option<Entity<MascotPeek>>,
     pub tips: Entity<Tips>,
     pub over: Option<Overlay>,
     pub opened: usize,
@@ -585,7 +583,6 @@ impl Shell {
             was_there: false,
             back: vec![],
             composer,
-            peek: None,
             tips: cx.new(|_| Tips::new()),
             over: None,
             opened: 0,
@@ -1353,7 +1350,6 @@ impl Shell {
         self.back.clear();
         (self.wanted, self.returning, self.coming, self.shows_trouble) = (None, None, None, false);
         self.left_unread = None;
-        self.peek = None;
         self.over = None;
         self.artifact_extension = None;
         self.tab_drag = None;
@@ -1473,7 +1469,6 @@ impl Shell {
         self.was_there = self.is_there(at, cx);
         self.left_unread = None;
         let is_new = matches!(at, At::New(_));
-        self.peek = is_new.then(|| cx.new(MascotPeek::new));
         self.tips.update(cx, |tips, cx| match is_new {
             true => tips.show(cx),
             false => tips.hide(),
@@ -1542,6 +1537,11 @@ impl Shell {
     pub fn new_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.hub.read(cx).may(meh_link::api::Scope::Operate) {
             return;
+        }
+        if matches!(self.at, At::New(_)) && self.is_composer_empty(cx) {
+            self.hub
+                .update(cx, |hub, _| hub.board.illustrations.advance());
+            cx.notify();
         }
         self.chooses(At::New(None), cx);
         self.starts_with_a_new_thread(window, cx);

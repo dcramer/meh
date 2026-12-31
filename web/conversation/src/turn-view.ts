@@ -1,4 +1,5 @@
 import { el, icon, inUse, isNewTab, patch, setIcon } from "./dom.ts";
+import { WorkMountains } from "./work-mountains.ts";
 import { AwayView } from "./lazy-turn-view.ts";
 import { clock } from "./clock.ts";
 import { GalleryView } from "./gallery.ts";
@@ -198,7 +199,7 @@ export class TurnView {
         trail(planNode);
       }
       if (saysItWorked(turn, stretch, this.#context.view, open)) {
-        const fold = this.#fold(key, stretch, open, i === 0 ? woken : null);
+        const fold = this.#fold(key, stretch, open, i === 0 ? woken : null, news);
         trail(fold);
         folds.add(key);
         if (stretch === last) hasLastFold = true;
@@ -272,13 +273,13 @@ export class TurnView {
     }
   }
 
-  #fold(key: string, stretch: Stretch, open: boolean, woken: ItemOf<"waited"> | null): HTMLElement {
+  #fold(key: string, stretch: Stretch, open: boolean, woken: ItemOf<"waited"> | null, news: boolean): HTMLElement {
     let fold = this.#folds.get(key);
     if (!fold) {
       const made: Fold = new Fold(this.#context, () => this.#toggle(made, key), () => this.#fetch(made));
       this.#folds.set(key, (fold = made));
     }
-    fold.show(this.turn, stretch, open, woken);
+    fold.show(this.turn, stretch, open, woken, news);
     return fold.el;
   }
 
@@ -414,6 +415,7 @@ class Fold {
   #mark = el("span", { class: "mark" });
   #said = el("span");
   #glimpses: Glimpses;
+  #mountains = new WorkMountains();
   #status = el("span", { class: "fold-status", hidden: true });
   #shown = "";
   #shownStatus = "";
@@ -425,10 +427,10 @@ class Fold {
     this.#button = el("button", { class: "act", onclick: toggle }, this.#said, icon("opens"));
     this.#button.addEventListener("pointerenter", near);
     this.#glimpses = new Glimpses(context);
-    this.el = el("div", { class: "entry fold" }, this.#button, this.#glimpses.el, this.#status);
+    this.el = el("div", { class: "entry fold" }, this.#button, this.#mountains.el, this.#glimpses.el, this.#status);
   }
 
-  show(turn: Turn, stretch: Stretch, open: boolean, woken: ItemOf<"waited"> | null) {
+  show(turn: Turn, stretch: Stretch, open: boolean, woken: ItemOf<"waited"> | null, news: boolean) {
     this.#of = { turn, stretch, open, woken };
     const canOpen = stretch.work.size > 0;
     this.#button.disabled = !canOpen;
@@ -436,6 +438,7 @@ class Fold {
     else this.#button.removeAttribute("aria-expanded");
     this.el.classList.toggle("open", open);
     this.#glimpses.show(open ? [] : picturesIn(stretch));
+    this.#mountains.show(stretch, news && turn.state === "running" && turn.workingSince !== null);
     if (woken) {
       this.#mark.replaceChildren(drawMark(woken));
       this.el.prepend(this.#mark);

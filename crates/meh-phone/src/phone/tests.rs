@@ -504,11 +504,13 @@ fn what_you_send_is_on_the_page_at_once_and_waits_without_an_answer() {
 fn a_new_thread_is_there_at_once_and_its_words_come_back() {
     let mut bench = bench();
     let project = bench.can_start();
+    let before = bench.actor.board.illustrations.drawing(0);
     bench.ask(json!({"ask": "draft", "key": "new", "text": "Fix it"}));
     bench.ask(json!({"ask": "start", "project": project, "text": "Fix it"}));
     let heard = bench.heard();
     let reply = heard.iter().find(|said| said["heard"] == "reply");
     assert_eq!(bench.typed("new"), None);
+    assert_ne!(bench.actor.board.illustrations.drawing(0), before);
     let thread = heard.last().expect("a reply")["ok"].clone();
     assert!(reply.is_some() && thread.is_string(), "{heard:?}");
     let view = heard.iter().rfind(|said| said["heard"] == "view");

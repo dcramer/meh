@@ -26,7 +26,6 @@ mod keys;
 mod linux;
 mod logos;
 mod mascot;
-mod mascot_peek;
 mod mascot_renderer;
 mod mascot_shading;
 mod menus;

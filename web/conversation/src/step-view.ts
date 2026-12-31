@@ -40,7 +40,7 @@ export function openTo(id: string, steps: PlacedStep[], opened: Set<string>): bo
 }
 
 export const shownSteps = ({ key, helper, name, steps }: ItemOf<"steps">): PlacedStep[] =>
-  helper === null ? steps : [{ id: `${helper} from ${key}`, action: "other", subject: name, status: "done", seq: 0, began: null, took: null, pictures: [], its: steps }];
+  helper === null ? steps : [{ id: `${helper} from ${key}`, action: "other", subject: name, status: "done", seq: 0, workedMs: 0, began: null, took: null, pictures: [], its: steps }];
 
 export class StepsView implements ItemView {
   readonly el: HTMLElement;

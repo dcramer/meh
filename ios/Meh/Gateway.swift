@@ -417,6 +417,7 @@ struct PinnedArtifact: Codable, Equatable, Identifiable, Sendable {
 private struct ViewHeard: Codable {
     let synced: Bool
     let greeting: String
+    let illustration: String
     let allQuiet: String
     let workers: Int
     let pages: [SidebarPage]?
@@ -554,6 +555,7 @@ final class Gateway {
     var networkLabel = "Online"
     var you: String?
     private(set) var greeting = ""
+    private(set) var illustration = ""
     private(set) var allQuiet = ""
     private(set) var workers = 0
     var pinnedPages: [SidebarPage] = []
@@ -1447,6 +1449,7 @@ final class Gateway {
     private func hearView(_ data: Data) {
         guard let view = Self.read(ViewHeard.self, from: data) else { return }
         greeting = view.greeting
+        illustration = view.illustration
         allQuiet = view.allQuiet
         workers = view.workers
         pinnedPages = view.pages ?? []

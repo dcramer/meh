@@ -895,7 +895,8 @@ export class Turns {
     const took = event.status === "running" || began === null ? null : at - began;
     const lifted = place(event.result ?? [], seq).filter(({ block }) => standsAlone(block));
     const pictures = lifted.filter(({ block }) => isPicture(block)).map((placed) => ({ ...placed, key: `${event.id}/${placed.ref.index}`, by: what }));
-    const step: PlacedStep = { ...what, seq, began, took, pictures, its: known?.step.its ?? [] };
+    const workedMs = known?.step.workedMs ?? workedAt(now, at);
+    const step: PlacedStep = { ...what, seq, workedMs, began, took, pictures, its: known?.step.its ?? [] };
     const begun = known ?? this.#begin(step, now, at);
     const { turn, group } = begun;
     if (known) {

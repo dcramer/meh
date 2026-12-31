@@ -338,8 +338,12 @@ export function statusParts({ state, workingSince, items }: Turn, { trouble, isA
   return ["Thinking."];
 }
 
+export function textOf(parts: Part[]): string {
+  return parts.map((part) => (typeof part === "string" ? part : "code" in part ? `${part.code}${part.end ?? ""}` : "said" in part ? part.said : "")).join("");
+}
+
 export function status(turn: Turn, mood: Mood, running?: Step, isHelper = false, count = 1): string {
-  return statusParts(turn, mood, running, isHelper, count).map((part) => (typeof part === "string" ? part : "code" in part ? `${part.code}${part.end ?? ""}` : "said" in part ? part.said : "")).join("");
+  return textOf(statusParts(turn, mood, running, isHelper, count));
 }
 
 export function inlineStatusParts(turn: Turn, mood: Mood, running?: Step, isHelper = false, count = 1): Part[] {

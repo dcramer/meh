@@ -4,7 +4,7 @@ import { PR } from "./pr-status.ts";
 import { parse } from "./markdown.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
-export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean; pictures: Picture[]; its: PlacedStep[] };
+export type PlacedStep = Step & { seq: number; workedMs: number; began: number | null; took: number | null; cutOff?: boolean; pictures: Picture[]; its: PlacedStep[] };
 export type PlacedWidget = { seq: number; widget: Widget };
 export type Answers = { question: string; device: Id | null };
 export type Result = { thread: Id; title: string; tookMs: number | null; end: SubthreadEnd; said: string; asks: boolean; isLatest: boolean; now: SubthreadNow | null; shown: Delivered | null };
@@ -166,6 +166,7 @@ export interface Stretch {
   settled: boolean;
   items: Item[];
   until: Item | null;
+  fromMs: number;
   work: Set<Item>;
   answer: Answer | null;
   plan: ItemOf<"plan"> | null;
@@ -251,6 +252,7 @@ export function stretches(turn: Turn, options?: StretchOptions): Stretch[] {
       settled: true,
       items: folded,
       until: null,
+      fromMs: 0,
       work: new Set(folded),
       answer: null,
       plan: null,
@@ -297,6 +299,7 @@ function split(turn: Turn, all: Item[], { settled, steered }: { settled: boolean
       work: new Set(items.filter((item) => isWork(turn, item, compact) && !answers.has(item))),
       answer: compact && isSteer(all) ? null : (items.find((item): item is Answer => answers.has(item)) ?? null),
       plan: null,
+      fromMs: before,
       workedMs: workedMs - before,
     });
     before = Math.max(before, workedMs);

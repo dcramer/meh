@@ -310,8 +310,7 @@ impl Shell {
         let Some(text) = self.composer.input.sync_to_draft(&of, &self.hub, cx) else {
             return;
         };
-        if let Some(peek) = self.peek.as_ref().filter(|_| !text.is_empty()) {
-            peek.update(cx, |peek, cx| peek.read_along(cx));
+        if of == Of::New && !text.is_empty() {
             self.tips.update(cx, |tips, cx| tips.stay(cx));
         }
         cx.notify();
@@ -555,7 +554,7 @@ impl Shell {
         listed.status.can_stop.then_some(thread)
     }
 
-    fn is_composer_empty(&self, cx: &App) -> bool {
+    pub(crate) fn is_composer_empty(&self, cx: &App) -> bool {
         self.composer.value(cx).trim().is_empty() && self.attached(cx).is_empty()
     }
 

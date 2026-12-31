@@ -1,7 +1,9 @@
 package tools.meh.phone
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -10,9 +12,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -198,13 +203,21 @@ private fun Greeting(gateway: Gateway, choosing: Choosing, column: ReadingColumn
         modifier.fillMaxWidth().pointerInput(focus) { detectTapGestures { focus.clearFocus() } },
         contentAlignment = Alignment.Center
     ) {
-        AnimatedVisibility(isResting && maxHeight >= 146.dp, enter = fadeIn(moves), exit = fadeOut(moves)) {
+        AnimatedVisibility(isResting && maxHeight >= 193.dp, enter = fadeIn(moves), exit = fadeOut(moves)) {
             Column(
                 Modifier.padding(column.margin),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Icon(Icons.meh, 46.dp)
+                val scene = gateway.state.str("illustration")
+                if (scene.isNotEmpty()) {
+                    val assets = LocalContext.current.assets
+                    val theme = if (look.isDark) "dark" else "light"
+                    val drawing = remember(scene, theme) {
+                        assets.open("greetings/$scene-$theme.png").use { BitmapFactory.decodeStream(it).asImageBitmap() }
+                    }
+                    Image(drawing, null, Modifier.size(228.dp, 93.dp), colorFilter = ColorFilter.tint(look.text))
+                }
                 Text(
                     gateway.state.str("greeting"), Modifier.semantics { heading() },
                     style = Type.greeting, color = look.text, textAlign = TextAlign.Center

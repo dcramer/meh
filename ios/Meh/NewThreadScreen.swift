@@ -148,7 +148,15 @@ struct NewThreadScreen: View {
             if showsGreeting {
                 ViewThatFits(in: .vertical) {
                     VStack(spacing: 14) {
-                        Icon(name: Icons.meh, size: 46).foregroundStyle(look.quiet)
+                        if !gateway.illustration.isEmpty {
+                            Image(gateway.illustration + (look.isDark ? "-dark" : "-light"))
+                                .renderingMode(.template)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 228, height: 93)
+                                .foregroundStyle(look.text)
+                                .accessibilityHidden(true)
+                        }
                         Text(gateway.greeting)
                             .font(.greeting)
                             .foregroundStyle(look.text)

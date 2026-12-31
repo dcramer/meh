@@ -58,6 +58,7 @@ use meh_client::{
     device_alerts::how_to_resume,
     domain_proxy::{DomainProxy, Gates},
     drafts::{self, Brings, Of},
+    empty_states::{Moment as EmptyState, say},
     file_download::Went,
     files::{Linked, Opened},
     formatting::sentence,
@@ -447,6 +448,7 @@ struct Actor {
     done: UnboundedSender<Done>,
     outside: Outside,
     dirty: bool,
+    greeting: &'static str,
     notifications: Notifications,
     prefs: Prefs,
     look: ThemePalette,
@@ -574,6 +576,7 @@ impl Actor {
             done,
             outside: Outside::default(),
             dirty: false,
+            greeting: say(EmptyState::NewThread, now_ms()),
             notifications: Notifications::with_finishes_quietly(finishes_quietly),
             prefs,
             look: ThemePalette::of(Theme::System, true),
@@ -907,6 +910,7 @@ impl Actor {
             .follow(&self.board, is_looked_at, now_ms());
         let showing = self.showing();
         let disconnected = self.is_disconnected();
+        self.greeting = say(EmptyState::NewThread, now_ms());
         let view = view::build(
             &self.board,
             &view::Context {
@@ -968,7 +972,8 @@ impl Actor {
             self.board.index.threads.values().any(|listed| {
                 listed.summary.archived.is_none() && listed.summary.last_active_ms > 0
             });
-        self.dirty |= self.board.as_of().is_some()
+        self.dirty |= self.greeting != say(EmptyState::NewThread, now_ms())
+            || self.board.as_of().is_some()
             || self.panel.overview.of().is_some()
             || !self.board.index.automations.is_empty()
             || !self.board.index.automation_findings.is_empty()
