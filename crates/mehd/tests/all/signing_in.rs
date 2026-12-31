@@ -58,6 +58,7 @@ async fn signing_in_or_out_outside_meh_is_noticed() {
 async fn signing_in_while_an_agent_is_asked_and_out_again_is_noticed() {
     let place = Place::new();
     let holds_inspect = place.folder.join("home/holds-inspect");
+    let is_held = place.folder.join("home/is-held");
     let signed_out = place.folder.join("home/signed-out");
     let about_the_account = place.claudes_folder().join(".claude.json");
     std::fs::write(&signed_out, "").unwrap();
@@ -74,15 +75,9 @@ async fn signing_in_while_an_agent_is_asked_and_out_again_is_noticed() {
         let account = json!({"oauthAccount": {"accountUuid": who}});
         std::fs::write(&about_the_account, account.to_string()).unwrap();
     };
-    let times_asked = async || {
-        let heard = std::fs::read_to_string(place.folder.join("home/heard"));
-        let heard = heard.unwrap_or_default();
-        heard.matches(r#""method":"inspect""#).count()
-    };
     std::fs::write(&holds_inspect, "").unwrap();
-    let before = times_asked().await;
     is_of("nobody");
-    meh_testing::until(times_asked, |now| *now > before).await;
+    meh_testing::until(async || is_held.exists(), |is_held| *is_held).await;
 
     is_of("dana");
     std::fs::remove_file(&signed_out).unwrap();
