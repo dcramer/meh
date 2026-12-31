@@ -4,6 +4,7 @@ pub mod title;
 use crate::{
     harness::Described,
     install::{self, Program},
+    local_device::SessionPlace,
     processes::Environment,
     runner::{PlanSpec, ProgramMatch, SignInSpec, StartSession},
 };
@@ -132,6 +133,14 @@ pub trait Catalog: Send + Sync {
     }
     fn forget<'a>(&'a self, _: ProfileId, sessions: &'a [String]) -> Reply<'a, Vec<String>> {
         Box::pin(async { Ok(sessions.to_vec()) })
+    }
+    fn forget_at<'a>(
+        &'a self,
+        profile: ProfileId,
+        _: Option<&'a SessionPlace>,
+        sessions: &'a [String],
+    ) -> Reply<'a, Vec<String>> {
+        self.forget(profile, sessions)
     }
     fn sign_in(&self, harness: Harness, home: Option<&Path>) -> Result<Command, String>;
     fn cleared_env(&self, _: Harness) -> Vec<String> {

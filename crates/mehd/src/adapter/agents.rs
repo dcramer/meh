@@ -11,6 +11,7 @@ use crate::{
         model_service::Told, on_device,
     },
     install::{self, Installer, Program},
+    local_device::SessionPlace,
     runner::{PlanSpec, ProgramSpec, Runtime, SessionSetup, SidecarSpec, SignInSpec, StartSession},
     search_path,
 };
@@ -261,6 +262,28 @@ impl Agents {
         });
         let brought = brought.await.map_err(|error| error.to_string())?;
         brought.map_err(|why| may_still_be_there(harness, &why))
+    }
+
+    async fn forget_these(
+        &self,
+        harness: Harness,
+        sign_in: &SignInSpec,
+        sessions: &[String],
+    ) -> Result<Vec<String>, String> {
+        let probe = self.probes.of(harness);
+        if let Some(gone) = probe.forget(&self.shop, sign_in, sessions).await? {
+            return Ok(gone);
+        }
+        let mut gone = vec![];
+        for session in sessions {
+            match self.forget_files(harness, sign_in, session).await {
+                Ok(()) => gone.push(session.clone()),
+                Err(error) => {
+                    tracing::warn!("exception.message" = %error, "couldn't delete a session's files");
+                }
+            }
+        }
+        Ok(gone)
     }
 
     async fn forget_files(
@@ -582,22 +605,30 @@ impl Catalog for Agents {
     }
 
     fn forget<'a>(&'a self, profile: ProfileId, sessions: &'a [String]) -> Reply<'a, Vec<String>> {
+        self.forget_at(profile, None, sessions)
+    }
+
+    fn forget_at<'a>(
+        &'a self,
+        profile: ProfileId,
+        place: Option<&'a SessionPlace>,
+        sessions: &'a [String],
+    ) -> Reply<'a, Vec<String>> {
         Box::pin(async move {
-            let (harness, sign_in) = self.profile(profile)?;
-            let probe = self.probes.of(harness);
-            if let Some(gone) = probe.forget(&self.shop, &sign_in, sessions).await? {
-                return Ok(gone);
-            }
-            let mut gone = vec![];
-            for session in sessions {
-                match self.forget_files(harness, &sign_in, session).await {
-                    Ok(()) => gone.push(session.clone()),
-                    Err(error) => {
-                        tracing::warn!("exception.message" = %error, "couldn't delete a session's files");
-                    }
-                }
-            }
-            Ok(gone)
+            let (harness, sign_in) = match self.profile(profile) {
+                Ok(its) => its,
+                Err(why) => match place {
+                    Some(place) => (
+                        place.agent,
+                        SignInSpec {
+                            home: Some(place.folder.clone()),
+                            ..SignInSpec::default()
+                        },
+                    ),
+                    None => return Err(why),
+                },
+            };
+            self.forget_these(harness, &sign_in, sessions).await
         })
     }
 
@@ -753,7 +784,10 @@ mod tests {
     use crate::{
         adapter::Work,
         processes::{Environment, Uses},
-        runner::{CallContext, HostCall, ProgramMatch, RunningScript, StartResult, StartScript},
+        runner::{
+            AdapterSpec, CallContext, HostCall, ProgramMatch, RunningScript, StartResult,
+            StartScript,
+        },
     };
     use meh_daemon_common::agent_releases::tests::where_codex_is;
     use meh_proto::{event::ModelChoice, usage_totals::UsageTotals};
@@ -1207,5 +1241,262 @@ mod tests {
             provider.headers.get("x-session").map(String::as_str),
             Some("abc")
         );
+    }
+
+    const OWN_SESSION: &str = "019da681-1ae0-76b0-9d70-bf5ca4ed5d74";
+    const OTHER_SESSION: &str = "019d9c14-2b09-7e83-af9d-ee0eebf26090";
+
+    struct SwitchedSetup {
+        off: std::sync::atomic::AtomicBool,
+        folder: PathBuf,
+        node: PathBuf,
+        script: PathBuf,
+        seen: Mutex<Option<SignInSpec>>,
+    }
+
+    impl HostCall for SwitchedSetup {
+        fn call(&self, _: ThreadId, _: CallContext, _: String, _: Value) -> Work<Value> {
+            Box::pin(async { Value::Null })
+        }
+    }
+
+    impl SessionSetup for SwitchedSetup {
+        fn tools(&self, _: &dyn meh_harness::OnDevice) -> Value {
+            Value::Array(vec![])
+        }
+
+        fn adapter(&self, _: Harness, sign_in: SignInSpec) -> Work<Result<AdapterSpec, String>> {
+            *self.seen.lock().unwrap() = Some(sign_in);
+            let off = self.off.load(std::sync::atomic::Ordering::Relaxed);
+            let (folder, node, script) =
+                (self.folder.clone(), self.node.clone(), self.script.clone());
+            Box::pin(async move {
+                if off {
+                    return Err("small was removed".to_owned());
+                }
+                Ok(AdapterSpec {
+                    name: "Small".to_owned(),
+                    command: node,
+                    args: vec![script.display().to_string()],
+                    keeps_in: folder,
+                    ..AdapterSpec::default()
+                })
+            })
+        }
+    }
+
+    fn node_in_path() -> PathBuf {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("node"))
+            .find(|file| file.is_file())
+            .unwrap_or_else(|| PathBuf::from("node"))
+    }
+
+    fn simple_agents(setup: Arc<dyn SessionSetup>) -> Agents {
+        let folder = meh_testing::TestDir::new();
+        let installer = Arc::new(Installer::new(folder.join("agents"), folder.join("node")));
+        let programs = Programs {
+            openai: String::new(),
+            installer,
+        };
+        let runtime = Arc::new(DyingAgentRuntime {
+            old_record: folder.join("old"),
+            tail: "",
+            fail_stop: None,
+            sandboxed: false,
+            stopped: Mutex::default(),
+        });
+        Agents::new(
+            programs,
+            setup,
+            AgentSocket::new(&folder, folder.join("mehd")),
+            runtime,
+        )
+    }
+
+    fn small_agents(
+        folder: &meh_testing::TestDir,
+        kept: PathBuf,
+        off: bool,
+    ) -> (Agents, Arc<SwitchedSetup>) {
+        let agents_dir = folder.join("agents");
+        let program_dir = agents_dir.join("small");
+        std::fs::create_dir_all(&program_dir).unwrap();
+        std::fs::write(program_dir.join("program"), "small\n").unwrap();
+        write_stub_script(&program_dir, "small", "exit 0");
+        let script = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+            .join("tests/all/adapted/agent.mjs");
+        let setup = Arc::new(SwitchedSetup {
+            off: std::sync::atomic::AtomicBool::new(off),
+            folder: kept,
+            node: node_in_path(),
+            script,
+            seen: Mutex::default(),
+        });
+        let installer = Arc::new(Installer::given(agents_dir, setup.node.clone()));
+        let programs = Programs {
+            openai: String::new(),
+            installer,
+        };
+        let runtime = Arc::new(DyingAgentRuntime {
+            old_record: folder.join("old"),
+            tail: "",
+            fail_stop: None,
+            sandboxed: false,
+            stopped: Mutex::default(),
+        });
+        let agents = Agents::new(
+            programs,
+            setup.clone(),
+            AgentSocket::new(&folder.join("run"), folder.join("mehd")),
+            runtime,
+        );
+        (agents, setup)
+    }
+
+    #[tokio::test]
+    async fn a_sessions_files_go_by_agent_and_folder_without_a_profile_or_sign_in() {
+        let folder = meh_testing::TestDir::new();
+        let account = folder.join("account");
+        let projects = account.join("projects/-home-dana-api");
+        std::fs::create_dir_all(&projects).unwrap();
+        let own = projects.join(format!("{OWN_SESSION}.jsonl"));
+        let other = projects.join(format!("{OTHER_SESSION}.jsonl"));
+        let history = account.join("history.jsonl");
+        for file in [&own, &other, &history] {
+            std::fs::write(file, "{}").unwrap();
+        }
+        let agents = simple_agents(Arc::new(DummySetup { shell_error: None }));
+        let profile = ProfileId::made_at(1);
+        let place = SessionPlace {
+            agent: Harness::ClaudeCode,
+            folder: account,
+        };
+        let gone = agents
+            .forget_at(profile, Some(&place), &[OWN_SESSION.to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(gone, [OWN_SESSION]);
+        assert!(!own.exists());
+        assert!(other.exists());
+        assert!(history.exists());
+        let again = agents
+            .forget_at(profile, Some(&place), &[OWN_SESSION.to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(
+            again,
+            [OWN_SESSION],
+            "a session already gone counts as gone"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_whose_extension_is_off_is_kept_until_it_can_be_deleted() {
+        let folder = meh_testing::TestDir::new();
+        let kept = folder.join("kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        let file = kept.join(format!("{OWN_SESSION}.jsonl"));
+        std::fs::write(&file, "{}").unwrap();
+        let (agents, setup) = small_agents(&folder, kept.clone(), true);
+        let profile = ProfileId::made_at(1);
+        let small = Harness::added("small").unwrap();
+        let place = SessionPlace {
+            agent: small,
+            folder: kept,
+        };
+        let gone = agents
+            .forget_at(profile, Some(&place), &[OWN_SESSION.to_owned()])
+            .await
+            .unwrap();
+        assert!(gone.is_empty(), "it can't know the files while it's off");
+        assert!(file.is_file());
+
+        setup.off.store(false, std::sync::atomic::Ordering::Relaxed);
+        let gone = agents
+            .forget_at(profile, Some(&place), &[OWN_SESSION.to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(gone, [OWN_SESSION]);
+        assert!(!file.exists());
+    }
+
+    #[tokio::test]
+    async fn a_signed_in_profile_keeps_its_real_sign_in_for_cleanup() {
+        let folder = meh_testing::TestDir::new();
+        let kept = folder.join("kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        let file = kept.join(format!("{OWN_SESSION}.jsonl"));
+        std::fs::write(&file, "{}").unwrap();
+        let (agents, setup) = small_agents(&folder, kept.clone(), false);
+        let profile = ProfileId::made_at(1);
+        let small = Harness::added("small").unwrap();
+        let real = SignInSpec {
+            home: Some(folder.join("real-home")),
+            api_key: None,
+            plan: None,
+            provider: Some(crate::runner::ProviderSpec {
+                id: "acme".into(),
+                name: "Acme".into(),
+                key: "sk-acme".into(),
+                api: "https://acme.dev".into(),
+                ..crate::runner::ProviderSpec::default()
+            }),
+            cloud: Some(meh_harness::Cloud {
+                project: "acme".into(),
+                location: "global".into(),
+            }),
+            as_it_is: false,
+            on_plan: false,
+            settings_from: Some(folder.join("settings")),
+            who: Some(meh_proto::profile::Account::on_device("acme")),
+            kept_in: Some(folder.join("kept-in")),
+            env: [("ACME_ENV".to_owned(), "yes".to_owned())].into(),
+        };
+        agents.set_profile(profile, small, real.clone());
+        let place = SessionPlace {
+            agent: small,
+            folder: kept,
+        };
+        let gone = agents
+            .forget_at(profile, Some(&place), &[OWN_SESSION.to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(gone, [OWN_SESSION]);
+        assert!(!file.exists());
+        assert_eq!(setup.seen.lock().unwrap().clone(), Some(real));
+    }
+
+    #[tokio::test]
+    async fn a_computers_own_sign_in_with_no_home_uses_its_account_folder() {
+        let folder = meh_testing::TestDir::new();
+        let own = folder.join("own-claude");
+        let projects = own.join("projects/-home-dana-api");
+        std::fs::create_dir_all(&projects).unwrap();
+        let file = projects.join(format!("{OWN_SESSION}.jsonl"));
+        std::fs::write(&file, "{}").unwrap();
+        unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", &own) };
+        let agents = simple_agents(Arc::new(DummySetup { shell_error: None }));
+        let profile = ProfileId::made_at(1);
+        agents.set_profile(
+            profile,
+            Harness::ClaudeCode,
+            SignInSpec {
+                home: None,
+                as_it_is: true,
+                ..SignInSpec::default()
+            },
+        );
+        let place = SessionPlace {
+            agent: Harness::ClaudeCode,
+            folder: folder.join("not-this-one"),
+        };
+        let gone = agents
+            .forget_at(profile, Some(&place), &[OWN_SESSION.to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(gone, [OWN_SESSION]);
+        assert!(!file.exists());
     }
 }

@@ -149,6 +149,14 @@ struct Inner {
     artifacts: WorkerArtifactStore,
 }
 
+pub const SESSION_PLACES: &str = "session_places";
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SessionPlace {
+    pub agent: Harness,
+    pub folder: PathBuf,
+}
+
 struct Held {
     settings: Settings,
     device_info: DeviceInfo,
@@ -166,6 +174,7 @@ struct Held {
     checking: BTreeSet<u64>,
     refused_in_sandboxes: BTreeSet<ProfileId>,
     described: Described,
+    session_places: BTreeMap<ProfileId, SessionPlace>,
 }
 
 impl LocalDevice {
@@ -210,6 +219,7 @@ impl LocalDevice {
         let checkouts = Checkouts::load(&worker)?;
         let artifacts = WorkerArtifactStore::open(home.clone(), own)
             .map_err(|e| WorkerError::Io(std::io::Error::other(e)))?;
+        let session_places = worker.setting(SESSION_PLACES)?;
         let held = Mutex::new(Held {
             folders: Folders::new(),
             settings: Settings::load(&worker)?,
@@ -235,6 +245,7 @@ impl LocalDevice {
             checking: BTreeSet::new(),
             refused_in_sandboxes: BTreeSet::new(),
             described: Described::default(),
+            session_places,
         });
         let reporting = Reporting::new(&*runtime);
         let updates = Updater::new(&home);
@@ -316,6 +327,10 @@ impl LocalDevice {
         local_device.knows_whats_newest();
         local_device.knows_every_screen();
         local_device.takes_up_sign_ins();
+        {
+            let mut held = local_device.0.held.lock().unwrap();
+            local_device.remember_session_places(&mut held);
+        }
         Ok(local_device)
     }
 

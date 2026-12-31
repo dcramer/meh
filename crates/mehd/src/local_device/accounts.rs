@@ -1,7 +1,7 @@
-use super::{Held, LocalDevice};
+use super::{Held, LocalDevice, SESSION_PLACES, SessionPlace};
 use crate::{
     adapter::sessions::{self, Search},
-    harness::{SignOfASignIn, model_service::GetsToItsModels, on_device},
+    harness::{Described, SignOfASignIn, model_service::GetsToItsModels, on_device},
     log_error, repository,
     runner::{Cloud, ProviderSpec, SignInSpec, says_its_session},
     store::retention_queries::OpenThread,
@@ -608,7 +608,65 @@ impl LocalDevice {
         self.match_up(&mut held);
     }
 
+    fn place_for(
+        &self,
+        profile: &Profile,
+        places: &[Place],
+        described: &Described,
+    ) -> Option<SessionPlace> {
+        let folder = match account_name(profile) {
+            Some(name) => self.0.home.accounts().join(name),
+            None => {
+                let place = places.iter().find(|place| place.is_for(profile))?;
+                match &place.folder {
+                    Some(folder) => folder.clone(),
+                    None => described.accounts(profile.harness).settings_folder(),
+                }
+            }
+        };
+        Some(SessionPlace {
+            agent: profile.harness,
+            folder,
+        })
+    }
+
+    pub(super) fn remember_session_places(&self, held: &mut Held) {
+        let found: Vec<_> = held
+            .settings
+            .known_profiles()
+            .iter()
+            .filter_map(|(id, profile)| {
+                let place = self.place_for(profile, &held.places, &held.described)?;
+                Some((*id, place))
+            })
+            .collect();
+        let mut changed = false;
+        for (id, place) in found {
+            if held.session_places.get(&id) != Some(&place) {
+                held.session_places.insert(id, place);
+                changed = true;
+            }
+        }
+        if changed {
+            let saved = self
+                .0
+                .worker
+                .set_setting(SESSION_PLACES, &held.session_places);
+            log_error("couldn't remember where agents' sessions are", saved);
+        }
+    }
+
+    pub(super) fn session_place(&self, profile: ProfileId) -> Option<SessionPlace> {
+        let held = self.0.held.lock().unwrap();
+        if let Some(place) = held.session_places.get(&profile) {
+            return Some(place.clone());
+        }
+        let its = held.settings.known_profiles().get(&profile)?;
+        self.place_for(its, &held.places, &held.described)
+    }
+
     pub(super) fn match_up(&self, held: &mut Held) {
+        self.remember_session_places(held);
         let (mut profiles, mut refused, mut withdrawn) =
             (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         let mut sign_outs = BTreeMap::new();
