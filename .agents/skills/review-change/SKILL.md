@@ -91,5 +91,5 @@ Then recommend one, with the reason:
 
 Merging, closing and commenting need a yes from the person. Merge it as one commit with a message of ours:
 `gh pr merge 12 --squash --match-head-commit $theirs --subject … --body …`. That also closes every issue in
-`closingIssuesReferences`: open one from a user again if no release has the fix yet. A comment thanks them, says what's true and what
-comes next, never quotes or links a thread, and ends with the line that `garden-github` has under "Issues from users".
+`closingIssuesReferences`. A comment thanks them, says what's true and what comes next, never quotes or links a thread, and ends with
+the line that `garden-github` has under "Issues from users".

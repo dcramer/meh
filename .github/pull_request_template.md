@@ -6,7 +6,7 @@ Answer each part in a sentence or two. If an agent fills this in, read it before
 
 ## What goes wrong
 
-<!-- What someone does, what happens, and what should happen. "Refs #12" if there's an issue: we close it once a release has the fix. -->
+<!-- What someone does, what happens, and what should happen. "Fixes #12" if there's an issue and this is all of it, or else "Refs #12". -->
 
 ## The cause, and why it's fixed here
 

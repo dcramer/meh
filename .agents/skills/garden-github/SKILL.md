@@ -113,15 +113,14 @@ a duplicate. It covers a pull request only if they said so, and then only one th
 
 1. **Look at it again.** If it changed since you read it, or a pull request's `headRefOid` did, judge it anew.
 2. **Of a duplicate, first bring over what only it knows,** as a comment on the one that stays.
-3. **Close a fixed issue from a user only if a release they can get has the fix.** Until then it stays open.
-4. **Close it with the reason and a comment:**
+3. **Close it with the reason and a comment:**
    ```sh
    gh issue close 12 --reason completed --comment "Fixed in 1a2b3c4d: …"
    gh issue close 12 --reason "not planned" --comment "Decided: …"
    gh issue close 12 --duplicate-of 34 --comment "Same cause as #34, which has more on it."
    gh pr close 12 --comment "…"
    ```
-5. **If a close fails,** see if its comment got through before you try again. At the end, check the state of all of them.
+4. **If a close fails,** see if its comment got through before you try again. At the end, check the state of all of them.
 
 All of this is public. A comment is one to three sentences on what's true now, with the commit or issue that shows it. Never quote or
 link a thread, or name a person, their devices or their folders.

@@ -49,7 +49,8 @@ Put `mise x --` before any other `cargo`, `node`, `npm` or script, or it may lac
   Don't look for more, tidy what works, or ask about it.
 - **File a bug only if it's separate work:** in other code, without a clear cause, much larger, or in need of a decision, a design
   or another device or account. Leave out private details. Label its kind (`bug`, `enhancement`, `spec` or `dev`), its
-  part, and a platform only if it's just there. `Fixes #12` is for our own issues: a user's stays open until a release has the fix.
+  part, and a platform only if it's just there.
+- **Close an issue once all of it is on `main`,** also a user's, with `Fixes #12`. Don't wait for a release.
 - **Assign an issue when you start working on it:** `gh issue edit 12 --add-assignee @me`, so others see it's claimed. Unassign it
   if you stop without landing it.
 
