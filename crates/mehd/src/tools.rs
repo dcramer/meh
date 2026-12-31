@@ -1330,12 +1330,7 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
         Box::pin(async move {
             let reply = self.local_device.create_artifact_from_agent(req).await?;
             if reply.created {
-                let scope_label = match reply.summary.scope {
-                    meh_proto::artifact::ArtifactScope::Space(_) => "Space Artifact",
-                    meh_proto::artifact::ArtifactScope::Project(_) => "Project Artifact",
-                    meh_proto::artifact::ArtifactScope::Global => "Global Artifact",
-                    meh_proto::artifact::ArtifactScope::Thread(_) => "Artifact",
-                };
+                let scope_label = artifact_scope_card_label(reply.summary.scope);
                 let block = Block::ResourceLink {
                     name: reply.summary.name.clone(),
                     uri: format!("meh://artifact/{}", reply.summary.id),
@@ -1457,12 +1452,7 @@ impl meh_artifacts::ArtifactHost for ArtifactToolHost {
                     include_diagnostics: false,
                 })
                 .await?;
-            let scope_label = match reply.summary.scope {
-                meh_proto::artifact::ArtifactScope::Space(_) => "Space Artifact",
-                meh_proto::artifact::ArtifactScope::Project(_) => "Project Artifact",
-                meh_proto::artifact::ArtifactScope::Global => "Global Artifact",
-                meh_proto::artifact::ArtifactScope::Thread(_) => "Artifact",
-            };
+            let scope_label = artifact_scope_card_label(reply.summary.scope);
             let detail = if reply.summary.archived_at_ms.is_some() {
                 format!(
                     "Opened · Archived · {scope_label} · v{}",
@@ -3294,6 +3284,15 @@ fn page_address(text: &str) -> Result<String, String> {
     }
 }
 
+fn artifact_scope_card_label(scope: meh_proto::artifact::ArtifactScope) -> &'static str {
+    match scope {
+        meh_proto::artifact::ArtifactScope::Space(_) => "Space Artifact",
+        meh_proto::artifact::ArtifactScope::Project(_) => "Project Artifact",
+        meh_proto::artifact::ArtifactScope::Global
+        | meh_proto::artifact::ArtifactScope::Thread(_) => "Artifact",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3760,5 +3759,25 @@ mod tests {
                 .unwrap();
             assert!(read.contains("\"Fix login\""), "{read}");
         }
+    }
+
+    #[test]
+    fn artifact_scope_card_label_avoids_global_artifact_jargon() {
+        use meh_proto::artifact::ArtifactScope;
+        use meh_proto::id::{ProjectId, SpaceId, ThreadId};
+
+        assert_eq!(
+            artifact_scope_card_label(ArtifactScope::Space(SpaceId::made_at(1))),
+            "Space Artifact"
+        );
+        assert_eq!(
+            artifact_scope_card_label(ArtifactScope::Project(ProjectId::made_at(1))),
+            "Project Artifact"
+        );
+        assert_eq!(
+            artifact_scope_card_label(ArtifactScope::Thread(ThreadId::made_at(1))),
+            "Artifact"
+        );
+        assert_eq!(artifact_scope_card_label(ArtifactScope::Global), "Artifact");
     }
 }

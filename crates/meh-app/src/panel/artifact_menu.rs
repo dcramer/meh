@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    artifact_store::{can_keep_globally, pin_promote_options},
+    artifact_store::{move_targets, moved_toast, pin_promote_options},
     cards::CardId,
     tabs::{Key, RowTab, SplitOpen, Tab},
     views::{needs_a_newer_gateway, places},
@@ -341,12 +341,7 @@ impl Shell {
             self.cant("Not connected to gateway.", cx);
             return;
         };
-        let label = match target {
-            ArtifactScope::Space(_) => "Kept in space",
-            ArtifactScope::Project(_) => "Kept in project",
-            ArtifactScope::Global => "Kept globally",
-            ArtifactScope::Thread(_) => "Updated artifact",
-        };
+        let label = moved_toast(&self.hub.read(cx).index, target);
         cx.spawn_in(window, async move |this, cx| {
             let res = link
                 .tell(ManageArtifact {
@@ -459,7 +454,7 @@ impl Shell {
         cx: &App,
     ) -> Option<Vec<Line>> {
         let card_state = self.open_artifact_menu_state(artifact, place, cx);
-        let (summary, is_pinned, can_pin, keep_targets, ext_items, can_operate, active_thread) = {
+        let (summary, is_pinned, can_pin, targets, ext_items, can_operate, active_thread) = {
             let hub = self.hub.read(cx);
             let index = &hub.index;
             let summary = index.artifacts.get(&artifact)?.clone();
@@ -470,25 +465,7 @@ impl Shell {
                     && (!matches!(summary.scope, ArtifactScope::Thread(_))
                         || !pin_promote_options(index, &summary).is_empty()));
 
-            let mut keep_targets: Vec<(ArtifactScope, &'static str, &'static str)> = Vec::new();
-            if !is_archived {
-                if let ArtifactScope::Thread(scope_thread) = summary.scope
-                    && let Some(listed) = index.threads.get(&scope_thread)
-                {
-                    if let Some(id) = listed.target.space() {
-                        keep_targets.push((ArtifactScope::Space(id), "Keep in space", "bookmark"));
-                    } else if let Some(id) = listed.target.project() {
-                        keep_targets.push((
-                            ArtifactScope::Project(id),
-                            "Keep in project",
-                            "bookmark",
-                        ));
-                    }
-                }
-                if can_keep_globally(index, &summary) {
-                    keep_targets.push((ArtifactScope::Global, "Keep globally", "globe"));
-                }
-            }
+            let targets = move_targets(index, &summary);
 
             let ext_items: Vec<(String, String, &'static str)> = if !needs_a_newer_gateway(index) {
                 places(index, Inside::Artifact)
@@ -519,7 +496,7 @@ impl Shell {
                 summary,
                 is_pinned,
                 can_pin,
-                keep_targets,
+                targets,
                 ext_items,
                 can_operate,
                 self.side.thread,
@@ -613,7 +590,7 @@ impl Shell {
                 let move_key = key.clone();
                 placement.push(Line {
                     icon: Some("columns-2"),
-                    ..Line::new("Move to split", move |shell, window, cx| {
+                    ..Line::new("Open in split", move |shell, window, cx| {
                         if shell.side.thread == Some(thread) {
                             shell.move_main_tab_to_split(&move_key, None, window, cx);
                         } else {
@@ -701,20 +678,25 @@ impl Shell {
         push_section(&mut all, primary);
 
         let mut organize_inspect: Vec<Line> = Vec::new();
-        if keep_targets.len() >= 2 {
-            let keep_lines: Vec<Line> = keep_targets
+        if targets.len() >= 2 {
+            let move_lines: Vec<Line> = targets
                 .into_iter()
-                .map(|(target, label, icon)| Line {
-                    icon: Some(icon),
-                    ..Line::new(label, move |shell, window, cx| {
-                        shell.promote_artifact(artifact, target, window, cx);
-                    })
+                .map(|dest| {
+                    let target = dest.target;
+                    Line {
+                        icon: Some(dest.icon),
+                        ..Line::new(dest.name, move |shell, window, cx| {
+                            shell.promote_artifact(artifact, target, window, cx);
+                        })
+                    }
                 })
                 .collect();
-            organize_inspect.push(Line::submenu("Keep in", Some("bookmark"), keep_lines));
-        } else if let Some((target, label, icon)) = keep_targets.into_iter().next() {
+            organize_inspect.push(Line::submenu("Move to", Some("arrow-right"), move_lines));
+        } else if let Some(dest) = targets.into_iter().next() {
+            let target = dest.target;
+            let label = dest.move_label();
             organize_inspect.push(Line {
-                icon: Some(icon),
+                icon: Some(dest.icon),
                 ..Line::new(label, move |shell, window, cx| {
                     shell.promote_artifact(artifact, target, window, cx);
                 })
@@ -865,7 +847,7 @@ impl Shell {
             if self.side.thread == Some(owner) {
                 lines.push(Line {
                     icon: Some("columns-2"),
-                    ..Line::new("Move to split", move |shell, window, cx| {
+                    ..Line::new("Open in split", move |shell, window, cx| {
                         shell.move_main_tab_to_split(&move_key, None, window, cx);
                     })
                 });
@@ -892,6 +874,7 @@ mod tests {
     fn unified_menu_icons_all_exist_in_bundle() {
         for name in [
             "archive",
+            "arrow-right",
             "arrow-up-right",
             "bookmark",
             "check",
@@ -904,8 +887,10 @@ mod tests {
             "external-link",
             "eye",
             "eye-off",
+            "folder",
             "git-pull-request",
             "globe",
+            "layout-grid",
             "layers",
             "link",
             "maximize-2",
@@ -1074,8 +1059,21 @@ mod tests {
                                     "missing Rename with pencil icon in {place:?}: {titles:?}"
                                 );
                                 assert!(
-                                    titles.contains(&"Keep in"),
-                                    "expected Keep in submenu for thread+global targets in {place:?}: {titles:?}"
+                                    titles.contains(&"Move to"),
+                                    "expected Move to submenu for thread+pages targets in {place:?}: {titles:?}"
+                                );
+                                let move_sub = lines
+                                    .iter()
+                                    .find(|l| l.title == "Move to")
+                                    .expect("Move to submenu");
+                                let move_titles: Vec<&str> = move_sub
+                                    .inside
+                                    .iter()
+                                    .map(|l| l.title.as_str())
+                                    .collect();
+                                assert!(
+                                    move_titles.contains(&"Pages"),
+                                    "expected Pages destination in Move to submenu: {move_titles:?}"
                                 );
                                 let inspect = lines
                                     .iter()
@@ -1294,7 +1292,7 @@ mod tests {
                                 .into_iter()
                                 .map(|l| l.title)
                                 .collect();
-                            assert_eq!(main_item_titles, vec!["Move to split", "Close tab"]);
+                            assert_eq!(main_item_titles, vec!["Open in split", "Close tab"]);
                             shell.leave_over(window, cx);
 
                             let art_summary = shell

@@ -19,6 +19,20 @@ struct ArtifactPromote: Decodable, Equatable, Sendable {
     let scopeId: String
 }
 
+struct ArtifactMoveTarget: Decodable, Equatable, Identifiable, Sendable {
+    let name: String
+    let label: String
+    let icon: String
+    let scopeKind: String
+    let scopeId: String
+    var id: String { "\(scopeKind):\(scopeId)" }
+}
+
+struct ArtifactParentThread: Decodable, Equatable, Sendable {
+    let thread: String
+    let label: String
+}
+
 struct ArtifactDiagnosticItem: Decodable, Equatable, Identifiable, Sendable {
     let message: String
     let source: String?
@@ -77,8 +91,8 @@ struct ArtifactState: Decodable, Equatable, Sendable {
     let stateSchemaVersion: Int?
     let stateRev: Int?
     let scopeLabel: String?
+    let parentThread: ArtifactParentThread?
     let isThreadScoped: Bool?
-    let canKeepGlobally: Bool?
     let pinned: Bool?
     let archived: Bool?
     let deleted: Bool?
@@ -91,7 +105,7 @@ struct ArtifactState: Decodable, Equatable, Sendable {
     let inspectingAgent: String?
     let evalPaused: Bool?
     let conflict: ArtifactConflict?
-    let promote: ArtifactPromote?
+    let moveTargets: [ArtifactMoveTarget]?
     let pinPromoteOptions: [ArtifactPromote]?
     let versions: [ArtifactVersionItem]?
     let versionsLoading: Bool?
@@ -437,7 +451,7 @@ struct ArtifactPage: View {
     let initialName: String
     let buttons: PanelButtons?
     let back: () -> Void
-    var onStartThread: ((String?) -> Void)? = nil
+    var onOpenThread: ((String) -> Void)? = nil
     @State private var showPinPromote = false
     @State private var showErrorDetails = false
     @State private var showHistory = false
@@ -474,37 +488,24 @@ struct ArtifactPage: View {
                         .padding(.vertical, 3)
                         .background(look.raise, in: Capsule())
                 }
-                if thread == nil, state?.deleted != true, let onStartThread {
-                    PlainButton(words: "Start a thread") {
-                        onStartThread(state?.project)
-                    }
-                    .fixedSize()
-                }
                 if let current = state, current.deleted != true {
                     let exts = current.extensions ?? []
-                    ForEach(Array(exts.prefix(2))) { item in
-                        Button {
-                            openExtension = item
-                        } label: {
-                            HStack(spacing: 5) {
-                                if let tone = item.tone, tone != .unknown {
-                                    Circle()
-                                        .fill(toneColor(tone))
-                                        .frame(width: 6, height: 6)
-                                } else {
-                                    Icon(name: item.icon.isEmpty ? "globe" : item.icon, size: 13)
-                                        .foregroundStyle(look.quiet)
-                                }
-                                Text(item.says.isEmpty ? item.name : item.says)
-                                    .font(.note)
-                                    .foregroundStyle(item.tone != nil && item.tone != .unknown ? look.text : look.quiet)
-                                    .lineLimit(1)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(look.raise, in: RoundedRectangle(cornerRadius: 6))
+                    if let activeExt = activeToneExtension(in: exts) {
+                        let label = activeExt.says.isEmpty ? activeExt.name : activeExt.says
+                        let dotTone: String? = switch activeExt.tone {
+                        case .bad: "bad"
+                        case .warn: "warn"
+                        default: nil
                         }
-                        .accessibilityLabel(item.says.isEmpty ? item.name : item.says)
+                        IconButton(
+                            icon: activeExt.icon.isEmpty ? "globe" : activeExt.icon,
+                            name: label,
+                            says: label,
+                            unreadTone: dotTone,
+                            cutout: look.ink
+                        ) {
+                            openExtension = activeExt
+                        }
                     }
                     Menu {
                         if gateway.canOperate {
@@ -514,6 +515,45 @@ struct ArtifactPage: View {
                             Button("Rename") {
                                 renameDraft = title
                                 showRename = true
+                            }
+                        }
+                        if thread == nil, let parent = current.parentThread, let onOpenThread {
+                            Button(parent.label) {
+                                onOpenThread(parent.thread)
+                            }
+                        }
+                        ForEach(exts) { item in
+                            Button(item.says.isEmpty ? item.name : item.says) {
+                                openExtension = item
+                            }
+                        }
+                        if current.pinned == true {
+                            Button("Unpin from sidebar") {
+                                gateway.artifact.pin(artifact: artifactId, pinned: false)
+                            }
+                        } else if current.archived != true {
+                            if current.isThreadScoped != true {
+                                Button("Pin to sidebar") {
+                                    gateway.artifact.pin(artifact: artifactId, pinned: true)
+                                }
+                            } else if !(current.pinPromoteOptions ?? []).isEmpty {
+                                Button("Pin to sidebar") {
+                                    showPinPromote = true
+                                }
+                            }
+                        }
+                        let targets = current.moveTargets ?? []
+                        if targets.count >= 2 {
+                            Menu("Move to") {
+                                ForEach(targets) { dest in
+                                    Button(dest.name) {
+                                        gateway.artifact.manage(action: "promote", scopeKind: dest.scopeKind, scopeId: dest.scopeId)
+                                    }
+                                }
+                            }
+                        } else if let only = targets.first {
+                            Button(only.label) {
+                                gateway.artifact.manage(action: "promote", scopeKind: only.scopeKind, scopeId: only.scopeId)
                             }
                         }
                         Button("Version history…") {
@@ -527,34 +567,6 @@ struct ArtifactPage: View {
                         Button("Export HTML…") {
                             exportIncludeState = false
                             showExportDialog = true
-                        }
-                        ForEach(exts) { item in
-                            Button(item.says.isEmpty ? item.name : item.says) {
-                                openExtension = item
-                            }
-                        }
-                        if let promote = current.promote {
-                            Button(promote.label) {
-                                gateway.artifact.manage(action: "promote", scopeKind: promote.scopeKind, scopeId: promote.scopeId)
-                            }
-                        }
-                        if current.canKeepGlobally == true {
-                            Button("Keep globally") {
-                                gateway.artifact.manage(action: "promote", scopeKind: "global", scopeId: "")
-                            }
-                        }
-                        if current.pinned == true {
-                            Button("Unpin from sidebar") {
-                                gateway.artifact.pin(artifact: artifactId, pinned: false)
-                            }
-                        } else if current.isThreadScoped != true {
-                            Button("Pin to sidebar") {
-                                gateway.artifact.pin(artifact: artifactId, pinned: true)
-                            }
-                        } else if !(current.pinPromoteOptions ?? []).isEmpty {
-                            Button("Pin to sidebar") {
-                                showPinPromote = true
-                            }
                         }
                         Button("Reload") { gateway.artifact.reload() }
                         if current.evalPaused == true {
@@ -571,12 +583,16 @@ struct ArtifactPage: View {
                             showDeleteConfirm = true
                         }
                     } label: {
-                        Icon(name: "ellipsis", size: 18)
+                        Icon(name: "ellipsis", size: Size.iconAlone)
                             .foregroundStyle(look.quiet)
-                            .frame(width: 44, height: 44)
+                            .frame(width: Size.row, height: Size.row)
                             .contentShape(Rectangle())
                     }
+                    .menuIndicator(.hidden)
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
                     .accessibilityLabel("Artifact actions")
+                    .named("Artifact actions")
                 }
                 if let buttons { buttons }
             }
@@ -698,7 +714,7 @@ struct ArtifactPage: View {
             Button("Cancel", role: .cancel) { gateway.artifact.answer(asked, false) }
         }
         .confirmationDialog(
-            "Promote before pinning?",
+            "Move before pinning?",
             isPresented: $showPinPromote,
             titleVisibility: .visible
         ) {
@@ -709,7 +725,7 @@ struct ArtifactPage: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Thread artifacts stay inside one thread. Promote “\(title)” to keep it in the sidebar.")
+            Text("Thread artifacts stay inside one thread. Move “\(title)” first to pin it to the sidebar.")
         }
         .confirmationDialog(
             "Delete “\(title)”?",
@@ -935,13 +951,13 @@ struct ArtifactPage: View {
         }
     }
 
-    private func toneColor(_ tone: PanelTone) -> Color {
-        switch tone {
-        case .good: look.added
-        case .warn: look.needsYou
-        case .bad: look.failed
-        case .unknown: look.quiet
+    private func activeToneExtension(in items: [ArtifactExtensionItem]) -> ArtifactExtensionItem? {
+        for wanted: PanelTone in [.bad, .warn, .good] {
+            if let found = items.first(where: { $0.tone == wanted }) {
+                return found
+            }
         }
+        return nil
     }
 
     private func banner<Actions: View>(_ text: String, @ViewBuilder actions: () -> Actions) -> some View {

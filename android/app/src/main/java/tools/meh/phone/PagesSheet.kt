@@ -38,7 +38,7 @@ internal fun PagesSheet(gateway: Gateway, choose: (Place) -> Unit, dismiss: () -
         if (pages.isEmpty()) null else name to pages
     }
     val globalArtifacts = gateway.globalArtifacts.filter { item ->
-        wanted.isEmpty() || "${item.str("name")} global artifacts".contains(wanted, ignoreCase = true)
+        wanted.isEmpty() || "${item.str("name")} artifacts".contains(wanted, ignoreCase = true)
     }
 
     Sheet(dismiss) {
@@ -110,7 +110,7 @@ internal fun PagesSheet(gateway: Gateway, choose: (Place) -> Unit, dismiss: () -
             if (globalArtifacts.isNotEmpty()) {
                 item(key = "group:global-artifacts") {
                     Text(
-                        "Global artifacts",
+                        "Artifacts",
                         Modifier.padding(
                             start = 16.dp,
                             end = 16.dp,

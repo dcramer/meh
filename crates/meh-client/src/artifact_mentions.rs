@@ -84,7 +84,7 @@ pub fn scope_label(index: &Index, scope: ArtifactScope) -> String {
         ArtifactScope::Project(project) => {
             format!("Project · {}", project_name(index, project))
         }
-        ArtifactScope::Global => "Global".to_owned(),
+        ArtifactScope::Global => "Pages".to_owned(),
     }
 }
 
@@ -283,5 +283,6 @@ mod tests {
             &text[tokens[0].range.clone()],
             format!("@City Map [artifact:{art}]")
         );
+        assert_eq!(scope_label(&index, ArtifactScope::Global), "Pages");
     }
 }

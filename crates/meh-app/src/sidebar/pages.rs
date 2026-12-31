@@ -107,9 +107,9 @@ impl Shell {
         let second = iter.next();
         let first_target = first.target;
         self.confirm(
-            "Promote before pinning?",
+            "Move before pinning?",
             format!(
-                "Thread artifacts stay inside one thread. Promote “{name}” to keep it in the sidebar."
+                "Thread artifacts stay inside one thread. Move “{name}” first to pin it to the sidebar."
             ),
             &first.label,
             then(move |shell, window, cx| {
@@ -422,7 +422,7 @@ impl Shell {
             .collect();
         let globals = global_artifacts(index, false);
         if !globals.is_empty() {
-            lines.push(Line::heading("Global artifacts"));
+            lines.push(Line::heading("Artifacts"));
             for summary in globals {
                 let id = summary.id;
                 let is_pinned = index.state.artifacts_pinned.get(&id) == Some(&true);

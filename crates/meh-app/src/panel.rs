@@ -2289,7 +2289,7 @@ impl Shell {
         }
     }
 
-    pub fn start_thread_for_artifact(
+    pub fn open_artifact_parent(
         &mut self,
         artifact: meh_proto::id::ArtifactId,
         window: &mut Window,
@@ -2298,7 +2298,6 @@ impl Shell {
         let Some(summary) = self.hub.read(cx).index.artifacts.get(&artifact).cloned() else {
             return;
         };
-        let mention = meh_client::artifact_mentions::format_mention(&summary);
         match summary.scope {
             meh_proto::artifact::ArtifactScope::Thread(thread) => {
                 if self.hub.read(cx).index.threads.contains_key(&thread) {
@@ -2313,6 +2312,7 @@ impl Shell {
                     .index
                     .spaces
                     .get(&space)
+                    .filter(|s| !s.deleting)
                     .map(|s| s.thread_id);
                 if let Some(thread) = space_thread
                     && self.hub.read(cx).index.threads.contains_key(&thread)
@@ -2321,36 +2321,8 @@ impl Shell {
                     self.go_and_open(thread, tab, false, window, cx);
                 }
             }
-            meh_proto::artifact::ArtifactScope::Project(project) => {
-                self.go(At::New(Some(project.into())), window, cx);
-                self.hub.update(cx, |hub, cx| {
-                    let current = hub
-                        .board
-                        .drafts()
-                        .text(&meh_client::drafts::Of::New)
-                        .to_owned();
-                    if current.trim().is_empty() {
-                        hub.types(&meh_client::drafts::Of::New, &mention, cx);
-                    }
-                });
-                self.follow_draft(window, cx);
-                self.composer.focus(window, cx);
-            }
-            meh_proto::artifact::ArtifactScope::Global => {
-                self.go(At::New(None), window, cx);
-                self.hub.update(cx, |hub, cx| {
-                    let current = hub
-                        .board
-                        .drafts()
-                        .text(&meh_client::drafts::Of::New)
-                        .to_owned();
-                    if current.trim().is_empty() {
-                        hub.types(&meh_client::drafts::Of::New, &mention, cx);
-                    }
-                });
-                self.follow_draft(window, cx);
-                self.composer.focus(window, cx);
-            }
+            meh_proto::artifact::ArtifactScope::Project(_)
+            | meh_proto::artifact::ArtifactScope::Global => {}
         }
     }
 
@@ -2366,7 +2338,7 @@ impl Shell {
                 meh_proto::artifact::ArtifactScope::Space(space_id) => index
                     .spaces
                     .get(&space_id)
-                    .filter(|s| index.threads.contains_key(&s.thread_id))
+                    .filter(|s| !s.deleting && index.threads.contains_key(&s.thread_id))
                     .map(|s| {
                         let name = if s.name.is_empty() {
                             "Space".to_owned()
@@ -2387,13 +2359,8 @@ impl Shell {
                         (name, tip)
                     })
                 }
-                meh_proto::artifact::ArtifactScope::Project(project_id) => {
-                    let name = meh_client::project_name(index, project_id);
-                    Some(("New thread".to_owned(), format!("Start a thread in {name}")))
-                }
-                meh_proto::artifact::ArtifactScope::Global => {
-                    Some(("New thread".to_owned(), "Start a new thread".to_owned()))
-                }
+                meh_proto::artifact::ArtifactScope::Project(_)
+                | meh_proto::artifact::ArtifactScope::Global => None,
             };
             (summary.name.clone(), parent)
         };
@@ -2419,16 +2386,17 @@ impl Shell {
             .filter(|(id, _)| *id == artifact)
             .and_then(|(_, card)| crate::cards::OpenCard::header_action(card, &ctx, cx));
         let open_parent = open_parent_meta.map(|(open_label, open_tooltip)| {
-            crate::ui_inspector::Named::named(
-                ui::button("standalone-open-parent", "", ui::Weight::Quiet, cx),
+            crate::cards::artifact::header_action_button(
+                "standalone-open-parent",
                 open_label.clone(),
+                open_tooltip,
+                true,
+                &self.holes,
+                cx,
             )
-            .occlude()
             .min_w_0()
             .flex_shrink(1.)
             .max_w(px(180.))
-            .text_color(look.quiet)
-            .tooltip(ui::tip(open_tooltip, &self.holes))
             .child(div().min_w_0().truncate().child(open_label))
             .child(
                 ui::icon("arrow-up-right")
@@ -2437,7 +2405,7 @@ impl Shell {
                     .text_color(look.quiet),
             )
             .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.start_thread_for_artifact(artifact, window, cx);
+                shell.open_artifact_parent(artifact, window, cx);
             }))
         });
         Some(

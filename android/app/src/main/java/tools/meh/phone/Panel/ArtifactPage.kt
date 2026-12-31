@@ -305,11 +305,12 @@ fun ArtifactPage(
     artifactId: String,
     initialName: String,
     header: AroundPanel,
-    onStartThread: ((String?) -> Unit)? = null
+    onOpenThread: ((String) -> Unit)? = null
 ) {
     val look = LocalLook.current
     val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
+    var moveSubmenu by remember { mutableStateOf(false) }
     var showPinPromote by remember { mutableStateOf(false) }
     var showErrorDetails by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
@@ -345,8 +346,8 @@ fun ArtifactPage(
     val version = current?.optInt("version", 0) ?: 0
     val currentSchemaVersion = current?.optInt("state_schema_version", 1) ?: 1
     val currentStateRev = current?.optInt("state_rev", 0) ?: 0
-    val promote = current?.obj("promote")
-    val canKeepGlobally = current?.bool("can_keep_globally") == true
+    val parentThread = current?.obj("parent_thread")
+    val moveTargets = current?.rows("move_targets").orEmpty()
     val isThreadScoped = current?.bool("is_thread_scoped") == true
     val pinPromoteOptions = current?.rows("pin_promote_options").orEmpty()
     val versions = current?.rows("versions").orEmpty()
@@ -354,17 +355,14 @@ fun ArtifactPage(
     val versionsError = current?.str("versions_error")?.ifEmpty { null }
     val preview = current?.obj("preview")
     val extensions = current?.rows("extensions").orEmpty()
+    val activeExt = activeToneExtension(extensions)
 
     Column(Modifier.fillMaxSize().background(look.ink)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                PanelHeader(header, title, subtitle)
-            }
+        PanelHeader(header, title, subtitle) {
             if (updating) {
                 Text(
                     "Updating",
                     Modifier
-                        .padding(end = 6.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(look.raise)
                         .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -372,181 +370,214 @@ fun ArtifactPage(
                     color = look.quiet
                 )
             }
-            if (thread == null && !deleted && onStartThread != null) {
-                Box(Modifier.padding(end = 4.dp)) {
-                    PlainButton("Start a thread") {
-                        onStartThread(current?.str("project")?.ifEmpty { null })
-                    }
-                }
-            }
             if (current != null && !deleted) {
-                extensions.take(2).forEach { ext ->
-                    val extSays = ext.str("says").ifEmpty { ext.str("name") }
-                    val tone = ext.str("tone")
-                    val dotColor = when (tone) {
-                        "good" -> look.added
-                        "warn" -> look.needsYou
-                        "bad" -> look.failed
-                        else -> null
+                if (activeExt != null) {
+                    val extSays = activeExt.str("says").ifEmpty { activeExt.str("name") }
+                    val dotTone = when (activeExt.str("tone")) {
+                        "bad" -> "bad"
+                        "warn" -> "warn"
+                        else -> ""
                     }
-                    Row(
-                        Modifier
-                            .padding(end = 4.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(look.raise)
-                            .press(true) { openExtension = ext }
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    IconButton(
+                        icon = activeExt.str("icon").ifEmpty { "globe" },
+                        name = extSays,
+                        unreadTone = dotTone,
+                        cutout = look.ink
                     ) {
-                        if (dotColor != null) {
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-                        } else {
-                            Icon(ext.str("icon").ifEmpty { "globe" }, 13.dp, look.quiet)
-                        }
-                        Text(
-                            extSays,
-                            style = Type.note,
-                            color = if (dotColor != null) look.text else look.quiet,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        openExtension = activeExt
                     }
                 }
-                Box(Modifier.padding(end = 6.dp)) {
-                    IconButton("ellipsis", "Artifact actions") { menuOpen = true }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        if (gateway.canOperate) {
-                            DropdownMenuItem(
-                                text = { Text("Ask", style = Type.control, color = look.text) },
-                                onClick = {
-                                    menuOpen = false
-                                    gateway.artifact.compose(thread, artifactId, title)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Rename", style = Type.control, color = look.text) },
-                                onClick = {
-                                    menuOpen = false
-                                    showRename = true
-                                }
-                            )
+                Box {
+                    IconButton("ellipsis", "Artifact actions") {
+                        moveSubmenu = false
+                        menuOpen = true
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = {
+                            menuOpen = false
+                            moveSubmenu = false
                         }
-                        DropdownMenuItem(
-                            text = { Text("Version history…", style = Type.control, color = look.text) },
-                            onClick = {
-                                menuOpen = false
-                                gateway.artifact.listVersions()
-                                showHistory = true
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("View source", style = Type.control, color = look.text) },
-                            onClick = {
-                                menuOpen = false
-                                gateway.artifact.readSource()
-                                showSource = true
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Export HTML…", style = Type.control, color = look.text) },
-                            onClick = {
-                                menuOpen = false
-                                exportIncludeState = false
-                                showExportDialog = true
-                            }
-                        )
-                        extensions.forEach { ext ->
-                            val extSays = ext.str("says").ifEmpty { ext.str("name") }
+                    ) {
+                        if (moveSubmenu && moveTargets.size >= 2) {
                             DropdownMenuItem(
-                                text = { Text(extSays, style = Type.control, color = look.text) },
-                                onClick = {
-                                    menuOpen = false
-                                    openExtension = ext
-                                }
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon("chevron-left", 14.dp, look.quiet)
+                                        Text("Move to", style = Type.control, color = look.quiet)
+                                    }
+                                },
+                                onClick = { moveSubmenu = false }
                             )
-                        }
-                        if (promote != null) {
-                            DropdownMenuItem(
-                                text = { Text(promote.str("label"), style = Type.control, color = look.text) },
-                                onClick = {
-                                    menuOpen = false
-                                    gateway.artifact.manage(
-                                        "promote",
-                                        scopeKind = promote.str("scope_kind"),
-                                        scopeId = promote.str("scope_id")
+                            moveTargets.forEach { dest ->
+                                DropdownMenuItem(
+                                    text = { Text(dest.str("name"), style = Type.control, color = look.text) },
+                                    onClick = {
+                                        menuOpen = false
+                                        moveSubmenu = false
+                                        gateway.artifact.manage(
+                                            "promote",
+                                            scopeKind = dest.str("scope_kind"),
+                                            scopeId = dest.str("scope_id")
+                                        )
+                                    }
+                                )
+                            }
+                        } else {
+                            if (gateway.canOperate) {
+                                DropdownMenuItem(
+                                    text = { Text("Ask", style = Type.control, color = look.text) },
+                                    onClick = {
+                                        menuOpen = false
+                                        gateway.artifact.compose(thread, artifactId, title)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Rename", style = Type.control, color = look.text) },
+                                    onClick = {
+                                        menuOpen = false
+                                        showRename = true
+                                    }
+                                )
+                            }
+                            if (thread == null && parentThread != null && onOpenThread != null) {
+                                val parentId = parentThread.str("thread")
+                                val parentLabel = parentThread.str("label")
+                                if (parentId.isNotEmpty() && parentLabel.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text(parentLabel, style = Type.control, color = look.text) },
+                                        onClick = {
+                                            menuOpen = false
+                                            onOpenThread(parentId)
+                                        }
                                     )
                                 }
-                            )
-                        }
-                        if (canKeepGlobally) {
+                            }
+                            extensions.forEach { ext ->
+                                val extSays = ext.str("says").ifEmpty { ext.str("name") }
+                                DropdownMenuItem(
+                                    text = { Text(extSays, style = Type.control, color = look.text) },
+                                    onClick = {
+                                        menuOpen = false
+                                        openExtension = ext
+                                    }
+                                )
+                            }
+                            if (pinned || (!archived && (!isThreadScoped || pinPromoteOptions.isNotEmpty()))) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (pinned) "Unpin from sidebar" else "Pin to sidebar",
+                                            style = Type.control,
+                                            color = look.text
+                                        )
+                                    },
+                                    onClick = {
+                                        menuOpen = false
+                                        if (pinned || !isThreadScoped) {
+                                            gateway.artifact.pin(artifactId, !pinned)
+                                        } else {
+                                            showPinPromote = true
+                                        }
+                                    }
+                                )
+                            }
+                            if (moveTargets.size >= 2) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text("Move to", style = Type.control, color = look.text)
+                                            Icon("chevron-right", 14.dp, look.quiet)
+                                        }
+                                    },
+                                    onClick = { moveSubmenu = true }
+                                )
+                            } else if (moveTargets.size == 1) {
+                                val dest = moveTargets[0]
+                                DropdownMenuItem(
+                                    text = { Text(dest.str("label"), style = Type.control, color = look.text) },
+                                    onClick = {
+                                        menuOpen = false
+                                        gateway.artifact.manage(
+                                            "promote",
+                                            scopeKind = dest.str("scope_kind"),
+                                            scopeId = dest.str("scope_id")
+                                        )
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
-                                text = { Text("Keep globally", style = Type.control, color = look.text) },
+                                text = { Text("Version history…", style = Type.control, color = look.text) },
                                 onClick = {
                                     menuOpen = false
-                                    gateway.artifact.manage("promote", scopeKind = "global", scopeId = "")
+                                    gateway.artifact.listVersions()
+                                    showHistory = true
                                 }
                             )
-                        }
-                        if (pinned || !isThreadScoped || pinPromoteOptions.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("View source", style = Type.control, color = look.text) },
+                                onClick = {
+                                    menuOpen = false
+                                    gateway.artifact.readSource()
+                                    showSource = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Export HTML…", style = Type.control, color = look.text) },
+                                onClick = {
+                                    menuOpen = false
+                                    exportIncludeState = false
+                                    showExportDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Reload", style = Type.control, color = look.text) },
+                                onClick = {
+                                    menuOpen = false
+                                    gateway.artifact.reload()
+                                }
+                            )
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        if (pinned) "Unpin from sidebar" else "Pin to sidebar",
+                                        if (evalPaused) "Resume inspection" else "Pause inspection",
                                         style = Type.control,
                                         color = look.text
                                     )
                                 },
                                 onClick = {
                                     menuOpen = false
-                                    if (pinned || !isThreadScoped) {
-                                        gateway.artifact.pin(artifactId, !pinned)
-                                    } else {
-                                        showPinPromote = true
-                                    }
+                                    if (evalPaused) gateway.artifact.resumeEval() else gateway.artifact.stopEval()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (archived) "Restore artifact" else "Archive",
+                                        style = Type.control,
+                                        color = look.text
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    gateway.artifact.manage(if (archived) "restore_archived" else "archive")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete…", style = Type.control, color = look.failed) },
+                                onClick = {
+                                    menuOpen = false
+                                    showDeleteConfirm = true
                                 }
                             )
                         }
-                        DropdownMenuItem(
-                            text = { Text("Reload", style = Type.control, color = look.text) },
-                            onClick = {
-                                menuOpen = false
-                                gateway.artifact.reload()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (evalPaused) "Resume inspection" else "Pause inspection",
-                                    style = Type.control,
-                                    color = look.text
-                                )
-                            },
-                            onClick = {
-                                menuOpen = false
-                                if (evalPaused) gateway.artifact.resumeEval() else gateway.artifact.stopEval()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (archived) "Restore artifact" else "Archive",
-                                    style = Type.control,
-                                    color = look.text
-                                )
-                            },
-                            onClick = {
-                                menuOpen = false
-                                gateway.artifact.manage(if (archived) "restore_archived" else "archive")
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Delete…", style = Type.control, color = look.failed) },
-                            onClick = {
-                                menuOpen = false
-                                showDeleteConfirm = true
-                            }
-                        )
                     }
                 }
             }
@@ -687,11 +718,11 @@ fun ArtifactPage(
             containerColor = look.pop,
             titleContentColor = look.text,
             textContentColor = look.quiet,
-            title = { Text("Promote before pinning?", style = Type.control, color = look.text) },
+            title = { Text("Move before pinning?", style = Type.control, color = look.text) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Thread artifacts stay inside one thread. Promote “$title” to keep it in the sidebar.",
+                        "Thread artifacts stay inside one thread. Move “$title” first to pin it to the sidebar.",
                         style = Type.note,
                         color = look.quiet
                     )
@@ -1089,6 +1120,13 @@ private fun ArtifactExtensionDialog(
             }
         }
     }
+}
+
+private fun activeToneExtension(items: List<JSONObject>): JSONObject? {
+    for (wanted in listOf("bad", "warn", "good")) {
+        items.firstOrNull { it.str("tone") == wanted }?.let { return it }
+    }
+    return null
 }
 
 @Composable

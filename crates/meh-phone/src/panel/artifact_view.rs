@@ -667,7 +667,7 @@ impl ArtifactView {
         let scope_label: Option<String> = if thread.is_some() {
             summary.and_then(|s| match s.scope {
                 ArtifactScope::Project(p) => Some(meh_client::project_name(&board.index, p)),
-                ArtifactScope::Global => Some("Global".to_owned()),
+                ArtifactScope::Global => Some("Pages".to_owned()),
                 ArtifactScope::Thread(_) | ArtifactScope::Space(_) => None,
             })
         } else {
@@ -685,27 +685,53 @@ impl ArtifactView {
                     .map(|l| l.summary.title.clone())
                     .filter(|n| !n.is_empty()),
                 ArtifactScope::Project(p) => Some(meh_client::project_name(&board.index, p)),
-                ArtifactScope::Global => Some("Global".to_owned()),
+                ArtifactScope::Global => None,
             })
         };
-        let promote = summary
-            .filter(|s| matches!(s.scope, ArtifactScope::Thread(_)))
-            .and_then(|s| match s.scope {
-                ArtifactScope::Thread(t) => board.index.threads.get(&t),
-                _ => None,
+        let parent_thread: Option<(ThreadId, String)> = if thread.is_none() {
+            summary.and_then(|s| match s.scope {
+                ArtifactScope::Space(id) => board
+                    .index
+                    .spaces
+                    .get(&id)
+                    .filter(|sp| !sp.deleting && board.index.threads.contains_key(&sp.thread_id))
+                    .map(|sp| {
+                        let name = if sp.name.is_empty() {
+                            "Space"
+                        } else {
+                            sp.name.as_str()
+                        };
+                        (sp.thread_id, format!("Open {name}"))
+                    }),
+                ArtifactScope::Thread(t) => board.index.threads.get(&t).map(|l| {
+                    let name = if l.summary.title.is_empty() {
+                        "thread"
+                    } else {
+                        l.summary.title.as_str()
+                    };
+                    (t, format!("Open {name}"))
+                }),
+                ArtifactScope::Project(_) | ArtifactScope::Global => None,
             })
-            .and_then(|listed| {
-                listed
-                    .target
-                    .space()
-                    .map(|id| ("Keep in space", "space", id.to_string()))
-                    .or_else(|| {
-                        listed
-                            .target
-                            .project()
-                            .map(|id| ("Keep in project", "project", id.to_string()))
+        } else {
+            None
+        };
+        let move_targets: Vec<Value> = summary
+            .map(|s| {
+                meh_client::artifact_store::move_targets(&board.index, s)
+                    .into_iter()
+                    .map(|dest| {
+                        json!({
+                            "name": dest.name,
+                            "label": dest.move_label(),
+                            "icon": dest.icon,
+                            "scope_kind": dest.target.kind_str(),
+                            "scope_id": dest.target.id_str(),
+                        })
                     })
-            });
+                    .collect()
+            })
+            .unwrap_or_default();
         let project_id = summary.and_then(|s| match s.scope {
             ArtifactScope::Project(p) => Some(p),
             ArtifactScope::Thread(t) => board.index.threads.get(&t)?.target.project(),
@@ -727,8 +753,6 @@ impl ArtifactView {
                     .collect()
             })
             .unwrap_or_default();
-        let can_keep_globally =
-            summary.is_some_and(|s| meh_client::artifact_store::can_keep_globally(&board.index, s));
         let latest_ver = summary
             .map(|s| s.latest_version)
             .or(self.loaded_version)
@@ -802,8 +826,11 @@ impl ArtifactView {
             "state_schema_version": state_schema_version,
             "state_rev": state_rev,
             "scope_label": scope_label.as_deref().unwrap_or(""),
+            "parent_thread": parent_thread.map(|(id, label)| json!({
+                "thread": id,
+                "label": label,
+            })),
             "is_thread_scoped": is_thread_scoped,
-            "can_keep_globally": can_keep_globally,
             "pinned": pinned,
             "archived": summary.is_some_and(|s| s.archived_at_ms.is_some()),
             "deleted": self.deleted,
@@ -816,11 +843,7 @@ impl ArtifactView {
             "inspecting_agent": self.active_eval.as_ref().and_then(|a| a.agent_name.as_deref()),
             "eval_paused": !self.eval_allowed,
             "conflict": conflict,
-            "promote": promote.map(|(label, kind, id)| json!({
-                "label": label,
-                "scope_kind": kind,
-                "scope_id": id,
-            })),
+            "move_targets": move_targets,
             "pin_promote_options": pin_promote_options,
             "versions": versions_json,
             "versions_loading": self.versions_loading,

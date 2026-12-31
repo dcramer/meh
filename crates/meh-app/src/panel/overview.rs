@@ -903,7 +903,7 @@ impl Shell {
                 let scope_tag = match summary.scope {
                     meh_proto::artifact::ArtifactScope::Space(_) => Some("Space"),
                     meh_proto::artifact::ArtifactScope::Project(_) => Some("Project"),
-                    meh_proto::artifact::ArtifactScope::Global => Some("Global"),
+                    meh_proto::artifact::ArtifactScope::Global => Some("Pages"),
                     meh_proto::artifact::ArtifactScope::Thread(_) => None,
                 };
                 let when = formatting::ago(summary.updated_at_ms, now_ms());

@@ -520,13 +520,7 @@ struct Shell: View {
                         initialName: name,
                         buttons: nil,
                         back: { trail.back() },
-                        onStartThread: { project in
-                            if let project, !project.isEmpty {
-                                UserDefaults.standard.set(project, forKey: NewThreadScreen.lastProject)
-                                gateway.tell(["ask": "compose", "project": project])
-                            }
-                            trail.go(to: .newThread)
-                        }
+                        onOpenThread: { trail.go(to: .thread($0)) }
                     )
                     .id(id)
                 case .nothing, .page:

@@ -32,7 +32,7 @@ class AroundPanel(
     val isExpanded: Boolean,
     val expand: (() -> Unit)?,
     val back: (() -> Unit)?,
-    val close: () -> Unit
+    val close: (() -> Unit)?
 )
 
 @Composable
@@ -113,7 +113,7 @@ private fun LookPage(
     val open = { id: String ->
         when {
             id != trail.thread -> trail.opensFromPanel(id)
-            around.expand == null -> around.close()
+            around.expand == null -> around.close?.invoke()
             else -> trail.expanded = false
         }
     }
@@ -473,30 +473,44 @@ private fun FindField(
 
 @Composable
 fun PanelHeader(
-    around: AroundPanel, title: String, subtitle: String = "", save: (() -> Unit)? = null, counts: Counts? = null
+    around: AroundPanel,
+    title: String,
+    subtitle: String = "",
+    save: (() -> Unit)? = null,
+    counts: Counts? = null,
+    actions: @Composable RowScope.() -> Unit = {}
 ) {
     val look = LocalLook.current
-    Row(
-        Modifier.fillMaxWidth().height(Size.bar.grown).padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        if (around.back != null) IconButton("chevron-left", "Back", action = around.back)
-        Column(
-            Modifier.weight(1f).padding(start = if (around.back == null) 8.dp else 0.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().height(Size.bar.grown).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(title, Modifier.semantics { heading() }, style = Type.heading, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotEmpty()) {
-                Text(subtitle, style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            if (around.back != null) IconButton("chevron-left", "Back", action = around.back)
+            Column(
+                Modifier.weight(1f).padding(start = if (around.back == null) 8.dp else 0.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(title, Modifier.semantics { heading() }, style = Type.heading, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle.isNotEmpty()) {
+                    Text(subtitle, style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                }
             }
+            if (counts != null) Box(Modifier.padding(end = 4.dp)) { LineCounts(counts) }
+            if (save != null) IconButton("download", "Save $title", action = save)
+            actions()
+            around.expand?.let {
+                IconButton(
+                    if (around.isExpanded) "minimize-2" else "maximize-2",
+                    if (around.isExpanded) "Split" else "Expand",
+                    action = it
+                )
+            }
+            around.close?.let { IconButton("x", "Close panel", action = it) }
         }
-        if (counts != null) Box(Modifier.padding(end = 4.dp)) { LineCounts(counts) }
-        if (save != null) IconButton("download", "Save $title", action = save)
-        around.expand?.let { PlainButton(if (around.isExpanded) "Split" else "Expand", action = it) }
-        IconButton("x", "Close panel", action = around.close)
+        Spacer(Modifier.fillMaxWidth().height(1.dp).background(look.line))
     }
-    Spacer(Modifier.fillMaxWidth().height(1.dp).background(look.line))
 }
 
 @Composable

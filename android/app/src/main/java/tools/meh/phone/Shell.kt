@@ -439,15 +439,9 @@ private fun MainPane(
                 isExpanded = true,
                 expand = null,
                 back = showSidebar,
-                close = { showSidebar?.invoke() }
+                close = null
             ),
-            onStartThread = { project ->
-                if (!project.isNullOrEmpty()) {
-                    gateway.lastProject = project
-                    gateway.ask("compose", "project" to project)
-                }
-                trail.go(Place.New)
-            }
+            onOpenThread = { trail.go(Place.Thread(it)) }
         )
         Place.Empty -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             if (showSidebar != null) {

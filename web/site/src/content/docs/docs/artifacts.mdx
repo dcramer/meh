@@ -51,9 +51,9 @@ Every artifact belongs to one scope, which decides where it appears and when it 
 Space, or project appear in that thread's Overview panel.
 
 **Thread** is the default for one-off work. The artifact stays attached to that thread and opens beside the conversation when
-first created. Deleting a thread removes its thread-scoped artifacts by default. On desktop, you can uncheck that option to keep
-thread artifacts by promoting them to global before the thread is removed, unless the artifact was touched by a
-[sandboxed thread](#security-sandboxing-and-limits).
+first created. Deleting a thread removes its thread-scoped artifacts by default. On desktop, you can uncheck that option to move
+thread artifacts to their Space, their project, or **Pages** before the thread is removed, unless the artifact can't move to
+**Pages** (for example, a [sandboxed](#security-sandboxing-and-limits) or grouped chat artifact with no Space or project).
 
 **Space** keeps an artifact shared across every thread inside a [Space](/docs/spaces/), which groups related threads around one
 ongoing topic such as a running map or tracker. Non-archived Space artifacts also appear in a collapsible list beneath that Space
@@ -63,13 +63,13 @@ deletes its Space-scoped artifacts.
 **Project** makes an artifact available in Overview across every thread in that project. Removing the project deletes its
 project-scoped artifacts.
 
-**Global** keeps an artifact outside any thread, Space, or project. Global artifacts show up under **Pages** on desktop and
-mobile so dashboards and reusable tools stay reachable without opening a thread.
+**Pages** holds artifacts that live outside any thread, Space, or project. They appear under **Artifacts** inside **Pages** on
+desktop and mobile so dashboards and reusable tools stay reachable without opening a thread.
 
-You can promote a thread artifact to its Space, its project, or global so it outlives the thread that built it. Artifacts tainted
-by a sandboxed thread can't be promoted to global. Pinning a Space, project, or global artifact puts it in the sidebar so you can
-open it as a standalone view. Pinning a thread artifact prompts to promote it to global first so a pinned item won't vanish if its
-thread is deleted later.
+You can move a thread artifact to its Space, its project, or **Pages** so it outlives the thread that built it (and move a Space
+or project artifact to **Pages** too). Artifacts tainted by a sandboxed thread can't be moved to **Pages**. Pinning an artifact
+puts it in the sidebar so you can open it as a standalone view. Pinning a thread artifact prompts you to move it to its Space,
+its project, or **Pages** first so a pinned item won't vanish if its thread is deleted later.
 
 Archiving an artifact hides it from normal lists and blocks further edits and state writes until you restore it from
 **Show archived** in Overview, and archiving a thread leaves its artifacts intact. You can also delete an artifact permanently

@@ -343,7 +343,7 @@ impl Overview {
                     meh_proto::artifact::ArtifactScope::Thread(_) => "",
                     meh_proto::artifact::ArtifactScope::Space(_) => "Space",
                     meh_proto::artifact::ArtifactScope::Project(_) => "Project",
-                    meh_proto::artifact::ArtifactScope::Global => "Global",
+                    meh_proto::artifact::ArtifactScope::Global => "Pages",
                 };
                 json!({
                     "id": summary.id,

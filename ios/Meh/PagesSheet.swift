@@ -24,7 +24,7 @@ struct PagesSheet: View {
         let wanted = showsSearch ? typed.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         guard !wanted.isEmpty else { return gateway.globalArtifacts }
         return gateway.globalArtifacts.filter { item in
-            item.name.localizedStandardContains(wanted) || "global artifacts".localizedStandardContains(wanted)
+            item.name.localizedStandardContains(wanted) || "artifacts".localizedStandardContains(wanted)
         }
     }
 
@@ -77,7 +77,7 @@ struct PagesSheet: View {
                         }
                     }
                     if !globalArtifacts.isEmpty {
-                        Text("Global artifacts")
+                        Text("Artifacts")
                             .font(.sans(Size.note, .semibold))
                             .foregroundStyle(look.quiet)
                             .accessibilityAddTraits(.isHeader)

@@ -138,7 +138,10 @@ struct PanelButtons: View {
 
     var body: some View {
         if canExpand {
-            PlainButton(words: isWide ? "Split" : "Expand") { isWide.toggle() }.fixedSize()
+            IconButton(
+                icon: isWide ? "minimize-2" : "maximize-2",
+                name: isWide ? "Split" : "Expand"
+            ) { isWide.toggle() }
         }
         if !hasSideButtons { IconButton(icon: "x", name: "Close panel", action: close) }
     }

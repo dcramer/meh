@@ -175,17 +175,40 @@ pub fn global_artifacts(index: &Index, include_archived: bool) -> Vec<&ArtifactS
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoveArtifactTarget {
+    pub target: ArtifactScope,
+    pub name: String,
+    pub icon: &'static str,
+}
+
+impl MoveArtifactTarget {
+    pub fn move_label(&self) -> String {
+        format!("Move to {}", self.name)
+    }
+
+    pub fn pin_label(&self) -> String {
+        format!("Move to {} & pin", self.name)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinPromoteOption {
     pub label: String,
     pub target: ArtifactScope,
 }
 
-pub fn pin_promote_options(index: &Index, summary: &ArtifactSummary) -> Vec<PinPromoteOption> {
-    let ArtifactScope::Thread(thread) = summary.scope else {
+pub fn move_targets(index: &Index, summary: &ArtifactSummary) -> Vec<MoveArtifactTarget> {
+    if summary.archived_at_ms.is_some() {
         return Vec::new();
-    };
+    }
+    move_targets_unfiltered(index, summary)
+}
+
+fn move_targets_unfiltered(index: &Index, summary: &ArtifactSummary) -> Vec<MoveArtifactTarget> {
     let mut out = Vec::new();
-    if let Some(listed) = index.threads.get(&thread) {
+    if let ArtifactScope::Thread(thread) = summary.scope
+        && let Some(listed) = index.threads.get(&thread)
+    {
         let mut space = listed
             .automation
             .and_then(|auto| auto.owner.space())
@@ -210,38 +233,66 @@ pub fn pin_promote_options(index: &Index, summary: &ArtifactSummary) -> Vec<PinP
                 .get(&space_id)
                 .map(|s| s.name.as_str())
                 .filter(|n| !n.is_empty())
-                .unwrap_or("space");
-            out.push(PinPromoteOption {
-                label: format!("Keep in {name} & pin"),
+                .unwrap_or("Space")
+                .to_owned();
+            out.push(MoveArtifactTarget {
                 target: ArtifactScope::Space(space_id),
+                name,
+                icon: crate::icons::SPACE,
             });
         } else if let Some(project_id) = listed
             .target
             .project()
             .filter(|id| index.state.projects.contains_key(id))
         {
-            let name = crate::project_name(index, project_id);
-            out.push(PinPromoteOption {
-                label: format!("Keep in {name} & pin"),
+            out.push(MoveArtifactTarget {
                 target: ArtifactScope::Project(project_id),
+                name: crate::project_name(index, project_id),
+                icon: crate::icons::PROJECT,
             });
         }
-        let ungrouped = index
-            .state
-            .group_of(listed.target)
-            .and_then(Option::as_ref)
-            .is_none();
-        if !summary.is_sandboxed && !listed.summary.is_sandboxed && ungrouped {
-            out.push(PinPromoteOption {
-                label: "Keep globally & pin".to_owned(),
-                target: ArtifactScope::Global,
-            });
-        }
+    }
+    if can_move_to_pages(index, summary) {
+        out.push(MoveArtifactTarget {
+            target: ArtifactScope::Global,
+            name: "Pages".to_owned(),
+            icon: "layout-grid",
+        });
     }
     out
 }
 
-pub fn can_keep_globally(index: &Index, summary: &ArtifactSummary) -> bool {
+pub fn pin_promote_options(index: &Index, summary: &ArtifactSummary) -> Vec<PinPromoteOption> {
+    if !matches!(summary.scope, ArtifactScope::Thread(_)) {
+        return Vec::new();
+    }
+    move_targets_unfiltered(index, summary)
+        .into_iter()
+        .map(|dest| PinPromoteOption {
+            label: dest.pin_label(),
+            target: dest.target,
+        })
+        .collect()
+}
+
+pub fn moved_toast(index: &Index, target: ArtifactScope) -> String {
+    match target {
+        ArtifactScope::Global => "Moved to Pages".to_owned(),
+        ArtifactScope::Space(id) => {
+            let name = index
+                .spaces
+                .get(&id)
+                .map(|s| s.name.as_str())
+                .filter(|n| !n.is_empty())
+                .unwrap_or("Space");
+            format!("Moved to {name}")
+        }
+        ArtifactScope::Project(id) => format!("Moved to {}", crate::project_name(index, id)),
+        ArtifactScope::Thread(_) => "Updated artifact".to_owned(),
+    }
+}
+
+fn can_move_to_pages(index: &Index, summary: &ArtifactSummary) -> bool {
     if summary.scope == ArtifactScope::Global || summary.is_sandboxed {
         return false;
     }
@@ -1481,11 +1532,12 @@ mod tests {
     }
 
     #[test]
-    fn pin_promote_options_and_keep_globally_respect_scope_sandbox_and_groups() {
+    fn move_targets_and_pin_options_respect_scope_ancestors_sandbox_groups_and_archive() {
         let mut index = Index::default();
         let proj = meh_proto::id::ProjectId::made_at(1);
         let grouped_proj = meh_proto::id::ProjectId::made_at(2);
         let chat = meh_proto::id::ChatId::made_at(3);
+        let space = meh_proto::id::SpaceId::made_at(4);
         index.state.projects.insert(
             proj,
             meh_link::shared::Project {
@@ -1507,47 +1559,128 @@ mod tests {
         let thread_proj = ThreadId::made_at(20);
         let thread_grouped = ThreadId::made_at(21);
         let thread_sandboxed = ThreadId::made_at(22);
+        let space_thread = ThreadId::made_at(23);
+        let space_subthread = ThreadId::made_at(24);
 
-        let make_listed = |target: meh_proto::thread::ThreadTarget, sandboxed| {
+        index.spaces.insert(
+            space,
+            meh_link::api::SpaceSummary {
+                thread_id: space_thread,
+                owner_device_id: worker,
+                name: "Meh Artifacts".into(),
+                group: None,
+                icon: None,
+                linked_projects: Default::default(),
+                inputs_rev: 0,
+                has_begun: true,
+                unavailable: false,
+                deleting: false,
+                memory_hash: None,
+                files_rev: 0,
+            },
+        );
+
+        let make_listed = |target: meh_proto::thread::ThreadTarget, sandboxed, parent| {
             let mut summary = meh_testing::thread_summary("T", profile, 1);
             summary.is_sandboxed = sandboxed;
+            summary.parent = parent;
             meh_link::api::Listed::new(worker, target, summary)
         };
         index.threads.insert(
             thread_proj,
-            make_listed(meh_proto::thread::ThreadTarget::Project(proj), false),
+            make_listed(meh_proto::thread::ThreadTarget::Project(proj), false, None),
         );
         index.threads.insert(
             thread_grouped,
             make_listed(
                 meh_proto::thread::ThreadTarget::Project(grouped_proj),
                 false,
+                None,
             ),
         );
         index.threads.insert(
             thread_sandboxed,
-            make_listed(meh_proto::thread::ThreadTarget::Chat(chat), true),
+            make_listed(meh_proto::thread::ThreadTarget::Chat(chat), true, None),
+        );
+        index.threads.insert(
+            space_thread,
+            make_listed(meh_proto::thread::ThreadTarget::Space(space), false, None),
+        );
+        index.threads.insert(
+            space_subthread,
+            make_listed(
+                meh_proto::thread::ThreadTarget::Project(proj),
+                false,
+                Some(space_thread),
+            ),
         );
 
         let mut a1 = sample_summary(ArtifactId::made_at(31), 1, 1);
         a1.scope = ArtifactScope::Thread(thread_proj);
+        let targets = move_targets(&index, &a1);
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[0].target, ArtifactScope::Project(proj));
+        assert_eq!(targets[0].name, "Alpha");
+        assert_eq!(targets[0].move_label(), "Move to Alpha");
+        assert_eq!(targets[1].target, ArtifactScope::Global);
+        assert_eq!(targets[1].name, "Pages");
+        assert_eq!(targets[1].move_label(), "Move to Pages");
         let opts = pin_promote_options(&index, &a1);
         assert_eq!(opts.len(), 2);
-        assert_eq!(opts[0].target, ArtifactScope::Project(proj));
-        assert_eq!(opts[1].target, ArtifactScope::Global);
-        assert!(can_keep_globally(&index, &a1));
+        assert_eq!(opts[0].label, "Move to Alpha & pin");
+        assert_eq!(opts[1].label, "Move to Pages & pin");
+
+        let mut a_sub = sample_summary(ArtifactId::made_at(34), 1, 1);
+        a_sub.scope = ArtifactScope::Thread(space_subthread);
+        let sub_targets = move_targets(&index, &a_sub);
+        assert_eq!(sub_targets.len(), 2);
+        assert_eq!(sub_targets[0].target, ArtifactScope::Space(space));
+        assert_eq!(sub_targets[0].name, "Meh Artifacts");
+        assert_eq!(sub_targets[1].target, ArtifactScope::Global);
+        assert_eq!(sub_targets[1].name, "Pages");
 
         let mut a2 = sample_summary(ArtifactId::made_at(32), 1, 1);
         a2.scope = ArtifactScope::Thread(thread_grouped);
+        let grouped_targets = move_targets(&index, &a2);
+        assert_eq!(grouped_targets.len(), 1);
+        assert_eq!(
+            grouped_targets[0].target,
+            ArtifactScope::Project(grouped_proj)
+        );
         let opts_grouped = pin_promote_options(&index, &a2);
         assert_eq!(opts_grouped.len(), 1);
-        assert_eq!(opts_grouped[0].target, ArtifactScope::Project(grouped_proj));
-        assert!(!can_keep_globally(&index, &a2));
+        assert_eq!(opts_grouped[0].label, "Move to Work & pin");
 
         let mut a3 = sample_summary(ArtifactId::made_at(33), 1, 1);
         a3.scope = ArtifactScope::Thread(thread_sandboxed);
+        assert!(move_targets(&index, &a3).is_empty());
         assert!(pin_promote_options(&index, &a3).is_empty());
-        assert!(!can_keep_globally(&index, &a3));
+
+        let mut a_space = sample_summary(ArtifactId::made_at(35), 1, 1);
+        a_space.scope = ArtifactScope::Space(space);
+        let space_targets = move_targets(&index, &a_space);
+        assert_eq!(space_targets.len(), 1);
+        assert_eq!(space_targets[0].target, ArtifactScope::Global);
+        assert_eq!(space_targets[0].move_label(), "Move to Pages");
+        assert!(pin_promote_options(&index, &a_space).is_empty());
+
+        let mut a_archived = a1.clone();
+        a_archived.archived_at_ms = Some(10);
+        assert!(move_targets(&index, &a_archived).is_empty());
+
+        let mut a_global = sample_summary(ArtifactId::made_at(36), 1, 1);
+        a_global.scope = ArtifactScope::Global;
+        assert!(move_targets(&index, &a_global).is_empty());
+
+        assert_eq!(moved_toast(&index, ArtifactScope::Global), "Moved to Pages");
+        assert_eq!(
+            moved_toast(&index, ArtifactScope::Space(space)),
+            "Moved to Meh Artifacts"
+        );
+        assert_eq!(
+            moved_toast(&index, ArtifactScope::Project(proj)),
+            "Moved to Alpha"
+        );
 
         index.artifacts.insert(a1.id, a1);
         index.artifacts.insert(a3.id, a3);

@@ -21,10 +21,11 @@ use meh_proto::{
 use serde_json::{Value, json};
 use std::time::Duration;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ArtifactManageAfter {
     None,
     ToastArchived,
+    Toast(String),
     Reload,
     Pin,
 }
@@ -714,6 +715,7 @@ impl Actor {
     ) {
         match res {
             Ok(summary) => {
+                let reload = after == ArtifactManageAfter::Reload;
                 match after {
                     ArtifactManageAfter::Pin => {
                         self.board.change(meh_link::api::artifacts::PinArtifact {
@@ -730,9 +732,15 @@ impl Actor {
                             },
                         );
                     }
+                    ArtifactManageAfter::Toast(what) => {
+                        self.toast_words(
+                            meh_client::toasts::Kind::Done,
+                            meh_client::toasts::Words { what, more: None },
+                        );
+                    }
                     ArtifactManageAfter::None | ArtifactManageAfter::Reload => {}
                 }
-                if after == ArtifactManageAfter::Reload
+                if reload
                     && self.artifact.generation() == generation
                     && self.artifact.active().map(|(_, id)| id) == Some(artifact)
                 {
@@ -1171,9 +1179,10 @@ impl Actor {
                 .zip(scope_id)
                 .and_then(|(k, id)| ArtifactScope::from_parts(k, id).ok())
                 .map(|target| {
+                    let toast = meh_client::artifact_store::moved_toast(&self.board.index, target);
                     (
                         ManageArtifactAction::Promote { target },
-                        ArtifactManageAfter::None,
+                        ArtifactManageAfter::Toast(toast),
                     )
                 }),
             "promote_and_pin" => scope_kind
