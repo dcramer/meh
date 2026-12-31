@@ -1080,7 +1080,12 @@ impl ArtifactStore {
                     .iter()
                     .position(|p| p.operation_id == operation_id)
                 {
-                    entry.pending.remove(pos);
+                    let applied_at_rev = entry.pending.remove(pos).base_state_rev + 1;
+                    for next in &mut entry.pending {
+                        if next.state_schema_version == state_schema_version {
+                            next.base_state_rev = next.base_state_rev.max(applied_at_rev);
+                        }
+                    }
                 }
                 if state_rev >= entry.confirmed_rev
                     || state_schema_version != entry.confirmed_schema_version
@@ -1091,13 +1096,6 @@ impl ArtifactStore {
                     if let Some(summary) = &mut entry.summary {
                         summary.state_rev = state_rev;
                         summary.state_schema_version = state_schema_version;
-                    }
-                }
-                for next in &mut entry.pending {
-                    if next.state_schema_version == state_schema_version
-                        && next.base_state_rev < state_rev
-                    {
-                        next.base_state_rev = state_rev;
                     }
                 }
                 entry.conflict_reason = None;
@@ -1579,6 +1577,39 @@ mod tests {
         assert!(after_evict.has_cached_snapshot(gw, a3));
         let h1 = sha256_hex(b"<h1>one</h1>");
         assert!(after_evict.get_blob(&h1).is_none());
+    }
+
+    #[test]
+    fn a_retried_change_doesnt_let_the_next_one_overwrite_what_another_did_meanwhile() {
+        let gateway = DeviceId::made_at(1);
+        let artifact = ArtifactId::made_at(10);
+        let mut store = ArtifactStore::memory();
+        let subscription = store.subscribe(gateway, artifact);
+        let snapshot = ArtifactEvent::Snapshot {
+            summary: sample_summary(artifact, 0, 1),
+            state: json!({"x": 0}),
+            diagnostics: vec![],
+        };
+        store.apply_event(gateway, artifact, subscription, snapshot);
+        let sets = |value: i32| {
+            let path = vec!["x".into()];
+            let value = json!(value);
+            vec![StateOp::Set { path, value }]
+        };
+        store.enqueue_mutation(gateway, artifact, sets(1)).unwrap();
+        let first = store.next_mutation_to_send(gateway, artifact, Some(subscription));
+        let first = first.unwrap().operation_id;
+        store.enqueue_mutation(gateway, artifact, sets(2)).unwrap();
+
+        let after_another = StateMutationOutcome::Applied {
+            state_rev: 2,
+            state_schema_version: 1,
+            state: json!({"x": 99}),
+        };
+        store.finish_mutation_outcome(gateway, artifact, &first, after_another);
+        let entry = store.entry(gateway, artifact).unwrap();
+        assert_eq!(entry.confirmed_rev, 2);
+        assert_eq!(entry.pending[0].base_state_rev, 1);
     }
 
     #[test]
