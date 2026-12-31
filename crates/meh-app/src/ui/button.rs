@@ -1,0 +1,147 @@
+use super::{Ring as _, corner, icon, text, turning, width_of};
+use crate::{
+    theme::{button_ground, button_pointed_at, look},
+    ui_inspector::Named as _,
+};
+use gpui_kit::*;
+use meh_client::theme::Colours;
+
+const BUTTON_SIDES: f32 = 11.;
+const BUTTON_EDGE: f32 = 1.;
+pub const PRESSED: f32 = 0.7;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Weight {
+    Main,
+    Danger,
+    SubtleDanger,
+    Plain,
+    Quiet,
+}
+
+pub fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    weight: Weight,
+    cx: &App,
+) -> Stateful<Div> {
+    let label = label.into();
+    button_named(id, label.clone(), label, weight, cx)
+}
+
+pub fn button_named(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    weight: Weight,
+    cx: &App,
+) -> Stateful<Div> {
+    button_on(&look(cx), id, name, label, weight)
+}
+
+pub fn button_on(
+    look: &Colours<Rgba>,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    weight: Weight,
+) -> Stateful<Div> {
+    let label = label.into();
+    let (ground, pointed_at) = (button_ground(look), button_pointed_at(look));
+    let words = look.text;
+    let base = div()
+        .id(id.into())
+        .role(Role::Button)
+        .named(name.into())
+        .tab_index(0)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .h(px(28.))
+        .rounded(corner::CONTROL)
+        .text_size(text::CONTROL)
+        .cursor_pointer()
+        .active(|style| style.opacity(PRESSED))
+        .child(div().min_w_0().truncate().child(label));
+    match weight {
+        Weight::Main => base
+            .ring_outside(look)
+            .px(px(BUTTON_SIDES + BUTTON_EDGE))
+            .bg(look.text)
+            .text_color(look.ink)
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(|style| style.opacity(0.9)),
+        Weight::Danger => base
+            .ring_outside(look)
+            .px(px(BUTTON_SIDES + BUTTON_EDGE))
+            .bg(look.danger)
+            .text_color(look.on_danger)
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(|style| style.opacity(0.9)),
+        Weight::SubtleDanger => {
+            let tint = Rgba {
+                a: 0.13,
+                ..look.failed
+            };
+            base.ring(look.focus)
+                .px(px(BUTTON_SIDES))
+                .text_color(look.failed)
+                .font_weight(FontWeight::MEDIUM)
+                .hover(move |style| style.bg(tint))
+        }
+        Weight::Plain => base
+            .ring(look.focus)
+            .px(px(BUTTON_SIDES))
+            .bg(ground)
+            .text_color(words)
+            .hover(|style| style.bg(pointed_at)),
+        Weight::Quiet => base
+            .ring(look.focus)
+            .px(px(BUTTON_SIDES))
+            .text_color(words)
+            .hover(|style| style.bg(ground)),
+    }
+}
+
+pub trait Hangs: Styled + Sized {
+    fn hangs_left(self) -> Self {
+        self.ml(px(-BUTTON_SIDES - BUTTON_EDGE))
+    }
+
+    fn hangs_right(self) -> Self {
+        self.mr(px(-BUTTON_SIDES - BUTTON_EDGE))
+    }
+}
+
+impl Hangs for Stateful<Div> {}
+
+pub fn working(is: bool, on: Weight, cx: &App) -> Option<AnyElement> {
+    let look = look(cx);
+    let colour = match on {
+        Weight::Main => look.ink,
+        Weight::Danger => look.on_danger,
+        Weight::SubtleDanger => look.failed,
+        Weight::Plain | Weight::Quiet => look.text,
+    };
+    let ring = icon("loader-circle").size(px(13.));
+    is.then(|| turning(ring, colour))
+}
+
+pub fn button_progress(button: Stateful<Div>, weight: Weight, cx: &App) -> Stateful<Div> {
+    let progress = div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .children(working(true, weight, cx));
+    button
+        .relative()
+        .text_color(transparent_black())
+        .child(progress)
+}
+
+pub fn button_width(label: &str, window: &Window) -> f32 {
+    width_of(label, text::CONTROL, FontWeight::NORMAL, window) + BUTTON_SIDES * 2.
+}
