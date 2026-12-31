@@ -1556,6 +1556,120 @@ mod tests {
         assert!(!is_gone(&index, &nobody, Some(&there), (thread, TERMINAL)));
     }
 
+    #[test]
+    fn space_extension_tabs_follow_linked_project_resources_and_skip_changes() {
+        use meh_link::{
+            api::{Listed, SpaceSummary},
+            shared::{Project, ProjectScope, SignedIn},
+        };
+        use meh_proto::{
+            extension::ExtensionId,
+            id::{DeviceId, ProfileId, ProjectId, SpaceId},
+            thread::ThreadTarget,
+        };
+
+        let mut index = index(&["dibs", "graph", "changes"], &[]);
+        let project = ProjectId::made_at(1);
+        let space = SpaceId::made_at(2);
+        let thread = ThreadId::made_at(3);
+        index.state.projects.insert(
+            project,
+            Project {
+                name: "api".into(),
+                remote: Some("github.com/acme/api".into()),
+                ..Project::default()
+            },
+        );
+        index.spaces.insert(
+            space,
+            SpaceSummary {
+                thread_id: thread,
+                owner_device_id: DeviceId::made_at(4),
+                name: "Launch".into(),
+                group: None,
+                icon: None,
+                linked_projects: [project].into(),
+                inputs_rev: 1,
+                has_begun: true,
+                unavailable: false,
+                deleting: false,
+                memory_hash: None,
+                files_rev: 0,
+            },
+        );
+        index.state.spaces = meh_link::api::spaces::refs(&index.spaces);
+        let summary = meh_testing::thread_summary("Launch", ProfileId::made_at(1), 1);
+        index.threads.insert(
+            thread,
+            Listed::new(DeviceId::made_at(4), ThreadTarget::Space(space), summary),
+        );
+        let account = json!({
+            "authorize": "https://dibs.example/a",
+            "token": "https://dibs.example/t",
+            "client": "meh",
+            "hosts": {"dibs.example": "Bearer"}
+        });
+        for (id, manifest) in [
+            (
+                "dibs",
+                json!({"name": "dibs", "extensions": {"tools.meh": {
+                    "api": 21, "name": "dibs", "opt_in": true,
+                    "panel": {"name": "dibs", "icon": "armchair"},
+                    "resources": {"board": "dibs://board/{repository}"},
+                    "account": account
+                }}}),
+            ),
+            (
+                "graph",
+                json!({"name": "graph", "extensions": {"tools.meh": {
+                    "api": 17, "panel": {"name": "Graph", "icon": "network"}
+                }}}),
+            ),
+            (
+                "changes",
+                json!({"name": "changes", "extensions": {"tools.meh": {
+                    "api": 11, "scopes": {"changes": true},
+                    "panel": {"name": "Changes", "icon": "diff"}
+                }}}),
+            ),
+        ] {
+            index.state.extensions.insert(
+                id.to_owned(),
+                InstalledExtension::without_files(&Package::new(manifest.to_string(), "")),
+            );
+        }
+        let dibs_id: ExtensionId = "dibs".parse().unwrap();
+        index.state.accounts.insert(
+            dibs_id,
+            SignedIn {
+                installation: None,
+                since_ms: 1,
+                is_over: false,
+            },
+        );
+        let only_project: ProjectScope =
+            serde_json::from_value(json!({"project": project})).unwrap();
+        index
+            .state
+            .extensions_used_in
+            .insert("dibs".to_owned(), only_project);
+
+        let nobody = Tried::Is(None);
+        assert!(!is_gone(&index, &nobody, None, (thread, "dibs")));
+        assert!(!is_gone(&index, &nobody, None, (thread, "graph")));
+        assert!(is_gone(&index, &nobody, None, (thread, "changes")));
+
+        index
+            .spaces
+            .get_mut(&space)
+            .unwrap()
+            .linked_projects
+            .clear();
+        index.state.spaces = meh_link::api::spaces::refs(&index.spaces);
+        assert!(is_gone(&index, &nobody, None, (thread, "dibs")));
+        assert!(!is_gone(&index, &nobody, None, (thread, "graph")));
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn returning_to_a_thread_restores_its_active_tab() {

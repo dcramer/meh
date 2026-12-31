@@ -8,10 +8,18 @@ use std::{borrow::Cow, collections::BTreeMap};
 
 impl Thread {
     pub fn from_listed(id: ThreadId, listed: &Listed, state: &State) -> Self {
-        let project = state.project_of(listed.target);
+        Self::from_listed_for_extension(id, listed, state, None)
+    }
+
+    pub fn from_listed_for_extension(
+        id: ThreadId,
+        listed: &Listed,
+        state: &State,
+        extension: Option<&str>,
+    ) -> Self {
         let name = Some(listed.target).filter(|its| its.space().is_none());
         let name = name.and_then(|its| state.target_name(its));
-        let repository = project.and_then(|project| project.on_github());
+        let repository = state.github_repository_for(listed.target, extension);
         Self {
             id,
             title: listed.summary.title.clone(),

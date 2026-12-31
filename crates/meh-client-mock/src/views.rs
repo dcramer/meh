@@ -39,8 +39,13 @@ const OPENS_ONE: &str = "Commit what's left, then open a pull request with meh's
 pub fn adds(index: &mut Index) {
     for (id, name, icon, opens) in THERE {
         let opens = (!opens.is_empty()).then_some(opens);
+        let scopes = match id {
+            "changes" => json!({"changes": true, "say": true}),
+            "files" => json!({"read": true, "changes": true}),
+            _ => json!({}),
+        };
         let manifest = json!({"name": id, "extensions": {"tools.meh": {
-            "api": 11, "panel": {"name": name, "icon": icon, "opens": opens},
+            "api": 11, "scopes": scopes, "panel": {"name": name, "icon": icon, "opens": opens},
         }}});
         keeps(index, id, &manifest);
     }
@@ -111,7 +116,7 @@ pub fn panels(index: &Index, log: &ThreadLog) -> Panels {
         ..Glance::default()
     };
     let there = index.views.iter().flatten();
-    let is_shown = |id: &str| index.state.panel_resources(id, log.target).is_some();
+    let is_shown = |id: &str| index.state.shows_panel_in(id, log.target);
     let there = there.filter(|its| its.inside == Inside::Thread && is_shown(&its.extension));
     let tabs = there.map(|its| Tab {
         id: its.extension.clone(),

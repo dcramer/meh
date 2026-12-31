@@ -64,9 +64,12 @@ impl Where {
                         )
                 })
             }
-            Self::Panel { .. } | Self::Artifact { .. } | Self::Page { .. } => {
+            Self::Panel { thread, panel } => {
                 self.place(index).is_some()
+                    && (views::is_being_tried(index, *thread, panel)
+                        || views::is_in_thread(index, *thread, panel))
             }
+            Self::Artifact { .. } | Self::Page { .. } => self.place(index).is_some(),
         }
     }
 

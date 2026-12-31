@@ -809,6 +809,157 @@ fn space_overview_includes_brief_and_memory_previews() {
 }
 
 #[test]
+fn space_overview_shows_thread_extensions_without_duplicate_files_or_changes() {
+    use meh_link::shared::{ProjectScope, SignedIn};
+    use meh_proto::extension::{ExtensionId, InstalledExtension, Package};
+
+    let mut its = visit();
+    let launch_thread = its.space("Launch");
+    let launch_space = its
+        .index
+        .threads
+        .get(&launch_thread)
+        .unwrap()
+        .target
+        .space()
+        .unwrap();
+    let linked_project = *its.index.spaces[&launch_space]
+        .linked_projects
+        .iter()
+        .next()
+        .expect("linked project");
+
+    let mut index = its.index.clone();
+    index
+        .state
+        .projects
+        .get_mut(&linked_project)
+        .unwrap()
+        .remote = Some("github.com/acme/api".into());
+    let account = json!({
+        "authorize": "https://dibs.example/a",
+        "token": "https://dibs.example/t",
+        "client": "meh",
+        "hosts": {"dibs.example": "Bearer"}
+    });
+    let dibs_manifest = json!({
+        "name": "dibs",
+        "extensions": {
+            "tools.meh": {
+                "api": 21,
+                "name": "dibs",
+                "opt_in": true,
+                "panel": {"name": "dibs", "icon": "armchair"},
+                "resources": {"board": "dibs://board/{repository}"},
+                "account": account
+            }
+        }
+    });
+    let changes_manifest = json!({
+        "name": "changes",
+        "extensions": {
+            "tools.meh": {
+                "api": 11,
+                "scopes": {"changes": true},
+                "panel": {"name": "Changes", "icon": "diff", "opens": "change"}
+            }
+        }
+    });
+    let files_manifest = json!({
+        "name": "files",
+        "extensions": {
+            "tools.meh": {
+                "api": 11,
+                "scopes": {"read": true, "changes": true},
+                "panel": {"name": "Files", "icon": "folder", "opens": "file"}
+            }
+        }
+    });
+    let graph_manifest = json!({
+        "name": "graph",
+        "extensions": {
+            "tools.meh": {
+                "api": 17,
+                "panel": {"name": "Graph", "icon": "network"}
+            }
+        }
+    });
+    for (id, manifest) in [
+        ("dibs", dibs_manifest),
+        ("changes", changes_manifest),
+        ("files", files_manifest),
+        ("graph", graph_manifest),
+    ] {
+        index.state.extensions.insert(
+            id.to_owned(),
+            InstalledExtension::without_files(&Package::new(manifest.to_string(), "")),
+        );
+    }
+    let dibs_id: ExtensionId = "dibs".parse().unwrap();
+    index.state.accounts.insert(
+        dibs_id,
+        SignedIn {
+            installation: None,
+            since_ms: 1,
+            is_over: false,
+        },
+    );
+    let only_linked: ProjectScope =
+        serde_json::from_value(json!({"project": linked_project})).unwrap();
+    index
+        .state
+        .extensions_used_in
+        .insert("dibs".to_owned(), only_linked);
+    index.state.extension_facts = None;
+    index.views = Some(index.state.views(&std::collections::BTreeMap::new()));
+    index.state.only_facts();
+    its.told(index.clone());
+
+    let list = its.overview_until("Launch", |said| names(&said["panels"]).contains(&"dibs"));
+    let panel_names = names(&list["panels"]);
+    assert_eq!(
+        panel_names.iter().filter(|&&name| name == "Files").count(),
+        1,
+        "Space Files should not be duplicated with the files extension: {panel_names:?}"
+    );
+    assert!(
+        !panel_names.contains(&"Changes"),
+        "Changes-only panel should not appear on a Space: {panel_names:?}"
+    );
+    assert!(
+        panel_names.contains(&"dibs"),
+        "dibs should appear on a Space linked to an enabled GitHub project: {panel_names:?}"
+    );
+    assert!(
+        panel_names.contains(&"Graph"),
+        "plain thread extensions should appear on a Space: {panel_names:?}"
+    );
+
+    its.ask(json!({"ask": "look", "thread": launch_thread, "panel": "dibs", "step": 0}));
+    its.draws();
+    its.heard.clear();
+
+    index
+        .spaces
+        .get_mut(&launch_space)
+        .unwrap()
+        .linked_projects
+        .clear();
+    index.state.spaces = meh_link::api::spaces::refs(&index.spaces);
+    its.told(index);
+
+    let closed = its.until(|said| {
+        said["heard"] == "looks_are_old"
+            && said["panel"] == "dibs"
+            && said["is_gone"] == json!(true)
+    });
+    assert_eq!(closed["is_gone"], json!(true));
+    let list_after = its.overview_until("Launch", |said| !names(&said["panels"]).contains(&"dibs"));
+    assert!(!names(&list_after["panels"]).contains(&"dibs"));
+    assert!(names(&list_after["panels"]).contains(&"Graph"));
+}
+
+#[test]
 fn a_space_is_archived_and_restored_like_a_thread() {
     let mut its = visit();
     let home = its.opens("Home");

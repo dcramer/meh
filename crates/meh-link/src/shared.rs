@@ -153,6 +153,35 @@ impl State {
         self.projects.get(&target.into().project()?)
     }
 
+    pub fn github_repository_for(
+        &self,
+        target: impl Into<ThreadTarget>,
+        extension: Option<&str>,
+    ) -> Option<String> {
+        match target.into() {
+            ThreadTarget::Project(id) => self.projects.get(&id)?.on_github(),
+            ThreadTarget::Chat(_) => None,
+            ThreadTarget::Space(id) => {
+                let space = self.spaces.get(&id)?;
+                let mut candidates: Vec<_> = space
+                    .linked_projects
+                    .iter()
+                    .filter_map(|pid| {
+                        let project = self.projects.get(pid)?;
+                        let repo = project.on_github()?;
+                        if extension.is_some_and(|ext| !self.uses(ThreadTarget::Project(*pid), ext))
+                        {
+                            return None;
+                        }
+                        Some((project.name.to_lowercase(), *pid, repo))
+                    })
+                    .collect();
+                candidates.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+                candidates.into_iter().next().map(|(_, _, repo)| repo)
+            }
+        }
+    }
+
     pub fn group_of(&self, target: impl Into<ThreadTarget>) -> Option<&Option<String>> {
         match target.into() {
             ThreadTarget::Project(id) => self.projects.get(&id).map(|it| &it.group),
@@ -816,6 +845,8 @@ pub struct SpaceRef {
     pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub linked_projects: BTreeSet<ProjectId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

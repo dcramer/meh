@@ -100,6 +100,130 @@ async fn a_panel_of_a_server_is_only_asked_for_in_threads_that_have_it() {
     }
 }
 
+#[tokio::test]
+async fn space_threads_answer_for_resource_panels_of_linked_projects_and_skip_changes() {
+    use meh_link::{
+        api::{Listed, SpaceSummary},
+        shared::{ProjectScope, SignedIn},
+    };
+    use meh_proto::{extension::ExtensionId, id::SpaceId, thread::ThreadTarget};
+
+    let mut bench = Bench::new();
+    let project = bench.project;
+    bench.index.state.projects.get_mut(&project).unwrap().remote =
+        Some("github.com/acme/api".into());
+    let space = SpaceId::made_at(99);
+    let space_thread = ThreadId::made_at(100);
+    let worker = bench.index.threads[&bench.thread].worker;
+    let summary = bench.index.threads[&bench.thread].summary.clone();
+    bench.index.threads.insert(
+        space_thread,
+        Listed::new(worker, ThreadTarget::Space(space), summary),
+    );
+    bench.index.spaces.insert(
+        space,
+        SpaceSummary {
+            thread_id: space_thread,
+            owner_device_id: worker,
+            name: "Launch".into(),
+            group: None,
+            icon: None,
+            linked_projects: [project].into(),
+            inputs_rev: 1,
+            has_begun: true,
+            unavailable: false,
+            deleting: false,
+            memory_hash: None,
+            files_rev: 0,
+        },
+    );
+    bench.index.state.spaces = meh_link::api::spaces::refs(&bench.index.spaces);
+
+    let account = json!({
+        "authorize": "https://acme.dev/a",
+        "token": "https://acme.dev/t",
+        "client": "1",
+        "hosts": {"acme.dev": "Bearer"}
+    });
+    let dibs_manifest = json!({
+        "name": "toy",
+        "extensions": {
+            "tools.meh": {
+                "api": 21,
+                "name": "Toy",
+                "opt_in": true,
+                "account": account,
+                "panel": {},
+                "resources": {"board": "acme://{repository}"}
+            }
+        }
+    });
+    let changes_manifest = json!({
+        "name": "changes",
+        "extensions": {
+            "tools.meh": {
+                "api": 11,
+                "scopes": {"changes": true},
+                "panel": {"name": "Changes", "icon": "diff"}
+            }
+        }
+    });
+    bench.index.state.extensions.insert(
+        "own:toy".to_owned(),
+        InstalledExtension::without_files(&Package::new(dibs_manifest.to_string(), "")),
+    );
+    bench.index.state.extensions.insert(
+        "changes".to_owned(),
+        InstalledExtension::without_files(&Package::new(changes_manifest.to_string(), "")),
+    );
+    bench
+        .index
+        .views
+        .as_mut()
+        .unwrap()
+        .push(place_of("changes", Inside::Thread, "a"));
+    let toy_id: ExtensionId = "own:toy".parse().unwrap();
+    bench.index.state.accounts.insert(
+        toy_id,
+        SignedIn {
+            installation: None,
+            since_ms: 1,
+            is_over: false,
+        },
+    );
+    let only_project: ProjectScope = serde_json::from_value(json!({"project": project})).unwrap();
+    bench
+        .index
+        .state
+        .extensions_used_in
+        .insert("own:toy".to_owned(), only_project);
+
+    let ask = |panel: &str| LookAtPanel {
+        thread: space_thread,
+        panel: panel.to_owned(),
+        at: None,
+        page_hash: None,
+        supports_prompt: false,
+        supports_copy: false,
+    };
+
+    assert_eq!(
+        ask("own:toy").who_answers(&bench.index),
+        Who::Is("a".into())
+    );
+    assert_eq!(ask("changes").who_answers(&bench.index), Who::Nobody);
+
+    bench
+        .index
+        .spaces
+        .get_mut(&space)
+        .unwrap()
+        .linked_projects
+        .clear();
+    bench.index.state.spaces = meh_link::api::spaces::refs(&bench.index.spaces);
+    assert_eq!(ask("own:toy").who_answers(&bench.index), Who::Nobody);
+}
+
 impl Bench {
     fn on(stores: Stores) -> Self {
         let mut threads = Threads::new();

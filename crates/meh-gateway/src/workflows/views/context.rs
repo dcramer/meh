@@ -177,6 +177,11 @@ impl Given {
         }
         let from = state.who_answers(id, of.inside(), of.page());
         let from = from.ok_or_else(|| isnt_there(id))?;
+        if let Some(target) = target_of(view, of)
+            && !state.shows_panel_in(id, target)
+        {
+            return Err(isnt_there(id).into());
+        }
         let resources = resources_of(view, id, of).ok_or_else(|| isnt_there(id))?;
         Ok(Self {
             resources,
@@ -272,6 +277,11 @@ impl Given {
                     .index()
                     .state
                     .who_answers(&self.id, of.inside(), of.page());
+                if let Some(target) = target_of(view, of)
+                    && !view.index().state.shows_panel_in(&self.id, target)
+                {
+                    return false;
+                }
                 let resources = resources_of(view, &self.id, of);
                 if from.as_ref() != Some(&self.from) || resources.as_ref() != Some(&self.resources)
                 {
@@ -309,7 +319,12 @@ impl Given {
         let (about, listed) = match of {
             Of::Thread(thread) => {
                 where_it_runs(view, thread)?;
-                let mut its = Thread::from_listed(thread, &index.threads[&thread], state);
+                let mut its = Thread::from_listed_for_extension(
+                    thread,
+                    &index.threads[&thread],
+                    state,
+                    Some(id),
+                );
                 its.options = options;
                 (About::Thread(Box::new(its)), threads_of(index, of))
             }
@@ -453,12 +468,6 @@ pub struct Tabs {
     pub now: Now,
 }
 
-fn shows_only_changes(state: &Settings, id: &str) -> bool {
-    let kept = state.extensions.get(id);
-    let scopes = kept.and_then(|kept| scopes_in(&kept.manifest).ok());
-    scopes.is_some_and(|scopes| scopes.changes && !scopes.read.is_any())
-}
-
 pub fn tabs(view: &View, asker: &Asker, asked: &GetPanels) -> Result<Tabs> {
     let thread = asked.thread;
     let is_away = !view.is_linked(where_it_runs(view, thread)?);
@@ -467,13 +476,12 @@ pub fn tabs(view: &View, asker: &Asker, asked: &GetPanels) -> Result<Tabs> {
     let has_mehs = asker.may(view, Scope::Admin) && MEHS_PANELS.into_iter().any(is_wanted);
     let all = state.views(&BTreeMap::new()).into_iter();
     let trial = trial_for(view, asker, thread);
-    let is_shown = |id: &str| resources_of(view, id, Of::Thread(thread)).is_some();
-    let is_a_space = index_of(view, thread).is_some_and(|its| its.target.space().is_some());
+    let target = target_of(view, Of::Thread(thread));
+    let is_shown = |id: &str| target.is_none_or(|target| state.shows_panel_in(id, target));
     let is_tried = |id: &str| trial.as_ref().is_some_and(|its| its.extension == id);
     let all = all.filter(|its| {
         let id = &its.extension;
-        let fits = !is_a_space || !shows_only_changes(state, id);
-        its.inside == Inside::Thread && is_wanted(id) && !is_tried(id) && fits && is_shown(id)
+        its.inside == Inside::Thread && is_wanted(id) && !is_tried(id) && is_shown(id)
     });
     let given = all.map(|its| Given::now(view, &its.extension, Of::Thread(thread)));
     let mut given: Vec<_> = given.collect::<Result<_>>()?;

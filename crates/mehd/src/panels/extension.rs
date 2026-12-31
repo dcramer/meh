@@ -31,7 +31,7 @@ pub async fn all(local_device: &LocalDevice, thread: ThreadId) -> Vec<Drawn> {
     let kept = kept.filter(|its| its.inside == Inside::Thread && !is_tried(&its.extension));
     let target = local_device.worker().target(thread).ok();
     let state = local_device.state();
-    let is_shown = |id: &str| target.is_none_or(|it| state.panel_resources(id, it).is_some());
+    let is_shown = |id: &str| target.is_none_or(|it| state.shows_panel_in(id, it));
     let kept = kept.filter(|its| is_shown(&its.extension));
     let kept = kept.map(|its| Drawn {
         id: its.extension,

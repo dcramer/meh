@@ -14,7 +14,7 @@ use meh_client::{
     subthreads,
     tabs::{Key, Tab, not_on},
     thread_artifacts::ThreadArtifacts,
-    views::{is_in_thread, needs_a_newer_gateway, places},
+    views::{FILE, is_in_thread, needs_a_newer_gateway, places, what_opens},
 };
 use meh_link::{
     api::{
@@ -297,9 +297,10 @@ impl Overview {
             .map(|(page, screens)| made(page, screens, |_| false, icon));
         let is_here = shown.is_some();
         let made = shown.unwrap_or_default();
+        let space_has_files_panel = space.is_some_and(|(_, its)| !its.unavailable);
         let (panels, is_all_quiet) = match is_an_empty_space {
             true => (vec![], true),
-            false => self.panels(on, index),
+            false => self.panels(on, index, space_has_files_panel),
         };
         let of_space = space
             .map(|(space_id, its)| panel_rows(index, space_id, its))
@@ -417,7 +418,12 @@ impl Overview {
         })
     }
 
-    fn panels(&self, on: &Listing, index: &Index) -> (Vec<Value>, bool) {
+    fn panels(
+        &self,
+        on: &Listing,
+        index: &Index,
+        space_has_files_panel: bool,
+    ) -> (Vec<Value>, bool) {
         let said = self.panels.now(&on.panels());
         let tabs = said.answer().map_or(&[][..], |panels| &panels.tabs);
         let is_heard = !matches!(said, Shows::NotYet { .. } | Shows::Before { .. });
@@ -426,8 +432,13 @@ impl Overview {
             Some(_) => tabs.iter().any(|tab| tab.id == id),
             None => true,
         };
+        let hidden_file_tool = space_has_files_panel
+            .then(|| what_opens(index, FILE))
+            .flatten();
         let there = places(index, Inside::Thread).filter(|its| {
-            is_shown(&its.extension) && is_in_thread(index, on.thread, &its.extension)
+            Some(its.extension.as_str()) != hidden_file_tool
+                && is_shown(&its.extension)
+                && is_in_thread(index, on.thread, &its.extension)
         });
         let rows = there.map(|its| {
             let tab = tabs.iter().find(|tab| tab.id == its.extension);

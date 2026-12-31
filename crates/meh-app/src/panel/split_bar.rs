@@ -555,6 +555,7 @@ impl Shell {
             push_tab(item, title, true);
         }
 
+        let hidden_file_tool = self.hidden_file_tool(cx);
         if let Some((_, space)) = self.space_shown(cx) {
             for panel in spaces::panels(&space) {
                 let tab = Tab::space(panel);
@@ -571,7 +572,7 @@ impl Shell {
         }
 
         for plugin in &self.side.there.tabs {
-            if plugin.below {
+            if plugin.below || Some(&plugin.id) == hidden_file_tool.as_ref() {
                 continue;
             }
             let tab = self.plugin_tab(plugin);

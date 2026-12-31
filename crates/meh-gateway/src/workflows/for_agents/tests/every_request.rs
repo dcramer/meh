@@ -925,6 +925,7 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
         automation_thread,
     ) {
         let is_a_wanted_skill = matches!(what, WorkerRequest::WantSkill(_));
+        let is_update_space = matches!(what, WorkerRequest::UpdateSpace(_));
         let is_refused = matches!(&what, WorkerRequest::Thread(worker_rpc::Thread { command, .. }) if !is_for_agents(command));
         let said = format!("{what:?}");
         let answer = soon(answers(&asks, what)).await;
@@ -943,6 +944,15 @@ async fn changes_no_setting_or_key(is_the_gateway: bool) {
                 let asked = before.asks_for_skill(from.clone(), which, at_ms);
                 assert_eq!(asked, AskedFor::TheFirstTime);
             }
+        }
+        if is_update_space {
+            before[1]
+                .0
+                .spaces
+                .get_mut(&space())
+                .unwrap()
+                .linked_projects
+                .insert(project);
         }
         assert_eq!(now, before, "{said}");
     }

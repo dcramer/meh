@@ -144,6 +144,7 @@ fn seed_space_and_thread(acme: &Acme, thread: ThreadId) -> SpaceId {
                         name: "Metrics Space".into(),
                         group: None,
                         thread_id: Some(thread),
+                        linked_projects: BTreeSet::new(),
                     },
                 );
                 Ok(())

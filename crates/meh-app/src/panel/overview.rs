@@ -141,12 +141,9 @@ impl Shell {
         let changes = self.that_opens(CHANGE, cx);
         let space = self.space_shown(cx);
         let is_a_space = space.is_some();
-        let space_has_files_panel = space.as_ref().is_some_and(|(_, its)| !its.unavailable);
         let space_docs = self.render_space_documents(window, cx);
         let space_automations = self.render_space_automations(window, cx);
-        let hidden_file_tool = space_has_files_panel
-            .then(|| self.that_opens(FILE, cx))
-            .flatten();
+        let hidden_file_tool = self.hidden_file_tool(cx);
         let (say, tools) = self.without_a_place(changes.as_ref(), hidden_file_tool.as_ref());
         let tools = self.render_buttons(&tools, &new_items, window, cx);
         let say: Vec<_> = say
@@ -280,6 +277,13 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let (space, its) = spaces::of_thread(index, self.side.thread?)?;
         Some((space, its.clone()))
+    }
+
+    pub(super) fn hidden_file_tool(&self, cx: &App) -> Option<String> {
+        self.space_shown(cx)
+            .is_some_and(|(_, its)| !its.unavailable)
+            .then(|| self.that_opens(FILE, cx))
+            .flatten()
     }
 
     fn render_space_documents(
@@ -841,11 +845,7 @@ impl Shell {
 
     pub fn panel_lines(&self, cx: &App) -> Vec<Line> {
         let changes = self.that_opens(CHANGE, cx);
-        let hidden_file_tool = self
-            .space_shown(cx)
-            .is_some_and(|(_, its)| !its.unavailable)
-            .then(|| self.that_opens(FILE, cx))
-            .flatten();
+        let hidden_file_tool = self.hidden_file_tool(cx);
         let (_, tools) = self.without_a_place(changes.as_ref(), hidden_file_tool.as_ref());
         let lines = tools.into_iter().map(|its| {
             let id = its.id.clone();

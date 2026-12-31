@@ -172,6 +172,7 @@ fn a_chat_is_only_reached_by_a_device_that_has_it() {
             name: "Personal".into(),
             group: None,
             thread_id: None,
+            linked_projects: Default::default(),
         },
     );
     index.state.spaces.insert(
@@ -180,6 +181,7 @@ fn a_chat_is_only_reached_by_a_device_that_has_it() {
             name: "Work".into(),
             group: Some("Work".into()),
             thread_id: None,
+            linked_projects: Default::default(),
         },
     );
     let may = |what: WorkerRequest| authorization::may_ask(&index, gpu, &what).is_ok();

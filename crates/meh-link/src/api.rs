@@ -650,6 +650,9 @@ impl Index {
         match news {
             News::All { index: all } => {
                 *self = *all;
+                if !self.spaces.is_empty() {
+                    self.state.spaces = spaces::refs(&self.spaces);
+                }
                 let whose = self.permissions.values().map(|its| its.thread);
                 for thread in whose.collect::<BTreeSet<_>>() {
                     self.has_permission_of(thread);
@@ -665,6 +668,9 @@ impl Index {
                 self.may_answer = may_answer;
                 self.views = views;
                 self.state = *state;
+                if !self.spaces.is_empty() {
+                    self.state.spaces = spaces::refs(&self.spaces);
+                }
                 let devices = &self.state.devices;
                 self.workers.retain(|id, _| devices.contains_key(id));
                 self.loads.retain(|id, _| devices.contains_key(id));

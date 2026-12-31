@@ -22,6 +22,10 @@ impl Beside {
     }
 
     async fn opens_with(code: &str) -> Self {
+        Self::opens_with_manifest(code, |_| {}).await
+    }
+
+    async fn opens_with_manifest(code: &str, extra: impl FnOnce(&mut Value)) -> Self {
         let (acme, bench) = Acme::opens().await;
         let gateway = &acme.gateway;
         let worker = Worker::joins(gateway, 2);
@@ -46,6 +50,7 @@ impl Beside {
             its["api"] = json!(21);
             its["panel"] = json!({"name": "Board", "icon": "box"});
             its["resources"] = json!({"board": "acme://board/{repository}"});
+            extra(its);
         });
         let servers = json!({"mcpServers": {"acme": {"type": "http", "url": SERVER}}});
         let servers = servers.to_string().into();
@@ -225,4 +230,137 @@ async fn an_open_panel_is_looked_at_again_after_a_minute() {
     assert_eq!(beside.waits(&looked).await, [0]);
     tokio::time::resume();
     assert_eq!(beside.reads().await["board"]["data"]["board"], "busy");
+}
+
+#[tokio::test]
+async fn a_space_linked_to_an_enabled_github_project_gets_its_panel_resources_and_actions() {
+    use crate::{Keep, workflows::views::actions::click_in_panel};
+    use meh_link::api::{
+        SpaceSummary,
+        views::{ClickInPanel, Did},
+    };
+    use meh_proto::id::SpaceId;
+
+    let code = r#"import { extension, ui } from "meh";
+export default extension({
+    panel: {
+        render(thread) {
+            return ui.column(
+                ui.text(JSON.stringify({ github: thread.github ?? null, uri: thread.resources?.board?.data?.uri ?? null })),
+                ui.buttons(ui.button("Answer", "answer", { about: { repository: thread.github?.repository ?? "" } })),
+            );
+        },
+        actions: {
+            answer(thread, about) {
+                if (!about?.repository || about.repository !== thread.github?.repository) {
+                    throw new Error("repository mismatch");
+                }
+                return thread.send(`check ${about.repository}`);
+            },
+        },
+    },
+});"#;
+    let mut beside = Beside::opens_with_manifest(code, |its| {
+        its["scopes"] = json!({"say": true});
+    })
+    .await;
+    beside.acme.signs_in().await;
+    beside.is_used_in(LegacyScope::Project(beside.project));
+
+    let space = SpaceId::made_at(42);
+    let space_thread = ThreadId::made_at(43);
+    let worker_id = beside.worker.id;
+    let put_space = |gateway: &Gateway, caller: &Caller, linked: &[ProjectId]| {
+        let summary = SpaceSummary {
+            thread_id: space_thread,
+            owner_device_id: worker_id,
+            name: "Launch".into(),
+            group: None,
+            icon: None,
+            linked_projects: linked.iter().copied().collect(),
+            inputs_rev: 1,
+            has_begun: true,
+            unavailable: false,
+            deleting: false,
+            memory_hash: None,
+            files_rev: 0,
+        };
+        gateway
+            .with(|core| {
+                core.act(caller, Keep::ForSure, |step| {
+                    crate::components::spaces::put(step, space, &summary)
+                })
+            })
+            .unwrap();
+    };
+    put_space(
+        &beside.acme.gateway,
+        &beside.acme.caller(),
+        &[beside.project],
+    );
+    beside.worker.reports(
+        &beside.acme.gateway,
+        Report::Thread {
+            thread: space_thread,
+            target: space.into(),
+            summary: Box::new(summary(ProfileId::made_at(1))),
+        },
+    );
+    beside.thread = space_thread;
+
+    assert_eq!(beside.tabs().await.len(), 1);
+
+    let looked = beside.looks().await.unwrap();
+    let Saw::View(view) = &looked.is else {
+        panic!("{:?}", looked.is);
+    };
+    let text = view.to_plain_text();
+    let parsed: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!(parsed["github"]["repository"], "acme/api");
+    assert_eq!(parsed["uri"], "acme://board/acme/api");
+
+    let click = ClickInPanel {
+        thread: space_thread,
+        panel: beside.acme.id.as_str().to_owned(),
+        click: meh_proto::id::ClickId::made_at(1),
+        from: looked.from.clone(),
+        action: json!({"does": "answer", "about": {"repository": "acme/api"}}),
+        at: Some(Value::Null),
+        page_hash: None,
+        user_activation: true,
+        supports_prompt: false,
+        supports_copy: false,
+    };
+    let clicks = click_in_panel(beside.acme.gateway.clone(), beside.acme.caller(), click);
+    let clicked = beside.acme.while_it_works(clicks).await.unwrap();
+    assert!(matches!(clicked.did, Did::Done { .. }), "{:?}", clicked.did);
+    let held = beside.acme.gateway.index().held_messages;
+    let sent: Vec<_> = held
+        .get(&space_thread)
+        .into_iter()
+        .flatten()
+        .map(|its| json!(its.content).to_string())
+        .collect();
+    assert!(
+        sent.iter().any(|text| text.contains("check acme/api")),
+        "{sent:?}"
+    );
+
+    let agent = AgentGateway::new(beside.acme.gateway.clone(), beside.worker.id);
+    let read = for_agents::answers(
+        &agent,
+        worker_rpc::ReadPanel {
+            thread: space_thread,
+            panel: beside.acme.id.as_str().to_owned(),
+        }
+        .into(),
+    );
+    let read = beside.acme.while_it_works(read).await.unwrap();
+    assert!(read.as_str().unwrap().contains("acme://board/acme/api"));
+
+    beside.is_at(Some("https://github.com/acme/..."));
+    beside.isnt_shown("invalid repository segment").await;
+    beside.is_at(Some("github.com/acme/api"));
+    put_space(&beside.acme.gateway, &beside.acme.caller(), &[]);
+    beside.isnt_shown("no linked GitHub project").await;
 }

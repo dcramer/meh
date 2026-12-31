@@ -809,7 +809,14 @@ impl State {
             }
             ThreadTarget::Space(id) => {
                 let its = self.spaces.get(&id);
-                its.is_some_and(|its| used_in.has_projects_in(its.group.as_ref()))
+                its.is_some_and(|its| {
+                    used_in.has_projects_in(its.group.as_ref())
+                        || its.linked_projects.iter().any(|project| {
+                            self.projects
+                                .get(project)
+                                .is_some_and(|proj| used_in.includes(*project, proj))
+                        })
+                })
             }
             ThreadTarget::Chat(id) => {
                 let its = self.chats.get(&id);

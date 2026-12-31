@@ -516,6 +516,7 @@ pub fn refs(all: &Spaces) -> BTreeMap<SpaceId, SpaceRef> {
             name: space.name.clone(),
             group: space.group.clone(),
             thread_id: Some(space.thread_id),
+            linked_projects: space.linked_projects.clone(),
         };
         (*id, its)
     });

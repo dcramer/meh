@@ -71,6 +71,7 @@ fn a_profile_called_after_its_agent_doesnt_take_the_agent_out_of_reports() {
             name: "Secret launch".into(),
             group: None,
             thread_id: None,
+            linked_projects: Default::default(),
         },
     );
     let chats = ChatRoom {
@@ -239,6 +240,7 @@ fn an_extension_used_by_a_space_counts_as_used_on_its_device() {
             name: "Launch".into(),
             group: Some("Work".into()),
             thread_id: None,
+            linked_projects: Default::default(),
         },
     );
     let scope: ProjectScope = serde_json::from_value(json!({"group": "Work"})).unwrap();
@@ -248,4 +250,203 @@ fn an_extension_used_by_a_space_counts_as_used_on_its_device() {
     assert!(state.uses(space, "own:ext"));
     assert!(state.is_used_on(device, "own:ext"));
     assert!(!state.is_used_on(device, "own:other"));
+}
+
+#[test]
+fn a_space_inherits_linked_project_extensions_and_panel_resources() {
+    use meh_proto::extension::{ExtensionId, InstalledExtension, Package};
+
+    let mut state = State::default();
+    let [api, web, local, dots] = [1, 2, 3, 4].map(ProjectId::made_at);
+    let space = meh_proto::id::SpaceId::made_at(10);
+    let empty_space = meh_proto::id::SpaceId::made_at(11);
+    let dots_space = meh_proto::id::SpaceId::made_at(12);
+    state.projects.insert(
+        api,
+        Project {
+            name: "api".into(),
+            remote: Some("github.com/acme/api".into()),
+            ..Project::default()
+        },
+    );
+    state.projects.insert(
+        web,
+        Project {
+            name: "web".into(),
+            remote: Some("github.com/acme/web".into()),
+            ..Project::default()
+        },
+    );
+    state.projects.insert(
+        local,
+        Project {
+            name: "local".into(),
+            ..Project::default()
+        },
+    );
+    state.projects.insert(
+        dots,
+        Project {
+            name: "dots".into(),
+            remote: Some("https://github.com/acme/...".into()),
+            ..Project::default()
+        },
+    );
+    state.spaces.insert(
+        space,
+        SpaceRef {
+            name: "Launch".into(),
+            group: None,
+            thread_id: None,
+            linked_projects: [api, web].into(),
+        },
+    );
+    state.spaces.insert(
+        empty_space,
+        SpaceRef {
+            name: "Notes".into(),
+            group: None,
+            thread_id: None,
+            linked_projects: [local].into(),
+        },
+    );
+    state.spaces.insert(
+        dots_space,
+        SpaceRef {
+            name: "Dots".into(),
+            group: None,
+            thread_id: None,
+            linked_projects: [dots].into(),
+        },
+    );
+
+    let account = json!({
+        "authorize": "https://dibs.example/a",
+        "token": "https://dibs.example/t",
+        "client": "meh",
+        "hosts": {"dibs.example": "Bearer"}
+    });
+    let dibs_manifest = json!({
+        "name": "dibs",
+        "extensions": {
+            "tools.meh": {
+                "api": 21,
+                "name": "dibs",
+                "opt_in": true,
+                "panel": {"name": "dibs", "icon": "armchair"},
+                "resources": {"board": "dibs://board/{repository}"},
+                "account": account
+            }
+        }
+    });
+    let changes_manifest = json!({
+        "name": "changes",
+        "extensions": {
+            "tools.meh": {
+                "api": 11,
+                "scopes": {"changes": true},
+                "panel": {"name": "Changes", "icon": "diff"}
+            }
+        }
+    });
+    let graph_manifest = json!({
+        "name": "graph",
+        "extensions": {
+            "tools.meh": {
+                "api": 17,
+                "panel": {"name": "Graph", "icon": "network"}
+            }
+        }
+    });
+    for (id, manifest) in [
+        ("dibs", dibs_manifest),
+        ("changes", changes_manifest),
+        ("graph", graph_manifest),
+    ] {
+        let kept = InstalledExtension::without_files(&Package::new(manifest.to_string(), ""));
+        state.extensions.insert(id.to_owned(), kept);
+    }
+    let dibs_id: ExtensionId = "dibs".parse().unwrap();
+    state.accounts.insert(
+        dibs_id,
+        crate::shared::SignedIn {
+            installation: None,
+            since_ms: 1,
+            is_over: false,
+        },
+    );
+
+    let only_web: ProjectScope = serde_json::from_value(json!({"project": web})).unwrap();
+    state.extensions_used_in.insert("dibs".into(), only_web);
+
+    assert!(state.uses(space, "dibs"));
+    assert!(!state.uses(empty_space, "dibs"));
+    assert_eq!(
+        state.github_repository_for(space, Some("dibs")).as_deref(),
+        Some("acme/web")
+    );
+    assert_eq!(
+        state.panel_resources("dibs", space.into()),
+        Some([("board".into(), "dibs://board/acme/web".into())].into())
+    );
+    assert!(state.shows_panel_in("dibs", space.into()));
+    assert!(!state.shows_panel_in("dibs", empty_space.into()));
+
+    assert!(state.shows_panel_in("graph", space.into()));
+    assert!(state.shows_panel_in("graph", empty_space.into()));
+    assert!(!state.shows_panel_in("changes", space.into()));
+    assert!(state.shows_panel_in("changes", api.into()));
+
+    let mut client_state = state.clone();
+    client_state.only_facts();
+    assert!(client_state.shows_panel_in("dibs", space.into()));
+    assert!(!client_state.shows_panel_in("dibs", empty_space.into()));
+    assert!(client_state.shows_panel_in("graph", space.into()));
+    assert!(!client_state.shows_panel_in("changes", space.into()));
+    assert!(client_state.shows_panel_in("changes", api.into()));
+
+    state
+        .extensions_used_in
+        .insert("dibs".into(), ProjectScope::default());
+    assert_eq!(
+        state.github_repository_for(space, Some("dibs")).as_deref(),
+        Some("acme/api")
+    );
+    let gateway_with_facts = state.clone().with_facts();
+    assert!(!gateway_with_facts.shows_panel_in("dibs", dots_space.into()));
+    let mut client_dots = state.clone();
+    client_dots.only_facts();
+    assert!(!client_dots.shows_panel_in("dibs", dots_space.into()));
+
+    let mut except_both = ProjectScope::default();
+    except_both.turn_project(api, &state.projects[&api], false);
+    except_both.turn_project(web, &state.projects[&web], false);
+    state.extensions_used_in.insert("dibs".into(), except_both);
+    assert_eq!(state.github_repository_for(space, Some("dibs")), None);
+    assert_eq!(state.panel_resources("dibs", space.into()), None);
+    assert!(!state.shows_panel_in("dibs", space.into()));
+
+    let [global_c, web_c] = [20, 21].map(ConnectorId::made_at);
+    let server = McpServer::Command {
+        command: "tool".into(),
+        args: vec![],
+        secrets: vec![],
+    };
+    state.connectors.insert(
+        global_c,
+        Connector {
+            name: "Tracker".into(),
+            server: server.clone(),
+            used_in: ProjectScope::default(),
+        },
+    );
+    state.connectors.insert(
+        web_c,
+        Connector {
+            name: "Tracker".into(),
+            server,
+            used_in: serde_json::from_value(json!({"project": web})).unwrap(),
+        },
+    );
+    assert_eq!(state.connectors_for(space.into()), [global_c].into());
 }

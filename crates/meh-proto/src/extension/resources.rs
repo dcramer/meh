@@ -19,13 +19,18 @@ impl Resources {
         self.0.keys().map(String::as_str)
     }
 
+    pub fn is_valid_repository(repository: &str) -> bool {
+        repository
+            .split_once('/')
+            .is_some_and(|(owner, name)| is_a_segment(owner) && is_a_segment(name))
+    }
+
     pub fn for_repository(&self, repository: &str) -> Option<BTreeMap<String, String>> {
-        let (owner, name) = repository.split_once('/')?;
         let filled = |(id, uri): (&String, &String)| {
             let uri = uri.replacen(REPOSITORY, repository, 1);
             (id.clone(), uri)
         };
-        (is_a_segment(owner) && is_a_segment(name)).then(|| self.0.iter().map(filled).collect())
+        Self::is_valid_repository(repository).then(|| self.0.iter().map(filled).collect())
     }
 
     pub(super) fn is_all_known(&self) -> Result<(), String> {

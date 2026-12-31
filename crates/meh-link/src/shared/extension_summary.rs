@@ -45,6 +45,10 @@ pub struct ExtensionSummary {
     pub icon_of_screens: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub pages: BTreeSet<PageId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_panel_resources: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shows_only_changes: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -160,6 +164,9 @@ impl ExtensionSummary {
             pages: ours
                 .map(|ours| ours.pages.keys().copied().collect())
                 .unwrap_or_default(),
+            has_panel_resources: ours.is_some_and(|ours| !ours.resources.is_empty()),
+            shows_only_changes: ours
+                .is_some_and(|ours| ours.scopes.changes && !ours.scopes.read.is_any()),
         }
     }
 

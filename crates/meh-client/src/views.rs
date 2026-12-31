@@ -51,7 +51,7 @@ pub fn place<'a>(
 
 pub fn is_in_thread(index: &Index, thread: ThreadId, panel: &str) -> bool {
     let its = index.threads.get(&thread);
-    its.is_none_or(|its| index.state.panel_resources(panel, its.target).is_some())
+    its.is_none_or(|its| index.state.shows_panel_in(panel, its.target))
 }
 
 pub fn what_opens<'a>(index: &'a Index, what: &str) -> Option<&'a str> {

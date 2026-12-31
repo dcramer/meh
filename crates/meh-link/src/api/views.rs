@@ -138,9 +138,33 @@ impl State {
             return Some(BTreeMap::new());
         };
         let is_signed_in = self.drawn_for(id.parse().ok()?).is_some();
-        let project = self.project_of(target);
-        let project = project.filter(|_| is_signed_in && self.uses(target, id));
-        ours.resources.for_repository(&project?.on_github()?)
+        if !is_signed_in || !self.uses(target, id) {
+            return None;
+        }
+        let repository = self.github_repository_for(target, Some(id))?;
+        ours.resources.for_repository(&repository)
+    }
+
+    pub fn shows_only_changes(&self, id: &str) -> bool {
+        self.about(id).is_some_and(|its| its.shows_only_changes)
+    }
+
+    pub fn shows_panel_in(&self, id: &str, target: ThreadTarget) -> bool {
+        if target.space().is_some() && self.shows_only_changes(id) {
+            return false;
+        }
+        if self.extensions.contains_key(id) || self.extension_facts.is_none() {
+            return self.panel_resources(id, target).is_some();
+        }
+        if !self.about(id).is_some_and(|its| its.has_panel_resources) {
+            return true;
+        }
+        let is_signed_in = id.parse().ok().and_then(|id| self.drawn_for(id)).is_some();
+        is_signed_in
+            && self.uses(target, id)
+            && self
+                .github_repository_for(target, Some(id))
+                .is_some_and(|repo| meh_proto::extension::Resources::is_valid_repository(&repo))
     }
 
     pub fn views(&self, drawings: &BTreeMap<String, String>) -> Vec<Place> {
