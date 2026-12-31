@@ -7,7 +7,7 @@ use meh_proto::{
     content::{Block, Data, Looks},
     event::{
         BackgroundTask, Blocked, ContextUsed, EventKind, FileChange, Live, PlanItem, PlanStatus,
-        Response, Step, StepKind, StepStatus, TurnEnd, Usage, WakeUp, workflow::Workflow,
+        Response, Step, StepKind, StepMcp, StepStatus, TurnEnd, Usage, WakeUp, workflow::Workflow,
     },
     excerpt,
     id::MessageId,
@@ -108,6 +108,7 @@ pub struct Translator {
     thought: ThoughtLine,
     responding: Option<Responding>,
     model: Option<String>,
+    mcp_servers: Vec<String>,
     context: Option<ContextUsed>,
     steps: HashMap<String, Step>,
     commands_started_ms: HashMap<String, u64>,
@@ -150,16 +151,14 @@ fn tool_kind(tool: &str) -> StepKind {
     }
 }
 
-fn tool_label(tool: &str) -> Option<String> {
-    if tool == "ToolSearch" {
-        return None;
+fn normalize_server_name(server: &str) -> String {
+    let is_kept = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    let name = server.replace(|c| !is_kept(c), "_");
+    if !server.starts_with("claude.ai ") {
+        return name;
     }
-    let name = tool.strip_prefix("mcp__").unwrap_or(tool);
-    match name.split_once("__") {
-        Some((server, tool)) if shows_itself(server, tool) => None,
-        Some((server, tool)) => Some(shown(server, tool)),
-        None => Some(name.to_owned()),
-    }
+    let words = name.split('_').filter(|word| !word.is_empty());
+    words.collect::<Vec<_>>().join("_")
 }
 
 impl Translator {
@@ -175,6 +174,7 @@ impl Translator {
             thought: ThoughtLine::default(),
             responding: None,
             model: None,
+            mcp_servers: vec![],
             context: None,
             steps: HashMap::new(),
             commands_started_ms: HashMap::new(),
@@ -370,6 +370,10 @@ impl Translator {
             }
             Some("system") if message["subtype"] == "init" => {
                 self.model = message["model"].as_str().map(str::to_owned);
+                if let Some(servers) = message["mcp_servers"].as_array() {
+                    let names = servers.iter().filter_map(|server| server["name"].as_str());
+                    self.mcp_servers = names.map(normalize_server_name).collect();
+                }
                 self.goes_on_in(&message["session_id"])
             }
             Some("system") if message["subtype"] == "compact_boundary" => {
@@ -651,7 +655,7 @@ impl Translator {
         }
         let kind = tool_kind(tool);
         let subject = match kind {
-            StepKind::Other => tool_label(tool)?,
+            StepKind::Other => self.tool_label(tool)?,
             StepKind::Read | StepKind::Edit => self.relative(summary),
             StepKind::Run | StepKind::Search => summary.to_owned(),
         };
@@ -872,6 +876,29 @@ impl Translator {
         }
     }
 
+    fn split_mcp_name<'a>(&self, name: &'a str) -> Option<(&'a str, &'a str)> {
+        let of = |server: &String| {
+            let tool = name.strip_prefix(server.as_str())?.strip_prefix("__")?;
+            (!server.is_empty() && !tool.is_empty()).then(|| (&name[..server.len()], tool))
+        };
+        let known = self.mcp_servers.iter().filter_map(of);
+        known
+            .max_by_key(|(server, _)| server.len())
+            .or_else(|| name.split_once("__"))
+    }
+
+    fn tool_label(&self, tool: &str) -> Option<String> {
+        if tool == "ToolSearch" {
+            return None;
+        }
+        let name = tool.strip_prefix("mcp__").unwrap_or(tool);
+        match self.split_mcp_name(name) {
+            Some((server, tool)) if shows_itself(server, tool) => None,
+            Some((server, tool)) => Some(shown(server, tool)),
+            None => Some(name.to_owned()),
+        }
+    }
+
     fn step(&self, block: &Value, helper: Option<&str>) -> Option<Step> {
         let name = block["name"].as_str()?;
         let input = |key: &str| block["input"][key].as_str().unwrap_or_default();
@@ -883,14 +910,14 @@ impl Translator {
             "WebSearch" => input("query").to_owned(),
             "WebFetch" => input("url").to_owned(),
             "Task" | "Agent" => input("description").to_owned(),
-            _ => tool_label(name)?,
+            _ => self.tool_label(name)?,
         };
         let mcp = name
             .strip_prefix("mcp__")
             .filter(|rest| !rest.starts_with("claude_ai_"))
-            .and_then(|rest| rest.split_once("__"))
+            .and_then(|rest| self.split_mcp_name(rest))
             .and_then(|(server, tool)| {
-                meh_proto::event::StepMcp::from_server(server, tool, block.get("input").cloned())
+                StepMcp::from_server(server, tool, block.get("input").cloned())
             });
         Some(Step {
             id: block["id"].as_str()?.to_owned(),
@@ -1310,6 +1337,70 @@ mod tests {
         ] {
             assert_eq!(called(name).as_deref(), Some(subject));
         }
+    }
+
+    #[test]
+    fn a_tool_belongs_to_the_longest_server_the_session_has() {
+        let has = |names: &[&str]| {
+            let servers: Vec<_> = names
+                .iter()
+                .map(|name| json!({"name": name, "status": "connected"}))
+                .collect();
+            let mut claude = Translator::new("/work");
+            let begins = json!({"type": "system", "subtype": "init", "mcp_servers": servers});
+            claude.message(&begins, NOW);
+            claude
+        };
+        for (servers, name, server, tool) in [
+            (
+                &["my__linear"][..],
+                "my__linear__find",
+                "my__linear",
+                "find",
+            ),
+            (
+                &["my", "my__linear"],
+                "my__linear__find",
+                "my__linear",
+                "find",
+            ),
+            (
+                &["my__linear", "my"],
+                "my__linear__find",
+                "my__linear",
+                "find",
+            ),
+            (&["my", "my__linear"], "my__find", "my", "find"),
+            (&["my", "my__linear"], "my__linear__", "my", "linear__"),
+            (&["my__lin"], "my__linear__find", "my", "linear__find"),
+            (&["linear"], "linear__find__all", "linear", "find__all"),
+            (&["linear_"], "linear___find", "linear_", "find"),
+            (&["linear"], "linear___find", "linear", "_find"),
+            (&["my. linear"], "my__linear__find", "my__linear", "find"),
+            (&["plugin:a:b"], "plugin_a_b__find", "plugin_a_b", "find"),
+            (&[], "my__linear__find", "my", "linear__find"),
+        ] {
+            let called = format!("mcp__{name}");
+            let block = json!({"type": "tool_use", "id": "a", "name": called, "input": {}});
+            let claude = has(servers);
+            let step = claude.step(&block, None).unwrap();
+            let subject = format!("{server}.{tool}");
+            assert_eq!(step.subject, subject, "{name} of {servers:?}");
+            assert_eq!(step.tool.as_deref(), Some(called.as_str()));
+            assert_eq!(
+                step.mcp,
+                StepMcp::from_server(server, tool, Some(json!({})))
+            );
+            let activity = claude.activity(&called, "");
+            assert_eq!(activity, Some((StepKind::Other, subject)));
+        }
+
+        let of_the_account = "mcp__claude_ai_Acme_Docs_beta__find";
+        let block = json!({"type": "tool_use", "id": "a", "name": of_the_account, "input": {}});
+        let step = has(&["claude.ai Acme  Docs (beta)"]).step(&block, None);
+        let step = step.unwrap();
+        assert_eq!(step.subject, "claude_ai_Acme_Docs_beta.find");
+        assert_eq!(step.mcp, None);
     }
 
     #[test]
