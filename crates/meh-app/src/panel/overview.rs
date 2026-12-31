@@ -48,12 +48,38 @@ enum SpaceDocumentPreview {
     Empty,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CardRowCorners {
+    top: bool,
+    bottom: bool,
+}
+
+impl CardRowCorners {
+    fn for_index(index: usize, count: usize) -> Self {
+        Self {
+            top: index == 0,
+            bottom: index + 1 == count,
+        }
+    }
+
+    fn apply<E: Styled>(self, mut el: E) -> E {
+        if self.top {
+            el = el.rounded_t(ui::corner::CARD);
+        }
+        if self.bottom {
+            el = el.rounded_b(ui::corner::CARD);
+        }
+        el
+    }
+}
+
 struct SpaceDocumentCard {
     panel: SpacePanel,
     preview: SpaceDocumentPreview,
     note: Option<String>,
     can_edit: bool,
     has_draft: bool,
+    corners: CardRowCorners,
 }
 
 struct OverviewBlocks<C, S> {
@@ -387,6 +413,9 @@ impl Shell {
                 (SpaceDocumentPreview::Empty, None, false)
             }
         };
+        let look = look(cx);
+        let projects = self.render_space_projects_footer(cx);
+        let row_count = if projects.is_some() { 3 } else { 2 };
         let brief = self.render_space_document_card(
             SpaceDocumentCard {
                 panel: SpacePanel::Brief,
@@ -394,6 +423,7 @@ impl Shell {
                 note: None,
                 can_edit: brief_can_edit,
                 has_draft: brief_draft,
+                corners: CardRowCorners::for_index(0, row_count),
             },
             window,
             cx,
@@ -405,18 +435,18 @@ impl Shell {
                 note: memory_note,
                 can_edit: memory_can_edit,
                 has_draft: memory_draft,
+                corners: CardRowCorners::for_index(1, row_count),
             },
             window,
             cx,
         );
-        let look = look(cx);
-        let projects = self.render_space_projects_footer(cx);
+        let projects = projects
+            .map(|footer| CardRowCorners::for_index(2, row_count).apply(footer.bg(look.ink)));
         Some(
             div()
                 .flex()
                 .flex_col()
                 .rounded(ui::corner::CARD)
-                .bg(look.ink)
                 .overflow_hidden()
                 .child(brief)
                 .child(div().h(px(1.)).bg(look.line))
@@ -440,6 +470,7 @@ impl Shell {
             note: status_note,
             can_edit,
             has_draft,
+            corners,
         } = card;
         let look = look(cx);
         let name = panel.name();
@@ -559,20 +590,24 @@ impl Shell {
                 .child(says)
         });
         let drag = self.make_dragged_tab(tab, DragFrom::Overview, None, None, window, cx);
-        div()
-            .id(SharedString::from(format!("space-panel-{name}")))
-            .role(Role::Button)
-            .named(name)
-            .tab_index(0)
-            .group(group)
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .px(px(11.))
-            .py(px(10.))
-            .cursor_pointer()
-            .hover(move |style| style.bg(look.raise_2))
-            .ring(look.focus)
+        corners
+            .apply(
+                div()
+                    .id(SharedString::from(format!("space-panel-{name}")))
+                    .role(Role::Button)
+                    .named(name)
+                    .tab_index(0)
+                    .group(group)
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .px(px(11.))
+                    .py(px(10.))
+                    .bg(look.ink)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(look.raise_2))
+                    .ring(look.focus),
+            )
             .child(head)
             .children(status_note)
             .children(body)
@@ -756,7 +791,7 @@ impl Shell {
         Some(section(header, rows))
     }
 
-    fn render_space_projects_footer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_space_projects_footer(&self, cx: &mut Context<Self>) -> Option<Div> {
         let (_, its) = self.space_shown(cx)?;
         let projects = {
             let hub = self.hub.read(cx);
@@ -811,8 +846,7 @@ impl Shell {
                         .mr(px(2.))
                         .child("Projects"),
                 )
-                .children(chips)
-                .into_any_element(),
+                .children(chips),
         )
     }
 
@@ -1510,6 +1544,52 @@ fn sync_preview(
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn card_row_corners_round_outer_edges_only() {
+        assert_eq!(
+            CardRowCorners::for_index(0, 1),
+            CardRowCorners {
+                top: true,
+                bottom: true,
+            }
+        );
+        assert_eq!(
+            CardRowCorners::for_index(0, 2),
+            CardRowCorners {
+                top: true,
+                bottom: false,
+            }
+        );
+        assert_eq!(
+            CardRowCorners::for_index(1, 2),
+            CardRowCorners {
+                top: false,
+                bottom: true,
+            }
+        );
+        assert_eq!(
+            CardRowCorners::for_index(0, 3),
+            CardRowCorners {
+                top: true,
+                bottom: false,
+            }
+        );
+        assert_eq!(
+            CardRowCorners::for_index(1, 3),
+            CardRowCorners {
+                top: false,
+                bottom: false,
+            }
+        );
+        assert_eq!(
+            CardRowCorners::for_index(2, 3),
+            CardRowCorners {
+                top: false,
+                bottom: true,
+            }
+        );
+    }
 
     #[test]
     fn overview_places_work_above_artifacts_with_section_spacing() {
