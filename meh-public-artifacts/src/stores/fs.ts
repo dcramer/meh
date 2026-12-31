@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, normalize } from "node:path";
-import type { BlobStore, ListPage, PutOptions, StoredBlob } from "../store.ts";
+import { BlobAlreadyExistsError, type BlobStore, type ListPage, type PutOptions, type StoredBlob } from "../store.ts";
+
+const LINK_UNSUPPORTED_CODES = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "EINVAL", "EXDEV"]);
 
 export function createFsBlobStore(rootDir: string): BlobStore {
   const resolveSafe = (pathname: string): string => {
@@ -16,18 +18,39 @@ export function createFsBlobStore(rootDir: string): BlobStore {
     async put(pathname: string, body: Uint8Array, options: PutOptions): Promise<StoredBlob> {
       const target = resolveSafe(pathname);
       await mkdir(dirname(target), { recursive: true });
-      if (!options.allowOverwrite) {
-        try {
-          await stat(target);
-          throw new Error(`Blob already exists: ${pathname}`);
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
-        }
-      }
       const tmp = `${target}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
-      await writeFile(tmp, body);
-      await rename(tmp, target);
-      const info = await stat(target);
+      let info;
+      try {
+        await writeFile(tmp, body);
+        info = await stat(tmp);
+        if (!options.allowOverwrite) {
+          try {
+            await link(tmp, target);
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException)?.code;
+            if (code === "EEXIST") {
+              throw new BlobAlreadyExistsError(pathname);
+            }
+            if (code && LINK_UNSUPPORTED_CODES.has(code)) {
+              try {
+                await writeFile(target, body, { flag: "wx" });
+              } catch (wxErr) {
+                if ((wxErr as NodeJS.ErrnoException)?.code === "EEXIST") {
+                  throw new BlobAlreadyExistsError(pathname);
+                }
+                throw wxErr;
+              }
+              info = await stat(target);
+            } else {
+              throw err;
+            }
+          }
+        } else {
+          await rename(tmp, target);
+        }
+      } finally {
+        await unlink(tmp).catch(() => {});
+      }
       return {
         pathname,
         url: pathname,
@@ -54,8 +77,10 @@ export function createFsBlobStore(rootDir: string): BlobStore {
 
     async get(pathname: string) {
       const target = resolveSafe(pathname);
+      let fh;
       try {
-        const [bytes, info] = await Promise.all([readFile(target), stat(target)]);
+        fh = await open(target, "r");
+        const [bytes, info] = await Promise.all([fh.readFile(), fh.stat()]);
         return {
           body: new Uint8Array(bytes),
           contentType: "application/octet-stream",
@@ -64,6 +89,8 @@ export function createFsBlobStore(rootDir: string): BlobStore {
       } catch (err) {
         if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return null;
         throw err;
+      } finally {
+        await fh?.close().catch(() => {});
       }
     },
 

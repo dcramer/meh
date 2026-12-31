@@ -82,7 +82,7 @@ export function createNodeHandler(store: BlobStore, config: ServiceConfig, publi
 
       if (pathname.startsWith("/b/") && req.method === "GET") {
         const rawToken = pathname.slice("/b/".length).replace(/\.bin$/, "");
-        if (!isValidToken(rawToken) || !store.get) {
+        if (!isValidToken(rawToken)) {
           res.statusCode = 404;
           res.end("Not found");
           return;

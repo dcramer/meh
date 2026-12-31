@@ -1,7 +1,9 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{22,48}$/;
+const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._:~-]{16,128}$/;
 const MANAGE_PREFIX = "v1.";
+const IDEMPOTENCY_DOMAIN = "idempotency-v1";
 
 export function generatePublicToken(): string {
   return randomBytes(16).toString("base64url");
@@ -9,6 +11,26 @@ export function generatePublicToken(): string {
 
 export function isValidToken(token: string): boolean {
   return TOKEN_RE.test(token);
+}
+
+export function isValidIdempotencyKey(key: string): boolean {
+  return IDEMPOTENCY_KEY_RE.test(key);
+}
+
+export function deriveIdempotentToken(secret: string, idempotencyKey: string): string {
+  return createHmac("sha256", secret)
+    .update(`${IDEMPOTENCY_DOMAIN}:${idempotencyKey}`)
+    .digest()
+    .subarray(0, 16)
+    .toString("base64url");
+}
+
+export function sha256Digest(bytes: Uint8Array): Buffer {
+  return createHash("sha256").update(bytes).digest();
+}
+
+export function digestsEqual(a: Uint8Array, b: Uint8Array): boolean {
+  return a.byteLength === b.byteLength && timingSafeEqual(a, b);
 }
 
 export function deriveManageToken(secret: string, token: string): string {

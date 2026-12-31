@@ -1,4 +1,4 @@
-import type { BlobStore, ListPage, PutOptions, StoredBlob } from "../store.ts";
+import { BlobAlreadyExistsError, type BlobStore, type ListPage, type PutOptions, type StoredBlob } from "../store.ts";
 
 interface Entry {
   body: Uint8Array;
@@ -15,7 +15,7 @@ export function createMemoryBlobStore(now: () => number = () => Date.now()): Blo
   return {
     async put(pathname: string, body: Uint8Array, options: PutOptions): Promise<StoredBlob> {
       if (!options.allowOverwrite && map.has(pathname)) {
-        throw new Error(`Blob already exists: ${pathname}`);
+        throw new BlobAlreadyExistsError(pathname);
       }
       const copy = new Uint8Array(body);
       const uploadedAt = new Date(now());

@@ -5,6 +5,12 @@ export interface StoredBlob {
   uploadedAt: Date;
 }
 
+export interface StoredBlobBody {
+  body: Uint8Array;
+  contentType: string;
+  uploadedAt: Date;
+}
+
 export interface ListPage {
   blobs: StoredBlob[];
   cursor?: string;
@@ -17,10 +23,20 @@ export interface PutOptions {
   allowOverwrite: boolean;
 }
 
+export class BlobAlreadyExistsError extends Error {
+  readonly pathname: string;
+
+  constructor(pathname: string) {
+    super(`Blob already exists: ${pathname}`);
+    this.name = "BlobAlreadyExistsError";
+    this.pathname = pathname;
+  }
+}
+
 export interface BlobStore {
   put(pathname: string, body: Uint8Array, options: PutOptions): Promise<StoredBlob>;
   head(pathname: string): Promise<StoredBlob | null>;
-  get?(pathname: string): Promise<{ body: Uint8Array; contentType: string; uploadedAt: Date } | null>;
+  get(pathname: string, known?: StoredBlob): Promise<StoredBlobBody | null>;
   del(pathnamesOrUrls: string[]): Promise<void>;
   list(options: { prefix: string; cursor?: string; limit?: number }): Promise<ListPage>;
 }
