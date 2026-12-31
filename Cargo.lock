@@ -6301,6 +6301,7 @@ dependencies = [
  "meh-claude",
  "meh-claude-acp",
  "meh-codex",
+ "meh-codex-acp",
  "meh-daemon-common",
  "meh-harness",
  "meh-link",

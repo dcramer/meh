@@ -10,7 +10,7 @@ publish = false
 workspace = true
 
 [features]
-acp-v2 = ["dep:meh-claude-acp"]
+acp-v2 = ["dep:meh-claude-acp", "dep:meh-codex-acp"]
 test = ["dep:aws-lc-rs", "dep:meh-testing", "dep:tar"]
 
 [dependencies]
@@ -19,6 +19,7 @@ meh-cards.workspace = true
 meh-claude.workspace = true
 meh-claude-acp = { workspace = true, optional = true }
 meh-codex.workspace = true
+meh-codex-acp = { workspace = true, optional = true }
 meh-harness.workspace = true
 meh-link.workspace = true
 meh-proto.workspace = true
