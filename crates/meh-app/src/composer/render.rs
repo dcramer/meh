@@ -11,7 +11,9 @@ use crate::{
 };
 use gpui_kit::{component::input::Textarea, prelude::FluentBuilder as _, *};
 use meh_client::{
-    attachments, compose,
+    attachments,
+    column::Column,
+    compose,
     drafts::Of,
     empty_states::{Moment, say},
     formatting, limits,
@@ -376,7 +378,10 @@ impl Shell {
     fn render_greeting(&self, notice: Option<Div>, cx: &App) -> Div {
         let now = meh_client::now_ms();
         let words_need = if notice.is_some() { 400. } else { 300. };
-        let width = (f32::from(self.room.get()) - 2. * self.column().margin - words_need).min(352.);
+        let gap = 12.;
+        let available =
+            (f32::from(self.room.get()) - 2. * self.column().margin).min(Column::READING);
+        let width = (available - words_need - gap).min(352.);
         let drawing = (width >= 170.).then(|| {
             let look = look(cx);
             let name = self.hub.read(cx).board.illustrations.drawing(now);
@@ -418,7 +423,7 @@ impl Shell {
         div()
             .flex()
             .items_end()
-            .gap(px(12.))
+            .gap(px(gap))
             .w_full()
             .min_h_0()
             .overflow_hidden()
