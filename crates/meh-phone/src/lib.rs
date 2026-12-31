@@ -82,6 +82,31 @@ fn text(pointer: *const c_char) -> Option<String> {
     Some(text.to_string_lossy().into_owned())
 }
 
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+#[expect(
+    clippy::missing_safety_doc,
+    reason = "phone.c calls it from JNI with a valid JNIEnv and Android Context"
+)]
+pub unsafe extern "C" fn meh_phone_init_android(env: *mut c_void, context: *mut c_void) -> bool {
+    if env.is_null() || context.is_null() {
+        return false;
+    }
+    let mut unowned = unsafe { jni::EnvUnowned::from_raw(env.cast::<jni::sys::JNIEnv>()) };
+    let outcome = unowned
+        .with_env(|env| -> Result<(), jni::errors::Error> {
+            let context = unsafe { jni::objects::JObject::from_raw(env, context.cast()) };
+            let result = rustls_platform_verifier::android::init_with_env(env, context);
+            if result.is_err() && env.exception_check() {
+                env.exception_describe();
+                env.exception_clear();
+            }
+            result
+        })
+        .into_outcome();
+    matches!(outcome, jni::Outcome::Ok(()))
+}
+
 #[unsafe(no_mangle)]
 #[expect(
     clippy::missing_safety_doc,

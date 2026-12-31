@@ -92,6 +92,14 @@ fn pretend(models: &Models, listener: Listener) {
 }
 
 fn trial_in(home: meh_testing::TestDir, limits: Limits) -> Trial {
+    trial_with_downloader(home, default_downloader(), limits)
+}
+
+fn trial_with_downloader(
+    home: meh_testing::TestDir,
+    downloader: Downloader,
+    limits: Limits,
+) -> Trial {
     let seen = Seen::default();
     let (tells, told) = unbounded_channel();
     let sees = seen.clone();
@@ -104,6 +112,7 @@ fn trial_in(home: meh_testing::TestDir, limits: Limits) -> Trial {
             sees.lock().unwrap().open_now += 1;
             Ok(Box::new(Pretends(sees.clone())))
         }),
+        downloader,
         limits,
     );
     Trial {
@@ -560,4 +569,32 @@ async fn whoever_picked_the_neural_one_while_there_were_two_keeps_it() {
     let mut it = trial_with_the_neural_one(home).await;
     let keeps = it.choice_after(&neural_is("on")).await;
     assert_eq!(keeps, [OFF, &in_use(NEMOTRON)]);
+}
+
+#[tokio::test]
+async fn a_panicking_download_fails_instead_of_stalling_at_zero() {
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let tried = attempts.clone();
+    let downloader: Downloader = Box::new(move |models, listener, _tells, _download| {
+        let attempt = tried.fetch_add(1, Ordering::AcqRel);
+        let models = models.clone();
+        Box::pin(async move {
+            if attempt == 0 {
+                panic!("simulated TLS verifier panic");
+            }
+            pretend(&models, listener);
+            Ok(())
+        })
+    });
+    let mut it = trial_with_downloader(meh_testing::TestDir::new(), downloader, USUAL);
+    it.next_choice().await;
+    it.does(&json!({"does": "network", "costs": false}));
+    let picks = json!({"does": "pick", "engine": "nemotron"});
+    let getting = it.choice_after(&picks).await;
+    assert_eq!(getting, [OFF, "Nemotron | Downloading, 0% | 485 MB"]);
+    let failed = it.next_choice().await;
+    assert_eq!(failed, [OFF, "Nemotron | The download broke off. | 485 MB"]);
+    it.does(&picks);
+    assert_eq!(it.hear("used").await, "nemotron");
+    assert_eq!(attempts.load(Ordering::Acquire), 2);
 }

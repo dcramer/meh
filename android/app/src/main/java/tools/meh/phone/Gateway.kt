@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -219,7 +220,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     init {
         val home = File(context.noBackupFilesDir, if (testing) "shots" else "phone")
-        phone = Native.start(home.absolutePath, this)
+        phone = Native.start(context, home.absolutePath, this)
         if (phone == 0L) {
             lock.failed()
             standing = "unpaired"
@@ -232,7 +233,10 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     private fun watchNetwork() {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
+        val main = Handler(Looper.getMainLooper())
         var current = manager.activeNetwork
+        var currentPath = manager.getNetworkCapabilities(current)
+        val underlying = mutableMapOf<Network, NetworkCapabilities>()
         var hadInternet = false
         fun update(network: Network?, path: NetworkCapabilities?) {
             val label = when {
@@ -245,14 +249,15 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             val hasInternet = path?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
             val changed = current != network || networkLabel != label || hasInternet && !hadInternet
             current = network
+            currentPath = path
             hadInternet = hasInternet
             networkLabel = label
             if (path != null && hasInternet) {
-                speech.network(!path.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+                speech.network(isNetworkMetered(path, underlying.values))
             }
             if (isNetworkSatisfied && changed && canLookAgain && delivery.awake) lookAgain()
         }
-        update(current, manager.getNetworkCapabilities(current))
+        update(current, currentPath)
         manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
                 update(network, capabilities)
@@ -261,7 +266,27 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             override fun onLost(network: Network) {
                 if (network == current) update(null, null)
             }
-        }, Handler(Looper.getMainLooper()))
+        }, main)
+        val underlyingRequest = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        manager.registerNetworkCallback(underlyingRequest, object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                underlying[network] = capabilities
+                if (currentPath?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+                    update(current, currentPath)
+                }
+            }
+
+            override fun onLost(network: Network) {
+                if (underlying.remove(network) != null &&
+                    currentPath?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                ) {
+                    update(current, currentPath)
+                }
+            }
+        }, main)
     }
 
     fun lookAgain() = ask("look_again")
@@ -1032,5 +1057,26 @@ data class ReplyTo(
                 canJump = obj.optBoolean("can_jump", true)
             )
         }
+    }
+}
+
+internal fun isNetworkMetered(
+    path: NetworkCapabilities,
+    underlying: Collection<NetworkCapabilities>,
+): Boolean {
+    if (path.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return false
+    if (!path.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return true
+    if (path.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return true
+    val hasWifi = path.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    val hasEthernet = path.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    return underlying.none { caps ->
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+            when {
+                hasWifi || hasEthernet ->
+                    (hasWifi && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) ||
+                        (hasEthernet && caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+                else -> true
+            }
     }
 }

@@ -1,3 +1,4 @@
+#include <android/log.h>
 #include <jni.h>
 #include <stdlib.h>
 #include <string.h>
@@ -67,8 +68,11 @@ static void see(void *context, const MehSeen *seen) {
 }
 
 JNIEXPORT jlong JNICALL Java_tools_meh_phone_Native_open(
-    JNIEnv *env, jobject self, jbyteArray home, jobject receiver
+    JNIEnv *env, jobject self, jobject context, jbyteArray home, jobject receiver
 ) {
+    if (!meh_phone_init_android(env, context)) {
+        __android_log_print(ANDROID_LOG_ERROR, "meh", "failed to initialize Android TLS verifier");
+    }
     jclass type = (*env)->GetObjectClass(env, receiver);
     if (!type) return 0;
     jmethodID message = (*env)->GetMethodID(env, type, "heard", "([B)V");
