@@ -176,3 +176,21 @@ async fn a_space_keeps_its_folder_when_its_archived_or_deleted() {
         "deleting the space does it"
     );
 }
+
+#[tokio::test]
+async fn a_new_session_in_a_space_hears_its_folder_has_no_branch() {
+    let mut bench = Bench::new();
+    let (thread, _) = bench.space().await;
+    bench.finish().await;
+    bench.lose_the_session();
+    bench.say_as_a_person(thread, "go on").await;
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    let brief = so_far(&heard);
+    assert!(
+        brief.contains("Your work is in this Space's folder, which has no branch."),
+        "{brief}"
+    );
+    assert!(!brief.contains("worktree"), "{brief}");
+    assert!(!brief.contains("The files right now"), "{brief}");
+}

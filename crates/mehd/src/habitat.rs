@@ -37,9 +37,9 @@ use std::{
     sync::RwLockReadGuard,
 };
 pub use worktree::{
-    ArchivedWorktree, CommitStatsCursor, CommitStatsResult, StagedDeletion, UnsavedPolicy,
-    Worktree, WorktreeStatus, branch_or_saved_ref, cleanup_staged_deletions, delete, drop_merged,
-    repo_has_any_worktree_refs, slug, start_chat,
+    ArchivedWorktree, ChangedFile, CommitStatsCursor, CommitStatsResult, StagedDeletion,
+    UnsavedPolicy, Worktree, WorktreeState, WorktreeStatus, branch_or_saved_ref,
+    cleanup_staged_deletions, delete, drop_merged, repo_has_any_worktree_refs, slug, start_chat,
 };
 #[cfg(test)]
 pub(crate) use worktree::{
@@ -98,6 +98,10 @@ impl dyn Habitat {
 
     pub async fn checked_out(&self) -> Result<Option<(String, Option<String>)>, WorkerError> {
         self.query_json(HabitatQuery::CheckedOut).await
+    }
+
+    pub async fn worktree_state(&self) -> Result<WorktreeState, WorkerError> {
+        self.query_json(HabitatQuery::WorktreeState).await
     }
 
     pub async fn commit_stats_since(
