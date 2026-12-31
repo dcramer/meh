@@ -21,11 +21,16 @@ pub mod crashes;
 #[cfg(target_os = "macos")]
 #[path = "web/hit_test_view.rs"]
 pub mod hit_test_view;
+#[cfg(any(not(target_os = "macos"), test))]
+#[path = "web/image_formats.rs"]
+mod image_formats;
 #[cfg_attr(target_os = "linux", path = "web/linux.rs")]
 #[cfg_attr(target_os = "macos", path = "web/mac.rs")]
 #[cfg_attr(windows, path = "web/windows.rs")]
 mod native;
 
+#[cfg(not(target_os = "macos"))]
+pub use native::copy_image;
 #[cfg(target_os = "linux")]
 pub use native::{
     Cutter, build, on_unused_key, pastes_with_middle_click, selected_in_a_page, zoom,

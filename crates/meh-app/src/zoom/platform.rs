@@ -10,6 +10,9 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(all(test, windows))]
+mod windows_clipboard;
+
 pub struct Zooming {
     pub real: Rc<dyn Platform>,
     pub zoom: Zoom,
@@ -36,6 +39,17 @@ impl Platform for Zooming {
             Some(copied) => Task::ready(Ok(copied)),
             None => self.real.read_from_clipboard_async(),
         }
+    }
+
+    fn write_to_clipboard(&self, item: ClipboardItem) {
+        #[cfg(not(target_os = "macos"))]
+        if let [ClipboardEntry::Image(image)] = item.entries() {
+            if let Err(error) = web::copy_image(image) {
+                meh_telemetry::report!(error, "couldn't copy an image");
+            }
+            return;
+        }
+        self.real.write_to_clipboard(item);
     }
 
     #[cfg(target_os = "linux")]
@@ -115,7 +129,6 @@ impl Platform for Zooming {
         fn hide_cursor_until_mouse_moves(&self);
         fn is_cursor_visible(&self) -> bool;
         fn should_auto_hide_scrollbars(&self) -> bool;
-        fn write_to_clipboard(&self, item: ClipboardItem);
         #[cfg(target_os = "linux")]
         fn write_to_primary(&self, item: ClipboardItem);
         #[cfg(target_os = "macos")]

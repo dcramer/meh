@@ -2,7 +2,7 @@ use crate::{
     linux::screen::{Ends, runs_on, screen},
     zoom::Zoom,
 };
-use gpui_kit::{App, ClipboardEntry};
+use gpui_kit::{App, ClipboardEntry, ClipboardItem, Image, ImageFormat};
 use gtk::{
     gdk::{SELECTION_CLIPBOARD, SELECTION_PRIMARY},
     gdk_pixbuf::{Colorspace, Pixbuf},
@@ -12,7 +12,7 @@ use meh_testing::{TestDir, blocks_until, write_stub_script};
 use raw_window_handle::{RawWindowHandle, XcbWindowHandle};
 use std::{
     fs::{self, OpenOptions},
-    io::Write as _,
+    io::{Cursor, Write as _},
     path::{Path, PathBuf},
     process::Command,
     rc::Rc,
@@ -24,7 +24,10 @@ use wry::{
 };
 use x11rb::{
     connection::Connection as _,
-    protocol::xproto::{AtomEnum, ConnectionExt as _, CreateWindowAux, PropMode, WindowClass},
+    protocol::{
+        Event,
+        xproto::{AtomEnum, ConnectionExt as _, CreateWindowAux, PropMode, WindowClass},
+    },
     rust_connection::RustConnection,
     wrapper::ConnectionExt as _,
 };
@@ -70,6 +73,10 @@ fn a_page_fits_in_with_gpui_and_the_desktop() {
         "copied text",
         "copied text, later",
         "copied a picture",
+        "an svg is only an svg",
+        "pasted the same jpeg",
+        "another app got the jpeg",
+        "another app got a png",
         "selected text",
         "the page is 400 wide",
         "opened https://meh.tools/ on a-wayland-desktop, GDK_BACKEND=",
@@ -158,6 +165,62 @@ fn copies(tells: &Path, cx: &App) {
     gtk::Clipboard::get(&SELECTION_PRIMARY).set_text("text");
     let text = cx.read_from_primary().and_then(|it| it.text());
     tell(tells, &format!("selected {}", text.unwrap_or_default()));
+    copies_an_image(tells, cx);
+}
+
+#[expect(clippy::disallowed_methods, reason = "it is what this tests")]
+fn copies_an_image(tells: &Path, cx: &App) {
+    let svg = Image::from_bytes(ImageFormat::Svg, b"<svg/>".to_vec());
+    cx.write_to_clipboard(ClipboardItem::new_image(&svg));
+    let offered = gtk::Clipboard::get(&SELECTION_CLIPBOARD).wait_for_targets();
+    let offered = offered.unwrap().iter().any(|it| it.name() == "image/png");
+    let pasted = cx.read_from_clipboard().unwrap();
+    if !offered && pasted == ClipboardItem::new_image(&svg) {
+        tell(tells, "an svg is only an svg");
+    }
+    let mut jpeg = Cursor::new(vec![]);
+    let pixels = image::RgbImage::new(2, 2);
+    pixels
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    let jpeg = jpeg.into_inner();
+    let copied = Image::from_bytes(ImageFormat::Jpeg, jpeg.clone());
+    cx.write_to_clipboard(ClipboardItem::new_image(&copied));
+    let pasted = cx.read_from_clipboard();
+    if let Some([ClipboardEntry::Image(pasted)]) = pasted.as_ref().map(ClipboardItem::entries)
+        && *pasted == copied
+    {
+        tell(tells, "pasted the same jpeg");
+    }
+    let tells = tells.to_owned();
+    std::thread::spawn(move || {
+        if clipboard_in_another_app("image/jpeg") == jpeg {
+            tell(&tells, "another app got the jpeg");
+        }
+        let png = clipboard_in_another_app("image/png");
+        if image::guess_format(&png).is_ok_and(|it| it == image::ImageFormat::Png) {
+            tell(&tells, "another app got a png");
+        }
+    });
+}
+
+fn clipboard_in_another_app(mime: &str) -> Vec<u8> {
+    let (x, at) = x11rb::connect(None).unwrap();
+    let (root, window) = (x.setup().roots[at].root, x.generate_id().unwrap());
+    let (class, as_usual) = (WindowClass::INPUT_ONLY, CreateWindowAux::new());
+    x.create_window(0, window, root, 0, 0, 1, 1, 0, class, 0, &as_usual)
+        .unwrap();
+    let atom = |name: &str| {
+        let asked = x.intern_atom(false, name.as_bytes()).unwrap();
+        asked.reply().unwrap().atom
+    };
+    let (clipboard, target, property) = (atom("CLIPBOARD"), atom(mime), atom("PASTED"));
+    x.convert_selection(window, clipboard, target, property, x11rb::CURRENT_TIME)
+        .unwrap();
+    x.flush().unwrap();
+    while !matches!(x.wait_for_event().unwrap(), Event::SelectionNotify(_)) {}
+    let given = x.get_property(false, window, property, AtomEnum::ANY, 0, u32::MAX);
+    given.unwrap().reply().unwrap().value
 }
 
 fn shows_a_page(tells: &Path) {

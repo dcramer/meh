@@ -1,7 +1,19 @@
 use super::*;
-use windows::Win32::{
-    Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, HRGN, RGN_DIFF, SetWindowRgn},
-    UI::WindowsAndMessaging::PostQuitMessage,
+use windows::{
+    Win32::{
+        Foundation::HANDLE,
+        Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, HRGN, RGN_DIFF, SetWindowRgn},
+        System::{
+            DataExchange::{
+                CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW,
+                SetClipboardData,
+            },
+            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+            Ole::CF_DIB,
+        },
+        UI::WindowsAndMessaging::PostQuitMessage,
+    },
+    core::{Owned, PCWSTR, w},
 };
 use wry::WebViewExtWindows as _;
 
@@ -63,6 +75,77 @@ pub fn start(_: &App) -> anyhow::Result<()> {
 
 pub fn copied_in_a_page() -> Option<Option<ClipboardItem>> {
     None
+}
+
+pub fn copy_image(image: &Image) -> anyhow::Result<()> {
+    let own = match image.format {
+        ImageFormat::Png => Some(w!("PNG")),
+        ImageFormat::Jpeg => Some(w!("JFIF")),
+        ImageFormat::Gif => Some(w!("GIF")),
+        ImageFormat::Svg => Some(w!("image/svg+xml")),
+        _ => None,
+    };
+    let mut formats = vec![];
+    if let Some(own) = own {
+        formats.push((registered(own)?, image.bytes.clone()));
+    }
+    if image.format != ImageFormat::Svg {
+        match converted(image) {
+            Ok(converted) => formats.extend(converted),
+            Err(error) if formats.is_empty() => return Err(error),
+            Err(error) => tracing::warn!("couldn't convert a copied image: {error}"),
+        }
+    }
+    let _open = OpenedClipboard::new()?;
+    unsafe { EmptyClipboard()? };
+    for (format, bytes) in formats {
+        set_clipboard_bytes(format, &bytes)?;
+    }
+    Ok(())
+}
+
+fn converted(image: &Image) -> anyhow::Result<Vec<(u32, Vec<u8>)>> {
+    let pixels = image_formats::decode(image)?;
+    let mut formats = vec![];
+    if image.format != ImageFormat::Png {
+        formats.push((registered(w!("PNG"))?, image_formats::png(&pixels)?));
+    }
+    formats.push((CF_DIB.0.into(), image_formats::dib(pixels)));
+    Ok(formats)
+}
+
+fn registered(name: PCWSTR) -> anyhow::Result<u32> {
+    let format = unsafe { RegisterClipboardFormatW(name) };
+    anyhow::ensure!(format != 0, windows::core::Error::from_thread());
+    Ok(format)
+}
+
+struct OpenedClipboard;
+
+impl OpenedClipboard {
+    fn new() -> anyhow::Result<Self> {
+        unsafe { OpenClipboard(None)? };
+        Ok(Self)
+    }
+}
+
+impl Drop for OpenedClipboard {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseClipboard() };
+    }
+}
+
+fn set_clipboard_bytes(format: u32, bytes: &[u8]) -> anyhow::Result<()> {
+    unsafe {
+        let memory = Owned::new(GlobalAlloc(GMEM_MOVEABLE, bytes.len())?);
+        let to = GlobalLock(*memory).cast::<u8>();
+        anyhow::ensure!(!to.is_null(), windows::core::Error::from_thread());
+        to.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+        let _ = GlobalUnlock(*memory);
+        SetClipboardData(format, Some(HANDLE(memory.0)))?;
+        std::mem::forget(memory);
+    }
+    Ok(())
 }
 
 pub fn snapshot_png(

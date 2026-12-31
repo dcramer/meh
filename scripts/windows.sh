@@ -53,7 +53,9 @@ if [ "${1:-}" = --test ]; then
   cp "$tests" "$folder/tests.exe"
   loader=$(find "${tests%%/build/*}/build" -path '*/x64/WebView2Loader.dll' 2> /dev/null | head -n 1)
   cp "${loader:-$(dirname "$tests")/WebView2Loader.dll}" "$folder/"
-  (cd "$folder" && ./tests.exe --ignored --nocapture native::hidden)
+  for test in native::hidden windows_clipboard; do
+    (cd "$folder" && ./tests.exe --ignored --nocapture "$test")
+  done
   exit
 fi
 

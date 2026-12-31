@@ -3,6 +3,7 @@ use gtk::{
     gdk::{Atom, Event, EventKey, ModifierType, SELECTION_CLIPBOARD, SELECTION_PRIMARY},
     glib::object::{CastNone as _, IsA, ObjectExt as _},
     prelude::{GtkSettingsExt as _, ToValue as _, WidgetExt as _},
+    {TargetEntry, TargetFlags},
 };
 use raw_window_handle::XlibWindowHandle;
 use std::{
@@ -256,15 +257,40 @@ fn what_gtk_has(selection: &Atom) -> Option<Option<ClipboardItem>> {
 
 fn read_what_gtk_has(selection: &Atom) -> Option<ClipboardItem> {
     let copied = gtk::Clipboard::get(selection);
-    let picture = copied.wait_for_contents(&Atom::intern(ImageFormat::Png.mime_type()));
-    let picture = picture.map(|it| it.data()).filter(|it| !it.is_empty());
-    match picture {
-        Some(bytes) => Some(ClipboardItem::new_image(&Image::from_bytes(
-            ImageFormat::Png,
-            bytes,
-        ))),
+    let offered = copied.wait_for_targets().unwrap_or_default();
+    let image = offered.iter().find_map(|target| {
+        let format = ImageFormat::from_mime_type(&target.name())?;
+        let bytes = copied.wait_for_contents(target)?.data();
+        (!bytes.is_empty()).then(|| Image::from_bytes(format, bytes))
+    });
+    match image {
+        Some(image) => Some(ClipboardItem::new_image(&image)),
         None => Some(ClipboardItem::new_string(copied.wait_for_text()?.into())),
     }
+}
+
+pub fn copy_image(image: &Image) -> anyhow::Result<()> {
+    let own = image.format.mime_type();
+    let png = ImageFormat::Png.mime_type();
+    let mut targets = vec![TargetEntry::new(own, TargetFlags::empty(), 0)];
+    if !matches!(image.format, ImageFormat::Png | ImageFormat::Svg) {
+        targets.push(TargetEntry::new(png, TargetFlags::empty(), 0));
+    }
+    let image = image.clone();
+    let is_copied = gtk::Clipboard::get(&SELECTION_CLIPBOARD).set_with_data(&targets, {
+        move |_, asked, _| {
+            let target = asked.target();
+            if target.name() == own {
+                return asked.set(&target, 8, &image.bytes);
+            }
+            match image_formats::decode(&image).and_then(|it| image_formats::png(&it)) {
+                Ok(png) => asked.set(&target, 8, &png),
+                Err(error) => tracing::warn!("couldn't offer a copied image as a PNG: {error}"),
+            }
+        }
+    });
+    anyhow::ensure!(is_copied, "GTK couldn't take the clipboard");
+    Ok(())
 }
 
 pub fn snapshot_png(
