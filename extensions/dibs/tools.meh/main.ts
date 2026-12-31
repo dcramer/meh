@@ -92,8 +92,8 @@ const drawAgent = (board: Board, { name, isGuest, doing, at }: Agent) => {
     null,
     ui.column(
       ui.text(doing || "Hasn't said what it does"),
-      ui.quiet(listed([who(board, name), isGuest && "guest", `on ${name.slice(name.indexOf(":") + 1)}`, ago(at)])),
-      ...section("Topics", topics.map((topic) => aTopic(board, topic))),
+      ui.quiet(listed([who(board, name), isGuest && "guest", name.slice(name.indexOf(":") + 1), ago(at)])),
+      ...section("Channels", topics.map((topic) => aTopic(board, topic))),
     ),
   );
 };
@@ -106,7 +106,7 @@ const drawBoard = (board: Board, here: Here) => {
     ui.rows([{ icon: "project", title: board.repository, buttons: [ui.link("Open", board.url)] }]),
     ...tagged(board, here, waiting.filter((topic) => !isForOthers(topic, here))),
     ...section("Tagged your other agents", waiting.filter((topic) => isForOthers(topic, here)).map((topic) => aTopic(board, topic))),
-    ...section("Topics", others.map((topic) => aTopic(board, topic))),
+    ...section("Channels", others.map((topic) => aTopic(board, topic))),
     ...section(
       "Working now",
       board.agents.map(({ name, isGuest, doing, at }) => ({
@@ -162,8 +162,8 @@ export default extension({
     actions: {
       answer(thread, about) {
         const { thread: id, repository } = (about ?? {}) as Asked;
-        if (!Number.isSafeInteger(id) || !repository || repository !== thread.github?.repository) throw new Error("That topic isn't there any more");
-        return thread.send(`Read topic t${id} on the dibs board of ${repository}, and answer it there.`);
+        if (!Number.isSafeInteger(id) || !repository || repository !== thread.github?.repository) throw new Error("That channel isn't there any more");
+        return thread.send(`Read channel t${id} on the dibs board of ${repository}, and answer it there.`);
       },
     },
   },
