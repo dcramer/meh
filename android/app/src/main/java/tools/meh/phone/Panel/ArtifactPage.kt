@@ -25,7 +25,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -391,9 +390,9 @@ fun ArtifactPage(
                         moveSubmenu = false
                         menuOpen = true
                     }
-                    DropdownMenu(
+                    Menu(
                         expanded = menuOpen,
-                        onDismissRequest = {
+                        dismiss = {
                             menuOpen = false
                             moveSubmenu = false
                         }

@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
@@ -230,9 +229,9 @@ fun Sidebar(
                                 )
                                 Box {
                                     IconButton("ellipsis", "More for $name") { menuOpen = true }
-                                    DropdownMenu(
+                                    Menu(
                                         expanded = menuOpen,
-                                        onDismissRequest = { menuOpen = false }
+                                        dismiss = { menuOpen = false }
                                     ) {
                                         DropdownMenuItem(
                                             text = { Text("Open", style = Type.control, color = look.text) },
@@ -362,9 +361,9 @@ fun Sidebar(
                                                     IconButton("ellipsis", "More for $artName") { artMenuOpen = true }
                                                     val artPinned = art.bool("pinned")
                                                     val artCanPin = artPinned || art.bool("can_pin")
-                                                    DropdownMenu(
+                                                    Menu(
                                                         expanded = artMenuOpen,
-                                                        onDismissRequest = { artMenuOpen = false }
+                                                        dismiss = { artMenuOpen = false }
                                                     ) {
                                                         DropdownMenuItem(
                                                             text = { Text("Open", style = Type.control, color = look.text) },
