@@ -62,7 +62,8 @@ async fn moves_to_a_new_version_between_turns() {
         assert_eq!(heard.matches(once).count(), 1, "{once}: {heard}");
     }
 
-    let serves = json!({"CommandLine": "exec sleep 60", "runs_on": true});
+    let server = "exec node -e 'setTimeout(() => {}, 60_000)'";
+    let serves = json!({"CommandLine": server, "runs_on": true});
     let serves = format!("Use run_command {serves}");
     bench.say(&worker, thread, &serves).await;
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
