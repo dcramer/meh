@@ -111,7 +111,7 @@ private fun Modifier.comesIn(isThere: Boolean = false): Modifier {
 private fun LookPage(
     gateway: Gateway, trail: Trail, looking: Looking, pages: SaveableStateHolder, around: AroundPanel
 ) {
-    val open = { id: String ->
+    val open: (String) -> Unit = { id: String ->
         when {
             id != trail.thread -> trail.opensFromPanel(id)
             around.expand == null -> around.close?.invoke()
