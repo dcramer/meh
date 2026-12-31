@@ -1067,7 +1067,9 @@ fn create_space_form_live_updates_and_submits() {
     let form = its.last_space_form();
     assert_eq!(form["mode"], "create");
     assert_eq!(form["title"], "New space");
-    assert_eq!(form["show_brief"], true);
+    assert!(form.get("show_brief").is_none());
+    assert!(form.get("brief").is_none());
+    assert!(form.get("brief_placeholder").is_none());
     assert_eq!(form["promote_note"], Value::Null);
     assert_eq!(form["can_submit"], false);
     assert_eq!(form["error"], Value::Null);
@@ -1081,12 +1083,10 @@ fn create_space_form_live_updates_and_submits() {
     its.ask(json!({
         "ask": "update_space_form",
         "name": "Garden",
-        "brief": "Water the beds.",
         "toggle_project": first_project,
     }));
     let form = its.last_space_form();
     assert_eq!(form["name"], "Garden");
-    assert_eq!(form["brief"], "Water the beds.");
     assert_eq!(form["can_submit"], true);
     assert!(
         form["linked_projects"]
@@ -1170,7 +1170,7 @@ fn promote_to_space_prefills_seeds_editable_draft_and_never_auto_sends() {
     let form = its.last_space_form();
     assert_eq!(form["mode"], "promote");
     assert_eq!(form["title"], "Promote to Space");
-    assert_eq!(form["show_brief"], false);
+    assert!(form.get("show_brief").is_none());
     assert_eq!(
         form["name"],
         meh_client::spaces::promoted_space_name(&source_title)

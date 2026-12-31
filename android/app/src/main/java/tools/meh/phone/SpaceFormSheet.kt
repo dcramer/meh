@@ -48,8 +48,6 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
     val showGroup = form.bool("show_group")
     val groupLocked = form.bool("group_locked")
     val linkedProjects = form.rows("linked_projects")
-    val briefPlaceholder = form.str("brief_placeholder")
-    val showBrief = form.bool("show_brief")
     val promoteNote = form.str("promote_note").ifEmpty { null }
     val runsDirectlyOn = form.str("runs_directly_on")
     val canSubmit = form.bool("can_submit")
@@ -58,11 +56,9 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
     val submitLabel = form.str("submit_label").ifEmpty { "Create space" }
 
     var name by remember(sessionId) { mutableStateOf(form.str("name")) }
-    var brief by remember(sessionId) { mutableStateOf(form.str("brief")) }
     var deviceMenu by remember(sessionId) { mutableStateOf(false) }
     var groupMenu by remember(sessionId) { mutableStateOf(false) }
     val nameFocus = remember { FocusRequester() }
-    val briefFocus = remember { FocusRequester() }
 
     LaunchedEffect(sessionId) {
         if (mode == "create" && gateway.shot == null) {
@@ -134,10 +130,9 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                         cursorBrush = SolidColor(look.text),
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Sentences,
-                            imeAction = if (showBrief) ImeAction.Next else ImeAction.Done
+                            imeAction = ImeAction.Done
                         ),
                         keyboardActions = KeyboardActions(
-                            onNext = { if (showBrief) briefFocus.requestFocus() },
                             onDone = { if (canSubmit) gateway.createSpace() }
                         ),
                         decorationBox = { field ->
@@ -292,40 +287,6 @@ fun SpaceFormSheet(gateway: Gateway, form: JSONObject) {
                                 }
                             }
                         }
-                    }
-                }
-                if (showBrief) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Brief", style = Type.note, color = look.quiet)
-                        BasicTextField(
-                            value = brief,
-                            onValueChange = { next ->
-                                brief = next
-                                gateway.updateSpaceForm(brief = next)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(look.raise2, RoundedCornerShape(Rounded.control))
-                                .padding(12.dp)
-                                .focusRequester(briefFocus)
-                                .semantics { contentDescription = "Brief" },
-                            enabled = !submitting,
-                            minLines = 4,
-                            maxLines = 8,
-                            textStyle = Type.control.copy(color = look.text),
-                            cursorBrush = SolidColor(look.text),
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.Sentences
-                            ),
-                            decorationBox = { field ->
-                                Box {
-                                    if (brief.isEmpty()) {
-                                        Text(briefPlaceholder, style = Type.control, color = look.quiet)
-                                    }
-                                    field()
-                                }
-                            }
-                        )
                     }
                 }
                 Text(runsDirectlyOn, style = Type.note, color = look.quiet)

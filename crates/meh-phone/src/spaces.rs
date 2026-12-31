@@ -31,8 +31,6 @@ pub struct SpaceFormUpdate {
     pub group: Option<Option<String>>,
     #[serde(default)]
     pub toggle_project: Option<ProjectId>,
-    #[serde(default)]
-    pub brief: Option<String>,
 }
 
 struct OpenForm {
@@ -114,12 +112,6 @@ impl SpaceForm {
                 || can_link(&index.state, form.new.group.as_ref(), project))
         {
             form.new.toggle_project(project);
-            changed = true;
-        }
-        if let Some(brief) = change.brief
-            && form.promoting.is_none()
-        {
-            form.new.brief = brief;
             changed = true;
         }
         if changed {
@@ -262,7 +254,6 @@ fn render(index: &Index, form: &OpenForm, can_operate: bool) -> Value {
             })
         })
         .collect();
-    let show_brief = form.promoting.is_none();
     let promote_note = form.promoting.as_ref().map(|promoting| {
         let title = index
             .threads
@@ -324,9 +315,6 @@ fn render(index: &Index, form: &OpenForm, can_operate: bool) -> Value {
         "show_group": show_group,
         "group_locked": group_locked,
         "linked_projects": linked_projects,
-        "brief": form.new.brief,
-        "brief_placeholder": spaces::BRIEF_HINT,
-        "show_brief": show_brief,
         "promote_note": promote_note,
         "runs_directly_on": runs_directly_on,
         "why_not": why_not,

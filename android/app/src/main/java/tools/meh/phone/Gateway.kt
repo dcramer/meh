@@ -349,15 +349,13 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         device: String? = null,
         setGroup: Boolean = false,
         group: String? = null,
-        toggleProject: String? = null,
-        brief: String? = null
+        toggleProject: String? = null
     ) {
         val pairs = mutableListOf<Pair<String, Any?>>()
         if (name != null) pairs.add("name" to name)
         if (device != null) pairs.add("device" to device)
         if (setGroup) pairs.add("group" to group)
         if (toggleProject != null) pairs.add("toggle_project" to toggleProject)
-        if (brief != null) pairs.add("brief" to brief)
         ask("update_space_form", *pairs.toTypedArray())
     }
 

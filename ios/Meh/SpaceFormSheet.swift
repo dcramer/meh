@@ -30,9 +30,6 @@ struct SpaceFormState: Codable, Equatable, Sendable {
     let showGroup: Bool
     let groupLocked: Bool
     let linkedProjects: [SpaceFormProject]
-    let brief: String
-    let briefPlaceholder: String
-    let showBrief: Bool
     let promoteNote: String?
     let runsDirectlyOn: String
     let whyNot: String?
@@ -47,13 +44,10 @@ struct SpaceFormHeard: Codable, Sendable {
 }
 
 struct SpaceFormSheet: View {
-    private enum Field: Hashable { case name, brief }
-
     let form: SpaceFormState
     @State private var sessionId: UInt64 = 0
     @State private var name = ""
-    @State private var brief = ""
-    @FocusState private var focused: Field?
+    @FocusState private var nameFocused: Bool
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -80,9 +74,6 @@ struct SpaceFormSheet: View {
                     }
                     if !form.linkedProjects.isEmpty {
                         linkedProjectsSection
-                    }
-                    if form.showBrief {
-                        briefField
                     }
                     Text(form.runsDirectlyOn)
                         .font(.note)
@@ -116,9 +107,8 @@ struct SpaceFormSheet: View {
         guard sessionId != current.id else { return }
         sessionId = current.id
         name = current.name
-        brief = current.brief
         if current.mode == "create", Shot.asked == nil {
-            focused = .name
+            nameFocused = true
         }
     }
 
@@ -134,14 +124,12 @@ struct SpaceFormSheet: View {
             .foregroundStyle(look.text)
             .padding(12)
             .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
-            .focused($focused, equals: .name)
-            .submitLabel(form.showBrief ? .next : .done)
+            .focused($nameFocused)
+            .submitLabel(.done)
             .disabled(form.submitting)
             .named("Name")
             .onSubmit {
-                if form.showBrief {
-                    focused = .brief
-                } else if form.canSubmit {
+                if form.canSubmit {
                     gateway.createSpace()
                 }
             }
@@ -289,31 +277,6 @@ struct SpaceFormSheet: View {
                     .disabled(form.submitting)
                     .accessibilityAddTraits(project.selected ? .isSelected : [])
                     .named(project.name)
-                }
-            }
-        }
-    }
-
-    private var briefField: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            fieldLabel("Brief")
-            TextField(
-                form.briefPlaceholder,
-                text: $brief,
-                prompt: Text(form.briefPlaceholder).foregroundStyle(look.quiet),
-                axis: .vertical
-            )
-            .lineLimit(4...8)
-            .font(.control)
-            .foregroundStyle(look.text)
-            .padding(12)
-            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
-            .focused($focused, equals: .brief)
-            .disabled(form.submitting)
-            .named("Brief")
-            .onChange(of: brief) { _, next in
-                if sessionId == form.id, next != form.brief {
-                    gateway.updateSpaceForm(brief: next)
                 }
             }
         }

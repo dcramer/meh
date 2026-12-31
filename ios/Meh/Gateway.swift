@@ -1551,15 +1551,13 @@ final class Gateway {
         name: String? = nil,
         device: String? = nil,
         group: String?? = nil,
-        toggleProject: String? = nil,
-        brief: String? = nil
+        toggleProject: String? = nil
     ) {
         var ask: [String: Any] = ["ask": "update_space_form"]
         if let name { ask["name"] = name }
         if let device { ask["device"] = device }
         if let group { ask["group"] = group ?? NSNull() }
         if let toggleProject { ask["toggle_project"] = toggleProject }
-        if let brief { ask["brief"] = brief }
         tell(ask)
     }
 

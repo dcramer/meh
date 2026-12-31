@@ -3,19 +3,17 @@ use crate::{
     cards::{CardEvent, CardMenuLine, MenuRun},
     groups::line_of_new,
     icon_tiles,
-    panel::image_format,
     theme::look,
     ui::{self, Holes, Spots, Weight},
     ui_inspector,
 };
-use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use meh_client::{
     project_icon::{self, PROJECT_TINT_COUNT},
     space_icon::{Mark, SpaceIcon},
     spaces::{
-        BRIEF_HINT, NewSpace, Owner, changes, group_of_device, groups, linkable, owners,
-        runs_directly_on,
+        NewSpace, Owner, changes, group_of_device, groups, linkable, owners, runs_directly_on,
     },
 };
 use meh_link::{
@@ -27,7 +25,7 @@ use meh_link::{
     pairing::Bytes,
 };
 use meh_proto::id::{DeviceId, ProjectId, SpaceId};
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 const EXAMPLE_NAME: &str = "Home";
 const PREVIEW: Pixels = px(40.);
@@ -44,22 +42,14 @@ struct Existing {
     next_image: Option<Vec<u8>>,
 }
 
-struct Picked {
-    bytes: Arc<[u8]>,
-    image: Arc<Image>,
-}
-
 pub struct SpaceForm {
     hub: Entity<AppState>,
     spots: Spots,
     holes: Holes,
     its: NewSpace,
     existing: Option<Existing>,
-    is_promoting: bool,
     name: Entity<InputState>,
     letters: Entity<InputState>,
-    brief: Entity<TextareaState>,
-    picked: Option<Picked>,
     icon_rev: u64,
     is_uploading: bool,
     is_renaming: bool,
@@ -91,16 +81,7 @@ impl SpaceForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new(its, None, false, around, window, cx)
-    }
-
-    pub fn to_promote(
-        its: NewSpace,
-        around: (Entity<AppState>, Spots, Holes),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self::new(its, None, true, around, window, cx)
+        Self::new(its, None, around, window, cx)
     }
 
     pub fn to_change(
@@ -119,13 +100,12 @@ impl SpaceForm {
             next_image: None,
         };
         let its = NewSpace::of(space, its);
-        Self::new(its, Some(existing), false, around, window, cx)
+        Self::new(its, Some(existing), around, window, cx)
     }
 
     fn new(
         its: NewSpace,
         existing: Option<Existing>,
-        is_promoting: bool,
         (hub, spots, holes): (Entity<AppState>, Spots, Holes),
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -140,11 +120,6 @@ impl SpaceForm {
             InputState::new(window, cx)
                 .placeholder("Aa")
                 .default_value(label.unwrap_or_default())
-        });
-        let brief = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(BRIEF_HINT)
-                .auto_grow(4, 10)
         });
         let watching = vec![
             cx.observe_in(&hub, window, |form, _, window, cx| {
@@ -161,13 +136,6 @@ impl SpaceForm {
                 InputEvent::PressEnter { .. } | InputEvent::Blur => form.letters_done(window, cx),
                 InputEvent::Focus => {}
             }),
-            cx.subscribe_in(&brief, window, |form, field, event, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    form.its.brief = field.read(cx).value().to_string();
-                    form.trouble = None;
-                    cx.notify();
-                }
-            }),
         ];
         Self {
             hub,
@@ -175,11 +143,8 @@ impl SpaceForm {
             holes,
             its,
             existing,
-            is_promoting,
             name,
             letters,
-            brief,
-            picked: None,
             icon_rev: 0,
             is_uploading: false,
             is_renaming: false,
@@ -189,24 +154,10 @@ impl SpaceForm {
     }
 
     #[cfg(all(test, target_os = "linux"))]
-    pub fn types(&mut self, name: &str, brief: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn types(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.name
             .update(cx, |field, cx| field.set_value(name.to_owned(), window, cx));
-        self.brief.update(cx, |field, cx| {
-            field.set_value(brief.to_owned(), window, cx)
-        });
-        self.its.brief = brief.to_owned();
         self.typed_name(cx);
-    }
-
-    #[cfg(all(test, target_os = "linux"))]
-    pub fn focus_brief(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.brief.update(cx, |field, cx| field.focus(window, cx));
-    }
-
-    #[cfg(all(test, target_os = "linux"))]
-    pub fn brief_value(&self, cx: &App) -> String {
-        self.brief.read(cx).value().to_string()
     }
 
     #[cfg(all(test, target_os = "linux"))]
@@ -220,11 +171,8 @@ impl SpaceForm {
     }
 
     #[cfg(all(test, target_os = "linux"))]
-    pub fn shows_icon_and_brief(&self) -> (bool, bool) {
-        (
-            !self.is_promoting,
-            self.existing.is_none() && !self.is_promoting,
-        )
+    pub fn shows_icon(&self) -> bool {
+        self.existing.is_some()
     }
 
     pub fn focus_name(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -245,10 +193,6 @@ impl SpaceForm {
 
     pub fn asks(&self, cx: &App) -> Result<CreateSpace, String> {
         self.its.asks(&self.hub.read(cx).index)
-    }
-
-    pub fn picture(&self) -> Option<Arc<[u8]>> {
-        self.picked.as_ref().map(|its| its.bytes.clone())
     }
 
     pub fn takes_a_new_id(&mut self) {
@@ -425,7 +369,6 @@ impl SpaceForm {
     fn drops_image(&mut self) {
         self.next_icon_rev();
         self.its.icon.base.image = None;
-        self.picked = None;
         if let Some(existing) = &mut self.existing {
             existing.next_image = None;
         }
@@ -546,16 +489,8 @@ impl SpaceForm {
         self.trouble = None;
         cx.notify();
         if self.existing.is_some() {
-            return self.uploads(bytes, window, cx);
+            self.uploads(bytes, window, cx);
         }
-        let Some(format) = image_format(&bytes) else {
-            self.trouble = Some("That isn't a PNG, JPEG, GIF or WebP image.".to_owned());
-            return;
-        };
-        self.picked = Some(Picked {
-            image: Arc::new(Image::from_bytes(format, bytes.clone())),
-            bytes: bytes.into(),
-        });
     }
 
     fn uploads(&mut self, bytes: Vec<u8>, window: &mut Window, cx: &mut Context<Self>) {
@@ -697,29 +632,14 @@ impl SpaceForm {
         cx.emit(CardEvent::ShowMenu { title, at, lines });
     }
 
-    fn render_preview(&self, shown: &SpaceIcon, cx: &App) -> AnyElement {
-        if let Some(picked) = &self.picked {
-            let picture = img(ImageSource::Image(picked.image.clone()));
-            return picture
-                .size(PREVIEW)
-                .flex_none()
-                .rounded(icon_tiles::tile_radius(PREVIEW))
-                .object_fit(ObjectFit::Cover)
-                .into_any_element();
-        }
-        icon_tiles::space_tile(shown, PREVIEW, self.hub.read(cx), cx).into_any_element()
-    }
-
     fn render_icon(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.is_promoting {
-            return None;
-        }
+        self.existing.as_ref()?;
         let look = look(cx);
         let name = self.name.read(cx).value();
         let name = Some(name.trim()).filter(|name| !name.is_empty());
         let shown = SpaceIcon::preview(name.unwrap_or(EXAMPLE_NAME), Some(&self.its.icon));
-        let has_image = self.picked.is_some() || matches!(shown.mark(), Mark::Image(_));
-        let preview = self.render_preview(&shown, cx);
+        let has_image = matches!(shown.mark(), Mark::Image(_));
+        let preview = icon_tiles::space_tile(&shown, PREVIEW, self.hub.read(cx), cx);
         let swatches = (0..PROJECT_TINT_COUNT).map(|tint| {
             let on = !has_image && shown.tint == tint;
             ui::icon_colour_dot(("space-tint", usize::from(tint)), tint, on, false, cx).on_click(
@@ -748,7 +668,7 @@ impl SpaceForm {
         let image = ui::button("space-image", words, Weight::Plain, cx)
             .children(ui::working(self.is_uploading, Weight::Plain, cx))
             .on_click(cx.listener(|form, _, window, cx| form.chooses_an_image(window, cx)));
-        let is_own = self.picked.is_some() || !self.its.icon.is_empty();
+        let is_own = !self.its.icon.is_empty();
         let reset = is_own.then(|| {
             ui::button("space-icon-reset", "Reset", Weight::Quiet, cx)
                 .text_color(look.quiet)
@@ -895,24 +815,6 @@ impl SpaceForm {
                 .into_any_element(),
         )
     }
-
-    fn render_brief(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let look = look(cx);
-        (self.existing.is_none() && !self.is_promoting).then(|| {
-            let field = Textarea::new(&self.brief)
-                .bordered(false)
-                .text_size(ui::text::CONTROL)
-                .bg(look.raise_2)
-                .aria_label("Brief");
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(5.))
-                .child(ui::label("Brief", cx))
-                .child(ui_inspector::field("Brief", field))
-                .into_any_element()
-        })
-    }
 }
 
 impl SpaceForm {
@@ -948,7 +850,6 @@ impl Render for SpaceForm {
             .children(self.render_device(cx))
             .children(self.render_group(cx))
             .children(self.render_projects(cx))
-            .children(self.render_brief(cx))
             .children(self.trouble.as_deref().map(|why| ui::trouble_line(why, cx)))
             .children(self.render_end(cx))
     }
@@ -1078,6 +979,10 @@ mod window_tests {
                     })
                 })
                 .unwrap();
+            assert!(
+                cx.update(|cx| form.read(cx).shows_icon()),
+                "Space settings keeps the icon picker"
+            );
 
             let notifications = std::rc::Rc::new(std::cell::Cell::new(0usize));
             let count = notifications.clone();

@@ -118,7 +118,7 @@ fn a_space_is_made_begun_and_deleted_from_the_window() {
                 panic!("it asks about a new space");
             };
             let form = creating.form.clone();
-            form.update(cx, |form, cx| form.types("Garden", "Water it.", window, cx));
+            form.update(cx, |form, cx| form.types("Garden", window, cx));
             shell.create_space(window, cx);
         });
         its.waits("the new space", cx, |shell, cx| {
@@ -199,19 +199,11 @@ fn ctrl_enter_submits_dialogs() {
             };
             let form = creating.form.clone();
             form.update(cx, |form, cx| {
-                form.types("Workshop", "Line one", window, cx);
-                form.focus_brief(window, cx);
+                form.types("Workshop", window, cx);
+                form.focus_name(window, cx);
             });
         });
         draws(2, window, cx).await;
-
-        its.presses("enter", cx).await;
-        its.does(cx, |shell, _, cx| {
-            let Some(Step::Space(creating)) = shell.setup.as_ref().map(|setup| &setup.step) else {
-                panic!("plain enter in brief must not submit new space");
-            };
-            assert!(creating.form.read(cx).brief_value(cx).contains('\n'));
-        });
 
         its.presses("ctrl-enter", cx).await;
         its.waits("new space created with ctrl-enter", cx, |shell, cx| {
@@ -266,7 +258,7 @@ fn ctrl_enter_submits_dialogs() {
                 panic!("new space dialog is open");
             };
             let form = creating.form.clone();
-            form.update(cx, |form, cx| form.types("Attic", "", window, cx));
+            form.update(cx, |form, cx| form.types("Attic", window, cx));
             let unmounted = cx.focus_handle();
             unmounted.focus(window, cx);
         });
@@ -646,10 +638,9 @@ fn promote_to_space_menu_prefill_and_seeded_draft() {
             let Some(Step::Space(creating)) = shell.setup.as_ref().map(|setup| &setup.step) else {
                 panic!("new space modal should open");
             };
-            assert_eq!(
-                creating.form.read(cx).shows_icon_and_brief(),
-                (true, true),
-                "normal New space keeps icon picker and brief"
+            assert!(
+                !creating.form.read(cx).shows_icon(),
+                "normal New space omits icon picker"
             );
             shell.setup = None;
         });
@@ -670,11 +661,7 @@ fn promote_to_space_menu_prefill_and_seeded_draft() {
                 Some(project_thread)
             );
             let form = creating.form.read(cx);
-            assert_eq!(
-                form.shows_icon_and_brief(),
-                (false, false),
-                "Promote mode hides icon picker and brief"
-            );
+            assert!(!form.shows_icon(), "Promote mode omits icon picker");
             assert_eq!(form.name_value(cx), expected_project_name);
             assert_eq!(form.linked_projects(), &[project_id].into());
             let expected_group = shell
@@ -793,10 +780,7 @@ fn promote_to_space_menu_prefill_and_seeded_draft() {
                 creating.promoting.as_ref().map(|p| p.can_adopt),
                 Some(false)
             );
-            assert_eq!(
-                creating.form.read(cx).shows_icon_and_brief(),
-                (false, false)
-            );
+            assert!(!creating.form.read(cx).shows_icon());
             shell.create_space(window, cx);
         });
         its.waits("promoted deep space", cx, |shell, cx| {

@@ -25,12 +25,9 @@ use meh_client::{
     },
     tabs::{SpacePanel, Tab},
 };
-use meh_link::{
-    api::{
-        spaces::{DeleteSpace, DeleteSpaceWithArtifacts, SetSpaceIcon, SpaceChange, UpdateSpace},
-        threads::RestoreThread,
-    },
-    pairing::Bytes,
+use meh_link::api::{
+    spaces::{DeleteSpace, DeleteSpaceWithArtifacts, SpaceChange, UpdateSpace},
+    threads::RestoreThread,
 };
 use meh_proto::id::{SpaceId, ThreadId};
 
@@ -71,11 +68,7 @@ impl Shell {
     ) {
         let hub = self.hub.clone();
         let (spots, holes) = (self.spots.clone(), self.holes.clone());
-        let is_promoting = promoting.is_some();
-        let form = cx.new(|cx| match is_promoting {
-            true => SpaceForm::to_promote(new, (hub, spots, holes), window, cx),
-            false => SpaceForm::to_create(new, (hub, spots, holes), window, cx),
-        });
+        let form = cx.new(|cx| SpaceForm::to_create(new, (hub, spots, holes), window, cx));
         let [events, changed] = cards::watch(&form, window, cx);
         let submitted = cx.subscribe_in(&form, window, |shell, _, _: &Submitted, window, cx| {
             shell.prompt_enter_guard.arm(std::time::Instant::now());
@@ -105,14 +98,9 @@ impl Shell {
             Ok(creates) => creates,
             Err(why) => return self.setup_failed(why, cx),
         };
-        let (space, picture) = (creates.id, form.read(cx).picture());
         (setup.waiting, setup.trouble) = (true, None);
         let id = setup.id;
         self.does_then(creates, window, cx, move |shell, made, window, cx| {
-            if let (Some(Ok(_)), Some(picture)) = (&made, picture) {
-                let bytes = Bytes(picture.to_vec());
-                shell.does(SetSpaceIcon { space, bytes }, cx);
-            }
             if let (Some(Ok(its)), Some(promoting)) = (&made, &promoting)
                 && its.group == promoting.group
             {
