@@ -119,6 +119,10 @@ pub enum At {
 }
 
 impl At {
+    fn has_tab_strip(self) -> bool {
+        matches!(self, Self::Thread(_) | Self::Artifact(_))
+    }
+
     pub fn offers_connectors(self) -> bool {
         matches!(
             self,
@@ -2131,6 +2135,12 @@ impl Shell {
             }))
     }
 
+    fn place_in_titlebar(&self, thread: ThreadId, window: &Window, cx: &App) -> bool {
+        !self.is_narrow_workspace(window)
+            && !self.is_side_alone(window)
+            && !spaces::is_main_thread(&self.hub.read(cx).index, thread)
+    }
+
     fn render_pane_info(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.shows_trouble
             || matches!(
@@ -2147,18 +2157,15 @@ impl Shell {
         };
         let look = look(cx);
         let hub = self.hub.read(cx);
-        let title = hub
-            .index
-            .threads
-            .get(&thread)
-            .map(|listed| listed.summary.title.trim().to_owned())
-            .filter(|title| !title.is_empty());
+        if self.place_in_titlebar(thread, window, cx) {
+            return None;
+        }
         let is_space_main = spaces::is_main_thread(&hub.index, thread);
         let space_transcript = hub.prefs.space_transcript;
         let place = self
             .render_place(thread, cx)
             .map(IntoElement::into_any_element);
-        if title.is_none() && place.is_none() && !is_space_main {
+        if place.is_none() && !is_space_main {
             return None;
         }
         let room = self
@@ -2180,27 +2187,7 @@ impl Shell {
                 .pb(px(9.))
                 .border_b_1()
                 .border_color(look.line)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(3.))
-                        .children(title.map(|title| {
-                            div()
-                                .id("pane-info-title")
-                                .min_w_0()
-                                .truncate()
-                                .text_size(ui::text::BODY)
-                                .line_height(px(20.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(look.text)
-                                .tooltip(ui::tip(title.clone(), &self.holes))
-                                .child(title)
-                        }))
-                        .children(place.map(|line| div().min_w_0().child(line))),
-                )
+                .child(div().flex_1().min_w_0().children(place))
                 .children(toggle)
                 .into_any_element(),
         )
@@ -2691,9 +2678,8 @@ impl Shell {
         let web_below_top_corners = pane_info.is_none()
             && note.is_none()
             && unavailable.is_none()
-            && ((!on_tab && self.is_page_shown(cx))
-                || (matches!(self.at, At::Extension(..) | At::PageOfAccount(..))
-                    && self.html.read(cx).is_visible(cx)));
+            && !on_tab
+            && self.is_page_shown(cx);
         div()
             .flex_1()
             .min_w_0()
@@ -2713,7 +2699,7 @@ impl Shell {
             .children(pane_info)
             .children(unavailable)
             .children(note)
-            .when(web_below_top_corners, |main| main.pt(px(10.)))
+            .when(web_below_top_corners, |main| main.pt(ui::corner::FRAME))
             .child(
                 div()
                     .relative()
@@ -2940,10 +2926,11 @@ impl Render for Shell {
                         .h_full()
                         .flex()
                         .bg(look.ink)
-                        .rounded_tr(ui::corner::POPUP)
-                        .rounded_bl(ui::corner::POPUP)
-                        .rounded_br(ui::corner::POPUP)
-                        .when(!square_tl, |pane| pane.rounded_tl(ui::corner::POPUP))
+                        .rounded_b(ui::corner::FRAME)
+                        .when(self.at.has_tab_strip(), |pane| {
+                            pane.rounded_tr(ui::corner::FRAME)
+                                .when(!square_tl, |pane| pane.rounded_tl(ui::corner::FRAME))
+                        })
                         .overflow_hidden()
                         .child(self.render_main(window, cx))
                         .children(right_pane)
@@ -3311,6 +3298,22 @@ mod tests {
     use super::*;
     use meh_proto::extension::InstalledExtension;
     use std::prelude::v1::test;
+
+    #[test]
+    fn only_threads_and_draggable_artifacts_have_tabs() {
+        for page in [
+            At::New(None),
+            At::Settings(Page::General),
+            At::Activity,
+            At::Notifications,
+            At::Automations,
+            At::PageOfAccount("files".parse().unwrap(), None),
+        ] {
+            assert!(!page.has_tab_strip(), "{page:?}");
+        }
+        assert!(At::Thread(ThreadId::made_at(1)).has_tab_strip());
+        assert!(At::Artifact(ArtifactId::made_at(1)).has_tab_strip());
+    }
 
     #[test]
     fn the_pages_of_an_extension_are_there_until_its_removed() {

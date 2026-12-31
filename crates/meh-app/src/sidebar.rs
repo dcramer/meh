@@ -33,9 +33,14 @@ const ROW: Pixels = px(30.);
 const NEEDS_YOU_ROW: Pixels = px(46.);
 const ICON_TILE: Pixels = px(20.);
 const AROUND_WORDS: Pixels = px(7.);
+const ROW_INSET: Pixels = px(8.);
 const TITLE: Pixels = px(20.);
 const MORE: Pixels = px(22.);
 const NEW_MENU: &str = "new-menu";
+
+pub(crate) fn icon_center() -> f32 {
+    f32::from(ROW_INSET + AROUND_WORDS + ICON_TILE / 2.)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SidebarArtifactHighlight {
@@ -238,7 +243,7 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .overflow_y_scrollbar()
-            .px(px(8.))
+            .px(ROW_INSET)
             .pb(px(12.));
         let pages = self.render_pages_of_extensions(window, cx);
         let has_pages = pages.is_some();
@@ -279,7 +284,7 @@ impl Shell {
         let frame = frame
             .child(
                 div()
-                    .px(px(8.))
+                    .px(ROW_INSET)
                     .flex()
                     .flex_col()
                     .gap(BETWEEN)

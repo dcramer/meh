@@ -1479,8 +1479,8 @@ impl Shell {
                 .p(px(GAP))
                 .when(lit, |wrap| {
                     wrap.bg(look.raise_2)
-                        .rounded_tr(ui::corner::POPUP)
-                        .rounded_br(ui::corner::POPUP)
+                        .rounded_tr(ui::corner::FRAME)
+                        .rounded_br(ui::corner::FRAME)
                 })
                 .child(inner)
                 .child(self.render_edge(ResizeEdge::Split, cx))
@@ -1503,8 +1503,8 @@ impl Shell {
                 .w(px(split_w + GAP * 2.))
                 .p(px(GAP))
                 .bg(look.ink)
-                .rounded_tr(ui::corner::POPUP)
-                .rounded_br(ui::corner::POPUP)
+                .rounded_tr(ui::corner::FRAME)
+                .rounded_br(ui::corner::FRAME)
                 .child(self.holes.record())
                 .child(
                     div()

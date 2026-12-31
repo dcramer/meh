@@ -5,7 +5,7 @@ mod todos;
 use self::todos::Place;
 use crate::{
     overlays::Overlay,
-    settings::page::centred,
+    settings::page::{centred, page_header},
     shell::{At, Shell},
     theme::look,
     ui::{
@@ -711,12 +711,7 @@ impl Shell {
             .text_size(ui::text::CONTROL)
             .child(
                 centred(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .h(px(76.))
-                        .pt(px(20.))
+                    page_header()
                         .child(
                             div()
                                 .flex()

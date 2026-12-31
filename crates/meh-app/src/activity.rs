@@ -1,6 +1,6 @@
 use crate::{
     app_state::AppState,
-    settings::page::centred,
+    settings::page::{centred, page_header},
     theme::{look, mix},
     ui::{
         self, Holes, Lit as _, Ring as _, busy, heading,
@@ -178,13 +178,7 @@ impl ActivityView {
                 },
             ))
         });
-        let top = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.))
-            .h(px(76.))
-            .pt(px(20.))
+        let top = page_header()
             .child(
                 div()
                     .flex()

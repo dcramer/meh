@@ -2,7 +2,8 @@ use crate::ui;
 use gpui_kit::*;
 
 pub(crate) const AROUND: f32 = 16.;
-pub(crate) const TOP_IN_SPLIT: f32 = 8.;
+const TOP_IN_SPLIT: f32 =
+    AROUND - (super::split_bar::SPLIT_BAR_HEIGHT - super::split_bar::TAB_HEIGHT) / 2.;
 pub(crate) const BAR_TO_CONTENT: f32 = 18.;
 pub(crate) const CONTROL_TO_CONTENT: f32 = 10.;
 pub(crate) const SECTION_GAP: f32 = 16.;

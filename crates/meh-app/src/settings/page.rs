@@ -22,7 +22,6 @@ pub fn page(
             .w_full()
             .max_w(px(WIDEST))
             .px(px(SIDES))
-            .pt(px(28.))
             .pb(px(48.))
             .flex()
             .flex_col()
@@ -32,6 +31,16 @@ pub fn page(
     ui::vertical_scroll(name.into(), scroll, body)
         .size_full()
         .into_any_element()
+}
+
+pub fn page_header() -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.))
+        .h(px(48.))
+        .pb(px(16.))
 }
 
 pub fn centred(content: Div) -> Div {

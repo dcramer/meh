@@ -22,20 +22,18 @@ use meh_client::{
 };
 use meh_proto::{id::ThreadId, thread::State};
 
-const SIDEBAR_PAD: f32 = 14.;
-const SIDEBAR_TRAILING: f32 = 10.;
 const SEARCH_GAP: f32 = 2.;
 const HIDDEN_GAP: f32 = 12.;
 const HIDDEN_COMPACT_GAP: f32 = 10.;
 const MIN_RIGHT_FOR_SEARCH: f32 = 160.;
 const ICON_BUTTON: f32 = 28.;
-const CONTROL_BOTTOM: f32 = 8.;
 const ACTIVE_TAB_HEIGHT: f32 = 38.;
 const INACTIVE_TAB_HEIGHT: f32 = 32.;
-const INACTIVE_TAB_BOTTOM: f32 = 6.;
-const ACTIVE_TAB_RADIUS: f32 = 10.;
-const INACTIVE_TAB_RADIUS: f32 = 8.;
-const FOOT_RADIUS: f32 = 10.;
+const ACTIVE_TAB_BOTTOM: f32 = titlebar::HEADER - ACTIVE_TAB_HEIGHT;
+const INACTIVE_TAB_BOTTOM: f32 = (titlebar::HEADER - INACTIVE_TAB_HEIGHT) / 2.;
+const TAB_LEFT: f32 = 15.;
+const TAB_RIGHT: f32 = 9.;
+const TAB_PADDING: f32 = TAB_LEFT + TAB_RIGHT;
 const FOOT_OVERLAP: f32 = 1.;
 const FOOT_BEZIER: f32 = 0.552_284_8;
 const THREAD_TAB_MAX: f32 = 260.;
@@ -76,7 +74,8 @@ struct LayoutInput {
 impl Layout {
     fn compute(input: LayoutInput) -> Self {
         let has_lights = input.is_macos && !input.is_fullscreen;
-        let left_pad = zoom::room_for_lights_width(has_lights, SIDEBAR_PAD, input.zoom);
+        let sidebar_pad = crate::sidebar::icon_center() - ICON_BUTTON / 2.;
+        let left_pad = zoom::room_for_lights_width(has_lights, sidebar_pad, input.zoom);
         let right_pad = titlebar::room_width(input.has_window_buttons, GAP);
         let left_width = (!input.sidebar_hidden).then(|| {
             let max_left =
@@ -84,9 +83,7 @@ impl Layout {
             input.sidebar_width.min(max_left)
         });
         let show_search = match left_width {
-            Some(width) => {
-                width >= left_pad + ICON_BUTTON + SEARCH_GAP + ICON_BUTTON + SIDEBAR_TRAILING
-            }
+            Some(width) => width >= left_pad + ICON_BUTTON + SEARCH_GAP + ICON_BUTTON + sidebar_pad,
             None => {
                 let left_with_search =
                     left_pad + ICON_BUTTON + SEARCH_GAP + ICON_BUTTON + HIDDEN_GAP;
@@ -94,7 +91,7 @@ impl Layout {
             }
         };
         let left_right_pad = if !input.sidebar_hidden {
-            SIDEBAR_TRAILING
+            sidebar_pad
         } else if show_search {
             HIDDEN_GAP
         } else {
@@ -109,7 +106,7 @@ impl Layout {
                         + ICON_BUTTON
                         + SEARCH_GAP
                         + ICON_BUTTON
-                        + SIDEBAR_TRAILING
+                        + sidebar_pad
         });
         Self {
             left_pad,
@@ -170,11 +167,13 @@ impl Layout {
 }
 
 fn estimate_thread_tab_width(title: &str, leading: f32) -> f32 {
-    (18. + leading + title.chars().count() as f32 * CHAR_WIDTH + 28.).clamp(80., THREAD_TAB_MAX)
+    (TAB_PADDING + leading + title.chars().count() as f32 * CHAR_WIDTH + 28.)
+        .clamp(80., THREAD_TAB_MAX)
 }
 
 fn estimate_item_tab_width(title: &str) -> f32 {
-    (18. + 14. + 6. + title.chars().count() as f32 * CHAR_WIDTH + 24.).clamp(72., PAGE_TAB_MAX)
+    (TAB_PADDING + 14. + 7. + title.chars().count() as f32 * CHAR_WIDTH + 24.)
+        .clamp(72., PAGE_TAB_MAX)
 }
 
 fn estimate_subthread_tab_width(title: &str, has_mark: bool, active: bool) -> f32 {
@@ -184,7 +183,7 @@ fn estimate_subthread_tab_width(title: &str, has_mark: bool, active: bool) -> f3
     } else {
         7. + ui::CLOSE_TAB - 3.
     };
-    (18. + leading + title.chars().count() as f32 * CHAR_WIDTH + trailing)
+    (TAB_PADDING + leading + title.chars().count() as f32 * CHAR_WIDTH + trailing)
         .clamp(72., THREAD_TAB_MAX)
 }
 
@@ -232,9 +231,9 @@ enum FootSide {
 
 fn render_tab_foot(side: FootSide, color: Rgba) -> AnyElement {
     let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-        let r = px(FOOT_RADIUS);
+        let r = ui::corner::POPUP;
         let o = px(FOOT_OVERLAP);
-        let k = px(FOOT_RADIUS * FOOT_BEZIER);
+        let k = r * FOOT_BEZIER;
         let mut path = PathBuilder::fill();
         match side {
             FootSide::Left => {
@@ -263,14 +262,15 @@ fn render_tab_foot(side: FootSide, color: Rgba) -> AnyElement {
             window.paint_path(built, color);
         }
     };
+    let radius = ui::corner::POPUP;
     let foot = canvas(|_, _, _| {}, paint)
         .absolute()
         .bottom_0()
-        .w(px(FOOT_RADIUS + FOOT_OVERLAP))
-        .h(px(FOOT_RADIUS));
+        .w(radius + px(FOOT_OVERLAP))
+        .h(radius);
     match side {
-        FootSide::Left => foot.left(px(-FOOT_RADIUS)).into_any_element(),
-        FootSide::Right => foot.right(px(-FOOT_RADIUS)).into_any_element(),
+        FootSide::Left => foot.left(-radius).into_any_element(),
+        FootSide::Right => foot.right(-radius).into_any_element(),
     }
 }
 
@@ -346,7 +346,7 @@ fn render_tab_slot(cx: &App) -> AnyElement {
         .w(px(SLOT_WIDTH))
         .h(px(INACTIVE_TAB_HEIGHT))
         .mb(px(INACTIVE_TAB_BOTTOM))
-        .rounded(px(INACTIVE_TAB_RADIUS))
+        .rounded(ui::corner::CARD)
         .bg(look.raise_2)
         .into_any_element()
 }
@@ -380,13 +380,14 @@ fn tab_shell(
         .flex_shrink(1.)
         .min_w_0()
         .max_w(px(max_width))
-        .px(px(9.))
+        .pl(px(TAB_LEFT))
+        .pr(px(TAB_RIGHT))
         .gap(px(7.))
         .items_center()
         .when(active, |tab| {
             tab.h(px(ACTIVE_TAB_HEIGHT))
-                .pb(px(4.))
-                .rounded_t(px(ACTIVE_TAB_RADIUS))
+                .pb(px(ACTIVE_TAB_BOTTOM))
+                .rounded_t(ui::corner::POPUP)
                 .bg(look.ink)
                 .text_color(look.text)
                 .when(left_foot, |tab| {
@@ -399,7 +400,7 @@ fn tab_shell(
         .when(!active, |tab| {
             tab.h(px(INACTIVE_TAB_HEIGHT))
                 .mb(px(INACTIVE_TAB_BOTTOM))
-                .rounded(px(INACTIVE_TAB_RADIUS))
+                .rounded(ui::corner::CARD)
                 .text_color(look.quiet)
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover_bg))
@@ -418,31 +419,6 @@ fn tab_shell(
 }
 
 impl Shell {
-    fn non_thread_tab(&self, cx: &App) -> Option<(&'static str, String)> {
-        if let Some(page) = self.page_tab(cx) {
-            return Some(page);
-        }
-        match self.at {
-            At::New(_) => Some(("square-pen", "New thread".to_owned())),
-            At::Notifications => Some((meh_client::icons::NOTIFICATIONS, "Inbox".to_owned())),
-            At::Automations => Some((meh_client::icons::AUTOMATIONS, "Automations".to_owned())),
-            At::Activity => Some((meh_client::icons::ACTIVITY, "Activity".to_owned())),
-            At::Artifact(id) => {
-                let summary = self.hub.read(cx).index.artifacts.get(&id);
-                let icon = summary
-                    .and_then(|s| s.icon.as_deref())
-                    .map(ui::known_icon)
-                    .unwrap_or("layout-grid");
-                let name = summary
-                    .map(|s| s.name.clone())
-                    .unwrap_or_else(|| "Artifact".to_owned());
-                Some((icon, name))
-            }
-            at if at.page().is_some() => Some((meh_client::icons::SETTINGS, "Settings".to_owned())),
-            _ => None,
-        }
-    }
-
     pub(super) fn has_joined_tab_at_pane_edge(&self, window: &Window, cx: &App) -> bool {
         if self.is_sidebar_hidden(window) {
             return false;
@@ -463,7 +439,7 @@ impl Shell {
                 .current_row_tab()
                 .is_some_and(|cur| is_same_row_tab(&cur, &RowTab::Thread(root)));
         }
-        self.non_thread_tab(cx).is_some()
+        matches!(self.at, At::Artifact(_))
     }
 
     pub(super) fn render_top_row(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -491,7 +467,6 @@ impl Shell {
             At::Thread(thread) if show_content => Some(thread),
             _ => None,
         };
-        let non_thread = show_content.then(|| self.non_thread_tab(cx)).flatten();
         let index = &hub.index;
         let unread = || {
             let unread = sidebar::unread(index);
@@ -505,9 +480,9 @@ impl Shell {
         let waits_width = waits_info
             .as_ref()
             .map_or(0., |(_, words)| 28. + words.len() as f32 * 7. + TAB_GAP);
+        let centered = |control: AnyElement| div().flex().h_full().items_center().child(control);
         let waits = waits_info.map(|(state, words)| {
             ui::button("waiting", words, Weight::Quiet, cx)
-                .mb(px(CONTROL_BOTTOM))
                 .occlude()
                 .flex_row_reverse()
                 .text_color(look.quiet)
@@ -531,17 +506,17 @@ impl Shell {
         let trouble = hidden
             .then(|| self.render_top_trouble(layout.compact_trouble, cx))
             .flatten()
-            .map(|el| div().flex_none().mb(px(CONTROL_BOTTOM)).child(el));
+            .map(|el| centered(el).flex_none());
         let narrow_ws = self.is_narrow_workspace(window);
         let artifact_top_actions = match self.at {
             At::Artifact(id) if show_content => self
                 .render_standalone_artifact_top_actions(id, cx)
-                .map(|el| div().min_w_0().mb(px(CONTROL_BOTTOM)).child(el)),
+                .map(|el| centered(el).min_w_0()),
             _ => None,
         };
         let side_toggle = self
             .render_side_toggle(window, cx)
-            .map(|el| div().flex_none().mb(px(CONTROL_BOTTOM)).child(el));
+            .map(|el| centered(el).flex_none());
         let side_toggle_width = if side_toggle.is_some() {
             if self.is_on_main_tab() {
                 ICON_BUTTON * 2. + TAB_GAP * 2.
@@ -552,7 +527,16 @@ impl Shell {
             0.
         };
         let right_reserved = layout.right_pad + waits_width + trouble_width + side_toggle_width;
-        let tabs_available = (window_width - layout.left_used() - right_reserved).max(0.);
+        let available = (window_width - layout.left_used() - right_reserved).max(0.);
+        let place = thread
+            .filter(|&id| self.place_in_titlebar(id, window, cx))
+            .and_then(|id| self.render_place(id, cx));
+        let place_width = if place.is_some() {
+            (available / 3.).min(240.)
+        } else {
+            0.
+        };
+        let tabs_available = available - place_width;
         let row_tabs = show_content.then(|| self.row_tabs(cx)).flatten();
         let has_extra_tabs = row_tabs
             .as_ref()
@@ -562,26 +546,25 @@ impl Shell {
             self.render_narrow_top_tabs(current_thread, tabs_available, hidden, cx)
         } else if let Some((root, entries)) = row_tabs {
             self.render_thread_tabs(root, &entries, tabs_available, hidden, window, cx)
-        } else if let Some((icon, name)) = non_thread.as_ref() {
+        } else if let At::Artifact(artifact_id) = self.at
+            && show_content
+        {
+            let summary = self.hub.read(cx).index.artifacts.get(&artifact_id);
+            let icon = summary
+                .and_then(|s| s.icon.as_deref())
+                .map(ui::known_icon)
+                .unwrap_or("layout-grid");
+            let name = summary
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| "Artifact".to_owned());
             let leading = ui::icon(icon)
                 .size(px(14.))
                 .text_color(look.quiet)
                 .into_any_element();
-            let max_width = if matches!(self.at, At::Artifact(_)) {
-                THREAD_TAB_MAX
-            } else {
-                PAGE_TAB_MAX
-            };
-            let drag = match self.at {
-                At::Artifact(id) if self.can_pin_artifact(id, cx) => {
-                    self.make_artifact_drag(id, window, cx)
-                }
-                _ => None,
-            };
-            let standalone_artifact = match self.at {
-                At::Artifact(id) => Some(id),
-                _ => None,
-            };
+            let drag = self
+                .can_pin_artifact(artifact_id, cx)
+                .then(|| self.make_artifact_drag(artifact_id, window, cx))
+                .flatten();
             vec![
                 tab_shell(
                     "open-tab",
@@ -589,10 +572,10 @@ impl Shell {
                         active: true,
                         left_foot: hidden,
                         right_foot: true,
-                        max_width,
+                        max_width: THREAD_TAB_MAX,
                         group: None,
                         leading: Some(leading),
-                        title: name.clone(),
+                        title: name,
                         tooltip: None,
                         italic: false,
                         trailing: None,
@@ -600,21 +583,20 @@ impl Shell {
                     &self.holes,
                     cx,
                 )
-                .when_some(standalone_artifact, |el, artifact_id| {
-                    el.occlude().on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            shell.show_artifact_menu(
-                                artifact_id,
-                                crate::panel::artifact_menu::ArtifactMenuPlace::Standalone,
-                                event.position,
-                                window,
-                                cx,
-                            );
-                        }),
-                    )
-                })
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        shell.show_artifact_menu(
+                            artifact_id,
+                            crate::panel::artifact_menu::ArtifactMenuPlace::Standalone,
+                            event.position,
+                            window,
+                            cx,
+                        );
+                    }),
+                )
                 .when_some(drag, |el, drag| {
                     el.occlude().on_drag(drag, self.tab_drag_constructor(cx))
                 })
@@ -625,8 +607,6 @@ impl Shell {
         };
         let back_to_threads = self.at.page().filter(|_| hidden).map(|_| {
             ui::button("threads-again", "Back to threads", Weight::Quiet, cx)
-                .mb(px(CONTROL_BOTTOM))
-                .when(!tabs.is_empty(), |button| button.mr(px(8.)))
                 .occlude()
                 .text_color(look.quiet)
                 .on_click(cx.listener(|shell, _, window, cx| shell.leave_settings(window, cx)))
@@ -678,15 +658,36 @@ impl Shell {
                 .absolute()
                 .inset_0(),
             )
-            .children(back_to_threads)
+            .children(back_to_threads.map(|button| centered(button.into_any_element())))
             .children(tabs)
             .child(div().flex_1().min_w(min_drag))
-            .children(waits)
+            .children(waits.map(|button| centered(button.into_any_element())))
             .children(trouble)
             .children(artifact_top_actions)
+            .when_some(place, |row, place| {
+                row.child(
+                    centered(place.into_any_element())
+                        .min_w_0()
+                        .max_w(px(place_width))
+                        .px(px(10.)),
+                )
+            })
             .children(side_toggle);
         div()
             .id("top-row")
+            .relative()
+            .when(!self.at.has_tab_strip(), |bar| {
+                bar.child(
+                    div()
+                        .absolute()
+                        .top(px(GAP))
+                        .bottom_0()
+                        .left(px(if hidden { GAP } else { widths.sidebar() }))
+                        .right(px(GAP))
+                        .rounded_t(ui::corner::FRAME)
+                        .bg(look.ink),
+                )
+            })
             .flex()
             .flex_none()
             .items_center()
@@ -857,8 +858,8 @@ impl Shell {
             .w(px(34.))
             .when(overview_active, |tab| {
                 tab.h(px(ACTIVE_TAB_HEIGHT))
-                    .pb(px(4.))
-                    .rounded_t(px(ACTIVE_TAB_RADIUS))
+                    .pb(px(ACTIVE_TAB_BOTTOM))
+                    .rounded_t(ui::corner::POPUP)
                     .bg(look.ink)
                     .text_color(look.text)
                     .child(render_tab_foot(FootSide::Left, look.ink))
@@ -867,7 +868,7 @@ impl Shell {
             .when(!overview_active, |tab| {
                 tab.h(px(INACTIVE_TAB_HEIGHT))
                     .mb(px(INACTIVE_TAB_BOTTOM))
-                    .rounded(px(INACTIVE_TAB_RADIUS))
+                    .rounded(ui::corner::CARD)
                     .text_color(look.quiet)
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover_bg).text_color(look.text))
@@ -1748,7 +1749,7 @@ impl Shell {
             .h(px(INACTIVE_TAB_HEIGHT))
             .mb(px(INACTIVE_TAB_BOTTOM))
             .px(px(9.))
-            .rounded(px(INACTIVE_TAB_RADIUS))
+            .rounded(ui::corner::CARD)
             .text_size(ui::text::LABEL)
             .text_color(look.quiet)
             .cursor_pointer()
@@ -1947,6 +1948,15 @@ mod tests {
     use std::prelude::v1::test;
 
     #[test]
+    fn tabs_share_the_titlebar_centerline() {
+        assert_eq!(ACTIVE_TAB_HEIGHT + ACTIVE_TAB_BOTTOM, titlebar::HEADER);
+        assert_eq!(
+            INACTIVE_TAB_HEIGHT + 2. * INACTIVE_TAB_BOTTOM,
+            titlebar::HEADER
+        );
+    }
+
+    #[test]
     fn sidebar_toggle_never_moves_when_toggled_on_any_platform() {
         for (is_macos, is_fullscreen, has_buttons, zoom) in [
             (true, false, false, 1.0),
@@ -1975,13 +1985,26 @@ mod tests {
                 sidebar_hidden: true,
                 is_narrow: false,
             });
+            if !is_macos || is_fullscreen {
+                assert_eq!(
+                    shown.sidebar_toggle_x() + ICON_BUTTON / 2.,
+                    crate::sidebar::icon_center()
+                );
+            }
+            assert_eq!(
+                shown.search_x().unwrap() + ICON_BUTTON / 2.,
+                shown.tab_x() - crate::sidebar::icon_center()
+            );
             assert_eq!(shown.sidebar_toggle_x(), hidden.sidebar_toggle_x());
             assert_eq!(shown.tab_x(), 280.);
             assert_eq!(
                 hidden.search_x(),
                 Some(hidden.sidebar_toggle_x() + ICON_BUTTON + SEARCH_GAP)
             );
-            assert!(hidden.tab_x() >= hidden.search_x().unwrap() + ICON_BUTTON + FOOT_RADIUS);
+            assert!(
+                hidden.tab_x()
+                    >= hidden.search_x().unwrap() + ICON_BUTTON + f32::from(ui::corner::POPUP)
+            );
             assert!(shown.show_pages);
             assert!(!hidden.show_pages);
             assert_eq!(
@@ -2054,7 +2077,7 @@ mod tests {
             windows.side_toggle_right_x(1200.),
             1200. - windows.right_pad
         );
-        assert_eq!(windows.right_pad, 115.);
+        assert_eq!(windows.right_pad, 117.);
         assert_eq!(mac.right_pad, GAP);
     }
 

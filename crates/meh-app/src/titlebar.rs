@@ -5,10 +5,10 @@ use gpui_kit::*;
 use meh_desktop::wsl;
 use std::{cell::Cell, rc::Rc};
 
-pub const HEADER: f32 = 44.;
+pub const HEADER: f32 = 48.;
 const GROUND: f32 = 28.;
 const EACH: f32 = 34.;
-const TO_THE_CORNER: f32 = 5.;
+const TO_THE_CORNER: f32 = (HEADER - EACH) / 2.;
 const BEFORE_THEM: f32 = 8.;
 const ROOM: f32 = BEFORE_THEM + EACH * 3. + TO_THE_CORNER;
 const POINTED_AT: f32 = 0.14;
@@ -284,7 +284,6 @@ mod tests {
         assert_eq!(room_width(false, 8.), 8.);
         let close_inset = (EACH - GROUND) / 2. + TO_THE_CORNER;
         let vertical_inset = (HEADER - GROUND) / 2.;
-        assert_eq!(close_inset, 8.);
-        assert_eq!(vertical_inset, 8.);
+        assert_eq!(close_inset, vertical_inset);
     }
 }

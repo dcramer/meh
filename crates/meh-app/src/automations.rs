@@ -6,7 +6,7 @@ mod tests;
 use self::detail::{AutomationDetailView, DetailEvent};
 use crate::{
     app_state::AppState,
-    settings::page::centred,
+    settings::page::{centred, page_header},
     theme::look,
     ui::{
         self, Ring as _, Weight, heading,
@@ -205,13 +205,7 @@ impl AutomationsView {
             .on_click(cx.listener(|view, _, _, cx| view.mark_all_reviewed(cx)))
         });
 
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.))
-            .h(px(76.))
-            .pt(px(20.))
+        page_header()
             .child(
                 div()
                     .flex()
