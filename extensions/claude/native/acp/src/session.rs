@@ -7,7 +7,7 @@ use agent_client_protocol_schema::v2::{
 };
 use meh_acp_client::{
     AcpAgent, Client, Connection, DEFAULT, EFFORT, FromAgent, MODEL, Message, ToAgent,
-    content::from_acp, serve,
+    content::from_acp,
 };
 use meh_acp_extensions::{MoveToBackground, MovedToBackground};
 use meh_claude::{
@@ -108,13 +108,10 @@ pub async fn start(
         prompting: tokio::sync::Mutex::new(()),
         resumed,
     }));
-    let client = Client::new(session.clone(), spec.folder, counted, has_no_plans)
+    let client = Client::new(session, spec.folder, counted, has_no_plans)
         .with_account_connector_prefix(meh_claude::translator::ACCOUNT_CONNECTOR_PREFIX);
-    let client = Arc::new(Mutex::new(client));
-    let (tell, outputs) = mpsc::unbounded_channel();
     tokio::spawn(pump(notes, adapter, stream));
-    tokio::spawn(serve(client.clone(), incoming, tell));
-    let agent = AcpAgent::new(connection, client, session, CAPABILITIES, spec.choice);
+    let (agent, outputs) = AcpAgent::start(connection, client, incoming, CAPABILITIES, spec.choice);
     Ok(LiveStart::Started {
         agent: Box::new(agent),
         outputs,
@@ -234,9 +231,13 @@ impl Connection for Claude {
                 ToAgent::Notification(ClientNotification::CancelSessionNotification(cancel)) => {
                     claude.cancel(&cancel.session_id.0).await
                 }
-                ToAgent::Notification(_) => Ok(()),
+                ToAgent::Notification(_) | ToAgent::Response(..) => Ok(()),
             }
         })
+    }
+
+    fn begins_what_it_holds(&self) -> bool {
+        true
     }
 }
 

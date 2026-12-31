@@ -69,6 +69,8 @@ struct PlannedTask {
     status: PlanStatus,
 }
 
+const GOES_ON_WITHIN_MS: u64 = 3000;
+
 pub struct SessionStart {
     pub session: String,
     pub folder: PathBuf,
@@ -104,6 +106,8 @@ pub struct Adapter {
     refused: Option<Blocked>,
     tasks: Vec<Task>,
     listed: Vec<BackgroundWork>,
+    ended: Vec<BackgroundWork>,
+    read_ms: u64,
     watches: bool,
     is_unsettled: bool,
     children: HashMap<String, String>,
@@ -151,6 +155,8 @@ impl Adapter {
             refused: None,
             tasks: vec![],
             listed: vec![],
+            ended: vec![],
+            read_ms: 0,
             watches: false,
             is_unsettled: false,
             children: HashMap::new(),
@@ -266,6 +272,7 @@ impl Adapter {
     fn begin(&mut self) {
         if !std::mem::replace(&mut self.in_turn, true) {
             self.turns += 1;
+            self.ended.clear();
             self.tells_its_state();
         }
     }
@@ -305,6 +312,7 @@ impl Adapter {
     }
 
     pub fn message(&mut self, message: &Value, now_ms: u64) -> Vec<Message> {
+        self.read_ms = now_ms;
         self.inserts(message);
         self.read(message, now_ms);
         self.tells_what_changed();
@@ -719,6 +727,11 @@ impl Adapter {
             return;
         }
         let before = std::mem::replace(&mut self.tasks, now);
+        let may_go_on = self.tasks.is_empty() && !self.in_turn;
+        self.ended = match may_go_on {
+            true => before.iter().map(|task| task.item.clone()).collect(),
+            false => vec![],
+        };
         for gone in before {
             if !self.tasks.contains(&gone) {
                 self.task_ended(gone);
@@ -1057,6 +1070,7 @@ impl Adapter {
         let unsettled = self.is_unsettled.then(|| background(UNSETTLED_SCHEDULE));
         let watcher = self.watches.then(|| background(WATCHER));
         tasks
+            .chain(self.ended.iter().cloned())
             .chain(planned)
             .chain(unsettled)
             .chain(watcher)
@@ -1171,17 +1185,42 @@ impl Adapter {
     }
 
     pub fn deadline(&self) -> Option<u64> {
+        self.late_at().into_iter().chain(self.goes_on_by()).min()
+    }
+
+    fn late_at(&self) -> Option<u64> {
         let due = self.wake_ups.iter().filter_map(|wake_up| wake_up.at_ms);
         let due = due.min().filter(|_| !self.in_turn)?;
         Some(due.max(self.turn_ended_ms).saturating_add(LATE_MS))
     }
 
+    fn goes_on_by(&self) -> Option<u64> {
+        let has_ended = !self.ended.is_empty();
+        has_ended.then(|| self.read_ms.saturating_add(GOES_ON_WITHIN_MS))
+    }
+
     pub fn tick(&mut self, now_ms: u64) -> Vec<Message> {
-        if self.deadline().is_some_and(|at| at <= now_ms) {
+        let is_late = self.late_at().is_some_and(|at| at <= now_ms);
+        if self.goes_on_by().is_some_and(|at| at <= now_ms) {
+            let said = self.did_not_go_on();
+            if !is_late {
+                return said;
+            }
+            self.out.extend(said);
+        }
+        if is_late {
             self.forget_what_was_due(now_ms - LATE_MS);
         }
         self.tell_what_it_plans();
         self.tells_what_changed();
+        self.said()
+    }
+
+    pub fn did_not_go_on(&mut self) -> Vec<Message> {
+        if !self.ended.is_empty() {
+            self.ended.clear();
+            self.tells_what_changed();
+        }
         self.said()
     }
 

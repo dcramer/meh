@@ -65,6 +65,22 @@ impl MetaExtension for WorkflowProgress {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentQuestion {
+    pub waits: bool,
+}
+
+impl MetaExtension for AgentQuestion {
+    const KEY: &str = "tools.meh/agentQuestion";
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftRunning {}
+
+impl MetaExtension for LeftRunning {
+    const KEY: &str = "tools.meh/leftRunning";
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResponseTiming {
     pub began_ms: u64,
     pub ended_ms: u64,

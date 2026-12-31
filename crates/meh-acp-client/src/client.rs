@@ -1,3 +1,5 @@
+mod questions;
+
 use crate::{
     Message,
     content::{from_acp, text_of},
@@ -8,17 +10,17 @@ use agent_client_protocol_schema::{
         AgentNotification, AgentResponse, BackgroundWork, CompactionStatus, ContentChunk,
         CumulativeUsage, DiffChangeOperation, Error, ErrorCode, IdleStateUpdate, NoticeSeverity,
         PlanEntryStatus, PlanUpdateContent, QuotaExceededErrorData, QuotaMeter, QuotaPool,
-        SessionUpdate, StateUpdate, StopReason, SubagentUpdate, TerminalUpdate, ToolCallContent,
-        ToolCallStatus, ToolCallUpdate, ToolKind, Usage as AcpUsage, UsageUpdate,
+        RequestId, SessionUpdate, StateUpdate, StopReason, SubagentUpdate, TerminalUpdate,
+        ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolKind, Usage as AcpUsage, UsageUpdate,
     },
 };
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use meh_acp_extensions::{
-    MetaExtension, ModelCost, ResponseBlocked, ResponseTiming, SessionReplaced, UNSETTLED_SCHEDULE,
-    UpdateExtension, WakeUpTime, WorkflowProgress,
+    LeftRunning, MetaExtension, ModelCost, ResponseBlocked, ResponseTiming, SessionReplaced,
+    UNSETTLED_SCHEDULE, UpdateExtension, WakeUpTime, WorkflowProgress,
 };
 use meh_harness::{
-    GivenBack, Output,
+    GivenBack, NotSent, Output,
     background::{POLL_INTERVAL, Tail, output_update},
     shell_command::command_title,
     shown, shows_itself,
@@ -32,10 +34,11 @@ use meh_proto::{
         Step, StepKind, StepMcp, StepStatus, TurnEnd, Usage, WakeUp,
     },
     excerpt,
-    id::MessageId,
+    id::{MessageId, QuestionId},
     quota::Reading,
     usage_totals::UsageTotals,
 };
+use questions::{Questions, Reply};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -43,7 +46,7 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-const GOES_ON_WITHIN_MS: u64 = 3000;
+const TRIES_AGAIN_AFTER_MS: u64 = 30 * 60 * 1000;
 const REPEATS_AFTER_MS: u64 = 3 * POLL_INTERVAL.as_millis() as u64;
 
 type Answer = Result<AgentResponse, Error>;
@@ -63,6 +66,7 @@ struct Call {
     kind: ToolKind,
     status: ToolCallStatus,
     content: Vec<ToolCallContent>,
+    structured: Option<Value>,
     input: Option<Value>,
     wake_up_ms: Option<u64>,
     told: Option<Step>,
@@ -77,6 +81,7 @@ impl Call {
             kind: ToolKind::Other,
             status: ToolCallStatus::Pending,
             content: vec![],
+            structured: None,
             input: None,
             wake_up_ms: None,
             told: None,
@@ -133,11 +138,10 @@ pub struct Client {
     tasks: Vec<BackgroundTask>,
     wake_ups: Vec<WakeUp>,
     recent: BTreeMap<String, Told>,
-    emptied: bool,
-    read_ms: u64,
+    questions: Questions,
     told_no_plans: bool,
     model: Option<String>,
-    spent: Option<Usage>,
+    spent: HashMap<String, Usage>,
     cumulative: Option<UsageTotals>,
     total: UsageTotals,
     meters: BTreeMap<String, (Reading, QuotaMeter)>,
@@ -179,11 +183,10 @@ impl Client {
             tasks: vec![],
             wake_ups: vec![],
             recent: BTreeMap::new(),
-            emptied: false,
-            read_ms: 0,
+            questions: Questions::default(),
             told_no_plans: has_no_plans,
             model: None,
-            spent: None,
+            spent: HashMap::new(),
             cumulative: None,
             total: counted,
             meters: BTreeMap::new(),
@@ -204,7 +207,8 @@ impl Client {
     }
 
     pub fn can_rest(&self) -> bool {
-        self.has_state && !self.in_turn && !self.emptied && self.listed.is_empty()
+        let is_idle = self.has_state && !self.in_turn && self.listed.is_empty();
+        is_idle && !self.questions.is_asking()
     }
 
     pub fn has_unread(&self) -> bool {
@@ -260,10 +264,42 @@ impl Client {
         )
     }
 
-    pub fn closes(&mut self) {
+    pub fn closes(&mut self) -> Vec<Output> {
         self.is_closed = true;
         self.waiting
             .retain(|_, waiting| matches!(waiting, Waiting::Answer(_)));
+        self.questions.ended()
+    }
+
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+
+    pub fn answer(
+        &mut self,
+        question: QuestionId,
+        text: &str,
+        is_dismissed: bool,
+    ) -> Result<Vec<Output>, NotSent> {
+        self.questions.answer(question, text, is_dismissed)
+    }
+
+    pub fn interrupting(&mut self) {
+        if self.in_turn {
+            self.questions.interrupting();
+        }
+    }
+
+    pub fn was_interrupted(&mut self, is_delivered: bool) -> Vec<Output> {
+        self.questions.was_interrupted(is_delivered)
+    }
+
+    pub fn take_replies(&mut self) -> Vec<Reply> {
+        self.questions.take_replies()
+    }
+
+    pub fn reply_was_not_delivered(&mut self, request: &RequestId) -> Vec<Output> {
+        self.questions.was_not_delivered(request)
     }
 
     pub fn is_closed(&self) -> bool {
@@ -281,16 +317,11 @@ impl Client {
     }
 
     pub fn deadline(&self) -> Option<u64> {
-        let goes_on = self.emptied.then_some(self.read_ms + GOES_ON_WITHIN_MS);
-        let repeats = self.recent.values().map(|told| told.again_at_ms);
-        repeats.chain(goes_on).min()
+        self.recent.values().map(|told| told.again_at_ms).min()
     }
 
     pub fn tick(&mut self, now_ms: u64) -> Vec<Output> {
         let mut out = vec![];
-        if self.emptied && self.read_ms + GOES_ON_WITHIN_MS <= now_ms {
-            out.extend(self.did_not_go_on());
-        }
         for told in self.recent.values_mut() {
             if told.again_at_ms <= now_ms {
                 told.again_at_ms = now_ms + REPEATS_AFTER_MS;
@@ -301,9 +332,10 @@ impl Client {
     }
 
     pub fn read(&mut self, message: Message, now_ms: u64) -> Vec<Output> {
-        self.read_ms = now_ms;
         match message {
             Message::Response { id, result } => self.answered(id, *result),
+            Message::Request { id, request } => self.questions.requested(id, *request),
+            Message::Cancel(cancel) => self.questions.cancelled(&cancel.request_id),
             Message::Notification(notification) => match *notification {
                 AgentNotification::UpdateSessionNotification(news) => {
                     self.update(news.session_id.to_string(), news.update, now_ms)
@@ -359,8 +391,20 @@ impl Client {
                 self.tool_call(session, ToolCallUpdate::new(id).content(content), now_ms)
             }
             SessionUpdate::TerminalUpdate(terminal) => self.terminal(terminal, now_ms),
+            SessionUpdate::TokenUsage(spent) => {
+                self.spent.insert(session.clone(), read_usage(&spent.usage));
+                if !is_child {
+                    self.model = spent.model;
+                }
+                vec![]
+            }
+            SessionUpdate::Other(other) if ResponseTiming::from_update(&other).is_some() => {
+                let timing = ResponseTiming::from_update(&other);
+                let responded = timing.map(|timing| self.responded(session, timing));
+                responded.into_iter().collect()
+            }
             _ if is_child => vec![],
-            SessionUpdate::StateUpdate(state) => self.state(state),
+            SessionUpdate::StateUpdate(state) => self.state(state, now_ms),
             SessionUpdate::AgentMessageChunk(chunk) => self.writes(chunk, now_ms),
             SessionUpdate::AgentMessage(message) => {
                 let content = message.content.take().unwrap_or_default();
@@ -383,11 +427,6 @@ impl Client {
                 info.title.take().map(Output::Title).into_iter().collect()
             }
             SessionUpdate::UsageUpdate(usage) => self.usage(usage).into_iter().collect(),
-            SessionUpdate::TokenUsage(spent) => {
-                self.spent = Some(read_usage(&spent.usage));
-                self.model = spent.model;
-                vec![]
-            }
             SessionUpdate::CompactionUpdate(compaction)
                 if compaction.status.value() == Some(&CompactionStatus::Completed) =>
             {
@@ -402,10 +441,7 @@ impl Client {
                 vec![]
             }
             SessionUpdate::Other(other) => {
-                if let Some(timing) = ResponseTiming::from_update(&other) {
-                    vec![self.responded(timing)]
-                } else if let Some(ResponseBlocked(blocked)) = ResponseBlocked::from_update(&other)
-                {
+                if let Some(ResponseBlocked(blocked)) = ResponseBlocked::from_update(&other) {
                     vec![Output::Event(EventKind::blocked(blocked))]
                 } else if let Some(its) = SessionReplaced::from_update(&other) {
                     self.total = UsageTotals::default();
@@ -418,15 +454,18 @@ impl Client {
         }
     }
 
-    fn state(&mut self, state: StateUpdate) -> Vec<Output> {
+    fn state(&mut self, state: StateUpdate, now_ms: u64) -> Vec<Output> {
         self.has_state = true;
+        let mut out = vec![];
         let (background, ended) = match state {
-            StateUpdate::Running(running) => (running.background, None),
+            StateUpdate::Running(running) => {
+                out.extend(self.questions.went_on());
+                (running.background, None)
+            }
             StateUpdate::RequiresAction(waits) => (waits.background, None),
             StateUpdate::Idle(idle) => (idle.background.clone(), Some(idle)),
             _ => return vec![],
         };
-        let mut out = vec![];
         if ended.is_none() && !std::mem::replace(&mut self.in_turn, true) {
             out.push(Output::Event(EventKind::TurnStarted));
             self.cumulative = None;
@@ -436,11 +475,8 @@ impl Client {
             out.extend(self.wake_ups());
             out.extend(self.background());
         }
-        if self.in_turn && ended.is_none() {
-            out.extend(self.did_not_go_on());
-        }
         if let Some(idle) = ended.filter(|_| self.in_turn) {
-            out.extend(self.turn_ended(idle));
+            out.extend(self.turn_ended(idle, now_ms));
         }
         let mut listed = self.listed.iter();
         let is_unsettled = listed.any(
@@ -451,11 +487,6 @@ impl Client {
             out.push(Output::HasNoPlans(has_none));
         }
         out
-    }
-
-    fn did_not_go_on(&mut self) -> Option<Output> {
-        let tasks = vec![];
-        std::mem::take(&mut self.emptied).then_some(Output::Event(EventKind::Background { tasks }))
     }
 
     fn scheduled<'a>(&'a self, item: &'a BackgroundWork) -> Option<(&'a str, &'a Call)> {
@@ -492,8 +523,7 @@ impl Client {
         self.recent
             .retain(|id, _| tasks.iter().any(|it| it.id == *id));
         self.tasks.clone_from(&tasks);
-        self.emptied = tasks.is_empty() && !self.in_turn;
-        (!self.emptied).then_some(Output::Event(EventKind::Background { tasks }))
+        Some(Output::Event(EventKind::Background { tasks }))
     }
 
     fn task(&self, item: &BackgroundWork) -> Option<BackgroundTask> {
@@ -515,20 +545,22 @@ impl Client {
             id: id.to_owned(),
             subject: subject.unwrap_or_else(|| "something".to_owned()),
             since_ms: None,
-            is_left: false,
+            is_left: is_left(item),
             helper: owner.filter(|owner| is_subagent && *owner != id).cloned(),
         })
     }
 
-    fn turn_ended(&mut self, idle: IdleStateUpdate) -> Vec<Output> {
+    fn turn_ended(&mut self, idle: IdleStateUpdate, now_ms: u64) -> Vec<Output> {
         self.in_turn = false;
         self.messages.clear();
         self.thinking = None;
         self.thought.clear();
-        let mut out = vec![];
+        let mut out = self.questions.ended();
         let end = match idle.stop_reason {
             Some(StopReason::Cancelled) => TurnEnd::Interrupted,
-            Some(StopReason::Error(failed)) => self.failed(failed.error.as_deref(), &mut out),
+            Some(StopReason::Error(failed)) => {
+                self.failed(failed.error.as_deref(), now_ms, &mut out)
+            }
             _ => TurnEnd::Finished,
         };
         let has_failed = end != TurnEnd::Finished;
@@ -561,7 +593,7 @@ impl Client {
             .retain(|id, _| terminals.contains_key(id) || children.contains_key(id));
     }
 
-    fn failed(&self, error: Option<&Error>, out: &mut Vec<Output>) -> TurnEnd {
+    fn failed(&self, error: Option<&Error>, now_ms: u64, out: &mut Vec<Output>) -> TurnEnd {
         let code = error.map(|error| error.code);
         if code == Some(ErrorCode::AuthRequired) {
             out.push(Output::SignedOut);
@@ -580,6 +612,16 @@ impl Client {
                 until_ms,
                 auto_resume: true,
                 tries_again: false,
+                cut_off: None,
+            }));
+            return TurnEnd::Interrupted;
+        }
+        if code == Some(ErrorCode::QuotaExceeded) {
+            out.push(Output::Event(EventKind::Paused {
+                window: String::new(),
+                until_ms: now_ms + TRIES_AGAIN_AFTER_MS,
+                auto_resume: true,
+                tries_again: true,
                 cut_off: None,
             }));
             return TurnEnd::Interrupted;
@@ -647,6 +689,10 @@ impl Client {
         if let Some(status) = news.status.take() {
             call.status = status;
         }
+        if !news.raw_output.is_undefined() {
+            let output = news.raw_output.take();
+            call.structured = output.as_ref().and_then(structured_content);
+        }
         let has_content = !news.content.is_undefined();
         patch(&mut call.content, news.content);
         let mut out = vec![];
@@ -658,10 +704,7 @@ impl Client {
             let task = id.clone();
             out.push(self.tells(id.clone(), Live::Workflow { task, workflow }, now_ms));
         }
-        let owner = (session != self.session).then(|| {
-            let owner = self.owners.get(&session);
-            owner.cloned().unwrap_or(session)
-        });
+        let owner = self.owner_of(session);
         let Some(call) = self.calls.get_mut(&id) else {
             return out;
         };
@@ -677,6 +720,11 @@ impl Client {
             out.push(Output::Event(EventKind::Step(step)));
         }
         out
+    }
+
+    fn owner_of(&self, session: String) -> Option<String> {
+        let is_child = session != self.session;
+        is_child.then(|| self.owners.get(&session).cloned().unwrap_or(session))
     }
 
     fn finds_owned(&mut self, id: &str) -> Option<Output> {
@@ -732,14 +780,15 @@ impl Client {
         }
     }
 
-    fn responded(&mut self, timing: ResponseTiming) -> Output {
+    fn responded(&mut self, session: String, timing: ResponseTiming) -> Output {
+        let usage = self.spent.remove(&session);
         Output::Event(EventKind::responded(Response {
             began_ms: timing.began_ms,
             ended_ms: timing.ended_ms,
             first_chunk_ms: timing.first_chunk_ms,
             model: timing.model,
-            usage: self.spent.take(),
-            helper: None,
+            usage,
+            helper: self.owner_of(session),
             cut_off: timing.cut_off,
         }))
     }
@@ -769,7 +818,7 @@ impl Client {
                 };
                 let same = self.meters.remove(&id).filter(|(_, its)| *its == meter);
                 let reading = Reading {
-                    name: None,
+                    name: pool.label.clone(),
                     limit: pool.pool_id.0.to_string(),
                     window,
                     used_percent,
@@ -792,6 +841,17 @@ fn id_of(item: &BackgroundWork) -> Option<&str> {
         BackgroundWork::Subagent(its) => &its.session_id.0,
         _ => return None,
     })
+}
+
+fn is_left(item: &BackgroundWork) -> bool {
+    let BackgroundWork::Terminal(its) = item else {
+        return false;
+    };
+    LeftRunning::from_meta(its.meta.as_ref()).is_some()
+}
+
+fn structured_content(output: &Value) -> Option<Value> {
+    output.get("structuredContent").cloned()
 }
 
 fn read_time(time: &str) -> Option<u64> {
@@ -891,6 +951,11 @@ fn step(
             _ => None,
         })
         .collect();
+    result.extend(
+        call.structured
+            .clone()
+            .map(|value| Block::Structured { value }),
+    );
     if kind == StepKind::Read {
         let file = subject.rsplit(['/', '\\']).next().unwrap_or_default();
         for block in &mut result {

@@ -2,8 +2,10 @@ mod agent;
 mod client;
 pub mod content;
 
-pub use agent::{AcpAgent, Connection, DEFAULT, EFFORT, MODEL, ToAgent, serve};
-use agent_client_protocol_schema::v2::{AgentNotification, AgentResponse, Error};
+pub use agent::{AcpAgent, Connection, DEFAULT, EFFORT, MODEL, ToAgent};
+use agent_client_protocol_schema::v2::{
+    AgentNotification, AgentRequest, AgentResponse, CancelRequestNotification, Error, RequestId,
+};
 pub use client::Client;
 use tokio::sync::oneshot;
 
@@ -14,6 +16,11 @@ pub enum Message {
         result: Box<Result<AgentResponse, Error>>,
     },
     Notification(Box<AgentNotification>),
+    Request {
+        id: RequestId,
+        request: Box<AgentRequest>,
+    },
+    Cancel(CancelRequestNotification),
 }
 
 #[derive(Debug)]

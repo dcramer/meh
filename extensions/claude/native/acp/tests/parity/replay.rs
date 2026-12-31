@@ -260,10 +260,8 @@ impl Both {
             self.reads(said);
         } else if step["did_not_go_on"] == true {
             self.before.extend(self.today.did_not_go_on());
-            if !self.client.in_turn() {
-                let ticked = self.client.tick(self.now_ms + GOES_ON_WITHIN_MS);
-                self.after.extend(ticked.into_iter().filter(is_no_repeat));
-            }
+            let said = self.adapter.did_not_go_on();
+            self.reads(said);
         } else if let Some(planned) = step.get("plans") {
             self.plans(planned);
         } else if let Some(jobs) = step.get("on_disk") {
@@ -415,6 +413,7 @@ fn over_the_wire(message: Message, without: &str) -> Option<Message> {
             return Some(Message::Response { id, result });
         }
         Message::Notification(notification) => *notification,
+        other => return Some(other),
     };
     let notification = match notification {
         AgentNotification::UpdateSessionNotification(news) => {

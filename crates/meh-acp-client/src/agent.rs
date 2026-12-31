@@ -2,14 +2,14 @@ use crate::{Client, FromAgent, Message, content::to_acp};
 use agent_client_protocol_schema::v2::{
     AgentResponse, BackgroundWork, CancelRequestNotification, CancelSessionNotification,
     CancelTerminalRequest, CancelToolCallRequest, ClientNotification, ClientRequest,
-    CloseSessionRequest, IdempotencyKey, PromptRequest, RequestId, SessionConfigOptionValue,
-    SetSessionConfigOptionRequest,
+    ClientResponse, CloseSessionRequest, Error, IdempotencyKey, PromptRequest, RequestId,
+    SessionConfigOptionValue, SetSessionConfigOptionRequest,
 };
 use meh_acp_extensions::{MoveToBackground, MovedToBackground};
 use meh_harness::{Capabilities, GivenBack, LiveAgent, NotSent, Output, Reply, Work, now_ms};
 use meh_proto::{content::Block, event::ModelChoice, id::QuestionId};
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 use tokio::sync::mpsc;
@@ -25,38 +25,79 @@ pub enum ToAgent {
     Request(i64, ClientRequest),
     Notification(ClientNotification),
     Cancel(CancelRequestNotification),
+    Response(RequestId, Box<Result<ClientResponse, Error>>),
 }
 
 pub trait Connection: Send + Sync {
     fn deliver(&self, message: ToAgent) -> Work<Result<(), NotSent>>;
+
+    fn begins_what_it_holds(&self) -> bool {
+        false
+    }
 }
 
 pub struct AcpAgent<C> {
-    connection: C,
+    connection: Arc<C>,
     client: Arc<Mutex<Client>>,
+    outputs: mpsc::WeakUnboundedSender<Output>,
     session: String,
     capabilities: Capabilities,
     chosen: tokio::sync::Mutex<Chosen>,
 }
 
-impl<C: Connection> AcpAgent<C> {
-    pub fn new(
+impl<C: Connection + 'static> AcpAgent<C> {
+    pub fn start(
         connection: C,
-        client: Arc<Mutex<Client>>,
-        session: String,
+        client: Client,
+        stream: mpsc::UnboundedReceiver<FromAgent>,
         capabilities: Capabilities,
         choice: ModelChoice,
-    ) -> Self {
-        Self {
-            connection,
-            client,
+    ) -> (Self, mpsc::UnboundedReceiver<Output>) {
+        let session = client.session().to_owned();
+        let connection = Arc::new(connection);
+        let client = Arc::new(Mutex::new(client));
+        let (tell, outputs) = mpsc::unbounded_channel();
+        let agent = Self {
+            connection: connection.clone(),
+            client: client.clone(),
+            outputs: tell.downgrade(),
             session,
             capabilities,
             chosen: tokio::sync::Mutex::new(Chosen {
                 set: choice.clone(),
                 taken: choice,
             }),
+        };
+        tokio::spawn(serve(client, stream, Arc::downgrade(&connection), tell));
+        (agent, outputs)
+    }
+
+    async fn answer(
+        &self,
+        question: QuestionId,
+        text: &str,
+        is_dismissed: bool,
+    ) -> Result<(), NotSent> {
+        let outputs = self.outputs.upgrade();
+        let outputs = outputs.ok_or_else(|| NotSent::Refused(STOPPED.to_owned()))?;
+        let replies = {
+            let mut client = self.client.lock().unwrap();
+            for output in client.answer(question, text, is_dismissed)? {
+                let _ = outputs.send(output);
+            }
+            client.take_replies()
+        };
+        for (id, response) in replies {
+            let reply = ToAgent::Response(id.clone(), Box::new(response));
+            if let Err(error) = self.connection.deliver(reply).await {
+                let mut client = self.client.lock().unwrap();
+                for output in client.reply_was_not_delivered(&id) {
+                    let _ = outputs.send(output);
+                }
+                return Err(error);
+            }
         }
+        Ok(())
     }
 
     async fn ask(&self, request: ClientRequest) -> Result<AgentResponse, String> {
@@ -148,7 +189,7 @@ impl Drop for Undelivered<'_> {
     }
 }
 
-impl<C: Connection> LiveAgent for AcpAgent<C> {
+impl<C: Connection + 'static> LiveAgent for AcpAgent<C> {
     fn session(&self) -> String {
         self.session.clone()
     }
@@ -167,7 +208,13 @@ impl<C: Connection> LiveAgent for AcpAgent<C> {
     }
 
     fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent> {
-        Box::pin(self.prompt(handover, content, None))
+        Box::pin(async move {
+            let is_over = !self.client.lock().unwrap().in_turn();
+            if is_over && !self.connection.begins_what_it_holds() {
+                return Err(NotSent::Refused("nothing is running".to_owned()));
+            }
+            self.prompt(handover, content, None).await
+        })
     }
 
     fn move_to_background(&self) -> Reply<'_, bool> {
@@ -208,7 +255,15 @@ impl<C: Connection> LiveAgent for AcpAgent<C> {
         Box::pin(async {
             let cancel = CancelSessionNotification::new(self.session.clone());
             let cancel = ClientNotification::CancelSessionNotification(Box::new(cancel));
+            self.client.lock().unwrap().interrupting();
             let delivered = self.connection.deliver(ToAgent::Notification(cancel)).await;
+            if let Some(outputs) = self.outputs.upgrade() {
+                let mut client = self.client.lock().unwrap();
+                for output in client.was_interrupted(delivered.is_ok()) {
+                    let _ = outputs.send(output);
+                }
+                reply(&Arc::downgrade(&self.connection), client.take_replies());
+            }
             delivered.map_err(|error| error.to_string())
         })
     }
@@ -249,16 +304,16 @@ impl<C: Connection> LiveAgent for AcpAgent<C> {
         })
     }
 
-    fn answer<'a>(&'a self, _: QuestionId, _: &'a str) -> Reply<'a, (), NotSent> {
-        Box::pin(async {
-            Err(NotSent::Refused(
-                "The agent isn't waiting for an answer".to_owned(),
-            ))
-        })
+    fn answer<'a>(&'a self, question: QuestionId, text: &'a str) -> Reply<'a, (), NotSent> {
+        Box::pin(self.answer(question, text, false))
+    }
+
+    fn dismiss<'a>(&'a self, question: QuestionId, note: &'a str) -> Reply<'a, (), NotSent> {
+        Box::pin(self.answer(question, note, true))
     }
 
     fn may_begin_what_it_hasnt_read(&self) -> bool {
-        self.client.lock().unwrap().has_unread()
+        self.connection.begins_what_it_holds() && self.client.lock().unwrap().has_unread()
     }
 
     fn can_rest(&self) -> bool {
@@ -266,9 +321,23 @@ impl<C: Connection> LiveAgent for AcpAgent<C> {
     }
 }
 
-pub async fn serve(
+fn reply<C: Connection + 'static>(
+    connection: &Weak<C>,
+    replies: Vec<(RequestId, Result<ClientResponse, Error>)>,
+) {
+    for (id, response) in replies {
+        let Some(connection) = connection.upgrade() else {
+            return;
+        };
+        let response = ToAgent::Response(id, Box::new(response));
+        tokio::spawn(connection.deliver(response));
+    }
+}
+
+async fn serve<C: Connection + 'static>(
     client: Arc<Mutex<Client>>,
     mut stream: mpsc::UnboundedReceiver<FromAgent>,
+    connection: Weak<C>,
     outputs: mpsc::UnboundedSender<Output>,
 ) {
     let send = |all: Vec<Output>| {
@@ -290,7 +359,9 @@ pub async fn serve(
         };
         match news {
             Some(FromAgent::Message(message)) => {
-                send(client.lock().unwrap().read(message, now_ms()));
+                let mut client = client.lock().unwrap();
+                send(client.read(message, now_ms()));
+                reply(&connection, client.take_replies());
             }
             Some(FromAgent::Flushed(tell)) => {
                 let _ = tell.send(());
@@ -304,7 +375,7 @@ pub async fn serve(
     }
     let was_in_turn = {
         let mut client = client.lock().unwrap();
-        client.closes();
+        send(client.closes());
         client.in_turn()
     };
     if was_in_turn {
