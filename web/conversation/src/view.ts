@@ -94,7 +94,7 @@ export class Conversation {
     const at = this.#turns?.all.findLastIndex((turn) => turn.key === key || turn.items.some((item) => item.key === key)) ?? -1;
     if (at < 0) return null;
     const view = this.#bring(at);
-    return view.find(key);
+    return view.view(key) ?? view.el;
   }
 
   reveal(spot: Spot): HTMLElement {

@@ -285,14 +285,12 @@ export function stretches(turn: Turn, options?: StretchOptions): Stretch[] {
 
 const isSteer = (items: Item[]) => items.some((item) => fromYou(item) && !item.answers);
 
-export const keyAfter = (turn: Turn, item: Item) => `${turn.key} ${item.key}`;
-
 type Section = { settled: boolean; steered: boolean; hasWritten: boolean };
 
 function split(turn: Turn, all: Item[], section: Section, found: Stretch[], options?: StretchOptions) {
   const compact = !!options?.compact;
   const { settled } = section;
-  const notes = notesIn(turn, all, section, compact);
+  const notes = notesIn(all, section, compact);
   const answers = answersIn(turn, all, section, compact);
   const first = found.length;
   let before = found.reduce((sum, { workedMs }) => sum + workedMs, 0);
@@ -300,7 +298,7 @@ function split(turn: Turn, all: Item[], section: Section, found: Stretch[], opti
   const end = (until: Item | null, workedMs = turn.workedMs) => {
     const after = found.at(-1)?.until;
     found.push({
-      key: after ? keyAfter(turn, after) : turn.key,
+      key: after ? `${turn.key} ${after.key}` : turn.key,
       settled: settled || until !== null,
       items,
       until,
@@ -316,7 +314,7 @@ function split(turn: Turn, all: Item[], section: Section, found: Stretch[], opti
   for (const item of settled ? inOrder(turn, all) : all) {
     const isShownWithTheLast = settled && isMade(item) && !items.length && found.length > first;
     (isShownWithTheLast ? found.at(-1)!.items : items).push(item);
-    if (endsAStretch(turn, item, notes, compact)) end(item, item.workedMs);
+    if (endsAStretch(turn, item, compact)) end(item, item.workedMs);
   }
   const last = found.at(-1);
   if (settled && items.length && found.length > first && (last?.until?.is === "said" || last?.until?.is === "reply")) {
@@ -328,15 +326,14 @@ function split(turn: Turn, all: Item[], section: Section, found: Stretch[], opti
 
 const isSaid = (item: Item) => item.is === "said" && !item.live;
 
-function notesIn(turn: Turn, items: Item[], { settled, hasWritten }: Section, compact: boolean): Set<Item> {
-  if (hasWritten) return new Set();
-  if (compact && !settled) return new Set(items.filter(isSaid));
-  return compact || turn.state === "done" ? progressNotes(items) : new Set();
+function notesIn(items: Item[], { settled, hasWritten }: Section, compact: boolean): Set<Item> {
+  if (!compact || hasWritten) return new Set();
+  return settled ? progressNotes(items) : new Set(items.filter(isSaid));
 }
 
-function endsAStretch(turn: Turn, item: Item, notes: Set<Item>, compact: boolean): boolean {
+function endsAStretch(turn: Turn, item: Item, compact: boolean): boolean {
   if (isAsk(item) || fromYou(item)) return true;
-  return !turn.quiet && !compact && ((isSaid(item) && !notes.has(item)) || isTalk(item, compact) || item === turn.end);
+  return !turn.quiet && !compact && (isSaid(item) || isTalk(item, compact) || item === turn.end);
 }
 
 function isWork(turn: Turn, item: Item, notes: Set<Item>, compact: boolean): boolean {

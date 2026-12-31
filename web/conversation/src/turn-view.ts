@@ -6,7 +6,7 @@ import { GalleryView } from "./gallery.ts";
 import { Glimpses } from "./thumbnail-strip.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawMark, drawParts } from "./item-view.ts";
 import { PermissionView } from "./permission-view.ts";
-import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, hasNotes, isAsk, keyAfter, isDoingSomething, isMade, isPending, picturesIn, runningNow, textsOf } from "./items.ts";
+import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, hasNotes, isAsk, isDoingSomething, isMade, isPending, picturesIn, runningNow, textsOf } from "./items.ts";
 import type { ConversationView } from "./proto.ts";
 import { presentation } from "./summary.ts";
 import { linked } from "./links.ts";
@@ -69,11 +69,6 @@ export class TurnView {
 
   view(key: string): HTMLElement | undefined {
     return this.#items.get(key)?.view.el;
-  }
-
-  find(key: string): HTMLElement {
-    const over = presentation(this.turn, this.#context.view).stretches.find(({ work }) => [...work].some((item) => item.key === key));
-    return this.view(key) ?? (over && this.#folds.get(`work ${over.key}`)?.el) ?? this.el;
   }
 
   reveal({ item, step }: Spot): HTMLElement {
@@ -148,22 +143,6 @@ export class TurnView {
     });
   }
 
-  #keepOpen(key: string, { work, settled }: Stretch) {
-    if (!settled) return;
-    const { opened } = this.#context;
-    for (const item of work) {
-      if (item.is !== "said") continue;
-      const isRead = this.#isRead(item);
-      if (opened.delete(`work ${keyAfter(this.turn, item)}`) || isRead) opened.add(key);
-      if (isRead) this.view(item.key)!.classList.add("past");
-    }
-  }
-
-  #isRead(item: Item): boolean {
-    const node = this.#items.get(item.key)?.view.el;
-    return !!node?.isConnected && !node.classList.contains("past") && (this.#context.reading(node) || inUse(node));
-  }
-
   #stableAnchor(fold: Fold): Element {
     const detaching = new Set<Element>([fold.el]);
     for (const item of fold.work) {
@@ -177,7 +156,10 @@ export class TurnView {
   }
 
   #stays(item: Item): boolean {
-    return (item.is === "steps" && isOpened(item, this.#context.opened)) || this.#isRead(item);
+    const { opened, reading } = this.#context;
+    if (item.is === "steps" && isOpened(item, opened)) return true;
+    const node = this.#items.get(item.key)?.view.el;
+    return !!node?.isConnected && !node.classList.contains("past") && (reading(node) || inUse(node));
   }
 
   #draw(news: boolean) {
@@ -204,7 +186,6 @@ export class TurnView {
     let hasLastFold = false;
     for (const [i, stretch] of all.entries()) {
       const key = `work ${stretch.key}`;
-      this.#keepOpen(key, stretch);
       const open = opened.has(key);
       const isAmongNotes = open && hasNotes(stretch);
       let begun = false;
