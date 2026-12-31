@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { SCENARIOS } from './scenarios.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const agents = join(here, '../../../../agents');
+const agents = join(here, '../../../../../agents');
 const claudeCode = join(agents, `node_modules/@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const TIMES_OUT_AFTER_MS = 45_000;

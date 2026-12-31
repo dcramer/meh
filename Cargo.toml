@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "extensions/*/native", "extensions/*/acp"]
+members = ["crates/*", "extensions/*/native", "extensions/*/native/acp"]
 exclude = ["crates/meh-extensions/engine"]
 default-members = ["crates/meh-acp", "crates/meh-artifact-bundle", "crates/meh-artifacts", "crates/meh-automations", "crates/meh-bundle", "crates/meh-cards", "crates/meh-client", "crates/meh-client-mock", "crates/meh-daemon-common", "crates/meh-desktop", "crates/meh-extensions", "crates/meh-gateway", "crates/meh-harness", "crates/meh-link", "crates/meh-mcp-server", "crates/meh-proto", "crates/meh-screens", "crates/meh-spaces", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd", "extensions/antigravity/native", "extensions/claude/native", "extensions/codex/native"]
 
@@ -85,7 +85,7 @@ meh-bundle = { path = "crates/meh-bundle" }
 meh-cards = { path = "crates/meh-cards" }
 meh-antigravity = { path = "extensions/antigravity/native" }
 meh-claude = { path = "extensions/claude/native" }
-meh-claude-acp = { path = "extensions/claude/acp" }
+meh-claude-acp = { path = "extensions/claude/native/acp" }
 meh-codex = { path = "extensions/codex/native" }
 meh-harness = { path = "crates/meh-harness" }
 meh-extensions = { path = "crates/meh-extensions" }
