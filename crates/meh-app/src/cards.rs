@@ -118,6 +118,22 @@ pub struct ArtifactExtensionAction {
     pub action: Value,
 }
 
+pub struct ArtifactCardMenuState {
+    pub history_open: bool,
+    pub source_open: bool,
+    pub eval_allowed: bool,
+    pub glances: Vec<(String, String)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArtifactCardMenuAction {
+    OpenHistory,
+    OpenSource,
+    ExportHtml,
+    Reload,
+    ToggleInspection,
+}
+
 pub struct ArtifactRestoreRequest {
     pub artifact: meh_proto::id::ArtifactId,
     pub version: meh_proto::artifact::ArtifactVersion,
@@ -161,17 +177,15 @@ pub enum CardEvent {
         text: String,
         screen: Entity<Screen>,
     },
-    PinArtifact {
-        artifact: meh_proto::id::ArtifactId,
-        pinned: bool,
-    },
     ArtifactArchived {
         artifact: meh_proto::id::ArtifactId,
         name: String,
     },
-    DeleteArtifact {
+    ShowArtifactMenu {
         artifact: meh_proto::id::ArtifactId,
-        name: String,
+        thread: Option<ThreadId>,
+        in_tab: bool,
+        at: Point<Pixels>,
     },
     ExportArtifactHtml {
         summary: meh_proto::artifact::ArtifactSummary,
@@ -279,6 +293,22 @@ pub trait OpenCard {
 
     fn header_action(&self, _ctx: &RenderCardCtx<'_>, _cx: &mut App) -> Option<AnyElement> {
         None
+    }
+
+    fn header_action_width(&self, _in_tab: bool, _cx: &App) -> f32 {
+        30.
+    }
+
+    fn artifact_menu_state(&self, _cx: &App) -> Option<ArtifactCardMenuState> {
+        None
+    }
+
+    fn run_artifact_menu_action(
+        &mut self,
+        _action: ArtifactCardMenuAction,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
     }
 
     fn surface(&self, _cx: &App) -> Option<WebSurface> {

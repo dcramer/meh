@@ -421,29 +421,42 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
                     let of_space = row.space.as_ref().map(|its| space_icon_json(&its.icon));
                     let project_icon =
                         of_space.unwrap_or_else(|| project_icon_json(&row.project_icon));
-                    let (space_id, artifacts, total_artifacts, artifacts_expanded) =
-                        match row.space.as_ref() {
-                            Some(space) => {
-                                let list: Vec<Value> = space
-                                    .artifacts
-                                    .iter()
-                                    .map(|art| {
-                                        json!({
-                                            "id": art.id,
-                                            "name": art.name,
-                                            "icon": art.icon,
-                                            "has_errors": art.has_errors,
-                                        })
+                    let (space_id, artifacts, total_artifacts, artifacts_expanded) = match row
+                        .space
+                        .as_ref()
+                    {
+                        Some(space) => {
+                            let list: Vec<Value> = space
+                                .artifacts
+                                .iter()
+                                .map(|art| {
+                                    let pinned =
+                                        index.state.artifacts_pinned.get(&art.id) == Some(&true);
+                                    let can_pin = pinned
+                                        || index.artifacts.get(&art.id).is_some_and(|summary| {
+                                            summary.archived_at_ms.is_none()
+                                                && !matches!(
+                                                    summary.scope,
+                                                    meh_proto::artifact::ArtifactScope::Thread(_)
+                                                )
+                                        });
+                                    json!({
+                                        "id": art.id,
+                                        "name": art.name,
+                                        "icon": art.icon,
+                                        "has_errors": art.has_errors,
+                                        "pinned": pinned,
+                                        "can_pin": can_pin,
                                     })
-                                    .collect();
-                                let is_active =
-                                    showing.is_space_active(index, space.id, row.thread);
-                                let expanded = space.total_artifacts > 0
-                                    && showing.is_space_expanded(space.id, is_active);
-                                (Some(space.id), list, space.total_artifacts, expanded)
-                            }
-                            None => (None, Vec::new(), 0, false),
-                        };
+                                })
+                                .collect();
+                            let is_active = showing.is_space_active(index, space.id, row.thread);
+                            let expanded = space.total_artifacts > 0
+                                && showing.is_space_expanded(space.id, is_active);
+                            (Some(space.id), list, space.total_artifacts, expanded)
+                        }
+                        None => (None, Vec::new(), 0, false),
+                    };
                     json!({
                         "id": format!("row:{group}:{}", row.thread),
                         "thread": row.thread,
@@ -1508,5 +1521,107 @@ mod tests {
             transcript_view["threads"][subthread.to_string()]["space"]["view"],
             Value::Null
         );
+    }
+
+    #[test]
+    fn space_sidebar_artifacts_report_direct_pin_eligibility() {
+        let mut index = Index::default();
+        let project = ProjectId::made_at(1);
+        let space = SpaceId::made_at(1);
+        let space_thread = ThreadId::made_at(1);
+        let device = DeviceId::made_at(1);
+        index.spaces.insert(
+            space,
+            meh_link::api::SpaceSummary {
+                thread_id: space_thread,
+                owner_device_id: device,
+                name: "Demo Space".into(),
+                group: None,
+                icon: None,
+                linked_projects: BTreeSet::new(),
+                inputs_rev: 0,
+                has_begun: true,
+                unavailable: false,
+                deleting: false,
+                memory_hash: None,
+                files_rev: 0,
+            },
+        );
+        let mut main = thread(project, "Demo Space", None, false);
+        main.target = ThreadTarget::Space(space);
+        index.threads.insert(space_thread, main);
+
+        let space_art = meh_proto::id::ArtifactId::made_at(10);
+        let thread_art = meh_proto::id::ArtifactId::made_at(11);
+        let mk = |id, name: &str, scope| meh_proto::artifact::ArtifactSummary {
+            id,
+            name: name.into(),
+            kind: meh_proto::artifact::ArtifactKind::Widget,
+            scope,
+            state_schema_version: 1,
+            latest_version: 1,
+            state_rev: 1,
+            is_sandboxed: false,
+            icon: None,
+            has_errors: false,
+            archived_at_ms: None,
+            created_at_ms: 1,
+            updated_at_ms: 1,
+        };
+        index.artifacts.insert(
+            space_art,
+            mk(
+                space_art,
+                "Space Artifact",
+                meh_proto::artifact::ArtifactScope::Space(space),
+            ),
+        );
+        index.artifacts.insert(
+            thread_art,
+            mk(
+                thread_art,
+                "Thread Artifact",
+                meh_proto::artifact::ArtifactScope::Thread(space_thread),
+            ),
+        );
+
+        let showing = sidebar::Showing::default();
+        let last = Last::default();
+        let view = build(
+            &board(&index),
+            &Context {
+                own: DeviceId::made_at(9),
+                showing: &showing,
+                page_project: None,
+                last_project: None,
+                history: None,
+                in_browser: None,
+                synced: true,
+                disconnected: false,
+                notify_finished: true,
+                last: &last,
+            },
+        );
+        let rows = view["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|s| s["rows"].as_array().unwrap())
+            .collect::<Vec<_>>();
+        let space_row = rows
+            .iter()
+            .find(|r| r["thread"] == space_thread.to_string())
+            .expect("space row");
+        let artifacts = space_row["artifacts"].as_array().unwrap();
+        let space_entry = artifacts
+            .iter()
+            .find(|a| a["id"] == space_art.to_string())
+            .expect("space-scoped artifact");
+        let thread_entry = artifacts
+            .iter()
+            .find(|a| a["id"] == thread_art.to_string())
+            .expect("thread-scoped artifact");
+        assert_eq!(space_entry["can_pin"], true);
+        assert_eq!(thread_entry["can_pin"], false);
     }
 }

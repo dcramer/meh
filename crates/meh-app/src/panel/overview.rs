@@ -897,8 +897,31 @@ impl Shell {
                 let subtitle = meta_parts.join(" · ");
                 let tab = Tab::artifact(&summary);
                 let open_tab = tab.clone();
-                let menu_tab = tab.clone();
                 let group = SharedString::from(format!("overview-artifact-{at}"));
+                let spot_id = SharedString::from(format!("overview-art-row-{artifact_id}"));
+                let menu_spot = spot_id.clone();
+                let more_btn = ui::icon_button(
+                    ("overview-artifact-more", at),
+                    "ellipsis",
+                    "More",
+                    &self.holes,
+                    cx,
+                )
+                .size(px(24.))
+                .hide_until_focused(look.focus)
+                .group_hover(group.clone(), |s| s.opacity(1.))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    cx.stop_propagation();
+                    let at = shell.spots.menu(menu_spot.clone());
+                    shell.show_artifact_menu(
+                        artifact_id,
+                        crate::panel::artifact_menu::ArtifactMenuPlace::Overview { thread },
+                        at,
+                        window,
+                        cx,
+                    );
+                }));
                 let pin_btn = (!is_archived).then(|| {
                     ui::icon_button(
                         ("overview-artifact-pin", at),
@@ -937,6 +960,7 @@ impl Shell {
                 div()
                     .id(("artifact-card", at))
                     .group(group)
+                    .relative()
                     .role(Role::Button)
                     .named(name.clone())
                     .w_full()
@@ -952,6 +976,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(10.))
+                    .child(self.spots.record(spot_id.into()))
                     .child(
                         div()
                             .size(px(32.))
@@ -1006,6 +1031,7 @@ impl Shell {
                             ),
                     )
                     .children(pin_btn)
+                    .child(more_btn)
                     .when_some(drag, |el, drag| {
                         el.on_drag(drag, self.tab_drag_constructor(cx))
                     })
@@ -1017,30 +1043,13 @@ impl Shell {
                         MouseButton::Right,
                         cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
-                            let tab_split = menu_tab.clone();
-                            let tab_full = menu_tab.clone();
-                            let lines = vec![
-                                crate::overlays::Line::new("Open in split", move |shell, w, cx| {
-                                    shell.go_and_open_in_split(thread, tab_split.clone(), w, cx);
-                                }),
-                                crate::overlays::Line::new(
-                                    "Open in full tab",
-                                    move |shell, w, cx| {
-                                        shell.open_tab_in(thread, tab_full.clone(), true, w, cx);
-                                    },
-                                ),
-                                crate::overlays::Line::new(
-                                    if is_pinned {
-                                        "Unpin from sidebar"
-                                    } else {
-                                        "Pin to sidebar"
-                                    },
-                                    move |shell, window, cx| {
-                                        shell.pin_artifact(artifact_id, !is_pinned, window, cx);
-                                    },
-                                ),
-                            ];
-                            shell.show_menu(event.position, lines, window, cx);
+                            shell.show_artifact_menu(
+                                artifact_id,
+                                crate::panel::artifact_menu::ArtifactMenuPlace::Overview { thread },
+                                event.position,
+                                window,
+                                cx,
+                            );
                         }),
                     )
                     .into_any_element()

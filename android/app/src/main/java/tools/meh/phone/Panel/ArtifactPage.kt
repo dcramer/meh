@@ -447,7 +447,7 @@ fun ArtifactPage(
                                 showExportDialog = true
                             }
                         )
-                        extensions.drop(2).forEach { ext ->
+                        extensions.forEach { ext ->
                             val extSays = ext.str("says").ifEmpty { ext.str("name") }
                             DropdownMenuItem(
                                 text = { Text(extSays, style = Type.control, color = look.text) },

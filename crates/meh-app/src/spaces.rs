@@ -218,64 +218,101 @@ impl Shell {
         let name = its.name.clone();
         let listed = index.threads.get(&thread);
         let marks = listed.and_then(Marks::of).map(|marks| {
-            Line::new(marks.words(), move |shell: &mut Self, _, cx| match marks {
-                Marks::Read => shell.read(thread, cx),
-                Marks::Unread => shell.leave_unread(thread, cx),
-            })
-            .by_key('u')
+            let icon = match marks {
+                Marks::Read => "check",
+                Marks::Unread => "circle-dot",
+            };
+            Line {
+                icon: Some(icon),
+                ..Line::new(marks.words(), move |shell: &mut Self, _, cx| match marks {
+                    Marks::Read => shell.read(thread, cx),
+                    Marks::Unread => shell.leave_unread(thread, cx),
+                })
+                .by_key('u')
+            }
         });
         let is_archived = listed.is_some_and(|listed| listed.summary.archived.is_some());
         let can_archive = spaces::can_archive(index, its);
         let asks = questions::before_archiving(index, thread).is_some();
-        let opens = (self.at != At::Thread(thread)).then(|| {
-            Line::new("Open", move |shell: &mut Self, window, cx| {
-                shell.go(At::Thread(thread), window, cx)
-            })
-        });
         let space_transcript = self.hub.read(cx).prefs.space_transcript;
-        let view_label = if space_transcript {
-            "Show summary"
+        let (view_label, view_icon) = if space_transcript {
+            ("Show summary", "view-summary")
         } else {
-            "Show transcript"
+            ("Show transcript", "view-transcript")
         };
-        let view = Line::new(view_label, move |shell: &mut Self, _, cx| {
-            shell.set_space_transcript(!space_transcript, cx);
-        });
-        let rename = Line::new("Rename", move |shell: &mut Self, window, cx| {
-            shell.rename_space(space, &name, window, cx)
-        });
-        let settings = Line::new("Settings", move |shell: &mut Self, window, cx| {
-            shell.show_space_settings(space, window, cx)
-        });
-        let copy = Line::new("Copy link", move |shell: &mut Self, _, cx| {
-            shell.copy_link_to(thread, cx)
-        });
-        let beside = Line::new("Open in new window", move |_: &mut Self, _, cx| {
-            Self::open_beside(At::Thread(thread), cx)
-        });
+        let view = Line {
+            icon: Some(view_icon),
+            ..Line::new(view_label, move |shell: &mut Self, _, cx| {
+                shell.set_space_transcript(!space_transcript, cx);
+            })
+            .by_key('v')
+        };
+        let rename = Line {
+            icon: Some("pencil"),
+            ..Line::new("Rename", move |shell: &mut Self, window, cx| {
+                shell.rename_space(space, &name, window, cx)
+            })
+            .by_key('r')
+        };
+        let settings = Line {
+            icon: Some(meh_client::icons::SETTINGS),
+            ..Line::new("Settings", move |shell: &mut Self, window, cx| {
+                shell.show_space_settings(space, window, cx)
+            })
+            .by_key('s')
+        };
+        let copy = Line {
+            icon: Some("link"),
+            ..Line::new("Copy link", move |shell: &mut Self, _, cx| {
+                shell.copy_link_to(thread, cx)
+            })
+            .by_key('c')
+        };
+        let beside = Line {
+            icon: Some("external-link"),
+            ..Line::new("Open in new window", move |_: &mut Self, _, cx| {
+                Self::open_beside(At::Thread(thread), cx)
+            })
+            .by_key('o')
+        };
         let away = can_archive.then(|| match is_archived {
-            true => Line::new("Restore", move |shell: &mut Self, _, cx| {
-                shell.tell(RestoreThread { thread }, cx)
-            }),
+            true => Line {
+                icon: Some("undo-2"),
+                ..Line::new("Restore", move |shell: &mut Self, _, cx| {
+                    shell.tell(RestoreThread { thread }, cx)
+                })
+                .by_key('a')
+            },
             false => {
                 let name = if asks { "Archive…" } else { "Archive" };
-                Line::new(name, move |shell: &mut Self, window, cx| {
-                    shell.archive_or_ask(thread, window, cx)
-                })
+                Line {
+                    icon: Some("archive"),
+                    ..Line::new(name, move |shell: &mut Self, window, cx| {
+                        shell.archive_or_ask(thread, window, cx)
+                    })
+                    .by_key('a')
+                }
             }
         });
         let delete = Line {
+            icon: Some("trash"),
             danger: true,
             key: Some('d'),
             ..Line::new("Delete…", move |shell: &mut Self, window, cx| {
                 shell.delete_space(space, window, cx)
             })
         };
-        let mut lines: Vec<_> = opens.into_iter().chain(marks).collect();
-        lines.push(view.by_key('v'));
-        lines.extend([rename.by_key('r'), settings.by_key('s')]);
-        lines.extend([copy.by_key('c'), beside.by_key('o'), Line::default()]);
-        lines.extend(away.map(|away| away.by_key('a')));
+        let mut lines: Vec<Line> = marks.into_iter().collect();
+        lines.extend([
+            view,
+            rename,
+            settings,
+            Line::default(),
+            copy,
+            beside,
+            Line::default(),
+        ]);
+        lines.extend(away);
         lines.push(delete);
         self.show_menu(at, lines, window, cx);
     }

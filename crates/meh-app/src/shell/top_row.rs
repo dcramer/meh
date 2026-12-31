@@ -579,6 +579,10 @@ impl Shell {
                 }
                 _ => None,
             };
+            let standalone_artifact = match self.at {
+                At::Artifact(id) => Some(id),
+                _ => None,
+            };
             vec![
                 tab_shell(
                     "open-tab",
@@ -597,6 +601,21 @@ impl Shell {
                     &self.holes,
                     cx,
                 )
+                .when_some(standalone_artifact, |el, artifact_id| {
+                    el.occlude().on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            shell.show_artifact_menu(
+                                artifact_id,
+                                crate::panel::artifact_menu::ArtifactMenuPlace::Standalone,
+                                event.position,
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+                })
                 .when_some(drag, |el, drag| {
                     el.occlude().on_drag(drag, self.tab_drag_constructor(cx))
                 })
@@ -808,7 +827,14 @@ impl Shell {
             &self.holes,
             cx,
         )
-        .occlude();
+        .occlude()
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                shell.show_thread_menu(current, event.position, window, cx);
+            }),
+        );
         if !chat_active {
             thread_tab = thread_tab
                 .role(Role::Button)
@@ -986,6 +1012,8 @@ impl Shell {
             let select_is_split = *is_split;
             let mid_key = tab.key.clone();
             let mid_is_split = *is_split;
+            let right_key = tab.key.clone();
+            let right_is_split = *is_split;
             elements.push(
                 tab_shell(
                     ("narrow-item-tab", idx),
@@ -1022,6 +1050,44 @@ impl Shell {
                             shell.close_split_tab(&mid_key, window, cx);
                         } else {
                             shell.close_main_tab(&mid_key, window, cx);
+                        }
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        match &right_key {
+                            Key::Artifact(artifact_id) => {
+                                let place = if right_is_split {
+                                    crate::panel::artifact_menu::ArtifactMenuPlace::SplitTab {
+                                        thread: current,
+                                        on_tab: true,
+                                    }
+                                } else {
+                                    crate::panel::artifact_menu::ArtifactMenuPlace::MainTab {
+                                        thread: current,
+                                        on_tab: true,
+                                    }
+                                };
+                                shell.show_artifact_menu(
+                                    *artifact_id,
+                                    place,
+                                    event.position,
+                                    window,
+                                    cx,
+                                );
+                            }
+                            other => {
+                                shell.show_item_tab_menu(
+                                    current,
+                                    other.clone(),
+                                    right_is_split,
+                                    event.position,
+                                    window,
+                                    cx,
+                                );
+                            }
                         }
                     }),
                 )
@@ -1249,7 +1315,14 @@ impl Shell {
             &self.holes,
             cx,
         )
-        .occlude();
+        .occlude()
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                shell.show_thread_menu(root, event.position, window, cx);
+            }),
+        );
         if !root_active {
             thread_tab = thread_tab
                 .role(Role::Button)
@@ -1511,7 +1584,7 @@ impl Shell {
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     cx.stop_propagation();
                     let at = shell.spots.menu_from_the_left("open-thread");
-                    shell.show_thread_menu(thread, at, window, cx);
+                    shell.show_subthread_tab_menu(thread, at, window, cx);
                 }));
             div()
                 .flex()
@@ -1568,6 +1641,13 @@ impl Shell {
             cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
                 shell.close_row_tab(&RowTab::Thread(thread), window, cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                shell.show_subthread_tab_menu(thread, event.position, window, cx);
             }),
         )
         .when_some(drag, |el, drag| {
@@ -1681,6 +1761,39 @@ impl Shell {
             cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
                 shell.close_row_tab(&mid_target, window, cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener({
+                let right_key = tab.key.clone();
+                move |shell, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    match &right_key {
+                        Key::Artifact(artifact_id) => {
+                            shell.show_artifact_menu(
+                                *artifact_id,
+                                crate::panel::artifact_menu::ArtifactMenuPlace::MainTab {
+                                    thread: owner,
+                                    on_tab: true,
+                                },
+                                event.position,
+                                window,
+                                cx,
+                            );
+                        }
+                        other => {
+                            shell.show_item_tab_menu(
+                                owner,
+                                other.clone(),
+                                false,
+                                event.position,
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                }
             }),
         )
         .when_some(drag, |el, drag| {

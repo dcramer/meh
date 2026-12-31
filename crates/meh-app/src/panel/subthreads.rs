@@ -6,7 +6,7 @@ use super::{
 use crate::{
     shell::Shell,
     theme::look,
-    ui::{self, RingGroup},
+    ui::{self, Ring as _, RingGroup},
     ui_inspector,
 };
 use gpui_kit::{
@@ -399,20 +399,49 @@ impl Shell {
             "" => row.title.clone(),
             says => format!("{}, {says}", row.title),
         };
+        let group = SharedString::from(format!("subthread-row-{thread}"));
+        let menu_spot = SharedString::from(format!("subthread-menu-spot-{thread}"));
+        let more_spot = menu_spot.clone();
+        let more_btn = ui::icon_button(
+            SharedString::from(format!("subthread-more-{thread}")),
+            "ellipsis",
+            "More",
+            &self.holes,
+            cx,
+        )
+        .size(px(22.))
+        .hide_until_focused(look.focus)
+        .group_hover(group.clone(), |s| s.opacity(1.))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            cx.stop_propagation();
+            let at = shell.spots.menu(more_spot.clone());
+            shell.show_thread_menu(thread, at, window, cx);
+        }));
         let spot = (rings.is_some() && row.state == State::Working && connected)
             .then(|| self.spots.record(id.clone()));
         line(id, label, cx)
+            .group(group)
             .relative()
             .gap(px(10.))
             .when(has_asks, |it| it.items_start().py(px(6.)))
             .when(!has_asks, |it| it.items_center().min_h(px(32.)))
+            .child(self.spots.record(menu_spot.into()))
             .children(spot)
             .child(mark)
             .child(words)
             .children(right)
+            .child(div().flex_none().mr(px(-4.)).child(more_btn))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.go(crate::shell::At::Thread(thread), window, cx);
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    shell.show_thread_menu(thread, event.position, window, cx);
+                }),
+            )
             .into_any_element()
     }
 }

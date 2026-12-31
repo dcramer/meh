@@ -1,4 +1,5 @@
 mod actions;
+pub(crate) mod artifact_menu;
 mod charts;
 pub(crate) mod code;
 #[cfg(all(test, target_os = "linux"))]
@@ -544,14 +545,17 @@ impl Shell {
                     }
                 }
             }
-            CardEvent::PinArtifact { artifact, pinned } => {
-                self.pin_artifact(*artifact, *pinned, window, cx);
-            }
             CardEvent::ArtifactArchived { artifact, name } => {
                 self.notify_artifact_archived(*artifact, name.clone(), cx);
             }
-            CardEvent::DeleteArtifact { artifact, name } => {
-                self.confirm_delete_artifact(*artifact, name.clone(), window, cx);
+            CardEvent::ShowArtifactMenu {
+                artifact,
+                thread,
+                in_tab,
+                at,
+            } => {
+                let place = self.artifact_menu_place_for_card(*artifact, *thread, *in_tab);
+                self.show_artifact_menu(*artifact, place, *at, window, cx);
             }
             CardEvent::ExportArtifactHtml {
                 summary,
@@ -1621,7 +1625,7 @@ impl Shell {
         in_tab: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, Option<AnyElement>) {
+    ) -> (AnyElement, Option<(AnyElement, f32)>) {
         let has_trial_trouble = self.has_trial_trouble(&id.key, cx);
         let gateway_trouble = self.card_trouble(&id.key, cx);
         let news = self.side_news(cx);
@@ -1661,7 +1665,13 @@ impl Shell {
             || (div().into_any_element(), None),
             |card| {
                 let body = card.render(&ctx, window, cx);
-                let action = (!in_tab).then(|| card.header_action(&ctx, cx)).flatten();
+                let action = (!in_tab)
+                    .then(|| {
+                        let el = card.header_action(&ctx, cx)?;
+                        let w = card.header_action_width(in_tab, cx);
+                        Some((el, w))
+                    })
+                    .flatten();
                 (body, action)
             },
         )
@@ -1753,7 +1763,7 @@ pub(crate) fn confirm_card(
 }
 
 impl Shell {
-    fn open_export_artifact_dialog(
+    pub(super) fn open_export_artifact_dialog(
         &mut self,
         summary: meh_proto::artifact::ArtifactSummary,
         files: std::collections::BTreeMap<String, Vec<u8>>,
@@ -1922,7 +1932,7 @@ impl Shell {
         }
     }
 
-    fn open_artifact_prompt_dialog(
+    pub(super) fn open_artifact_prompt_dialog(
         &mut self,
         active_thread: Option<ThreadId>,
         origin: meh_proto::artifact::ArtifactMessageOrigin,

@@ -133,31 +133,53 @@ struct Sidebar: View {
                                 }
                                 ForEach(gateway.pinnedArtifacts) { item in
                                     let isOpen = place == .artifact(item.id, item.name)
-                                    Button {
-                                        go(.artifact(item.id, item.name))
-                                    } label: {
-                                        HStack(spacing: 10) {
-                                            Icon(name: item.icon, size: Size.markColumn)
-                                                .foregroundStyle(isOpen ? look.text : look.quiet)
-                                                .frame(width: Size.projectTile, height: Size.projectTile)
-                                            Text(item.name)
-                                                .font(.threadTitle)
-                                                .foregroundStyle(isOpen ? look.text : look.thread)
-                                                .lineLimit(1)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                    HStack(spacing: 0) {
+                                        Button {
+                                            go(.artifact(item.id, item.name))
+                                        } label: {
+                                            HStack(spacing: 10) {
+                                                Icon(name: item.icon, size: Size.markColumn)
+                                                    .foregroundStyle(isOpen ? look.text : look.quiet)
+                                                    .frame(width: Size.projectTile, height: Size.projectTile)
+                                                Text(item.name)
+                                                    .font(.threadTitle)
+                                                    .foregroundStyle(isOpen ? look.text : look.thread)
+                                                    .lineLimit(1)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                            }
+                                            .padding(.leading, Self.toIcon)
+                                            .padding(.trailing, 4)
+                                            .holdsText(Size.thread)
+                                            .contentShape(Rectangle())
                                         }
-                                        .padding(.horizontal, Self.toIcon)
-                                        .holdsText(Size.thread)
-                                        .background {
-                                            RoundedRectangle(cornerRadius: Rounded.control)
-                                                .fill(isOpen ? look.pick : .clear)
+                                        .buttonStyle(.plain)
+                                        Menu {
+                                            Button("Open") { go(.artifact(item.id, item.name)) }
+                                            Button("Unpin from sidebar") {
+                                                gateway.artifact.pin(artifact: item.id, pinned: false)
+                                            }
+                                            Button("Archive") {
+                                                gateway.tell(["ask": "archive_artifact", "artifact": item.id])
+                                            }
+                                        } label: {
+                                            Icon(name: "ellipsis", size: 14)
+                                                .foregroundStyle(look.faint)
+                                                .frame(width: 44, height: 44)
+                                                .contentShape(Rectangle())
                                         }
-                                        .contentShape(Rectangle())
+                                        .accessibilityLabel("More for \(item.name)")
                                     }
-                                    .buttonStyle(.plain)
+                                    .background {
+                                        RoundedRectangle(cornerRadius: Rounded.control)
+                                            .fill(isOpen ? look.pick : .clear)
+                                    }
                                     .contextMenu {
-                                        Button("Unpin") {
+                                        Button("Open") { go(.artifact(item.id, item.name)) }
+                                        Button("Unpin from sidebar") {
                                             gateway.artifact.pin(artifact: item.id, pinned: false)
+                                        }
+                                        Button("Archive") {
+                                            gateway.tell(["ask": "archive_artifact", "artifact": item.id])
                                         }
                                     }
                                 }
@@ -326,6 +348,11 @@ struct Sidebar: View {
                             .buttonStyle(.plain)
                             Menu {
                                 Button("Open") { go(.artifact(art.id, art.name)) }
+                                if art.isPinned || art.isPinnable {
+                                    Button(art.isPinned ? "Unpin from sidebar" : "Pin to sidebar") {
+                                        gateway.artifact.pin(artifact: art.id, pinned: !art.isPinned)
+                                    }
+                                }
                                 Button("Archive") {
                                     gateway.tell(["ask": "archive_artifact", "artifact": art.id])
                                 }

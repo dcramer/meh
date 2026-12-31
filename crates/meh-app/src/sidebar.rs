@@ -16,7 +16,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    compose, extensions, formatting, project_name, questions,
+    compose, extensions, formatting, questions,
     sidebar::{self, Group, Marks, Page, Row, Section},
     skills, spaces,
 };
@@ -1128,7 +1128,13 @@ impl Shell {
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         cx.stop_propagation();
                         let at = shell.spots.menu(menu_spot.clone());
-                        shell.show_sidebar_artifact_menu(thread, art_id, at, window, cx);
+                        shell.show_artifact_menu(
+                            art_id,
+                            crate::panel::artifact_menu::ArtifactMenuPlace::SidebarSpace { thread },
+                            at,
+                            window,
+                            cx,
+                        );
                     }));
                 let drag = self.make_artifact_drag(art_id, window, cx);
                 div()
@@ -1164,7 +1170,15 @@ impl Shell {
                         {
                             cx.stop_propagation();
                             let at = shell.spots.menu(key_spot.clone());
-                            shell.show_sidebar_artifact_menu(thread, art_id, at, window, cx);
+                            shell.show_artifact_menu(
+                                art_id,
+                                crate::panel::artifact_menu::ArtifactMenuPlace::SidebarSpace {
+                                    thread,
+                                },
+                                at,
+                                window,
+                                cx,
+                            );
                         }
                     }))
                     .child(self.spots.record(spot_id.into()))
@@ -1215,9 +1229,11 @@ impl Shell {
                         MouseButton::Right,
                         cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
                             window.prevent_default();
-                            shell.show_sidebar_artifact_menu(
-                                thread,
+                            shell.show_artifact_menu(
                                 art_id,
+                                crate::panel::artifact_menu::ArtifactMenuPlace::SidebarSpace {
+                                    thread,
+                                },
                                 event.position,
                                 window,
                                 cx,
@@ -1291,65 +1307,6 @@ impl Shell {
         )
     }
 
-    fn show_sidebar_artifact_menu(
-        &mut self,
-        thread: ThreadId,
-        artifact: meh_proto::id::ArtifactId,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (summary, is_pinned) = {
-            let index = &self.hub.read(cx).index;
-            let Some(summary) = index.artifacts.get(&artifact).cloned() else {
-                return;
-            };
-            let is_pinned = index.state.artifacts_pinned.get(&artifact) == Some(&true);
-            (summary, is_pinned)
-        };
-        let tab_split = meh_client::tabs::Tab::artifact(&summary);
-        let tab_full = tab_split.clone();
-        let archive_name = summary.name.clone();
-        let delete_name = summary.name.clone();
-        let lines = vec![
-            Line::new("Open in split", move |shell, window, cx| {
-                shell.go_and_open_in_split(thread, tab_split.clone(), window, cx);
-            }),
-            Line::new("Open in full tab", move |shell, window, cx| {
-                shell.go_and_open(thread, tab_full.clone(), true, window, cx);
-            }),
-            Line::default(),
-            Line {
-                icon: Some(if is_pinned { "pin-off" } else { "pin" }),
-                ..Line::new(
-                    if is_pinned {
-                        "Unpin from sidebar"
-                    } else {
-                        "Pin to sidebar"
-                    },
-                    move |shell, window, cx| {
-                        shell.pin_artifact(artifact, !is_pinned, window, cx);
-                    },
-                )
-            },
-            Line {
-                icon: Some("archive"),
-                ..Line::new("Archive", move |shell, window, cx| {
-                    shell.archive_artifact(artifact, archive_name.clone(), window, cx);
-                })
-            },
-            Line::default(),
-            Line {
-                danger: true,
-                icon: Some("trash"),
-                ..Line::new("Delete…", move |shell, window, cx| {
-                    shell.confirm_delete_artifact(artifact, delete_name.clone(), window, cx);
-                })
-            },
-        ];
-        self.show_menu(at, lines, window, cx);
-    }
-
     fn drop_row(
         &mut self,
         thread: ThreadId,
@@ -1373,6 +1330,27 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_thread_menu_inner(thread, false, at, window, cx);
+    }
+
+    pub fn show_subthread_tab_menu(
+        &mut self,
+        thread: ThreadId,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_thread_menu_inner(thread, true, at, window, cx);
+    }
+
+    fn show_thread_menu_inner(
+        &mut self,
+        thread: ThreadId,
+        close_tab: bool,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let hub = self.hub.read(cx);
         if let Some((space, _)) = spaces::of_thread(&hub.index, thread) {
             return self.show_space_menu(space, at, window, cx);
@@ -1388,21 +1366,71 @@ impl Shell {
         );
         let can_set_a_goal = compose::can_set_a_goal(&hub.index, listed);
         let can_promote = crate::spaces::can_promote_to_space(&hub.index, thread);
+        let can_detach = meh_client::parent(&hub.index, thread).is_some() && !has_expired;
         let online = hub.index.device(listed.worker).is_online();
         let worker = hub.device_name(listed.worker);
         let rename = title.clone();
         let marks = Marks::of(listed).map(|marks| {
-            Line::new(marks.words(), move |shell: &mut Self, _, cx| match marks {
-                Marks::Read => shell.read(thread, cx),
-                Marks::Unread => shell.leave_unread(thread, cx),
-            })
+            let icon = match marks {
+                Marks::Read => "check",
+                Marks::Unread => "circle-dot",
+            };
+            Line {
+                icon: Some(icon),
+                ..Line::new(marks.words(), move |shell: &mut Self, _, cx| match marks {
+                    Marks::Read => shell.read(thread, cx),
+                    Marks::Unread => shell.leave_unread(thread, cx),
+                })
+                .by_key('u')
+            }
         });
-        let mut lines = vec![
-            Line::new(if pinned { "Unpin" } else { "Pin" }, move |shell, _, cx| {
+        let asks_archive = !archived && sidebar::archiving_stops(&hub.index, thread).is_some();
+        let below = meh_link::api::family(&hub.index.threads, thread).len() as u64;
+        let is_chat = listed.target.is_chat();
+        let commits = questions::commits_after_deleting(&hub.index, thread);
+        let (owned_artifacts, unkeepable_artifacts) =
+            meh_client::artifact_store::thread_owned_artifacts(&hub.index, thread);
+
+        let mut sections: Vec<Vec<Line>> = Vec::new();
+
+        let mut pr_lines = self.pull_request_lines(thread, cx);
+        if !pr_lines.is_empty() {
+            let group = if pr_lines.len() >= 2 {
+                let pr_icon = pr_lines
+                    .first()
+                    .and_then(|line| line.pr.map(|(icon, _)| icon))
+                    .unwrap_or("git-pull-request");
+                vec![Line::submenu("Pull requests", Some(pr_icon), pr_lines)]
+            } else {
+                if let Some(first) = pr_lines.first_mut()
+                    && !first.inside.is_empty()
+                    && first.icon.is_none()
+                {
+                    let pr_icon = first
+                        .inside
+                        .first()
+                        .and_then(|line| line.pr.map(|(icon, _)| icon))
+                        .unwrap_or("git-pull-request");
+                    first.icon = Some(pr_icon);
+                }
+                pr_lines
+            };
+            sections.push(group);
+        }
+
+        let mut primary = vec![Line {
+            icon: Some(if pinned { "pin-off" } else { "pin" }),
+            ..Line::new(if pinned { "Unpin" } else { "Pin" }, move |shell, _, cx| {
                 shell.pin(thread, !pinned, cx)
             })
-            .by_key('p'),
-            Line::new("Rename", move |shell, window, cx| {
+            .by_key('p')
+        }];
+        if let Some(marks) = marks {
+            primary.push(marks);
+        }
+        primary.push(Line {
+            icon: Some("pencil"),
+            ..Line::new("Rename", move |shell, window, cx| {
                 shell.ask_for(
                     "Rename this thread",
                     &rename,
@@ -1422,82 +1450,110 @@ impl Shell {
                 );
                 shell.can_suggest_title(thread);
             })
-            .by_key('r'),
-            Line::new("Copy link", move |shell, _, cx| {
-                shell.copy_link_to(thread, cx);
-            })
-            .by_key('c'),
-            Line::new("Open in new window", move |_, _, cx| {
-                Self::open_beside(At::Thread(thread), cx)
-            })
-            .by_key('o'),
-            Line::default(),
-        ];
-        if can_promote {
-            let promote = Line::new("Promote to Space…", move |shell, window, cx| {
-                shell.promote_to_space(thread, window, cx)
-            });
-            lines.insert(2, promote.by_key('s'));
-        }
-        if meh_client::parent(&hub.index, thread).is_some() && !has_expired {
-            let detach = Line::new("Make top-level", move |shell: &mut Self, _, cx| {
-                shell.tell(DetachThread { thread, was: None }, cx)
-            });
-            lines.insert(2, detach.by_key('m'));
-        }
+            .by_key('r')
+        });
         if can_set_a_goal {
-            let sets = Line::new("Set a goal", move |shell: &mut Self, window, cx| {
-                shell.set_goal(thread, window, cx)
+            primary.push(Line {
+                icon: Some("target"),
+                ..Line::new("Set a goal", move |shell: &mut Self, window, cx| {
+                    shell.set_goal(thread, window, cx)
+                })
+                .by_key('g')
             });
-            lines.insert(2, sets.by_key('g'));
         }
-        if let Some(marks) = marks {
-            lines.insert(1, marks.by_key('u'));
+        sections.push(primary);
+
+        let mut navigation = vec![
+            Line {
+                icon: Some("link"),
+                ..Line::new("Copy link", move |shell, _, cx| {
+                    shell.copy_link_to(thread, cx);
+                })
+                .by_key('c')
+            },
+            Line {
+                icon: Some("external-link"),
+                ..Line::new("Open in new window", move |_, _, cx| {
+                    Self::open_beside(At::Thread(thread), cx)
+                })
+                .by_key('o')
+            },
+        ];
+        if close_tab {
+            navigation.push(Line {
+                icon: Some("x"),
+                ..Line::new("Close tab", move |shell, window, cx| {
+                    shell.close_row_tab(&meh_client::tabs::RowTab::Thread(thread), window, cx);
+                })
+            });
         }
-        let away = if archived {
-            Line::new("Restore", move |shell, _, cx| {
-                shell.tell(RestoreThread { thread }, cx)
-            })
-        } else {
-            let asks = sidebar::archiving_stops(&hub.index, thread).is_some();
-            let name = if asks { "Archive…" } else { "Archive" };
-            Line::new(name, move |shell, window, cx| {
-                shell.archive_or_ask(thread, window, cx);
-            })
-        };
+        sections.push(navigation);
+
+        let mut organize = Vec::new();
+        if can_promote {
+            organize.push(Line {
+                icon: Some(meh_client::icons::SPACE),
+                ..Line::new("Promote to Space…", move |shell, window, cx| {
+                    shell.promote_to_space(thread, window, cx)
+                })
+                .by_key('s')
+            });
+        }
+        if can_detach {
+            organize.push(Line {
+                icon: Some("corner-left-up"),
+                ..Line::new("Make top-level", move |shell: &mut Self, _, cx| {
+                    shell.tell(DetachThread { thread, was: None }, cx)
+                })
+                .by_key('m')
+            });
+        }
+        if organize.len() >= 2 {
+            sections.push(vec![Line::submenu(
+                "Organize",
+                Some(meh_client::icons::SPACE),
+                organize,
+            )]);
+        } else if !organize.is_empty() {
+            sections.push(organize);
+        }
+
+        let mut lifecycle = Vec::new();
         if !has_expired {
-            lines.push(away.by_key('a'));
-        }
-        let below = meh_link::api::family(&hub.index.threads, thread).len() as u64;
-        let is_chat = listed.target.is_chat();
-        if let Some(project) = listed.target.project() {
-            let proj_name = project_name(&hub.index, project);
-            lines.push(Line::default());
-            lines.push(Line::new(
-                format!("New thread in {proj_name}"),
-                move |shell, window, cx| shell.go(At::New(Some(project.into())), window, cx),
-            ));
-            lines.push(Line::new("Project settings", move |shell, window, cx| {
-                shell.go(At::Project(project), window, cx)
-            }));
+            let away = if archived {
+                Line {
+                    icon: Some("undo-2"),
+                    ..Line::new("Restore", move |shell, _, cx| {
+                        shell.tell(RestoreThread { thread }, cx)
+                    })
+                }
+            } else {
+                let name = if asks_archive {
+                    "Archive…"
+                } else {
+                    "Archive"
+                };
+                Line {
+                    icon: Some("archive"),
+                    ..Line::new(name, move |shell, window, cx| {
+                        shell.archive_or_ask(thread, window, cx);
+                    })
+                }
+            };
+            lifecycle.push(away.by_key('a'));
         }
         let what = match below {
             0 => "Its conversation".to_owned(),
             1 => "It and its subthread".to_owned(),
             _ => format!("It and its {}", formatting::count(below, "subthread")),
         };
-        let commits = questions::commits_after_deleting(&hub.index, thread);
         let when = if online {
             String::new()
         } else {
             format!(", once {worker} is back online")
         };
-        if !has_expired {
-            lines.push(Line::default());
-        }
-        let (owned_artifacts, unkeepable_artifacts) =
-            meh_client::artifact_store::thread_owned_artifacts(&hub.index, thread);
-        lines.push(Line {
+        lifecycle.push(Line {
+            icon: Some("trash"),
             danger: true,
             key: Some('d'),
             ..Line::new("Delete…", move |shell, window, cx| {
@@ -1551,11 +1607,17 @@ impl Shell {
                 }
             })
         });
-        let mut every = self.pull_request_lines(thread, cx);
-        if !every.is_empty() {
-            every.push(Line::default());
+        sections.push(lifecycle);
+
+        let mut every = Vec::new();
+        for group in sections {
+            if !group.is_empty() {
+                if !every.is_empty() {
+                    every.push(Line::default());
+                }
+                every.extend(group);
+            }
         }
-        every.extend(lines);
         self.show_menu(at, every, window, cx);
     }
 

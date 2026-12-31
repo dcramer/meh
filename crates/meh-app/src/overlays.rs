@@ -285,6 +285,18 @@ impl Line {
         }
     }
 
+    pub fn submenu(
+        title: impl Into<String>,
+        icon: Option<&'static str>,
+        inside: Vec<Self>,
+    ) -> Self {
+        Self {
+            icon,
+            inside,
+            ..Self::heading(title)
+        }
+    }
+
     pub fn sits(self, sits: Sits) -> Self {
         Self { sits, ..self }
     }
@@ -905,7 +917,13 @@ impl Shell {
 
     pub fn pick_by_key(&mut self, key: char, window: &mut Window, cx: &mut Context<Self>) {
         let lines = self.lines(cx);
-        let line = lines.into_iter().find(|line| line.key == Some(key));
+        let line = lines
+            .into_iter()
+            .flat_map(|line| {
+                let inside = line.inside.clone();
+                std::iter::once(line).chain(inside)
+            })
+            .find(|line| line.key == Some(key));
         if let Some(run) = line.and_then(|line| line.then) {
             self.take(&run, window, cx);
         }
@@ -2109,6 +2127,27 @@ impl Shell {
                     shell.point_away(at);
                 }
             }))
+            .when_some(
+                match line.place {
+                    Some(Place::Artifact(artifact_id)) => Some(artifact_id),
+                    _ => None,
+                },
+                |row, artifact_id| {
+                    row.on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            shell.show_artifact_menu(
+                                artifact_id,
+                                crate::panel::artifact_menu::ArtifactMenuPlace::SidebarPinned,
+                                event.position,
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+                },
+            )
             .on_click(cx.listener(move |shell, _, window, cx| match &run {
                 Some(run) => shell.take(run, window, cx),
                 None => shell.open_inside(at, None, cx),

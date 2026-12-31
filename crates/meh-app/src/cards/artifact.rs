@@ -1,4 +1,7 @@
-use super::{CardEvent, CardMenuLine, OpenCard, OpenCardArgs, RenderCardCtx, WebSurface, watch};
+use super::{
+    ArtifactCardMenuAction, ArtifactCardMenuState, CardEvent, OpenCard, OpenCardArgs,
+    RenderCardCtx, WebSurface, watch,
+};
 use crate::{
     app_state::AppState,
     artifact_view::{ArtifactFrame, ArtifactView, ArtifactViewEvent},
@@ -12,7 +15,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     artifact_host::{ArtifactAction, ArtifactRequestRef, ArtifactViewInput},
     artifact_queries::{context_from_index, query_topic_default, run_query},
-    artifact_store::{ApplyEventResult, can_keep_globally, format_diagnostics_prompt},
+    artifact_store::{ApplyEventResult, format_diagnostics_prompt},
     formatting,
     link::{ArtifactInspectState, new_artifact_frame_id},
     now_ms,
@@ -1834,38 +1837,12 @@ impl ArtifactCardView {
         if self.deleted {
             return None;
         }
-        let summary = self.summary(cx)?;
+        self.summary(cx)?;
         let spots = ctx.spots.clone();
-        let entity = cx.entity();
         let look_now = look(cx);
         let colours = look_now.its.colours;
         let updating = self.loading && self.loaded_version.is_some() && self.preview.is_none();
-        let ext_items: Vec<(String, String, String, String, Option<Tone>)> = {
-            let hub = self.hub.read(cx);
-            let glance_items = self
-                .glances
-                .as_ref()
-                .and_then(|q| q.now().here().cloned())
-                .map(|g| g.items.clone())
-                .unwrap_or_default();
-            places(&hub.index, Inside::Artifact)
-                .map(|place| {
-                    let glance = glance_items.iter().find(|g| g.extension == place.extension);
-                    let says = glance
-                        .map(|g| g.says.clone())
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| place.name.clone());
-                    let tone = glance.and_then(|g| g.tone);
-                    (
-                        place.extension.clone(),
-                        place.name.clone(),
-                        place.icon.clone(),
-                        says,
-                        tone,
-                    )
-                })
-                .collect()
-        };
+        let ext_items = self.ext_glance_items(cx);
         let header_ext_btns: Vec<AnyElement> = ext_items
             .iter()
             .take(2)
@@ -1886,6 +1863,7 @@ impl ArtifactCardView {
                 div()
                     .id(("artifact-header-ext", idx))
                     .named(says.clone())
+                    .flex_none()
                     .h(px(26.))
                     .px(px(8.))
                     .rounded(px(6.))
@@ -1925,16 +1903,12 @@ impl ArtifactCardView {
                     .into_any_element()
             })
             .collect();
-        let overflow_exts: Vec<(String, String)> = ext_items
-            .iter()
-            .skip(2)
-            .map(|(id, _, _, says, _)| (id.clone(), says.clone()))
-            .collect();
         let in_tab = ctx.in_tab;
         let ask_btn = self.shows_header_ask(in_tab, cx).then(|| {
             div()
                 .id("artifact-header-ask")
                 .named("Ask about artifact")
+                .flex_none()
                 .h(px(26.))
                 .px(px(8.))
                 .rounded(px(6.))
@@ -1963,6 +1937,7 @@ impl ArtifactCardView {
             .id("artifact-header-menu")
             .named("Artifact actions")
             .relative()
+            .flex_none()
             .h(px(26.))
             .w(px(26.))
             .rounded(px(6.))
@@ -1979,260 +1954,23 @@ impl ArtifactCardView {
             .child(spots.record(MENU_SPOT.into()))
             .on_click(cx.listener(move |this, _, _window, cx| {
                 let at = spots.menu_from_the_left(MENU_SPOT);
-                let mut lines = Vec::new();
-                {
-                    let entity = entity.clone();
-                    lines.push(CardMenuLine {
-                        label: "Version history…".to_owned(),
-                        icon: Some("rotate-ccw-clock"),
-                        project_icon: None,
-                        on: this.history_open,
-                        danger: false,
-                        run: Rc::new(move |window, cx| {
-                            entity.update(cx, |this, cx| {
-                                this.open_history(window, cx);
-                            });
-                        }),
-                    });
-                }
-                {
-                    let entity = entity.clone();
-                    lines.push(CardMenuLine {
-                        label: "View source".to_owned(),
-                        icon: Some("code"),
-                        project_icon: None,
-                        on: this.source_open,
-                        danger: false,
-                        run: Rc::new(move |_, cx| {
-                            entity.update(cx, |this, cx| {
-                                this.open_source(cx);
-                            });
-                        }),
-                    });
-                }
-                {
-                    let entity = entity.clone();
-                    lines.push(CardMenuLine {
-                        label: "Export HTML…".to_owned(),
-                        icon: Some("download"),
-                        project_icon: None,
-                        on: false,
-                        danger: false,
-                        run: Rc::new(move |_, cx| {
-                            entity.update(cx, |this, cx| {
-                                this.export_html(cx);
-                            });
-                        }),
-                    });
-                }
-                for (ext_id, says) in &overflow_exts {
-                    let entity = entity.clone();
-                    let ext_id = ext_id.clone();
-                    lines.push(CardMenuLine {
-                        label: says.clone(),
-                        icon: None,
-                        project_icon: None,
-                        on: false,
-                        danger: false,
-                        run: Rc::new(move |_, cx| {
-                            let ext_id = ext_id.clone();
-                            entity.update(cx, |this, cx| {
-                                cx.emit(CardEvent::OpenArtifactExtension {
-                                    artifact: this.artifact,
-                                    extension: ext_id,
-                                });
-                            });
-                        }),
-                    });
-                }
-                if let ArtifactScope::Thread(scope_thread) = summary.scope {
-                    let target =
-                        this.hub
-                            .read(cx)
-                            .index
-                            .threads
-                            .get(&scope_thread)
-                            .and_then(|listed| {
-                                listed
-                                    .target
-                                    .space()
-                                    .map(|id| (ArtifactScope::Space(id), "Keep in space"))
-                                    .or_else(|| {
-                                        listed.target.project().map(|id| {
-                                            (ArtifactScope::Project(id), "Keep in project")
-                                        })
-                                    })
-                            });
-                    if let Some((target, label)) = target {
-                        let entity = entity.clone();
-                        lines.push(CardMenuLine {
-                            label: label.to_owned(),
-                            icon: Some("bookmark"),
-                            project_icon: None,
-                            on: false,
-                            danger: false,
-                            run: Rc::new(move |window, cx| {
-                                entity.update(cx, |this, cx| {
-                                    this.run_manage(
-                                        ManageArtifactAction::Promote { target },
-                                        window,
-                                        cx,
-                                    );
-                                });
-                            }),
-                        });
-                    }
-                }
-                if can_keep_globally(&this.hub.read(cx).index, &summary) {
-                    let entity = entity.clone();
-                    lines.push(CardMenuLine {
-                        label: "Keep globally".to_owned(),
-                        icon: Some("globe"),
-                        project_icon: None,
-                        on: false,
-                        danger: false,
-                        run: Rc::new(move |window, cx| {
-                            entity.update(cx, |this, cx| {
-                                this.run_manage(
-                                    ManageArtifactAction::Promote {
-                                        target: ArtifactScope::Global,
-                                    },
-                                    window,
-                                    cx,
-                                );
-                            });
-                        }),
-                    });
-                }
-                {
-                    let entity = entity.clone();
-                    let is_pinned = this
-                        .hub
-                        .read(cx)
-                        .index
-                        .state
-                        .artifacts_pinned
-                        .get(&this.artifact)
-                        == Some(&true);
-                    let artifact = this.artifact;
-                    lines.push(CardMenuLine {
-                        label: if is_pinned {
-                            "Unpin from sidebar".to_owned()
-                        } else {
-                            "Pin to sidebar".to_owned()
-                        },
-                        icon: Some(if is_pinned { "pin-off" } else { "pin" }),
-                        project_icon: None,
-                        on: is_pinned,
-                        danger: false,
-                        run: Rc::new(move |_, cx| {
-                            entity.update(cx, |_, cx| {
-                                cx.emit(CardEvent::PinArtifact {
-                                    artifact,
-                                    pinned: !is_pinned,
-                                });
-                            });
-                        }),
-                    });
-                }
-                {
-                    let entity = entity.clone();
-                    lines.push(CardMenuLine {
-                        label: "Reload".to_owned(),
-                        icon: Some("refresh-cw"),
-                        project_icon: None,
-                        on: false,
-                        danger: false,
-                        run: Rc::new(move |window, cx| {
-                            entity.update(cx, |this, cx| {
-                                this.clear_active_eval_for_reload("artifact reloaded by user", cx);
-                                this.view.update(cx, |v, cx| v.reload(cx));
-                                this.fetch(window, cx);
-                            });
-                        }),
-                    });
-                }
-                {
-                    let entity = entity.clone();
-                    let eval_allowed = this.eval_allowed;
-                    lines.push(CardMenuLine {
-                        label: if eval_allowed {
-                            "Pause inspection".to_owned()
-                        } else {
-                            "Resume inspection".to_owned()
-                        },
-                        icon: Some(if eval_allowed { "eye-off" } else { "eye" }),
-                        project_icon: None,
-                        on: !eval_allowed,
-                        danger: false,
-                        run: Rc::new(move |window, cx| {
-                            entity.update(cx, |this, cx| {
-                                if eval_allowed {
-                                    this.stop_inspection(window, cx);
-                                } else {
-                                    this.resume_inspection(cx);
-                                }
-                            });
-                        }),
-                    });
-                }
-                {
-                    let entity = entity.clone();
-                    let is_archived = summary.archived_at_ms.is_some();
-                    lines.push(CardMenuLine {
-                        label: if is_archived {
-                            "Restore artifact".to_owned()
-                        } else {
-                            "Archive".to_owned()
-                        },
-                        icon: Some(if is_archived { "undo-2" } else { "archive" }),
-                        project_icon: None,
-                        on: false,
-                        danger: false,
-                        run: Rc::new(move |window, cx| {
-                            entity.update(cx, |this, cx| {
-                                let action = if is_archived {
-                                    ManageArtifactAction::RestoreArchived
-                                } else {
-                                    ManageArtifactAction::Archive
-                                };
-                                this.run_manage(action, window, cx);
-                            });
-                        }),
-                    });
-                }
-                {
-                    let entity = entity.clone();
-                    let artifact = this.artifact;
-                    let name = summary.name.clone();
-                    lines.push(CardMenuLine {
-                        label: "Delete…".to_owned(),
-                        icon: Some("trash"),
-                        project_icon: None,
-                        on: false,
-                        danger: true,
-                        run: Rc::new(move |_, cx| {
-                            let name = name.clone();
-                            entity.update(cx, |_, cx| {
-                                cx.emit(CardEvent::DeleteArtifact { artifact, name });
-                            });
-                        }),
-                    });
-                }
-                cx.emit(CardEvent::ShowMenu {
-                    title: "",
+                cx.emit(CardEvent::ShowArtifactMenu {
+                    artifact: this.artifact,
+                    thread: this.thread,
+                    in_tab,
                     at,
-                    lines,
                 });
             }));
         Some(
             div()
                 .flex()
+                .flex_none()
                 .items_center()
                 .gap(px(4.))
                 .when(updating, |row| {
                     row.child(
                         div()
+                            .flex_none()
                             .px(px(7.))
                             .py(px(2.))
                             .rounded(px(999.))
@@ -2254,6 +1992,89 @@ impl ArtifactCardView {
                 .child(menu_btn)
                 .into_any_element(),
         )
+    }
+
+    fn ext_glance_items(&self, cx: &App) -> Vec<(String, String, String, String, Option<Tone>)> {
+        let hub = self.hub.read(cx);
+        let glance_items = self
+            .glances
+            .as_ref()
+            .and_then(|q| q.now().here().cloned())
+            .map(|g| g.items.clone())
+            .unwrap_or_default();
+        places(&hub.index, Inside::Artifact)
+            .map(|place| {
+                let glance = glance_items.iter().find(|g| g.extension == place.extension);
+                let says = glance
+                    .map(|g| g.says.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| place.name.clone());
+                let tone = glance.and_then(|g| g.tone);
+                (
+                    place.extension.clone(),
+                    place.name.clone(),
+                    place.icon.clone(),
+                    says,
+                    tone,
+                )
+            })
+            .collect()
+    }
+
+    fn header_action_width(&self, in_tab: bool, cx: &App) -> f32 {
+        if self.deleted || self.summary(cx).is_none() {
+            return 0.;
+        }
+        let mut width = 26. + 4.;
+        if self.loading && self.loaded_version.is_some() && self.preview.is_none() {
+            width += 68. + 4.;
+        }
+        for (_, _, _, says, _) in self.ext_glance_items(cx).into_iter().take(2) {
+            width += 16. + 13. + 5. + says.chars().count() as f32 * 6.8 + 4.;
+        }
+        if self.shows_header_ask(in_tab, cx) {
+            width += 54. + 4.;
+        }
+        width
+    }
+
+    fn menu_state(&self, cx: &App) -> ArtifactCardMenuState {
+        let glances = self
+            .ext_glance_items(cx)
+            .into_iter()
+            .map(|(ext, _, _, says, _)| (ext, says))
+            .collect();
+        ArtifactCardMenuState {
+            history_open: self.history_open,
+            source_open: self.source_open,
+            eval_allowed: self.eval_allowed,
+            glances,
+        }
+    }
+
+    fn run_menu_action(
+        &mut self,
+        action: ArtifactCardMenuAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            ArtifactCardMenuAction::OpenHistory => self.open_history(window, cx),
+            ArtifactCardMenuAction::OpenSource => self.open_source(cx),
+            ArtifactCardMenuAction::ExportHtml => self.export_html(cx),
+            ArtifactCardMenuAction::Reload => {
+                self.clear_active_eval_for_reload("artifact reloaded by user", cx);
+                self.view.update(cx, |v, cx| v.reload(cx));
+                self.fetch(window, cx);
+            }
+            ArtifactCardMenuAction::ToggleInspection => {
+                if self.eval_allowed {
+                    self.stop_inspection(window, cx);
+                } else {
+                    self.resume_inspection(cx);
+                }
+            }
+        }
     }
 
     fn render_preview_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -3322,6 +3143,24 @@ impl OpenCard for ArtifactCard {
 
     fn header_action(&self, ctx: &RenderCardCtx<'_>, cx: &mut App) -> Option<AnyElement> {
         self.entity.update(cx, |view, cx| view.menu_button(ctx, cx))
+    }
+
+    fn header_action_width(&self, in_tab: bool, cx: &App) -> f32 {
+        self.entity.read(cx).header_action_width(in_tab, cx)
+    }
+
+    fn artifact_menu_state(&self, cx: &App) -> Option<ArtifactCardMenuState> {
+        Some(self.entity.read(cx).menu_state(cx))
+    }
+
+    fn run_artifact_menu_action(
+        &mut self,
+        action: ArtifactCardMenuAction,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.entity
+            .update(cx, |view, cx| view.run_menu_action(action, window, cx));
     }
 
     fn surface(&self, cx: &App) -> Option<WebSurface> {

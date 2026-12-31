@@ -51,7 +51,7 @@ impl Shell {
         &self,
         available_width: f32,
         why_old: Option<String>,
-        card_action: Option<AnyElement>,
+        card_action: Option<(AnyElement, f32)>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -99,8 +99,11 @@ impl Shell {
         } else {
             OVERVIEW_ICON_WIDTH
         };
-        let extra_action =
-            if card_action.is_some() { 30. } else { 0. } + if why_old.is_some() { 26. } else { 0. };
+        let (card_action_el, card_action_w) = match card_action {
+            Some((el, w)) => (Some(el), w),
+            None => (None, 0.),
+        };
+        let extra_action = card_action_w + if why_old.is_some() { 26. } else { 0. };
         let controls = if active_key.is_some() {
             CONTROLS_WITH_PROMOTE
         } else {
@@ -249,7 +252,7 @@ impl Shell {
                     .children(strip_children),
             )
             .children(why_old.map(|why| ui::why_old(why, &self.holes, cx)))
-            .children(card_action)
+            .children(card_action_el)
             .child(add_button)
             .children(promote_button)
             .into_any_element()
@@ -449,77 +452,41 @@ impl Shell {
                     shell.close_split_tab(&mid_key, window, cx);
                 }),
             )
-            .when_some(
-                match &tab.key {
-                    Key::Artifact(id) => Some(*id),
-                    _ => None,
-                },
-                |el, artifact_id| {
-                    let close_menu_key = tab.key.clone();
-                    let promote_key = tab.key.clone();
-                    let is_pinned = self
-                        .hub
-                        .read(cx)
-                        .index
-                        .state
-                        .artifacts_pinned
-                        .get(&artifact_id)
-                        == Some(&true);
-                    el.on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            let close_k = close_menu_key.clone();
-                            let promote_k = promote_key.clone();
-                            let mut lines = Vec::new();
-                            if let Some(thread) = shell.side.thread
-                                && shell.expired(cx).is_none()
-                                && shell.why_unavailable(cx).is_none()
-                                && let Some(summary) =
-                                    shell.hub.read(cx).index.artifacts.get(&artifact_id)
-                            {
-                                let name = summary.name.clone();
-                                lines.push(crate::overlays::Line::new(
-                                    "Ask about this",
-                                    move |shell, w, cx| {
-                                        shell.set_explicit_reply(
-                                            thread,
-                                            meh_proto::event::ReplyTo::artifact(
-                                                artifact_id,
-                                                name.clone(),
-                                            ),
-                                            None,
-                                            w,
-                                            cx,
-                                        );
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener({
+                    let right_key = tab.key.clone();
+                    move |shell, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        let Some(thread) = shell.side.thread else {
+                            return;
+                        };
+                        match &right_key {
+                            Key::Artifact(artifact_id) => {
+                                shell.show_artifact_menu(
+                                    *artifact_id,
+                                    crate::panel::artifact_menu::ArtifactMenuPlace::SplitTab {
+                                        thread,
+                                        on_tab: true,
                                     },
-                                ));
+                                    event.position,
+                                    window,
+                                    cx,
+                                );
                             }
-                            lines.extend([
-                                crate::overlays::Line::new(
-                                    if is_pinned {
-                                        "Unpin from sidebar"
-                                    } else {
-                                        "Pin to sidebar"
-                                    },
-                                    move |shell, window, cx| {
-                                        shell.pin_artifact(artifact_id, !is_pinned, window, cx);
-                                    },
-                                ),
-                                crate::overlays::Line::new(
-                                    "Open in full tab",
-                                    move |shell, w, cx| {
-                                        shell.move_split_to_tab(&promote_k, w, cx);
-                                    },
-                                ),
-                                crate::overlays::Line::new("Close", move |shell, w, cx| {
-                                    shell.close_split_tab(&close_k, w, cx);
-                                }),
-                            ]);
-                            shell.show_menu(event.position, lines, window, cx);
-                        }),
-                    )
-                },
+                            other => {
+                                shell.show_item_tab_menu(
+                                    thread,
+                                    other.clone(),
+                                    true,
+                                    event.position,
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }
+                    }
+                }),
             )
             .when_some(drag, |el, drag| {
                 el.on_drag(drag, self.tab_drag_constructor(cx))

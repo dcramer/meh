@@ -519,7 +519,7 @@ struct ArtifactPage: View {
                             exportIncludeState = false
                             showExportDialog = true
                         }
-                        ForEach(Array(exts.dropFirst(2))) { item in
+                        ForEach(exts) { item in
                             Button(item.says.isEmpty ? item.name : item.says) {
                                 openExtension = item
                             }

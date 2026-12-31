@@ -286,16 +286,24 @@ impl Shell {
     ) -> Stateful<Div> {
         let artifact = summary.id;
         let group = SharedString::from(format!("artifact-{artifact}"));
-        let id = SharedString::from(format!("unpin-artifact-{artifact}"));
-        let says = format!("Unpin {}", summary.name);
-        let unpin = ui::icon_button(id, "pin-off", says, &self.holes, cx)
+        let menu_spot = group.clone();
+        let key_spot = group.clone();
+        let more_id = SharedString::from(format!("pinned-artifact-more-{artifact}"));
+        let more = ui::icon_button(more_id, "ellipsis", "More", &self.holes, cx)
             .size(UNPIN)
             .hide_until_focused(look(cx).focus)
             .group_hover(group.clone(), |style| style.opacity(1.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
-                shell.pin_artifact(artifact, false, window, cx);
+                let at = shell.spots.menu(menu_spot.clone());
+                shell.show_artifact_menu(
+                    artifact,
+                    crate::panel::artifact_menu::ArtifactMenuPlace::SidebarPinned,
+                    at,
+                    window,
+                    cx,
+                );
             }));
         let on = self.at == At::Artifact(artifact) && !self.shows_trouble;
         let icon = ui::known_icon(summary.icon.as_deref().unwrap_or("layout-grid"));
@@ -311,13 +319,40 @@ impl Shell {
         )
         .relative()
         .child(self.spots.record(group.into()))
-        .child(div().ml_auto().mr(px(-3.)).flex_none().child(unpin))
+        .child(div().ml_auto().mr(px(-3.)).flex_none().child(more))
+        .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
+            let pressed = &event.keystroke;
+            if pressed.key == "menu" || (pressed.key == "f10" && pressed.modifiers.shift) {
+                cx.stop_propagation();
+                let at = shell.spots.menu(key_spot.clone());
+                shell.show_artifact_menu(
+                    artifact,
+                    crate::panel::artifact_menu::ArtifactMenuPlace::SidebarPinned,
+                    at,
+                    window,
+                    cx,
+                );
+            }
+        }))
         .when_some(drag, |el, drag| {
             el.on_drag(drag, self.tab_drag_constructor(cx))
         })
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.open_artifact_from_place(artifact, window, cx);
         }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |shell, event: &MouseDownEvent, window, cx| {
+                window.prevent_default();
+                shell.show_artifact_menu(
+                    artifact,
+                    crate::panel::artifact_menu::ArtifactMenuPlace::SidebarPinned,
+                    event.position,
+                    window,
+                    cx,
+                );
+            }),
+        )
     }
 
     fn render_pinned_page(&self, its: &Listed, cx: &mut Context<Self>) -> Stateful<Div> {
