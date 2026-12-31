@@ -86,7 +86,7 @@ fun QuestionDialog(gateway: Gateway, question: Question, close: () -> Unit) {
     ConfirmAction(question.words, question.button, close, {
         close()
         gateway.clicks(question.click, question.taken, question.failed)
-    }, danger = question.danger) {}
+    }, removes = question.danger)
 }
 
 @Composable

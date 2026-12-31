@@ -33,6 +33,7 @@ const THERE: [(&str, &str, &str, &str); 3] = [
 ];
 const OVER_TIME: &str = "sentry";
 const SLOW: &str = "own:slow-requests";
+pub(super) const SHARE: &str = "own:meh-public-artifacts";
 const OPENS_ONE: &str = "Commit what's left, then open a pull request with meh's pr_open tool.";
 
 pub fn adds(index: &mut Index) {
@@ -54,6 +55,12 @@ pub fn adds(index: &mut Index) {
         "page": {"name": "Over time", "icon": "chart-line", "of": "account"},
     }}});
     keeps(index, OVER_TIME, &sentry);
+    let share = json!({"name": "meh-public-artifacts", "extensions": {"tools.meh": {
+        "api": 21, "name": "Public Artifacts", "icon": "globe", "scopes": {"artifacts": true},
+        "hosts": ["mehusercontent.com"],
+        "artifact": {"name": "Share publicly", "icon": "globe"},
+    }}});
+    keeps(index, SHARE, &share);
     follows(index);
 }
 
@@ -62,7 +69,7 @@ pub(super) fn keeps(index: &mut Index, id: &str, manifest: &Value) {
     index.state.extensions.insert(id.to_owned(), kept);
 }
 
-fn from(index: &Index, id: &str) -> String {
+pub(super) fn from(index: &Index, id: &str) -> String {
     let mut there = index.views.iter().flatten();
     let its = there.find(|its| its.extension == id);
     its.map(|its| its.from.clone()).unwrap_or_default()

@@ -120,7 +120,6 @@ struct ArtifactCardView {
     _view_sub: [Subscription; 2],
     is_shown: bool,
     shell_covered: bool,
-    shell_scrim: Option<String>,
     in_tab: bool,
     loading: bool,
     deleted: bool,
@@ -247,7 +246,6 @@ impl ArtifactCardView {
             _view_sub: [view_events, view_changed],
             is_shown: false,
             shell_covered: false,
-            shell_scrim: None,
             in_tab: args.in_tab,
             loading: false,
             deleted: false,
@@ -292,15 +290,7 @@ impl ArtifactCardView {
 
     fn sync_covered(&mut self, cx: &mut Context<Self>) {
         let covered = self.shell_covered || self.history_open || self.source_open;
-        let scrim = if self.shell_scrim.is_some() {
-            self.shell_scrim.clone()
-        } else if self.history_open || self.source_open {
-            Some(ui::shade_css(cx))
-        } else {
-            None
-        };
-        self.view
-            .update(cx, |v, cx| v.set_covered(covered, scrim, cx));
+        self.view.update(cx, |v, cx| v.set_covered(covered, cx));
     }
 
     fn sync_ext_glances(&mut self, cx: &mut Context<Self>) {
@@ -3184,10 +3174,9 @@ impl OpenCard for ArtifactCard {
         });
     }
 
-    fn set_covered(&mut self, is_covered: bool, scrim: Option<String>, cx: &mut App) {
+    fn set_covered(&mut self, is_covered: bool, cx: &mut App) {
         self.entity.update(cx, |view, cx| {
             view.shell_covered = is_covered;
-            view.shell_scrim = scrim;
             view.sync_covered(cx);
         });
     }

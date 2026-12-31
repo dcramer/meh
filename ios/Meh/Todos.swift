@@ -21,19 +21,10 @@ struct TodoRow: View {
 
     var body: some View {
         its
-            .alert("Remove this device?", isPresented: Binding(
-                get: { confirmRemove != nil },
-                set: { if !$0 { confirmRemove = nil } }
-            )) {
-                Button("Remove", role: .destructive) {
-                    if let action = confirmRemove {
-                        gateway.deviceAction(action)
-                    }
-                    confirmRemove = nil
+            .sheet(isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } })) {
+                RemoveDeviceDialog {
+                    if let confirmRemove { gateway.deviceAction(confirmRemove) }
                 }
-                Button("Cancel", role: .cancel) { confirmRemove = nil }
-            } message: {
-                Text("It will disconnect immediately. You can add it again later.")
             }
         if !proof.isEmpty {
             let bottom = isLast ? Rounded.card : 0

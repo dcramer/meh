@@ -23,7 +23,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -713,72 +712,43 @@ fun ArtifactPage(
     }
 
     if (showPinPromote && pinPromoteOptions.isNotEmpty()) {
-        AlertDialog(
-            onDismissRequest = { showPinPromote = false },
-            containerColor = look.pop,
-            titleContentColor = look.text,
-            textContentColor = look.quiet,
-            title = { Text("Move before pinning?", style = Type.control, color = look.text) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Thread artifacts stay inside one thread. Move “$title” first to pin it to the sidebar.",
-                        style = Type.note,
-                        color = look.quiet
-                    )
-                    for (opt in pinPromoteOptions) {
-                        TextButton(
-                            onClick = {
-                                showPinPromote = false
-                                gateway.artifact.manage(
-                                    "promote_and_pin",
-                                    scopeKind = opt.str("scope_kind"),
-                                    scopeId = opt.str("scope_id")
-                                )
-                            }
-                        ) {
-                            Text(opt.str("label"), color = look.text)
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showPinPromote = false }) {
-                    Text("Cancel", color = look.quiet)
+        DialogSheet(
+            "Move before pinning?", { showPinPromote = false },
+            footer = {
+                DialogButtons {
+                    DialogButton("Cancel", DialogWeight.Plain, Modifier.weight(1f)) { showPinPromote = false }
                 }
             }
-        )
+        ) {
+            Text(
+                "Thread artifacts stay inside one thread. Move “$title” first to pin it to the sidebar.",
+                style = Type.control,
+                color = look.quiet
+            )
+            for (opt in pinPromoteOptions) {
+                DialogButton(opt.str("label"), DialogWeight.Plain, Modifier.fillMaxWidth()) {
+                    showPinPromote = false
+                    gateway.artifact.manage(
+                        "promote_and_pin",
+                        scopeKind = opt.str("scope_kind"),
+                        scopeId = opt.str("scope_id")
+                    )
+                }
+            }
+        }
     }
 
     if (showDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            containerColor = look.pop,
-            titleContentColor = look.text,
-            textContentColor = look.quiet,
-            title = { Text("Delete “$title”?", style = Type.control, color = look.text) },
-            text = {
-                Text(
-                    "This artifact, its version history, and saved data are gone for good.",
-                    style = Type.note,
-                    color = look.quiet
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showDeleteConfirm = false
-                    gateway.artifact.deleteActive()
-                }) {
-                    Text("Delete artifact", color = look.failed)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Cancel", color = look.quiet)
-                }
-            }
-        )
+        ConfirmAction("Delete “$title”?", "Delete artifact", { showDeleteConfirm = false }, {
+            showDeleteConfirm = false
+            gateway.artifact.deleteActive()
+        }, removes = true) {
+            Text(
+                "This artifact, its version history, and saved data are gone for good.",
+                style = Type.control,
+                color = look.quiet
+            )
+        }
     }
 
     if (showRename) {
@@ -794,267 +764,188 @@ fun ArtifactPage(
         val verSchema = ver.optInt("state_schema_version", 1)
         val hasCheckpoint = ver.bool("has_checkpoint")
         val schemaDiffers = verSchema != currentSchemaVersion
-        AlertDialog(
-            onDismissRequest = { restoreCandidate = null },
-            containerColor = look.pop,
-            titleContentColor = look.text,
-            textContentColor = look.quiet,
-            title = { Text("Restore version $verNum?", style = Type.control, color = look.text) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        when {
-                            schemaDiffers && !hasCheckpoint ->
-                                "Version $verNum uses schema v$verSchema (current is v$currentSchemaVersion) and has no saved data checkpoint to restore."
-                            schemaDiffers ->
-                                "Saved data schema changed (v$verSchema → v$currentSchemaVersion), so code-only restore isn't safe."
-                            hasCheckpoint ->
-                                "Restore code from v$verNum (keeping your current saved data), or restore both code and saved data from its checkpoint."
-                            else ->
-                                "Restore code from v$verNum. Your current saved data stays as is."
-                        },
-                        style = Type.note,
-                        color = look.quiet
-                    )
-                    if (!schemaDiffers) {
-                        TextButton(onClick = {
-                            restoreCandidate = null
-                            gateway.artifact.manage("restore_version", version = verNum, expectedVersion = version)
-                        }) {
-                            Text("Restore code only", color = look.text)
-                        }
-                    }
-                    if (hasCheckpoint) {
-                        TextButton(onClick = {
-                            restoreCandidate = null
-                            gateway.artifact.manage(
-                                "restore_checkpoint",
-                                version = verNum,
-                                expectedVersion = version,
-                                expectedStateRev = currentStateRev
-                            )
-                        }) {
-                            Text("Restore code & data", color = look.text)
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { restoreCandidate = null }) {
-                    Text("Cancel", color = look.quiet)
+        DialogSheet(
+            "Restore version $verNum?", { restoreCandidate = null },
+            footer = {
+                DialogButtons {
+                    DialogButton("Cancel", DialogWeight.Plain, Modifier.weight(1f)) { restoreCandidate = null }
                 }
             }
-        )
+        ) {
+            Text(
+                when {
+                    schemaDiffers && !hasCheckpoint ->
+                        "Version $verNum uses schema v$verSchema (current is v$currentSchemaVersion) and has no saved data checkpoint to restore."
+                    schemaDiffers ->
+                        "Saved data schema changed (v$verSchema → v$currentSchemaVersion), so code-only restore isn't safe."
+                    hasCheckpoint ->
+                        "Restore code from v$verNum (keeping your current saved data), or restore both code and saved data from its checkpoint."
+                    else ->
+                        "Restore code from v$verNum. Your current saved data stays as is."
+                },
+                style = Type.control,
+                color = look.quiet
+            )
+            if (!schemaDiffers) {
+                DialogButton("Restore code only", DialogWeight.Plain, Modifier.fillMaxWidth()) {
+                    restoreCandidate = null
+                    gateway.artifact.manage("restore_version", version = verNum, expectedVersion = version)
+                }
+            }
+            if (hasCheckpoint) {
+                DialogButton("Restore code & data", DialogWeight.Plain, Modifier.fillMaxWidth()) {
+                    restoreCandidate = null
+                    gateway.artifact.manage(
+                        "restore_checkpoint",
+                        version = verNum,
+                        expectedVersion = version,
+                        expectedStateRev = currentStateRev
+                    )
+                }
+            }
+        }
     }
 
     if (showHistory) {
-        AlertDialog(
-            onDismissRequest = { showHistory = false },
-            containerColor = look.pop,
-            titleContentColor = look.text,
-            textContentColor = look.quiet,
-            title = { Text("Version history", style = Type.control, color = look.text) },
-            text = {
-                Column(
-                    Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    when {
-                        versionsLoading && versions.isEmpty() -> CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = look.quiet,
-                            strokeWidth = 2.dp
+        DialogSheet(
+            "Version history", { showHistory = false }, subtitle = title,
+            footer = {
+                DialogButtons {
+                    DialogButton("Close", DialogWeight.Plain, Modifier.weight(1f)) { showHistory = false }
+                }
+            }
+        ) {
+            when {
+                versionsLoading && versions.isEmpty() -> CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = look.quiet,
+                    strokeWidth = 2.dp
+                )
+                versionsError != null -> Text(versionsError, style = Type.note, color = look.failed)
+                versions.isEmpty() -> Text("No versions recorded yet.", style = Type.note, color = look.quiet)
+                else -> for (ver in versions) {
+                    val verNum = ver.optInt("version", 0)
+                    val isCurrent = verNum == version
+                    val note = ver.str("note")
+                    val meta = listOf(
+                        "schema v${ver.optInt("state_schema_version", 1)}",
+                        if (ver.bool("has_checkpoint")) "checkpoint" else "",
+                        ver.str("when")
+                    ).filter { it.isNotEmpty() }.joinToString(" · ")
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(Rounded.control))
+                            .background(look.raise)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            if (isCurrent) "v$verNum · Current" else "v$verNum",
+                            style = Type.control,
+                            color = look.text
                         )
-                        versionsError != null -> Text(versionsError, style = Type.note, color = look.failed)
-                        versions.isEmpty() -> Text("No versions recorded yet.", style = Type.note, color = look.quiet)
-                        else -> for (ver in versions) {
-                            val verNum = ver.optInt("version", 0)
-                            val isCurrent = verNum == version
-                            val note = ver.str("note")
-                            val meta = listOf(
-                                "schema v${ver.optInt("state_schema_version", 1)}",
-                                if (ver.bool("has_checkpoint")) "checkpoint" else "",
-                                ver.str("when")
-                            ).filter { it.isNotEmpty() }.joinToString(" · ")
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(look.raise)
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    if (isCurrent) "v$verNum · Current" else "v$verNum",
-                                    style = Type.control,
-                                    color = look.text
-                                )
-                                if (note.isNotEmpty()) {
-                                    Text(note, style = Type.note, color = look.text)
+                        if (note.isNotEmpty()) {
+                            Text(note, style = Type.note, color = look.text)
+                        }
+                        Text(meta, style = Type.note, color = look.quiet)
+                        if (!isCurrent) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                DialogButton("Preview", DialogWeight.Plain, Modifier.weight(1f)) {
+                                    showHistory = false
+                                    gateway.artifact.previewVersion(verNum)
                                 }
-                                Text(meta, style = Type.note, color = look.quiet)
-                                if (!isCurrent) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        TextButton(onClick = {
-                                            showHistory = false
-                                            gateway.artifact.previewVersion(verNum)
-                                        }) {
-                                            Text("Preview", color = look.text)
-                                        }
-                                        TextButton(onClick = {
-                                            showHistory = false
-                                            restoreCandidate = ver
-                                        }) {
-                                            Text("Restore…", color = look.text)
-                                        }
-                                    }
+                                DialogButton("Restore…", DialogWeight.Plain, Modifier.weight(1f)) {
+                                    showHistory = false
+                                    restoreCandidate = ver
                                 }
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showHistory = false }) {
-                    Text("Close", color = look.quiet)
-                }
             }
-        )
+        }
     }
 
     if (showSource) {
         val files = gateway.artifact.sourceFiles
         val active = files.firstOrNull { it.str("name") == selectedSourceFile } ?: files.firstOrNull()
-        AlertDialog(
-            onDismissRequest = { showSource = false },
-            containerColor = look.pop,
-            titleContentColor = look.text,
-            textContentColor = look.quiet,
-            title = { Text(active?.str("name") ?: "Source", style = Type.control, color = look.text) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (files.size > 1) {
-                        Row(
-                            Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            for (file in files) {
-                                val fname = file.str("name")
-                                TextButton(onClick = { selectedSourceFile = fname }) {
-                                    Text(fname, color = if (fname == active?.str("name")) look.text else look.quiet)
-                                }
-                            }
-                        }
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(look.ink)
-                            .verticalScroll(rememberScrollState())
-                            .padding(8.dp)
-                    ) {
-                        Text(
-                            active?.str("content").orEmpty().ifEmpty { "No source files loaded." },
-                            style = Type.note.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
-                            color = look.text
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                if (active != null) {
-                    val content = active.str("content")
-                    TextButton(
-                        enabled = content.length <= 200_000,
-                        onClick = {
+        DialogSheet(
+            active?.str("name") ?: "Source", { showSource = false }, subtitle = title,
+            footer = {
+                DialogButtons {
+                    DialogButton("Close", DialogWeight.Plain, Modifier.weight(1f)) { showSource = false }
+                    if (active != null) {
+                        val content = active.str("content")
+                        DialogButton("Copy", DialogWeight.Main, Modifier.weight(1f), content.length <= 200_000) {
                             runCatching {
                                 val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                 clip?.setPrimaryClip(ClipData.newPlainText(active.str("name"), content))
                             }
                         }
-                    ) {
-                        Text("Copy", color = look.text)
                     }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSource = false }) {
-                    Text("Close", color = look.quiet)
+            }
+        ) {
+            if (files.size > 1) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    for (file in files) {
+                        val fname = file.str("name")
+                        val weight = if (fname == active?.str("name")) DialogWeight.Plain else DialogWeight.Quiet
+                        DialogButton(fname, weight) { selectedSourceFile = fname }
+                    }
                 }
             }
-        )
+            Text(
+                active?.str("content").orEmpty().ifEmpty { "No source files loaded." },
+                Modifier.fillMaxWidth().background(look.ink, RoundedCornerShape(Rounded.control)).padding(12.dp),
+                style = Type.note.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
+                color = look.text
+            )
+        }
     }
 
     if (showExportDialog) {
-        AlertDialog(
-            onDismissRequest = { showExportDialog = false },
-            containerColor = look.pop,
-            titleContentColor = look.text,
-            textContentColor = look.quiet,
-            title = { Text("Export HTML", style = Type.control, color = look.text) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Exports a standalone HTML file with local assets inlined.",
-                        style = Type.note,
-                        color = look.quiet
+        ConfirmAction("Export HTML", "Export", { showExportDialog = false }, {
+            showExportDialog = false
+            gateway.artifact.exportHtml(exportIncludeState)
+        }) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Exports a standalone HTML file with local assets inlined.",
+                    style = Type.control,
+                    color = look.quiet
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = exportIncludeState,
+                        onCheckedChange = { exportIncludeState = it }
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = exportIncludeState,
-                            onCheckedChange = { exportIncludeState = it }
-                        )
-                        Text("Include current saved data", style = Type.control, color = look.text)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showExportDialog = false
-                    gateway.artifact.exportHtml(exportIncludeState)
-                }) {
-                    Text("Export", color = look.text)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showExportDialog = false }) {
-                    Text("Cancel", color = look.quiet)
+                    Text("Include current saved data", style = Type.control, color = look.text)
                 }
             }
-        )
+        }
     }
 
     openExtension?.let { ext ->
         ArtifactExtensionDialog(
             gateway = gateway,
             artifactId = artifactId,
+            artifactName = title,
             extensionId = ext.str("extension"),
+            icon = ext.str("icon").ifEmpty { "globe" },
             name = ext.str("name").ifEmpty { "Extension" },
             onDismiss = { openExtension = null }
         )
     }
 
     gateway.artifact.confirmation?.let { asked ->
-        AlertDialog(
-            onDismissRequest = { gateway.artifact.answer(asked, false) },
-            containerColor = look.pop,
-            titleContentColor = look.text,
-            textContentColor = look.quiet,
-            text = { Text(asked.str("question"), style = Type.control, color = look.text) },
-            confirmButton = {
-                TextButton(onClick = { gateway.artifact.answer(asked, true) }) {
-                    Text(asked.str("button").ifEmpty { "Open link" }, color = look.text)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { gateway.artifact.answer(asked, false) }) {
-                    Text("Cancel", color = look.quiet)
-                }
-            }
+        ConfirmAction(
+            asked.str("question"), asked.str("button").ifEmpty { "Open link" },
+            { gateway.artifact.answer(asked, false) }, { gateway.artifact.answer(asked, true) }
         )
     }
 }
@@ -1063,11 +954,12 @@ fun ArtifactPage(
 private fun ArtifactExtensionDialog(
     gateway: Gateway,
     artifactId: String,
+    artifactName: String,
     extensionId: String,
     name: String,
+    icon: String,
     onDismiss: () -> Unit
 ) {
-    val look = LocalLook.current
     val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var looking by remember(artifactId, extensionId) {
         mutableStateOf(Looking(Where(artifact = artifactId, extension = extensionId)))
@@ -1077,48 +969,19 @@ private fun ArtifactExtensionDialog(
     } else {
         null
     }
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = { stepBack?.invoke() ?: onDismiss() },
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    DialogSheet(
+        name, onDismiss, subtitle = artifactName, badge = icon, scrolls = false, back = stepBack
     ) {
-        androidx.activity.compose.BackHandler {
-            stepBack?.invoke() ?: onDismiss()
-        }
-        Column(Modifier.fillMaxSize().background(look.ink)) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (stepBack != null) {
-                    IconButton("chevron-left", "Back") { stepBack() }
-                }
-                Text(
-                    name,
-                    Modifier.weight(1f).padding(horizontal = 6.dp),
-                    style = Type.heading,
-                    color = look.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                TextButton(onClick = onDismiss) {
-                    Text("Close", style = Type.control, color = look.quiet)
-                }
-            }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(look.line))
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                LooksAt(
-                    gateway = gateway,
-                    looking = looking,
-                    pages = pages,
-                    change = { f -> looking = f(looking) },
-                    leave = onDismiss,
-                    back = stepBack,
-                    open = {}
-                ) { _, _, _ -> }
-            }
-        }
+        LooksAt(
+            gateway = gateway,
+            looking = looking,
+            pages = pages,
+            change = { f -> looking = f(looking) },
+            leave = onDismiss,
+            back = stepBack,
+            open = {},
+            isDialog = true
+        ) { _, _, _ -> }
     }
 }
 

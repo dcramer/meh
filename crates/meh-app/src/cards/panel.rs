@@ -1867,10 +1867,10 @@ impl OpenCard for PanelCard {
         })
     }
 
-    fn set_covered(&mut self, is_covered: bool, scrim: Option<String>, cx: &mut App) {
+    fn set_covered(&mut self, is_covered: bool, cx: &mut App) {
         if let Some((html, _)) = &self.entity.read(cx).html {
             let html = html.clone();
-            html.update(cx, |html, cx| html.set_covered(is_covered, scrim, cx));
+            html.update(cx, |html, cx| html.set_covered(is_covered, cx));
         }
     }
 

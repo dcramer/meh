@@ -9,7 +9,6 @@ use meh_client_mock::Scenario;
 use meh_link::api::views::Saw;
 use meh_proto::{
     artifact::{ArtifactKind, ArtifactScope, ArtifactSummary},
-    extension::{InstalledExtension, Package},
     id::ArtifactId,
     ui::View,
 };
@@ -18,37 +17,10 @@ use std::prelude::v1::test;
 
 const SHARE_EXTENSION: &str = "own:meh-public-artifacts";
 
-fn install_artifact_and_extension(shell: &mut Shell, cx: &mut Context<Shell>) -> ArtifactId {
+fn add_artifact(shell: &mut Shell, cx: &mut Context<Shell>) -> ArtifactId {
     let artifact = ArtifactId::made_at(1_700_000_000_000);
-    let manifest = json!({
-        "name": "meh-public-artifacts",
-        "extensions": {
-            "tools.meh": {
-                "api": 21,
-                "name": "Public Artifacts",
-                "icon": "globe",
-                "scopes": { "artifacts": true },
-                "artifact": {
-                    "name": "Share publicly",
-                    "icon": "globe"
-                }
-            }
-        }
-    });
-    let kept = InstalledExtension::without_files(&Package::new(manifest.to_string(), ""));
     shell.hub.update(cx, |hub, cx| {
         hub.board.index.beneath(|index| {
-            index
-                .state
-                .extensions
-                .insert(SHARE_EXTENSION.to_owned(), kept);
-            let mut views = index.state.views(&std::collections::BTreeMap::new());
-            for view in &mut views {
-                if view.extension == SHARE_EXTENSION {
-                    view.from = "mock".to_owned();
-                }
-            }
-            index.views = Some(views);
             index.artifacts.insert(
                 artifact,
                 ArtifactSummary {
@@ -97,9 +69,7 @@ fn artifact_extension_modal_occludes_webviews_runs_actions_and_dismisses() {
         };
 
         let artifact = window
-            .update(cx, |_, _, cx| {
-                shell.update(cx, install_artifact_and_extension)
-            })
+            .update(cx, |_, _, cx| shell.update(cx, add_artifact))
             .unwrap();
         draws(2, window, cx).await;
 

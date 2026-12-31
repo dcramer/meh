@@ -88,13 +88,13 @@ final class HtmlTests: PhoneTests {
         button("Cart page", in: phone).tap()
         let asks = button("Ask how far it is", in: phone)
         phone.shown(asks, "what a thread has").tap()
-        let question = phone.app.alerts.firstMatch
+        let question = phone.named("Dialog title")
         phone.see(question, "the question")
         phone.shoot("html-asks")
-        question.buttons["Cancel"].firstMatch.tap()
+        phone.tap("Cancel")
         phone.see(phone.page(saying: "It wasn't confirmed"), "what the page heard of a no")
         asks.tap()
-        phone.see(question.buttons["Continue"].firstMatch, "the question again").tap()
+        phone.tap("Continue")
         phone.gone(phone.page(saying: "It wasn't confirmed"), "the no, once it's done")
         phone.gone(question, "the question")
 
@@ -107,10 +107,10 @@ final class HtmlTests: PhoneTests {
 
     func testAQuestionOfAPageIsANoUnlessYouContinue() {
         let phone = opensPanel("Checks")
-        let (run, question) = (button("Run the action", in: phone), phone.app.alerts["Run it?"].firstMatch)
+        let (run, question) = (button("Run the action", in: phone), phone.app.staticTexts["Run it?"].firstMatch)
         for (number, name, says) in [(1, "Continue", "done"), (2, "Cancel", "It wasn't confirmed"), (3, "Continue", "done")] {
             phone.shown(run, "the action's button").tap()
-            phone.see(question.buttons[name].firstMatch, "the question").tap()
+            phone.tap(name)
             phone.see(phone.page(saying: "Action \(number): \(says)"), "the answer to \(name)")
             phone.gone(question, "the question")
         }
@@ -127,7 +127,8 @@ final class HtmlTests: PhoneTests {
         showsPanel("Checks", in: phone)
         Phone.never("the old question came back") { question.exists }
         run.tap()
-        phone.see(question.buttons["Continue"].firstMatch, "a new question").tap()
+        phone.see(question, "a new question")
+        phone.tap("Continue")
         phone.see(phone.page(saying: "Action 1: done"), "the new page's answer")
     }
 

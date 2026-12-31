@@ -45,6 +45,7 @@ struct LooksAt<Above: View>: View {
     var refresh: (@Sendable () async -> Void)? = nil
     let open: (String) -> Void
     var inset: CGFloat = 0
+    var isDialog = false
     @ViewBuilder let above: (LookStep, PanelLook?, OnPanel) -> Above
     @State private var last: Drawn?
     @State private var menu = PickMenu()
@@ -72,19 +73,21 @@ struct LooksAt<Above: View>: View {
                         PanelTrailBar(trail: trail, on: on)
                             .padding(.horizontal, max(inset, Layout.margin))
                             .frame(maxWidth: inset > 0 ? Layout.form : .infinity, alignment: .leading)
+                            .measuredInDialog()
                     }
                     content(drawn, on)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .frame(maxWidth: .infinity, maxHeight: isDialog && !isHtml ? nil : .infinity, alignment: .topLeading)
                         .opacity(drawn.look?.isOld == true ? 0.5 : 1)
                         .follows(drawn.look?.isOld == true, Motion.quick)
                         .padding(.horizontal, isHtml ? 0 : max(inset - Layout.margin, 0))
                         .frame(maxWidth: inset > 0 && !isHtml ? Layout.form : nil)
+                    if isDialog, let footer = drawn.look?.footer { PanelFooterView(on: on, footer: footer) }
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isDialog ? .top : .center)
         .accessibilityHidden(menu.pick != nil)
-        .overlay { OpenPick(menu: menu) }
+        .overlay { OpenPick(menu: menu, veilReach: isDialog ? 1000 : 0) }
         .modifier(AsksPanelQuestion(question: $question))
         .modifier(ConfirmsHtmlAction(isOnTop: isOnTop))
         .onChange(of: gateway.html.navigation) { _, navigation in
@@ -130,9 +133,23 @@ struct LooksAt<Above: View>: View {
     }
 
     @ViewBuilder
+    private func dialogContent(_ drawn: Drawn, _ on: OnPanel) -> some View {
+        if let look = drawn.look, let view = look.view {
+            PanelNodeView(on: on, node: view).id(drawn.at)
+        }
+        if let trouble = drawn.look?.trouble {
+            PanelFailure(words: trouble, again: again).padding(.top, drawn.look?.view == nil ? 0 : Layout.margin)
+        } else if drawn.look?.view == nil, drawn.look?.isLoading != false {
+            DialogLoading()
+        }
+    }
+
+    @ViewBuilder
     private func content(_ drawn: Drawn, _ on: OnPanel) -> some View {
-        if drawn.look?.html == true {
-            HtmlPage(html: gateway.html, isSeen: isOnTop && phase.isInFront)
+        if isDialog, drawn.look?.html != true {
+            DialogScroll { dialogContent(drawn, on) }
+        } else if drawn.look?.html == true {
+            HtmlPage(html: gateway.html, isSeen: isOnTop && phase.isInFront).fillsDialog()
         } else if let look = drawn.look, let trouble = look.trouble {
             VStack(alignment: .leading, spacing: 0) {
                 if let view = look.view { PanelNodeView(on: on, node: view).padding([.horizontal, .top], Layout.margin) }

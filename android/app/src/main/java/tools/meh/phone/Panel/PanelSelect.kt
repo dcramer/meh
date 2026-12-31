@@ -176,12 +176,13 @@ fun PanelPick(on: OnPanel, pick: JSONObject) {
 }
 
 @Composable
-fun WithPicks(menu: PickMenu, content: @Composable BoxScope.() -> Unit) {
-    Box(Modifier.fillMaxSize().onGloballyPositioned { menu.pane = it }) {
+fun WithPicks(menu: PickMenu, isDialog: Boolean = false, content: @Composable BoxScope.() -> Unit) {
+    val whole = if (isDialog) Modifier.fillMaxWidth() else Modifier.fillMaxSize()
+    Box(whole.onGloballyPositioned { menu.pane = it }) {
         val pick = menu.pick
         val isBehind = if (pick != null) Modifier.clearAndSetSemantics {} else Modifier
-        Box(isBehind.fillMaxSize(), content = content)
-        if (pick != null) OpenPick(menu, pick)
+        Box(isBehind.then(whole), content = content)
+        if (pick != null) Box(Modifier.matchParentSize()) { OpenPick(menu, pick) }
     }
 }
 

@@ -30,6 +30,11 @@ struct Found: Identifiable, Equatable, Sendable {
     }
 }
 
+private struct RenamedArtifact: Identifiable {
+    let id: String
+    let name: String
+}
+
 struct Sidebar: View {
     enum Form {
         case drawer
@@ -54,8 +59,7 @@ struct Sidebar: View {
     @FocusState private var searching: Bool
     @State private var found: [FoundGroup] = []
     @State private var showsReachability = false
-    @State private var renamingArtifact: (id: String, name: String)?
-    @State private var renameArtifactDraft = ""
+    @State private var renamingArtifact: RenamedArtifact?
     @State private var visibleFound: Set<String> = []
     @AppStorage("other_threads_open") private var otherThreadsOpen = false
     @AppStorage(FoldedSections.key) private var foldedSections = FoldedSections()
@@ -159,8 +163,7 @@ struct Sidebar: View {
                                             Button("Open") { go(.artifact(item.id, item.name)) }
                                             if gateway.canOperate {
                                                 Button("Rename") {
-                                                    renameArtifactDraft = item.name
-                                                    renamingArtifact = (item.id, item.name)
+                                                    renamingArtifact = RenamedArtifact(id: item.id, name: item.name)
                                                 }
                                             }
                                             Button("Unpin from sidebar") {
@@ -185,8 +188,7 @@ struct Sidebar: View {
                                         Button("Open") { go(.artifact(item.id, item.name)) }
                                         if gateway.canOperate {
                                             Button("Rename") {
-                                                renameArtifactDraft = item.name
-                                                renamingArtifact = (item.id, item.name)
+                                                renamingArtifact = RenamedArtifact(id: item.id, name: item.name)
                                             }
                                         }
                                         Button("Unpin from sidebar") {
@@ -261,28 +263,10 @@ struct Sidebar: View {
                 .presentationDetents([.height(scale.holds(290)), .medium])
                 .presentationDragIndicator(.visible)
         }
-        .alert(
-            "Rename this artifact",
-            isPresented: Binding(
-                get: { renamingArtifact != nil },
-                set: { if !$0 { renamingArtifact = nil } }
-            ),
-            presenting: renamingArtifact
-        ) { target in
-            TextField("Name", text: $renameArtifactDraft)
-            Button("Cancel", role: .cancel) { renamingArtifact = nil }
-            Button("Rename") {
-                let trimmed = renameArtifactDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty && trimmed != target.name.trimmingCharacters(in: .whitespacesAndNewlines) {
-                    gateway.artifact.rename(artifact: target.id, name: trimmed)
-                }
-                renamingArtifact = nil
+        .sheet(item: $renamingArtifact) { artifact in
+            NameDialog(title: "Rename this artifact", action: "Rename", label: "Name", initial: artifact.name) { name in
+                if name != artifact.name { gateway.artifact.rename(artifact: artifact.id, name: name) }
             }
-            .disabled(
-                renameArtifactDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || renameArtifactDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        == target.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
         }
     }
 
@@ -387,8 +371,7 @@ struct Sidebar: View {
                                 Button("Open") { go(.artifact(art.id, art.name)) }
                                 if gateway.canOperate {
                                     Button("Rename") {
-                                        renameArtifactDraft = art.name
-                                        renamingArtifact = (art.id, art.name)
+                                        renamingArtifact = RenamedArtifact(id: art.id, name: art.name)
                                     }
                                 }
                                 if art.isPinned || art.isPinnable {

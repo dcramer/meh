@@ -10,6 +10,7 @@ mod chart_marks;
 mod chips;
 mod code_boxes;
 mod composer;
+mod dialog;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod dock;
 mod draft_field;

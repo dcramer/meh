@@ -292,7 +292,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
         "remove" -> ConfirmAction("Remove $name?", "Remove profile", { dialog = null }, {
             gateway.ask("remove_profile", "profile" to id)
             back()
-        }) {
+        }, removes = true) {
             Text(profile.str("remove_summary"), style = Type.reading, color = look.quiet)
         }
     }

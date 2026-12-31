@@ -85,10 +85,11 @@ struct KeyPage: Codable, Equatable, Sendable {
     let isComing: Bool
 }
 
-private struct TurningOff {
+private struct TurningOff: Identifiable {
     let agent: String
     let asks: String
     let says: String
+    var id: String { agent }
 }
 
 struct KeyLimits: View {
@@ -135,17 +136,6 @@ struct KeySections: View {
                     ForEach(page.agents) { agent in
                         let isOn = agent.isOn ?? false
                         AgentRow(agent: agent, isOn: isOn) { turn(agent.harness, on: !isOn) }
-                            .confirmationDialog(
-                                turningOff.map { "\($0.asks) \($0.says)" } ?? "",
-                                isPresented: Binding(
-                                    get: { turningOff?.agent == agent.harness },
-                                    set: { if !$0 { turningOff = nil } }
-                                ),
-                                titleVisibility: .visible,
-                                presenting: turningOff
-                            ) { its in
-                                Button("Turn off", role: .destructive) { turn(its.agent, on: false, sure: true) }
-                            }
                     }
                 }
                 Button {
@@ -178,6 +168,9 @@ struct KeySections: View {
         .onDisappear { gateway.tell(["ask": "look_at_key", "key": NSNull()]) }
         .sheet(isPresented: $picking) {
             KeyModelsSheet(key: key, name: name) { picking = false }.coversToasts()
+        }
+        .sheet(item: $turningOff) { its in
+            ConfirmAction(title: its.asks, button: "Turn off", says: its.says) { turn(its.agent, on: false, sure: true) }
         }
     }
 

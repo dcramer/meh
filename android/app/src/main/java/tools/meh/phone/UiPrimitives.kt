@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.os.SystemClock
 import android.util.Base64
 import android.util.LruCache
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -691,6 +692,8 @@ internal fun Sheet(
     large: Boolean = false,
     handle: Boolean = true,
     hasPages: Boolean = false,
+    fits: Boolean = false,
+    back: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val look = LocalLook.current
@@ -703,19 +706,20 @@ internal fun Sheet(
     }
     ModalBottomSheet(
         onDismissRequest = dismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = large),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = large || fits),
         shape = RoundedCornerShape(topStart = Rounded.popup, topEnd = Rounded.popup),
         containerColor = if (large) look.ink else look.pop,
         contentColor = look.text,
         scrimColor = look.deep.copy(alpha = if (look.isDark) 0.6f else 0.4f),
         tonalElevation = 0.dp,
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !hasPages),
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !hasPages && back == null),
         dragHandle = if (!handle) null else ({
             Spacer(Modifier.padding(vertical = 10.dp).size(36.dp, 4.dp).background(look.bar, CircleShape))
         })
     ) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.bars(look) }
+        BackHandler(back != null) { back?.invoke() }
         content()
     }
 }

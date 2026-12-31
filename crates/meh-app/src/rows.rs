@@ -240,6 +240,9 @@ impl Row {
                 div()
                     .relative()
                     .min_w_0()
+                    .when(self.title_mono && self.stays_on_one_line, |name| {
+                        name.truncate()
+                    })
                     .child(self.name.clone())
                     .children(ui_inspector::room(self.name.clone())),
             )

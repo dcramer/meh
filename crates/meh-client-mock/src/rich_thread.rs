@@ -1,11 +1,12 @@
 use super::{
+    artifact,
     fixtures::{CHART_SVG, MINUTE},
     folder, screen,
 };
 use meh_proto::{
     content::{Block, Data, Looks},
     event::{EventKind, Step, StepKind, StepStatus, TurnEnd, Usage},
-    id::{DeviceId, MessageId},
+    id::{ArtifactId, DeviceId, MessageId},
 };
 
 pub const TITLE: &str = "Renew sessions before they end";
@@ -83,7 +84,7 @@ fn turns() -> Vec<(&'static str, Vec<Block>, &'static str)> {
     ]
 }
 
-pub fn events(app: DeviceId, start_ms: u64) -> Vec<(u64, EventKind)> {
+pub fn events(app: DeviceId, artifact: ArtifactId, start_ms: u64) -> Vec<(u64, EventKind)> {
     let mut all = vec![];
     for (turn, (asks, shows, says)) in (0..).zip(turns()) {
         let at = start_ms + turn * 10 * MINUTE;
@@ -117,6 +118,9 @@ pub fn events(app: DeviceId, start_ms: u64) -> Vec<(u64, EventKind)> {
                 mcp: None,
             };
             then(1, EventKind::Step(edit));
+        }
+        if turn == 0 {
+            then(1, artifact::created(artifact));
         }
         for block in shows {
             let (content, by) = (vec![block], "show".to_owned());

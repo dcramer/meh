@@ -28,7 +28,7 @@ struct PanelButtonsView: View {
                     FieldWithButton(on: on, button: run.buttons[0], field: field).id(field.initial)
                 } else if isWide {
                     ForEach(Array(run.buttons.enumerated()), id: \.offset) { _, button in
-                        PanelButtonView(on: on, button: button, isWide: true)
+                        PanelButtonView(on: on, button: button, place: .column)
                     }
                 } else {
                     Wrapping(gap: 10) {
@@ -92,6 +92,17 @@ private struct FieldWithButton: View {
 }
 
 private extension PanelButton {
+    var weight: DialogWeight {
+        switch (danger, primary, quiet) {
+        case (true, true, _): .danger
+        case (true, false, true): .quietDanger
+        case (true, false, false): .subtleDanger
+        case (false, true, _): .main
+        case (false, false, true): .quiet
+        case (false, false, false): .plain
+        }
+    }
+
     @MainActor func press(
         _ on: OnPanel,
         typed: String?,
@@ -110,9 +121,11 @@ private extension PanelButton {
 }
 
 struct PanelButtonView: View {
+    enum Place { case beside, column, footer, menu }
+
     let on: OnPanel
     let button: PanelButton
-    var isWide = false
+    var place = Place.beside
     var typed: String?
     var taken: @MainActor () -> Void = {}
     var failed: (@MainActor (String) -> Void)? = nil
@@ -123,44 +136,44 @@ struct PanelButtonView: View {
     private var isLocal: Bool { button.link != nil || button.copy != nil || button.prompt != nil || button.destination != nil }
 
     var body: some View {
+        drawn
+            .disabled(!isLocal && gateway.looks.clicking == on.place)
+            .allowsHitTesting(isLocal || !on.waits)
+    }
+
+    @ViewBuilder
+    private var drawn: some View {
+        switch place {
+        case .footer: DialogButton(words: button.label, weight: button.weight == .quietDanger ? .subtleDanger : button.weight, action: press)
+        case .menu: Button(button.label, role: button.danger ? .destructive : nil, action: press).named(button.label)
+        case .beside, .column:
+            if let icon = button.icon {
+                IconButton(icon: icon, name: button.label, action: press)
+            } else {
+                worded(isWide: place == .column)
+            }
+        }
+    }
+
+    private func worded(isWide: Bool) -> some View {
         Button(action: press) {
             Text(button.label)
                 .multilineTextAlignment(.center)
                 .lineLimitIfUsual()
-                .font(.sans(Size.control, fontWeight))
-                .foregroundStyle(foreground)
+                .font(.sans(Size.control, fontWeight(isWide: isWide)))
+                .foregroundStyle(button.weight.ink(look))
                 .padding(.horizontal, 14)
                 .frame(maxWidth: isWide ? .infinity : nil)
                 .holdsText()
-                .background(background, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .background(button.weight.ground(look), in: RoundedRectangle(cornerRadius: Rounded.control))
         }
         .buttonStyle(Press(whenOff: 0.5))
         .named(button.label)
-        .disabled(!isLocal && gateway.looks.clicking == on.place)
-        .allowsHitTesting(isLocal || !on.waits)
     }
 
-    private var fontWeight: Font.Weight {
+    private func fontWeight(isWide: Bool) -> Font.Weight {
         if button.primary { return isWide ? .semibold : .medium }
-        if button.danger { return .medium }
-        return .regular
-    }
-
-    private var foreground: Color {
-        if button.danger && button.primary { return look.ink }
-        if button.danger { return look.failed }
-        if button.primary { return look.ink }
-        if button.quiet { return look.quiet }
-        return look.text
-    }
-
-    private var background: Color {
-        if button.danger && button.primary { return look.failed }
-        if button.danger && button.quiet { return .clear }
-        if button.danger { return look.failed.opacity(0.11) }
-        if button.primary { return look.text }
-        if button.quiet { return .clear }
-        return look.raise2
+        return button.danger ? .medium : .regular
     }
 
     private func press() {
@@ -179,19 +192,57 @@ struct PanelButtonView: View {
     }
 }
 
+struct PanelFooterView: View {
+    let on: OnPanel
+    let footer: PanelFooter
+
+    private var isApartBelow: Bool { footer.buttons.count > 1 }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            SideBySide(spacing: 8) {
+                if !footer.more.isEmpty { more }
+                if !isApartBelow { apart }
+                ForEach(Array(footer.buttons.enumerated()), id: \.offset) { _, button in
+                    PanelButtonView(on: on, button: button, place: .footer)
+                }
+            }
+            if isApartBelow { apart }
+        }
+        .padding([.horizontal, .top], Layout.margin)
+        .measuredInDialog()
+    }
+
+    private var more: some View {
+        Menu {
+            ForEach(Array(footer.more.enumerated()), id: \.offset) { _, button in
+                PanelButtonView(on: on, button: button, place: .menu)
+            }
+        } label: {
+            DialogButtonLabel(words: "More…", weight: .quiet, isWide: false)
+        }
+        .menuIndicator(.hidden)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .named("More…")
+    }
+
+    @ViewBuilder
+    private var apart: some View {
+        if let apart = footer.apart { PanelButtonView(on: on, button: apart, place: .footer) }
+    }
+}
+
 struct AsksPanelQuestion: ViewModifier {
     @Binding var question: PanelQuestion?
     @Environment(Gateway.self) private var gateway
 
     func body(content: Content) -> some View {
-        let isAsking = Binding(get: { question != nil }, set: { if !$0 { question = nil } })
-        content
-            .alert(question?.words ?? "", isPresented: isAsking, presenting: question) { asked in
-                Button(asked.button, role: asked.danger ? .destructive : nil) {
-                    asked.click.goes(through: gateway, taken: asked.taken, failed: asked.failed)
-                }
-                Button("Cancel", role: .cancel) {}
+        content.sheet(item: $question) { asked in
+            ConfirmAction(title: asked.words, button: asked.button, removes: asked.danger) {
+                asked.click.goes(through: gateway, taken: asked.taken, failed: asked.failed)
             }
+        }
     }
 }
 

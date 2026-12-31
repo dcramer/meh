@@ -1,20 +1,13 @@
 use crate::{
-    SubmitDialog,
-    overlays::{
-        Dialog, Overlay, Then, centred, confirmation::Confirmation, confirmation_says, dialog_body,
-        scroll_bar,
-    },
+    dialog::{self, DialogFrame, DialogSize, Header, scroll_bar},
+    overlays::{Dialog, Overlay, Then, confirmation::Confirmation, confirmation_says},
     question,
     shell::Shell,
     theme::{button_ground, button_pointed_at, faint_ground, look},
     ui::{self, Ring as _, Weight},
     ui_inspector::{self, Named as _},
 };
-use gpui_kit::{
-    component::{FocusTrapElement as _, text::TextViewState},
-    prelude::FluentBuilder as _,
-    *,
-};
+use gpui_kit::{component::text::TextViewState, prelude::FluentBuilder as _, *};
 use meh_client::actions::InWords as _;
 use meh_client::link::Link;
 use meh_client::skills::details::{
@@ -30,11 +23,6 @@ use std::collections::BTreeMap;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
-const WIDTH: Pixels = px(980.);
-const BESIDE: Pixels = px(48.);
-const ABOVE: Pixels = px(48.);
-const BELOW: Pixels = px(48.);
-const TALL: Pixels = px(900.);
 const FILES: Pixels = px(210.);
 const LEAST_TEXT: Pixels = px(110.);
 const BESIDE_THE_BAR: Pixels = px(14.);
@@ -135,7 +123,7 @@ impl SkillDialog {
         let its = question::above_a_skill(question, cx).flex_none();
         let its = its.into_any_element();
         let all: Vec<_> = about.into_iter().chain([its]).collect();
-        let body = dialog_body("above-skill", all, &self.above, cx);
+        let body = dialog::scrolls("above-skill", px(10.), all, &self.above, cx);
         Some(body.flex_grow(0.).into_any_element())
     }
 }
@@ -412,7 +400,6 @@ impl Shell {
             dialog.confirmation.is_drawn();
         }
         let look = look(cx);
-        let seen = window.viewport_size();
         let has_a_switch = matches!(dialog.asks, None | Some(Asks::ApproveNewer));
         let switch = has_a_switch
             .then(|| self.switch_of_open_skill(dialog, cx))
@@ -426,20 +413,14 @@ impl Shell {
                 move |shell, _, window, cx| shell.begin_thread(project, &words, window, cx),
             ))
         });
-        let name = div()
-            .truncate()
-            .text_size(px(15.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(dialog.of.name().to_owned());
-        let head = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(12.))
-            .child(div().flex_1().min_w_0().child(name).children(path))
-            .children(edit)
-            .children(switch)
-            .child(close);
+        let name = dialog.of.name().to_owned();
+        let header = Header::new(dialog::title(
+            div().min_w_0().truncate().child(name.clone()),
+        ))
+        .subtitle(path)
+        .end(edit)
+        .end(switch)
+        .end(Some(close));
         let inside = match &dialog.whole {
             Some(whole) => self.inside_of_skill(dialog, whole, cx),
             None => {
@@ -459,32 +440,27 @@ impl Shell {
                     .child(reading)
             }
         };
-        let box_ = ui::popup(cx)
-            .focus_trap("over", &self.list_focus)
-            .key_context("List Dialog")
-            .role(Role::Dialog)
-            .aria_label(dialog.of.name().to_owned())
-            .on_action(cx.listener(|shell, _: &SubmitDialog, window, cx| {
+        let footer = dialog.asks;
+        let footer = footer.map(|asks| self.buttons_of_skill(dialog, asks, cx));
+        let says = confirmation_says(&dialog.confirmation, cx);
+        DialogFrame::new("over", name, DialogSize::Reader, header)
+            .body([inside.into_any_element()].into_iter().chain(says))
+            .footer(footer)
+            .takes_list_keys()
+            .on_submit(cx.listener(|shell, _, window, cx| {
                 shell.submit_overlay_dialog(window, cx);
             }))
-            .w(WIDTH.min(seen.width - BESIDE))
-            .h(TALL.min(seen.height - ABOVE - BELOW))
-            .p(px(18.))
-            .gap(px(8.))
-            .text_color(look.text)
-            .child(head)
-            .child(inside)
-            .children(confirmation_says(&dialog.confirmation, cx))
-            .children(
-                dialog
-                    .asks
-                    .map(|asks| self.buttons_of_skill(dialog, asks, cx)),
+            .on_leave(cx.listener(|shell, _, window, cx| {
+                shell.dismiss_once_read(window, cx);
+            }))
+            .moves_window(&self.grip)
+            .render(
+                &self.list_focus,
+                Some(("skill", dialog.confirmation.opened).into()),
+                &self.holes,
+                window,
+                cx,
             )
-            .on_mouse_down_out(
-                cx.listener(|shell, _, window, cx| shell.dismiss_once_read(window, cx)),
-            );
-        let box_ = ui::float(box_, ("skill", dialog.confirmation.opened), &self.holes, cx);
-        ui::shade(cx).child(centred(ABOVE, box_)).into_any_element()
     }
 
     fn inside_of_skill(
@@ -733,13 +709,7 @@ impl Shell {
                 .children(ui::working(its.waits, Weight::Main, cx))
                 .on_click(cx.listener(|shell, _, window, cx| shell.turn_open_skill_on(window, cx)))
         });
-        div()
-            .flex()
-            .flex_none()
-            .justify_end()
-            .gap(px(8.))
-            .pt(px(8.))
-            .child(leave)
-            .children(turn)
+        let buttons = [leave].into_iter().chain(turn);
+        dialog::footer(None, buttons.map(IntoElement::into_any_element))
     }
 }

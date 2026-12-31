@@ -1,6 +1,6 @@
 use super::{
     charts, code,
-    host::{ShellViewHost, ViewHost},
+    host::{ClickFn, ShellViewHost, ViewHost},
     overview::{added_and_removed, clickable},
     project_pages::WIDEST_TEXT,
     prompts::{self, Typed},
@@ -21,7 +21,7 @@ use meh_client::{
     views::{
         Leads, SelectControl, To,
         charts::{TimingBar, waterfall_bar, waterfall_ticks},
-        leads_to,
+        icon_beside_address, leads_to,
     },
 };
 use meh_link::thread_search;
@@ -273,6 +273,23 @@ pub(crate) fn find_field<H: ViewHost>(
     field
 }
 
+pub(crate) fn click_of_button<H: ViewHost>(host: &H, button: &Button) -> ClickFn {
+    match &button.does {
+        Does::Link(url) => host.on_open_link(url.clone()),
+        Does::Copy(text) => host.on_copy(text.clone()),
+        Does::Prompt(prompt) => host.on_open_prompt(prompt.clone()),
+        Does::Destination(dest) => host.on_open_destination(dest.clone()),
+        Does::Action(action) => host.on_act(
+            action.clone(),
+            button.confirm.clone(),
+            button.danger,
+            button.label.clone(),
+            host.view_now(),
+        ),
+        Does::Unknown => Box::new(|_: &ClickEvent, _: &mut Window, _: &mut App| {}),
+    }
+}
+
 pub(crate) fn render_view_button<H: ViewHost>(
     host: &H,
     button: &Button,
@@ -290,22 +307,8 @@ pub(crate) fn render_view_button<H: ViewHost>(
     } else {
         Weight::Plain
     };
-    let clicked = host.view_now();
     let waits = host.waits_in_view(cx);
-    let click = match &button.does {
-        Does::Link(url) => host.on_open_link(url.clone()),
-        Does::Copy(text) => host.on_copy(text.clone()),
-        Does::Prompt(prompt) => host.on_open_prompt(prompt.clone()),
-        Does::Destination(dest) => host.on_open_destination(dest.clone()),
-        Does::Action(action) => host.on_act(
-            action.clone(),
-            button.confirm.clone(),
-            button.danger,
-            button.label.clone(),
-            clicked,
-        ),
-        Does::Unknown => Box::new(|_: &ClickEvent, _: &mut Window, _: &mut App| {}),
-    };
+    let click = click_of_button(host, button);
     let quiet_text = look(cx).quiet;
     ui::button(
         SharedString::from(format!("does-{key}")),
@@ -562,6 +565,22 @@ fn render_copy_field<H: ViewHost>(
             .into_any_element(),
         None => well.into_any_element(),
     }
+}
+
+fn render_row_button<H: ViewHost>(
+    host: &H,
+    row: &Row,
+    button: &Button,
+    key: String,
+    cx: &App,
+) -> Stateful<Div> {
+    let Some(icon) = icon_beside_address(row, button) else {
+        return render_view_button(host, button, key, cx);
+    };
+    let click = click_of_button(host, button);
+    let id = SharedString::from(format!("does-{key}"));
+    ui::icon_button(id, icon, button.label.clone(), &host.holes(), cx)
+        .on_click(move |event, window, cx| click(event, window, cx))
 }
 
 fn render_as_a_row<H: ViewHost>(
@@ -1079,19 +1098,18 @@ fn render_told_row<H: ViewHost>(
     let icon = row.icon.filter(|_| row.thread.is_none());
     let icon = icon.map(|icon| icon_of(host, icon, cx));
     let dot = tone_dot(row.tone, &look);
-    let buttons =
-        (!row.buttons.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .min_w_0()
-                .max_w_full()
-                .gap(px(6.))
-                .children(row.buttons.iter().enumerate().map(|(at, button)| {
-                    render_view_button(host, button, format!("{key}.b{at}"), cx)
-                }))
-        });
+    let buttons = (!row.buttons.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .min_w_0()
+            .max_w_full()
+            .gap(px(6.))
+            .children(row.buttons.iter().enumerate().map(|(at, button)| {
+                render_row_button(host, row, button, format!("{key}.b{at}"), cx)
+            }))
+    });
     let holes = host.holes();
     let counts = row.counts.map(|(added, removed)| {
         div()
@@ -1119,6 +1137,10 @@ fn render_told_row<H: ViewHost>(
         .show_some(says)
         .a_thing()
         .others_open(others_open);
+    let is_address = |button| icon_beside_address(row, button).is_some();
+    if row.buttons.iter().any(is_address) {
+        its = its.on_one_line();
+    }
     if let Some(buttons) = buttons {
         its = its.control(buttons);
     }
@@ -1150,11 +1172,9 @@ fn buttons_of_row<H: ViewHost>(host: &H, row: &Row, key: &str, cx: &App) -> Opti
             .gap(px(6.))
             .pt(px(4.))
             .pb(px(8.))
-            .children(
-                row.buttons.iter().enumerate().map(|(at, button)| {
-                    render_view_button(host, button, format!("{key}.b{at}"), cx)
-                }),
-            )
+            .children(row.buttons.iter().enumerate().map(|(at, button)| {
+                render_row_button(host, row, button, format!("{key}.b{at}"), cx)
+            }))
     })
 }
 

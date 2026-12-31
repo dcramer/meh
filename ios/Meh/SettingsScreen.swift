@@ -129,12 +129,11 @@ struct SettingsScreen: View {
                     .buttonStyle(Press())
                     .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                     .named("Unpair this \(Platform.device)")
-                    .confirmationDialog(
-                        "Unpair this \(Platform.device)? \(whatUnpairingDoes)",
-                        isPresented: $unpairing,
-                        titleVisibility: .visible
-                    ) {
-                        Button("Unpair this \(Platform.device)", role: .destructive) {
+                    .sheet(isPresented: $unpairing) {
+                        ConfirmAction(
+                            title: "Unpair this \(Platform.device)?", button: "Unpair this \(Platform.device)",
+                            says: whatUnpairingDoes
+                        ) {
                             trouble = nil
                             Task {
                                 do {
@@ -304,7 +303,6 @@ struct DeviceScreen: View {
     let back: () -> Void
     let openThread: (String) -> Void
     @State private var renaming = false
-    @State private var newName = ""
     @State private var removing = false
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
@@ -327,10 +325,7 @@ struct DeviceScreen: View {
                     if canRename || canManage {
                         Menu {
                             if canRename {
-                                Button("Rename") {
-                                    newName = device.name
-                                    renaming = true
-                                }
+                                Button("Rename") { renaming = true }
                             }
                             if canManage {
                                 if device.suspended == true {
@@ -354,22 +349,13 @@ struct DeviceScreen: View {
                         .named("More")
                     }
                 }
-                .alert("Rename device", isPresented: $renaming) {
-                    TextField("Name", text: $newName)
-                    Button("Cancel", role: .cancel) {}
-                    Button("Rename") {
-                        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty {
-                            gateway.renameDevice(device.id, name: trimmed)
-                        }
+                .sheet(isPresented: $renaming) {
+                    NameDialog(title: "Rename device", action: "Rename", label: "Name", initial: device.name) {
+                        gateway.renameDevice(device.id, name: $0)
                     }
                 }
-                .confirmationDialog(
-                    "Remove \(device.name)? It will disconnect immediately. You can add it again later.",
-                    isPresented: $removing,
-                    titleVisibility: .visible
-                ) {
-                    Button("Remove device", role: .destructive) {
+                .sheet(isPresented: $removing) {
+                    RemoveDeviceDialog(name: device.name) {
                         gateway.removeDevice(device.id)
                         back()
                     }
@@ -803,19 +789,10 @@ private struct NeedRow: View {
                 }
             }
         }
-        .alert("Remove this device?", isPresented: Binding(
-            get: { confirmRemove != nil },
-            set: { if !$0 { confirmRemove = nil } }
-        )) {
-            Button("Remove", role: .destructive) {
-                if let action = confirmRemove {
-                    gateway.deviceAction(action)
-                }
-                confirmRemove = nil
+        .sheet(isPresented: Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } })) {
+            RemoveDeviceDialog {
+                if let confirmRemove { gateway.deviceAction(confirmRemove) }
             }
-            Button("Cancel", role: .cancel) { confirmRemove = nil }
-        } message: {
-            Text("It will disconnect immediately. You can add it again later.")
         }
     }
 }

@@ -220,11 +220,11 @@ impl ArtifactView {
         }
     }
 
-    pub fn set_covered(&mut self, is_covered: bool, scrim: Option<String>, cx: &mut Context<Self>) {
+    pub fn set_covered(&mut self, is_covered: bool, cx: &mut Context<Self>) {
         if let Some(mounted) = &self.mounted {
-            mounted.frame.update(cx, |frame, _| {
-                frame.host.set_covered_with_scrim(is_covered, scrim)
-            });
+            mounted
+                .frame
+                .update(cx, |frame, _| frame.host.set_covered(is_covered));
         }
     }
 

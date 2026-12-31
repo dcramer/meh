@@ -4,11 +4,11 @@ pub mod devices;
 mod permission;
 
 use crate::{
-    SubmitDialog,
     automations::form::AutomationForm,
+    dialog::{self, BadgeTone, DialogFrame, DialogSize, Header, scroll_bar},
     icon_tiles, keys, notifications,
     picker::{self, Picking},
-    question::{BadgeTone, DrawnQuestion, dialog_badge},
+    question::DrawnQuestion,
     quick_open::{self, Search},
     rows::needs_you,
     settings::{habitat::HabitatOf, themes},
@@ -21,10 +21,7 @@ use crate::{
 };
 use confirmation::Confirmation;
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::component::{
-    FocusTrapElement as _,
-    scroll::{Scrollbar, ScrollbarMode},
-};
+use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
 use meh_client::actions::{Act, NotDone};
@@ -384,9 +381,6 @@ const FEWEST_ROWS: Pixels = px(45.);
 const BESIDE_ROWS: Pixels = px(5.);
 const AROUND_SEARCH: Pixels = px(147.);
 const FEW_TALL_ROWS: Pixels = px(286.);
-const AROUND_A_DIALOG: Pixels = px(16.);
-const TALLEST_DIALOG: Pixels = px(640.);
-const MOST_TROUBLE: Pixels = px(66.);
 const OPENS_AFTER: Duration = Duration::from_millis(80);
 const WAITS_ON_THE_WAY_IN: Duration = Duration::from_millis(250);
 
@@ -2159,23 +2153,17 @@ impl Shell {
     ) -> AnyElement {
         let its = &dialog.confirmation;
         its.is_drawn();
-        let look = look(cx);
         let connect_step = its.review.as_ref().and_then(|review| review.connect_step());
         let is_automation = dialog.automation_form.is_some();
-        let max_width = (window.viewport_size().width - px(32.)).max(px(280.));
-        let width = if is_automation || dialog.extra_action.is_some() {
-            px(480.)
-        } else if connect_step.is_some() || dialog.question.is_some() || its.is_review() {
-            px(440.)
+        let size = if is_automation
+            || dialog.extra_action.is_some()
+            || connect_step.is_some()
+            || dialog.question.is_some()
+            || its.is_review()
+        {
+            DialogSize::Form
         } else {
-            px(400.)
-        }
-        .min(max_width);
-        let height = window.viewport_size().height;
-        let top = if is_automation {
-            px(120.).min((height - px(460.)).max(AROUND_A_DIALOG))
-        } else {
-            px(120.)
+            DialogSize::Question
         };
         let signing_in_owner = connect_step.and_then(|step| match step {
             permission::ConnectStep::SignIn { whose, .. }
@@ -2186,61 +2174,17 @@ impl Shell {
             _ => None,
         });
         let (header, caution, body, agree) = if let Some(step) = connect_step {
-            let title = step.title();
-            let subtitle = step.subtitle();
-            let head_text = div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .text_size(px(16.))
-                        .line_height(px(22.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(look.text)
-                        .child(title),
-                )
-                .child(
-                    ui::quiet(subtitle, cx)
-                        .text_size(px(13.))
-                        .line_height(px(19.)),
-                );
-            let header = div()
-                .flex()
-                .flex_none()
-                .items_start()
-                .gap(px(12.))
-                .child(dialog_badge(
-                    meh_client::icons::SIGN_IN,
-                    BadgeTone::Plain,
-                    cx,
-                ))
-                .child(head_text);
+            let badge = dialog::badge(meh_client::icons::SIGN_IN, BadgeTone::Plain, cx);
+            let header = Header::new(dialog::title(step.title()))
+                .badge(Some(badge))
+                .subtitle(Some(dialog::subtitle(step.subtitle(), cx)));
             let body = self.render_connect_step(its, step, cx);
             let agree = signing_in_owner.is_none().then(|| step.button().to_owned());
             (header, None, body, agree)
         } else if let Some(form) = &dialog.automation_form {
-            let title_text = dialog.title.clone();
-            let header = div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .children(dialog.automation_kicker.as_ref().map(|kicker| {
-                    div()
-                        .text_size(px(12.))
-                        .text_color(look.quiet)
-                        .child(kicker.clone())
-                }))
-                .child(
-                    div()
-                        .text_size(px(16.))
-                        .line_height(px(22.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(look.text)
-                        .child(title_text),
-                );
+            let kicker = dialog.automation_kicker.clone();
+            let header = Header::new(dialog::title(dialog.title.clone()))
+                .subtitle(kicker.map(|kicker| dialog::subtitle(kicker, cx)));
             let button = if its.is_review() {
                 dialog
                     .question
@@ -2276,28 +2220,10 @@ impl Shell {
                 }
             };
             let badge = badge.or_else(|| dialog.removes.then_some(("trash", BadgeTone::Danger)));
-            let head_text = div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .flex_col()
-                .gap(px(2.))
-                .child(heading)
-                .children(text);
-            let head_row = div()
-                .flex()
-                .flex_none()
-                .items_start()
-                .gap(px(12.))
-                .children(badge.map(|(icon, tone)| dialog_badge(icon, tone, cx)))
-                .child(head_text);
-            let header = div()
-                .flex()
-                .flex_none()
-                .flex_col()
-                .gap(px(10.))
-                .child(head_row)
-                .children(provenance);
+            let header = Header::new(heading)
+                .badge(badge.map(|(icon, tone)| dialog::badge(icon, tone, cx)))
+                .subtitle(text)
+                .below(provenance);
             let commands = dialog.commands.iter().map(|(label, command)| {
                 div()
                     .flex()
@@ -2321,60 +2247,22 @@ impl Shell {
                 .as_ref()
                 .is_none_or(|review| review.connect_is_ready(self, cx));
         let is_automation_review = is_automation && its.is_review();
-        let has_middle = !body.is_empty()
-            || dialog.field.is_some()
-            || dialog.option.is_some()
-            || its.trouble.is_some()
-            || its.review.as_ref().and_then(|it| it.says(cx)).is_some();
-        let footer_bg = look.pop.blend(look.ink.opacity(0.45));
-        let box_ = ui::popup(cx)
-            .focus_trap("over", &self.list_focus)
-            .key_context("List Dialog")
-            .role(Role::Dialog)
-            .aria_label(dialog.title.clone())
-            .on_action(cx.listener(|shell, _: &SubmitDialog, window, cx| {
-                shell.submit_overlay_dialog(window, cx);
-            }))
-            .w(width)
-            .p_0()
-            .overflow_hidden()
-            .max_h(tallest_dialog(top, height))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .flex_col()
-                    .px(px(20.))
-                    .pt(px(18.))
-                    .pb(px(14.))
-                    .child(header),
-            )
-            .when_some(caution, |popup, caution| {
-                popup.child(div().flex_none().px(px(20.)).pb(px(12.)).child(caution))
-            })
-            .when(has_middle, |popup| {
-                popup.child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_h_0()
-                        .flex_col()
-                        .gap(px(10.))
-                        .px(px(20.))
-                        .pb(px(16.))
-                        .when(!body.is_empty(), |section| {
-                            section.child(dialog_body("details", body, &dialog.scroll, cx))
-                        })
-                        .when_some(dialog.field.as_ref(), |section, field| {
-                            let input = ui::input(field).disabled(its.waits);
-                            let field = ui_inspector::field(dialog.title.clone(), input);
-                            section.child(field.flex_none())
-                        })
-                        .children(dialog.option.as_ref().map(|option| option.render(cx)))
-                        .children(confirmation_says(its, cx)),
-                )
-            })
-            .child({
+        let details = (!body.is_empty())
+            .then(|| dialog::scrolls("details", px(10.), body, &dialog.scroll, cx));
+        let field = dialog.field.as_ref().map(|field| {
+            let input = ui::input(field).disabled(its.waits);
+            ui_inspector::field(dialog.title.clone(), input).flex_none()
+        });
+        let option = dialog.option.as_ref().map(|option| option.render(cx));
+        let body = caution
+            .map(IntoElement::into_any_element)
+            .into_iter()
+            .chain(details.map(IntoElement::into_any_element))
+            .chain(field.map(IntoElement::into_any_element))
+            .chain(option)
+            .chain(confirmation_says(its, cx));
+        let footer =
+            {
                 let suggest = dialog.suggest.as_ref().map(|suggest| {
                     let label = if suggest.waits {
                         "Suggesting"
@@ -2411,7 +2299,7 @@ impl Shell {
                                 } else {
                                     "Not now"
                                 };
-                                Some(ui::button("cancel", leave, Weight::Quiet, cx).on_click(
+                                Some(ui::button("cancel", leave, Weight::Plain, cx).on_click(
                                     cx.listener(move |shell, _, window, cx| {
                                         if leave == "Not now" {
                                             shell.decline_review(window, cx);
@@ -2443,7 +2331,7 @@ impl Shell {
                     };
                 let extra = dialog.extra_action.as_ref().map(|(label, run)| {
                     let run = run.clone();
-                    ui::button("dialog-extra", label.clone(), Weight::Quiet, cx).on_click(
+                    ui::button("dialog-extra", label.clone(), Weight::Plain, cx).on_click(
                         cx.listener(move |shell, _, window, cx| {
                             shell.dismiss(window, cx);
                             run(shell, window, cx);
@@ -2462,42 +2350,30 @@ impl Shell {
                         .children(ui::working(its.waits, weight, cx))
                         .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx)))
                 });
-                let has_suggest = suggest.is_some();
-                let row = div()
-                    .flex()
-                    .flex_wrap()
-                    .flex_none()
-                    .when(is_automation_review || has_suggest, |row| {
-                        row.justify_between()
-                    })
-                    .when(!is_automation_review && !has_suggest, |row| {
-                        row.justify_end()
-                    })
-                    .gap(px(8.))
-                    .px(px(16.))
-                    .py(px(12.))
-                    .border_t_1()
-                    .border_color(look.line)
-                    .bg(footer_bg);
-                if has_suggest {
-                    row.children(suggest).child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .children(cancel)
-                            .children(extra)
-                            .children(confirm),
-                    )
-                } else {
-                    row.children(cancel).children(extra).children(confirm)
-                }
-            })
-            .on_mouse_down_out(cx.listener(|shell, _, window, cx| {
+                let buttons = cancel.into_iter().chain(extra).chain(confirm);
+                dialog::footer(
+                    suggest.map(IntoElement::into_any_element),
+                    buttons.map(IntoElement::into_any_element),
+                )
+            };
+        DialogFrame::new("over", dialog.title.clone(), size, header)
+            .body(body)
+            .footer(Some(footer))
+            .takes_list_keys()
+            .on_submit(cx.listener(|shell, _, window, cx| {
+                shell.submit_overlay_dialog(window, cx);
+            }))
+            .on_leave(cx.listener(|shell, _, window, cx| {
                 shell.dismiss_once_read(window, cx);
-            }));
-        let box_ = ui::float(box_, ("dialog", its.opened), &self.holes, cx);
-        centred(top, box_).into_any_element()
+            }))
+            .moves_window(&self.grip)
+            .render(
+                &self.list_focus,
+                Some(("dialog", its.opened).into()),
+                &self.holes,
+                window,
+                cx,
+            )
     }
 }
 
@@ -2522,110 +2398,13 @@ pub fn centred(top: Pixels, child: impl IntoElement) -> Div {
         .child(child)
 }
 
-pub fn tallest_dialog(top: Pixels, window: Pixels) -> Pixels {
-    TALLEST_DIALOG.min(window - top - AROUND_A_DIALOG)
-}
-
 pub fn confirmation_says(its: &Confirmation, cx: &App) -> impl Iterator<Item = AnyElement> + use<> {
     let trouble = its.trouble.as_deref();
-    let trouble = trouble.map(|why| dialog_trouble(why, cx).into_any_element());
+    let trouble = trouble.map(|why| dialog::trouble(why, cx).into_any_element());
     let says = its.review.as_ref().and_then(|it| it.says(cx));
     trouble
         .into_iter()
         .chain(says.map(IntoElement::into_any_element))
-}
-
-pub fn dialog_trouble(why: &str, cx: &App) -> impl IntoElement + use<> {
-    div()
-        .id("dialog-trouble")
-        .flex_none()
-        .max_h(MOST_TROUBLE)
-        .overflow_y_scroll()
-        .child(ui::trouble_line(why, cx))
-}
-
-fn more_below(cx: &App) -> Div {
-    let ground = look(cx).pop;
-    let fade = linear_gradient(
-        180.,
-        linear_color_stop(ground.opacity(0.), 0.),
-        linear_color_stop(ground, 1.),
-    );
-    let words = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(4.))
-        .h(px(20.))
-        .bg(ground)
-        .text_size(px(12.))
-        .text_color(look(cx).quiet)
-        .child(
-            ui::icon("chevron-down")
-                .size(px(13.))
-                .text_color(look(cx).quiet),
-        )
-        .child("More below");
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .justify_end()
-        .child(div().h(px(20.)).bg(fade))
-        .child(words)
-}
-
-pub fn dialog_body(
-    id: &'static str,
-    body: Vec<AnyElement>,
-    scroll: &ScrollHandle,
-    cx: &App,
-) -> Div {
-    let gutter = px(14.);
-    let body = div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .flex_grow(1.)
-        .min_h_0()
-        .mr(-gutter)
-        .pr(gutter)
-        .overflow_y_scroll()
-        .track_scroll(scroll)
-        .children(body);
-    let bar = div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .right(-gutter)
-        .w(BESIDE_ROWS)
-        .child(scroll_bar(scroll));
-    let (scroll, more) = (scroll.clone(), more_below(cx));
-    let hint = canvas(
-        move |bounds, window, cx| {
-            let hidden = scroll.max_offset().y + scroll.offset().y;
-            (hidden > px(1.)).then(|| {
-                let mut more = more.into_any_element();
-                more.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
-                more
-            })
-        },
-        |_, more, window, cx| {
-            if let Some(mut more) = more {
-                more.paint(window, cx);
-            }
-        },
-    );
-    div()
-        .relative()
-        .flex()
-        .flex_col()
-        .flex_grow(1.)
-        .min_h_0()
-        .child(body)
-        .child(hint.absolute().inset_0())
-        .child(bar)
 }
 
 fn without_a_bar(
@@ -2646,16 +2425,6 @@ fn without_a_bar(
         .track_scroll(scroll)
         .children(rows);
     div().relative().child(rows)
-}
-
-pub fn scroll_bar(scroll: &ScrollHandle) -> impl IntoElement + use<> {
-    Scrollbar::vertical(scroll)
-        .mode(ScrollbarMode::Always)
-        .styles(|styles| {
-            styles
-                .track(|track| track.width(BESIDE_ROWS))
-                .thumb(|thumb| thumb.width(px(3.)).inset(px(1.)))
-        })
 }
 
 fn scrolling(

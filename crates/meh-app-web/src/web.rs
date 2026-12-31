@@ -6,7 +6,7 @@ use std::{
     rc::Weak,
 };
 use wry::{
-    Rect, WebView, WebViewBuilder,
+    PageLoadEvent, Rect, WebView, WebViewBuilder,
     dpi::{PhysicalPosition, PhysicalSize},
 };
 
@@ -74,6 +74,7 @@ pub struct Web {
     shape: RefCell<Shape>,
     scale: Cell<f32>,
     background: Cell<Option<(u8, u8, u8, u8)>>,
+    shaded: Cell<Option<[f32; 4]>>,
 }
 
 impl Web {
@@ -81,6 +82,7 @@ impl Web {
         web: &Weak<Self>,
         cx: &mut AsyncWindowContext,
         builder: WebViewBuilder<'_>,
+        loaded: impl Fn() + 'static,
         crashed: impl Fn() + 'static,
     ) -> anyhow::Result<()> {
         if web.strong_count() == 0 {
@@ -93,7 +95,18 @@ impl Web {
             position: PhysicalPosition::new(0, 0).into(),
             size: PhysicalSize::new(1, 1).into(),
         };
-        let mut builder = builder.with_bounds(nowhere).with_focused(false);
+        let page = web.clone();
+        let mut builder = builder
+            .with_bounds(nowhere)
+            .with_focused(false)
+            .with_on_page_load_handler(move |event, _| {
+                if matches!(event, PageLoadEvent::Finished) {
+                    if let Some(web) = page.upgrade() {
+                        web.shade_again();
+                    }
+                    loaded();
+                }
+            });
         if let Some(rgba) = web.upgrade().and_then(|web| web.background.get()) {
             builder = builder.with_background_color(rgba);
         }
@@ -132,6 +145,18 @@ impl Web {
         }
         if let Some(made) = self.made.get() {
             let _ = made.view.set_background_color(rgba);
+        }
+    }
+
+    pub fn shade(&self, rgba: Option<[f32; 4]>) {
+        if self.shaded.replace(rgba) != rgba {
+            self.run(&shade_script(rgba));
+        }
+    }
+
+    fn shade_again(&self) {
+        if let Some(rgba) = self.shaded.get() {
+            self.run(&shade_script(Some(rgba)));
         }
     }
 
@@ -233,6 +258,27 @@ impl Web {
             cutter.show(view, shape.visible, &shape.holes);
         }
     }
+}
+
+fn shade_script(rgba: Option<[f32; 4]>) -> String {
+    let colour = rgba.map_or("transparent".to_owned(), |[r, g, b, a]| {
+        let [r, g, b] = [r, g, b].map(|part| (part * 255.).round());
+        format!("rgba({r}, {g}, {b}, {a})")
+    });
+    format!(
+        "(() => {{
+            let shade = document.getElementById('meh-shade');
+            if (!shade) {{
+                shade = document.createElement('div');
+                shade.id = 'meh-shade';
+                shade.setAttribute('aria-hidden', 'true');
+                shade.style.cssText =
+                    'position:fixed;inset:0;z-index:2147483647;pointer-events:none';
+                document.documentElement.append(shade);
+            }}
+            shade.style.background = '{colour}';
+        }})();"
+    )
 }
 
 const MAX_SNAPSHOT_BYTES: usize = 512 * 1024;

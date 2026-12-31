@@ -24,7 +24,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use wry::{
-    PageLoadEvent, RequestAsyncResponder,
+    RequestAsyncResponder,
     http::{HeaderMap, Response, Uri},
 };
 
@@ -87,13 +87,6 @@ impl PageView {
             let builder = builder.with_background_color((0xff, 0xff, 0xff, 0xff));
             let builder = builder
                 .with_devtools(true)
-                .with_on_page_load_handler(move |event, _| {
-                    if matches!(event, PageLoadEvent::Finished)
-                        && let Some(opening) = loading.lock().ok().and_then(|mut it| it.take())
-                    {
-                        opening.shown();
-                    }
-                })
                 .with_navigation_handler(move |url| is_page(&url, port, only_leads_out))
                 .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
                 .with_url(first);
@@ -104,7 +97,12 @@ impl PageView {
                 ),
                 None => builder,
             };
-            let made = Web::make(&making, cx, builder, || {});
+            let loaded = move || {
+                if let Some(opening) = loading.lock().ok().and_then(|mut it| it.take()) {
+                    opening.shown();
+                }
+            };
+            let made = Web::make(&making, cx, builder, loaded, || {});
             #[cfg(target_os = "linux")]
             if let Some(web) = making.upgrade() {
                 let (view, cx) = (view.clone(), cx.clone());

@@ -68,7 +68,8 @@ struct PanelClick {
     }
 }
 
-struct PanelQuestion {
+struct PanelQuestion: Identifiable {
+    let id = UUID()
     let words: String
     let button: String
     let danger: Bool

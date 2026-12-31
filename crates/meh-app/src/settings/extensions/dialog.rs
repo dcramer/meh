@@ -1,15 +1,13 @@
 use super::runs_on::IN_A_DIALOG;
 use crate::{
-    SubmitDialog,
-    overlays::{centred, dialog_body, dialog_trouble, tallest_dialog},
+    dialog::{self, DialogFrame, DialogSize, Header},
     question::DrawnQuestion,
-    setup::{TO_ADD_A_PROFILE, top_of_a_setup},
     shell::{At, Shell},
     theme::look,
     ui::{self, Weight, sentence},
     ui_inspector::{self, Named as _},
 };
-use gpui_kit::{component::FocusTrapElement as _, prelude::FluentBuilder as _, *};
+use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{connectors, query::Fresh};
 use meh_link::{
     api::{
@@ -25,10 +23,6 @@ use meh_link::{
 use meh_proto::{extension::ExtensionId, id::ThreadId};
 use std::sync::Arc;
 
-const WIDTH: Pixels = px(480.);
-const HEIGHT: Pixels = px(396.);
-const TOP: Pixels = px(160.);
-const AROUND: Pixels = px(16.);
 const TALL_ROW: Pixels = px(58.);
 
 pub struct Dialog {
@@ -407,7 +401,7 @@ impl Shell {
                 format!("Set up {name}")
             }
         };
-        let (heading, body, agrees): (_, Vec<_>, _) = match &dialog.step {
+        let (header, body, agrees): (_, Vec<_>, _) = match &dialog.step {
             Step::Add { asks, .. } => {
                 let DrawnQuestion {
                     heading,
@@ -416,27 +410,20 @@ impl Shell {
                     caution,
                     details,
                     button,
-                    badge: _,
+                    badge,
                 } = DrawnQuestion::of(asks, None, window, cx);
-                let text = text.map(|text| text.pb(px(10.)).into_any_element());
-                let provenance = provenance.map(IntoElement::into_any_element);
+                let header = Header::new(heading)
+                    .badge(badge.map(|(icon, tone)| dialog::badge(icon, tone, cx)))
+                    .subtitle(text)
+                    .below(provenance);
                 let caution = caution.map(IntoElement::into_any_element);
-                (
-                    heading,
-                    text.into_iter()
-                        .chain(provenance)
-                        .chain(caution)
-                        .chain(details)
-                        .collect(),
-                    button,
-                )
+                (header, caution.into_iter().chain(details).collect(), button)
             }
-            Step::SetUp { .. } => {
-                let its = DrawnQuestion::plain(&title, "", "", window, cx);
-                let name = its.text.map(IntoElement::into_any_element);
-                let body = name.into_iter().chain(self.render_set_up(dialog.id, cx));
-                (its.heading, body.collect(), its.button)
-            }
+            Step::SetUp { .. } => (
+                Header::new(dialog::title(title.clone())),
+                self.render_set_up(dialog.id, cx),
+                String::new(),
+            ),
         };
         let foot = self.foot_of(dialog);
         let is_adding = matches!(foot, Foot::Add { is_adding: true });
@@ -474,55 +461,39 @@ impl Shell {
                 }),
             )),
         };
-        let size = window.viewport_size();
-        let is_an_agent = dialog.adds_an_agent();
-        let (width, height, top, inset) = match is_an_agent {
-            true => {
-                let top = top_of_a_setup(size);
-                let height = TO_ADD_A_PROFILE.height.min(size.height - top - px(24.));
-                let width = TO_ADD_A_PROFILE.width.min(size.width - px(40.));
-                (width, height, top, px(20.))
-            }
-            false => {
-                let height = HEIGHT.min(size.height - AROUND * 2.);
-                let top = TOP.min((size.height - height) / 2.);
-                (WIDTH.min(size.width - AROUND * 2.), height, top, px(18.))
-            }
+        let trouble = dialog.trouble.as_ref();
+        let trouble = trouble.or(self.fields.extensions.trouble.as_ref());
+        let trouble = trouble.map(|why| dialog::trouble(why, cx).into_any_element());
+        let size = match dialog.adds_an_agent() {
+            true => DialogSize::Steps,
+            false => DialogSize::Form,
         };
-        let most = tallest_dialog(top, size.height).max(height);
-        let box_ = ui::popup(cx)
-            .focus_trap("extension-dialog", &dialog.focus)
-            .key_context("Dialog")
-            .role(Role::Dialog)
-            .aria_label(title.clone())
-            .on_action(cx.listener(|shell, _: &SubmitDialog, window, cx| {
+        let body = dialog::scrolls("dialog-body", px(10.), body, &dialog.scroll, cx);
+        let buttons = cancel.into_iter().chain(later).chain(last);
+        let footer = dialog::footer(None, buttons.map(IntoElement::into_any_element));
+        let is_on_top = self.over.is_none();
+        let frame = DialogFrame::new("extension-dialog", title, size, header)
+            .body([body.into_any_element()].into_iter().chain(trouble))
+            .footer(Some(footer))
+            .on_submit(cx.listener(|shell, _, window, cx| {
                 shell.submit_extension_dialog(window, cx);
             }))
-            .w(width)
-            .min_h(height)
-            .max_h(most)
-            .p(inset)
-            .gap(px(6.))
-            .child(heading.gap(px(6.)).min_h(px(28.)))
-            .child(dialog_body("dialog-body", body, &dialog.scroll, cx))
-            .children(
-                dialog
-                    .trouble
-                    .as_ref()
-                    .or(self.fields.extensions.trouble.as_ref())
-                    .map(|why| dialog_trouble(why, cx)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .justify_end()
-                    .gap(px(8.))
-                    .pt(px(6.))
-                    .children(cancel)
-                    .children(later)
-                    .children(last),
-            )
+            .on_leave(cx.listener(move |shell, _, window, cx| {
+                if is_on_top {
+                    shell.close_extension_dialog(window, cx);
+                }
+            }))
+            .moves_window(&self.grip)
+            .render(
+                &dialog.focus,
+                Some(("extension-dialog", dialog.opened).into()),
+                &self.holes,
+                window,
+                cx,
+            );
+        let takes_enter = div()
+            .absolute()
+            .inset_0()
             .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
                 let enter = event.keystroke.key == "enter" && !event.keystroke.modifiers.modified();
                 let dialog = shell.fields.extensions.dialog.as_ref();
@@ -532,14 +503,8 @@ impl Shell {
                 cx.stop_propagation();
                 shell.submit_extension_dialog(window, cx);
             }))
-            .on_mouse_down_out(cx.listener(|shell, _, window, cx| {
-                if shell.over.is_none() {
-                    shell.close_extension_dialog(window, cx);
-                }
-            }));
-        let box_ = ui::float(box_, ("extension-dialog", dialog.opened), &self.holes, cx);
-        let element = ui::shade(cx).child(centred(top, box_));
-        Some(deferred(element).with_priority(5).into_any_element())
+            .child(frame);
+        Some(deferred(takes_enter).with_priority(5).into_any_element())
     }
 
     fn render_set_up(&self, id: ExtensionId, cx: &mut Context<Self>) -> Vec<AnyElement> {

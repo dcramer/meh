@@ -58,12 +58,10 @@ struct SkillReview: View {
         .background(look.pop.ignoresSafeArea())
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .confirmationDialog(
-            "Leave \(skill.name) off? New skills from \(skill.source) won't turn on automatically either.",
-            isPresented: $confirmingLeave,
-            titleVisibility: .visible
-        ) {
-            Button("Leave it off", role: .destructive) { leave() }
+        .sheet(isPresented: $confirmingLeave) {
+            ConfirmAction(
+                title: "Leave \(skill.name) off?", button: "Leave it off",
+                says: "New skills from \(skill.source) won't turn on automatically either.", confirm: leave)
         }
         .task { await load() }
     }

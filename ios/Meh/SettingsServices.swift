@@ -542,18 +542,11 @@ struct SkillSourceScreen: View {
                     .settingsPage(in: column)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .confirmationDialog(
-                    confirmingOff.map {
-                        "Turn off \($0.name)? New skills from \(source.name) won't turn on automatically either."
-                    } ?? "",
-                    isPresented: Binding(
-                        get: { confirmingOff != nil },
-                        set: { if !$0 { confirmingOff = nil } }
-                    ),
-                    titleVisibility: .visible,
-                    presenting: confirmingOff
-                ) { skill in
-                    Button("Turn off", role: .destructive) {
+                .sheet(item: $confirmingOff) { skill in
+                    ConfirmAction(
+                        title: "Turn off \(skill.name)?", button: "Turn off",
+                        says: "New skills from \(source.name) won't turn on automatically either."
+                    ) {
                         toggle(skill, in: source, on: false)
                     }
                 }

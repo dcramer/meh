@@ -1,6 +1,7 @@
 mod actions;
 pub mod charts;
 mod chrome;
+mod dialog;
 mod page_cache;
 mod queries;
 mod row_targets;
@@ -20,6 +21,9 @@ use meh_proto::{
 pub use actions::{ClickIn, Clicks, SharedDid};
 pub use chrome::{
     MAX_SEGMENT_LABEL_CHARS, PageHistory, PageHistoryEntry, is_segmented_pick, updated_label,
+};
+pub use dialog::{
+    DialogView, FOOTER_BUTTONS, FOOTER_BUTTONS_ON_A_PHONE, Footer, icon_beside_address,
 };
 pub use meh_proto::ui::select::{SelectAction, SelectControl, SelectOption};
 pub use row_targets::{Leads, To, leads_to};

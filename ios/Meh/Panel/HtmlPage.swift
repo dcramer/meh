@@ -20,10 +20,11 @@ final class HtmlPageController {
         let needsProject: Bool
     }
 
-    struct Confirmation {
+    struct Confirmation: Identifiable {
         let number: Int
         let question: String
         let button: String
+        var id: Int { number }
     }
 
     static let name = "html"
@@ -66,6 +67,7 @@ final class HtmlPageController {
     }
 
     func answer(_ asked: Confirmation, _ yes: Bool) {
+        guard confirmation?.number == asked.number else { return }
         confirmation = nil
         gateway?.tell(["ask": "answer_html_confirmation", "number": asked.number, "yes": yes])
     }
@@ -187,13 +189,14 @@ struct ConfirmsHtmlAction: ViewModifier {
 
     func body(content: Content) -> some View {
         let html = gateway.html
-        let refuse = { if let asked = html.confirmation { html.answer(asked, false) } }
-        let isAsking = Binding(get: { isOnTop && html.confirmation != nil }, set: { if !$0 { Task { refuse() } } })
+        let asked = isOnTop ? html.confirmation : nil
+        let asking = Binding(get: { asked }, set: { if $0 == nil, let asked { html.answer(asked, false) } })
         content
-            .alert(html.confirmation?.question ?? "", isPresented: isAsking, presenting: html.confirmation) { asked in
-                Button(asked.button) { html.answer(asked, true) }
-                Button("Cancel", role: .cancel) { html.answer(asked, false) }
+            .sheet(item: asking) { asked in
+                ConfirmAction(title: asked.question, button: asked.button) { html.answer(asked, true) }
             }
-            .onChange(of: isOnTop) { _, isOnTop in if !isOnTop { refuse() } }
+            .onChange(of: isOnTop) { _, isOnTop in
+                if !isOnTop, let asked = html.confirmation { html.answer(asked, false) }
+            }
     }
 }

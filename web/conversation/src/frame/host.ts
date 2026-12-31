@@ -98,13 +98,6 @@ function receive(command: FrameCommand) {
       break;
     case "set_covered":
       document.documentElement.toggleAttribute("data-covered", command.is_covered);
-      if (command.is_covered && command.scrim) {
-        document.documentElement.style.setProperty("--meh-cover-scrim", command.scrim);
-        document.documentElement.setAttribute("data-dimmed", "");
-      } else {
-        document.documentElement.removeAttribute("data-dimmed");
-        document.documentElement.style.removeProperty("--meh-cover-scrim");
-      }
       break;
     case "focus":
       loaded?.frame.focus();

@@ -3014,6 +3014,16 @@ impl Render for Shell {
                 });
             }
         };
+        let shade = Rgba::from(ui::shade_colour(cx));
+        let shade = (self.open_dialogs() > 0).then(|| Rgba {
+            a: 1. - (1. - shade.a).powi(self.open_dialogs()),
+            ..shade
+        });
+        let webs = self.card_webs(cx).into_iter();
+        let webs = webs.chain(self.html.read(cx).webs(cx)).map(|(web, _)| web);
+        for web in webs.chain([self.page.read(cx).web().clone()]) {
+            web.shade(shade.map(|it| [it.r, it.g, it.b, it.a]));
+        }
         let watch = {
             let (away, shell, shell_weak) = (self.away.clone(), cx.entity_id(), cx.weak_entity());
             let mut pages = vec![(self.page.read(cx).names(), self.region.clone(), None)];
@@ -3273,6 +3283,18 @@ pub fn logo(cx: &App) -> Div {
 }
 
 impl Shell {
+    fn open_dialogs(&self) -> i32 {
+        [
+            matches!(&self.over, Some(Overlay::Dialog(_) | Overlay::Skill(_))),
+            self.setup.as_ref().is_some_and(Setup::is_dialog),
+            self.has_extension_dialog(),
+            self.has_artifact_extension_dialog(),
+        ]
+        .into_iter()
+        .map(i32::from)
+        .sum()
+    }
+
     fn keep_dialog_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.over.is_some() {
             return;

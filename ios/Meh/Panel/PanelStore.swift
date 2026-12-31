@@ -204,6 +204,7 @@ struct PanelLook: Decodable, Equatable, Sendable {
     let picks: [PanelPick]?
     let trail: [TrailStep]?
     let view: PanelNode?
+    let footer: PanelFooter?
     let sum: Sum?
     let search: Search?
     let first: String?
@@ -212,7 +213,7 @@ struct PanelLook: Decodable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case thread, panel, artifact
         case ext = "extension"
-        case page, named, project, step, at, since, from, title, subtitle, updatedMs, updated, saves, trouble, isLoading, isReloading, waits, isOld, html, picks, trail, view, sum, search, first, goesOnTo
+        case page, named, project, step, at, since, from, title, subtitle, updatedMs, updated, saves, trouble, isLoading, isReloading, waits, isOld, html, picks, trail, view, footer, sum, search, first, goesOnTo
     }
 
     init(from decoder: Decoder) throws {
@@ -242,6 +243,7 @@ struct PanelLook: Decodable, Equatable, Sendable {
         picks = try c.decodeIfPresent([PanelPick].self, forKey: .picks)
         trail = try c.decodeIfPresent([TrailStep].self, forKey: .trail)
         view = try c.decodeIfPresent(PanelNode.self, forKey: .view)
+        footer = try c.decodeIfPresent(PanelFooter.self, forKey: .footer)
         sum = try c.decodeIfPresent(Sum.self, forKey: .sum)
         search = try c.decodeIfPresent(Search.self, forKey: .search)
         first = try c.decodeIfPresent(String.self, forKey: .first)

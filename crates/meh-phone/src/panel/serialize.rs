@@ -8,9 +8,10 @@ use meh_client::{
     filter_threshold::is_many,
     project_icon,
     views::{
-        CHANGE, FILE, Leads, SelectAction, SelectControl, To,
+        CHANGE, DialogView, FILE, FOOTER_BUTTONS_ON_A_PHONE, Leads, SelectAction, SelectControl,
+        To,
         charts::{chart_layout, last_said, placed, waterfall_bar, waterfall_ticks},
-        is_segmented_pick, leads_to, unfolding_rows,
+        icon_beside_address, is_segmented_pick, leads_to, unfolding_rows,
     },
 };
 use meh_link::api::{Index, views::Place};
@@ -168,6 +169,16 @@ pub fn whole(view: &View, around: &Around) -> Value {
     view
 }
 
+pub fn dialog(view: &View, around: &Around) -> (Value, Value) {
+    let DialogView { body, footer } = DialogView::of(view, FOOTER_BUTTONS_ON_A_PHONE);
+    let body = body.unwrap_or(View::Column { children: vec![] });
+    let mut footer = json!(
+        footer.map(|its| { json!({"apart": its.apart, "more": its.more, "buttons": its.buttons}) })
+    );
+    keeps_as_text(&mut footer);
+    (whole(&body, around), footer)
+}
+
 pub fn picks(view: &View, around: &Around) -> Vec<Value> {
     let picks = view.on_top().iter();
     picks.map(|pick| drawn(pick, around)).collect()
@@ -243,6 +254,11 @@ fn row(row: &Row, total_ms: Option<f64>, around: &Around) -> Value {
         Some(To::View(open)) => (None, Some(open)),
         Some(To::Destination(_)) | None => (None, None),
     };
+    for (at, button) in row.buttons.iter().enumerate() {
+        if let Some(icon) = icon_beside_address(row, button) {
+            said["buttons"][at]["icon"] = json!(icon);
+        }
+    }
     said["is_a_pick"] = json!(open.as_ref().is_some_and(|open| around.is_a_pick(open)));
     if row.icon == Some(Icon::Project) {
         said["project_icon"] = json!(around.project_icon());
@@ -482,6 +498,31 @@ mod tests {
             tried,
         };
         Around::of(view, index, Some(pictures), None)
+    }
+
+    #[test]
+    fn a_dialog_has_its_buttons_apart_from_its_view() {
+        let url = "https://example.com/a";
+        let its = view(json!({"view": "column", "children": [
+            {"view": "rows", "rows": [{"title": url, "mono": true, "buttons": [
+                {"label": "Copy", "copy": url},
+                {"label": "More", "link": "https://example.com/b"},
+            ]}]},
+            {"view": "buttons", "buttons": [
+                {"label": "Unpublish", "action": {"does": "unpublish"}, "confirm": "Sure?"},
+                {"label": "Copy link", "copy": url, "primary": true},
+            ]},
+        ]}));
+        let index = Index::default();
+        let (body, footer) = dialog(&its, &around(&its, &index, &BTreeMap::new()));
+        assert_eq!(body["view"], "rows");
+        let buttons = &body["rows"][0]["buttons"];
+        assert_eq!(buttons[0]["icon"], "copy");
+        assert!(buttons[1]["icon"].is_null());
+        assert_eq!(footer["apart"]["label"], "Unpublish");
+        assert!(footer["apart"]["action"].is_string());
+        assert_eq!(footer["buttons"][0]["label"], "Copy link");
+        assert_eq!(footer["more"], json!([]));
     }
 
     #[test]

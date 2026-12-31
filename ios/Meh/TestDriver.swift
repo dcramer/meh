@@ -49,7 +49,6 @@ enum Drive {
             case "tap":
                 let shown = Tree.matching(name: name, text: text, onScreen: true)
                 let matches = shown.isEmpty ? Tree.matching(name: name, text: text, onScreen: false) : shown
-                if alertAction(named: name ?? text ?? "") { return ["ok": true] }
                 if matches.contains(where: { $0.activate() }) { return ["ok": true] }
                 last =
                     matches.isEmpty
@@ -102,23 +101,6 @@ enum Drive {
             try? await Task.sleep(for: .milliseconds(150))
         } while ContinuousClock.now - start < within
         return ["ok": false, "error": last, "seen": Tree.all().filter(\.onScreen).map(\.described)]
-    }
-
-    private static func alertAction(named title: String) -> Bool {
-        typealias Handler = @convention(block) (UIAlertAction) -> Void
-        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
-        for window in windows {
-            var shown = window.rootViewController
-            while let one = shown {
-                if let alert = one as? UIAlertController, let action = alert.actions.first(where: { $0.title == title }) {
-                    let handler = action.value(forKey: "handler").map { unsafeBitCast($0 as AnyObject, to: Handler.self) }
-                    alert.dismiss(animated: false) { handler?(action) }
-                    return true
-                }
-                shown = one.presentedViewController
-            }
-        }
-        return false
     }
 
     private static func evaluate(_ js: String) async -> Any? {

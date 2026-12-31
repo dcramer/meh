@@ -302,7 +302,7 @@ impl Closed {
         } else {
             builder
         };
-        Web::make(web, cx, builder, crashed)?;
+        Web::make(web, cx, builder, || {}, crashed)?;
         #[cfg(target_os = "linux")]
         if let (Some(web), Some(rules)) = (web.upgrade(), rules)
             && let Some(Err(error)) = web

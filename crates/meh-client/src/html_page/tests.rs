@@ -931,18 +931,7 @@ fn a_press_beside_what_covers_a_page_comes_only_from_the_page_around_it() {
     );
     harness.receive(json!({"type": "ready"}));
     assert!(harness.commands().contains(&covered), "it's kept");
-    harness
-        .host
-        .set_covered_with_scrim(true, Some("rgba(12, 13, 14, 0.72)".into()));
-    assert_eq!(
-        harness.commands(),
-        vec![json!({"type": "set_covered", "is_covered": true, "scrim": "rgba(12, 13, 14, 0.72)"})]
-    );
     harness.host.set_covered(false);
-    assert_eq!(
-        harness.commands(),
-        vec![json!({"type": "set_covered", "is_covered": false})]
-    );
     assert_eq!(harness.receive(pressed), None);
 }
 

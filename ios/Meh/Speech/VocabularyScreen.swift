@@ -6,7 +6,6 @@ struct WordsScreen: View {
     @State private var trouble: String?
     @State private var heardTrouble: (word: String, message: String)?
     @State private var replacingWord: String?
-    @State private var heard = ""
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -40,7 +39,6 @@ struct WordsScreen: View {
                                 ) {
                                     heardTrouble = nil
                                     replacingWord = item.word
-                                    heard = ""
                                 } onRemoveWord: {
                                     removeWord(item.word)
                                 } onRemoveHeard: { wrong in
@@ -59,16 +57,11 @@ struct WordsScreen: View {
             }
         }
         .background(look.ink)
-        .alert(
-            replacingWord.map { "What does it write instead of \($0)?" } ?? "",
-            isPresented: replacing
-        ) {
-            TextField("Wrong word", text: $heard)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-            Button("Cancel", role: .cancel) {}
-            Button("Replace") {
-                if let word = replacingWord { addHeard(heard, for: word) }
+        .sheet(isPresented: replacing) {
+            if let word = replacingWord {
+                NameDialog(title: "What does it write instead of \(word)?", action: "Replace", label: "Wrong word") {
+                    addHeard($0, for: word)
+                }
             }
         }
     }

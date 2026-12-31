@@ -74,9 +74,10 @@ struct PanelButton: Decodable, Equatable, Sendable {
     let quiet: Bool
     let confirm: String?
     let ask: Ask?
+    let icon: String?
 
     private enum CodingKeys: String, CodingKey {
-        case label, action, link, copy, prompt, destination, primary, danger, quiet, confirm, ask
+        case label, action, link, copy, prompt, destination, primary, danger, quiet, confirm, ask, icon
     }
 
     init(from decoder: Decoder) throws {
@@ -92,7 +93,14 @@ struct PanelButton: Decodable, Equatable, Sendable {
         quiet = try c.decodeIfPresent(Bool.self, forKey: .quiet) ?? false
         confirm = try c.decodeIfPresent(String.self, forKey: .confirm)
         ask = try c.decodeIfPresent(Ask.self, forKey: .ask)
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
     }
+}
+
+struct PanelFooter: Decodable, Equatable, Sendable {
+    let apart: PanelButton?
+    let more: [PanelButton]
+    let buttons: [PanelButton]
 }
 
 struct PanelStat: Decodable, Equatable, Sendable {

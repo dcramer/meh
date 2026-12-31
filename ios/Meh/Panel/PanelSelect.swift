@@ -164,6 +164,7 @@ struct PanelPickView: View {
 
 struct OpenPick: View {
     let menu: PickMenu
+    var veilReach: CGFloat = 0
     @Environment(\.look) private var look
 
     var body: some View {
@@ -173,6 +174,7 @@ struct OpenPick: View {
                     look.ink.opacity(0.6).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .padding(-veilReach)
                 .ignoresSafeArea()
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel("Close the menu")

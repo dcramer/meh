@@ -192,9 +192,6 @@ pub enum FrameCommand<'a> {
     },
     SetCovered {
         is_covered: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(test, ts(optional))]
-        scrim: Option<String>,
     },
     Focus,
 }
@@ -396,7 +393,6 @@ pub struct PageHost<V> {
     crashes: Crashes,
     paused: bool,
     is_covered: bool,
-    cover_scrim: Option<String>,
     reload_pending: bool,
     look_dirty: bool,
     render_dirty: bool,
@@ -419,7 +415,6 @@ impl<V: View> PageHost<V> {
             crashes: Crashes::default(),
             paused: false,
             is_covered: false,
-            cover_scrim: None,
             reload_pending: false,
             look_dirty: false,
             render_dirty: false,
@@ -456,15 +451,9 @@ impl<V: View> PageHost<V> {
     }
 
     pub fn set_covered(&mut self, is_covered: bool) {
-        self.set_covered_with_scrim(is_covered, None);
-    }
-
-    pub fn set_covered_with_scrim(&mut self, is_covered: bool, scrim: Option<String>) {
-        let scrim = is_covered.then_some(scrim).flatten();
-        if self.is_covered != is_covered || self.cover_scrim != scrim {
+        if self.is_covered != is_covered {
             self.is_covered = is_covered;
-            self.cover_scrim = scrim.clone();
-            self.send(&FrameCommand::SetCovered { is_covered, scrim });
+            self.send(&FrameCommand::SetCovered { is_covered });
         }
     }
 
@@ -713,10 +702,7 @@ impl<V: View> PageHost<V> {
             });
             self.send_theme();
             if self.is_covered {
-                self.send(&FrameCommand::SetCovered {
-                    is_covered: true,
-                    scrim: self.cover_scrim.clone(),
-                });
+                self.send(&FrameCommand::SetCovered { is_covered: true });
             }
             self.load();
             return None;

@@ -359,6 +359,12 @@ impl OnScreen {
             said["view"] = serialize::whole(view, &around);
             return said;
         }
+        if matches!(self.on, Where::Artifact { .. }) {
+            let (body, footer) = serialize::dialog(view, &around);
+            said["view"] = body;
+            said["footer"] = footer;
+            return said;
+        }
         let asked = self.asked.as_deref().and_then(read);
         let drawn = serialize::page(view, &around, asked.as_ref());
         let goes_on = drawn.sum.is_none() && !matches!(view, View::Nothing { .. });

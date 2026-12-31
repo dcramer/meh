@@ -290,7 +290,7 @@ pub trait OpenCard {
 
     fn set_quiet(&mut self, _quiet: bool, _cx: &mut App) {}
 
-    fn set_covered(&mut self, _is_covered: bool, _scrim: Option<String>, _cx: &mut App) {}
+    fn set_covered(&mut self, _is_covered: bool, _cx: &mut App) {}
 
     fn render(&mut self, ctx: &RenderCardCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElement;
 

@@ -117,6 +117,8 @@ fun PanelButton(
     val danger = button.bool("danger")
     val quiet = button.bool("quiet")
     val isOn = isLocal || !on.isBusy
+    val icon = button.str("icon")
+    if (icon.isNotEmpty()) return IconButton(icon, button.str("label"), action = press)
     val bg = when {
         danger && primary -> look.failed
         danger && quiet -> androidx.compose.ui.graphics.Color.Transparent
@@ -147,5 +149,40 @@ fun PanelButton(
             button.str("label"), color = fg, style = Type.sans(Size.control, weight),
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+internal fun PanelFooter(on: OnPanel, footer: JSONObject) {
+    var showsMore by remember(footer) { mutableStateOf(false) }
+    val more = footer.rows("more")
+    val apart = footer.obj("apart")
+    val isOn = !on.isBusy
+    @Composable
+    fun RowScope.shown(button: JSONObject) {
+        val weight = when {
+            button.bool("danger") -> if (button.bool("primary")) DialogWeight.Danger else DialogWeight.SubtleDanger
+            button.bool("primary") -> DialogWeight.Main
+            button.bool("quiet") -> DialogWeight.Quiet
+            else -> DialogWeight.Plain
+        }
+        DialogButton(button.str("label"), weight, Modifier.weight(1f), isOn) {
+            if (!on.waits) on.presses(button)
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp), Arrangement.spacedBy(8.dp)) {
+        if (showsMore) for (button in more) {
+            Row { shown(button) }
+        }
+        val buttons = footer.rows("buttons")
+        val isApartBelow = apart != null && buttons.size > 1
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (more.isNotEmpty() && !showsMore) {
+                DialogButton("More\u2026", DialogWeight.Quiet) { showsMore = true }
+            }
+            if (apart != null && !isApartBelow) shown(apart)
+            for (button in buttons) shown(button)
+        }
+        if (apart != null && isApartBelow) Row { shown(apart) }
     }
 }

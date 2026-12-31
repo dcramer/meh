@@ -1087,83 +1087,11 @@ pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-pub fn shade_colour(cx: &App) -> Rgba {
+pub fn shade_colour(cx: &App) -> Hsla {
     let look = look(cx);
     match look.dark {
-        true => Rgba {
-            a: 0.72,
-            ..look.rail
-        },
-        false => Rgba {
-            a: 0.32,
-            ..look.text
-        },
-    }
-}
-
-pub fn shade_css(cx: &App) -> String {
-    let c = shade_colour(cx);
-    let r = (c.r * 255.).round() as u8;
-    let g = (c.g * 255.).round() as u8;
-    let b = (c.b * 255.).round() as u8;
-    format!("rgba({r}, {g}, {b}, {:.2})", c.a)
-}
-
-pub fn modal_shadow(cx: &App) -> Vec<BoxShadow> {
-    if look(cx).dark {
-        vec![
-            BoxShadow::new(
-                px(0.),
-                px(16.),
-                Rgba {
-                    r: 0.,
-                    g: 0.,
-                    b: 0.,
-                    a: 0.48,
-                }
-                .into(),
-            )
-            .blur_radius(px(40.)),
-            BoxShadow::new(
-                px(0.),
-                px(4.),
-                Rgba {
-                    r: 0.,
-                    g: 0.,
-                    b: 0.,
-                    a: 0.28,
-                }
-                .into(),
-            )
-            .blur_radius(px(12.)),
-        ]
-    } else {
-        vec![
-            BoxShadow::new(
-                px(0.),
-                px(16.),
-                Rgba {
-                    r: 0.,
-                    g: 0.,
-                    b: 0.,
-                    a: 0.16,
-                }
-                .into(),
-            )
-            .blur_radius(px(36.)),
-            BoxShadow::new(
-                px(0.),
-                px(2.),
-                Rgba {
-                    r: 0.,
-                    g: 0.,
-                    b: 0.,
-                    a: 0.08,
-                }
-                .into(),
-            )
-            .blur_radius(px(8.)),
-        ]
+        true => Hsla::from(look.rail).opacity(0.6),
+        false => Hsla::from(look.text).opacity(0.25),
     }
 }
 

@@ -123,9 +123,10 @@ final class Acts {
         }
     }
 
-    struct Archiving {
+    struct Archiving: Identifiable {
         let thread: String
         let asks: Question
+        var id: String { thread }
     }
 
     struct Renaming: Identifiable {
@@ -239,21 +240,14 @@ struct Asking: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert(acts.archiving?.asks.title ?? "", isPresented: isThere($acts.archiving), presenting: acts.archiving) { one in
-                Button(one.asks.button, role: .destructive) { acts.archive(one.thread) }
-                Button("Cancel", role: .cancel) {}
-            } message: { one in
-                Text(one.asks.text)
+            .sheet(item: $acts.archiving) { one in
+                ConfirmAction(title: one.asks.title, button: one.asks.button, says: one.asks.text) { acts.archive(one.thread) }
+                    .environment(\.look, look)
             }
             .sheet(item: $acts.renaming) { item in
                 RenameThreadSheet(acts: acts, thread: item.id, initialTitle: item.initialTitle)
-                    .coversToasts()
                     .environment(\.look, look)
             }
-    }
-
-    private func isThere<T>(_ what: Binding<T?>) -> Binding<Bool> {
-        Binding(get: { what.wrappedValue != nil }, set: { if !$0 { what.wrappedValue = nil } })
     }
 }
 
@@ -261,7 +255,6 @@ private struct RenameThreadSheet: View {
     @Bindable var acts: Acts
     let thread: String
     @Environment(\.look) private var look
-    @Environment(\.textScale) private var scale
     @FocusState private var focused: Bool
     @State private var title: String
     @State private var suggesting = false
@@ -276,10 +269,22 @@ private struct RenameThreadSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Rename this thread")
-                .font(.barTitle)
+        ConfirmAction(title: "Rename this thread", button: "Rename", confirm: save) {
+            Button(action: suggest) {
+                HStack(spacing: 6) {
+                    if suggesting { ProgressView().controlSize(.small) }
+                    Text(suggesting ? "Suggesting" : "Suggest").lineLimit(1)
+                }
+                .font(.control)
                 .foregroundStyle(look.text)
+                .padding(.horizontal, 12)
+                .holdsText()
+                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+            }
+            .buttonStyle(Press(whenOff: 0.5))
+            .disabled(suggesting)
+            .named("Suggest")
+        } content: {
             TextField("Title", text: $title)
                 .named("Title")
                 .font(.control)
@@ -288,61 +293,14 @@ private struct RenameThreadSheet: View {
                 .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
                 .focused($focused)
                 .submitLabel(.done)
-                .onSubmit { save() }
+                .onSubmit(save)
             if let trouble {
                 Text(trouble)
                     .font(.note)
                     .foregroundStyle(look.failed)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            BesideOrBelow(spacing: 12) {
-                Button { suggest() } label: {
-                    HStack(spacing: 6) {
-                        if suggesting { ProgressView().controlSize(.small) }
-                        Text(suggesting ? "Suggesting" : "Suggest").lineLimit(1)
-                    }
-                    .font(.control)
-                    .foregroundStyle(look.text)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: Size.row)
-                    .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
-                    .opacity(suggesting ? 0.5 : 1)
-                }
-                .buttonStyle(.plain)
-                .disabled(suggesting)
-                .named("Suggest")
-            } second: {
-                HStack(spacing: 12) {
-                    Button { acts.renaming = nil } label: {
-                        Text("Cancel")
-                            .lineLimit(1)
-                            .font(.control)
-                            .foregroundStyle(look.quiet)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: Size.row)
-                    }
-                    .buttonStyle(.plain)
-                    .named("Cancel")
-                    Button { save() } label: {
-                        Text("Rename")
-                            .lineLimit(1)
-                            .font(.control)
-                            .foregroundStyle(look.ink)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: Size.row)
-                            .background(look.text, in: RoundedRectangle(cornerRadius: Rounded.control))
-                    }
-                    .buttonStyle(.plain)
-                    .named("Rename")
-                }
-            }
-            Spacer(minLength: 0)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(look.pop)
-        .presentationDetents([.height(scale.holds(260)), .medium])
-        .presentationDragIndicator(.visible)
         .onAppear { focused = true }
         .onDisappear { suggestTask?.cancel() }
     }

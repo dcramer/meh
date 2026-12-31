@@ -1,4 +1,5 @@
 use crate::{
+    dialog::{self, BadgeTone},
     rows::{CORNER, panel},
     theme::look,
     ui::{self, Ring as _},
@@ -11,32 +12,6 @@ const COLUMN: Pixels = px(220.);
 const LINES_OF_TITLE: usize = 3;
 const WIDEST_TITLE: f32 = 600.;
 const TITLE: Pixels = px(16.);
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum BadgeTone {
-    Plain,
-    Caution,
-    Danger,
-}
-
-pub fn dialog_badge(icon_name: &str, tone: BadgeTone, cx: &App) -> Div {
-    let look = look(cx);
-    let (bg, fg) = match tone {
-        BadgeTone::Plain => (look.raise, look.text),
-        BadgeTone::Caution => (look.ink.blend(look.needs_you.opacity(0.14)), look.needs_you),
-        BadgeTone::Danger => (look.ink.blend(look.failed.opacity(0.14)), look.failed),
-    };
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(32.))
-        .mt(px(1.))
-        .rounded(px(8.))
-        .bg(bg)
-        .child(ui::icon(icon_name).size(px(16.)).text_color(fg))
-}
 
 pub fn caution_banner(words: &str, cx: &App) -> Div {
     let look = look(cx);
@@ -474,7 +449,7 @@ impl DrawnQuestion {
     pub fn plain(title: &str, text: &str, button: &str, window: &Window, cx: &App) -> Self {
         let width = ui::width_of(title, TITLE, FontWeight::SEMIBOLD, window);
         let whole_title = (width > WIDEST_TITLE).then(|| div().child(title.to_owned()));
-        let text = (!text.is_empty()).then(|| ui::quiet(text.to_owned(), cx).text_size(px(13.)));
+        let text = (!text.is_empty()).then(|| dialog::subtitle(text.to_owned(), cx));
         let has_words = whole_title.is_some() || text.is_some();
         let words = div().flex().flex_col().flex_none().gap(px(4.));
         let words = words.line_height(px(19.));
@@ -496,15 +471,7 @@ fn heading(title: &str) -> Div {
         .text_ellipsis()
         .line_clamp(LINES_OF_TITLE)
         .child(title.to_owned());
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(8.))
-        .text_size(TITLE)
-        .line_height(px(22.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(title)
+    dialog::title(title)
 }
 
 #[cfg(test)]

@@ -9,9 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -605,7 +603,7 @@ private fun DeviceScreen(
         "remove" -> ConfirmAction("Remove $name?", "Remove device", { dialog = null }, {
             gateway.removeDevice(id)
             back()
-        }) {
+        }, removes = true) {
             Text(
                 "It will disconnect immediately. You can add it again later.",
                 style = Type.reading,
@@ -616,25 +614,26 @@ private fun DeviceScreen(
 }
 
 @Composable
+internal fun RemoveDeviceDialog(dismiss: () -> Unit, remove: () -> Unit) {
+    ConfirmAction("Remove this device?", "Remove device", dismiss, remove, removes = true) {
+        Text(
+            "It will disconnect immediately. You can add it again later.",
+            style = Type.control,
+            color = LocalLook.current.quiet
+        )
+    }
+}
+
+@Composable
 private fun NeedRow(gateway: Gateway, need: JSONObject, isOld: Boolean) {
     val (words, button) = need.str("words") to need.str("button")
     val actions = need.rows("actions")
     var confirmRemove by remember { mutableStateOf<JSONObject?>(null) }
     confirmRemove?.let { pending ->
-        AlertDialog(
-            onDismissRequest = { confirmRemove = null },
-            title = { Text("Remove this device?") },
-            text = { Text("It will disconnect immediately. You can add it again later.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    gateway.deviceAction(pending)
-                    confirmRemove = null
-                }) { Text("Remove", color = LocalLook.current.failed) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmRemove = null }) { Text("Cancel") }
-            }
-        )
+        RemoveDeviceDialog({ confirmRemove = null }) {
+            gateway.deviceAction(pending)
+            confirmRemove = null
+        }
     }
     Panel {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -2,10 +2,8 @@ package tools.meh.phone
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -23,20 +21,10 @@ internal fun TodoRow(gateway: Gateway, row: JSONObject, isFirst: Boolean, isLast
     val proof = row.rows("proof")
     var confirmRemove by remember { mutableStateOf<JSONObject?>(null) }
     confirmRemove?.let { pending ->
-        AlertDialog(
-            onDismissRequest = { confirmRemove = null },
-            title = { Text("Remove this device?") },
-            text = { Text("It will disconnect immediately. You can add it again later.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    gateway.deviceAction(pending)
-                    confirmRemove = null
-                }) { Text("Remove", color = look.failed) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmRemove = null }) { Text("Cancel") }
-            }
-        )
+        RemoveDeviceDialog({ confirmRemove = null }) {
+            gateway.deviceAction(pending)
+            confirmRemove = null
+        }
     }
     val (top, bottom) = (if (isFirst) Rounded.card else 0.dp) to (if (isLast && proof.isEmpty()) Rounded.card else 0.dp)
     SwipeRow(

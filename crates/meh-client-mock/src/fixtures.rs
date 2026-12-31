@@ -1133,9 +1133,11 @@ pub fn build(scenario: Scenario, app_kind: DeviceKind) -> Seed {
         None,
         started,
     );
-    for (at, kind) in super::rich_thread::events(app_id, started) {
+    let artifact = super::artifact::summary(shown_thread, started);
+    for (at, kind) in super::rich_thread::events(app_id, artifact.id, started) {
         shown_log.push(at, kind);
     }
+    index.artifacts.insert(artifact.id, artifact);
     index.threads.insert(shown_thread, shown_log.listed());
     threads.insert(shown_thread, shown_log);
 

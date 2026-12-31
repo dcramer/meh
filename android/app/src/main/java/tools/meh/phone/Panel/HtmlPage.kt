@@ -131,5 +131,5 @@ fun ConfirmsHtmlAction(gateway: Gateway) {
     }
     if (covered) return
     val answer = { yes: Boolean -> gateway.html.answer(asked, yes) }
-    ConfirmAction(asked.str("question"), asked.str("button"), { answer(false) }, { answer(true) }) {}
+    ConfirmAction(asked.str("question"), asked.str("button"), { answer(false) }, { answer(true) })
 }

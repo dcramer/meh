@@ -286,15 +286,13 @@ impl Shell {
 
     pub fn cover_pages(&mut self, cx: &mut Context<Self>) {
         let is_covered = self.covers_pages(KeySource::ExtensionPage, cx);
-        let scrim = (is_covered && self.shades_pages(cx)).then(|| crate::ui::shade_css(cx));
-        self.html.update(cx, |html, cx| {
-            html.set_covered(is_covered, scrim.clone(), cx)
-        });
+        self.html
+            .update(cx, |html, cx| html.set_covered(is_covered, cx));
         for (_, card) in self.cards.iter_mut() {
-            card.set_covered(is_covered, scrim.clone(), cx);
+            card.set_covered(is_covered, cx);
         }
         if let Some((_, card)) = &mut self.standalone_artifact {
-            crate::cards::OpenCard::set_covered(card, is_covered, scrim, cx);
+            crate::cards::OpenCard::set_covered(card, is_covered, cx);
         }
     }
 

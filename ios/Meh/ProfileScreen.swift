@@ -4,13 +4,9 @@ struct ProfileScreen: View {
     let id: String
     let back: () -> Void
     @State private var renaming = false
-    @State private var newName = ""
     @State private var namingGroup = false
-    @State private var newGroup = ""
     @State private var addingEnv = false
     @State private var editingEnv: ProfileEnvVar?
-    @State private var envName = ""
-    @State private var envValue = ""
     @State private var removing = false
     @State private var signInDevice: String?
     @State private var signingInAgain = false
@@ -37,7 +33,6 @@ struct ProfileScreen: View {
                     if gateway.manages {
                         Menu {
                             Button("Rename") {
-                                newName = profile.name
                                 renaming = true
                             }
                             if profile.key != nil {
@@ -129,60 +124,24 @@ struct ProfileScreen: View {
                         KeyModelsSheet(key: key, name: profile.name) { pickingModels = false }.coversToasts()
                     }
                 }
-                .alert("Rename profile", isPresented: $renaming) {
-                    TextField("Name", text: $newName)
-                    Button("Cancel", role: .cancel) {}
-                    Button("Rename") {
-                        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty {
-                            gateway.tell(["ask": "rename_profile", "profile": id, "name": trimmed])
-                        }
+                .sheet(isPresented: $renaming) {
+                    NameDialog(title: "Rename profile", action: "Rename", label: "Name", initial: profile.name) {
+                        gateway.tell(["ask": "rename_profile", "profile": id, "name": $0])
                     }
                 }
-                .alert("New group", isPresented: $namingGroup) {
-                    TextField("Group name", text: $newGroup)
-                    Button("Cancel", role: .cancel) {}
-                    Button("Save") {
-                        let trimmed = newGroup.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty { setGroup(trimmed) }
-                    }
+                .sheet(isPresented: $namingGroup) {
+                    NameDialog(title: "New group", action: "Save", label: "Group name", change: setGroup)
                 }
-                .alert("Add environment variable", isPresented: $addingEnv) {
-                    TextField("NAME", text: $envName)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    TextField("Value", text: $envValue)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    Button("Cancel", role: .cancel) {}
-                    Button("Add") {
-                        let trimmed = envName.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty {
-                            setEnv(name: trimmed, value: envValue)
-                        }
-                    }
+                .sheet(isPresented: $addingEnv) {
+                    EnvDialog(variable: nil, save: setEnv)
                 }
-                .alert(
-                    editingEnv.map { "Value for \($0.name)" } ?? "Edit variable",
-                    isPresented: Binding(get: { editingEnv != nil }, set: { if !$0 { editingEnv = nil } })
-                ) {
-                    TextField("Value", text: $envValue)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    Button("Cancel", role: .cancel) { editingEnv = nil }
-                    Button("Save") {
-                        if let current = editingEnv {
-                            setEnv(name: current.name, value: envValue)
-                            editingEnv = nil
-                        }
-                    }
+                .sheet(item: $editingEnv) { variable in
+                    EnvDialog(variable: variable, save: setEnv)
                 }
-                .confirmationDialog(
-                    "Remove \(profile.name)? \(profile.removeSummary)",
-                    isPresented: $removing,
-                    titleVisibility: .visible
-                ) {
-                    Button("Remove profile", role: .destructive) {
+                .sheet(isPresented: $removing) {
+                    ConfirmAction(
+                        title: "Remove \(profile.name)?", button: "Remove profile", says: profile.removeSummary, removes: true
+                    ) {
                         gateway.tell(["ask": "remove_profile", "profile": id])
                         back()
                     }
@@ -256,7 +215,6 @@ struct ProfileScreen: View {
                     .contentShape(Rectangle())
                     .onTapGesture {
                         guard gateway.manages else { return }
-                        envValue = entry.value
                         editingEnv = entry
                     }
                     if gateway.manages {
@@ -277,8 +235,6 @@ struct ProfileScreen: View {
         }
         if gateway.manages {
             Button {
-                envName = ""
-                envValue = ""
                 addingEnv = true
             } label: {
                 Panel(isSlim: true) {
@@ -333,7 +289,6 @@ struct ProfileScreen: View {
                     }
                     Divider()
                     Button("New group…") {
-                        newGroup = ""
                         namingGroup = true
                     }
                 } label: {
@@ -1308,5 +1263,32 @@ struct AddProfileSheet: View {
         }
         afterKey = next
         apiKey = ""
+    }
+}
+
+private struct EnvDialog: View {
+    let variable: ProfileEnvVar?
+    let save: (String, String?) -> Void
+    @State private var name = ""
+    @State private var value: String
+
+    init(variable: ProfileEnvVar?, save: @escaping (String, String?) -> Void) {
+        (self.variable, self.save) = (variable, save)
+        _value = State(initialValue: variable?.value ?? "")
+    }
+
+    var body: some View {
+        ConfirmAction(
+            title: variable.map { "Value for \($0.name)" } ?? "Add environment variable",
+            button: variable == nil ? "Add" : "Save"
+        ) {
+            let named = variable?.name ?? name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !named.isEmpty { save(named, value) }
+        } content: {
+            if variable == nil {
+                Field(words: "Name", text: $name, prompt: "NAME", startsFocused: true)
+            }
+            Field(words: "Value", text: $value, prompt: "Value", startsFocused: variable != nil)
+        }
     }
 }

@@ -188,6 +188,7 @@ struct Field: View {
     let words: String
     @Binding var text: String
     let prompt: String
+    var startsFocused = false
     @FocusState private var isTypedIn: Bool
     @Environment(\.look) private var look
 
@@ -206,6 +207,7 @@ struct Field: View {
                 .background(isTypedIn && look.isDark ? look.raise3 : look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
                 .focused($isTypedIn)
                 .named(words)
+                .onAppear { if startsFocused { isTypedIn = true } }
         }
     }
 }

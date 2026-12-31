@@ -121,10 +121,11 @@ final class ArtifactPageController {
     static let name = "artifact"
     private static let keepsHostFor = Duration.seconds(60)
 
-    struct Confirmation {
+    struct Confirmation: Identifiable {
         let number: Int
         let question: String
         let button: String
+        var id: Int { number }
     }
 
     var state: ArtifactState?
@@ -160,6 +161,7 @@ final class ArtifactPageController {
     }
 
     func answer(_ asked: Confirmation, _ yes: Bool) {
+        guard confirmation?.number == asked.number else { return }
         confirmation = nil
         gateway?.tell(["ask": "answer_artifact_confirmation", "number": asked.number, "yes": yes])
     }
@@ -462,7 +464,6 @@ struct ArtifactPage: View {
     @State private var exportIncludeState = false
     @State private var showDeleteConfirm = false
     @State private var showRename = false
-    @State private var renameDraft = ""
     @State private var pendingRestore: ArtifactVersionItem?
     @State private var restoreCandidate: ArtifactVersionItem?
     @Environment(Gateway.self) private var gateway
@@ -513,7 +514,6 @@ struct ArtifactPage: View {
                                 gateway.artifact.compose(thread: thread, artifact: artifactId, name: title)
                             }
                             Button("Rename") {
-                                renameDraft = title
                                 showRename = true
                             }
                         }
@@ -694,105 +694,34 @@ struct ArtifactPage: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(look.ink)
-        .alert(
-            gateway.artifact.confirmation?.question ?? "",
-            isPresented: Binding(
-                get: { gateway.artifact.confirmation != nil },
-                set: { shown in
-                    if !shown {
-                        Task { @MainActor in
-                            if let asked = gateway.artifact.confirmation {
-                                gateway.artifact.answer(asked, false)
-                            }
-                        }
+        .sheet(item: confirmation) { asked in
+            ConfirmAction(title: asked.question, button: asked.button) { gateway.artifact.answer(asked, true) }
+        }
+        .sheet(isPresented: $showPinPromote) {
+            ChooseAction(
+                title: "Move before pinning?",
+                says: "Thread artifacts stay inside one thread. Move “\(title)” first to pin it to the sidebar.",
+                choices: (state?.pinPromoteOptions ?? []).map { option in
+                    .init(words: option.label) {
+                        gateway.artifact.manage(
+                            action: "promote_and_pin", scopeKind: option.scopeKind, scopeId: option.scopeId)
                     }
-                }
-            ),
-            presenting: gateway.artifact.confirmation
-        ) { asked in
-            Button(asked.button) { gateway.artifact.answer(asked, true) }
-            Button("Cancel", role: .cancel) { gateway.artifact.answer(asked, false) }
+                })
         }
-        .confirmationDialog(
-            "Move before pinning?",
-            isPresented: $showPinPromote,
-            titleVisibility: .visible
-        ) {
-            ForEach(state?.pinPromoteOptions ?? [], id: \.label) { opt in
-                Button(opt.label) {
-                    gateway.artifact.manage(action: "promote_and_pin", scopeKind: opt.scopeKind, scopeId: opt.scopeId)
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Thread artifacts stay inside one thread. Move “\(title)” first to pin it to the sidebar.")
+        .sheet(isPresented: $showDeleteConfirm) {
+            ConfirmAction(
+                title: "Delete “\(title)”?", button: "Delete artifact",
+                says: "This artifact, its version history, and saved data are gone for good.", removes: true,
+                confirm: gateway.artifact.deleteActive)
         }
-        .confirmationDialog(
-            "Delete “\(title)”?",
-            isPresented: $showDeleteConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("Delete artifact", role: .destructive) {
-                gateway.artifact.deleteActive()
+        .sheet(isPresented: $showRename) {
+            NameDialog(title: "Rename this artifact", action: "Rename", label: "Name", initial: title) { name in
+                if name != title { gateway.artifact.rename(artifact: artifactId, name: name) }
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This artifact, its version history, and saved data are gone for good.")
         }
-        .alert("Rename this artifact", isPresented: $showRename) {
-            TextField("Name", text: $renameDraft)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") {
-                let trimmed = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty && trimmed != title.trimmingCharacters(in: .whitespacesAndNewlines) {
-                    gateway.artifact.rename(artifact: artifactId, name: trimmed)
-                }
-            }
-            .disabled(
-                renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        == title.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
-        .confirmationDialog(
-            restoreCandidate.map { "Restore version \($0.version)?" } ?? "",
-            isPresented: Binding(get: { restoreCandidate != nil }, set: { if !$0 { restoreCandidate = nil } }),
-            titleVisibility: .visible,
-            presenting: restoreCandidate
-        ) { ver in
-            let currentSchema = state?.stateSchemaVersion ?? 1
-            let latestVersion = state?.version
-            let currentRev = state?.stateRev
-            let schemaDiffers = ver.stateSchemaVersion != currentSchema
-            if !schemaDiffers {
-                Button("Restore code only") {
-                    gateway.artifact.manage(action: "restore_version", version: ver.version, expectedVersion: latestVersion)
-                    restoreCandidate = nil
-                }
-            }
-            if ver.hasCheckpoint {
-                Button("Restore code & data") {
-                    gateway.artifact.manage(
-                        action: "restore_checkpoint",
-                        version: ver.version,
-                        expectedVersion: latestVersion,
-                        expectedStateRev: currentRev
-                    )
-                    restoreCandidate = nil
-                }
-            }
-            Button("Cancel", role: .cancel) { restoreCandidate = nil }
-        } message: { ver in
-            let currentSchema = state?.stateSchemaVersion ?? 1
-            if ver.stateSchemaVersion != currentSchema && !ver.hasCheckpoint {
-                Text("Version \(ver.version) uses schema v\(ver.stateSchemaVersion) (current is v\(currentSchema)) and has no saved data checkpoint to restore.")
-            } else if ver.stateSchemaVersion != currentSchema {
-                Text("Saved data schema changed (v\(ver.stateSchemaVersion) → v\(currentSchema)), so code-only restore isn't safe.")
-            } else if ver.hasCheckpoint {
-                Text("Restore code from v\(ver.version) (keeping your current saved data), or restore both code and saved data from its checkpoint.")
-            } else {
-                Text("Restore code from v\(ver.version). Your current saved data stays as is.")
-            }
+        .sheet(item: $restoreCandidate) { version in
+            ChooseAction(
+                title: "Restore version \(version.version)?", says: whatRestoringDoes(version), choices: waysToRestore(version))
         }
         .sheet(isPresented: $showHistory, onDismiss: {
             if let next = pendingRestore {
@@ -894,37 +823,81 @@ struct ArtifactPage: View {
             }
         }
         .sheet(isPresented: $showExportDialog) {
-            NavigationStack {
-                Form {
-                    Toggle("Include current saved data", isOn: $exportIncludeState)
-                    Text("Exports a standalone HTML file with local assets inlined.")
-                        .font(.footnote)
-                        .foregroundStyle(look.quiet)
-                }
-                .navigationTitle("Export HTML")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { showExportDialog = false }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Export") {
-                            gateway.artifact.exportHtml(includeState: exportIncludeState)
-                            showExportDialog = false
-                        }
-                    }
-                }
+            ConfirmAction(title: "Export HTML", button: "Export") {
+                gateway.artifact.exportHtml(includeState: exportIncludeState)
+            } content: {
+                DialogText(words: "Exports a standalone HTML file with local assets inlined.")
+                includesSavedData
             }
-            .presentationDetents([.height(240)])
         }
         .sheet(item: $openExtension) { item in
-            ArtifactExtensionSheet(artifactId: artifactId, item: item) {
+            ArtifactExtensionSheet(artifactId: artifactId, artifactName: title, item: item) {
                 openExtension = nil
             }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
         }
         .onAppear { gateway.artifact.open(thread: thread, artifact: artifactId) }
         .onDisappear { gateway.artifact.closePanel() }
+    }
+
+    private var confirmation: Binding<ArtifactPageController.Confirmation?> {
+        let asked = gateway.artifact.confirmation
+        return Binding(get: { asked }, set: { if $0 == nil, let asked { gateway.artifact.answer(asked, false) } })
+    }
+
+    private var includesSavedData: some View {
+        Button {
+            exportIncludeState.toggle()
+        } label: {
+            HStack(spacing: 14) {
+                Text("Include current saved data")
+                    .font(.control)
+                    .foregroundStyle(look.text)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                Switch(isOn: exportIncludeState)
+            }
+            .holdsText()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Include current saved data")
+        .accessibilityValue(exportIncludeState ? "On" : "Off")
+        .accessibilityAddTraits([.isButton, .isToggle])
+        .named("Include current saved data")
+    }
+
+    private func whatRestoringDoes(_ version: ArtifactVersionItem) -> String {
+        let current = state?.stateSchemaVersion ?? 1
+        let (number, schema) = (version.version, version.stateSchemaVersion)
+        if schema != current, !version.hasCheckpoint {
+            return "Version \(number) uses schema v\(schema) (current is v\(current)) and has no saved data checkpoint to restore."
+        }
+        if schema != current {
+            return "Saved data schema changed (v\(schema) → v\(current)), so code-only restore isn't safe."
+        }
+        if version.hasCheckpoint {
+            return "Restore code from v\(number) (keeping your current saved data), or restore both code and saved data from its checkpoint."
+        }
+        return "Restore code from v\(number). Your current saved data stays as is."
+    }
+
+    private func waysToRestore(_ version: ArtifactVersionItem) -> [DialogChoice] {
+        let (latest, revision) = (state?.version, state?.stateRev)
+        var ways: [DialogChoice] = []
+        if version.stateSchemaVersion == state?.stateSchemaVersion ?? 1 {
+            ways.append(DialogChoice(words: "Restore code only") {
+                gateway.artifact.manage(action: "restore_version", version: version.version, expectedVersion: latest)
+            })
+        }
+        if version.hasCheckpoint {
+            ways.append(DialogChoice(words: "Restore code & data") {
+                gateway.artifact.manage(
+                    action: "restore_checkpoint", version: version.version, expectedVersion: latest,
+                    expectedStateRev: revision)
+            })
+        }
+        return ways
     }
 
     @ViewBuilder
@@ -977,15 +950,16 @@ struct ArtifactPage: View {
 
 private struct ArtifactExtensionSheet: View {
     let artifactId: String
+    let artifactName: String
     let item: ArtifactExtensionItem
     let close: () -> Void
     @State private var looking: Looking?
     @State private var pages = UUID()
     @Environment(Gateway.self) private var gateway
-    @Environment(\.look) private var look
 
-    init(artifactId: String, item: ArtifactExtensionItem, close: @escaping () -> Void) {
+    init(artifactId: String, artifactName: String, item: ArtifactExtensionItem, close: @escaping () -> Void) {
         self.artifactId = artifactId
+        self.artifactName = artifactName
         self.item = item
         self.close = close
         _looking = State(initialValue: Looking(on: Where(artifact: artifactId, extension: item.ext), name: item.name))
@@ -995,40 +969,31 @@ private struct ArtifactExtensionSheet: View {
         looking.map { .look(.init(looking: $0)) }
     }
 
+    private var stepBack: (() -> Void)? {
+        guard let steps = looking?.steps.count, steps > 1 else { return nil }
+        return { looking?.keeps(first: steps - 1) }
+    }
+
     var body: some View {
-        NavigationStack {
-            Group {
-                if let current = looking {
-                    LooksAt(
-                        looking: $looking,
-                        number: current.now.number,
-                        again: {
-                            if let onScreen {
-                                gateway.looks.shows(onScreen, in: pages, again: true)
-                            }
-                        },
-                        open: { _ in }
-                    ) { _, _, _ in
-                        EmptyView()
-                    }
-                    .background(look.ink)
+        DialogSheet(
+            title: item.name, subtitle: artifactName, badge: item.icon.isEmpty ? "globe" : item.icon, scrolls: false,
+            back: stepBack
+        ) {
+            if let current = looking {
+                LooksAt(
+                    looking: $looking,
+                    number: current.now.number,
+                    again: {
+                        if let onScreen { gateway.looks.shows(onScreen, in: pages, again: true) }
+                    },
+                    open: { _ in },
+                    isDialog: true
+                ) { _, _, _ in
+                    EmptyView()
                 }
             }
-            .navigationTitle(item.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if (looking?.steps.count ?? 0) > 1 {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Button("Back") {
-                            guard let steps = looking?.steps else { return }
-                            looking?.keeps(first: steps.count - 1)
-                        }
-                    }
-                }
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", action: close)
-                }
-            }
+        } footer: {
+            EmptyView()
         }
         .modifier(FollowsLooks(looking: $looking, onScreen: onScreen, pages: pages, leave: close))
     }

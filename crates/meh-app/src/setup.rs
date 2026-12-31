@@ -18,8 +18,8 @@ mod ssh_connect;
 mod welcome;
 
 use crate::{
-    SubmitDialog,
     app_state::{AppState, Status},
+    dialog::{self, DialogFrame, DialogSize, Header},
     mascot::Mascot,
     overlays::Then,
     rows::{self, Row},
@@ -27,11 +27,10 @@ use crate::{
     spaces::Creating,
     terminal::Terminal,
     theme::look,
-    titlebar,
     ui::{self, Weight, busy, failed, mono, sentence, trouble_line, working},
     ui_inspector,
 };
-use gpui_kit::component::{FocusTrapElement as _, scroll::ScrollableElement as _};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     component::input::{InputEvent, InputState},
@@ -90,7 +89,6 @@ use {
     ssh_connect::{Reaching, SwitchTo},
 };
 
-pub const TO_ADD_A_PROFILE: Size<Pixels> = size(px(520.), px(540.));
 const LOOKS_AGAIN_AFTER: Duration = Duration::from_secs(5);
 const MOST_UNANSWERED: usize = 3;
 
@@ -212,6 +210,7 @@ pub struct Setup {
     pub servers: Servers,
     pub waiting: bool,
     pub trouble: Option<String>,
+    pub scroll: ScrollHandle,
     pub group: Option<String>,
     pub used_in: ProjectScope,
     pub leaving: Option<String>,
@@ -316,6 +315,7 @@ impl Setup {
             servers: Servers::default(),
             waiting: false,
             trouble: None,
+            scroll: ScrollHandle::new(),
             group: None,
             used_in: ProjectScope::default(),
             leaving: None,
@@ -482,10 +482,6 @@ impl Setup {
             _ => Moved::No,
         }
     }
-}
-
-pub fn top_of_a_setup(window: Size<Pixels>) -> Pixels {
-    (window.height * 0.14).min(px(120.))
 }
 
 pub fn online(hub: &AppState) -> Vec<DeviceId> {
@@ -1452,69 +1448,39 @@ impl Shell {
             _ => self.render_add_profile(cx),
         };
         let foot = content.pop();
-        let size = window.viewport_size();
-        let top = top_of_a_setup(size);
         let keeps_its_size = matches!(&setup.step, Step::Profile(it) if it.is_new());
-        let most = size.height - top - px(24.);
-        let dialog = ui::popup(cx)
-            .focus_trap("setup-dialog", &self.focus)
-            .key_context("Dialog")
-            .role(Role::Dialog)
-            .aria_label(title.clone())
-            .on_action(cx.listener(|shell, _: &SubmitDialog, window, cx| {
-                shell.submit_setup_dialog(window, cx);
-            }))
-            .w(TO_ADD_A_PROFILE.width.min(size.width - px(40.)))
-            .max_h(most)
-            .when(keeps_its_size, |dialog| {
-                dialog.h(TO_ADD_A_PROFILE.height.min(most))
-            })
-            .overflow_y_scroll()
-            .p(px(20.))
-            .gap(px(18.))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.))
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(div().min_w_0().child(title))
-                    .children(self.how_far_it_is_installed(cx)),
-            )
-            .children(content)
-            .children(trouble)
-            .children(foot.map(|foot| div().mt_auto().child(foot)))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let size = match keeps_its_size {
+            true => DialogSize::Steps,
+            false => DialogSize::Form,
+        };
         let is_there_already =
             matches!(&setup.step, Step::Profile(it) if it.follows_its_question());
-        let dialog = match is_there_already {
-            true => ui::still(dialog, &self.holes),
-            false => ui::float(dialog, "setup-dialog", &self.holes, cx),
+        let header =
+            Header::new(dialog::title(title.clone())).end(self.how_far_it_is_installed(cx));
+        let content = dialog::scrolls("setup-body", px(18.), content, &setup.scroll, cx);
+        let is_on_top = self.over.is_none();
+        let frame = DialogFrame::new("setup-dialog", title, size, header)
+            .body([content.into_any_element()].into_iter().chain(trouble))
+            .footer(foot)
+            .on_submit(cx.listener(|shell, _, window, cx| {
+                shell.submit_setup_dialog(window, cx);
+            }))
+            .moves_window(&self.grip);
+        let frame = match leaves && is_on_top {
+            true => frame.on_leave(cx.listener(|shell, _, window, cx| {
+                shell.close_setup(window, cx);
+            })),
+            false => frame,
         };
-        let shade = ui::shade(cx)
-            .id("shade")
-            .flex()
-            .justify_center()
-            .items_start()
-            .pt(top)
-            .children(titlebar::drag_strip(&self.grip, window).map(Div::occlude))
-            .when(leaves, |shade| {
-                let leave = cx.listener(|shell, _: &MouseDownEvent, window, cx| {
-                    shell.close_setup(window, cx)
-                });
-                shade.on_mouse_down(MouseButton::Left, leave)
-            })
-            .child(dialog);
-        Some(deferred(shade).with_priority(5).into_any_element())
+        let opened = (!is_there_already).then(|| "setup-dialog".into());
+        let frame = frame.render(&self.focus, opened, &self.holes, window, cx);
+        Some(deferred(frame).with_priority(5).into_any_element())
     }
 
     pub fn foot(
         &self,
         aside: Option<AnyElement>,
-        buttons: Vec<AnyElement>,
+        all: Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let closable = self.setup.as_ref().is_some_and(Setup::closable);
@@ -1523,22 +1489,15 @@ impl Shell {
                 Some(Step::Profile(adding)) => adding.leaves_with(),
                 _ => "Cancel",
             };
-            ui::button("close-setup", words, Weight::Quiet, cx)
-                .text_color(look(cx).quiet)
+            ui::button("close-setup", words, Weight::Plain, cx)
                 .on_click(cx.listener(|shell, _, window, cx| shell.close_setup(window, cx)))
         });
         let is_dialog = self.setup.as_ref().is_some_and(Setup::is_dialog);
         let back = self.back_to_accounts(cx);
         let cancel = cancel.filter(|_| back.is_none());
-        div()
+        let buttons = cancel.map(IntoElement::into_any_element);
+        dialog::footer(aside, buttons.into_iter().chain(back).chain(all))
             .when(!is_dialog, |foot| foot.pt(px(10.)))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(div().flex().flex_1().min_w_0().pr(px(12.)).children(aside))
-            .children(cancel)
-            .children(back)
-            .children(buttons)
             .into_any_element()
     }
 

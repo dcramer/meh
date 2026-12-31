@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
@@ -203,7 +204,7 @@ fun PageScreen(gateway: Gateway, trail: Trail, showSidebar: (() -> Unit)?) {
 internal fun LooksAt(
     gateway: Gateway, looking: Looking, pages: SaveableStateHolder, change: ((Looking) -> Looking) -> Unit,
     leave: () -> Unit, back: (() -> Unit)?, open: (String) -> Unit, inside: Modifier = Modifier,
-    supportsPullRefresh: Boolean = false,
+    supportsPullRefresh: Boolean = false, isDialog: Boolean = false,
     above: @Composable ColumnScope.(JSONObject?, OnPanel, (String) -> Unit) -> Unit
 ) {
     val focus = LocalFocusManager.current
@@ -305,8 +306,8 @@ internal fun LooksAt(
         val wasHtml = remember { isHtml }
         val drawn = remember { arrayOf(step.at) }
         if (shown != null && !waits) drawn[0] = shown.str("at")
-        WithPicks(menu) {
-            Column(Modifier.fillMaxSize().comesIn(isThere = wasHtml), horizontalAlignment = Alignment.CenterHorizontally) {
+        WithPicks(menu, isDialog) {
+            Column((if (isDialog) Modifier.fillMaxWidth() else Modifier.fillMaxSize()).comesIn(isThere = wasHtml), horizontalAlignment = Alignment.CenterHorizontally) {
                 above(shown, on, ::push)
                 val trailSteps = shown?.rows("trail").orEmpty()
                 if (trailSteps.isNotEmpty()) {
@@ -334,13 +335,21 @@ internal fun LooksAt(
                             }
                             SideEffect { gateway.panelReady = true }
                         }
+                        view != null && isDialog -> {
+                            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                                PanelNode(on, view)
+                            }
+                            SideEffect { gateway.panelReady = true }
+                        }
                         view != null -> key(shown.obj("search")?.str("typed"), drawn[0]) {
                             PanelContent(on, view, step) { all -> change { it.unfolds(all) } }
                         }
-                        shown?.bool("is_loading") == true -> PanelLoading()
+                        shown?.bool("is_loading") == true ->
+                            PanelLoading(if (isDialog) Modifier.fillMaxWidth().height(160.dp) else Modifier.fillMaxSize())
                     }
                 }
-                val bodyModifier = (if (isHtml) Modifier else inside).fillMaxWidth().weight(1f).graphicsLayer { alpha = opacity }
+                val bodyModifier = (if (isHtml) Modifier else inside).fillMaxWidth().weight(1f, fill = !isDialog)
+                    .graphicsLayer { alpha = opacity }
                 if (supportsPullRefresh && !isHtml) {
                     PullToRefreshBox(
                         isRefreshing = pullRefreshing,
@@ -354,6 +363,8 @@ internal fun LooksAt(
                 } else {
                     Box(bodyModifier, content = body)
                 }
+                val footer = shown?.obj("footer")
+                if (isDialog && footer != null) PanelFooter(on, footer)
             }
         }
     }

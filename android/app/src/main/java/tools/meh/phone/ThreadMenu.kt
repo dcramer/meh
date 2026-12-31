@@ -17,7 +17,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -202,50 +201,6 @@ fun Asking(gateway: Gateway, acts: Acts) {
             }
         ) {
             Text(asks.str("text"), style = Type.reading, color = look.quiet)
-        }
-    }
-}
-
-@Composable
-fun ConfirmAction(
-    title: String,
-    button: String,
-    dismiss: () -> Unit,
-    confirm: () -> Unit,
-    confirmEnabled: Boolean = true,
-    danger: Boolean = false,
-    leading: (@Composable () -> Unit)? = null,
-    content: @Composable () -> Unit
-) {
-    val look = LocalLook.current
-    Dialog(onDismissRequest = dismiss) {
-        Column(
-            Modifier.fillMaxWidth().background(look.pop, RoundedCornerShape(Rounded.popup)).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(title, style = Type.barTitle, color = look.text)
-            content()
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = if (leading != null) Arrangement.SpaceBetween else Arrangement.End,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                leading?.invoke()
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.heightIn(min = Size.row).press(action = dismiss).padding(horizontal = 12.dp), Alignment.Center) {
-                        Text("Cancel", style = Type.control, color = look.quiet, maxLines = 1)
-                    }
-                    Box(
-                        Modifier.heightIn(min = Size.row)
-                            .alpha(if (confirmEnabled) 1f else 0.5f)
-                            .background(if (danger) look.failed else look.text, RoundedCornerShape(Rounded.control))
-                            .press(enabled = confirmEnabled, action = confirm).padding(horizontal = 14.dp),
-                        Alignment.Center
-                    ) {
-                        Text(button, style = Type.control, color = look.ink, maxLines = 1)
-                    }
-                }
-            }
         }
     }
 }

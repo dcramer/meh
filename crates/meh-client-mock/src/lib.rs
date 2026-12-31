@@ -1,4 +1,5 @@
 mod agent;
+mod artifact;
 mod automations;
 mod fixtures;
 mod folder;
@@ -38,7 +39,7 @@ use meh_link::{
         Endpoint, ErrorCode, Index, Listed, News, PutAway, StartThread, ThreadNews, Threads,
         TurnPage, Why,
         activity::GetActivity,
-        artifacts::{ManageArtifact, ManageArtifactAction, PinArtifact},
+        artifacts::{ManageArtifact, ManageArtifactAction, PinArtifact, ReadArtifact},
         connectors::{FinishSignIn, SignInStarted, StartSignIn},
         devices::{GetIndex, GetLoad},
         endpoint::File,
@@ -880,11 +881,17 @@ impl Mock {
             meh_link::api::notifications::SayHere::NAME
             | meh_link::api::notifications::SayWhatRings::NAME
             | meh_link::api::notifications::RegisterPush::NAME => reply(&()),
+            ReadArtifact::NAME => {
+                let asked: ReadArtifact = parse(body)?;
+                let found = world.index.artifacts.get(&asked.artifact).cloned();
+                let found = found.map(artifact::read);
+                reply(&found.ok_or_else(unavailable)?)
+            }
             GetArtifactGlances::NAME => {
                 let asked: GetArtifactGlances = parse(body)?;
                 let items = if world.published_artifacts.contains_key(&asked.artifact) {
                     vec![ArtifactGlanceItem {
-                        extension: "own:meh-public-artifacts".to_owned(),
+                        extension: views::SHARE.to_owned(),
                         name: "Share publicly".to_owned(),
                         icon: "globe".to_owned(),
                         says: "Public".to_owned(),
@@ -893,7 +900,7 @@ impl Mock {
                     }]
                 } else {
                     vec![ArtifactGlanceItem {
-                        extension: "own:meh-public-artifacts".to_owned(),
+                        extension: views::SHARE.to_owned(),
                         name: "Share publicly".to_owned(),
                         icon: "globe".to_owned(),
                         says: "Share".to_owned(),
@@ -913,6 +920,7 @@ impl Mock {
                     asked.artifact,
                     published,
                     asked.at.as_ref(),
+                    views::from(&world.index, views::SHARE),
                 ))
             }
             ClickInArtifact::NAME => {
@@ -968,6 +976,7 @@ impl Mock {
                     asked.artifact,
                     published,
                     asked.at.as_ref(),
+                    views::from(&world.index, views::SHARE),
                 ));
                 reply(&Clicked { did, now })
             }
@@ -1672,12 +1681,13 @@ fn mock_artifact_extension_view(
     artifact: ArtifactId,
     published: Option<bool>,
     at: Option<&Value>,
+    from: String,
 ) -> Looked {
     use meh_proto::ui::{Around, Button, Choice, Tone, View};
     use serde_json::json;
 
     let view = if let Some(included_state) = published {
-        let url = format!("https://mehusercontent.com/s/{artifact}");
+        let url = format!("https://mehusercontent.com/a/{artifact}");
         let data_label = if included_state {
             "Data included"
         } else {
@@ -1705,7 +1715,8 @@ fn mock_artifact_extension_view(
                             "New link",
                             json!({ "does": "publish", "about": { "include_state": included_state } }),
                         )
-                        .quiet(),
+                        .quiet()
+                        .confirm("Replace this public link? The old one stops working."),
                         Button::new(
                             "Extend 30 days",
                             json!({ "does": "update", "about": { "include_state": included_state } }),
@@ -1760,7 +1771,7 @@ fn mock_artifact_extension_view(
     Looked {
         is: Saw::View(Box::new(view)),
         around: Around::default(),
-        from: "mock".to_owned(),
+        from,
         as_of: String::new(),
         page: None,
     }
