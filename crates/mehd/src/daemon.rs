@@ -659,8 +659,9 @@ async fn keep_agents(local_device: LocalDevice, installer: Arc<Installer>) {
         {
             local_device.look_for_accounts().await;
             retries.tried(local_device.without_current_models(), Instant::now());
+            let is_settled = local_device.signs_of_sign_ins() == signs;
             local_device.set_trouble(doctor::problems().await);
-            looked = Some((Instant::now(), here, signs.clone()));
+            looked = is_settled.then(|| (Instant::now(), here, signs.clone()));
         }
         let lacking = retries.due(local_device.without_current_models(), Instant::now());
         if !lacking.is_empty() {
@@ -674,6 +675,11 @@ async fn keep_agents(local_device: LocalDevice, installer: Arc<Installer>) {
             rest
         };
         let rest = rest.min(retries.rest(&local_device.without_current_models(), Instant::now()));
+        let rest = if looked.is_none() {
+            rest.min(GLANCE)
+        } else {
+            rest
+        };
         wait = if ready {
             TRY_AGAIN
         } else {

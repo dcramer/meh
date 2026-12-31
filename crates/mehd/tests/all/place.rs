@@ -39,6 +39,7 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"inspect"'*)
+      while [ -e "$HOME/holds-inspect" ]; do sleep 0.05; done
       result='{"account":{"email":"dana@acme.dev","subscriptionType":"max"},"models":[{"value":"default","displayName":"Opus","description":"Most capable"}]}'
       [ ! -e "$HOME/signed-out" ] || result='{"account":{},"models":[]}' ;;
     *'"method":"ask"'*) result='"A title"' ;;
