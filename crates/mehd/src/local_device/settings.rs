@@ -92,11 +92,12 @@ impl LocalDevice {
         let set = self.0.worker.set_advanced(state.advanced);
         log_error("couldn't save the advanced settings", set);
         state.apply_to_reports();
-        if (&state.diagnostics, state.install)
-            != (
-                &held.settings.state.diagnostics,
-                held.settings.state.install,
-            )
+        if !held.settings.has_been_heard
+            || (&state.diagnostics, state.install)
+                != (
+                    &held.settings.state.diagnostics,
+                    held.settings.state.install,
+                )
         {
             let saved = meh_link::reporting::save(&self.0.home.0, &state);
             log_error("couldn't save the diagnostics setting", saved);
@@ -293,5 +294,19 @@ mod tests {
                 assert!(local_device.worker().agent_is_off(its));
             }
         }
+    }
+
+    #[test]
+    fn first_state_overwrites_stale_diagnostics_file_even_when_default() {
+        let folder = meh_testing::TestDir::new();
+        let local_device = test_worker::local_device(&folder);
+        let path = local_device.home().0.join("diagnostics.json");
+        std::fs::write(&path, r#"{"share":true}"#).unwrap();
+
+        local_device.set_state(State::default());
+
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["share"], serde_json::Value::Null);
     }
 }
