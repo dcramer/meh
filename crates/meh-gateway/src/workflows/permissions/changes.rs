@@ -17,7 +17,10 @@ use crate::{
             is_answered, question,
         },
     },
-    workflows::automations::{CreateAutomationAction, UpdateAutomationAction},
+    workflows::{
+        automations::{CreateAutomationAction, UpdateAutomationAction},
+        extension_tools::ExtensionToolAction,
+    },
 };
 use meh_link::{
     api::{
@@ -185,6 +188,7 @@ static INTERNAL_ACTIONS: LazyLock<Vec<ActionKind>> = LazyLock::new(|| {
     vec![
         ActionKind::of::<CreateAutomationAction>(),
         ActionKind::of::<UpdateAutomationAction>(),
+        ActionKind::of::<ExtensionToolAction>(),
     ]
 });
 

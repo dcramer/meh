@@ -72,7 +72,7 @@ struct Place {
     tallest: Pixels,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BadgeTone {
     Plain,
     Caution,

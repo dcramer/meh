@@ -74,7 +74,9 @@ impl LocalDevice {
             .filter(|serving| !self.lacks_something(serving))
             .map(|its| match its.source {
                 ServerSource::Extension { .. } => its.name,
-                ServerSource::Connector(_) | ServerSource::Service { .. } => CONNECTORS.to_owned(),
+                ServerSource::Connector(_)
+                | ServerSource::Service { .. }
+                | ServerSource::ExtensionTools { .. } => CONNECTORS.to_owned(),
             });
         let mut seen = BTreeSet::new();
         in_process

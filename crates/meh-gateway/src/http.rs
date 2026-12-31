@@ -417,7 +417,7 @@ async fn connector(
     if message["id"].is_null() {
         return StatusCode::ACCEPTED.into_response();
     }
-    connectors::serve(gateway, caller.device(), session, asked, message)
+    crate::workflows::extension_tools::serve(gateway, caller.device(), session, asked, message)
 }
 
 #[derive(Deserialize)]

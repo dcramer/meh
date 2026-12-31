@@ -7,7 +7,8 @@ use meh_link::{
         permissions::{
             ApprovalAnswer, ApprovePermission, Asked, Asker, ChangedPermission, DeclinePermission,
             FORMAT, GetPermission, Line, PermissionQuestion, PermissionRequest, PermissionState,
-            Question, ReadRequestedSkill, ReadRequestedSkillFile, RequestedSkill, Source,
+            Question, QuestionTone, ReadRequestedSkill, ReadRequestedSkillFile, RequestedSkill,
+            Source,
         },
     },
     client::ClientError,
@@ -15,7 +16,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{EventKind, NotePermission, PermissionEnd, TurnEnd, Usage},
-    id::{DeviceId, MessageId, PermissionId, ThreadId},
+    id::{ArtifactId, DeviceId, MessageId, PermissionId, ThreadId},
     profile::Harness,
 };
 use serde_json::Value;
@@ -39,6 +40,12 @@ enum AsksFor {
     Extension,
     Skills(&'static [&'static [&'static str]]),
     Automation,
+    Tool {
+        tone: QuestionTone,
+        badge_icon: &'static str,
+        button: &'static str,
+        with_state: bool,
+    },
 }
 
 pub(super) struct Asks {
@@ -180,7 +187,43 @@ const TWENTY: &[&str] = &[
     "ask-first",
 ];
 
-const SAMPLES: [Sample; 20] = [
+const SAMPLES: [Sample; 23] = [
+    Sample {
+        title: "Share the weekly metrics",
+        name: "Weekly Metrics",
+        asks_for: AsksFor::Tool {
+            tone: QuestionTone::Caution,
+            badge_icon: "globe",
+            button: "Publish",
+            with_state: false,
+        },
+        goes: Goes::Well,
+        change: |_, _| {},
+    },
+    Sample {
+        title: "Publish the sprint board",
+        name: "Sprint Board",
+        asks_for: AsksFor::Tool {
+            tone: QuestionTone::Caution,
+            badge_icon: "globe",
+            button: "Publish",
+            with_state: true,
+        },
+        goes: Goes::Well,
+        change: |_, _| {},
+    },
+    Sample {
+        title: "Take down the Q3 dashboard",
+        name: "Q3 Revenue Dashboard",
+        asks_for: AsksFor::Tool {
+            tone: QuestionTone::Danger,
+            badge_icon: "trash",
+            button: "Unpublish",
+            with_state: false,
+        },
+        goes: Goes::Well,
+        change: |_, _| {},
+    },
     Sample {
         title: "Fix the slow query",
         name: "Postgres",
@@ -374,6 +417,11 @@ pub(super) fn threads(
                     }
                     AsksFor::Skills(_) => format!("Can you add {name} from {REPOSITORY}?"),
                     AsksFor::Automation => format!("Can you schedule {name}?"),
+                    AsksFor::Tool {
+                        tone: QuestionTone::Danger,
+                        ..
+                    } => format!("Can you take down the public link for {name}?"),
+                    AsksFor::Tool { .. } => format!("Can you publish {name} so I can share it?"),
                 }),
                 device: Some(app),
                 queued: false,
@@ -401,6 +449,14 @@ pub(super) fn threads(
                     AsksFor::Automation => {
                         format!("{} wants to schedule {name}.", agent())
                     }
+                    AsksFor::Tool {
+                        tone: QuestionTone::Danger,
+                        ..
+                    } => format!("{} needs your permission to unpublish '{name}'.", agent()),
+                    AsksFor::Tool { .. } => format!(
+                        "{} needs your permission to publish '{name}' publicly.",
+                        agent()
+                    ),
                 },
             ),
             EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
@@ -453,6 +509,7 @@ impl Sample {
             trouble: None,
             where_to_answer: "Review it in the desktop app.".into(),
             asked_ms: at_ms,
+            target_artifact: None,
         };
         let mut question = match asks_for {
             AsksFor::Extension => question(name, title),
@@ -466,6 +523,19 @@ impl Sample {
                 asked
             }
             AsksFor::Automation => question(name, title),
+            AsksFor::Tool {
+                tone,
+                badge_icon,
+                button,
+                with_state,
+            } => {
+                let asked = question_about_tool(name, title, tone, badge_icon, button, with_state);
+                request.format = asked.format;
+                request.scopes = ["operate".to_owned()].into();
+                request.title = asked.question.title.clone();
+                request.target_artifact = Some(ArtifactId::made_at(at_ms));
+                asked
+            }
         };
         (self.change)(&mut request, &mut question);
         Asks {
@@ -504,6 +574,7 @@ impl Asks {
                     .then(|| question_about_skills(versions, now + 1, &asker.thread_title))
             }
             AsksFor::Automation => None,
+            AsksFor::Tool { .. } => None,
         }
     }
 
@@ -537,6 +608,7 @@ impl Asks {
                 .as_ref()
                 .map(|a| a.name.clone())
                 .unwrap_or_else(|| self.request.title.clone()),
+            AsksFor::Tool { .. } => self.request.title.clone(),
         }
     }
 
@@ -545,6 +617,11 @@ impl Asks {
             AsksFor::Extension => ["Adding", "You added", "You didn't add"],
             AsksFor::Skills(_) => ["Turning on", "You turned on", "You didn't turn on"],
             AsksFor::Automation => ["Scheduling", "You scheduled", "You didn't schedule"],
+            AsksFor::Tool {
+                tone: QuestionTone::Danger,
+                ..
+            } => ["Unpublishing", "You unpublished", "You didn't unpublish"],
+            AsksFor::Tool { .. } => ["Publishing", "You published", "You didn't publish"],
         }
     }
 }
@@ -578,6 +655,7 @@ pub(super) fn automation_asks(
         trouble: None,
         where_to_answer: "Review it in the desktop app.".into(),
         asked_ms: now.saturating_sub(5 * MINUTE),
+        target_artifact: None,
     };
     Asks {
         request,
@@ -656,6 +734,77 @@ fn question_about_skills(
         format: question.format(),
         question,
         hash: hash_of(at),
+    }
+}
+
+fn question_about_tool(
+    name: &str,
+    thread_title: &str,
+    tone: QuestionTone,
+    badge_icon: &str,
+    button: &str,
+    with_state: bool,
+) -> PermissionQuestion {
+    let line = |icon: &str, words: &str, more: Option<&str>| Line {
+        icon: icon.into(),
+        words: words.into(),
+        more: more.map(str::to_owned),
+        ..Line::default()
+    };
+    let is_danger = tone == QuestionTone::Danger;
+    let title = if is_danger {
+        format!("Unpublish '{name}'?")
+    } else {
+        format!("Publish '{name}' publicly?")
+    };
+    let text = if is_danger {
+        "Takes the public page offline immediately. Anyone opening the link will see 404."
+    } else {
+        "Uploads a snapshot of this artifact and returns a public URL anyone with the link can view."
+    };
+    let caution = if is_danger {
+        "Existing bookmarks and shared links to this page will stop working immediately."
+    } else if with_state {
+        "Everything in this artifact's files and saved state becomes public. Anyone with the link can view it."
+    } else {
+        "Everything in this artifact's files becomes public. Anyone with the link can view it."
+    };
+    let mut may = vec![
+        line("globe", "Host: share.meh.tools", None),
+        line("file-text", &format!("Artifact: '{name}' (v3)"), None),
+    ];
+    if with_state {
+        may.push(line(
+            "database",
+            "Includes saved state (rev 4)",
+            Some("Saved widget data in meh.state will be embedded in the public snapshot."),
+        ));
+    } else if !is_danger {
+        may.push(line("database", "Files only (saved state excluded)", None));
+    }
+    let question = Question {
+        title,
+        text: text.into(),
+        caution: Some(caution.into()),
+        tone: Some(tone),
+        badge_icon: Some(badge_icon.into()),
+        button: button.into(),
+        extensions: vec![Asked {
+            name: "Public Artifacts".into(),
+            brings: vec![],
+            may,
+            runs: None,
+        }],
+        asker: Some(Asker {
+            agent: agent().into(),
+            thread_title: thread_title.into(),
+        }),
+        ..Question::default()
+    };
+    PermissionQuestion {
+        format: question.format(),
+        question,
+        hash: format!("tool-{name}"),
     }
 }
 

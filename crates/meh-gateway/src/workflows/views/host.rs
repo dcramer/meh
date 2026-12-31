@@ -256,10 +256,13 @@ impl Host {
                 .map_err(|err| err.to_string()),
             OfArtifact::ArtifactRead { path } => {
                 let clean = validate_rel_path(&path)?;
+                let blobs = self
+                    .gateway
+                    .with(|core| core.view().mine::<artifacts::State>().blobs().clone());
+                let _gc = blobs.hold_gc();
                 self.gateway
                     .with(|core| {
                         let view = core.view();
-                        let blobs = view.mine::<artifacts::State>().blobs().clone();
                         view.read(|db| {
                             Ok((|| -> Result<Value> {
                                 let summary = artifacts::load_summary(db, artifact)?;
@@ -297,11 +300,13 @@ impl Host {
                         "an action can bundle at most {MAX_BUNDLES_PER_CALL} artifacts per call"
                     ));
                 }
-                let (blobs, summary, version, state) = self
-                    .gateway
-                    .with(|core| {
+                let gateway = self.gateway.clone();
+                let bundled = meh_telemetry::blocking(move || -> std::result::Result<_, String> {
+                    let blobs =
+                        gateway.with(|core| core.view().mine::<artifacts::State>().blobs().clone());
+                    let _gc = blobs.hold_gc();
+                    let loaded = gateway.with(|core| {
                         let view = core.view();
-                        let blobs = view.mine::<artifacts::State>().blobs().clone();
                         view.read(|db| {
                             Ok((|| -> Result<_> {
                                 let summary = artifacts::load_summary(db, artifact)?;
@@ -312,12 +317,11 @@ impl Host {
                                 } else {
                                     None
                                 };
-                                Ok((blobs, summary, version, state))
+                                Ok((summary, version, state))
                             })())
                         })?
-                    })
-                    .map_err(|err| err.to_string())?;
-                let bundled = meh_telemetry::blocking(move || -> std::result::Result<_, String> {
+                    });
+                    let (summary, version, state) = loaded.map_err(|err| err.to_string())?;
                     let mut files = BTreeMap::new();
                     for (path, meta) in &version.files {
                         let raw = blobs

@@ -190,7 +190,7 @@
     };
   };
 
-  const artifactOf = ({ saved, icon, ...known }, clicked = false) => ({
+  const artifactOf = ({ saved, icon, idempotency_key, ...known }, clicked = false) => ({
     ...known,
     icon: icon ?? undefined,
     saved: saved ?? undefined,
@@ -200,6 +200,7 @@
     bundle: (options = {}) => wants("artifact_bundle", { include_state: options?.include_state ?? true }),
     ...(clicked
       ? {
+          ...(idempotency_key ? { idempotency_key } : {}),
           async save(what) {
             await wants("artifact_save", { keep: what });
             this.saved = what ?? undefined;
@@ -215,10 +216,20 @@
     Boolean(it?.pages && typeof it.pages === "object" && Object.values(it.pages).some((page) => isFunction(page?.render)));
   const hasWidgets = (it) =>
     Boolean(it?.widgets && typeof it.widgets === "object" && Object.values(it.widgets).some(isFunction));
+  const hasTools = (it) =>
+    Boolean(
+      it?.tools &&
+        typeof it.tools === "object" &&
+        Object.values(it.tools).some((entry) => isFunction(entry) || isFunction(entry?.run)),
+    );
 
   const shape = {
     threadOf,
-    isOne: (it) => ["panel", "artifact", "page", "settings"].some((part) => isFunction(it?.[part]?.render)) || hasNamedPages(it) || hasWidgets(it),
+    isOne: (it) =>
+      ["panel", "artifact", "page", "settings"].some((part) => isFunction(it?.[part]?.render)) ||
+      hasNamedPages(it) ||
+      hasWidgets(it) ||
+      hasTools(it),
     example: "extension({ panel: { render } })",
     draws(what, page) {
       if (what === "page" && page) {
@@ -235,6 +246,17 @@
         throw new Error(`plugin.json has widgets.${tool}, and main.ts has no widgets.${tool}`);
       }
       return it.widgets[tool].bind(it.widgets);
+    },
+    tool(name) {
+      const entry = it?.tools?.[name];
+      if (isFunction(entry)) return { run: entry.bind(it.tools) };
+      if (entry && typeof entry === "object" && isFunction(entry.run)) {
+        return {
+          describe: isFunction(entry.describe) ? entry.describe.bind(entry) : undefined,
+          run: entry.run.bind(entry),
+        };
+      }
+      throw new Error(`plugin.json has tools.${name}, and main.ts has no tools.${name}`);
     },
     glance: (thread) => it.panel?.glance?.(thread),
     artifactGlance: (artifact) => it.artifact?.glance?.(artifact),
@@ -260,6 +282,9 @@
     widget() {
       throw new Error("widgets need api 20");
     },
+    tool() {
+      throw new Error("tools need api 21");
+    },
     glance: (thread) => it.glance?.(thread),
     artifactGlance: () => null,
     hasPageGlance: () => false,
@@ -267,7 +292,7 @@
     actions: (what) => (what === "panel" ? it.actions : it.settings_actions),
   };
 
-  const { isOne, example, draws, widget, glance, artifactGlance, hasPageGlance, pageGlance, actions, threadOf: shown } = isOlder ? olderShape : shape;
+  const { isOne, example, draws, widget, tool: toolOf, glance, artifactGlance, hasPageGlance, pageGlance, actions, threadOf: shown } = isOlder ? olderShape : shape;
 
   const load = (extension) => {
     if (!isOne(extension)) throw new Error(`main.ts has to export default ${example}, or one with a page or settings`);
@@ -298,12 +323,46 @@
     return null;
   };
 
-  const run = async ({ call, project, account, thread: known, artifact, at, reload, does, about, parts, pages, page, widgets, tool, step }) => {
+  const run = async ({ call, project, account, thread: known, artifact, at, reload, does, about, parts, pages, page, widgets, tools, tool, step, args, hosts, idempotency_key }) => {
     if (call === "check") {
       parts.forEach((part) => draws(part));
       (pages ?? []).forEach((id) => draws("page", id));
       (widgets ?? []).forEach((name) => widget(name));
+      (tools ?? []).forEach((name) => toolOf(name));
       return;
+    }
+    if (call === "describe_tool") {
+      const handler = toolOf(tool);
+      if (!handler.describe) return null;
+      const ctx = {
+        ...(artifact ? { artifact: artifactOf(artifact, false) } : {}),
+        hosts: Object.freeze([...(hosts ?? [])]),
+      };
+      try {
+        return (await handler.describe(ctx, args ?? {})) ?? null;
+      } catch (error) {
+        throw error?.constructor === Error ? error.message : error;
+      }
+    }
+    if (call === "run_tool") {
+      const handler = toolOf(tool);
+      const ctx = {
+        ...(artifact ? { artifact: artifactOf(artifact, true) } : {}),
+        hosts: Object.freeze([...(hosts ?? [])]),
+        http: httpOf(),
+        ...(idempotency_key ? { idempotency_key } : {}),
+      };
+      let out;
+      try {
+        out = await handler.run(ctx, args ?? {});
+      } catch (error) {
+        throw error?.constructor === Error ? error.message : error;
+      }
+      if (typeof out === "string") return { text: out };
+      if (out && typeof out === "object" && !Array.isArray(out) && typeof out.text === "string") {
+        return out;
+      }
+      throw new Error(`tools.${tool} must return a string or { text, data? }`);
     }
     if (call === "has_page_glance") return hasPageGlance(page);
     if (call === "page_glance") {

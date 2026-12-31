@@ -7,7 +7,7 @@ use super::{
 use crate::shared::ToolOwner;
 use meh_proto::{
     event::PermissionEnd,
-    id::{PermissionId, ThreadId},
+    id::{ArtifactId, PermissionId, ThreadId},
     thread::AsksPermission,
 };
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,8 @@ pub struct PermissionRequest {
     pub where_to_answer: String,
     #[serde(default)]
     pub asked_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_artifact: Option<ArtifactId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,6 +226,14 @@ endpoint!(
         => SkillFile
 );
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestionTone {
+    Plain,
+    Caution,
+    Danger,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Question {
@@ -231,6 +241,10 @@ pub struct Question {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caution: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<QuestionTone>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub badge_icon: Option<String>,
     pub is_experimental: bool,
     pub button: String,
     pub adds_an_agent: bool,
@@ -291,12 +305,14 @@ pub struct Source {
     pub url: String,
 }
 
-pub const ICONS: [&str; 18] = [
+pub const ICONS: [&str; 22] = [
     "app-window",
     "bot",
     "code-xml",
+    "database",
     "diff",
     "file-text",
+    "globe",
     "key",
     "layout-dashboard",
     "link",
@@ -306,9 +322,11 @@ pub const ICONS: [&str; 18] = [
     "panel-right",
     "pencil",
     "plug",
+    "refresh-cw",
     "send",
     "square-terminal",
     "terminal",
+    "trash",
     "wrench",
 ];
 
@@ -318,6 +336,8 @@ impl Question {
             title: _,
             text: _,
             caution,
+            tone,
+            badge_icon,
             is_experimental: _,
             button: _,
             adds_an_agent: _,
@@ -328,12 +348,16 @@ impl Question {
             automation,
         } = self;
         let caution = caution.iter().map(|_| 4);
+        let tone = tone.iter().map(|_| 4);
+        let badge_icon = badge_icon.iter().map(|_| 4);
         let extensions = extensions.iter().map(Asked::format);
         let source = source.iter().map(Source::format);
         let asker = asker.iter().map(Asker::format);
         let skills = skills.iter().map(RequestedSkill::format);
         let automation = automation.iter().map(|_| 3);
         let parts = caution
+            .chain(tone)
+            .chain(badge_icon)
             .chain(extensions)
             .chain(source)
             .chain(asker)

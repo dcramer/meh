@@ -813,6 +813,11 @@ figcaption:has(> .media-line) .actions { flex: none; }
 .permission .permission-says { font-size: 12px; line-height: 18px; color: var(--quiet); }
 .permission-words { min-width: 0; overflow-wrap: anywhere; }
 .permission-words > .is-trouble { color: var(--failed); }
+.permission-inspect { margin-top: 5px; display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; line-height: 18px; color: var(--quiet); padding: 2px 7px 2px 5px; margin-left: -5px; border-radius: var(--corner-control); background: none; border: 0; cursor: pointer; transition: background-color var(--quick), color var(--quick); }
+.permission-inspect:hover { background: var(--raise-2); color: var(--text); }
+.permission-inspect[hidden] { display: none; }
+.permission-inspect-icon { display: inline-flex; }
+.permission-inspect-icon svg { width: 13px; height: 13px; }
 .permission-acts { display: flex; gap: 8px; }
 .dot.is-news { background: var(--news); }
 .automation-findings { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }

@@ -38,6 +38,7 @@ impl GuardedAction for Rename {
                 ..Question::default()
             },
             basis: String::new(),
+            ..Prompt::default()
         }))
     }
 

@@ -20,7 +20,7 @@ mod stdio;
 #[cfg(test)]
 mod tests;
 
-pub use http::{Address, BEARER, Room, Token, answer_of_the_gateway, gateway_lost};
+pub use http::{Address, BEARER, Room, Token, answer_of_the_gateway, gateway_lost, gateway_reply};
 pub use protocol_version::Era;
 pub use redaction::Hidden;
 pub use stderr_tail::Words;

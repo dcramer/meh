@@ -131,6 +131,7 @@ impl MockArtifact {
                 .clone()
                 .unwrap_or_else(|| extension.is.hosts.clone()),
             saved: self.saved.clone().filter(|v| !v.is_null()),
+            idempotency_key: None,
         }
     }
 
@@ -253,6 +254,8 @@ pub struct MockChoice {
 pub struct MockResponse {
     #[serde(default = "fine")]
     pub status: u16,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
     #[serde(default)]
     pub json: Value,
 }
@@ -852,6 +855,7 @@ impl<'a> MockHost<'a> {
         Some(answer.fits(&host).map(|()| {
             json!({
                 "status": answer.status,
+                "headers": answer.headers,
                 "json": answer.json,
             })
         }))

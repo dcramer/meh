@@ -17,6 +17,8 @@ class PermissionCard {
   #title = el("p", { class: "permission-title" });
   #trouble = el("p", { class: "permission-says is-trouble" });
   #where = el("p", { class: "permission-says" });
+  #inspectIcon = el("span", { class: "permission-inspect-icon" });
+  #inspect: HTMLButtonElement;
   #decline: HTMLButtonElement;
   #review: HTMLButtonElement;
   #acts: HTMLElement;
@@ -25,6 +27,20 @@ class PermissionCard {
 
   constructor(send: ViewContext["send"], props: { key?: string } = {}) {
     const permission = () => this.#row!.id;
+    setIcon(this.#inspectIcon, "panel");
+    this.#inspect = el(
+      "button",
+      {
+        class: "permission-inspect",
+        hidden: true,
+        onclick: () => {
+          const artifact = this.#row?.targetArtifact;
+          if (artifact) send({ call: "openPanel", name: "artifact", detail: artifact });
+        },
+      },
+      this.#inspectIcon,
+      el("span", {}, "Open artifact"),
+    );
     this.#decline = el("button", { class: "button", onclick: () => send({ call: "declinePermission", permission: permission() }) }, "Not now");
     this.#review = el("button", { class: "button main", onclick: () => send({ call: "reviewPermission", permission: permission() }) }, "Review");
     this.#acts = el("div", { class: "permission-acts" }, this.#decline, this.#review);
@@ -47,6 +63,7 @@ class PermissionCard {
     put(this.#title, row.title);
     put(this.#trouble, row.trouble);
     put(this.#where, row.whereToAnswer);
+    this.#inspect.hidden = !row.targetArtifact;
     this.#review.hidden = !row.canReview;
     this.#decline.hidden = !row.canDecline;
     this.#acts.hidden = !row.canReview && !row.canDecline;
@@ -56,7 +73,7 @@ class PermissionCard {
     this.#isLine = isLine;
     this.el.classList.toggle("line", isLine);
     this.el.classList.toggle("boxed", !isLine);
-    this.#words.replaceChildren(...(isLine ? [this.#title, this.#says] : [this.#says, this.#title, this.#trouble, this.#where]));
+    this.#words.replaceChildren(...(isLine ? [this.#title, this.#says] : [this.#says, this.#title, this.#trouble, this.#where, this.#inspect]));
     this.#box.replaceChildren(...(isLine ? [] : [this.#mark, this.#words, this.#acts]));
     this.el.replaceChildren(...(isLine ? [this.#mark, this.#words] : [this.#box]));
   }
@@ -85,7 +102,7 @@ export class PermissionView implements ItemView {
 
   update(item: Item) {
     const { id, row, text } = item as ItemOf<"permission">;
-    this.#card.update(row ?? { id, stage: "over", title: text, says: "", trouble: null, whereToAnswer: null, canReview: false, canDecline: false });
+    this.#card.update(row ?? { id, stage: "over", title: text, says: "", trouble: null, whereToAnswer: null, canReview: false, canDecline: false, targetArtifact: null });
   }
 }
 

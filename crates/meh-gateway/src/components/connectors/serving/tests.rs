@@ -9,7 +9,7 @@ use axum::{
     Json, Router,
     body::Body,
     http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     routing::post,
 };
 use meh_link::api::{
@@ -279,6 +279,7 @@ impl Office {
             thread,
             connector,
             elicitation: None,
+            call_id: None,
         };
         ask(&self.bench.gateway, worker, asked, method, params).await
     }
@@ -307,6 +308,7 @@ impl Office {
             thread,
             connector,
             elicitation: None,
+            call_id: None,
         };
         let params = json!({"name": tool, "arguments": {}});
         tokio::spawn(async move { ask(&gateway, worker, asked, "tools/call", params).await })
@@ -432,6 +434,7 @@ async fn a_call_never_goes_to_another_connector_with_the_same_name() {
             thread,
             connector,
             elicitation: None,
+            call_id: None,
         };
         let (gateway, worker) = (&office.bench.gateway, office.workers[0].id);
         let find = json!({"name": "find", "arguments": {}});
@@ -632,6 +635,7 @@ async fn a_service_that_holds_every_call_it_may_have_doesnt_hold_up_another() {
         thread: office.thread,
         connector,
         elicitation: None,
+        call_id: None,
     };
     let find = json!({"name": "find", "arguments": {}});
     let (gateway, worker) = (&office.bench.gateway, office.workers[0].id);

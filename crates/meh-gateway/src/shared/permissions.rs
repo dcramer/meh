@@ -6,6 +6,7 @@ mod servers;
 mod stored;
 #[cfg(test)]
 mod tests;
+mod tool_receipts;
 
 pub use awaited::{
     AWAITED, AWAITED_DETAILS, HEARS_OF_IT, await_sign_in, awaited, forget_all_awaited,
@@ -27,6 +28,11 @@ pub use stored::{
     forget_messages, has_asked, has_lifted, is_subthread, of_thread, one, open, refuse_messages,
     set_subthread, why_cant_ask,
 };
+pub use tool_receipts::{
+    TOOL_RECEIPTS, ToolReceiptStatus, delete_tool_receipt, host_supports_idempotency,
+    load_tool_receipt, record_host_idempotent, save_tool_receipt_done,
+    save_tool_receipt_may_have_worked, save_tool_receipt_started,
+};
 
 use super::access::Caller;
 use crate::{Gateway, Part, Result, Step, View};
@@ -42,7 +48,7 @@ use meh_link::{
 };
 use meh_proto::{
     extension::Package,
-    id::{DeviceId, PermissionId},
+    id::{ArtifactId, DeviceId, PermissionId},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -58,9 +64,14 @@ const CANT_REVISE: &str = "this request cannot be edited during approval";
 pub trait GuardedAction: Serialize + DeserializeOwned + Send + Sync + 'static {
     const NAME: &'static str;
     const SCOPES: &'static [Scope];
+    const RECHECK_ON_APPLY: bool = true;
     type Prepared: Send;
 
     fn subject(&self) -> String;
+
+    fn prepared_moot(_: &Self::Prepared) -> Option<Moot> {
+        None
+    }
 
     fn is_same(&self, other: &Self) -> bool {
         serde_json::json!(self) == serde_json::json!(other)
@@ -95,7 +106,7 @@ pub trait GuardedAction: Serialize + DeserializeOwned + Send + Sync + 'static {
     fn apply(step: &mut Step, approval: Approval<Self>, ready: Self::Prepared) -> Result<Outcome>;
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Prompt {
     pub title: String,
     pub doing: String,
@@ -103,6 +114,8 @@ pub struct Prompt {
     pub declined: String,
     pub question: Question,
     pub basis: String,
+    pub card_says: Option<String>,
+    pub target_artifact: Option<ArtifactId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,7 +217,7 @@ pub enum Leads {
     Answers(String),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Approval<A> {
     action: A,
     by: DeviceId,
@@ -459,6 +472,10 @@ pub struct Look {
 impl Look {
     pub fn new(gateway: Gateway) -> Self {
         Self { gateway }
+    }
+
+    pub fn gateway(&self) -> &Gateway {
+        &self.gateway
     }
 
     pub fn as_approved<A: GuardedAction, T>(

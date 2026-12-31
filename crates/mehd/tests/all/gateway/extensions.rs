@@ -1456,3 +1456,150 @@ async fn an_app_gets_what_an_extension_is_and_not_its_manifest() {
         assert!(index.state.extensions.is_empty());
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gateway_hosted_extension_tools_route_through_connectors_and_anchor_permission_notes() {
+    let remote = remote().await;
+    remote.ready().await;
+    let manifest = json!({
+        "name": "pubtest",
+        "description": "Test gateway hosted tools",
+        "extensions": {
+            "tools.meh": {
+                "api": meh_proto::extension::API,
+                "name": "PubTest",
+                "icon": "globe",
+                "tools": [
+                    {
+                        "name": "ping",
+                        "description": "Immediate read-only ping",
+                        "approval": "none",
+                        "input_schema": {
+                            "type": "object",
+                            "properties": {}
+                        }
+                    },
+                    {
+                        "name": "publish",
+                        "description": "Approval-gated publish",
+                        "approval": "always",
+                        "input_schema": {
+                            "type": "object",
+                            "properties": {}
+                        }
+                    }
+                ]
+            }
+        }
+    });
+    let code = r#"
+export default {
+  tools: {
+    ping: {
+      run() {
+        return { text: "pong" };
+      },
+    },
+    publish: {
+      describe() {
+        return {
+          title: "Publish test payload?",
+          text: "Publishes a test payload.",
+          button: "Publish",
+          tone: "caution",
+          badge_icon: "globe",
+        };
+      },
+      run() {
+        return { text: "published ok" };
+      },
+    },
+  },
+};
+"#;
+    let pkg = Package::new(manifest.to_string(), code);
+    change(&remote.app, [Asks::Extension(pkg)]).await;
+    let thread = remote.start("Hosted Tools").await;
+
+    let mcp_proxy = remote.local_device.mcp_proxy();
+    meh_testing::until(
+        async || {
+            remote
+                .local_device
+                .mcp_servers(thread)
+                .contains(&CONNECTORS.to_owned())
+        },
+        |served| *served,
+    )
+    .await;
+
+    let listed = mcp_proxy
+        .handle_agent_request(
+            &remote.local_device,
+            thread,
+            CONNECTORS,
+            "tools/list",
+            json!({}),
+        )
+        .await
+        .unwrap();
+    let names: Vec<&str> = listed["tools"]
+        .as_array()
+        .unwrap_or_else(|| panic!("expected tools array, got {listed}"))
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    let events = remote.local_device.worker().after(thread, 0, 100).unwrap();
+    assert!(
+        names.contains(&"pubtest_ping"),
+        "missing ping: {names:?} (listed={listed}, servers={:?}, events={events:?})",
+        remote.local_device.servers(thread)
+    );
+    assert!(
+        names.contains(&"pubtest_publish"),
+        "missing publish: {names:?}"
+    );
+
+    let pong = mcp_proxy
+        .handle_agent_request(
+            &remote.local_device,
+            thread,
+            CONNECTORS,
+            "tools/call",
+            json!({"name": "pubtest_ping", "arguments": {}}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pong["content"][0]["text"].as_str(), Some("pong"));
+
+    let asked = mcp_proxy
+        .handle_agent_request(
+            &remote.local_device,
+            thread,
+            CONNECTORS,
+            "tools/call",
+            json!({"name": "pubtest_publish", "arguments": {}}),
+        )
+        .await
+        .unwrap();
+    let text = asked["content"][0]["text"].as_str().unwrap_or("");
+    assert!(
+        !text.is_empty(),
+        "expected permission prompt reply, got {asked}"
+    );
+
+    let events = remote.local_device.worker().after(thread, 0, 100).unwrap();
+    let has_note = events.iter().any(|ev| {
+        matches!(
+            &ev.kind,
+            EventKind::Note {
+                permission: Some(perm),
+                ..
+            } if perm.end.is_none()
+        )
+    });
+    assert!(
+        has_note,
+        "mehd mcp_proxy must record an inline NotePermission for gateway ConnectorReply::Permission; events={events:?}"
+    );
+}

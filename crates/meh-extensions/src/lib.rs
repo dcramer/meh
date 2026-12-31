@@ -411,12 +411,16 @@ impl Ask {
                 | OfArtifact::ArtifactBundle { .. },
             ) => matches!(
                 call,
-                Call::ArtifactGlance | Call::Artifact { .. } | Call::ClickInArtifact { .. }
+                Call::ArtifactGlance
+                    | Call::Artifact { .. }
+                    | Call::ClickInArtifact { .. }
+                    | Call::DescribeTool { .. }
+                    | Call::RunTool { .. }
             ),
             Self::Artifact(OfArtifact::ArtifactSave { .. }) => {
-                matches!(call, Call::ClickInArtifact { .. })
+                matches!(call, Call::ClickInArtifact { .. } | Call::RunTool { .. })
             }
-            Self::Http(_) => matches!(call, Call::ClickInArtifact { .. }),
+            Self::Http(_) => matches!(call, Call::ClickInArtifact { .. } | Call::RunTool { .. }),
             Self::Cache(_) => matches!(
                 call,
                 Call::PageOfAccount { .. }
@@ -477,6 +481,57 @@ pub struct Artifact {
     pub hosts: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolPromptFact {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    pub words: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub more: Option<String>,
+    #[serde(default)]
+    pub is_mono: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolPromptHint {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caution: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub button: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub badge_icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doing: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub done: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declined: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facts: Vec<ToolPromptFact>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_state: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolRunResult {
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -593,6 +648,18 @@ enum Call {
         #[serde(skip_serializing_if = "Option::is_none")]
         about: Option<Value>,
     },
+    DescribeTool {
+        tool: String,
+        args: Value,
+        hosts: Vec<String>,
+    },
+    RunTool {
+        tool: String,
+        args: Value,
+        hosts: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        idempotency_key: Option<String>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -644,8 +711,8 @@ pub struct Drawn {
 struct Asked<'a> {
     #[serde(flatten)]
     call: &'a Call,
-    #[serde(flatten)]
-    of: Of<'a>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    of: Option<Of<'a>>,
 }
 
 #[derive(Serialize)]
@@ -751,6 +818,7 @@ pub struct Extension {
     settings_sandbox: Behind,
     page_of_account_sandbox: Behind,
     artifact_sandbox: Behind,
+    tool_sandbox: Behind,
 }
 
 impl Extension {
@@ -775,6 +843,7 @@ impl Extension {
             settings_sandbox: Behind::default(),
             page_of_account_sandbox: Behind::default(),
             artifact_sandbox: Behind::default(),
+            tool_sandbox: Behind::default(),
         })
     }
 
@@ -857,11 +926,18 @@ impl Extension {
     pub fn has_each_part(&self) -> Result<(), String> {
         let pages: Vec<_> = self.is.pages.keys().map(PageId::as_str).collect();
         let widgets: Vec<_> = self.is.widgets.iter().map(String::as_str).collect();
-        self.has_parts(&self.is.drawn_parts(), &pages, &widgets)
+        let tools: Vec<_> = self.is.tools.iter().map(|t| t.name.as_str()).collect();
+        self.has_parts(&self.is.drawn_parts(), &pages, &widgets, &tools)
     }
 
-    fn has_parts(&self, parts: &[&str], pages: &[&str], widgets: &[&str]) -> Result<(), String> {
-        if parts.is_empty() && pages.is_empty() && widgets.is_empty() {
+    fn has_parts(
+        &self,
+        parts: &[&str],
+        pages: &[&str],
+        widgets: &[&str],
+        tools: &[&str],
+    ) -> Result<(), String> {
+        if parts.is_empty() && pages.is_empty() && widgets.is_empty() && tools.is_empty() {
             return Ok(());
         }
         match self.sandbox()?.call(&json!({
@@ -869,6 +945,7 @@ impl Extension {
             "parts": parts,
             "pages": pages,
             "widgets": widgets,
+            "tools": tools,
         }))? {
             CallOutcome::Failed(why) => Err(why),
             CallOutcome::Said(_) | CallOutcome::Asks(_) => Ok(()),
@@ -959,6 +1036,7 @@ impl Extension {
             &self.settings_sandbox,
             &self.page_of_account_sandbox,
             &self.artifact_sandbox,
+            &self.tool_sandbox,
         ] {
             behind.lock().unwrap().take();
         }
@@ -1223,6 +1301,58 @@ impl Extension {
         raw.unwrap_or_default().normalized()
     }
 
+    pub async fn describe_tool<F>(
+        &self,
+        tool: &str,
+        args: Value,
+        artifact: Option<&Artifact>,
+        hosts: Vec<String>,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<Option<ToolPromptHint>, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        if !self.is.tools.iter().any(|item| item.name == tool) {
+            return Err(format!("it has no tool called {tool}"));
+        }
+        let call = Call::DescribeTool {
+            tool: tool.to_owned(),
+            args,
+            hosts,
+        };
+        let said = self
+            .run_opt(artifact.map(Of::Artifact), &call, host)
+            .await?;
+        shown(&said)
+    }
+
+    pub async fn run_tool<F>(
+        &self,
+        tool: &str,
+        args: Value,
+        artifact: Option<&Artifact>,
+        hosts: Vec<String>,
+        idempotency_key: Option<String>,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<ToolRunResult, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        if !self.is.tools.iter().any(|item| item.name == tool) {
+            return Err(format!("it has no tool called {tool}"));
+        }
+        let call = Call::RunTool {
+            tool: tool.to_owned(),
+            args,
+            hosts,
+            idempotency_key,
+        };
+        let said = self
+            .run_opt(artifact.map(Of::Artifact), &call, host)
+            .await?;
+        shown(&said)
+    }
+
     fn has_settings(&self) -> Result<(), String> {
         match self.is.settings.is_some() && !self.is_tried {
             true => Ok(()),
@@ -1241,6 +1371,7 @@ impl Extension {
             Call::ArtifactGlance | Call::Artifact { .. } | Call::ClickInArtifact { .. } => {
                 &self.artifact_sandbox
             }
+            Call::DescribeTool { .. } | Call::RunTool { .. } => &self.tool_sandbox,
             Call::Glance
             | Call::PageGlance {
                 of: PageOf::Project,
@@ -1465,10 +1596,22 @@ impl Extension {
     where
         F: Future<Output = Result<Value, String>>,
     {
+        self.run_opt(Some(of), call, host).await
+    }
+
+    async fn run_opt<F>(
+        &self,
+        of: Option<Of<'_>>,
+        call: &Call,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<String, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
         let behind = self.sandbox_for(call);
-        let account = match of {
-            Of::Account(its) => Some(its.clone()),
-            Of::Thread(_) | Of::Project(_) | Of::Artifact(_) => None,
+        let account = match &of {
+            Some(Of::Account(its)) => Some((*its).clone()),
+            Some(Of::Thread(_) | Of::Project(_) | Of::Artifact(_)) | None => None,
         };
         let ready = behind.lock().unwrap().take();
         let mut sandbox = match ready.filter(|kept| kept.of == account) {

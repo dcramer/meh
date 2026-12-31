@@ -705,6 +705,67 @@
         {
           "if": {
             "properties": {
+              "tools": {
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "tools"
+            ]
+          },
+          "then": {
+            "properties": {
+              "api": {
+                "minimum": 21
+              }
+            },
+            "required": [
+              "api"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tools": {
+                "contains": {
+                  "properties": {
+                    "target": {
+                      "const": "artifact"
+                    }
+                  },
+                  "required": [
+                    "target"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "tools"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scopes": {
+                "properties": {
+                  "artifacts": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "artifacts"
+                ]
+              }
+            },
+            "required": [
+              "scopes"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
               "resources": {
                 "minProperties": 1,
                 "type": "object"
@@ -891,6 +952,14 @@
             }
           ]
         },
+        "tools": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/Tool"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
         "widgets": {
           "default": [],
           "items": {
@@ -1068,6 +1137,68 @@
         }
       },
       "type": "object"
+    },
+    "Tool": {
+      "additionalProperties": false,
+      "properties": {
+        "approval": {
+          "$ref": "#/definitions/ToolApproval"
+        },
+        "description": {
+          "maxLength": 512,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "input_schema": {
+          "default": {
+            "properties": {},
+            "type": "object"
+          },
+          "properties": {
+            "type": {
+              "const": "object"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        "name": {
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ToolTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "approval"
+      ],
+      "type": "object"
+    },
+    "ToolApproval": {
+      "enum": [
+        "none",
+        "always"
+      ],
+      "type": "string"
+    },
+    "ToolTarget": {
+      "enum": [
+        "artifact"
+      ],
+      "type": "string"
     },
     "Who": {
       "additionalProperties": false,

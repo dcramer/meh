@@ -198,6 +198,7 @@ impl Verbs {
             declined: format!("You didn't {does} {name}"),
             basis,
             question,
+            ..Prompt::default()
         }
     }
 }

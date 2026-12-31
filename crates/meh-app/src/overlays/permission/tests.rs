@@ -1026,3 +1026,75 @@ fn approving_a_connector_that_needs_sign_in_transitions_to_step_2_and_closes_onc
         },
     );
 }
+
+#[test]
+fn extension_tool_dialog_shows_tone_badge_target_artifact_and_not_now_declines_while_esc_dismisses()
+{
+    use meh_link::api::permissions::QuestionTone;
+
+    runs(
+        "extension_tool_dialog_tone_badge_and_not_now_vs_esc",
+        Shows::Dialog,
+        async |its, window, cx| {
+            let publish_perm = its.reviews("Weekly Metrics", cx).await;
+            let row = its.row(publish_perm, cx).expect("publish row");
+            assert!(
+                row.target_artifact.is_some(),
+                "publish row carries target_artifact for Open artifact button"
+            );
+            its.shows("Publish 'Weekly Metrics' publicly?", cx).await;
+            its.does(cx, |shell, _, _| {
+                let Overlay::Dialog(dialog) = shell.over.as_ref().expect("dialog open") else {
+                    panic!("expected dialog overlay");
+                };
+                let q = dialog.question.as_ref().expect("question loaded");
+                assert_eq!(q.tone, Some(QuestionTone::Caution));
+                assert_eq!(q.badge_icon.as_deref(), Some("globe"));
+            });
+            its.has_read_it(cx);
+            its.presses("escape", cx).await;
+            assert!(!its.is_asking(cx));
+            assert_eq!(
+                its.row(publish_perm, cx).map(|r| r.stage),
+                Some(PermissionStage::Waiting),
+                "Esc must dismiss without declining"
+            );
+
+            let danger_perm = its.reviews("Q3 Revenue Dashboard", cx).await;
+            its.shows("Unpublish 'Q3 Revenue Dashboard'?", cx).await;
+            its.does(cx, |shell, window, cx| {
+                let Overlay::Dialog(dialog) = shell.over.as_ref().expect("dialog open") else {
+                    panic!("expected dialog overlay");
+                };
+                let q = dialog.question.as_ref().expect("question loaded");
+                assert_eq!(q.tone, Some(QuestionTone::Danger));
+                assert_eq!(q.badge_icon.as_deref(), Some("trash"));
+                let drawn = crate::question::DrawnQuestion::of(q, None, window, cx);
+                assert!(drawn.is_danger, "danger tone sets is_danger for red CTA");
+                assert_eq!(
+                    drawn.badge,
+                    Some(("trash".to_owned(), crate::dialog::BadgeTone::Danger))
+                );
+            });
+
+            its.is_reading_it(cx);
+            its.presses("enter", cx).await;
+            assert_eq!(
+                its.row(danger_perm, cx).map(|r| r.stage),
+                Some(PermissionStage::Waiting),
+                "600ms reading guard blocks premature approval"
+            );
+            assert!(its.is_asking(cx));
+
+            its.has_read_it(cx);
+            its.does(cx, |shell, window, cx| shell.decline_review(window, cx));
+            draws(2, window, cx).await;
+            assert!(!its.is_asking(cx));
+            assert_ne!(
+                its.row(danger_perm, cx).map(|r| r.stage),
+                Some(PermissionStage::Waiting),
+                "Not now must decline the permission"
+            );
+        },
+    );
+}

@@ -705,6 +705,7 @@ fn permission_rows() -> Vec<PermissionRow> {
         where_to_answer: None,
         can_review: true,
         can_decline: true,
+        target_artifact: None,
     };
     let elsewhere = PermissionRow {
         trouble: None,

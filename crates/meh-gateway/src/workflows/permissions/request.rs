@@ -8,8 +8,9 @@ use crate::{
     components::permissions::is_subthread,
     now_ms,
     shared::permissions::{
-        AnyAction, Asked, AskedBy, Leads, Look, Moot, Outcome, StoredRequest, asker, await_sign_in,
-        by_call, forget_files_without_request, keep_files, of_thread, sentence,
+        AnyAction, Asked, AskedBy, GuardedAction as _, Leads, Look, Moot, Outcome, StoredRequest,
+        asker, await_sign_in, by_call, forget_files_without_request, keep_files, of_thread,
+        sentence,
     },
 };
 use meh_link::{
@@ -32,6 +33,8 @@ const FROM_A_SUBTHREAD: &str = "a subthread can't ask for permission. Say in you
 const FROM_UNATTENDED: &str = "an unattended automation run cannot ask for permission";
 const AUTOMATION_WAITING: &str =
     "this thread already has an automation proposal waiting for approval";
+const ANOTHER_PERMISSION_WAITING: &str =
+    "this thread already has another permission waiting for approval";
 const IS_ARCHIVED: &str = "this thread is archived";
 const THEY_WERE_ASKED: &str = "They've been asked, with a button in this thread, and may answer much later. Only that button counts, not a yes in a message. You'll hear how it went, so do something else or end your turn.";
 const NEEDS_A_NEWER_GATEWAY: &str = "An earlier request of yours is kept, but the gateway needs a newer meh to go on with it. Don't ask for anything else: do something else or end your turn.";
@@ -208,6 +211,28 @@ fn asks(
             .any(|its| matches!(its.action(), "create_automation" | "update_automation"))
     {
         return Err(refused(AUTOMATION_WAITING));
+    }
+    if action.name() == crate::workflows::extension_tools::ExtensionToolAction::NAME {
+        let incoming = serde_json::from_value::<
+            crate::workflows::extension_tools::ExtensionToolAction,
+        >(action.values().clone())
+        .ok();
+        let has_different_waiting = waiting.iter().any(|its| {
+            if its.action() != crate::workflows::extension_tools::ExtensionToolAction::NAME {
+                return true;
+            }
+            let existing = serde_json::from_value::<
+                crate::workflows::extension_tools::ExtensionToolAction,
+            >(its.values().clone())
+            .ok();
+            match (&incoming, &existing) {
+                (Some(inc), Some(ext)) => !inc.same_target_slot(ext),
+                _ => true,
+            }
+        });
+        if has_different_waiting {
+            return Err(refused(ANOTHER_PERMISSION_WAITING));
+        }
     }
     let kind = action_called(action.name()).ok_or_else(|| refused("nothing does that"))?;
     let id = PermissionId::made_at(now_ms());

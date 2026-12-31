@@ -275,7 +275,7 @@ test("summary mode preserves transcript spacing across empty turns, cards, PR ch
     },
   };
   const oneWait = [{ ids: ["w1"], kind: "timer" as const, label: "5m timer", text: "Waiting 5 minutes.", at_ms: NOW + 300_000, show_time: true, is_timer: true }];
-  const onePerm = [{ id: "p1", stage: "waiting" as const, title: "Allow bash?", says: "Run tests", trouble: null, whereToAnswer: null, canReview: true, canDecline: true }];
+  const onePerm = [{ id: "p1", stage: "waiting" as const, title: "Allow bash?", says: "Run tests", trouble: null, whereToAnswer: null, canReview: true, canDecline: true, targetArtifact: null }];
   const oneFinding = [{ id: "f1", automationId: "a1", automationName: "Nightly check", summary: "Found 1 flaky test", statusLabel: "Done", atMs: NOW, threadId: "t-run", isError: false, isPaused: false, canDismiss: true, canManage: true }];
 
   const gapBetween = (tab: Tab, fromSelector: string, toSelector: string) =>

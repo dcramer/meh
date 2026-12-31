@@ -3,6 +3,7 @@ pub mod automations;
 mod connectors_skills;
 mod credential_leases;
 pub mod devices;
+pub mod extension_tools;
 pub mod for_agents;
 mod icons;
 pub mod index_stream;

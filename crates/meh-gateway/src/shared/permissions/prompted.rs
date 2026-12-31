@@ -56,6 +56,8 @@ pub fn hash<A: GuardedAction>(action: &A, revision: u32, prompt: &Prompt) -> Str
         declined: _,
         question,
         basis,
+        card_says: _,
+        target_artifact: _,
     } = prompt;
     let all = json!([
         A::NAME,

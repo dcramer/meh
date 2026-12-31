@@ -87,6 +87,17 @@ enum Tries {
     Widget {
         step: WidgetStep,
     },
+    Tool {
+        #[serde(flatten)]
+        of: Given,
+        tool: String,
+        #[serde(default)]
+        args: Value,
+        #[serde(default)]
+        mode: String,
+        #[serde(default)]
+        idempotency_key: Option<String>,
+    },
     Draws {
         #[serde(flatten)]
         of: Given,
@@ -202,6 +213,12 @@ enum Said {
         effects: Effects,
         changes: Value,
     },
+    Tool {
+        result: Value,
+        effects: Effects,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        saved: Option<Value>,
+    },
 }
 
 struct Going<'a> {
@@ -267,8 +284,8 @@ impl TestRunner {
 
     fn lacks(&self, part: Part, page: Option<PageId>) -> Option<String> {
         match (part, page) {
-            (Part::Page, Some(id)) => self.it.has_parts(&[], &[id.as_str()], &[]).err(),
-            _ => self.it.has_parts(&[part.name()], &[], &[]).err(),
+            (Part::Page, Some(id)) => self.it.has_parts(&[], &[id.as_str()], &[], &[]).err(),
+            _ => self.it.has_parts(&[part.name()], &[], &[], &[]).err(),
         }
     }
 
@@ -392,6 +409,18 @@ impl TestRunner {
                 return Ok(json!(Said::Widget {
                     widget: serde_json::to_value(widget).map_err(|err| err.to_string())?,
                 }));
+            }
+            Tries::Tool {
+                of,
+                tool,
+                args,
+                mode,
+                idempotency_key,
+            } => {
+                let args = IdAliases::of(&mut of.given.clone()).known(args);
+                self.starts(of, caches, |_, _, host| {
+                    Box::pin(self.runs_tool(host, tool, args, mode, idempotency_key))
+                })?
             }
             Tries::Steps { of, at, data, step } => {
                 let names = IdAliases::of(&mut of.given.clone());
@@ -561,6 +590,54 @@ impl TestRunner {
         effects.are_done()?;
         let changes = effects.change();
         Ok(Said::Did { effects, changes })
+    }
+
+    async fn runs_tool(
+        &self,
+        host: Arc<MockHost<'_>>,
+        tool: String,
+        args: Value,
+        mode: String,
+        idempotency_key: Option<String>,
+    ) -> Result<Said, String> {
+        let known = host.given().known_to(&self.it)?;
+        let mut artifact = match known {
+            mock_host::ResolvedFixture::Artifact(its) => Some(its),
+            _ => None,
+        };
+        if let Some(ref mut art) = artifact {
+            art.idempotency_key = idempotency_key.clone();
+        }
+        let hosts = self.it.is.hosts.clone();
+        let asks = |ask: Ask| host.answer(ask);
+        let result = if mode == "describe" {
+            let hint = self
+                .it
+                .describe_tool(&tool, args, artifact.as_deref(), hosts, asks)
+                .await?;
+            serde_json::to_value(hint).map_err(|err| err.to_string())?
+        } else {
+            let out = self
+                .it
+                .run_tool(
+                    &tool,
+                    args,
+                    artifact.as_deref(),
+                    hosts,
+                    idempotency_key,
+                    asks,
+                )
+                .await?;
+            serde_json::to_value(out).map_err(|err| err.to_string())?
+        };
+        let effects = host.effects();
+        effects.are_done()?;
+        let saved = effects.saved.last().cloned();
+        Ok(Said::Tool {
+            result,
+            effects,
+            saved,
+        })
     }
 
     fn whose<'a>(&'a self, known: &'a mock_host::ResolvedFixture) -> Of<'a> {

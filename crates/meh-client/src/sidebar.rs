@@ -2057,6 +2057,7 @@ pub(crate) mod tests {
                 trouble: None,
                 where_to_answer: String::new(),
                 asked_ms: 1,
+                target_artifact: None,
             };
             bench.index.apply(News::Permission {
                 permission,

@@ -137,7 +137,11 @@ fn clicks_as_0_2_0_does(
 ) -> (Vec<Say>, Result<(), String>) {
     let (thread, does) = (thread(), does.to_owned());
     let (call, of) = (Call::Click { does, about }, Of::Thread(it.its(&thread)));
-    let mut asked = serde_json::to_value(Asked { call: &call, of }).unwrap();
+    let mut asked = serde_json::to_value(Asked {
+        call: &call,
+        of: Some(of),
+    })
+    .unwrap();
     asked["call"] = json!("act");
     let (said, ended) = runs_as_in_0_2_0(it, &asked);
     (said, ended.map(drop))
@@ -519,7 +523,11 @@ fn a_file_is_said_to_an_app_that_cant_show_it_and_text_that_saves_is_shown() {
     let it = in_the_engine_of_0_2_0(&as_sent_to_0_2_0(&new));
     let thread = thread();
     let (call, of) = (Call::Panel { at: Value::Null }, Of::Thread(it.its(&thread)));
-    let asked = serde_json::to_value(Asked { call: &call, of }).unwrap();
+    let asked = serde_json::to_value(Asked {
+        call: &call,
+        of: Some(of),
+    })
+    .unwrap();
     let (_, drawn) = runs_as_in_0_2_0(&it, &asked);
     let is = json!({"view": "column", "children": [
         {"view": "file", "path": "a.png"},

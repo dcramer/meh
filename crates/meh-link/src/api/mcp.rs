@@ -1,8 +1,10 @@
+use super::permissions::PermissionAnswer;
 use meh_proto::{
     extension::{API, SINCE_AGENTS},
     id::ThreadId,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub const PATH: &str = "/mcp";
 const ORDERS: &str = "/link/orders";
@@ -46,6 +48,8 @@ pub struct AskConnector {
     pub connector: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elicitation: Option<meh_proto::id::QuestionId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
 }
 
 impl AskConnector {
@@ -53,4 +57,10 @@ impl AskConnector {
         let asked = serde_urlencoded::to_string(self).expect("both are only text");
         format!("{PATH}?{asked}")
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConnectorReply {
+    Mcp(Value),
+    Permission(PermissionAnswer),
 }

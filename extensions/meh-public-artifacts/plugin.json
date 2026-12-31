@@ -18,7 +18,61 @@
       "artifact": {
         "name": "Share publicly",
         "icon": "globe"
-      }
+      },
+      "tools": [
+        {
+          "name": "status",
+          "description": "Check whether an artifact currently has an active public link, its published version, and expiry.",
+          "approval": "none",
+          "target": "artifact",
+          "input_schema": {
+            "type": "object",
+            "required": ["artifact_id"],
+            "properties": {
+              "artifact_id": {
+                "type": "string",
+                "description": "Artifact ID to inspect"
+              }
+            }
+          }
+        },
+        {
+          "name": "publish",
+          "description": "Publish a static snapshot of an artifact to a secret public link, or update its existing active link in place. Always asks the user to confirm.",
+          "approval": "always",
+          "target": "artifact",
+          "input_schema": {
+            "type": "object",
+            "required": ["artifact_id"],
+            "properties": {
+              "artifact_id": {
+                "type": "string",
+                "description": "Artifact ID to publish"
+              },
+              "include_state": {
+                "type": "boolean",
+                "description": "Whether to include the artifact's saved state snapshot. Required when the artifact has non-empty saved state."
+              }
+            }
+          }
+        },
+        {
+          "name": "unpublish",
+          "description": "Take down an artifact's active public link immediately. Leaves the local artifact untouched.",
+          "approval": "none",
+          "target": "artifact",
+          "input_schema": {
+            "type": "object",
+            "required": ["artifact_id"],
+            "properties": {
+              "artifact_id": {
+                "type": "string",
+                "description": "Artifact ID to unpublish"
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

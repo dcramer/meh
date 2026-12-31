@@ -848,6 +848,7 @@ async fn orders_carry_no_keys_and_a_device_only_asks_for_its_own_threads() {
         thread,
         connector,
         elicitation: None,
+        call_id: None,
     }
     .path();
     let asked = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});

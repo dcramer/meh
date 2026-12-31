@@ -140,6 +140,7 @@ fn leaves_out_what_is_newer(
     if api < SINCE_ARTIFACTS {
         all.remove("artifact");
         all.remove("hosts");
+        all.remove("tools");
     }
     if api < SINCE_RESOURCES {
         all.remove("resources");

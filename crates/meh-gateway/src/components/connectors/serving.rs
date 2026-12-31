@@ -10,14 +10,10 @@ use super::{
 };
 use crate::{
     Gateway, GatewayError, Keep, Result, Step, View, While,
-    base::{Tx, db::json},
+    base::Tx,
     now_ms, rpc,
-    shared::{
-        api::once,
-        sign_ins::{self, SignedIn},
-    },
+    shared::sign_ins::{self, SignedIn},
 };
-use axum::response::Response;
 use meh_daemon_common::{
     mcp::{
         self, Address, Answer, Cause, Client, Hidden, Listed, Place, Refusal, Room,
@@ -59,7 +55,6 @@ use tokio::{
     sync::{Semaphore, broadcast::error::RecvError::Closed, watch},
     time::timeout,
 };
-use tracing::Instrument;
 
 const CALLS_AT_ONCE: usize = 32;
 pub(super) const BYTES_AT_ONCE: usize = 64 * 1024 * 1024;
@@ -661,7 +656,7 @@ impl<'a> Reached<'a> {
                     ServerSource::Service { id, .. } => {
                         super::skills::learn(step, id.into(), &described);
                     }
-                    ServerSource::Extension { .. } => {}
+                    ServerSource::Extension { .. } | ServerSource::ExtensionTools { .. } => {}
                 }
                 let known = &step.mine::<State>().services.known;
                 let mut now = known.get(&self.serving.key()).cloned().unwrap_or_default();
@@ -1046,33 +1041,4 @@ async fn passed_on(
             ..Refusal::from(format!("meh doesn't support {method}"))
         }),
     }
-}
-
-pub fn serve(
-    gateway: Gateway,
-    worker: DeviceId,
-    mut until_out: watch::Receiver<()>,
-    asked: AskConnector,
-    mut message: Value,
-) -> Response {
-    let answers = async move {
-        let is_out = async {
-            let _ = until_out.changed().await;
-            Err(gateway.why_its_out(worker).to_string().into())
-        };
-        let method = message["method"].as_str().unwrap_or_default().to_owned();
-        let asks = ask(&gateway, worker, asked, &method, message["params"].take());
-        let answer = tokio::select! {
-            biased;
-            answer = is_out => answer,
-            answer = asks => answer,
-        };
-        let mut reply = json!({"jsonrpc": "2.0", "id": message["id"]});
-        match answer {
-            Ok(result) => reply["result"] = result,
-            Err(why) => reply["error"] = why.to_send(),
-        }
-        json(&reply)
-    };
-    once(answers.in_current_span())
 }

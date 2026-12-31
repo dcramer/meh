@@ -298,6 +298,7 @@ impl GuardedAction for CreateAutomationAction {
             declined: format!("Declined creating automation \"{name}\""),
             question,
             basis: format!("owner:{:?}", self.owner),
+            ..Prompt::default()
         }))
     }
 
@@ -427,6 +428,7 @@ impl GuardedAction for UpdateAutomationAction {
             declined: format!("Declined updating automation \"{name}\""),
             question,
             basis: format!("rev:{}", existing.definition_rev),
+            ..Prompt::default()
         }))
     }
 

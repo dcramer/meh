@@ -181,6 +181,7 @@ async fn a_turn_goes_to_the_project_that_was_picked_without_the_accounts_token()
         url: TO_SHOP.to_owned(),
         authorization: None,
         sentry: Some("sentry sentry_key=shop".to_owned()),
+        idempotency_key: None,
     };
     assert_eq!(desk.acme.asked(), [sent]);
     assert_eq!(desk.office.waiting(), 0);

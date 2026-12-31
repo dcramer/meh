@@ -14,6 +14,8 @@ pub struct ExtensionCapabilities {
     pub page_of_account: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub widgets: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hosted_tools: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +50,7 @@ impl ExtensionCapabilities {
             page: ours.has_any_project_page(),
             page_of_account: ours.has_any_account_page(),
             widgets: !ours.widgets.is_empty(),
+            hosted_tools: !ours.tools.is_empty(),
         }
     }
 }
@@ -97,7 +100,7 @@ mod tests {
             Package::new(manifest.to_string(), "")
         };
         let part = json!({"name": "Toy", "icon": "box"});
-        let mut it = its(json!({"api": API, "server": {"screens": part}, "tools": ["fly"]}));
+        let mut it = its(json!({"api": API, "server": {"screens": part}, "extra": ["fly"]}));
         assert!(it.brings().tools.is_none() && it.brings().screens);
         let servers = json!({"mcpServers": {"toy": {"command": "node"}}});
         it.files
@@ -113,6 +116,7 @@ mod tests {
             page: false,
             page_of_account: false,
             widgets: false,
+            hosted_tools: false,
         };
         assert_eq!(it.brings(), all);
         assert_eq!(InstalledExtension::without_files(&it).brings(), all);

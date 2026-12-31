@@ -6,15 +6,21 @@ use crate::{
     ui_inspector::Named as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use meh_link::api::permissions::{Asked, Asker, Line, Question, RequestedSkill, Source};
+use meh_link::api::permissions::{
+    Asked, Asker, Line, Question, QuestionTone, RequestedSkill, Source,
+};
 
 const COLUMN: Pixels = px(220.);
 const LINES_OF_TITLE: usize = 3;
 const WIDEST_TITLE: f32 = 600.;
 const TITLE: Pixels = px(16.);
 
-pub fn caution_banner(words: &str, cx: &App) -> Div {
+pub fn caution_banner(words: &str, tone: BadgeTone, cx: &App) -> Div {
     let look = look(cx);
+    let accent = match tone {
+        BadgeTone::Danger => look.failed,
+        BadgeTone::Plain | BadgeTone::Caution => look.needs_you,
+    };
     div()
         .flex()
         .flex_none()
@@ -23,14 +29,14 @@ pub fn caution_banner(words: &str, cx: &App) -> Div {
         .px(px(11.))
         .py(px(8.))
         .rounded(px(8.))
-        .bg(look.ink.blend(look.needs_you.opacity(0.11)))
+        .bg(look.ink.blend(accent.opacity(0.11)))
         .text_size(px(12.5))
         .line_height(px(18.))
         .text_color(look.text)
         .child(
             ui::icon(meh_client::icons::WARNING)
                 .size(px(14.))
-                .text_color(look.needs_you),
+                .text_color(accent),
         )
         .child(div().flex_1().min_w_0().child(words.to_owned()))
 }
@@ -347,6 +353,8 @@ pub fn only_skill(question: &Question) -> Option<&RequestedSkill> {
         title: _,
         text: _,
         caution: _,
+        tone: _,
+        badge_icon: _,
         is_experimental,
         button: _,
         adds_an_agent,
@@ -369,6 +377,8 @@ pub fn above_a_skill(question: &Question, cx: &App) -> Div {
         title: _,
         text,
         caution,
+        tone,
+        badge_icon: _,
         is_experimental: _,
         button: _,
         adds_an_agent: _,
@@ -383,7 +393,14 @@ pub fn above_a_skill(question: &Question, cx: &App) -> Div {
             .line_height(relative(1.5))
             .flex_none()
     });
-    let caution = caution.as_deref().map(|words| caution_banner(words, cx));
+    let banner_tone = match tone {
+        Some(QuestionTone::Danger) => BadgeTone::Danger,
+        Some(QuestionTone::Plain) => BadgeTone::Plain,
+        Some(QuestionTone::Caution) | None => BadgeTone::Caution,
+    };
+    let caution = caution
+        .as_deref()
+        .map(|words| caution_banner(words, banner_tone, cx));
     let asker = asker.iter().map(|it| provenance_strip(it, cx));
     let source = source.iter().map(|it| asked_from(it, cx).py(px(0.)));
     div()
@@ -403,7 +420,8 @@ pub struct DrawnQuestion {
     pub caution: Option<Div>,
     pub details: Vec<AnyElement>,
     pub button: String,
-    pub badge: Option<(&'static str, BadgeTone)>,
+    pub badge: Option<(String, BadgeTone)>,
+    pub is_danger: bool,
 }
 
 impl DrawnQuestion {
@@ -412,6 +430,8 @@ impl DrawnQuestion {
             title,
             text,
             caution,
+            tone,
+            badge_icon,
             is_experimental,
             button,
             adds_an_agent,
@@ -429,19 +449,43 @@ impl DrawnQuestion {
         let each = extensions.iter().map(|it| extension(it, is_named(it), cx));
         let source = source.iter().map(|source| asked_from(source, cx));
         let details = each.chain(source).map(IntoElement::into_any_element);
-        let badge = if caution.is_some() {
-            Some(("shield-alert", BadgeTone::Caution))
+        let badge_tone = match tone {
+            Some(QuestionTone::Plain) => BadgeTone::Plain,
+            Some(QuestionTone::Caution) => BadgeTone::Caution,
+            Some(QuestionTone::Danger) => BadgeTone::Danger,
+            None if caution.is_some() => BadgeTone::Caution,
+            None => BadgeTone::Plain,
+        };
+        let fallback_icon = if caution.is_some() || badge_tone == BadgeTone::Danger {
+            "shield-alert"
+        } else {
+            meh_client::icons::CONNECTOR
+        };
+        let badge = if let Some(icon) = badge_icon.as_deref() {
+            let chosen = if ui::has_icon(icon) {
+                icon
+            } else if icon == "trash-2" && ui::has_icon("trash") {
+                "trash"
+            } else {
+                fallback_icon
+            };
+            Some((chosen.to_owned(), badge_tone))
+        } else if caution.is_some() || tone.is_some() {
+            Some((fallback_icon.to_owned(), badge_tone))
         } else if !extensions.is_empty() {
-            Some((meh_client::icons::CONNECTOR, BadgeTone::Plain))
+            Some((meh_client::icons::CONNECTOR.to_owned(), badge_tone))
         } else {
             None
         };
         Self {
             provenance: asker.as_ref().map(|it| provenance_strip(it, cx)),
-            caution: caution.as_deref().map(|words| caution_banner(words, cx)),
+            caution: caution
+                .as_deref()
+                .map(|words| caution_banner(words, badge_tone, cx)),
             details: skills.into_iter().chain(details).collect(),
             heading: heading(title).children(tags.map(|tag| tag.font_weight(FontWeight::NORMAL))),
             badge,
+            is_danger: badge_tone == BadgeTone::Danger,
             ..Self::plain(title, text, button, window, cx)
         }
     }
@@ -461,6 +505,7 @@ impl DrawnQuestion {
             details: vec![],
             button: button.to_owned(),
             badge: None,
+            is_danger: false,
         }
     }
 }
@@ -494,5 +539,22 @@ mod tests {
         ] {
             assert!(ui::has_icon(icon), "{icon}");
         }
+    }
+
+    #[test]
+    fn question_tone_and_badge_icon_stay_on_format_4_and_roundtrip() {
+        let q = Question {
+            title: "Unpublish artifact".into(),
+            text: "Takes the public page offline.".into(),
+            caution: Some("Links return 404.".into()),
+            tone: Some(QuestionTone::Danger),
+            badge_icon: Some("trash".into()),
+            button: "Unpublish".into(),
+            ..Question::default()
+        };
+        assert_eq!(q.format(), meh_link::api::permissions::FORMAT);
+        let wire = serde_json::to_string(&q).unwrap();
+        let parsed: Question = serde_json::from_str(&wire).unwrap();
+        assert_eq!(parsed, q);
     }
 }

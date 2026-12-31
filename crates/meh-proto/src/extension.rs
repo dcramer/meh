@@ -31,6 +31,7 @@ mod schema;
 mod scopes;
 mod server;
 mod settings;
+mod tools;
 
 pub use account::{Account, Who, is_within, name_in, saved_with_a_sign_in};
 pub(crate) use agent::may_be_an_agents;
@@ -63,6 +64,10 @@ pub use resources::Resources;
 pub use scopes::{Reads, Scopes, scopes_in};
 pub use server::{AroundServer, FoundPrograms, Needs, PROGRAMS, RequiredProgram, RunsOn, lacking};
 pub use settings::{Exports, Settings};
+pub use tools::{
+    LARGEST_TOOL_SCHEMA_BYTES, LONGEST_TOOL_DESCRIPTION, LONGEST_TOOL_NAME, MOST_TOOLS, Tool,
+    ToolApproval, ToolTarget, is_valid_tool_name,
+};
 
 use account::WithCommands;
 use manifest_compat::{Manifest, NormalizedManifest};
@@ -132,6 +137,7 @@ pub struct Ours {
     pub settings: Option<Settings>,
     pub widgets: Vec<String>,
     pub hosts: Vec<String>,
+    pub tools: Vec<Tool>,
     pub resources: Resources,
     pub options: Options,
     pub self_hostable: bool,
@@ -171,6 +177,8 @@ struct Said {
     widgets: Vec<String>,
     #[serde(default)]
     hosts: Vec<String>,
+    #[serde(default)]
+    tools: Vec<Tool>,
     #[cfg_attr(feature = "schema", schemars(with = "BTreeMap<String, String>"))]
     #[serde(default)]
     resources: Resources,
@@ -237,6 +245,7 @@ impl TryFrom<NormalizedManifest> for Ours {
             settings,
             widgets,
             hosts,
+            tools,
             resources,
             options,
             self_hostable,
@@ -288,6 +297,7 @@ impl TryFrom<NormalizedManifest> for Ours {
             settings,
             widgets,
             hosts,
+            tools,
             resources,
             options,
             self_hostable,
@@ -406,6 +416,7 @@ impl Ours {
     fn needs_code(&self) -> bool {
         self.has_any_drawn_part()
             || !self.widgets.is_empty()
+            || !self.tools.is_empty()
             || (self.server.screens.is_none() && !self.is_named)
     }
 
@@ -482,6 +493,7 @@ impl Ours {
             (self.opt_in, "opt_in", SINCE_SELF_HOSTABLE),
             (self.artifact.is_some(), "artifact", SINCE_ARTIFACTS),
             (!self.hosts.is_empty(), "hosts", SINCE_ARTIFACTS),
+            (!self.tools.is_empty(), "tools", SINCE_ARTIFACTS),
             (self.scopes.artifacts, "scopes.artifacts", SINCE_ARTIFACTS),
             (self.scopes.html, "scopes.html", SINCE_HTML),
             (
@@ -621,6 +633,7 @@ impl Ours {
         }
         let parts = [
             self.panel.as_ref().map_or(Ok(()), Panel::is_all_known),
+            tools::check_all(&self.tools, self.scopes.artifacts),
             self.resources.is_all_known(),
             self.scopes.is_all_known(),
             self.server.is_all_known(),

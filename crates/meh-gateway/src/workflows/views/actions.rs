@@ -454,9 +454,12 @@ async fn in_an_artifact(
         Ok(action) => action,
         Err(did) => return Ok(did.into()),
     };
-    let About::Artifact(its_artifact) = given.about.clone() else {
+    let About::Artifact(mut its_artifact) = given.about.clone() else {
         return Err(refused("it has no artifact view"));
     };
+    let random: [u8; 32] = rand::random();
+    let hex_key: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    its_artifact.idempotency_key = Some(hex_key);
     let hosts = its_artifact.hosts.clone();
     let clicks = Arc::new(InArtifact::new(
         (gateway.clone(), caller.clone()),

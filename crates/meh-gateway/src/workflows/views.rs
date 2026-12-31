@@ -3,7 +3,7 @@ mod artifact_host;
 mod context;
 mod host;
 mod html_page;
-mod render;
+pub(crate) mod render;
 mod resources;
 mod settings_host;
 #[cfg(test)]

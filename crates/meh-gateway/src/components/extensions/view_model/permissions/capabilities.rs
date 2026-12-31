@@ -14,6 +14,7 @@ pub enum Capability {
         server: String,
         location: ServerLocation,
     },
+    HostedTools,
     Screens,
     Panel,
     Artifact,
@@ -57,6 +58,7 @@ impl Capability {
             page,
             page_of_account,
             widgets,
+            hosted_tools,
         } = brings;
         let tools = tools.map(|ToolServer { server, host }| Self::Tools {
             server,
@@ -69,6 +71,7 @@ impl Capability {
         let agent = agent.then_some(Self::Agent);
         let provider = provider.then_some(Self::Provider);
         let mut all: Vec<_> = agent.into_iter().chain(provider).chain(tools).collect();
+        all.extend(hosted_tools.then_some(Self::HostedTools));
         all.extend(screens.then_some(Self::Screens));
         all.extend(panel.then_some(Self::Panel));
         all.extend(artifact.then_some(Self::Artifact));
@@ -100,6 +103,7 @@ impl Capability {
                     format!("The MCP server {server}, {}", location.description()),
                 );
             }
+            Self::HostedTools => ("wrench", "Tools for your agents", "Hosted on your gateway"),
             Self::Screens => (
                 "app-window",
                 "Live screens",
@@ -148,6 +152,7 @@ mod tests {
             page: true,
             page_of_account: true,
             widgets: false,
+            hosted_tools: false,
         };
         let pays = "A way to pay: One key, in any agent that can use it";
         let mac = "Tools for your agents: The MCP server phone, only on a Mac";

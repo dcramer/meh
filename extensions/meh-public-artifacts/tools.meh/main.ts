@@ -1,4 +1,13 @@
-import { extension, ui, type Artifact, type ArtifactPanel, type ClickedArtifact, type Json } from "meh";
+import {
+  extension,
+  ui,
+  type Artifact,
+  type ArtifactPanel,
+  type ClickedArtifact,
+  type Json,
+  type ReadOnlyToolContext,
+  type ToolContext,
+} from "meh";
 
 type SavedPublication = {
   host: string;
@@ -88,7 +97,11 @@ function includeStateFrom(about: Json | undefined, fallback: boolean): boolean {
 async function publishFresh(artifact: ClickedArtifact, includeState: boolean, replaced?: SavedPublication | null) {
   const host = activeHost(artifact);
   const bundle = await artifact.bundle({ include_state: includeState });
+  const headers = artifact.idempotency_key
+    ? { "Idempotency-Key": artifact.idempotency_key }
+    : undefined;
   const res = await artifact.http.post<PublishReply>(`https://${host}/api/publish`, undefined, {
+    headers,
     body_handle: bundle.handle,
     compress: "gzip",
   });
@@ -315,4 +328,171 @@ const artifactPanel: ArtifactPanel<At> = {
   },
 };
 
-export default extension({ artifact: artifactPanel });
+type ToolArgs = {
+  artifact_id?: string;
+  include_state?: boolean;
+};
+
+function requireArtifact<T extends Artifact>(artifact: T | undefined): T {
+  if (!artifact) throw new Error("An artifact context is required");
+  return artifact;
+}
+
+const tools = {
+  async status(ctx: ToolContext) {
+    const artifact = requireArtifact(ctx.artifact);
+    const host = artifact.hosts[0] ?? "mehusercontent.com";
+    const saved = readSaved(artifact);
+    const active = saved && Date.now() < saved.expires_at_ms ? saved : null;
+    if (!active) {
+      return {
+        text: `"${artifact.name}" (v${artifact.version}) is not currently published on ${host}.`,
+        data: {
+          published: false,
+          host,
+          artifact_id: artifact.id,
+          current_version: artifact.version,
+          current_state_rev: artifact.state_rev,
+        },
+      };
+    }
+    const outdated = isOutdated(artifact, active);
+    const expires = formatDate(active.expires_at_ms);
+    const statusLabel = outdated
+      ? `outdated (published v${active.published_version}, current v${artifact.version})`
+      : `up to date (v${active.published_version})`;
+    return {
+      text: `"${artifact.name}" is published at ${active.url} — ${statusLabel}, expires ${expires}.`,
+      data: {
+        published: true,
+        outdated,
+        host: active.host,
+        url: active.url,
+        published_version: active.published_version,
+        published_state_rev: active.published_state_rev,
+        current_version: artifact.version,
+        current_state_rev: artifact.state_rev,
+        included_state: active.included_state,
+        published_at_ms: active.published_at_ms,
+        expires_at_ms: active.expires_at_ms,
+      },
+    };
+  },
+
+  publish: {
+    async describe(ctx: ReadOnlyToolContext, args: ToolArgs) {
+      const artifact = requireArtifact(ctx.artifact);
+      const state = await artifact.state();
+      const hasState = isNonEmptyObject(state);
+      if (hasState && typeof args.include_state !== "boolean") {
+        throw new Error(
+          "This artifact has saved state. Pass include_state: true or include_state: false explicitly.",
+        );
+      }
+      const includeState = typeof args.include_state === "boolean" ? args.include_state : false;
+      return { include_state: includeState };
+    },
+
+    async run(ctx: ToolContext, args: ToolArgs) {
+      const artifact = requireArtifact(ctx.artifact);
+      const state = await artifact.state();
+      const hasState = isNonEmptyObject(state);
+      if (hasState && typeof args.include_state !== "boolean") {
+        throw new Error(
+          "This artifact has saved state. Pass include_state: true or include_state: false explicitly.",
+        );
+      }
+      const includeState = typeof args.include_state === "boolean" ? args.include_state : false;
+      const existing = readSaved(artifact);
+      const active = existing && Date.now() < existing.expires_at_ms ? existing : null;
+
+      if (active) {
+        const host = activeHost(artifact);
+        const bundle = await artifact.bundle({ include_state: includeState });
+        const headers: Record<string, string> = {
+          Authorization: `Bearer ${active.manage_token}`,
+        };
+        if (artifact.idempotency_key) {
+          headers["Idempotency-Key"] = artifact.idempotency_key;
+        }
+        const res = await artifact.http.put<PublishReply>(
+          `https://${host}/api/publish/${active.token}`,
+          undefined,
+          {
+            headers,
+            body_handle: bundle.handle,
+            compress: "gzip",
+          },
+        );
+        if (res.status === 404) {
+          await artifact.save(undefined);
+          throw new Error(
+            `The previous public link no longer exists on ${host}. Review and approve again to publish a new public link.`,
+          );
+        }
+        const reply = res.json;
+        if (res.status < 200 || res.status >= 300) {
+          throw new Error(reply?.error || `${host} answered ${res.status}`);
+        }
+        const now = Date.now();
+        const updated: SavedPublication = {
+          ...active,
+          published_version: artifact.version,
+          published_state_rev: artifact.state_rev,
+          included_state: includeState,
+          published_at_ms: now,
+          expires_at_ms: reply?.expires_at_ms ?? now + 30 * DAY_MS,
+        };
+        await artifact.save(updated);
+        return {
+          text: `Updated public link for "${artifact.name}" to v${artifact.version} at ${updated.url} (expires ${formatDate(updated.expires_at_ms)}).`,
+          data: {
+            action: "updated",
+            url: updated.url,
+            published_version: updated.published_version,
+            included_state: updated.included_state,
+            expires_at_ms: updated.expires_at_ms,
+          },
+        };
+      }
+
+      const saved = await publishFresh(artifact, includeState);
+      return {
+        text: `Published "${artifact.name}" v${artifact.version} to ${saved.url} (expires ${formatDate(saved.expires_at_ms)}).`,
+        data: {
+          action: "published",
+          url: saved.url,
+          published_version: saved.published_version,
+          included_state: saved.included_state,
+          expires_at_ms: saved.expires_at_ms,
+        },
+      };
+    },
+  },
+
+  async unpublish(ctx: ToolContext) {
+    const artifact = requireArtifact(ctx.artifact);
+    const existing = readSaved(artifact);
+    if (!existing) {
+      return {
+        text: `"${artifact.name}" does not have an active public link.`,
+        data: { unpublished: false, already_private: true },
+      };
+    }
+    const host = activeHost(artifact);
+    const res = await artifact.http.delete<PublishReply>(
+      `https://${host}/api/publish/${existing.token}`,
+      { headers: { Authorization: `Bearer ${existing.manage_token}` } },
+    );
+    if (res.status !== 404 && (res.status < 200 || res.status >= 300)) {
+      throw new Error(res.json?.error || `${host} answered ${res.status}`);
+    }
+    await artifact.save(undefined);
+    return {
+      text: `Unpublished "${artifact.name}" (removed ${existing.url}; your artifact in meh is untouched).`,
+      data: { unpublished: true, url: existing.url },
+    };
+  },
+};
+
+export default extension({ artifact: artifactPanel, tools });

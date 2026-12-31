@@ -32,7 +32,11 @@ const TOO_BIG: &str = "too_big";
 const NOT_TEXT: &str = "not_text";
 
 fn says(status: u16, json: Value) -> MockResponse {
-    MockResponse { status, json }
+    MockResponse {
+        status,
+        headers: BTreeMap::new(),
+        json,
+    }
 }
 
 impl FallbackHost {

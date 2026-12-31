@@ -110,7 +110,12 @@ declare module "meh" {
     body_handle?: string;
     compress?: "gzip";
   };
-  export type HttpResponse<T = Json> = { readonly status: number; readonly json?: T; readonly text?: string };
+  export type HttpResponse<T = Json> = {
+    readonly status: number;
+    readonly headers?: Readonly<Record<string, string>>;
+    readonly json?: T;
+    readonly text?: string;
+  };
   export interface HttpClient {
     request<T = Json>(url: string, options?: HttpOptions): Promise<HttpResponse<T>>;
     get<T = Json>(url: string, options?: Omit<HttpOptions, "method" | "body" | "body_handle">): Promise<HttpResponse<T>>;
@@ -138,9 +143,56 @@ declare module "meh" {
   }
 
   export interface ClickedArtifact extends Artifact {
+    readonly idempotency_key?: string;
     save(what: Plain | undefined): Promise<void>;
     readonly http: HttpClient;
   }
+
+  export interface ReadOnlyToolContext {
+    readonly artifact?: Artifact;
+    readonly hosts: readonly string[];
+  }
+
+  export interface ToolContext {
+    readonly artifact?: ClickedArtifact;
+    readonly hosts: readonly string[];
+    readonly http: HttpClient;
+    readonly idempotency_key?: string;
+  }
+
+  export type ToolPromptFact = {
+    icon?: string;
+    words: string;
+    more?: string;
+    is_mono?: boolean;
+  };
+
+  export type ToolPromptHint = {
+    title?: string;
+    text?: string;
+    caution?: string;
+    button?: string;
+    badge_icon?: string;
+    tone?: "plain" | "caution" | "danger";
+    says?: string;
+    doing?: string;
+    done?: string;
+    declined?: string;
+    facts?: ToolPromptFact[];
+    include_state?: boolean;
+  };
+
+  export type ToolResult = {
+    text: string;
+    data?: Plain;
+  };
+
+  export type ToolHandler<Args = Record<string, Json>> =
+    | ((ctx: ToolContext, args: Args) => MayBe<ToolResult | string>)
+    | {
+        describe?(ctx: ReadOnlyToolContext, args: Args): MayBe<ToolPromptHint | void>;
+        run(ctx: ToolContext, args: Args): MayBe<ToolResult | string>;
+      };
 
   export interface ArtifactPanel<At = Json> {
     glance?(artifact: Artifact): MayBe<Glance | void>;
@@ -214,6 +266,7 @@ declare module "meh" {
     pages: { [Name in keyof Pages]: Page<Json, Pages[Name]> };
     settings: Settings;
     widgets: Record<string, WidgetRender>;
+    tools: Record<string, ToolHandler<any>>;
   }
   export type Extension<Of extends Project | Account = Project, Pages extends Record<string, Project | Account> = Record<string, Of>> = {
     [Part in keyof Parts<Of, Pages>]: Pick<Parts<Of, Pages>, Part> & Partial<Parts<Of, Pages>>;
@@ -332,7 +385,7 @@ declare module "meh" {
 }
 
 declare module "meh/test" {
-  import type { Cache, Change, Choice, Destination, Glance, Json, Listed, PageGlance, PullRequest, ThreadActivity, ThreadDetails, Tone, ToolStep } from "meh";
+  import type { Cache, Change, Choice, Destination, Glance, Json, Listed, PageGlance, PullRequest, ThreadActivity, ThreadDetails, Tone, ToolPromptHint, ToolResult, ToolStep } from "meh";
 
   type DeepPartial<T> = T extends readonly (infer Item)[] ? DeepPartial<Item>[] : T extends object ? { [Key in keyof T]?: DeepPartial<T[Key]> } : T;
   export type MockActivity = DeepPartial<ThreadActivity> & { thread: string; details?: DeepPartial<ThreadDetails> };
@@ -356,7 +409,7 @@ declare module "meh/test" {
     activity?: MockActivity[];
   };
   export type MockProject = { id?: string; name?: string; options?: Record<string, boolean>; threads?: Listed[]; activity?: MockActivity[] };
-  export type MockResponse = { status?: number; json?: unknown };
+  export type MockResponse = { status?: number; headers?: Record<string, string>; json?: unknown };
   export type MockAccount = {
     signed_in?: boolean;
     user_id?: string;
@@ -446,6 +499,20 @@ declare module "meh/test" {
     readonly blocks: WidgetBlock[];
   };
 
+  export type ToolInput = {
+    tool: string;
+    args?: Record<string, Json>;
+    artifact?: MockArtifact;
+    mode?: "run" | "describe";
+    idempotency_key?: string;
+  };
+
+  export type ToolRan = {
+    readonly result: ToolResult | ToolPromptHint | null;
+    readonly effects: Effects;
+    readonly saved?: Json;
+  };
+
   export const render: {
     panel(input: ThreadInput & AtStep): Promise<Rendered>;
     artifact(input: ArtifactInput & AtStep): Promise<Rendered>;
@@ -455,6 +522,7 @@ declare module "meh/test" {
     glance(input: ArtifactInput): Promise<Glance | undefined>;
     glance(input: (ProjectInput | AccountPageInput) & NamedPage): Promise<PageGlance | undefined>;
     widget(step: ToolStep): Promise<Widget | undefined>;
+    tool(input: ToolInput): Promise<ToolRan>;
   };
 
   type Sample<Input> = Input & { clicks?: string[] };

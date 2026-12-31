@@ -411,9 +411,10 @@ impl Shell {
                     details,
                     button,
                     badge,
+                    is_danger: _,
                 } = DrawnQuestion::of(asks, None, window, cx);
                 let header = Header::new(heading)
-                    .badge(badge.map(|(icon, tone)| dialog::badge(icon, tone, cx)))
+                    .badge(badge.map(|(icon, tone)| dialog::badge(&icon, tone, cx)))
                     .subtitle(text)
                     .below(provenance);
                 let caution = caution.map(IntoElement::into_any_element);

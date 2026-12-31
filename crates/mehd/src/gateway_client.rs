@@ -6,7 +6,7 @@ use axum::{
 use meh_daemon_common::{
     git_request::{GitRequest, forward_response, request_headers},
     http_response::text_response,
-    mcp::{Answer, answer_of_the_gateway, gateway_lost},
+    mcp::{Refusal, gateway_lost, gateway_reply},
     service_request::ServiceRequest,
 };
 use meh_gateway::{
@@ -20,7 +20,7 @@ use meh_link::{
         command_proxy::FROM_THE_SERVICE,
         files::GetEnclosed,
         gateway_migration::DATABASE,
-        mcp::AskConnector,
+        mcp::{AskConnector, ConnectorReply},
     },
     client::{Client, ClientError},
     rpc::{RpcError, RpcErrorKind},
@@ -134,7 +134,12 @@ impl GatewayClient {
         }
     }
 
-    pub async fn call_connector(&self, asked: AskConnector, method: &str, params: Value) -> Answer {
+    pub async fn call_connector(
+        &self,
+        asked: AskConnector,
+        method: &str,
+        params: Value,
+    ) -> Result<ConnectorReply, Refusal> {
         let is_a_call = method == "tools/call";
         let client = match self {
             Self::Local(gateway) => {
@@ -147,7 +152,7 @@ impl GatewayClient {
         let path = asked.path();
         let sent = client.message(&path, message.to_string().into_bytes());
         match sent.await {
-            Ok(response) => answer_of_the_gateway(response, REQUEST_ID, is_a_call).await,
+            Ok(response) => gateway_reply(response, REQUEST_ID, is_a_call).await,
             Err(ClientError::Lost) => Err(gateway_lost(is_a_call)),
             Err(ClientError::Refused {
                 code: ErrorCode::UnknownRequest,

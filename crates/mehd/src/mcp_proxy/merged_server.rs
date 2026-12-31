@@ -303,6 +303,10 @@ impl McpProxy {
                 extension: id.to_string(),
                 mark: mark.to_string(),
             },
+            ServerSource::ExtensionTools { id, mark } => StepMcpSource::Extension {
+                extension: id.to_string(),
+                mark: mark.to_string(),
+            },
             ServerSource::Connector(_) => return None,
         };
         Some(StepMcp {

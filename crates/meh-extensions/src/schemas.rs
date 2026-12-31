@@ -249,6 +249,15 @@ fn whole() -> Value {
         "options": {"careful": {"name": "Be careful", "about": "Checks twice"}},
         "display": {"experimental": true},
         "widgets": ["get_issue_details"],
+        "tools": [
+            {
+                "name": "publish",
+                "description": "Publish an artifact snapshot.",
+                "approval": "always",
+                "target": "artifact",
+                "input_schema": {"type": "object", "properties": {"artifact_id": {"type": "string"}}}
+            }
+        ],
         "resources": {"board": "acme://board/{repository}"},
         "server": {
             "platform": "mac",
@@ -421,6 +430,11 @@ fn a_schema_and_the_gateway_take_and_refuse_the_same_manifests() {
         manifest(&json!({"api": API, "name": "Toy", "panel": {}, "resources": {"board": "acme://{repository}"}})),
         manifest(&json!({"api": 18, "name": "Toy", "pages": {"traces": {"name": "Traces"}}})),
         manifest(&json!({"api": 19, "name": "Toy", "widgets": ["get_issue_details"]})),
+        manifest(&json!({"api": 20, "name": "Toy", "tools": [{"name": "status", "description": "Check status", "approval": "none"}]})),
+        manifest(&json!({"api": API, "name": "Toy", "tools": [{"name": "status", "description": "Check status", "approval": "none", "target": "artifact"}]})),
+        manifest(&json!({"api": API, "name": "Toy", "tools": [{"name": "BadName", "description": "Check status", "approval": "none"}]})),
+        manifest(&json!({"api": API, "name": "Toy", "tools": [{"name": "status", "description": " ", "approval": "none"}]})),
+        manifest(&json!({"api": API, "name": "Toy", "tools": [{"name": "status", "description": "Check status", "approval": "none", "input_schema": {"type": "string"}}]})),
         changed(&fine[1], "/description", Value::Null),
         since_nothing(&whole),
         json!({"name": "acme", "description": "Acme"}),

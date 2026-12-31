@@ -660,3 +660,12 @@ pub(crate) fn may_update_space(
         .may_update_space_from(thread, space)
         .map(|_| ())
 }
+
+pub(crate) fn may_access_existing_artifact(
+    index: &Index,
+    device: DeviceId,
+    thread: ThreadId,
+    artifact: ArtifactId,
+) -> Result<ArtifactScope> {
+    Rights { index, device }.may_access_existing_artifact(thread, artifact)
+}

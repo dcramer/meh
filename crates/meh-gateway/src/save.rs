@@ -575,8 +575,13 @@ impl Core {
         approval: Approval<A>,
         prepared: A::Prepared,
     ) -> Result<Applied> {
-        if let Some(why) = permissions::no_longer_applies(&self.view(), &approval)? {
+        if A::RECHECK_ON_APPLY
+            && let Some(why) = permissions::no_longer_applies(&self.view(), &approval)?
+        {
             return Ok(why);
+        }
+        if let Some(moot) = A::prepared_moot(&prepared) {
+            return Ok(Applied::Moot(moot));
         }
         let (by, is_by_hand) = (approval.by(), approval.request().is_none());
         let applies = |step: &mut Step| permissions::apply(step, approval, prepared);

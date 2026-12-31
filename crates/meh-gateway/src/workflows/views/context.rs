@@ -337,6 +337,7 @@ impl Given {
                     is_sandboxed: summary.is_sandboxed,
                     hosts,
                     saved,
+                    idempotency_key: None,
                 };
                 (About::Artifact(Box::new(its)), vec![])
             }

@@ -190,3 +190,179 @@ test("an old link that can't be taken down stays, and the new one goes", async (
   });
   await assert.rejects(view.click("New link"), /try again/);
 });
+
+test("status tool reports unpublished and published artifacts without HTTP calls", async () => {
+  const unpublished = await render.tool({
+    tool: "status",
+    artifact: { name: "Metrics", version: 2 },
+  });
+  assert.equal(unpublished.effects.http?.length ?? 0, 0);
+  assert.match((unpublished.result as { text: string }).text, /not currently published/);
+
+  const saved = {
+    host: "mehusercontent.com",
+    token: "abc123def456ghi789jkl01",
+    manage_token: "v1.secret-manage-token",
+    url: "https://mehusercontent.com/s/abc123def456ghi789jkl01",
+    published_version: 1,
+    published_state_rev: 0,
+    included_state: false,
+    published_at_ms: Date.now() - 1000,
+    expires_at_ms: FUTURE,
+  };
+  const published = await render.tool({
+    tool: "status",
+    artifact: { name: "Metrics", version: 2, saved },
+  });
+  assert.equal(published.effects.http?.length ?? 0, 0);
+  assert.match((published.result as { text: string }).text, /outdated/);
+});
+
+test("publish tool requires explicit include_state when saved state is non-empty", async () => {
+  await assert.rejects(
+    () =>
+      render.tool({
+        tool: "publish",
+        mode: "describe",
+        args: {},
+        artifact: {
+          name: "Checklist",
+          version: 1,
+          state: { items: ["a"] },
+        },
+      }),
+    /include_state/,
+  );
+
+  const ok = await render.tool({
+    tool: "publish",
+    mode: "describe",
+    args: { include_state: true },
+    artifact: {
+      name: "Checklist",
+      version: 1,
+      state: { items: ["a"] },
+    },
+  });
+  assert.deepEqual(ok.result, { include_state: true });
+});
+
+test("publish tool sends Idempotency-Key and saves manage_token", async () => {
+  const ran = await render.tool({
+    tool: "publish",
+    args: { include_state: false },
+    idempotency_key: "secret-idem-key-001",
+    artifact: {
+      name: "Board",
+      version: 3,
+      files: { "index.html": "<!doctype html><html><body>v3</body></html>" },
+      responses: {
+        "POST https://mehusercontent.com/api/publish": {
+          status: 201,
+          headers: { "x-meh-idempotent": "1" },
+          json: {
+            token: "tok12345678901234567890",
+            manage_token: "v1.secret-manage",
+            url: "https://mehusercontent.com/s/tok12345678901234567890",
+            expires_at_ms: FUTURE,
+          },
+        },
+      },
+    },
+  });
+
+  assert.equal(ran.effects.http?.length, 1);
+  assert.equal(ran.effects.http?.[0]?.method, "POST");
+  assert.equal(ran.effects.http?.[0]?.headers?.["Idempotency-Key"], "secret-idem-key-001");
+  assert.match(
+    (ran.result as { text: string }).text,
+    /Published "Board" v3 to https:\/\/mehusercontent\.com\/s\/tok12345678901234567890 \(expires /,
+  );
+  assert.equal((ran.saved as { manage_token?: string })?.manage_token, "v1.secret-manage");
+});
+
+test("publish tool updates existing link in place and stops on upstream 404", async () => {
+  const saved = {
+    host: "mehusercontent.com",
+    token: "tok12345678901234567890",
+    manage_token: "v1.secret-manage",
+    url: "https://mehusercontent.com/s/tok12345678901234567890",
+    published_version: 2,
+    published_state_rev: 0,
+    included_state: false,
+    published_at_ms: Date.now() - 1000,
+    expires_at_ms: FUTURE,
+  };
+
+  const updated = await render.tool({
+    tool: "publish",
+    args: { include_state: false },
+    idempotency_key: "secret-idem-key-002",
+    artifact: {
+      name: "Board",
+      version: 3,
+      saved,
+      files: { "index.html": "<!doctype html><html><body>v3</body></html>" },
+      responses: {
+        "PUT https://mehusercontent.com/api/publish/tok12345678901234567890": {
+          status: 200,
+          json: { url: saved.url, expires_at_ms: FUTURE + 1000 },
+        },
+      },
+    },
+  });
+  assert.equal(updated.effects.http?.[0]?.method, "PUT");
+  assert.match((updated.result as { text: string }).text, /Updated public link for "Board" to v3/);
+
+  await assert.rejects(
+    () =>
+      render.tool({
+        tool: "publish",
+        args: { include_state: false },
+        artifact: {
+          name: "Board",
+          version: 3,
+          saved,
+          files: { "index.html": "<!doctype html><html><body>v3</body></html>" },
+          responses: {
+            "PUT https://mehusercontent.com/api/publish/tok12345678901234567890": {
+              status: 404,
+              json: { error: "Not found" },
+            },
+          },
+        },
+      }),
+    /no longer exists/,
+  );
+});
+
+test("unpublish tool deletes remote link and clears saved record", async () => {
+  const saved = {
+    host: "mehusercontent.com",
+    token: "tok12345678901234567890",
+    manage_token: "v1.secret-manage",
+    url: "https://mehusercontent.com/s/tok12345678901234567890",
+    published_version: 3,
+    published_state_rev: 0,
+    included_state: false,
+    published_at_ms: Date.now() - 1000,
+    expires_at_ms: FUTURE,
+  };
+
+  const ran = await render.tool({
+    tool: "unpublish",
+    artifact: {
+      name: "Board",
+      version: 3,
+      saved,
+      responses: {
+        "DELETE https://mehusercontent.com/api/publish/tok12345678901234567890": {
+          status: 200,
+          json: { deleted: true },
+        },
+      },
+    },
+  });
+  assert.equal(ran.effects.http?.[0]?.method, "DELETE");
+  assert.match((ran.result as { text: string }).text, /Unpublished "Board"/);
+});

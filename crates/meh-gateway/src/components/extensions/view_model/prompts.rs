@@ -175,6 +175,7 @@ impl ExtensionViewModel {
             asker: None,
             skills: vec![],
             automation: None,
+            ..Question::default()
         };
         let does = entry.install_action(settings);
         Some(Button {

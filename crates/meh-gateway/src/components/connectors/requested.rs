@@ -407,6 +407,7 @@ pub(super) fn prompt(
         declined: format!("You didn't add {title}"),
         question: its.question(title, &name),
         basis: json!((&name, &its.used_in)).to_string(),
+        ..Prompt::default()
     })
 }
 

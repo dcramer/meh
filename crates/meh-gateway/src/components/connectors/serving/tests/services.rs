@@ -244,6 +244,7 @@ impl Shop {
             thread,
             connector,
             elicitation: None,
+            call_id: None,
         };
         async move { ask(&gateway, worker, asked, method, params).await }
     }

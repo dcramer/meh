@@ -142,6 +142,7 @@ impl LookForRepository {
                     ..Question::default()
                 },
                 basis,
+                ..Prompt::default()
             });
         };
         if shares(target_group, &group.cloned()) {
@@ -165,6 +166,7 @@ impl LookForRepository {
                 ..Question::default()
             },
             basis,
+            ..Prompt::default()
         })
     }
 
@@ -270,6 +272,7 @@ impl GuardedAction for LookForRepository {
                 ..Question::default()
             },
             basis: json!(listing).to_string(),
+            ..Prompt::default()
         }))
     }
 

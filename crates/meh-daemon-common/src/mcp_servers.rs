@@ -39,6 +39,10 @@ pub enum ServerSource {
         installation: Arc<str>,
         word: Option<Arc<str>>,
     },
+    ExtensionTools {
+        id: ExtensionId,
+        mark: Arc<str>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,10 +93,13 @@ pub fn servers_for(
     let services = services_for(state, target)
         .filter(|service| has_its_account(state, service) && !is_tried(service));
     let services: Vec<_> = services.collect();
+    let hosted_tools: Vec<_> = extension_tools_for(state, target)
+        .filter(|its| !is_tried(its))
+        .collect();
     let mut taken = BTreeSet::new();
     let own_names = connectors.chain(tried).chain(kept);
     let own_names = own_names.filter(|serving| taken.insert(serving.name.clone()));
-    own_names.chain(services).collect()
+    own_names.chain(services).chain(hosted_tools).collect()
 }
 
 pub fn enabled_services(state: &State) -> impl Iterator<Item = ServerConfig> {
@@ -102,6 +109,18 @@ pub fn enabled_services(state: &State) -> impl Iterator<Item = ServerConfig> {
 
 pub fn services_for(state: &State, target: ThreadTarget) -> impl Iterator<Item = ServerConfig> {
     enabled_services(state).filter(move |service| is_used_in(state, target, service))
+}
+
+pub fn enabled_extension_tools(state: &State) -> impl Iterator<Item = ServerConfig> {
+    let kept = state.extensions.keys().filter(|id| state.has_on(id));
+    kept.filter_map(|id| ServerConfig::from_extension_tools(state, id.parse().ok()?))
+}
+
+pub fn extension_tools_for(
+    state: &State,
+    target: ThreadTarget,
+) -> impl Iterator<Item = ServerConfig> {
+    enabled_extension_tools(state).filter(move |tools| is_used_in(state, target, tools))
 }
 
 fn is_used_in(state: &State, target: ThreadTarget, serving: &ServerConfig) -> bool {
@@ -131,7 +150,7 @@ impl ServerSource {
         match self {
             Self::Connector(_) => None,
             Self::Extension { id, .. } => Some(id),
-            Self::Service { id, .. } => Some(id.as_str()),
+            Self::Service { id, .. } | Self::ExtensionTools { id, .. } => Some(id.as_str()),
         }
     }
 }
@@ -185,6 +204,28 @@ impl ServerConfig {
         })
     }
 
+    pub fn from_extension_tools(state: &State, id: ExtensionId) -> Option<Self> {
+        let kept = state.extensions.get(id.as_str())?;
+        let ours = ours_in(&kept.manifest).ok()?;
+        if ours.tools.is_empty() {
+            return None;
+        }
+        let name = state.extension_name(id.as_str());
+        Some(Self {
+            name: plain_name(&name),
+            source: ServerSource::ExtensionTools {
+                id,
+                mark: kept.mark.as_str().into(),
+            },
+            server: McpServer::Http {
+                url: String::new(),
+                secrets: BTreeMap::new(),
+                sign_in: false,
+            },
+            runs: ServerLifetime::Thread,
+        })
+    }
+
     pub fn from_connector(id: ConnectorId, connector: &Connector) -> Self {
         Self {
             name: plain_name(&connector.name),
@@ -205,9 +246,9 @@ impl ServerConfig {
     pub fn settings(&self) -> &'static str {
         match self.source {
             ServerSource::Connector(_) => "Settings, under Connectors",
-            ServerSource::Extension { .. } | ServerSource::Service { .. } => {
-                "Settings, under Extensions"
-            }
+            ServerSource::Extension { .. }
+            | ServerSource::Service { .. }
+            | ServerSource::ExtensionTools { .. } => "Settings, under Extensions",
         }
     }
 
@@ -222,16 +263,19 @@ impl ServerConfig {
         match &self.source {
             ServerSource::Connector(id) => Some((*id).into()),
             ServerSource::Service { id, .. } => Some((*id).into()),
-            ServerSource::Extension { .. } => None,
+            ServerSource::Extension { .. } | ServerSource::ExtensionTools { .. } => None,
         }
     }
 
     pub fn runs_through_gateway(&self) -> bool {
-        !self.server.is_on_the_device()
+        matches!(self.source, ServerSource::ExtensionTools { .. })
+            || !self.server.is_on_the_device()
     }
 
     pub fn hides_secrets_from_thread(&self) -> bool {
-        self.is_remote() || server_secrets(&self.server).is_empty()
+        matches!(self.source, ServerSource::ExtensionTools { .. })
+            || self.is_remote()
+            || server_secrets(&self.server).is_empty()
     }
 
     pub fn is_sign_in_error(&self, why: &Refusal) -> bool {
@@ -244,7 +288,9 @@ impl ServerConfig {
         for (to, secret) in server_secrets(&self.server) {
             let kept = match self.source {
                 ServerSource::Connector(id) => connector_secret(id, &secret),
-                ServerSource::Extension { .. } | ServerSource::Service { .. } => continue,
+                ServerSource::Extension { .. }
+                | ServerSource::Service { .. }
+                | ServerSource::ExtensionTools { .. } => continue,
             };
             let missing = || format!("{secret} isn't set. Set it in {settings}");
             secrets.insert(to, held(&kept).ok_or_else(missing)?);
@@ -273,6 +319,7 @@ impl ServerConfig {
             ServerSource::Service {
                 id, installation, ..
             } => format!("service/{id}/{installation}"),
+            ServerSource::ExtensionTools { id, mark } => format!("extension-tools/{id}/{mark}"),
         }
     }
 

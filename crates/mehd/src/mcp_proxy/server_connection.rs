@@ -1,7 +1,10 @@
 use super::ServerTarget;
 use crate::{local_device::LocalDevice, runner::Runtime};
 use meh_daemon_common::mcp::{Answer, Client, Elicitation, Listed, Refusal, Token, skills};
-use meh_link::api::{gateway_rpc::Elicit, mcp::AskConnector};
+use meh_link::api::{
+    gateway_rpc::Elicit,
+    mcp::{AskConnector, ConnectorReply},
+};
 use meh_proto::id::ThreadId;
 use serde_json::{Value, json};
 use std::sync::Mutex;
@@ -10,6 +13,7 @@ use std::sync::Mutex;
 pub(super) struct Request {
     pub params: Value,
     pub elicitation: Option<meh_proto::id::QuestionId>,
+    pub call_id: Option<String>,
 }
 
 impl From<Value> for Request {
@@ -17,6 +21,7 @@ impl From<Value> for Request {
         Self {
             params,
             elicitation: None,
+            call_id: None,
         }
     }
 }
@@ -40,9 +45,29 @@ impl ServerConnection {
         method: &str,
         request: impl Into<Request>,
     ) -> Answer {
+        match self
+            .request_reply(local_device, thread, target, method, request)
+            .await?
+        {
+            ConnectorReply::Mcp(value) => Ok(value),
+            ConnectorReply::Permission(perm) => Ok(json!({
+                "content": [{ "type": "text", "text": perm.for_the_agent }]
+            })),
+        }
+    }
+
+    pub async fn request_reply(
+        &self,
+        local_device: &LocalDevice,
+        thread: ThreadId,
+        target: &ServerTarget,
+        method: &str,
+        request: impl Into<Request>,
+    ) -> Result<ConnectorReply, Refusal> {
         let Request {
             params,
             elicitation,
+            call_id,
         } = request.into();
         let worker = local_device.worker();
         match self {
@@ -65,16 +90,27 @@ impl ServerConnection {
                         })
                     })
                     .unwrap_or_default();
-                client.request_with(method, params, handler).await
-            }
-            Self::Runner { slot, .. } => {
-                local_device
-                    .runtime()
-                    .local_server_request_with(slot, method, params, elicitation)
+                client
+                    .request_with(method, params, handler)
                     .await
+                    .map(ConnectorReply::Mcp)
             }
+            Self::Runner { slot, .. } => local_device
+                .runtime()
+                .local_server_request_with(slot, method, params, elicitation)
+                .await
+                .map(ConnectorReply::Mcp),
             Self::Gateway => {
-                call_gateway(local_device, thread, target, method, params, elicitation).await
+                call_gateway(
+                    local_device,
+                    thread,
+                    target,
+                    method,
+                    params,
+                    elicitation,
+                    call_id,
+                )
+                .await
             }
         }
     }
@@ -169,7 +205,8 @@ async fn call_gateway(
     method: &str,
     params: Value,
     elicitation: Option<meh_proto::id::QuestionId>,
-) -> Answer {
+    call_id: Option<String>,
+) -> Result<ConnectorReply, Refusal> {
     let gateway_client = local_device
         .gateway_client()
         .ok_or("this device isn't connected to your gateway")?;
@@ -181,8 +218,35 @@ async fn call_gateway(
         thread,
         connector,
         elicitation,
+        call_id,
     };
     gateway_client.call_connector(request, method, params).await
+}
+
+async fn call_gateway_mcp(
+    local_device: &LocalDevice,
+    thread: ThreadId,
+    target: &ServerTarget,
+    method: &str,
+    params: Value,
+    elicitation: Option<meh_proto::id::QuestionId>,
+) -> Answer {
+    match call_gateway(
+        local_device,
+        thread,
+        target,
+        method,
+        params,
+        elicitation,
+        None,
+    )
+    .await?
+    {
+        ConnectorReply::Mcp(value) => Ok(value),
+        ConnectorReply::Permission(_) => {
+            Err("unexpected permission response outside tools/call".into())
+        }
+    }
 }
 
 pub async fn discover_gateway_server(
@@ -191,15 +255,17 @@ pub async fn discover_gateway_server(
     target: &ServerTarget,
 ) -> Result<(Value, Listed), Refusal> {
     let (hello, mut listed) = tokio::try_join!(
-        call_gateway(local_device, thread, target, "initialize", json!({}), None),
-        call_gateway(local_device, thread, target, "tools/list", json!({}), None),
+        call_gateway_mcp(local_device, thread, target, "initialize", json!({}), None),
+        call_gateway_mcp(local_device, thread, target, "tools/list", json!({}), None),
     )?;
     let Value::Array(tools) = listed["tools"].take() else {
         return Err("the gateway didn't say which tools it has".into());
     };
     let mut listing = skills::Listing::of_gateway(&hello);
     while let Some(params) = listing.asks() {
-        listing.hears(call_gateway(local_device, thread, target, skills::LIST, params, None).await);
+        listing.hears(
+            call_gateway_mcp(local_device, thread, target, skills::LIST, params, None).await,
+        );
     }
     let listed = Listed {
         tools,

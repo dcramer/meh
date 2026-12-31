@@ -358,6 +358,26 @@
     const { widget } = await asks({ does: "widget", step }, undefined, stack);
     return widget ?? undefined;
   };
+  const runTool = async ({ tool, args, mode, idempotency_key, ...given }, stack) => {
+    const hasArtifact = Object.hasOwn(given, "artifact");
+    const res = await asks(
+      {
+        does: "tool",
+        part: hasArtifact ? "artifact" : "panel",
+        tool,
+        args: args ?? {},
+        mode: mode ?? "run",
+        ...(idempotency_key ? { idempotency_key } : {}),
+      },
+      hasArtifact ? given : undefined,
+      stack,
+    );
+    return {
+      result: named(res.result, res.names) ?? null,
+      effects: named(res.effects ?? NOTHING, res.names),
+      saved: res.saved === undefined ? undefined : named(res.saved, res.names),
+    };
+  };
   const render = {
     panel: renders("panel"),
     artifact: renders("artifact"),
@@ -365,6 +385,7 @@
     settings: (given) => waits(draws("settings", given, undefined, place())),
     glance: (given) => waits(glances(given, place())),
     widget: (step) => waits(widgets(step, place())),
+    tool: (input) => waits(runTool(input, place())),
   };
 
   const test = (name, run) => void tests.push({ name: String(name), run });

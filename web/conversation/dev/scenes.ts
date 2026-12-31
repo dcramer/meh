@@ -21,7 +21,7 @@ export interface Scene {
 }
 
 const waitingPermission: PermissionRow = {
-  id: "p1", stage: "waiting", title: "Add Postgres from acme/tools?", says: "Claude needs your permission", trouble: null, whereToAnswer: null, canReview: true, canDecline: true,
+  id: "p1", stage: "waiting", title: "Add Postgres from acme/tools?", says: "Claude needs your permission", trouble: null, whereToAnswer: null, canReview: true, canDecline: true, targetArtifact: null,
 };
 const permissionLines = (): Line[] => [
   [9, { kind: "user_message", id: "m1", device: DESK, content: text("Can you install the postgres extension from acme/tools?") }],
@@ -926,6 +926,11 @@ export function scenes(now: number): Record<string, Scene> {
       held: { by: "away", device: "linux-02" },
     },
     permission: permission({}, now),
+    permissionArtifact: permission({
+      title: 'Publish "How meh is doing" publicly',
+      says: "Public Artifacts · mehusercontent.com",
+      targetArtifact: "01JARTIFACT000000000000001",
+    }, now),
     permissionAgain: permission({ trouble: "GitHub didn't answer, so nothing was added." }, now),
     permissionElsewhere: permission({ whereToAnswer: "Review it in the desktop app.", canReview: false }, now),
     permissionLong: permission({ title: `Add ${"Everything you could ever want ".repeat(5)}from acme/${"a-repository-with-a-long-name-".repeat(4)}?`, trouble: "GitHub didn't answer. ".repeat(8).trim() }, now),

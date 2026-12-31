@@ -1208,7 +1208,7 @@ test("adopting a thread shows in both, outside of the work", () => {
 
 const permissionNote = (text = "Claude needs your permission.", end?: PermissionEnd): EventKind => ({ kind: "note", text, permission: { id: "p", ...(end && { end }) } });
 const permissionRow = (change: Partial<PermissionRow> = {}): PermissionRow => ({
-  id: "p", stage: "waiting", title: "Add Toy?", says: "Claude needs your permission", trouble: null, whereToAnswer: null, canReview: true, canDecline: true, ...change,
+  id: "p", stage: "waiting", title: "Add Toy?", says: "Claude needs your permission", trouble: null, whereToAnswer: null, canReview: true, canDecline: true, targetArtifact: null, ...change,
 });
 
 test("a permission request is where its note is until its outcome's note takes over", () => {

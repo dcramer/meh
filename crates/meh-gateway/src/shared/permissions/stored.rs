@@ -14,7 +14,7 @@ use meh_link::api::{
 };
 use meh_proto::{
     event::PermissionEnd,
-    id::{DeviceId, MessageId, PermissionId, ThreadId},
+    id::{ArtifactId, DeviceId, MessageId, PermissionId, ThreadId},
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::{Deserialize, Serialize};
@@ -119,6 +119,10 @@ struct Row {
     refuses_the_rest: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     strict_retry: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    card_says: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target_artifact: Option<ArtifactId>,
     progress: Progress,
 }
 
@@ -195,6 +199,8 @@ impl StoredRequest {
             notes,
             refuses_the_rest: false,
             strict_retry: false,
+            card_says: None,
+            target_artifact: None,
             progress: Progress::Waiting,
         });
         its.is_now(prompt);
@@ -232,6 +238,8 @@ impl StoredRequest {
             notes: BTreeMap::new(),
             refuses_the_rest: false,
             strict_retry: false,
+            card_says: None,
+            target_artifact: None,
             progress: Progress::Ended {
                 outcome,
                 delivery: Delivery::Pending,
@@ -356,6 +364,8 @@ impl StoredRequest {
         self.0.doing.clone_from(&prompt.doing);
         self.0.done.clone_from(&prompt.done);
         self.0.declined.clone_from(&prompt.declined);
+        self.0.card_says.clone_from(&prompt.card_says);
+        self.0.target_artifact = prompt.target_artifact;
     }
 
     fn ends(&mut self, mut outcome: PermissionOutcome) {
@@ -514,10 +524,13 @@ impl StoredRequest {
     pub fn shown(&self, agent: &str) -> PermissionRequest {
         let row = &self.0;
         let (title, says) = match &row.progress {
-            Progress::Waiting => (
-                format!("{}?", row.title),
-                format!("{agent} needs your permission"),
-            ),
+            Progress::Waiting => match row.card_says.as_deref().filter(|s| !s.is_empty()) {
+                Some(custom) => (row.title.clone(), custom.to_owned()),
+                None => (
+                    format!("{}?", row.title),
+                    format!("{agent} needs your permission"),
+                ),
+            },
             Progress::Approved { .. } => (row.doing.clone(), ALLOWED.to_owned()),
             Progress::Ended { outcome, .. } => (row.title.clone(), outcome.note.clone()),
             Progress::Unreadable { .. } => (row.title.clone(), String::new()),
@@ -532,6 +545,7 @@ impl StoredRequest {
             trouble: row.trouble.clone(),
             where_to_answer: DO_IT_THERE.to_owned(),
             asked_ms: row.asked_ms,
+            target_artifact: row.target_artifact,
         }
     }
 
@@ -709,6 +723,8 @@ fn read(kept: Kept) -> StoredRequest {
                 notes: BTreeMap::new(),
                 refuses_the_rest: false,
                 strict_retry: false,
+                card_says: None,
+                target_artifact: None,
                 progress,
             })
         }
@@ -762,6 +778,10 @@ fn forget(db: &Connection, id: PermissionId) -> Stored<()> {
     let calls = "DELETE FROM repeated_calls WHERE permission = ?1
          AND thread = (SELECT thread FROM permissions WHERE id = ?1)";
     db.execute(calls, [&id])?;
+    db.execute(
+        "DELETE FROM extension_tool_receipts WHERE permission_id = ?1",
+        [&id],
+    )?;
     db.execute("DELETE FROM permissions WHERE id = ?1", [&id])?;
     Ok(())
 }

@@ -1030,6 +1030,7 @@ mod tests {
                     trouble: Some("previous failure".into()),
                     where_to_answer: "Review it in the desktop app.".into(),
                     asked_ms: 1,
+                    target_artifact: None,
                 },
             );
         });
@@ -1114,6 +1115,7 @@ mod tests {
                     trouble: None,
                     where_to_answer: String::new(),
                     asked_ms: 1,
+                    target_artifact: None,
                 },
             );
         });

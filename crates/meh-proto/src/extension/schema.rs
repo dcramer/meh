@@ -1,6 +1,6 @@
 use super::{
-    API, MAX_PAGES, MAX_WIDGET_TOOL_NAME, MAX_WIDGETS, SINCE_PAGES, SINCE_RESOURCES, SINCE_WIDGETS,
-    Said, command,
+    API, MAX_PAGES, MAX_WIDGET_TOOL_NAME, MAX_WIDGETS, SINCE_ARTIFACTS, SINCE_PAGES,
+    SINCE_RESOURCES, SINCE_WIDGETS, Said, command,
     resources::{LONGEST_URI, MAX_RESOURCES},
 };
 use crate::schema::{also, written};
@@ -86,6 +86,13 @@ pub fn schema() -> Value {
     let needs_pages_api = has("api", json!({"minimum": SINCE_PAGES}));
     let has_widgets = has("widgets", json!({"type": "array", "minItems": 1}));
     let needs_widgets_api = has("api", json!({"minimum": SINCE_WIDGETS}));
+    let has_tools = has("tools", json!({"type": "array", "minItems": 1}));
+    let needs_artifacts_api = has("api", json!({"minimum": SINCE_ARTIFACTS}));
+    let has_artifact_tool = has(
+        "tools",
+        json!({"contains": has("target", json!({"const": "artifact"}))}),
+    );
+    let has_artifacts_scope = has("scopes", has("artifacts", json!({"const": true})));
     let has_an_account = has("account", there.clone());
     let has_resources = has("resources", json!({"type": "object", "minProperties": 1}));
     let needs_panel_and_account = json!({"allOf": [has("panel", there.clone()), has_an_account.clone(),
@@ -100,6 +107,8 @@ pub fn schema() -> Value {
             needs(pages_account, has_an_account),
             needs(has_pages, needs_pages_api),
             needs(has_widgets, needs_widgets_api),
+            needs(has_tools, needs_artifacts_api),
+            needs(has_artifact_tool, has_artifacts_scope),
             needs(has_resources, needs_panel_and_account),
         ]}),
     );
@@ -145,6 +154,35 @@ pub fn schema() -> Value {
                     "pattern": WIDGET_TOOL,
                     "maxLength": MAX_WIDGET_TOOL_NAME
                 }
+            }),
+        ),
+        (
+            "Ours/properties/tools",
+            json!({
+                "maxItems": super::tools::MOST_TOOLS,
+                "items": { "$ref": "#/definitions/Tool" }
+            }),
+        ),
+        (
+            "Tool/properties/name",
+            json!({
+                "pattern": super::tools::TOOL_NAME_PATTERN,
+                "maxLength": super::tools::LONGEST_TOOL_NAME
+            }),
+        ),
+        (
+            "Tool/properties/description",
+            json!({
+                "pattern": NOT_BLANK,
+                "maxLength": super::tools::LONGEST_TOOL_DESCRIPTION
+            }),
+        ),
+        (
+            "Tool/properties/input_schema",
+            json!({
+                "type": "object",
+                "required": ["type"],
+                "properties": { "type": { "const": "object" } }
             }),
         ),
         (

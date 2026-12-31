@@ -750,6 +750,7 @@ impl GuardedAction for AddSkills {
                 now.is_another
             ])
             .to_string(),
+            ..Prompt::default()
         }))
     }
 

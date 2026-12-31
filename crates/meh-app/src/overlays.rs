@@ -2173,14 +2173,14 @@ impl Shell {
             }
             _ => None,
         });
-        let (header, caution, body, agree) = if let Some(step) = connect_step {
+        let (header, caution, body, agree, question_is_danger) = if let Some(step) = connect_step {
             let badge = dialog::badge(meh_client::icons::SIGN_IN, BadgeTone::Plain, cx);
             let header = Header::new(dialog::title(step.title()))
                 .badge(Some(badge))
                 .subtitle(Some(dialog::subtitle(step.subtitle(), cx)));
             let body = self.render_connect_step(its, step, cx);
             let agree = signing_in_owner.is_none().then(|| step.button().to_owned());
-            (header, None, body, agree)
+            (header, None, body, agree, false)
         } else if let Some(form) = &dialog.automation_form {
             let kicker = dialog.automation_kicker.clone();
             let header = Header::new(dialog::title(dialog.title.clone()))
@@ -2200,6 +2200,7 @@ impl Shell {
                 None,
                 vec![form.clone().into_any_element()],
                 its.agree(button),
+                false,
             )
         } else {
             let DrawnQuestion {
@@ -2210,6 +2211,7 @@ impl Shell {
                 details,
                 button,
                 badge,
+                is_danger,
             } = match dialog.question.as_deref() {
                 Some(question) => {
                     let skills = self.requested_skills(its, question, cx);
@@ -2219,9 +2221,13 @@ impl Shell {
                     DrawnQuestion::plain(&dialog.title, &dialog.text, &dialog.button, window, cx)
                 }
             };
-            let badge = badge.or_else(|| dialog.removes.then_some(("trash", BadgeTone::Danger)));
+            let badge = badge.or_else(|| {
+                dialog
+                    .removes
+                    .then(|| ("trash".to_owned(), BadgeTone::Danger))
+            });
             let header = Header::new(heading)
-                .badge(badge.map(|(icon, tone)| dialog::badge(icon, tone, cx)))
+                .badge(badge.map(|(icon, tone)| dialog::badge(&icon, tone, cx)))
                 .subtitle(text)
                 .below(provenance);
             let commands = dialog.commands.iter().map(|(label, command)| {
@@ -2238,7 +2244,7 @@ impl Shell {
             });
             let agree = its.agree(button);
             let details: Vec<_> = details.into_iter().chain(commands).collect();
-            (header, caution, details, agree)
+            (header, caution, details, agree, is_danger)
         };
         let is_ready = its.is_ready()
             && dialog.field_is_ready(cx)
@@ -2247,6 +2253,7 @@ impl Shell {
                 .as_ref()
                 .is_none_or(|review| review.connect_is_ready(self, cx));
         let is_automation_review = is_automation && its.is_review();
+        let is_permission_review = its.is_review() && connect_step.is_none();
         let details = (!body.is_empty())
             .then(|| dialog::scrolls("details", px(10.), body, &dialog.scroll, cx));
         let field = dialog.field.as_ref().map(|field| {
@@ -2293,7 +2300,7 @@ impl Shell {
                                     cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
                                 ))
                             }
-                            Other::Cancel if is_automation_review => {
+                            Other::Cancel if is_permission_review => {
                                 let leave = if its.waits || its.is_over() {
                                     "Close"
                                 } else {
@@ -2339,7 +2346,7 @@ impl Shell {
                     )
                 });
                 let confirm = agree.map(|button| {
-                    let weight = if dialog.removes {
+                    let weight = if dialog.removes || question_is_danger {
                         Weight::Danger
                     } else {
                         Weight::Main

@@ -12,7 +12,7 @@ use meh_link::{
     shared::{Device, ProjectAccess, ToolOwner},
 };
 use meh_proto::{
-    id::{DeviceId, PermissionId, ThreadId},
+    id::{ArtifactId, DeviceId, PermissionId, ThreadId},
     thread::ThreadTarget,
 };
 use serde::Serialize;
@@ -71,6 +71,7 @@ pub struct PermissionRow {
     pub where_to_answer: Option<String>,
     pub can_review: bool,
     pub can_decline: bool,
+    pub target_artifact: Option<ArtifactId>,
 }
 
 impl PermissionRow {
@@ -85,6 +86,7 @@ impl PermissionRow {
             trouble,
             where_to_answer,
             asked_ms: _,
+            target_artifact,
         } = request;
         let is_waiting = *state == PermissionState::Waiting;
         let has = |scope| app.is_some_and(|app| app.suspended.is_none() && app.may(scope));
@@ -127,6 +129,7 @@ impl PermissionRow {
             where_to_answer: where_to_answer.filter(|words| !words.is_empty()),
             can_review: may_approve == MayApprove::Yes && can_decline,
             can_decline,
+            target_artifact: *target_artifact,
         }
     }
 }

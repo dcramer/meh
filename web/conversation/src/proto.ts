@@ -360,6 +360,7 @@ export type PermissionRow = {
   whereToAnswer: string | null;
   canReview: boolean;
   canDecline: boolean;
+  targetArtifact: Id | null;
 };
 
 export type PermissionStage = "waiting" | "approved" | "done" | "declined" | "over" | "unknown";

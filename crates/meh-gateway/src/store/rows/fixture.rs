@@ -343,6 +343,25 @@ fn threads(db: &Connection, its: &Those) {
     let row = (id.to_string(), package.mark(), json!(package).to_string());
     db.execute(keep, (row.0, row.1, row.2.into_bytes()))
         .unwrap();
+    let receipt = json!({
+        "idempotency_key": its.named("idem"),
+        "permission_id": id.to_string(),
+        "extension_id": is_on(its),
+        "tool": "publish",
+        "artifact_id": null,
+        "host": "docs.invalid",
+        "status": "done",
+        "result_text": "Published",
+        "started_at_ms": 1,
+        "updated_at_ms": 1,
+    });
+    add(db, "extension_tool_receipts", receipt);
+    let host_row = json!({
+        "host": its.named("docs.invalid"),
+        "idempotent_confirmed": 1,
+        "confirmed_at_ms": 1,
+    });
+    add(db, "extension_tool_hosts", host_row);
     let look = json!({
         "id": its.number, "thread": its.thread, "repository": "acme/tools", "at_ms": 1,
         "counts_for_thread": 1,

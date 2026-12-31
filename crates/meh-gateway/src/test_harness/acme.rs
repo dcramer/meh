@@ -42,6 +42,7 @@ pub struct Asked {
     pub url: String,
     pub authorization: Option<String>,
     pub sentry: Option<String>,
+    pub idempotency_key: Option<String>,
 }
 
 struct Known {
@@ -86,6 +87,7 @@ impl Service {
             url: url.clone(),
             authorization: sent_by.clone(),
             sentry: sent(request.headers(), "x-sentry-auth"),
+            idempotency_key: sent(request.headers(), "idempotency-key"),
         };
         self.known.lock().unwrap().asked.push(asked);
         let is_a_post = request.method() == Method::POST;

@@ -143,6 +143,7 @@ impl InArtifact {
 
         let mut req_headers = Vec::new();
         let mut has_content_type = false;
+        let mut has_idempotency_key = false;
         for (k, v) in headers {
             let lower = k.to_ascii_lowercase();
             let allowed = ALLOWED_HEADERS.contains(&lower.as_str()) || lower.starts_with("x-");
@@ -151,6 +152,9 @@ impl InArtifact {
             }
             if lower == "content-type" {
                 has_content_type = true;
+            }
+            if lower == "idempotency-key" && !v.trim().is_empty() {
+                has_idempotency_key = true;
             }
             let name = HeaderName::from_bytes(lower.as_bytes())
                 .map_err(|_| format!("invalid header name: {k}"))?;
@@ -256,6 +260,27 @@ impl InArtifact {
         };
 
         let status = response.status();
+        let resp_headers: BTreeMap<String, String> = response
+            .headers()
+            .iter()
+            .filter_map(|(k, v)| {
+                let val = v.to_str().ok()?;
+                Some((k.as_str().to_ascii_lowercase(), val.to_owned()))
+            })
+            .collect();
+        if req_method == Method::POST
+            && has_idempotency_key
+            && status.is_success()
+            && resp_headers
+                .get("x-meh-idempotent")
+                .is_some_and(|v| v.trim() == "1")
+        {
+            let _ = self.gateway.with(|core| {
+                core.save(crate::While::ItsTheGateway, Keep::ForSure, |step| {
+                    crate::shared::permissions::record_host_idempotent(step, &host)
+                })
+            });
+        }
         if status.is_redirection() {
             let mut so_far = self.so_far.lock().unwrap();
             so_far.may_have = None;
@@ -297,6 +322,7 @@ impl InArtifact {
         };
         Ok(json!({
             "status": status.as_u16(),
+            "headers": resp_headers,
             "json": parsed_json,
             "text": text,
         }))

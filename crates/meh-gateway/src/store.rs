@@ -45,7 +45,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 70] = [
+pub const STEPS: [Step; 71] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -178,6 +178,7 @@ pub const STEPS: [Step; 70] = [
     Step::Sql(artifacts::RENAME_TO_ARTIFACTS),
     Step::Sql(artifacts::EXTENSION_NOTES_TABLE),
     Step::Sql(settings::ALL_CLIENTS_HAVE_SWITCHES),
+    Step::Sql(permissions::TOOL_RECEIPTS),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -1610,5 +1611,25 @@ mod tests {
         assert_eq!(summary.name, "Map");
         assert!(summary.has_errors);
         assert!(!summary.is_sandboxed);
+    }
+
+    #[test]
+    fn a_gateway_from_before_tool_receipts_migrates_cleanly() {
+        const BEFORE: usize = 70;
+        let folder = meh_testing::TestDir::new();
+        let path = folder.join("gateway.db");
+        let mut old = Connection::open(&path).unwrap();
+        migrate(&mut old, None, &STEPS[..BEFORE]).unwrap();
+        drop(old);
+
+        let store = Store::open(&path).unwrap();
+        let receipt = store
+            .read(|db| permissions::load_tool_receipt(db, "missing"))
+            .unwrap();
+        assert!(receipt.is_none());
+        let idempotent = store
+            .read(|db| permissions::host_supports_idempotency(db, "acme.dev"))
+            .unwrap();
+        assert!(!idempotent);
     }
 }

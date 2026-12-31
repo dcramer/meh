@@ -124,6 +124,7 @@ impl GuardedAction for RenameDevice {
                 ..Question::default()
             },
             basis: json!(device.tags).to_string(),
+            ..Prompt::default()
         }))
     }
 

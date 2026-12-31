@@ -22,7 +22,7 @@ use meh_daemon_common::{
     packs::sum_of,
 };
 use meh_link::{
-    api::ConnectorUse,
+    api::{ConnectorUse, mcp::ConnectorReply},
     servers::{CONNECTORS, CONNECTORS_BEFORE},
     shared::McpServer,
     text_sanitize,
@@ -232,7 +232,9 @@ impl ServerSetup {
         let source = match &self.config.source {
             ServerSource::Connector(id) => format!("c:{id}"),
             ServerSource::Extension { id, mark } => format!("e:{id}:{mark}"),
-            ServerSource::Service { .. } => self.config.leads(),
+            ServerSource::Service { .. } | ServerSource::ExtensionTools { .. } => {
+                self.config.leads()
+            }
         };
         let bytes = serde_json::to_vec(&(
             &self.config.name,
@@ -281,7 +283,12 @@ impl SlotKey {
 
     fn wire_id(&self, runs: ServerLifetime) -> Option<String> {
         match self {
-            Self::Shared(..) | Self::PerThread(_, ServerSource::Service { .. }, _) => None,
+            Self::Shared(..)
+            | Self::PerThread(
+                _,
+                ServerSource::Service { .. } | ServerSource::ExtensionTools { .. },
+                _,
+            ) => None,
             Self::PerThread(thread, ServerSource::Connector(connector), name) => {
                 Some(format!("c:{thread}:{connector}:{name}"))
             }
@@ -764,7 +771,7 @@ impl McpProxy {
             .await
     }
 
-    async fn send_to_server(
+    async fn send_to_server_reply(
         &self,
         server: Arc<Server>,
         local_device: &LocalDevice,
@@ -772,16 +779,22 @@ impl McpProxy {
         target: &ServerTarget,
         method: &str,
         mut params: server_connection::Request,
-    ) -> Answer {
+    ) -> Result<ConnectorReply, Refusal> {
         params.params = agents_side::without_its_protocol(params.params);
         server.was_used.store(true, Ordering::Relaxed);
         let request =
             server
                 .connection
-                .request(local_device, thread, target, method, params.clone());
+                .request_reply(local_device, thread, target, method, params.clone());
         let first = request.await;
         if !first.as_ref().is_err_and(|why| why.wants_a_new_greeting) {
-            return server.record_response(local_device, first);
+            return match first {
+                Ok(reply) => {
+                    let _ = server.record_response(local_device, Ok(Value::Null));
+                    Ok(reply)
+                }
+                Err(why) => Err(server.record_response(local_device, Err(why)).unwrap_err()),
+            };
         }
         let previous_source = &server.config.source;
         let server = match self.connect_server(local_device, thread, target).await? {
@@ -790,9 +803,33 @@ impl McpProxy {
         };
         let second = server
             .connection
-            .request(local_device, thread, target, method, params)
+            .request_reply(local_device, thread, target, method, params)
             .await;
-        server.record_response(local_device, second)
+        match second {
+            Ok(reply) => {
+                let _ = server.record_response(local_device, Ok(Value::Null));
+                Ok(reply)
+            }
+            Err(why) => Err(server.record_response(local_device, Err(why)).unwrap_err()),
+        }
+    }
+
+    async fn send_to_server(
+        &self,
+        server: Arc<Server>,
+        local_device: &LocalDevice,
+        thread: ThreadId,
+        target: &ServerTarget,
+        method: &str,
+        params: server_connection::Request,
+    ) -> Answer {
+        match self
+            .send_to_server_reply(server, local_device, thread, target, method, params)
+            .await?
+        {
+            ConnectorReply::Mcp(value) => Ok(value),
+            ConnectorReply::Permission(perm) => Ok(crate::tools::ok_answer(&perm.for_the_agent)),
+        }
     }
 
     pub async fn handle_agent_request(
@@ -915,7 +952,7 @@ impl McpProxy {
         target: &ServerTarget,
         tool: &Value,
         request: server_connection::Request,
-    ) -> Answer {
+    ) -> Result<ConnectorReply, Refusal> {
         let tool_ref = (&server.config, tool);
         let prepared =
             tool_arguments::prepare_tool_arguments(local_device, thread, tool_ref, request.params)
@@ -924,7 +961,7 @@ impl McpProxy {
             params: prepared.params,
             ..request
         };
-        self.send_to_server(
+        self.send_to_server_reply(
             server.clone(),
             local_device,
             thread,
@@ -957,6 +994,7 @@ impl McpProxy {
         let request = server_connection::Request {
             params: params.clone(),
             elicitation: Some(active.id),
+            call_id: call.id.map(str::to_owned),
         };
         let dispatch =
             self.dispatch_tool_call(&server, local_device, thread, call.target, &tool, request);
@@ -966,7 +1004,20 @@ impl McpProxy {
             () = active.cancelled() => Err(Refusal::no_answer("the tool call was cancelled")),
         };
         drop(active);
-        let mut result = structured_output::normalize_result(result?, &tool);
+        let raw_result = match result? {
+            ConnectorReply::Permission(answer) => {
+                let call_id = call.id.map(str::to_owned).unwrap_or_else(|| {
+                    meh_proto::id::MessageId::made_at(meh_harness::now_ms()).to_string()
+                });
+                let says = local_device
+                    .record_permission_answer(thread, &call_id, answer)
+                    .await
+                    .map_err(|err| Refusal::from(err.to_string()))?;
+                return Ok(crate::tools::ok_answer(&says));
+            }
+            ConnectorReply::Mcp(value) => value,
+        };
+        let mut result = structured_output::normalize_result(raw_result, &tool);
         let succeeded = result["isError"] != true;
         let display = ResultDisplay::from_result(&tool, &result).filter(|_| succeeded);
         let full_result = display.is_some().then(|| result.clone());
@@ -1085,7 +1136,19 @@ impl McpProxy {
                 let result = self
                     .dispatch_tool_call(&server, local_device, thread, target, &tool, params.into())
                     .await;
-                let result = result.map_err(Refusal::for_whoever_called)?;
+                let result = match result.map_err(Refusal::for_whoever_called)? {
+                    ConnectorReply::Mcp(value) => value,
+                    ConnectorReply::Permission(perm) => {
+                        let call_id =
+                            meh_proto::id::MessageId::made_at(meh_daemon_common::now_ms())
+                                .to_string();
+                        let text = local_device
+                            .record_permission_answer(thread, &call_id, perm)
+                            .await
+                            .map_err(error_string)?;
+                        crate::tools::ok_answer(&text)
+                    }
+                };
                 Ok(structured_output::normalize_result(result, &tool))
             }
             "resources/read" => Ok(self

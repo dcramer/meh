@@ -67,6 +67,7 @@ pub struct RequestedPermissions {
     program: Option<ProgramSpec>,
     account: Option<Account>,
     hosts: Vec<String>,
+    tools: Vec<meh_proto::extension::Tool>,
     commands: Commands,
     exports_threads: bool,
     writes_settings: bool,
@@ -108,6 +109,7 @@ impl RequestedPermissions {
             scopes: ours.scopes,
             account: ours.account,
             hosts: ours.hosts,
+            tools: ours.tools,
             commands: ours.commands,
         })
     }
@@ -169,7 +171,10 @@ enum Permission {
     RunsOnDevices,
     AgentSignIn(Harness, Option<OAuthSite>),
     UsesKeys,
-    SendsKeys { provider: String, host: String },
+    SendsKeys {
+        provider: String,
+        host: String,
+    },
     AccountSignIn(Account),
     Command(String, Command),
     ExportsThreads(String),
@@ -184,6 +189,13 @@ enum Permission {
     Html,
     Artifacts,
     SendToHost(String),
+    Tool {
+        name: String,
+        description: String,
+        input_schema: serde_json::Value,
+        approval: meh_proto::extension::ToolApproval,
+        target: Option<meh_proto::extension::ToolTarget>,
+    },
     SendMessages,
 }
 
@@ -198,6 +210,7 @@ impl Permission {
             program,
             account,
             hosts,
+            tools,
             commands,
             exports_threads,
             writes_settings,
@@ -259,6 +272,13 @@ impl Permission {
         all.extend(html.then_some(Self::Html));
         all.extend(artifacts.then_some(Self::Artifacts));
         all.extend(hosts.iter().cloned().map(Self::SendToHost));
+        all.extend(tools.iter().cloned().map(|tool| Self::Tool {
+            name: tool.name,
+            description: tool.description,
+            input_schema: tool.input_schema,
+            approval: tool.approval,
+            target: tool.target,
+        }));
         all.extend(say.then_some(Self::SendMessages));
         all
     }
@@ -279,6 +299,30 @@ impl Permission {
             }
             (Self::ReadPaths(_), Self::ReadPaths(_) | Self::ReadAll)
             | (Self::SharesRepository(_), Self::SharesRepository(_)) => true,
+            (
+                Self::Tool {
+                    name: next_name,
+                    description: next_desc,
+                    input_schema: next_schema,
+                    approval: next_approval,
+                    target: next_target,
+                },
+                Self::Tool {
+                    name: cur_name,
+                    description: cur_desc,
+                    input_schema: cur_schema,
+                    approval: cur_approval,
+                    target: cur_target,
+                },
+            ) => {
+                next_name == cur_name
+                    && next_desc == cur_desc
+                    && next_schema == cur_schema
+                    && next_target == cur_target
+                    && (*next_approval == *cur_approval
+                        || (*next_approval == meh_proto::extension::ToolApproval::Always
+                            && *cur_approval == meh_proto::extension::ToolApproval::None))
+            }
             _ => self == current,
         }
     }
@@ -349,10 +393,22 @@ impl Permission {
             Self::Artifacts => {
                 permission_line("file-code", "Read your artifacts (files and state)")
             }
-            Self::SendToHost(host) => permission_line(
-                "globe",
-                format!("Send data to {host} when you click a button"),
-            ),
+            Self::SendToHost(host) => permission_line("globe", format!("Send data to {host}")),
+            Self::Tool {
+                name,
+                description,
+                approval,
+                ..
+            } => {
+                let mode = match approval {
+                    meh_proto::extension::ToolApproval::None => "runs automatically",
+                    meh_proto::extension::ToolApproval::Always => "asks before running",
+                };
+                append_detail(
+                    permission_line("wrench", format!("Tool {name} ({mode})")),
+                    description.clone(),
+                )
+            }
             Self::ThreadActivity => permission_line("bot", "See what threads did"),
             Self::SendMessages => {
                 permission_line("message-square", "Send messages and start threads")
@@ -636,6 +692,7 @@ mod tests {
             page: true,
             page_of_account: true,
             widgets: true,
+            hosted_tools: false,
         };
         let asked = describe(&RequestedPermissions {
             agent: None,
@@ -646,6 +703,7 @@ mod tests {
             program: program("node server.mjs"),
             account: Some(acme(&["mcp.acme.dev", "eu.acme.dev"])),
             hosts: vec![],
+            tools: vec![],
             commands: command("1.2.3"),
             exports_threads: true,
             writes_settings: true,
@@ -793,5 +851,56 @@ mod tests {
         };
         let read = "Read some files in a thread's worktree: coverage/, lcov.info";
         assert_eq!(format_scopes(&scopes, None), [read]);
+    }
+
+    #[test]
+    fn extension_tools_require_reapproval_when_added_changed_or_downgraded() {
+        use meh_proto::extension::{Tool, ToolApproval, ToolTarget};
+
+        let make = |tools: Vec<Tool>| RequestedPermissions {
+            capabilities: Capability::from_brings(
+                ExtensionCapabilities {
+                    hosted_tools: !tools.is_empty(),
+                    ..ExtensionCapabilities::default()
+                },
+                None,
+            ),
+            tools,
+            ..RequestedPermissions::default()
+        };
+        let publish_always = Tool {
+            name: "publish".into(),
+            description: "Publish artifact".into(),
+            input_schema: json!({"type": "object", "properties": {"artifact_id": {"type": "string"}}}),
+            approval: ToolApproval::Always,
+            target: Some(ToolTarget::Artifact),
+        };
+        let publish_none = Tool {
+            approval: ToolApproval::None,
+            ..publish_always.clone()
+        };
+        let status_none = Tool {
+            name: "status".into(),
+            description: "Check status".into(),
+            input_schema: json!({"type": "object", "properties": {"artifact_id": {"type": "string"}}}),
+            approval: ToolApproval::None,
+            target: Some(ToolTarget::Artifact),
+        };
+
+        let base = make(vec![publish_always.clone()]);
+        assert!(base.is_within(&base));
+        assert!(!make(vec![publish_always.clone(), status_none.clone()]).is_within(&base));
+        assert!(!make(vec![publish_none.clone()]).is_within(&base));
+        assert!(base.is_within(&make(vec![publish_none.clone()])));
+        let mut changed_desc = publish_always.clone();
+        changed_desc.description = "Different description".into();
+        assert!(!make(vec![changed_desc]).is_within(&base));
+        let mut changed_schema = publish_always.clone();
+        changed_schema.input_schema = json!({"type": "object", "properties": {}});
+        assert!(!make(vec![changed_schema]).is_within(&base));
+        let mut changed_target = publish_always.clone();
+        changed_target.target = None;
+        assert!(!make(vec![changed_target]).is_within(&base));
+        assert!(make(vec![]).is_within(&base));
     }
 }
