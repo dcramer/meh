@@ -757,6 +757,21 @@ mod tests {
         assert_eq!(rows(&codex.may), [program, "Sign in to chatgpt.com", keys]);
         let radius = "Send your Radius key to radius.pi.dev";
         assert_eq!(rows(&read("pi").may), [program, keys, radius]);
+        let grok = read("grok");
+        assert_eq!(rows(&grok.brings), ["An agent", "Your Grok account"]);
+        assert_eq!(
+            rows(&grok.may),
+            [
+                program,
+                "Sign in to accounts.x.ai and grok.com on each device"
+            ]
+        );
+        let copilot = read("copilot");
+        assert_eq!(rows(&copilot.brings), ["An agent", "Your GitHub account"]);
+        assert_eq!(
+            rows(&copilot.may),
+            [program, "Sign in to github.com on each device"]
+        );
         let sends = "Send your OpenRouter key to openrouter.ai";
         assert_eq!(rows(&read("openrouter").may), [sends]);
 

@@ -779,9 +779,18 @@ async fn an_older_device_and_app_keep_all_that_ours_bring() {
             };
             if (api < 18 && id == SENTRY && package_size > Package::LARGEST_SENT_WHOLE)
                 || (api < meh_proto::extension::SINCE_ARTIFACTS && id == "own:meh-public-artifacts")
+                || (api < meh_proto::extension::SINCE_ACP
+                    && matches!(id.as_str(), "grok" | "copilot"))
             {
                 assert_eq!(full.as_known_to(api), None, "{id} api {api}");
-                assert!(!device.has_on(id), "{id} should be off on api {api}");
+                if kept.is_an_agent() {
+                    assert!(
+                        !device.extensions.contains_key(id),
+                        "{id} should be omitted on api {api}"
+                    );
+                } else {
+                    assert!(!device.has_on(id), "{id} should be off on api {api}");
+                }
                 assert!(!app.extensions[id].is_known_to(api), "{id}");
                 continue;
             }

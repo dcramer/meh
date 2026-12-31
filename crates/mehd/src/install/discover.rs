@@ -30,13 +30,17 @@ pub struct AgentInstallSpec {
 
 impl AgentInstallSpec {
     pub fn from_agent(agent: &Agent) -> Option<Self> {
-        let acp_probe = agent.acp.as_ref().and_then(|acp| {
-            Some(AcpIdentityProbe {
-                args: acp.args.clone(),
-                env: acp.env.clone(),
-                clear_env: acp.clear_env.clone(),
-                agent_info_name: acp.agent_info_name.clone()?,
-            })
+        let home_env = agent
+            .sign_in
+            .as_ref()
+            .and_then(|sign_in| sign_in.home_env.clone());
+        let acp_probe = agent.acp.as_ref().map(|acp| AcpIdentityProbe {
+            args: acp.args.clone(),
+            env: acp.env.clone(),
+            clear_env: acp.clear_env.clone(),
+            home_env,
+            seed_files: acp.seed_files.clone(),
+            agent_info_name: acp.agent_info_name.clone(),
         });
         if agent.program.is_none() && agent.discover.is_none() {
             return None;
@@ -90,7 +94,9 @@ pub struct AcpIdentityProbe {
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
     pub clear_env: Vec<String>,
-    pub agent_info_name: String,
+    pub home_env: Option<String>,
+    pub seed_files: BTreeMap<String, String>,
+    pub agent_info_name: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -191,11 +197,17 @@ pub async fn probe_agent_info(program: &Path, probe: &AcpIdentityProbe) -> bool 
     let needs_folder = probe
         .args
         .iter()
-        .any(|arg| arg.contains(FOLDER_PLACEHOLDER));
+        .any(|arg| arg.contains(FOLDER_PLACEHOLDER))
+        || probe.home_env.is_some();
     let temp = if needs_folder {
         let Ok(dir) = TempDir::new() else {
             return false;
         };
+        if !probe.seed_files.is_empty()
+            && meh_acp::ensure_seed_files(&dir, &probe.seed_files).is_err()
+        {
+            return false;
+        }
         Some(dir)
     } else {
         None
@@ -225,6 +237,9 @@ pub async fn probe_agent_info(program: &Path, probe: &AcpIdentityProbe) -> bool 
     }
     for (var, value) in &probe.env {
         cmd.env(var, value);
+    }
+    if let (Some(home_env), Some(dir)) = (&probe.home_env, &temp) {
+        cmd.env(home_env, &**dir);
     }
     let Ok(mut child) = cmd.spawn() else {
         return false;
@@ -260,10 +275,17 @@ pub async fn probe_agent_info(program: &Path, probe: &AcpIdentityProbe) -> bool 
                 continue;
             };
             if value.get("id") == Some(&json!(1)) {
-                let name = value
-                    .pointer("/result/agentInfo/name")
-                    .and_then(Value::as_str);
-                return Some(name == Some(probe.agent_info_name.as_str()));
+                return Some(match &probe.agent_info_name {
+                    Some(expected) => {
+                        value
+                            .pointer("/result/agentInfo/name")
+                            .and_then(Value::as_str)
+                            == Some(expected.as_str())
+                    }
+                    None => value
+                        .pointer("/result/protocolVersion")
+                        .is_some_and(Value::is_number),
+                });
             }
         }
         Some(false)
@@ -276,4 +298,54 @@ pub async fn probe_agent_info(program: &Path, probe: &AcpIdentityProbe) -> bool 
     let _ = child.wait().await;
     drop(temp);
     matched
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&path, perms).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn probe_agent_info_isolates_home_env_seeds_files_and_verifies_acp_without_name() {
+        let dir = meh_testing::TestDir::new();
+        let marker = dir.join("seen-home");
+        let acp_no_name = write_script(
+            dir.as_path(),
+            "acp-no-name",
+            &format!(
+                r#"printf '%s|%s' "$ACME_HOME" "$(cat "$ACME_HOME/settings.json" 2>/dev/null)" > "{}"
+read line
+echo '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1}}}}'"#,
+                marker.display()
+            ),
+        );
+        let probe = AcpIdentityProbe {
+            args: vec!["--acp".into()],
+            env: BTreeMap::new(),
+            clear_env: vec![],
+            home_env: Some("ACME_HOME".into()),
+            seed_files: [("settings.json".into(), "seeded".into())].into(),
+            agent_info_name: None,
+        };
+        assert!(probe_agent_info(&acp_no_name, &probe).await);
+        let seen = std::fs::read_to_string(&marker).unwrap();
+        let (home_used, seeded) = seen.split_once('|').unwrap();
+        assert!(!home_used.is_empty());
+        assert_eq!(seeded, "seeded");
+        assert!(
+            !Path::new(home_used).exists(),
+            "temp home_env folder must be cleaned up after probe"
+        );
+
+        let non_acp = write_script(dir.as_path(), "non-acp", "echo 'usage: unrelated tool'");
+        assert!(!probe_agent_info(&non_acp, &probe).await);
+    }
 }

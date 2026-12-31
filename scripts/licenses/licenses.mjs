@@ -40,6 +40,13 @@ const COPIED_IN = [
     resolved: 'https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz',
     integrity: 'sha512-eCcev8PGmtOMm67S/bzLHM/XH9XOMbdv5PW8h2gfpT7O81DbD+dz+91+I5P9YPS1HdLXViXFsHZH/jUBBvJNcA==',
   },
+  {
+    name: '@primer/octicons',
+    version: '19.44.0',
+    license: 'MIT',
+    resolved: 'https://registry.npmjs.org/@primer/octicons/-/octicons-19.44.0.tgz',
+    integrity: 'sha512-QkvD8hhD3/9NW2PazZe1zUAjnsO0HjYriofbShIKwnzZ8s/XOeKn1RsEU9h1zIqxqUx+0rGsVTOBuzxpRgcc9w==',
+  },
 ].map((it) => ({ ...it, kind: 'npm', installed_by_meh: false }));
 
 const SWIFT_PACKAGES = [
@@ -93,6 +100,8 @@ const BUNDLED = [
 const DOWNLOADED = [
   { name: 'Antigravity', license: "Google's terms", by: 'Google', read_at: 'antigravity.google/terms' },
   { name: 'Claude Code', license: "Anthropic's terms", by: 'Anthropic', read_at: 'code.claude.com/docs/en/legal-and-compliance' },
+  { name: 'GitHub Copilot CLI', license: "GitHub's terms", by: 'GitHub', read_at: 'docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#github-copilot' },
+  { name: 'Grok Build', license: "xAI's terms", by: 'xAI', read_at: 'x.ai/legal/terms-of-service' },
   { name: 'Nemotron Labs Unified ASR', license: 'OpenMDW-1.1', by: 'NVIDIA', read_at: 'openmdw.ai/license/1-1' },
   { name: 'Nemotron Labs Unified ASR for Core ML', license: 'OpenMDW-1.1', by: "Fluid Inference, from NVIDIA's", read_at: 'openmdw.ai/license/1-1' },
   { name: 'Node.js', license: 'MIT', by: 'OpenJS Foundation', read_at: 'github.com/nodejs/node/blob/main/LICENSE' },

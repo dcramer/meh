@@ -5,8 +5,10 @@ use meh_proto::{extension::InstalledExtension, profile::Harness};
 
 pub(super) const IN_OLDER_ONES: [&str; 2] = ["changes", "files"];
 
-const PUT_IN: [&str; 6] = [
+const PUT_IN: [&str; 8] = [
     "pi",
+    "grok",
+    "copilot",
     "github",
     "sentry",
     "openrouter",
@@ -154,9 +156,20 @@ mod tests {
             let (id, name) = (of.slug().to_owned(), of.name().to_owned());
             (of, [id, name, format!("agent-{}", of.slug())])
         };
-        let added = Harness::added("pi").unwrap();
-        let expected = Harness::IN_MEH.into_iter().chain([added]).map(named);
-        assert_eq!(agents, expected.collect::<Vec<_>>());
+        let added = |id: &str, name: &str| {
+            let of = Harness::added(id).unwrap();
+            (of, [id.to_owned(), name.to_owned(), format!("agent-{id}")])
+        };
+        let expected: Vec<_> = Harness::IN_MEH
+            .into_iter()
+            .map(named)
+            .chain([
+                added("pi", "Pi"),
+                added("grok", "Grok Build"),
+                added("copilot", "GitHub Copilot"),
+            ])
+            .collect();
+        assert_eq!(agents, expected);
     }
 
     #[test]

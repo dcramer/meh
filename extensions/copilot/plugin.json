@@ -1,0 +1,61 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "copilot",
+  "description": "With a GitHub Copilot plan",
+  "homepage": "https://docs.github.com/en/copilot/how-tos/copilot-cli",
+  "extensions": {
+    "tools.meh": {
+      "api": 21,
+      "name": "GitHub Copilot",
+      "icon": "agent-copilot",
+      "display": { "experimental": true },
+      "agent": {
+        "acp": {
+          "args": ["--acp", "--stdio", "--disable-builtin-mcps"],
+          "env": { "COPILOT_AUTO_UPDATE": "false" },
+          "clear_env": [
+            "COPILOT_GITHUB_TOKEN",
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+            "COPILOT_PROVIDER_BASE_URL",
+            "COPILOT_PROVIDER_API_KEY",
+            "COPILOT_PROVIDER_API_KEY_COMMAND",
+            "COPILOT_PROVIDER_BEARER_TOKEN",
+            "COPILOT_PROVIDER_TYPE",
+            "COPILOT_PROVIDER_WIRE_API",
+            "COPILOT_PROVIDER_MODEL_ID",
+            "COPILOT_PROVIDERS_CONFIG",
+            "COPILOT_GH_HOST",
+            "GH_HOST",
+            "COPILOT_SKILLS_DIRS"
+          ],
+          "agent_info_name": "Copilot",
+          "seed_files": {
+            "settings.json": "{\"storeTokenPlaintext\":true}\n"
+          }
+        },
+        "discover": {
+          "programs": ["copilot"],
+          "from": "https://docs.github.com/en/copilot/how-tos/copilot-cli"
+        },
+        "program": {
+          "npm": "@github/copilot-${SYSTEM}",
+          "since": "1.0.129",
+          "file": "copilot"
+        },
+        "sandbox": false,
+        "sign_in": {
+          "at": {
+            "name": "GitHub",
+            "hosts": ["github.com"],
+            "code": "shown_there"
+          },
+          "login_args": ["login", "--device-code"],
+          "home_env": "COPILOT_HOME",
+          "watched_files": ["config.json"],
+          "single_account": true
+        }
+      }
+    }
+  }
+}

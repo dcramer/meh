@@ -64,7 +64,7 @@ fn each_one_from_meh_is_listed_with_its_like() {
     for (kind, all) in [
         (
             ExtensionKind::Agent,
-            &["antigravity", "claude", "codex", "pi"][..],
+            &["antigravity", "claude", "codex", "copilot", "grok", "pi"][..],
         ),
         (
             ExtensionKind::Provider,

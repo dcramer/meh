@@ -9,7 +9,7 @@ reading, not legal advice, of 17 December 2026.
 | --- | --- |
 | **The program is the maker's own.** meh gets it from them, checks it, and never writes to it | `mehd/src/install` |
 | **Its prompt and its tools are its own.** meh adds nothing to the prompt. It adds an MCP server, the [skills people picked](#skills), hooks that tell only meh something, and a folder at the start of its `PATH` with the commands that extensions bring | The lists below |
-| **Only supported ways in:** the Agent SDK, `codex app-server`, `agy acp`, `agy usage` and `pi --mode rpc`, with options on a list | The lists below, and `session.mjs` in Pi's extension |
+| **Only supported ways in:** the Agent SDK, `codex app-server`, `agy acp`, `agy usage`, `pi --mode rpc`, `grok agent --no-leader stdio` and `copilot --acp --stdio`, with options on a list | The lists below, `ACP_RULES` in `meh-acp`, and `session.mjs` in Pi's extension |
 | **Signing in is the maker's own flow.** meh never reads Claude's or Google's tokens | `Agents::sign_in` |
 | **One person's account does that person's work.** No sharing, and no switching accounts to get past a limit | A thread's profile can't change |
 | **The agent says it's run by meh** | `initialize` in each session |
@@ -76,8 +76,7 @@ It also turns off `features.goals`: a goal is meh's own, the same for every agen
 
 [A person's own stay out](architecture.md#what-a-thread-reads), also with what the makers have for it: `CLAUDE_CONFIG_DIR`,
 `settingSources` and `claudeMdExcludes` in Claude Code, `CODEX_HOME`, `skills.config`, `hooks.state`, `notify`, `features.plugins`, `allow_login_shell` and
-`features.shell_snapshot` in Codex,
-and `--gemini-dir` in Antigravity.
+`features.shell_snapshot` in Codex, `--gemini-dir` in Antigravity, `GROK_HOME` with `GROK_CLAUDE_*_ENABLED` and `GROK_CURSOR_*_ENABLED` off in Grok Build, and `COPILOT_HOME` with `--disable-builtin-mcps` in GitHub Copilot.
 
 ## What says that an agent heard something
 
@@ -113,6 +112,8 @@ and costs money. Don't add more of those.
 | **Anthropic:** [legal](https://code.claude.com/docs/en/legal-and-compliance), [consumer terms](https://www.anthropic.com/legal/consumer-terms) | Running the unmodified Claude Code, with a person's own subscription, key or cloud | Changing it. Restricting a way to sign in. Storing or passing on Claude.ai sign-ins. Offering Claude.ai login of your own, or sending requests through a plan |
 | **OpenAI:** [Sign in with ChatGPT](https://openai.com/policies/sign-in-with-chatgpt-terms/). Codex is Apache 2.0 | A ChatGPT plan from an open-source app, on devices that only the user controls | Splitting usage or rotating accounts. Using the plan for another app. Background use without consent |
 | **Google:** [Antigravity](https://antigravity.google/terms) | Running the unmodified `agy` through ACP, with MCP servers, skills, hooks and plugins | Using its sign-in outside `agy`, or it as a plain model for another agent |
+| **xAI:** [Terms of Service](https://x.ai/legal/terms-of-service) | Running the unmodified `grok` CLI through ACP with a person's own Grok account | Altering the CLI or sharing accounts |
+| **GitHub:** [GitHub Copilot terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#github-copilot) | Running the unmodified `copilot` CLI through ACP with a person's own Copilot plan | Altering the CLI or sharing accounts |
 
 Within one Claude profile, the other ways to pay are blanked, so only the account you picked pays. ChatGPT's tokens stay on
 the gateway, and workers get a short one, in memory.

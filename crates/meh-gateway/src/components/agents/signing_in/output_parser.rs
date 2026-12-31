@@ -207,6 +207,36 @@ mod tests {
     }
 
     #[test]
+    fn bundled_acp_device_code_outputs_parse_with_their_manifest_sites() {
+        let site_of = |name: &str| {
+            let kept =
+                meh_proto::extension::InstalledExtension::without_files(&meh_bundle::package(name));
+            let agent = kept.agent_with_an_adapter().unwrap();
+            agent.ways().site.unwrap()
+        };
+        let grok = "\nTo sign in, open this URL in your browser:\n\n  \
+                    https://accounts.x.ai/oauth2/device?user_code=ZJJB-H7AC\n\n\
+                    Confirm this code in your browser:\n\n  ZJJB-H7AC\n\n\
+                    Waiting for authorization...\n";
+        assert_eq!(
+            read(&site_of("grok"), grok),
+            Some((
+                "https://accounts.x.ai/oauth2/device?user_code=ZJJB-H7AC".to_owned(),
+                Some("ZJJB-H7AC".to_owned()),
+            ))
+        );
+        let copilot = "To authenticate, visit https://github.com/login/device and enter code 5794-2363\n\
+                       Waiting for authorization...\n";
+        assert_eq!(
+            read(&site_of("copilot"), copilot),
+            Some((
+                "https://github.com/login/device".to_owned(),
+                Some("5794-2363".to_owned()),
+            ))
+        );
+    }
+
+    #[test]
     fn a_refused_code_says_so_in_the_agents_own_words() {
         let shown = "Paste code here if prompted > Couldn't log in: That code wasn't accepted.\n";
         assert_eq!(

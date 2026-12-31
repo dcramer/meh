@@ -192,6 +192,11 @@ async fn an_older_client_gets_each_extension_as_it_knows_it() {
         .await
         .unwrap();
     for (id, kept) in &index.state.extensions {
+        if matches!(id.as_str(), "grok" | "copilot") && !kept.is_known_to(BEFORE_CLIENTS_SAID) {
+            assert_eq!(kept.mark, now.extensions[id].mark, "{id}");
+            assert!(!index_18.state.extensions[id].is_known_to(18), "{id}");
+            continue;
+        }
         if id == "sentry" && !kept.is_known_to(BEFORE_CLIENTS_SAID) {
             assert_eq!(kept.mark, now.extensions[id].mark, "{id}");
             let kept_18 = &index_18.state.extensions[id];

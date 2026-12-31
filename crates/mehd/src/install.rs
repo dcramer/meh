@@ -2361,7 +2361,9 @@ pub(crate) mod tests {
             args: vec!["--acp".into()],
             env: BTreeMap::new(),
             clear_env: vec!["ACME_KEY".into()],
-            agent_info_name: name.into(),
+            home_env: Some("ACME_HOME".into()),
+            seed_files: BTreeMap::new(),
+            agent_info_name: Some(name.into()),
         });
         AgentInstallSpec {
             program,

@@ -672,7 +672,8 @@ fn sign_out_command(its: &dyn Accounts, program: &Path, home: Option<&Path>) -> 
     let args = its.sign_out(home);
     let args: Vec<_> = args.iter().map(|arg| for_a_shell(Path::new(arg))).collect();
     if args.is_empty() {
-        return None;
+        let folder = home.filter(|_| its.home_variable().is_some())?;
+        return Some(format!("rm -rf {}", for_a_shell(folder)));
     }
     let home = home.and_then(|home| its.home_for_a_command(home));
     let home = home.map(|(variable, home)| format!("{variable}={}", for_a_shell(&home)));
@@ -1090,6 +1091,26 @@ mod tests {
                 "HOME=/home/sam/.meh/accounts/antigravity agy logout"
             );
         }
+        let copilot = Harness::added("copilot").unwrap();
+        let copilot_agent = meh_proto::extension::InstalledExtension::without_files(
+            &meh_bundle::package("copilot"),
+        )
+        .agent_with_an_adapter()
+        .unwrap();
+        let copilot_accounts = crate::harness::adapted::Accounts(copilot, Some(copilot_agent));
+        assert_eq!(
+            sign_out_command(
+                &copilot_accounts,
+                Path::new("copilot"),
+                Some(Path::new("/home/sam/.meh/accounts/copilot")),
+            )
+            .as_deref(),
+            Some("rm -rf /home/sam/.meh/accounts/copilot")
+        );
+        assert_eq!(
+            sign_out_command(&copilot_accounts, Path::new("copilot"), None),
+            None
+        );
     }
 
     #[test]
