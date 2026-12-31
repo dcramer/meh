@@ -1223,6 +1223,19 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn replace_artifact_message(
+        &mut self,
+        of: &Of,
+        origin: meh_proto::artifact::ArtifactMessageOrigin,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        *self.draft_generations.entry(of.clone()).or_default() += 1;
+        self.pending_attachments.remove(of);
+        self.board.replace_artifact_message(of, origin, text, false);
+        cx.notify();
+    }
+
     pub fn clear_prompt_source(&mut self, of: &Of, cx: &mut Context<Self>) {
         if self.board.clear_prompt_source(of) {
             cx.notify();

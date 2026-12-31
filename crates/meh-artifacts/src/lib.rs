@@ -49,7 +49,8 @@ and on live updates (returning an unsubscribe function), `meh.state.mutate(ops)`
 32 KiB) across live version updates without polluting shared state. Never rely on `localStorage`, \
 `sessionStorage`, `alert()`, or `confirm()`—they are blocked in the sandboxed frame; use \
 `meh.state` for shared data and `meh.view` for local view state. `meh.send(value, { label })` \
-prefills a user-initiated message back to the thread, `meh.copy(text)` copies text, \
+prefills a user-initiated message into the composer (`label` is used as a heading above structured \
+non-string JSON payloads and ignored when `value` is a string), `meh.copy(text)` copies text, \
 `meh.download(data, name)` saves a file (up to 4 MiB), and `meh.theme` (`'dark' | 'light'`), \
 `meh.platform`, and `meh.on_context(fn)` expose theme and platform.\n\n\
 Read-only live `meh` queries & workspace actions on `window.meh`: `await meh.context()`, \

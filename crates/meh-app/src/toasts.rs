@@ -44,6 +44,19 @@ impl Toasts {
     pub fn is_empty(&self) -> bool {
         self.queue.is_empty()
     }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn clear_for_test(&mut self) {
+        let is_front = self.queue.is_front;
+        self.queue = ClientToasts::default();
+        self.queue.is_front = is_front;
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn has_what_for_test(&self, what: &str) -> bool {
+        let expected = Words::of(what).what;
+        self.queue.all().iter().any(|t| t.words.what == expected)
+    }
 }
 
 pub const CORNER: Pixels = px(10.);

@@ -728,40 +728,6 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
         );
 
         window
-            .update(cx, |_, _, cx| {
-                shell.update(cx, |shell, cx| {
-                    shell.hub.update(cx, |hub, cx| {
-                        hub.board.index.beneath(|index| {
-                            if let Some(listed) = index.threads.get_mut(&home_thread) {
-                                listed.summary.expired_at_ms = Some(1);
-                            }
-                        });
-                        cx.notify();
-                    });
-                    let card = shell
-                        .cards
-                        .get(&art_card_id)
-                        .expect("split-pane artifact card on expired thread");
-                    assert!(card.shows_header_ask_for_test(false, cx));
-                    assert!(card.trigger_header_ask_for_test(false, cx));
-                });
-            })
-            .unwrap();
-        draws(2, window, cx).await;
-        window
-            .update(cx, |_, window, cx| {
-                shell.update(cx, |shell, cx| {
-                    assert!(
-                        matches!(shell.over, Some(Overlay::Dialog(_))),
-                        "expired thread split-pane Ask must fall back to the Ask modal dialog"
-                    );
-                    shell.dismiss(window, cx);
-                });
-            })
-            .unwrap();
-        draws(2, window, cx).await;
-
-        window
             .update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| {
                     shell.open_artifact_from_place(art_id, window, cx);
@@ -789,11 +755,362 @@ fn ambient_reply_layout_escape_and_explicit_artifact() {
             .unwrap();
         draws(2, window, cx).await;
         window
-            .update(cx, |_, _, cx| {
-                assert!(
-                    matches!(shell.read(cx).over, Some(Overlay::Dialog(_))),
-                    "standalone At::Artifact Ask must open the Ask modal dialog"
+            .update(cx, |_, window, cx| {
+                let s = shell.read(cx);
+                assert_eq!(
+                    s.at,
+                    At::Thread(home_thread),
+                    "standalone Ask on active Space must open owning thread"
                 );
+                assert!(s.over.is_none(), "standalone Ask must not open a modal");
+                assert_eq!(
+                    s.explicit_reply_to(cx),
+                    Some(ReplyTo::artifact(art_id, "City Map".into()))
+                );
+                assert!(s.composer.is_focused(window, cx));
+            })
+            .unwrap();
+
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    let (tx, mut rx) = tokio::sync::oneshot::channel();
+                    shell.handle_artifact_compose(
+                        Some(home_thread),
+                        art_id,
+                        "City Map".into(),
+                        meh_client::artifact_compose::ArtifactComposeAction::Send {
+                            text: "Sync from save".into(),
+                        },
+                        Some(tx),
+                        window,
+                        cx,
+                    );
+                    assert_eq!(rx.try_recv().unwrap(), Ok(()));
+                    assert!(
+                        shell.blocks_prompt_enter(),
+                        "artifact compose must arm prompt_enter_guard on thread composer"
+                    );
+                    let of = Of::Thread(home_thread);
+                    assert_eq!(shell.hub.read(cx).drafts().reply_to(&of), None);
+                    assert_eq!(
+                        shell
+                            .hub
+                            .read(cx)
+                            .drafts()
+                            .artifact_origin(&of)
+                            .map(|o| o.artifact),
+                        Some(art_id)
+                    );
+                    assert_eq!(shell.composer.value(cx).as_str(), "Sync from save");
+                    assert_eq!(
+                        shell.composer.selected_range(cx),
+                        "Sync from save".len().."Sync from save".len()
+                    );
+
+                    shell.handle_artifact_compose(
+                        Some(home_thread),
+                        art_id,
+                        "City Map".into(),
+                        meh_client::artifact_compose::ArtifactComposeAction::Ask,
+                        None,
+                        window,
+                        cx,
+                    );
+                    assert_eq!(shell.hub.read(cx).drafts().reply_to(&of), None);
+                    assert!(shell.hub.read(cx).drafts().artifact_origin(&of).is_some());
+
+                    shell.toasts.clear_for_test();
+                    shell.set_explicit_reply(
+                        home_thread,
+                        ReplyTo::message(
+                            meh_proto::id::MessageId::made_at(99),
+                            1,
+                            String::new(),
+                            false,
+                        ),
+                        None,
+                        window,
+                        cx,
+                    );
+                    assert_eq!(shell.hub.read(cx).drafts().reply_to(&of), None);
+                    assert!(
+                        shell
+                            .toasts
+                            .has_what_for_test(meh_client::artifact_compose::DRAFT_BLOCKED_REASON)
+                    );
+                });
+            })
+            .unwrap();
+
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    let of = Of::Thread(home_thread);
+                    shell.hub.update(cx, |hub, cx| {
+                        hub.board.set_artifact_origin(&of, None);
+                        hub.types(&of, "My note", cx);
+                    });
+                    shell.follow_draft(window, cx);
+                    shell.handle_artifact_compose(
+                        Some(home_thread),
+                        art_id,
+                        "City Map".into(),
+                        meh_client::artifact_compose::ArtifactComposeAction::Send {
+                            text: "Sync from save".into(),
+                        },
+                        None,
+                        window,
+                        cx,
+                    );
+                    let expected = "My note\n\nSync from save";
+                    assert_eq!(shell.composer.value(cx).as_str(), expected);
+                    assert_eq!(
+                        shell.composer.selected_range(cx),
+                        expected.len()..expected.len(),
+                        "cursor must move to the end of appended text"
+                    );
+
+                    shell.handle_artifact_compose(
+                        Some(home_thread),
+                        art_id,
+                        "City Map".into(),
+                        meh_client::artifact_compose::ArtifactComposeAction::Send {
+                            text: "Sync from save".into(),
+                        },
+                        None,
+                        window,
+                        cx,
+                    );
+                    assert_eq!(shell.composer.value(cx).as_str(), expected);
+                });
+            })
+            .unwrap();
+
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    let of = Of::Thread(home_thread);
+                    shell.hub.update(cx, |hub, cx| {
+                        hub.board.set_artifact_origin(&of, None);
+                        hub.types(&of, "With file", cx);
+                        let brought = hub
+                            .board
+                            .drafts()
+                            .keeper()
+                            .keep(
+                                "pic.png",
+                                meh_client::drafts::Brings::Bytes(vec![1, 2, 3]),
+                                1,
+                            )
+                            .unwrap();
+                        hub.board.attaches(&of, brought);
+                        cx.notify();
+                    });
+                    shell.follow_draft(window, cx);
+                    shell.toasts.clear_for_test();
+                    let (tx, mut rx) = tokio::sync::oneshot::channel();
+                    shell.handle_artifact_compose(
+                        Some(home_thread),
+                        art_id,
+                        "City Map".into(),
+                        meh_client::artifact_compose::ArtifactComposeAction::Send {
+                            text: "Should be rejected".into(),
+                        },
+                        Some(tx),
+                        window,
+                        cx,
+                    );
+                    assert_eq!(
+                        rx.try_recv().unwrap(),
+                        Err(meh_client::artifact_compose::DRAFT_BLOCKED_REASON.to_owned())
+                    );
+                    assert_eq!(shell.hub.read(cx).drafts().text(&of), "With file");
+                    assert!(shell.hub.read(cx).drafts().artifact_origin(&of).is_none());
+                    assert!(
+                        shell
+                            .toasts
+                            .has_what_for_test(meh_client::artifact_compose::DRAFT_BLOCKED_REASON)
+                    );
+                    shell.hub.update(cx, |hub, cx| {
+                        for f in hub.board.drafts().attached(&of).to_vec() {
+                            hub.board.detaches(&of, f.id);
+                        }
+                        hub.types(&of, "", cx);
+                    });
+                    shell.follow_draft(window, cx);
+                });
+            })
+            .unwrap();
+
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.turn_sidebar(window, cx);
+                    assert!(shell.is_narrow_workspace(window));
+                    shell.select_split_tab(&art_key, window, cx);
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    assert!(shell.is_narrow_showing_panel(window));
+                    window.focus(&shell.focus, cx);
+                    assert!(!shell.composer.is_focused(window, cx));
+                    shell.handle_artifact_compose(
+                        Some(home_thread),
+                        art_id,
+                        "City Map".into(),
+                        meh_client::artifact_compose::ArtifactComposeAction::Send {
+                            text: "Narrow sync".into(),
+                        },
+                        None,
+                        window,
+                        cx,
+                    );
+                    assert!(
+                        shell.is_narrow_showing_panel(window),
+                        "meh.send in narrow folded panel must not switch away to chat"
+                    );
+                    assert!(
+                        shell.composer.is_focused(window, cx),
+                        "meh.send in narrow folded panel must focus composer"
+                    );
+                    assert_eq!(shell.composer.value(cx).as_str(), "Narrow sync");
+                    shell.turn_sidebar(window, cx);
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+
+        let global_art = ArtifactId::made_at(43);
+        let global_summary = ArtifactSummary {
+            id: global_art,
+            kind: ArtifactKind::Widget,
+            name: "Global Dashboard".into(),
+            icon: None,
+            scope: ArtifactScope::Global,
+            latest_version: 1,
+            state_rev: 0,
+            state_schema_version: 1,
+            has_errors: false,
+            is_sandboxed: false,
+            created_at_ms: 1,
+            updated_at_ms: 1,
+            archived_at_ms: None,
+        };
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.hub.update(cx, |hub, cx| {
+                        hub.board.index.beneath(|index| {
+                            index.artifacts.insert(global_art, global_summary.clone());
+                        });
+                        hub.types(&Of::New, "Existing unrelated draft", cx);
+                    });
+                    let (tx, mut rx) = tokio::sync::oneshot::channel();
+                    shell.handle_artifact_compose(
+                        None,
+                        global_art,
+                        "Global Dashboard".into(),
+                        meh_client::artifact_compose::ArtifactComposeAction::Send {
+                            text: "Run report".into(),
+                        },
+                        Some(tx),
+                        window,
+                        cx,
+                    );
+                    assert!(
+                        matches!(shell.over, Some(Overlay::Dialog(_))),
+                        "unrelated New-thread draft must trigger Replace confirm"
+                    );
+                    shell.dismiss(window, cx);
+                    assert!(
+                        rx.try_recv().is_err(),
+                        "dismissing Replace confirm must drop/reject the send promise"
+                    );
+                    assert_eq!(
+                        shell.hub.read(cx).drafts().text(&Of::New),
+                        "Existing unrelated draft"
+                    );
+
+                    let (tx2, mut rx2) = tokio::sync::oneshot::channel();
+                    shell.handle_artifact_compose(
+                        None,
+                        global_art,
+                        "Global Dashboard".into(),
+                        meh_client::artifact_compose::ArtifactComposeAction::Send {
+                            text: "Run report".into(),
+                        },
+                        Some(tx2),
+                        window,
+                        cx,
+                    );
+                    if let Some(Overlay::Dialog(dialog)) = &mut shell.over {
+                        dialog.confirmation.finish_reading_for_test();
+                    }
+                    shell.agree(window, cx);
+                    assert_eq!(rx2.try_recv().unwrap(), Ok(()));
+                    assert_eq!(shell.at, At::New(None));
+                    assert_eq!(shell.composer.value(cx).as_str(), "Run report");
+                    assert_eq!(
+                        shell
+                            .hub
+                            .read(cx)
+                            .drafts()
+                            .artifact_origin(&Of::New)
+                            .map(|o| o.artifact),
+                        Some(global_art)
+                    );
+                    shell.hub.update(cx, |hub, cx| {
+                        hub.board.set_artifact_origin(&Of::New, None);
+                        hub.types(&Of::New, "", cx);
+                    });
+                    shell.go(At::Thread(home_thread), window, cx);
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+
+        window
+            .update(cx, |_, _, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.hub.update(cx, |hub, cx| {
+                        hub.board.index.beneath(|index| {
+                            if let Some(listed) = index.threads.get_mut(&home_thread) {
+                                listed.summary.expired_at_ms = Some(1);
+                            }
+                        });
+                        cx.notify();
+                    });
+                    let card = shell
+                        .cards
+                        .get(&art_card_id)
+                        .expect("split-pane artifact card on expired thread");
+                    assert!(card.shows_header_ask_for_test(false, cx));
+                    assert!(card.trigger_header_ask_for_test(false, cx));
+                });
+            })
+            .unwrap();
+        draws(2, window, cx).await;
+        window
+            .update(cx, |_, _, cx| {
+                let s = shell.read(cx);
+                assert!(
+                    s.over.is_none(),
+                    "expired thread Ask must not open a modal dialog"
+                );
+                assert!(
+                    matches!(s.at, At::New(_)),
+                    "expired thread Ask must navigate to New thread"
+                );
+                assert_eq!(
+                    s.composer.value(cx).as_str(),
+                    meh_client::artifact_mentions::format_mention(&summary)
+                );
+                assert!(s.hub.read(cx).drafts().artifact_origin(&Of::New).is_none());
             })
             .unwrap();
     });

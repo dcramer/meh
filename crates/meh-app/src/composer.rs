@@ -150,7 +150,7 @@ pub struct Composer {
     cards: BTreeMap<FileId, Option<Card>>,
     start: Start,
     added: Option<ProfileId>,
-    untouched: Option<String>,
+    pub(crate) untouched: Option<String>,
     skills: skills::Skills,
 }
 
@@ -237,6 +237,10 @@ impl Composer {
 
     pub fn selected_range(&self, cx: &App) -> Range<usize> {
         self.input.field().read(cx).selected_range()
+    }
+
+    pub fn move_cursor_to_end(&self, cx: &mut App) {
+        self.input.move_cursor_to_end(cx);
     }
 
     pub fn apply_transcript(

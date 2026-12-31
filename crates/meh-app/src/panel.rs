@@ -570,17 +570,19 @@ impl Shell {
                     cx,
                 );
             }
-            CardEvent::OpenArtifactPrompt {
+            CardEvent::ArtifactCompose {
                 thread,
-                origin,
-                text,
-                title,
+                artifact,
+                name,
+                action,
+                reply,
             } => {
-                self.open_artifact_prompt_dialog(
+                self.handle_artifact_compose(
                     *thread,
-                    origin.clone(),
-                    text.clone(),
-                    title.clone(),
+                    *artifact,
+                    name.clone(),
+                    action.clone(),
+                    reply.take(),
                     window,
                     cx,
                 );
@@ -1932,189 +1934,173 @@ impl Shell {
         }
     }
 
-    pub(super) fn open_artifact_prompt_dialog(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "dispatches shared artifact compose plan"
+    )]
+    pub(crate) fn handle_artifact_compose(
         &mut self,
         active_thread: Option<ThreadId>,
-        origin: meh_proto::artifact::ArtifactMessageOrigin,
-        text: String,
-        title: String,
+        artifact: ArtifactId,
+        name: String,
+        action: meh_client::artifact_compose::ArtifactComposeAction,
+        reply: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        enum Dest {
-            Thread(ThreadId),
-            New(Option<meh_proto::thread::ThreadTarget>),
-        }
-        let (labels, dests, subtitle): (Vec<String>, Vec<Dest>, String) = {
+        use meh_client::artifact_compose::{ComposePlan, REPLACE_NEW_DRAFT_QUESTION, ThreadEffect};
+        let plan = {
             let hub = self.hub.read(cx);
-            let scope = hub.index.artifacts.get(&origin.artifact).map(|s| s.scope);
-            let new_for_space = |space_id| {
-                hub.index.spaces.get(&space_id).and_then(|sp| {
-                    (sp.linked_projects.len() == 1)
-                        .then(|| sp.linked_projects.iter().next().copied())
-                        .flatten()
-                })
-            };
-            match scope {
-                Some(meh_proto::artifact::ArtifactScope::Space(space_id)) => {
-                    let space_thread = hub.index.spaces.get(&space_id).map(|s| s.thread_id);
-                    let mut labels = Vec::new();
-                    let mut dests = Vec::new();
-                    if let Some(tid) = space_thread {
-                        labels.push("Space thread".to_owned());
-                        dests.push(Dest::Thread(tid));
-                    }
-                    let linked_project = new_for_space(space_id);
-                    let new_label = match linked_project {
-                        Some(pid) => format!(
-                            "New thread in {}",
-                            meh_client::project_name(&hub.index, pid)
-                        ),
-                        None => "New thread".to_owned(),
-                    };
-                    labels.push(new_label);
-                    dests.push(Dest::New(linked_project.map(Into::into)));
-                    (labels, dests, format!("About “{}”", origin.name))
-                }
-                Some(meh_proto::artifact::ArtifactScope::Thread(thread_id)) => {
-                    let target_thread = active_thread.unwrap_or(thread_id);
-                    let listed = hub.index.threads.get(&target_thread);
-                    let space_id = listed.and_then(|l| l.target.space());
-                    let (new_target, new_label) = match listed.map(|l| l.target) {
-                        Some(meh_proto::thread::ThreadTarget::Space(sid)) => {
-                            let pid = new_for_space(sid);
-                            let label = match pid {
-                                Some(pid) => format!(
-                                    "New thread in {}",
-                                    meh_client::project_name(&hub.index, pid)
-                                ),
-                                None => "New thread".to_owned(),
-                            };
-                            (pid.map(Into::into), label)
-                        }
-                        other => (other, "New thread".to_owned()),
-                    };
-                    let existing_label = if space_id.is_some() {
-                        "Space thread".to_owned()
-                    } else {
-                        "This thread".to_owned()
-                    };
-                    (
-                        vec![existing_label, new_label],
-                        vec![Dest::Thread(target_thread), Dest::New(new_target)],
-                        format!("About “{}”", origin.name),
-                    )
-                }
-                Some(meh_proto::artifact::ArtifactScope::Project(project_id)) => {
-                    let pname = meh_client::project_name(&hub.index, project_id);
-                    let mut labels = Vec::new();
-                    let mut dests = Vec::new();
-                    if let Some(tid) = active_thread {
-                        labels.push("This thread".to_owned());
-                        dests.push(Dest::Thread(tid));
-                    }
-                    labels.push(format!("New thread in {pname}"));
-                    dests.push(Dest::New(Some(project_id.into())));
-                    (labels, dests, format!("About “{}”", origin.name))
-                }
-                Some(meh_proto::artifact::ArtifactScope::Global) | None => {
-                    let mut labels = Vec::new();
-                    let mut dests = Vec::new();
-                    if let Some(tid) = active_thread {
-                        labels.push("This thread".to_owned());
-                        dests.push(Dest::Thread(tid));
-                    }
-                    labels.push("New thread".to_owned());
-                    dests.push(Dest::New(None));
-                    (labels, dests, format!("About “{}”", origin.name))
+            let can_operate = hub.may(meh_link::api::Scope::Operate);
+            meh_client::artifact_compose::plan(
+                &hub.index,
+                hub.drafts(),
+                can_operate,
+                active_thread,
+                artifact,
+                &name,
+                action,
+                |of| hub.is_arriving(of),
+            )
+        };
+        match plan {
+            ComposePlan::Refused { reason } => {
+                self.cant(reason, cx);
+                if let Some(reply) = reply {
+                    let _ = reply.send(Err(reason.to_owned()));
                 }
             }
-        };
-        let choice = (labels.len() > 1).then(|| crate::overlays::DialogChoice::new(labels, 0));
-        let chosen = choice.clone();
-        self.ask_prompt(
-            title,
-            subtitle,
-            "What should the agent do?",
-            &text,
-            "Send",
-            choice,
-            move |shell, typed, window, cx| {
-                let idx = chosen.as_ref().map_or(0, |c| c.selected());
-                match dests.get(idx) {
-                    Some(Dest::Thread(tid)) => {
-                        let thread = *tid;
-                        let on_tab = shell.has_active_tab();
-                        if shell.at != At::Thread(thread) {
-                            shell.go(At::Thread(thread), window, cx);
-                        }
-                        let sent = shell.page.update(cx, |page, cx| {
-                            page.with_board(cx, |conversation, board| {
-                                conversation.write_artifact_message(
-                                    board,
-                                    thread,
-                                    origin.clone(),
-                                    typed.clone(),
-                                    None,
-                                    !on_tab,
-                                )
-                            })
-                        });
-                        if sent.is_some() {
-                            if let Some(target) = shell
-                                .hub
-                                .read(cx)
-                                .index
-                                .threads
-                                .get(&thread)
-                                .map(|l| l.target)
-                            {
-                                shell.remember_project(target, cx);
-                            }
-                            shell.done_unseen("Sent", cx);
-                            crate::overlays::Answer::Done
-                        } else {
-                            crate::overlays::Answer::Not(
-                                "Couldn't send to this thread right now.".to_owned(),
-                            )
-                        }
+            ComposePlan::Thread {
+                thread,
+                open_artifact,
+                effect,
+            } => {
+                if open_artifact {
+                    if let Some(summary) = self.hub.read(cx).index.artifacts.get(&artifact).cloned()
+                    {
+                        let tab = meh_client::tabs::Tab::artifact(&summary);
+                        self.go_and_open(thread, tab, false, window, cx);
+                    } else if self.at != At::Thread(thread) {
+                        self.go(At::Thread(thread), window, cx);
                     }
-                    Some(Dest::New(target)) => {
-                        let has_unrelated_draft = {
-                            let hub = shell.hub.read(cx);
-                            let existing = hub.board.drafts().text(&meh_client::drafts::Of::New);
-                            let existing_origin = hub
-                                .board
-                                .drafts()
-                                .artifact_origin(&meh_client::drafts::Of::New);
-                            !existing.trim().is_empty()
-                                && existing_origin
-                                    .is_none_or(|prev| prev.artifact != origin.artifact)
-                        };
-                        if has_unrelated_draft {
-                            return crate::overlays::Answer::Not(
-                                "Clear or send your existing new-thread draft first.".to_owned(),
-                            );
-                        }
-                        shell.go(At::New(*target), window, cx);
-                        shell.hub.update(cx, |hub, cx| {
-                            hub.board.prefill_artifact_message(
-                                &meh_client::drafts::Of::New,
-                                origin.clone(),
-                                &typed,
-                            );
+                } else if self.at != At::Thread(thread) {
+                    self.go(At::Thread(thread), window, cx);
+                }
+                if self.at != At::Thread(thread) {
+                    let why = "Couldn't open that thread right now.";
+                    self.cant(why, cx);
+                    if let Some(reply) = reply {
+                        let _ = reply.send(Err(why.to_owned()));
+                    }
+                    return;
+                }
+                match effect {
+                    ThreadEffect::SetReply(reply_to) => {
+                        self.set_explicit_reply(thread, reply_to, None, window, cx);
+                    }
+                    ThreadEffect::FocusOnly => {
+                        self.let_go_of_page(cx);
+                        self.prompt_enter_guard.arm(std::time::Instant::now());
+                        self.composer.focus(window, cx);
+                        cx.notify();
+                    }
+                    ThreadEffect::Prefill { origin, text } => {
+                        let of = meh_client::drafts::Of::Thread(thread);
+                        self.hub.update(cx, |hub, cx| {
+                            hub.board.prefill_artifact_message(&of, origin, &text);
                             cx.notify();
                         });
-                        shell.follow_draft(window, cx);
-                        shell.composer.focus(window, cx);
-                        crate::overlays::Answer::Done
+                        self.follow_draft(window, cx);
+                        self.composer.move_cursor_to_end(cx);
+                        self.let_go_of_page(cx);
+                        self.prompt_enter_guard.arm(std::time::Instant::now());
+                        self.composer.focus(window, cx);
+                        cx.notify();
                     }
-                    None => crate::overlays::Answer::Done,
                 }
-            },
-            window,
-            cx,
-        );
+                if let Some(reply) = reply {
+                    let _ = reply.send(Ok(()));
+                }
+            }
+            ComposePlan::NewThread { target, effect } => {
+                let opened =
+                    self.apply_new_thread_artifact_compose(target, effect, false, window, cx);
+                if let Some(reply) = reply {
+                    let _ = reply.send(if opened {
+                        Ok(())
+                    } else {
+                        Err("Couldn't open New thread right now.".to_owned())
+                    });
+                }
+            }
+            ComposePlan::ConfirmReplaceNew { target, effect } => {
+                self.prompt_enter_guard.arm(std::time::Instant::now());
+                let payload = std::cell::RefCell::new(Some((target, effect, reply)));
+                let run = then(move |shell, window, cx| {
+                    if let Some((target, effect, reply)) = payload.take() {
+                        let opened = shell
+                            .apply_new_thread_artifact_compose(target, effect, true, window, cx);
+                        if let Some(reply) = reply {
+                            let _ = reply.send(if opened {
+                                Ok(())
+                            } else {
+                                Err("Couldn't open New thread right now.".to_owned())
+                            });
+                        }
+                    }
+                });
+                self.confirm(REPLACE_NEW_DRAFT_QUESTION, "", "Replace", run, window, cx);
+                self.has_to_be_read_first();
+            }
+        }
+    }
+
+    fn apply_new_thread_artifact_compose(
+        &mut self,
+        target: Option<meh_proto::thread::ThreadTarget>,
+        effect: meh_client::artifact_compose::NewThreadEffect,
+        replace: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use meh_client::artifact_compose::NewThreadEffect;
+        let of = meh_client::drafts::Of::New;
+        self.prompt_enter_guard.arm(std::time::Instant::now());
+        if self.over.is_some() {
+            self.dismiss(window, cx);
+        }
+        self.go(At::New(target), window, cx);
+        if !matches!(self.at, At::New(_)) {
+            return false;
+        }
+        match effect {
+            NewThreadEffect::Mention { text } => {
+                self.hub
+                    .update(cx, |hub, cx| hub.replace_prompt(&text, None, cx));
+            }
+            NewThreadEffect::Prefill {
+                origin,
+                text,
+                append_if_same,
+            } => {
+                self.hub.update(cx, |hub, cx| {
+                    if replace || !append_if_same {
+                        hub.replace_artifact_message(&of, origin, &text, cx);
+                    } else {
+                        hub.board.prefill_artifact_message(&of, origin, &text);
+                        cx.notify();
+                    }
+                });
+            }
+        }
+        self.cancel_talk_for(&of, cx);
+        self.composer.untouched = None;
+        self.follow_draft(window, cx);
+        self.composer.move_cursor_to_end(cx);
+        self.let_go_of_page(cx);
+        self.composer.focus(window, cx);
+        cx.notify();
+        true
     }
 
     pub(crate) fn notify_artifact_archived(

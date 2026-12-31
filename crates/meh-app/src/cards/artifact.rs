@@ -33,8 +33,7 @@ use meh_link::api::{
 };
 use meh_proto::{
     artifact::{
-        ArtifactDiagnostic, ArtifactMessageOrigin, ArtifactScope, ArtifactSummary, ArtifactVersion,
-        StateMutationOutcome,
+        ArtifactDiagnostic, ArtifactScope, ArtifactSummary, ArtifactVersion, StateMutationOutcome,
     },
     id::{ArtifactId, DeviceId, ThreadId},
     ui::Tone,
@@ -494,22 +493,6 @@ impl ArtifactCardView {
                 }),
             },
         )));
-    }
-
-    fn open_ask_prompt(&self, title: String, text: String, cx: &mut Context<Self>) {
-        let name = self
-            .summary(cx)
-            .map(|s| s.name)
-            .unwrap_or_else(|| "Artifact".to_owned());
-        cx.emit(CardEvent::OpenArtifactPrompt {
-            thread: self.thread,
-            origin: ArtifactMessageOrigin {
-                artifact: self.artifact,
-                name,
-            },
-            text,
-            title,
-        });
     }
 
     fn export_html(&self, cx: &mut Context<Self>) {
@@ -1570,14 +1553,28 @@ impl ArtifactCardView {
                 name,
                 text,
             } => {
-                let title = format!("Message from {name}");
-                cx.emit(CardEvent::OpenArtifactPrompt {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                cx.emit(CardEvent::ArtifactCompose {
                     thread: self.thread,
-                    origin: ArtifactMessageOrigin { artifact, name },
-                    text,
-                    title,
+                    artifact,
+                    name,
+                    action: meh_client::artifact_compose::ArtifactComposeAction::Send { text },
+                    reply: std::cell::RefCell::new(Some(tx)),
                 });
-                Self::reply_ok(&frame, req, cx);
+                cx.spawn(async move |this, cx| {
+                    let outcome = rx.await;
+                    let _ = this.update(cx, |this, cx| {
+                        if !this.view.read(cx).is_request_current(req, cx) {
+                            return;
+                        }
+                        match outcome {
+                            Ok(Ok(())) => Self::reply_ok(&frame, req, cx),
+                            Ok(Err(reason)) => Self::reply_err(&frame, req, &reason, cx),
+                            Err(_) => Self::reply_err(&frame, req, "Cancelled", cx),
+                        }
+                    });
+                })
+                .detach();
             }
             ArtifactAction::Query {
                 request: req,
@@ -1788,47 +1785,37 @@ impl ArtifactCardView {
         }
     }
 
-    fn thread_can_compose(&self, thread: ThreadId, cx: &App) -> bool {
-        let index = &self.hub.read(cx).index;
-        let expired = index
-            .threads
-            .get(&thread)
-            .is_some_and(|listed| listed.summary.has_expired());
-        !expired && meh_client::spaces::unavailable(index, thread).is_none()
-    }
-
     fn trigger_header_ask(&self, in_tab: bool, cx: &mut Context<Self>) -> bool {
-        if self.deleted {
+        if !self.shows_header_ask(in_tab, cx) {
             return false;
         }
-        match self.thread {
-            Some(thread) if self.thread_can_compose(thread, cx) => {
-                if in_tab {
-                    return false;
-                }
-                let name = self
-                    .summary(cx)
-                    .map(|s| s.name)
-                    .unwrap_or_else(|| "Artifact".to_owned());
-                cx.emit(CardEvent::ReplyTo {
-                    thread,
-                    reply_to: meh_proto::event::ReplyTo::artifact(self.artifact, name),
-                });
-                true
-            }
-            _ => {
-                self.open_ask_prompt("Ask about artifact".to_owned(), String::new(), cx);
-                true
-            }
-        }
+        let name = self
+            .summary(cx)
+            .map(|s| s.name)
+            .unwrap_or_else(|| "Artifact".to_owned());
+        cx.emit(CardEvent::ArtifactCompose {
+            thread: self.thread,
+            artifact: self.artifact,
+            name,
+            action: meh_client::artifact_compose::ArtifactComposeAction::Ask,
+            reply: std::cell::RefCell::new(None),
+        });
+        true
     }
 
     fn shows_header_ask(&self, in_tab: bool, cx: &App) -> bool {
-        if self.deleted {
+        if self.deleted || !self.hub.read(cx).may(meh_link::api::Scope::Operate) {
             return false;
         }
         match self.thread {
-            Some(thread) if self.thread_can_compose(thread, cx) => !in_tab,
+            Some(thread)
+                if meh_client::artifact_compose::thread_is_composable(
+                    &self.hub.read(cx).index,
+                    thread,
+                ) =>
+            {
+                !in_tab
+            }
             _ => true,
         }
     }
@@ -2277,40 +2264,47 @@ impl ArtifactCardView {
                                             .text_color(rgb(colours.quiet.0)),
                                         ),
                                 )
-                                .child(
-                                    div()
-                                        .id("artifact-error-fix")
-                                        .named("Fix")
-                                        .px(px(10.))
-                                        .py(px(3.))
-                                        .rounded(px(6.))
-                                        .bg(button_ground(&look_now))
-                                        .hover(move |s| s.bg(button_pointed_at(&look_now)))
-                                        .cursor_pointer()
-                                        .text_size(px(12.))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(colours.text.0))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            let summary = this.summary(cx);
-                                            let name = summary
-                                                .as_ref()
-                                                .map(|s| s.name.as_str())
-                                                .unwrap_or("Artifact");
-                                            let version = summary
-                                                .as_ref()
-                                                .map(|s| s.latest_version)
-                                                .or(this.loaded_version)
-                                                .unwrap_or(1);
-                                            let text = format_diagnostics_prompt(
-                                                name, version, &fix_diags,
-                                            );
-                                            this.open_ask_prompt(
-                                                "Fix artifact".to_owned(),
-                                                text,
-                                                cx,
-                                            );
-                                        }))
-                                        .child("Fix"),
+                                .when(
+                                    self.hub.read(cx).may(meh_link::api::Scope::Operate),
+                                    |row| {
+                                        row.child(
+                                            div()
+                                                .id("artifact-error-fix")
+                                                .named("Fix")
+                                                .px(px(10.))
+                                                .py(px(3.))
+                                                .rounded(px(6.))
+                                                .bg(button_ground(&look_now))
+                                                .hover(move |s| s.bg(button_pointed_at(&look_now)))
+                                                .cursor_pointer()
+                                                .text_size(px(12.))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(rgb(colours.text.0))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    let summary = this.summary(cx);
+                                                    let name = summary
+                                                        .as_ref()
+                                                        .map(|s| s.name.clone())
+                                                        .unwrap_or_else(|| "Artifact".to_owned());
+                                                    let version = summary
+                                                        .as_ref()
+                                                        .map(|s| s.latest_version)
+                                                        .or(this.loaded_version)
+                                                        .unwrap_or(1);
+                                                    let text = format_diagnostics_prompt(
+                                                        &name, version, &fix_diags,
+                                                    );
+                                                    cx.emit(CardEvent::ArtifactCompose {
+                                                        thread: this.thread,
+                                                        artifact: this.artifact,
+                                                        name,
+                                                        action: meh_client::artifact_compose::ArtifactComposeAction::Send { text },
+                                                        reply: std::cell::RefCell::new(None),
+                                                    });
+                                                }))
+                                                .child("Fix"),
+                                        )
+                                    },
                                 ),
                         ),
                 )

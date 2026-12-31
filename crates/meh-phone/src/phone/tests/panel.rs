@@ -1,3 +1,4 @@
+mod artifact;
 mod html_page;
 mod overview;
 mod page;

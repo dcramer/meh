@@ -1054,7 +1054,7 @@ final class Gateway {
         for cancel in cancels { cancel() }
     }
 
-    private func isArriving(_ key: String) -> Bool { !(pendingAttachments[key] ?? []).isEmpty }
+    func isArriving(_ key: String) -> Bool { !(pendingAttachments[key] ?? []).isEmpty }
 
     func isEmpty(_ key: String) -> Bool {
         attached[key, default: []].isEmpty
@@ -1093,7 +1093,10 @@ final class Gateway {
         if !unsaved.isEmpty { keepDrafts() }
         let of = thing.isEmpty ? "null" : "\"\(thing)\""
         let attaching = isArriving(Self.newThread) ? "true" : "false"
-        let asked = "{\"ask\":\"page_said\",\"of\":\(of),\"attaching_new\":\(attaching),\"said\":\(raw)}"
+        let attachingThread = (thing == ArtifactPageController.name)
+            && artifact.state?.thread.map { isArriving($0) } == true
+        let attachingThreadStr = attachingThread ? "true" : "false"
+        let asked = "{\"ask\":\"page_said\",\"of\":\(of),\"attaching_new\":\(attaching),\"attaching_thread\":\(attachingThreadStr),\"said\":\(raw)}"
         meh_phone_ask(phone, asked)
     }
 

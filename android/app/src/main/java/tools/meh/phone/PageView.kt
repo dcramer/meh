@@ -126,11 +126,17 @@ class WebPage(
                     if (said != null) {
                         if ("ready" in listOf(said.str("call"), said.str("type"))) isReady(true)
                         gateway.keepDrafts()
+                        val artifactThread = if (of == ARTIFACT) {
+                            gateway.artifact.state?.str("thread")?.takeIf { it.isNotEmpty() }
+                        } else {
+                            null
+                        }
                         gateway.ask(
                             "page_said",
                             "said" to said,
                             "of" to of.ifEmpty { null },
-                            "attaching_new" to gateway.isArriving("new")
+                            "attaching_new" to gateway.isArriving("new"),
+                            "attaching_thread" to (artifactThread != null && gateway.isArriving(artifactThread))
                         )
                     }
                 }

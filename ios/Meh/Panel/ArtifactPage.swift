@@ -304,15 +304,17 @@ final class ArtifactPageController {
         gateway?.tell(["ask": "artifact_delete"])
     }
 
-    func sendMessage(thread: String?, artifact: String, name: String, text: String) {
+    func compose(thread: String?, artifact: String, name: String, text: String? = nil) {
+        gateway?.keepDrafts()
         var payload: [String: Any] = [
-            "ask": "send_artifact_message",
+            "ask": "artifact_compose",
             "artifact": artifact,
             "name": name,
-            "text": text,
-            "from_prompt": true,
+            "attaching_new": gateway?.isArriving(Gateway.newThread) ?? false,
+            "attaching_thread": thread.flatMap { gateway?.isArriving($0) } ?? false,
         ]
         if let thread { payload["thread"] = thread }
+        if let text { payload["text"] = text }
         gateway?.tell(payload)
     }
 
@@ -443,9 +445,6 @@ struct ArtifactPage: View {
     @State private var showDeleteConfirm = false
     @State private var pendingRestore: ArtifactVersionItem?
     @State private var restoreCandidate: ArtifactVersionItem?
-    @State private var showPromptSheet = false
-    @State private var promptTitle = "Ask about artifact"
-    @State private var promptText = ""
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -502,10 +501,10 @@ struct ArtifactPage: View {
                         .accessibilityLabel(item.says.isEmpty ? item.name : item.says)
                     }
                     Menu {
-                        Button("Ask") {
-                            promptTitle = "Ask about artifact"
-                            promptText = ""
-                            showPromptSheet = true
+                        if gateway.canOperate {
+                            Button("Ask") {
+                                gateway.artifact.compose(thread: thread, artifact: artifactId, name: title)
+                            }
                         }
                         Button("Version history…") {
                             gateway.artifact.listVersions()
@@ -605,10 +604,17 @@ struct ArtifactPage: View {
                         }
                         .font(.note)
                         .foregroundStyle(look.quiet)
-                        PlainButton(words: "Fix") {
-                            promptTitle = "Fix artifact"
-                            promptText = state?.fixPrompt ?? ""
-                            showPromptSheet = true
+                        if gateway.canOperate {
+                            PlainButton(words: "Fix") {
+                                if let fixPrompt = state?.fixPrompt, !fixPrompt.isEmpty {
+                                    gateway.artifact.compose(
+                                        thread: thread,
+                                        artifact: artifactId,
+                                        name: title,
+                                        text: fixPrompt
+                                    )
+                                }
+                            }
                         }
                     }
                     if showErrorDetails {
@@ -868,35 +874,6 @@ struct ArtifactPage: View {
                 }
             }
             .presentationDetents([.height(240)])
-        }
-        .sheet(isPresented: $showPromptSheet) {
-            NavigationStack {
-                VStack(spacing: 12) {
-                    TextEditor(text: $promptText)
-                        .font(.control)
-                        .padding(8)
-                        .background(look.raise, in: RoundedRectangle(cornerRadius: 8))
-                        .padding(.horizontal, 14)
-                    Spacer()
-                }
-                .padding(.top, 12)
-                .navigationTitle(promptTitle)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { showPromptSheet = false }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Send") {
-                            let trimmed = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !trimmed.isEmpty else { return }
-                            gateway.artifact.sendMessage(thread: thread, artifact: artifactId, name: title, text: trimmed)
-                            showPromptSheet = false
-                        }
-                        .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-            }
-            .presentationDetents([.medium])
         }
         .sheet(item: $openExtension) { item in
             ArtifactExtensionSheet(artifactId: artifactId, item: item) {

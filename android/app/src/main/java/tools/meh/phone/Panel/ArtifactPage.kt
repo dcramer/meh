@@ -25,7 +25,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -208,25 +207,17 @@ class ArtifactPageController(private val gateway: Gateway) {
         gateway.ask("artifact_delete")
     }
 
-    fun sendMessage(thread: String?, artifactId: String, name: String, text: String) {
-        if (thread != null) {
-            gateway.ask(
-                "send_artifact_message",
-                "thread" to thread,
-                "artifact" to artifactId,
-                "name" to name,
-                "text" to text,
-                "from_prompt" to true
-            )
-        } else {
-            gateway.ask(
-                "send_artifact_message",
-                "artifact" to artifactId,
-                "name" to name,
-                "text" to text,
-                "from_prompt" to true
-            )
-        }
+    fun compose(thread: String?, artifactId: String, name: String, text: String? = null) {
+        gateway.keepDrafts()
+        val pairs = mutableListOf<Pair<String, Any?>>(
+            "artifact" to artifactId,
+            "name" to name,
+            "attaching_new" to gateway.isArriving("new"),
+            "attaching_thread" to (thread != null && gateway.isArriving(thread))
+        )
+        if (thread != null) pairs.add("thread" to thread)
+        if (text != null) pairs.add("text" to text)
+        gateway.ask("artifact_compose", *pairs.toTypedArray())
     }
 
     fun attach(container: ViewGroup): WebPage {
@@ -316,9 +307,6 @@ fun ArtifactPage(
     var exportIncludeState by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var restoreCandidate by remember { mutableStateOf<JSONObject?>(null) }
-    var showPromptDialog by remember { mutableStateOf(false) }
-    var promptTitle by remember { mutableStateOf("Ask about artifact") }
-    var promptText by remember { mutableStateOf("") }
 
     DisposableEffect(thread, artifactId) {
         gateway.artifact.open(thread, artifactId)
@@ -414,15 +402,15 @@ fun ArtifactPage(
                 Box(Modifier.padding(end = 6.dp)) {
                     IconButton("ellipsis", "Artifact actions") { menuOpen = true }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Ask", style = Type.control, color = look.text) },
-                            onClick = {
-                                menuOpen = false
-                                promptTitle = "Ask about artifact"
-                                promptText = ""
-                                showPromptDialog = true
-                            }
-                        )
+                        if (gateway.canOperate) {
+                            DropdownMenuItem(
+                                text = { Text("Ask", style = Type.control, color = look.text) },
+                                onClick = {
+                                    menuOpen = false
+                                    gateway.artifact.compose(thread, artifactId, title)
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Version history…", style = Type.control, color = look.text) },
                             onClick = {
@@ -582,10 +570,12 @@ fun ArtifactPage(
                         style = Type.note,
                         color = look.quiet
                     )
-                    PlainButton("Fix") {
-                        promptTitle = "Fix artifact"
-                        promptText = fixPrompt
-                        showPromptDialog = true
+                    if (gateway.canOperate) {
+                        PlainButton("Fix") {
+                            if (fixPrompt.isNotEmpty()) {
+                                gateway.artifact.compose(thread, artifactId, title, fixPrompt)
+                            }
+                        }
                     }
                 }
                 if (showErrorDetails) {
@@ -972,41 +962,6 @@ fun ArtifactPage(
             },
             dismissButton = {
                 TextButton(onClick = { showExportDialog = false }) {
-                    Text("Cancel", color = look.quiet)
-                }
-            }
-        )
-    }
-
-    if (showPromptDialog) {
-        AlertDialog(
-            onDismissRequest = { showPromptDialog = false },
-            containerColor = look.pop,
-            titleContentColor = look.text,
-            textContentColor = look.quiet,
-            title = { Text(promptTitle, style = Type.control, color = look.text) },
-            text = {
-                OutlinedTextField(
-                    value = promptText,
-                    onValueChange = { promptText = it },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp),
-                    placeholder = { Text("What should the agent do?", color = look.quiet) }
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = promptText.trim().isNotEmpty(),
-                    onClick = {
-                        val trimmed = promptText.trim()
-                        showPromptDialog = false
-                        gateway.artifact.sendMessage(thread, artifactId, title, trimmed)
-                    }
-                ) {
-                    Text("Send", color = look.text)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPromptDialog = false }) {
                     Text("Cancel", color = look.quiet)
                 }
             }

@@ -8,6 +8,7 @@ pub mod agents;
 pub mod answers;
 pub mod archived;
 pub mod artifact_bundle;
+pub mod artifact_compose;
 pub mod artifact_host;
 pub mod artifact_mentions;
 pub mod artifact_queries;

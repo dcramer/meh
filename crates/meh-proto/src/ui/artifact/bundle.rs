@@ -746,8 +746,9 @@ const meh = {
     },
   },
   send(value, options) {
-    const label = options && typeof options.label === "string" && options.label.trim() ? options.label.trim() : null;
-    const body = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+    const isStr = typeof value === "string";
+    const label = !isStr && options && typeof options.label === "string" && options.label.trim() ? options.label.trim() : null;
+    const body = isStr ? value : JSON.stringify(value, null, 2);
     const text = label ? label + "\n\n" + body : body;
     return callHost("send", (id) => ({ type: "send", id, text }), true);
   },
@@ -842,3 +843,80 @@ const meh = {
 };
 Object.defineProperty(window, "meh", { value: Object.freeze(meh), configurable: false, writable: false });
 })();"#;
+
+#[cfg(test)]
+mod tests {
+    use super::{ARTIFACT_PRELOAD_AFTER, ARTIFACT_PRELOAD_BEFORE};
+    use std::process::Command;
+
+    #[test]
+    fn meh_send_ignores_label_for_string_and_keeps_label_for_object() {
+        let boot = r#"{"theme":"dark","platform":"desktop","state":{},"rev":0,"schemaVersion":1,"pending":0,"hasConflict":false,"viewState":null,"checkFixtures":null}"#;
+        let script = format!(
+            r#"
+const sends = [];
+let hostPort = null;
+const root = {{
+  dataset: {{}},
+  style: {{ setProperty() {{}} }},
+}};
+globalThis.window = globalThis;
+globalThis.document = {{
+  documentElement: root,
+  readyState: "loading",
+  addEventListener() {{}},
+}};
+Object.defineProperty(globalThis, "navigator", {{
+  value: {{ userActivation: {{ isActive: true }} }},
+  configurable: true,
+}});
+globalThis.addEventListener = () => {{}};
+globalThis.removeEventListener = () => {{}};
+globalThis.requestAnimationFrame = () => {{}};
+globalThis.parent = {{
+  postMessage(msg, _origin, ports) {{
+    if (ports && ports[0]) hostPort = ports[0];
+    if (msg && typeof msg.request === "string") {{
+      const req = JSON.parse(msg.request);
+      if (req.type === "send") {{
+        sends.push(req.text);
+        hostPort.postMessage(JSON.stringify({{ type: "resolved", id: req.id, result: null }}));
+      }}
+    }}
+  }},
+}};
+{ARTIFACT_PRELOAD_BEFORE}{boot}{ARTIFACT_PRELOAD_AFTER}
+(async () => {{
+  await window.meh.send("Sync from my latest save", {{ label: "Sync from latest save" }});
+  await window.meh.send({{ save: 42 }}, {{ label: "Sync from latest save" }});
+  await window.meh.send({{ save: 7 }});
+  process.stdout.write(JSON.stringify(sends));
+  process.exit(0);
+}})().catch((err) => {{
+  console.error(err);
+  process.exit(1);
+}});
+"#
+        );
+        let output = Command::new("node")
+            .arg("-e")
+            .arg(&script)
+            .output()
+            .expect("node must run artifact bridge test");
+        assert!(
+            output.status.success(),
+            "node failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let sends: Vec<String> =
+            serde_json::from_slice(&output.stdout).expect("valid JSON output from node");
+        assert_eq!(
+            sends,
+            vec![
+                "Sync from my latest save".to_owned(),
+                "Sync from latest save\n\n{\n  \"save\": 42\n}".to_owned(),
+                "{\n  \"save\": 7\n}".to_owned(),
+            ]
+        );
+    }
+}

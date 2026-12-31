@@ -27,7 +27,7 @@ impl Actor {
     }
 
     pub(super) fn open_artifact(&mut self, thread: Option<ThreadId>, artifact: ArtifactId) {
-        let had_confirm = self.artifact.has_pending_link();
+        let had_confirm = self.artifact.has_pending_confirmation();
         let eval_allowed = !self.board.artifacts().is_eval_paused(artifact);
         self.artifact.open(thread, artifact, eval_allowed);
         if had_confirm {
@@ -69,7 +69,7 @@ impl Actor {
                 }
             }
         }
-        let had_confirm = self.artifact.has_pending_link();
+        let had_confirm = self.artifact.has_pending_confirmation();
         self.artifact.close();
         self.dirty = true;
         if had_confirm {
@@ -1135,7 +1135,12 @@ impl Actor {
         });
     }
 
-    pub(super) fn handle_artifact_message(&mut self, said: &Value) {
+    pub(super) fn handle_artifact_message(
+        &mut self,
+        said: &Value,
+        attaching_new: bool,
+        attaching_thread: bool,
+    ) {
         let Some(action) = self.artifact.handle_message(said) else {
             return;
         };
@@ -1144,7 +1149,9 @@ impl Actor {
         };
         match action {
             ArtifactAction::Loaded => {
-                self.artifact.clear_stale_pending_link();
+                if self.artifact.clear_stale_pending_confirmation() {
+                    self.tell(json!({"heard": "confirm_artifact_action"}));
+                }
                 if self.artifact.active_eval().is_some() && self.artifact.active_eval_id().is_none()
                 {
                     self.clear_active_eval_for_reload(
@@ -1230,48 +1237,15 @@ impl Actor {
                 name,
                 text,
             } => {
-                let scope = self.board.index.artifacts.get(&artifact).map(|s| s.scope);
-                let target_thread = thread.or_else(|| match scope? {
-                    ArtifactScope::Thread(t) => Some(t),
-                    ArtifactScope::Space(s) => {
-                        self.board.index.spaces.get(&s).map(|sp| sp.thread_id)
-                    }
-                    ArtifactScope::Project(_) | ArtifactScope::Global => None,
-                });
-                let project_id = match scope {
-                    Some(ArtifactScope::Project(p)) => Some(p),
-                    _ => None,
-                };
-                let of = match target_thread {
-                    Some(t) => Of::Thread(t),
-                    None => Of::New,
-                };
-                if matches!(of, Of::New) {
-                    let existing = self.board.drafts().text(&Of::New);
-                    let existing_origin = self.board.drafts().artifact_origin(&Of::New);
-                    if !existing.trim().is_empty()
-                        && existing_origin.is_none_or(|prev| prev.artifact != artifact)
-                    {
-                        let why = "Clear or send your existing new-thread draft first";
-                        self.artifact.reject_request(req, why);
-                        self.toast_cant(why);
-                        return;
-                    }
-                }
-                let origin = ArtifactMessageOrigin { artifact, name };
-                self.board.prefill_artifact_message(&of, origin, &text);
-                let full_text = self.board.drafts().text(&of).to_owned();
-                self.tell_each(drafts::replaced(&self.board, &of, &full_text));
-                self.tell(drafts::artifact_origin(&self.board, &of, true));
-                if thread.is_none() {
-                    if let Some(t) = target_thread {
-                        self.tell(json!({"heard": "go", "thread": t}));
-                    } else {
-                        let proj = project_id.map(|p| p.to_string()).unwrap_or_default();
-                        self.tell(json!({"heard": "start_over", "project": proj}));
-                    }
-                }
-                self.artifact.resolve_ok(req);
+                let _ = self.compose_from_artifact(
+                    thread,
+                    artifact,
+                    name,
+                    meh_client::artifact_compose::ArtifactComposeAction::Send { text },
+                    Some(req),
+                    attaching_new,
+                    attaching_thread,
+                );
             }
             ArtifactAction::Copy { request: req, text } => {
                 self.tell(json!({"heard": "copy", "text": text}));
@@ -1461,14 +1435,163 @@ impl Actor {
     }
 
     pub(super) fn answer_artifact_confirmation(&mut self, number: u64, yes: bool) {
-        if let Some((req, url, confirmed)) = self.artifact.answer_confirmation(number, yes) {
-            if confirmed && self.artifact.is_request_current(req) {
-                self.open_link(&url);
-                self.artifact.resolve_ok(req);
-            } else {
-                self.artifact.reject_request(req, "Cancelled");
+        use crate::panel::artifact_view::PendingArtifactConfirmation;
+        let Some((pending, confirmed)) = self.artifact.answer_confirmation(number, yes) else {
+            return;
+        };
+        match pending {
+            PendingArtifactConfirmation::OpenLink { req, url } => {
+                if confirmed && self.artifact.is_request_current(req) {
+                    self.open_link(&url);
+                    self.artifact.resolve_ok(req);
+                } else {
+                    self.artifact.reject_request(req, "Cancelled");
+                }
+            }
+            PendingArtifactConfirmation::ReplaceNewDraft {
+                req,
+                target,
+                effect,
+            } => {
+                let current = req.is_none_or(|r| self.artifact.is_request_current(r));
+                if confirmed && current {
+                    self.apply_new_thread_artifact_compose(target, effect, true);
+                    if let Some(r) = req {
+                        self.artifact.resolve_ok(r);
+                    }
+                } else if let Some(r) = req {
+                    self.artifact.reject_request(r, "Cancelled");
+                }
             }
         }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "dispatches shared artifact compose plan"
+    )]
+    pub(super) fn compose_from_artifact(
+        &mut self,
+        current_thread: Option<ThreadId>,
+        artifact: ArtifactId,
+        name: String,
+        action: meh_client::artifact_compose::ArtifactComposeAction,
+        req: Option<meh_client::artifact_host::ArtifactRequestRef>,
+        attaching_new: bool,
+        attaching_thread: bool,
+    ) -> Result<(), &'static str> {
+        use meh_client::artifact_compose::{ComposePlan, ThreadEffect};
+        let plan = meh_client::artifact_compose::plan(
+            &self.board.index,
+            self.board.drafts(),
+            self.can_operate(),
+            current_thread,
+            artifact,
+            &name,
+            action,
+            |of| {
+                self.arriving.contains_key(of)
+                    || (matches!(of, Of::New) && attaching_new)
+                    || (attaching_thread
+                        && current_thread.is_some_and(|t| matches!(of, Of::Thread(id) if *id == t)))
+            },
+        );
+        match plan {
+            ComposePlan::Refused { reason } => {
+                self.toast_cant(reason);
+                if let Some(req) = req {
+                    self.artifact.reject_request(req, reason);
+                }
+                Err(reason)
+            }
+            ComposePlan::Thread {
+                thread,
+                open_artifact,
+                effect,
+            } => {
+                let of = Of::Thread(thread);
+                match effect {
+                    ThreadEffect::SetReply(reply_to) => {
+                        self.board
+                            .set_reply_to_with_snapshot(&of, Some(reply_to), None);
+                        self.tell(drafts::reply_to_from(&self.board, &of, true));
+                    }
+                    ThreadEffect::FocusOnly => {
+                        self.tell(drafts::artifact_origin(&self.board, &of, true));
+                    }
+                    ThreadEffect::Prefill { origin, text } => {
+                        self.board.prefill_artifact_message(&of, origin, &text);
+                        let full_text = self.board.drafts().text(&of).to_owned();
+                        self.tell_each(drafts::replaced_focused(&self.board, &of, &full_text));
+                        self.tell(drafts::artifact_origin(&self.board, &of, true));
+                    }
+                }
+                if open_artifact || current_thread != Some(thread) {
+                    self.tell(json!({"heard": "go", "thread": thread}));
+                }
+                if let Some(req) = req {
+                    self.artifact.resolve_ok(req);
+                }
+                Ok(())
+            }
+            ComposePlan::NewThread { target, effect } => {
+                self.apply_new_thread_artifact_compose(target, effect, false);
+                if let Some(req) = req {
+                    self.artifact.resolve_ok(req);
+                }
+                Ok(())
+            }
+            ComposePlan::ConfirmReplaceNew { target, effect } => {
+                if let Some(ask) = self.artifact.confirm_replace_new_draft(req, target, effect) {
+                    self.tell(ask);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn apply_new_thread_artifact_compose(
+        &mut self,
+        target: Option<meh_proto::thread::ThreadTarget>,
+        effect: meh_client::artifact_compose::NewThreadEffect,
+        replace: bool,
+    ) {
+        use meh_client::artifact_compose::NewThreadEffect;
+        let of = Of::New;
+        match effect {
+            NewThreadEffect::Mention { text } => {
+                *self.draft_generations.entry(Of::New).or_default() += 1;
+                self.board.replace_prompt(&text, None, target.is_none());
+                let full_text = self.board.drafts().text(&of).to_owned();
+                self.tell_each(drafts::replaced_focused(&self.board, &of, &full_text));
+            }
+            NewThreadEffect::Prefill {
+                origin,
+                text,
+                append_if_same,
+            } => {
+                if replace || !append_if_same {
+                    *self.draft_generations.entry(Of::New).or_default() += 1;
+                    self.board
+                        .replace_artifact_message(&of, origin, &text, target.is_none());
+                } else {
+                    self.board.prefill_artifact_message(&of, origin, &text);
+                }
+                let full_text = self.board.drafts().text(&of).to_owned();
+                self.tell_each(drafts::replaced_focused(&self.board, &of, &full_text));
+                self.tell(drafts::artifact_origin(&self.board, &of, true));
+            }
+        }
+        match target {
+            Some(t) => self.starting.go_to(&self.board.index, t),
+            None => self.starting.choose_project(),
+        }
+        self.flush();
+        let proj = target
+            .and_then(|t| t.project())
+            .map(|p| p.to_string())
+            .unwrap_or_default();
+        self.tell(json!({"heard": "start_over", "project": proj}));
     }
 
     pub(super) fn push_artifact_subscriptions(&mut self) {
@@ -1512,47 +1635,24 @@ impl Actor {
         if trimmed.is_empty() {
             return self.reply(id, Err("Message cannot be empty".into()));
         }
-        let origin = ArtifactMessageOrigin { artifact, name };
         let Some(thread) = thread else {
-            let scope = self.board.index.artifacts.get(&artifact).map(|s| s.scope);
-            let target_thread = match scope {
-                Some(ArtifactScope::Thread(t)) => Some(t),
-                Some(ArtifactScope::Space(s)) => {
-                    self.board.index.spaces.get(&s).map(|sp| sp.thread_id)
-                }
-                _ => None,
+            let outcome = self.compose_from_artifact(
+                None,
+                artifact,
+                name,
+                meh_client::artifact_compose::ArtifactComposeAction::Send {
+                    text: trimmed.to_owned(),
+                },
+                None,
+                false,
+                false,
+            );
+            return match outcome {
+                Ok(()) => self.reply(id, Ok(json!({}))),
+                Err(why) => self.reply(id, Err(why.into())),
             };
-            let project_id = match scope {
-                Some(ArtifactScope::Project(p)) => Some(p),
-                _ => None,
-            };
-            let of = match target_thread {
-                Some(t) => Of::Thread(t),
-                None => Of::New,
-            };
-            if matches!(of, Of::New) {
-                let existing = self.board.drafts().text(&Of::New);
-                let existing_origin = self.board.drafts().artifact_origin(&Of::New);
-                if !existing.trim().is_empty()
-                    && existing_origin.is_none_or(|prev| prev.artifact != artifact)
-                {
-                    let why = "Clear or send your existing new-thread draft first";
-                    self.toast_cant(why);
-                    return self.reply(id, Err(why.into()));
-                }
-            }
-            self.board.prefill_artifact_message(&of, origin, trimmed);
-            let full_text = self.board.drafts().text(&of).to_owned();
-            self.tell_each(drafts::replaced(&self.board, &of, &full_text));
-            self.tell(drafts::artifact_origin(&self.board, &of, true));
-            if let Some(t) = target_thread {
-                self.tell(json!({"heard": "go", "thread": t}));
-            } else {
-                let proj = project_id.map(|p| p.to_string()).unwrap_or_default();
-                self.tell(json!({"heard": "start_over", "project": proj}));
-            }
-            return self.reply(id, Ok(json!({})));
         };
+        let origin = ArtifactMessageOrigin { artifact, name };
         let of = Of::Thread(thread);
         let (final_origin, draft_origin) = if from_prompt {
             (origin, None)

@@ -1938,19 +1938,34 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let of = meh_client::drafts::Of::Thread(thread);
+        match meh_client::artifact_compose::check_explicit_reply(
+            self.hub.read(cx).drafts(),
+            &of,
+            &reply_to,
+        ) {
+            meh_client::artifact_compose::ExplicitReplyCheck::Blocked(reason) => {
+                self.cant(reason, cx);
+                return;
+            }
+            meh_client::artifact_compose::ExplicitReplyCheck::FocusOnly => {
+                self.let_go_of_page(cx);
+                self.prompt_enter_guard.arm(Instant::now());
+                self.composer.focus(window, cx);
+                cx.notify();
+                return;
+            }
+            meh_client::artifact_compose::ExplicitReplyCheck::Allow => {}
+        }
         self.suppressed_ambient.remove(&(
             thread,
             crate::composer::ambient_suppression_key(&reply_to.to),
         ));
         self.hub.update(cx, |hub, cx| {
-            hub.set_reply_to_with_snapshot(
-                &meh_client::drafts::Of::Thread(thread),
-                Some(reply_to),
-                snapshot,
-                cx,
-            );
+            hub.set_reply_to_with_snapshot(&of, Some(reply_to), snapshot, cx);
         });
         self.let_go_of_page(cx);
+        self.prompt_enter_guard.arm(Instant::now());
         self.composer.focus(window, cx);
         cx.notify();
     }

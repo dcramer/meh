@@ -1173,6 +1173,22 @@ impl ClientState {
             .drafts
             .prefill_artifact_message(of, origin, text, now_ms());
         self.has_changed |= changed;
+        self.tells_unsaved_drafts();
+        changed
+    }
+
+    pub fn replace_artifact_message(
+        &mut self,
+        of: &Of,
+        origin: ArtifactMessageOrigin,
+        text: &str,
+        needs_project: bool,
+    ) -> bool {
+        let changed =
+            self.drafts
+                .replace_artifact_message(of, origin, text, needs_project, now_ms());
+        self.has_changed |= changed;
+        self.tells_unsaved_drafts();
         changed
     }
 

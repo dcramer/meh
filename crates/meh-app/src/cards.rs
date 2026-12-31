@@ -192,11 +192,12 @@ pub enum CardEvent {
         files: std::collections::BTreeMap<String, Vec<u8>>,
         state: Value,
     },
-    OpenArtifactPrompt {
+    ArtifactCompose {
         thread: Option<ThreadId>,
-        origin: meh_proto::artifact::ArtifactMessageOrigin,
-        text: String,
-        title: String,
+        artifact: meh_proto::id::ArtifactId,
+        name: String,
+        action: meh_client::artifact_compose::ArtifactComposeAction,
+        reply: RefCell<Option<oneshot::Sender<Result<(), String>>>>,
     },
     ConfirmArtifactRestore(Box<ArtifactRestoreRequest>),
     SayBelow(String),

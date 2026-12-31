@@ -16,8 +16,7 @@ use meh_link::api::{
     views::Inside,
 };
 use meh_proto::{
-    artifact::{ArtifactMessageOrigin, ArtifactScope},
-    event::ReplyTo,
+    artifact::ArtifactScope,
     id::{ArtifactId, ThreadId},
 };
 
@@ -409,15 +408,7 @@ impl Shell {
         cx: &App,
     ) -> Option<Vec<Line>> {
         let card_state = self.open_artifact_menu_state(artifact, place, cx);
-        let (
-            summary,
-            is_pinned,
-            can_pin,
-            keep_targets,
-            ext_items,
-            can_reply_in_thread,
-            active_thread,
-        ) = {
+        let (summary, is_pinned, can_pin, keep_targets, ext_items, can_operate, active_thread) = {
             let hub = self.hub.read(cx);
             let index = &hub.index;
             let summary = index.artifacts.get(&artifact)?.clone();
@@ -471,20 +462,7 @@ impl Shell {
                 Vec::new()
             };
 
-            let thread_for_reply = place.thread();
-            let thread_composable = thread_for_reply.is_some_and(|tid| {
-                let expired = index
-                    .threads
-                    .get(&tid)
-                    .is_some_and(|l| l.summary.has_expired());
-                !expired && meh_client::spaces::unavailable(index, tid).is_none()
-            });
-            let can_reply_in_thread = match place {
-                ArtifactMenuPlace::SplitTab { thread, .. } => {
-                    thread_composable && self.side.thread == Some(thread) && !self.is_on_main_tab()
-                }
-                _ => false,
-            };
+            let can_operate = hub.may(meh_link::api::Scope::Operate);
 
             (
                 summary,
@@ -492,7 +470,7 @@ impl Shell {
                 can_pin,
                 keep_targets,
                 ext_items,
-                can_reply_in_thread,
+                can_operate,
                 self.side.thread,
             )
         };
@@ -607,33 +585,21 @@ impl Shell {
         push_section(&mut all, placement);
 
         let mut primary: Vec<Line> = Vec::new();
-        {
+        if can_operate {
             let ask_name = summary.name.clone();
-            let thread = place.thread();
+            let thread = place.thread().filter(|tid| active_thread == Some(*tid));
             primary.push(Line {
                 icon: Some("message-square"),
                 ..Line::new("Ask about this", move |shell, window, cx| {
-                    if can_reply_in_thread && let Some(tid) = thread {
-                        shell.set_explicit_reply(
-                            tid,
-                            ReplyTo::artifact(artifact, ask_name.clone()),
-                            None,
-                            window,
-                            cx,
-                        );
-                    } else {
-                        shell.open_artifact_prompt_dialog(
-                            thread,
-                            ArtifactMessageOrigin {
-                                artifact,
-                                name: ask_name.clone(),
-                            },
-                            String::new(),
-                            "Ask about artifact".to_owned(),
-                            window,
-                            cx,
-                        );
-                    }
+                    shell.handle_artifact_compose(
+                        thread,
+                        artifact,
+                        ask_name.clone(),
+                        meh_client::artifact_compose::ArtifactComposeAction::Ask,
+                        None,
+                        window,
+                        cx,
+                    );
                 })
             });
         }

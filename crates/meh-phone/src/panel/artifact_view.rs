@@ -35,6 +35,27 @@ pub struct MobileArtifactPreview {
     pub state: Value,
 }
 
+pub enum PendingArtifactConfirmation {
+    OpenLink {
+        req: ArtifactRequestRef,
+        url: String,
+    },
+    ReplaceNewDraft {
+        req: Option<ArtifactRequestRef>,
+        target: Option<meh_proto::thread::ThreadTarget>,
+        effect: meh_client::artifact_compose::NewThreadEffect,
+    },
+}
+
+impl PendingArtifactConfirmation {
+    fn request(&self) -> Option<ArtifactRequestRef> {
+        match self {
+            Self::OpenLink { req, .. } => Some(*req),
+            Self::ReplaceNewDraft { req, .. } => *req,
+        }
+    }
+}
+
 pub struct ArtifactView {
     host: ArtifactHost<ToApp>,
     active: Option<(Option<ThreadId>, ArtifactId)>,
@@ -57,7 +78,7 @@ pub struct ArtifactView {
     preview: Option<MobileArtifactPreview>,
     preview_loading: Option<u64>,
     confirm_seq: u64,
-    pending_link: Option<(u64, ArtifactRequestRef, String)>,
+    pending_confirmation: Option<(u64, PendingArtifactConfirmation)>,
     glances: Option<LiveQuery<GetArtifactGlances>>,
     last_ext_sig: Option<Value>,
     fetch_abort: Option<AbortHandle>,
@@ -118,7 +139,7 @@ impl ArtifactView {
             preview: None,
             preview_loading: None,
             confirm_seq: 0,
-            pending_link: None,
+            pending_confirmation: None,
             glances: None,
             last_ext_sig: None,
             fetch_abort: None,
@@ -318,12 +339,15 @@ impl ArtifactView {
         self.host.is_request_current(req)
     }
 
-    pub fn clear_stale_pending_link(&mut self) {
-        if let Some((_, req, _)) = &self.pending_link
-            && !self.host.is_request_current(*req)
+    pub fn clear_stale_pending_confirmation(&mut self) -> bool {
+        if let Some((_, pending)) = &self.pending_confirmation
+            && let Some(req) = pending.request()
+            && !self.host.is_request_current(req)
         {
-            self.pending_link = None;
+            self.pending_confirmation = None;
+            return true;
         }
+        false
     }
 
     pub fn sync_inspect_watch(&mut self) -> ArtifactInspectState {
@@ -384,7 +408,7 @@ impl ArtifactView {
         self.versions_error = None;
         self.preview = None;
         self.preview_loading = None;
-        self.pending_link = None;
+        self.pending_confirmation = None;
         self.glances = None;
         self.last_ext_sig = None;
         self.frame_id = new_artifact_frame_id("mob");
@@ -409,7 +433,7 @@ impl ArtifactView {
         self.versions_error = None;
         self.preview = None;
         self.preview_loading = None;
-        self.pending_link = None;
+        self.pending_confirmation = None;
         self.glances = None;
         self.last_ext_sig = None;
         self.host.end_capture();
@@ -468,42 +492,77 @@ impl ArtifactView {
         self.host.reject(req, reason);
     }
 
-    pub fn confirm_link(&mut self, req: ArtifactRequestRef, url: String) -> Option<Value> {
-        if let Some((_, existing_req, _)) = &self.pending_link {
-            if self.host.is_request_current(*existing_req) {
-                self.host
-                    .reject(req, "Another confirmation is already open");
+    fn confirm_action(
+        &mut self,
+        question: String,
+        button: &'static str,
+        pending: PendingArtifactConfirmation,
+    ) -> Option<Value> {
+        if let Some((_, existing)) = &self.pending_confirmation {
+            let still_current = existing
+                .request()
+                .is_none_or(|req| self.host.is_request_current(req));
+            if still_current {
+                if let Some(req) = pending.request() {
+                    self.host
+                        .reject(req, "Another confirmation is already open");
+                }
                 return None;
             }
-            self.pending_link = None;
+            self.pending_confirmation = None;
         }
         self.confirm_seq = self.confirm_seq.wrapping_add(1);
         let number = self.confirm_seq;
-        let question = format!("Open this link?\n\n{url}");
-        self.pending_link = Some((number, req, url));
+        self.pending_confirmation = Some((number, pending));
         Some(json!({
             "heard": "confirm_artifact_action",
             "number": number,
             "question": question,
-            "button": "Open link",
+            "button": button,
         }))
+    }
+
+    pub fn confirm_link(&mut self, req: ArtifactRequestRef, url: String) -> Option<Value> {
+        let question = format!("Open this link?\n\n{url}");
+        self.confirm_action(
+            question,
+            "Open link",
+            PendingArtifactConfirmation::OpenLink { req, url },
+        )
+    }
+
+    pub fn confirm_replace_new_draft(
+        &mut self,
+        req: Option<ArtifactRequestRef>,
+        target: Option<meh_proto::thread::ThreadTarget>,
+        effect: meh_client::artifact_compose::NewThreadEffect,
+    ) -> Option<Value> {
+        self.confirm_action(
+            meh_client::artifact_compose::REPLACE_NEW_DRAFT_QUESTION.to_owned(),
+            "Replace",
+            PendingArtifactConfirmation::ReplaceNewDraft {
+                req,
+                target,
+                effect,
+            },
+        )
     }
 
     pub fn answer_confirmation(
         &mut self,
         number: u64,
         yes: bool,
-    ) -> Option<(ArtifactRequestRef, String, bool)> {
-        let (pending_num, req, url) = self.pending_link.take()?;
+    ) -> Option<(PendingArtifactConfirmation, bool)> {
+        let (pending_num, pending) = self.pending_confirmation.take()?;
         if pending_num != number {
-            self.pending_link = Some((pending_num, req, url));
+            self.pending_confirmation = Some((pending_num, pending));
             return None;
         }
-        Some((req, url, yes))
+        Some((pending, yes))
     }
 
-    pub fn has_pending_link(&self) -> bool {
-        self.pending_link.is_some()
+    pub fn has_pending_confirmation(&self) -> bool {
+        self.pending_confirmation.is_some()
     }
 
     pub fn resolve_state(

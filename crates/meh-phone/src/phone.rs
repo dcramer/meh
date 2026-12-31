@@ -1360,12 +1360,13 @@ impl Actor {
                 said,
                 of,
                 attaching_new,
+                attaching_thread,
             } => {
                 return match of {
                     Some(PageOf::Thing(thing)) => self.panels_page_said(thing, said),
                     Some(PageOf::Html) => self.handle_html_message(&said, attaching_new),
                     Some(PageOf::Artifact) => {
-                        self.handle_artifact_message(&said);
+                        self.handle_artifact_message(&said, attaching_new, attaching_thread);
                         self.reply(id, Ok(Value::Null));
                     }
                     None => self.page_said(said),
@@ -1677,6 +1678,30 @@ impl Actor {
             Ask::ArtifactReadSource => self.read_artifact_source(),
             Ask::ArtifactExportHtml { include_state } => self.export_artifact_html(include_state),
             Ask::ArtifactDelete => self.delete_active_artifact(),
+            Ask::ArtifactCompose {
+                thread,
+                artifact,
+                name,
+                text,
+                attaching_new,
+                attaching_thread,
+            } => {
+                let action = match text {
+                    Some(text) => {
+                        meh_client::artifact_compose::ArtifactComposeAction::Send { text }
+                    }
+                    None => meh_client::artifact_compose::ArtifactComposeAction::Ask,
+                };
+                let _ = self.compose_from_artifact(
+                    thread,
+                    artifact,
+                    name,
+                    action,
+                    None,
+                    attaching_new,
+                    attaching_thread,
+                );
+            }
             Ask::SendArtifactMessage {
                 thread,
                 artifact,

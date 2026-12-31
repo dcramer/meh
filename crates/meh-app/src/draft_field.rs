@@ -171,6 +171,13 @@ impl DraftTextarea {
         SendReady::Ready(self.field.read(cx).value().trim().to_owned())
     }
 
+    pub fn move_cursor_to_end(&self, cx: &mut App) {
+        self.field.update(cx, |field, cx| {
+            let end = field.value().len();
+            field.set_selected_range(end..end, cx);
+        });
+    }
+
     fn turns_to(
         &self,
         text: String,
@@ -180,12 +187,23 @@ impl DraftTextarea {
     ) {
         self.field.update(cx, |field, cx| {
             let (selected, before) = (field.selected_range(), field.value());
-            let added = match text.ends_with(&*before) {
-                true => text.len() - before.len(),
-                false => 0,
+            let (start, end) = if text.ends_with(&*before) {
+                let added = text.len() - before.len();
+                (
+                    text.floor_char_boundary(selected.start + added),
+                    text.floor_char_boundary(selected.end + added),
+                )
+            } else if !before.trim_end().is_empty()
+                && text.starts_with(before.trim_end())
+                && text.len() > before.trim_end().len()
+            {
+                (text.len(), text.len())
+            } else {
+                (
+                    text.floor_char_boundary(selected.start),
+                    text.floor_char_boundary(selected.end),
+                )
             };
-            let start = text.floor_char_boundary(selected.start + added);
-            let end = text.floor_char_boundary(selected.end + added);
             field.set_value(format(text), window, cx);
             field.set_selected_range(start..end, cx);
         });

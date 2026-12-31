@@ -181,6 +181,8 @@ pub enum Ask {
         of: Option<PageOf>,
         #[serde(default)]
         attaching_new: bool,
+        #[serde(default)]
+        attaching_thread: bool,
     },
     PageCrashed {
         #[serde(default)]
@@ -318,6 +320,19 @@ pub enum Ask {
         include_state: bool,
     },
     ArtifactDelete,
+    ArtifactCompose {
+        #[serde(default)]
+        thread: Option<ThreadId>,
+        artifact: ArtifactId,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        attaching_new: bool,
+        #[serde(default)]
+        attaching_thread: bool,
+    },
     SendArtifactMessage {
         #[serde(default)]
         thread: Option<ThreadId>,
@@ -692,6 +707,7 @@ impl Ask {
             | Self::ArtifactReadSource
             | Self::ArtifactExportHtml { .. }
             | Self::ArtifactDelete
+            | Self::ArtifactCompose { .. }
             | Self::SendArtifactMessage { .. }
             | Self::Open { .. }
             | Self::OpenLink { .. }

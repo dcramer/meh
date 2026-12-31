@@ -170,6 +170,7 @@ struct Root: View {
                 if !project.isEmpty {
                     UserDefaults.standard.set(project, forKey: NewThreadScreen.lastProject)
                 }
+                trail.panel = nil
                 trail.go(to: .newThread)
                 gateway.startOver = nil
             }

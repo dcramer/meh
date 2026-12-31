@@ -277,13 +277,31 @@ impl Actor {
             Wants::Copy(text) => self.tell(json!({"heard": "copy", "text": text})),
             Wants::ReplyTo(reply_to, snapshot) => {
                 let of_draft = Of::Thread(thread);
-                self.board
-                    .set_reply_to_with_snapshot(&of_draft, Some(reply_to), snapshot);
-                self.tell(crate::drafts::reply_to_from(
-                    &self.board,
+                match meh_client::artifact_compose::check_explicit_reply(
+                    self.board.drafts(),
                     &of_draft,
-                    of.is_some(),
-                ));
+                    &reply_to,
+                ) {
+                    meh_client::artifact_compose::ExplicitReplyCheck::Blocked(reason) => {
+                        self.toast_cant(reason);
+                    }
+                    meh_client::artifact_compose::ExplicitReplyCheck::FocusOnly => {
+                        self.tell(crate::drafts::artifact_origin(
+                            &self.board,
+                            &of_draft,
+                            of.is_some(),
+                        ));
+                    }
+                    meh_client::artifact_compose::ExplicitReplyCheck::Allow => {
+                        self.board
+                            .set_reply_to_with_snapshot(&of_draft, Some(reply_to), snapshot);
+                        self.tell(crate::drafts::reply_to_from(
+                            &self.board,
+                            &of_draft,
+                            of.is_some(),
+                        ));
+                    }
+                }
             }
             Wants::GalleryAt(_) => {}
             Wants::CopyBlock(block) => self.copy_block(of, block),

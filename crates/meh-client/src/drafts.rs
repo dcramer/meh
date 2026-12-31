@@ -504,11 +504,45 @@ impl Drafts {
     ) -> bool {
         self.change(of, now_ms, |draft| {
             let trimmed = text.trim();
-            if draft.text.trim().is_empty() {
+            let existing = draft.text.trim_end();
+            if existing.trim().is_empty() {
                 draft.text = trimmed.to_owned();
-            } else if draft.text.trim() != trimmed {
-                draft.text = format!("{}\n\n{trimmed}", draft.text.trim_end());
+            } else {
+                let already_at_end = existing == trimmed
+                    || existing
+                        .strip_suffix(trimmed)
+                        .is_some_and(|prefix| prefix.ends_with('\n'));
+                if !already_at_end {
+                    draft.text = format!("{existing}\n\n{trimmed}");
+                }
             }
+            draft.reply_to = None;
+            draft.reply_snapshot = None;
+            draft.prompt_source = None;
+            if !matches!(of, Of::New) {
+                draft.needs_project = false;
+            }
+            draft.artifact_origin = Some(origin);
+        })
+    }
+
+    pub fn replace_artifact_message(
+        &mut self,
+        of: &Of,
+        origin: meh_proto::artifact::ArtifactMessageOrigin,
+        text: &str,
+        needs_project: bool,
+        now_ms: u64,
+    ) -> bool {
+        self.change(of, now_ms, |draft| {
+            draft.id = DraftId::made_at(now_ms);
+            draft.back = None;
+            draft.text = text.trim().to_owned();
+            draft.attached.clear();
+            draft.reply_to = None;
+            draft.reply_snapshot = None;
+            draft.prompt_source = None;
+            draft.needs_project = needs_project;
             draft.artifact_origin = Some(origin);
         })
     }
@@ -569,6 +603,7 @@ impl Drafts {
             draft.attached.clear();
             draft.reply_to = None;
             draft.reply_snapshot = None;
+            draft.artifact_origin = None;
             draft.prompt_source = source;
             draft.needs_project = needs_project;
         })
@@ -843,5 +878,47 @@ mod artifact_origin_tests {
         let mut cleared = reloaded;
         cleared.types(&of, "", 201);
         assert_eq!(cleared.artifact_origin(&of), None);
+    }
+
+    #[test]
+    fn prefill_artifact_message_deduplicates_and_clears_reply_to() {
+        let thread = ThreadId::made_at(1);
+        let of = Of::Thread(thread);
+        let art = ArtifactId::made_at(2);
+        let origin = ArtifactMessageOrigin {
+            artifact: art,
+            name: "City Map".to_owned(),
+        };
+
+        let mut drafts = Drafts::memory();
+        drafts.types(&of, "Draft note", 100);
+        drafts.set_reply_to(
+            &of,
+            Some(meh_proto::event::ReplyTo::artifact(art, "City Map".into())),
+            101,
+        );
+        drafts.prefill_artifact_message(&of, origin.clone(), "Sync save", 102);
+        assert_eq!(drafts.text(&of), "Draft note\n\nSync save");
+        assert_eq!(drafts.artifact_origin(&of), Some(&origin));
+        assert_eq!(drafts.reply_to(&of), None);
+
+        drafts.prefill_artifact_message(&of, origin.clone(), "Sync save", 103);
+        assert_eq!(drafts.text(&of), "Draft note\n\nSync save");
+        assert_eq!(drafts.artifact_origin(&of), Some(&origin));
+    }
+
+    #[test]
+    fn replace_prompt_clears_stale_artifact_origin() {
+        let origin = ArtifactMessageOrigin {
+            artifact: ArtifactId::made_at(2),
+            name: "City Map".to_owned(),
+        };
+        let mut drafts = Drafts::memory();
+        drafts.prefill_artifact_message(&Of::New, origin, "From map", 100);
+        assert!(drafts.artifact_origin(&Of::New).is_some());
+
+        drafts.replace_prompt("Extension prompt", None, false, 101);
+        assert_eq!(drafts.text(&Of::New), "Extension prompt");
+        assert_eq!(drafts.artifact_origin(&Of::New), None);
     }
 }
