@@ -71,6 +71,7 @@ struct PanelClick {
 struct PanelQuestion {
     let words: String
     let button: String
+    let danger: Bool
     let click: PanelClick
     let taken: @MainActor () -> Void
     var failed: (@MainActor (String) -> Void)? = nil
@@ -122,7 +123,9 @@ private extension View {
 struct PanelNodeView: View {
     let on: OnPanel
     let node: PanelNode
+    @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         switch node {
@@ -139,6 +142,12 @@ struct PanelNodeView: View {
             Text(text).font(.reading).foregroundStyle(look.text).fixedSize(horizontal: false, vertical: true)
         case .quiet(let text):
             Text(text).font(.besideTitle).foregroundStyle(look.quiet).fixedSize(horizontal: false, vertical: true)
+        case .status(let label, let tone, let detail):
+            statusView(label: label, tone: tone, detail: detail)
+        case .notice(let text, let tone, let title):
+            noticeView(text: text, tone: tone, title: title)
+        case .copyField(let value, let label, let open, let primary):
+            copyFieldView(value: value, label: label, open: open, primary: primary)
         case .markdown(let text, let blocks):
             PanelMarkdownView(text: text, blocks: blocks)
         case .facts(let rows, let code):
@@ -240,6 +249,140 @@ struct PanelNodeView: View {
         case (.heading, _): 12
         case (_, .quiet): 10
         default: 14
+        }
+    }
+
+    private func toneColor(_ tone: PanelTone?) -> Color? {
+        switch tone {
+        case .good: look.added
+        case .warn: look.needsYou
+        case .bad: look.failed
+        case .unknown, nil: nil
+        }
+    }
+
+    @ViewBuilder
+    private func statusView(label: String, tone: PanelTone?, detail: String?) -> some View {
+        let shownDetail = detail?.isEmpty == false ? detail : nil
+        if !label.isEmpty || shownDetail != nil {
+            Wrapping(gap: 8) {
+                if !label.isEmpty {
+                    let accent = toneColor(tone)
+                    HStack(spacing: 6) {
+                        if let accent {
+                            Circle().fill(accent).frame(width: 6, height: 6)
+                        }
+                        Text(label)
+                            .font(.sans(Size.note, .medium))
+                            .foregroundStyle(accent != nil ? look.text : look.quiet)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background((accent?.opacity(0.14) ?? look.raise), in: Capsule())
+                }
+                if let shownDetail {
+                    Text(shownDetail)
+                        .font(.note)
+                        .foregroundStyle(look.quiet)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 3)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func noticeView(text: String, tone: PanelTone?, title: String?) -> some View {
+        let shownTitle = title?.isEmpty == false ? title : nil
+        if !text.isEmpty || shownTitle != nil {
+            let (bg, iconName, iconColor): (Color, String, Color) = switch tone {
+            case .warn: (look.needsYou.opacity(0.12), Icons.warning, look.needsYou)
+            case .bad: (look.failed.opacity(0.12), "circle-alert", look.failed)
+            case .good: (look.added.opacity(0.12), "circle-check", look.added)
+            case .unknown, nil: (look.raise, "info", look.quiet)
+            }
+            HStack(alignment: .top, spacing: 10) {
+                Icon(name: iconName, size: 15)
+                    .foregroundStyle(iconColor)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    if let shownTitle {
+                        Text(shownTitle)
+                            .font(.sans(Size.note, .semibold))
+                            .foregroundStyle(look.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !text.isEmpty {
+                        Text(text)
+                            .font(.note)
+                            .foregroundStyle(shownTitle != nil ? look.quiet : look.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(bg, in: RoundedRectangle(cornerRadius: Rounded.card))
+        }
+    }
+
+    @ViewBuilder
+    private func copyFieldView(value: String, label: String?, open: String?, primary: Bool) -> some View {
+        let shownLabel = label?.isEmpty == false ? label : nil
+        let shownOpen = open?.isEmpty == false ? open : nil
+        VStack(alignment: .leading, spacing: 6) {
+            if let shownLabel {
+                Text(shownLabel)
+                    .font(.sans(Size.note, .semibold))
+                    .foregroundStyle(look.quiet)
+            }
+            HStack(spacing: 6) {
+                Text(value)
+                    .font(.code)
+                    .foregroundStyle(value.isEmpty ? look.quiet : look.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 8)
+                Button {
+                    guard !value.isEmpty else { return }
+                    UIPasteboard.general.string = value
+                    gateway.toast(.done, "Copied")
+                } label: {
+                    HStack(spacing: 5) {
+                        Icon(name: "copy", size: 13)
+                        Text("Copy")
+                            .font(.sans(Size.note, primary ? .semibold : .medium))
+                    }
+                    .foregroundStyle(primary ? look.ink : look.text)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 34)
+                    .background(primary ? look.text : look.raise, in: RoundedRectangle(cornerRadius: Rounded.control))
+                }
+                .buttonStyle(Press(whenOff: 0.5))
+                .disabled(value.isEmpty)
+                .named("Copy")
+                if let shownOpen,
+                   let url = URL(string: shownOpen),
+                   let scheme = url.scheme?.lowercased(),
+                   scheme == "https" || scheme == "http" {
+                    Button {
+                        openURL(url)
+                    } label: {
+                        Icon(name: "external-link", size: 15)
+                            .foregroundStyle(look.quiet)
+                            .frame(width: 34, height: 34)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(Press(whenOff: 0.5))
+                    .accessibilityLabel("Open")
+                    .named("Open")
+                }
+            }
+            .padding(6)
+            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
         }
     }
 }

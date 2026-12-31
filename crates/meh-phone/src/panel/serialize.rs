@@ -391,8 +391,10 @@ fn keeps_as_text(value: &mut Value) {
     match value {
         Value::Array(all) => all.iter_mut().for_each(keeps_as_text),
         Value::Object(all) => {
+            let is_copy_field = all.get("view").and_then(Value::as_str) == Some("copy_field");
             for (name, its) in all {
                 match name.as_str() {
+                    "open" if is_copy_field => {}
                     "open" | "action" | "destination" if !its.is_null() => {
                         *its = json!(text_of(its))
                     }
@@ -851,5 +853,30 @@ mod tests {
         let zero = &rows["rows"][2]["timing"];
         assert!((zero["left"].as_f64().unwrap() - 0.25).abs() < 1e-6);
         assert_eq!(zero["width"].as_f64().unwrap(), 0.0);
+    }
+
+    #[test]
+    fn copy_field_keeps_open_url_unquoted_and_preserves_button_tones() {
+        let all = view(json!({
+            "view": "column",
+            "children": [
+                {"view": "status", "label": "Public · v2", "tone": "good", "detail": "Data included"},
+                {"view": "notice", "text": "v3 ready", "tone": "warn"},
+                {"view": "copy_field", "value": "https://mehusercontent.com/s/abc", "open": "https://mehusercontent.com/s/abc", "primary": true},
+                {"view": "buttons", "buttons": [
+                    {"label": "Unpublish", "action": {"does": "unpublish"}, "danger": true},
+                    {"label": "New link", "action": {"does": "publish"}, "quiet": true}
+                ]}
+            ]
+        }));
+        let shown = whole(&all);
+        assert_eq!(shown["children"][0]["view"], json!("status"));
+        assert_eq!(shown["children"][1]["view"], json!("notice"));
+        assert_eq!(
+            shown["children"][2]["open"],
+            json!("https://mehusercontent.com/s/abc")
+        );
+        assert_eq!(shown["children"][3]["buttons"][0]["danger"], json!(true));
+        assert_eq!(shown["children"][3]["buttons"][1]["quiet"], json!(true));
     }
 }

@@ -1055,7 +1055,9 @@ private fun ArtifactExtensionDialog(
         }
         Column(Modifier.fillMaxSize().background(look.ink)) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (stepBack != null) {
@@ -1063,16 +1065,17 @@ private fun ArtifactExtensionDialog(
                 }
                 Text(
                     name,
-                    Modifier.weight(1f).padding(horizontal = 8.dp),
-                    style = Type.control,
+                    Modifier.weight(1f).padding(horizontal = 6.dp),
+                    style = Type.heading,
                     color = look.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 TextButton(onClick = onDismiss) {
-                    Text("Close", color = look.quiet)
+                    Text("Close", style = Type.control, color = look.quiet)
                 }
             }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(look.line))
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LooksAt(
                     gateway = gateway,

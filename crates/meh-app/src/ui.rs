@@ -603,7 +603,7 @@ pub fn turning(icon: Svg, colour: Rgba) -> AnyElement {
     motion::turn(icon.text_color(colour)).into_any_element()
 }
 
-const BUTTON_SIDES: f32 = 11.;
+pub(crate) const BUTTON_SIDES: f32 = 11.;
 const BUTTON_EDGE: f32 = 1.;
 const TAG_SIDES: f32 = 7.;
 
@@ -683,6 +683,7 @@ pub(crate) const PRESSED: f32 = 0.7;
 pub enum Weight {
     Main,
     Danger,
+    SubtleDanger,
     Plain,
     Quiet,
 }
@@ -747,6 +748,17 @@ pub fn button_on(
             .text_color(look.ink)
             .font_weight(FontWeight::SEMIBOLD)
             .hover(|style| style.opacity(0.9)),
+        Weight::SubtleDanger => {
+            let tint = Rgba {
+                a: 0.13,
+                ..look.failed
+            };
+            base.ring(look.focus)
+                .px(px(BUTTON_SIDES))
+                .text_color(look.failed)
+                .font_weight(FontWeight::MEDIUM)
+                .hover(move |style| style.bg(tint))
+        }
         Weight::Plain => base
             .ring(look.focus)
             .px(px(BUTTON_SIDES))
@@ -1075,13 +1087,88 @@ pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-pub fn shade(cx: &App) -> Div {
+pub fn shade_colour(cx: &App) -> Rgba {
     let look = look(cx);
-    let colour = match look.dark {
-        true => Hsla::from(look.rail).opacity(0.6),
-        false => Hsla::from(look.text).opacity(0.25),
-    };
-    div().absolute().inset_0().occlude().bg(colour)
+    match look.dark {
+        true => Rgba {
+            a: 0.72,
+            ..look.rail
+        },
+        false => Rgba {
+            a: 0.32,
+            ..look.text
+        },
+    }
+}
+
+pub fn shade_css(cx: &App) -> String {
+    let c = shade_colour(cx);
+    let r = (c.r * 255.).round() as u8;
+    let g = (c.g * 255.).round() as u8;
+    let b = (c.b * 255.).round() as u8;
+    format!("rgba({r}, {g}, {b}, {:.2})", c.a)
+}
+
+pub fn modal_shadow(cx: &App) -> Vec<BoxShadow> {
+    if look(cx).dark {
+        vec![
+            BoxShadow::new(
+                px(0.),
+                px(16.),
+                Rgba {
+                    r: 0.,
+                    g: 0.,
+                    b: 0.,
+                    a: 0.48,
+                }
+                .into(),
+            )
+            .blur_radius(px(40.)),
+            BoxShadow::new(
+                px(0.),
+                px(4.),
+                Rgba {
+                    r: 0.,
+                    g: 0.,
+                    b: 0.,
+                    a: 0.28,
+                }
+                .into(),
+            )
+            .blur_radius(px(12.)),
+        ]
+    } else {
+        vec![
+            BoxShadow::new(
+                px(0.),
+                px(16.),
+                Rgba {
+                    r: 0.,
+                    g: 0.,
+                    b: 0.,
+                    a: 0.16,
+                }
+                .into(),
+            )
+            .blur_radius(px(36.)),
+            BoxShadow::new(
+                px(0.),
+                px(2.),
+                Rgba {
+                    r: 0.,
+                    g: 0.,
+                    b: 0.,
+                    a: 0.08,
+                }
+                .into(),
+            )
+            .blur_radius(px(8.)),
+        ]
+    }
+}
+
+pub fn shade(cx: &App) -> Div {
+    div().absolute().inset_0().occlude().bg(shade_colour(cx))
 }
 
 pub fn markdown(
@@ -1334,6 +1421,7 @@ pub fn working(is: bool, on: Weight, cx: &App) -> Option<AnyElement> {
     let look = look(cx);
     let colour = match on {
         Weight::Main | Weight::Danger => look.ink,
+        Weight::SubtleDanger => look.failed,
         Weight::Plain | Weight::Quiet => look.text,
     };
     let ring = icon("loader-circle").size(px(13.));

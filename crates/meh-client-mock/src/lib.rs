@@ -1673,54 +1673,43 @@ fn mock_artifact_extension_view(
     published: Option<bool>,
     at: Option<&Value>,
 ) -> Looked {
-    use meh_proto::ui::{Around, Button, Choice, Does, View};
+    use meh_proto::ui::{Around, Button, Choice, Tone, View};
     use serde_json::json;
 
     let view = if let Some(included_state) = published {
-        let url = format!("https://mehusercontent.com/a/{artifact}");
+        let url = format!("https://mehusercontent.com/s/{artifact}");
+        let data_label = if included_state {
+            "Data included"
+        } else {
+            "Data excluded"
+        };
         View::Column {
             children: vec![
-                View::Facts {
-                    rows: vec![
-                        ("Status".to_owned(), "Public (v2)".to_owned()),
-                        ("Link".to_owned(), url.clone()),
-                        (
-                            "Data".to_owned(),
-                            if included_state {
-                                "Included".to_owned()
-                            } else {
-                                "Excluded".to_owned()
-                            },
-                        ),
-                        ("Expires".to_owned(), "Jan 29, 2027".to_owned()),
-                    ],
-                    code: vec!["Link".to_owned()],
+                View::Status {
+                    label: "Public · v2".to_owned(),
+                    tone: Some(Tone::Good),
+                    detail: Some(format!("{data_label} · Expires Jan 29, 2027")),
+                },
+                View::CopyField {
+                    value: url.clone(),
+                    label: None,
+                    open: Some(url),
+                    primary: true,
                 },
                 View::Buttons {
                     buttons: vec![
-                        Button {
-                            label: "Copy link".to_owned(),
-                            does: Does::Copy(url.clone()),
-                            primary: true,
-                            confirm: None,
-                            ask: None,
-                        },
-                        Button::link("Open", url),
-                    ],
-                },
-                View::Buttons {
-                    buttons: vec![
+                        Button::new("Unpublish", json!({ "does": "unpublish" }))
+                            .danger()
+                            .confirm("Take down this public link?"),
+                        Button::new(
+                            "New link",
+                            json!({ "does": "publish", "about": { "include_state": included_state } }),
+                        )
+                        .quiet(),
                         Button::new(
                             "Extend 30 days",
                             json!({ "does": "update", "about": { "include_state": included_state } }),
                         ),
-                        Button {
-                            label: "Unpublish".to_owned(),
-                            does: Does::Action(json!({ "does": "unpublish" })),
-                            primary: false,
-                            confirm: Some("Take down this public link?".to_owned()),
-                            ask: None,
-                        },
                     ],
                 },
             ],
@@ -1733,7 +1722,7 @@ fn mock_artifact_extension_view(
         View::Column {
             children: vec![
                 View::Quiet {
-                    text: "Anyone with the secret link on mehusercontent.com can view a static snapshot of this artifact (v2). Links expire after 30 days.".to_owned(),
+                    text: "Anyone with the secret link on mehusercontent.com can view a static snapshot for 30 days.".to_owned(),
                 },
                 View::Pick {
                     label: "Data".to_owned(),
@@ -1754,16 +1743,16 @@ fn mock_artifact_extension_view(
                     detail: None,
                 },
                 View::Buttons {
-                    buttons: vec![Button {
-                        label: "Publish & copy link".to_owned(),
-                        does: Does::Action(json!({
-                            "does": "publish",
-                            "about": { "include_state": include_state }
-                        })),
-                        primary: true,
-                        confirm: None,
-                        ask: None,
-                    }],
+                    buttons: vec![
+                        Button::new(
+                            "Publish publicly",
+                            json!({
+                                "does": "publish",
+                                "about": { "include_state": include_state }
+                            }),
+                        )
+                        .primary(),
+                    ],
                 },
             ],
         }

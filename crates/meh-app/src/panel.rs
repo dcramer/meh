@@ -286,13 +286,15 @@ impl Shell {
 
     pub fn cover_pages(&mut self, cx: &mut Context<Self>) {
         let is_covered = self.covers_pages(KeySource::ExtensionPage, cx);
-        self.html
-            .update(cx, |html, cx| html.set_covered(is_covered, cx));
+        let scrim = (is_covered && self.shades_pages(cx)).then(|| crate::ui::shade_css(cx));
+        self.html.update(cx, |html, cx| {
+            html.set_covered(is_covered, scrim.clone(), cx)
+        });
         for (_, card) in self.cards.iter_mut() {
-            card.set_covered(is_covered, cx);
+            card.set_covered(is_covered, scrim.clone(), cx);
         }
         if let Some((_, card)) = &mut self.standalone_artifact {
-            crate::cards::OpenCard::set_covered(card, is_covered, cx);
+            crate::cards::OpenCard::set_covered(card, is_covered, scrim, cx);
         }
     }
 
@@ -619,10 +621,19 @@ impl Shell {
             CardEvent::Confirm {
                 question,
                 button,
+                danger,
                 reply,
             } => {
                 if let Some(reply) = reply.take() {
-                    confirm_card(self, question.clone(), button.clone(), reply, window, cx);
+                    confirm_card(
+                        self,
+                        question.clone(),
+                        button.clone(),
+                        *danger,
+                        reply,
+                        window,
+                        cx,
+                    );
                 }
             }
             CardEvent::FocusMain => self.focus_main(window, cx),
@@ -1756,6 +1767,7 @@ pub(crate) fn confirm_card(
     shell: &mut Shell,
     question: String,
     button: String,
+    danger: bool,
     reply: tokio::sync::oneshot::Sender<()>,
     window: &mut Window,
     cx: &mut Context<Shell>,
@@ -1766,7 +1778,11 @@ pub(crate) fn confirm_card(
             let _ = reply.send(());
         }
     });
-    shell.confirm(question, "", &button, run, window, cx);
+    if danger {
+        shell.confirm_removal(question, "", vec![], &button, run, window, cx);
+    } else {
+        shell.confirm(question, "", &button, run, window, cx);
+    }
 }
 
 impl Shell {

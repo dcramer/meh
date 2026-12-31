@@ -13,7 +13,7 @@ test("unpublished artifact shows publish button and live-API warning", async () 
       state: { items: [1, 2, 3] },
     },
   });
-  assert.match(view.text, /Publish & copy link/);
+  assert.match(view.text, /Publish publicly/);
   assert.match(view.text, /meh\.devices/);
   assert.match(view.text, /Include current data/);
 });
@@ -39,13 +39,13 @@ test("publish action uploads gzipped bundle, saves record, and copies link", asy
     },
   });
 
-  const after = await view.click("Publish & copy link");
+  const after = await view.click("Publish publicly");
   assert.equal(after.effects.http?.length, 1);
   assert.equal(after.effects.http?.[0]?.method, "POST");
   assert.equal(after.effects.http?.[0]?.compress, "gzip");
   assert.deepEqual(after.effects.copied, ["https://mehusercontent.com/s/abc123def456ghi789jkl01"]);
-  assert.match(after.text, /Public \(v1\)/);
-  assert.match(after.text, /Copy link/);
+  assert.match(after.text, /Public · v1/);
+  assert.match(after.text, /https:\/\/mehusercontent\.com\/s\/abc123def456ghi789jkl01 \[Copy\] \[Open\]/);
 });
 
 test("glance flags outdated version and update action puts in place", async () => {
@@ -79,12 +79,14 @@ test("glance flags outdated version and update action puts in place", async () =
       },
     },
   });
-  assert.match(view.text, /Update link to v2/);
+  assert.match(view.text, /Outdated · v1/);
+  assert.match(view.text, /v2 ready · published link is v1/);
+  assert.match(view.text, /\[Update link\]/);
 
-  const after = await view.click("Update link to v2");
+  const after = await view.click("Update link");
   assert.equal(after.effects.http?.[0]?.method, "PUT");
   assert.equal(after.effects.http?.[0]?.headers?.Authorization, "Bearer v1.secret-manage-token");
-  assert.match(after.text, /Public \(v2\)/);
+  assert.match(after.text, /Public · v2/);
 });
 
 test("unpublish deletes remote blob and clears saved record", async () => {
@@ -115,5 +117,5 @@ test("unpublish deletes remote blob and clears saved record", async () => {
 
   const after = await view.click("Unpublish");
   assert.equal(after.effects.http?.[0]?.method, "DELETE");
-  assert.match(after.text, /Publish & copy link/);
+  assert.match(after.text, /Publish publicly/);
 });

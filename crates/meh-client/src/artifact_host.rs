@@ -183,6 +183,7 @@ pub struct ArtifactHost<V> {
     is_ready: bool,
     paused: bool,
     is_covered: bool,
+    cover_scrim: Option<String>,
     look: Option<ThemePalette>,
     look_dirty: bool,
     pending_look_dirty: bool,
@@ -210,6 +211,7 @@ impl<V: View> ArtifactHost<V> {
             is_ready: false,
             paused: false,
             is_covered: false,
+            cover_scrim: None,
             look: None,
             look_dirty: false,
             pending_look_dirty: false,
@@ -320,9 +322,15 @@ impl<V: View> ArtifactHost<V> {
     }
 
     pub fn set_covered(&mut self, is_covered: bool) {
-        if self.is_covered != is_covered {
+        self.set_covered_with_scrim(is_covered, None);
+    }
+
+    pub fn set_covered_with_scrim(&mut self, is_covered: bool, scrim: Option<String>) {
+        let scrim = is_covered.then_some(scrim).flatten();
+        if self.is_covered != is_covered || self.cover_scrim != scrim {
             self.is_covered = is_covered;
-            self.send(&FrameCommand::SetCovered { is_covered });
+            self.cover_scrim = scrim.clone();
+            self.send(&FrameCommand::SetCovered { is_covered, scrim });
         }
     }
 
@@ -663,7 +671,10 @@ impl<V: View> ArtifactHost<V> {
             });
             self.send_theme();
             if self.is_covered {
-                self.send(&FrameCommand::SetCovered { is_covered: true });
+                self.send(&FrameCommand::SetCovered {
+                    is_covered: true,
+                    scrim: self.cover_scrim.clone(),
+                });
             }
             self.load();
             return None;
@@ -1885,7 +1896,19 @@ mod tests {
         );
         assert_eq!(host.displayed_version(), Some(1));
 
-        host.set_covered(true);
+        host.view().ran.borrow_mut().clear();
+        host.set_covered_with_scrim(true, Some("rgba(12, 13, 14, 0.72)".into()));
+        {
+            let ran = host.view().ran.borrow();
+            assert!(
+                ran.iter().any(|js| {
+                    js.contains("\"type\":\"set_covered\"")
+                        && js.contains("\"is_covered\":true")
+                        && js.contains("\"scrim\":\"rgba(12, 13, 14, 0.72)\"")
+                }),
+                "expected set_covered with scrim, got {ran:?}"
+            );
+        }
         host.handle_message(&json!({
             "token": token,
             "type": "message",
@@ -1897,7 +1920,19 @@ mod tests {
             host.view_state.as_ref().map(|(_, _, v)| v.clone()),
             Some(json!({"tab": "map"}))
         );
+        host.view().ran.borrow_mut().clear();
         host.set_covered(false);
+        {
+            let ran = host.view().ran.borrow();
+            assert!(
+                ran.iter().any(|js| {
+                    js.contains("\"type\":\"set_covered\"")
+                        && js.contains("\"is_covered\":false")
+                        && !js.contains("\"scrim\"")
+                }),
+                "expected set_covered false without scrim, got {ran:?}"
+            );
+        }
 
         let link_action = host.handle_message(&json!({
             "token": token,

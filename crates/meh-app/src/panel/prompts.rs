@@ -20,6 +20,7 @@ pub(crate) struct Typed {
     pub(crate) initial: String,
     pub(crate) button: String,
     is_main: bool,
+    pub(crate) danger: bool,
     is_sent_from_inside: bool,
     pub(crate) confirm: Option<String>,
     pub(crate) sends: Sends,
@@ -63,6 +64,7 @@ impl Typed {
             initial: String::new(),
             button: button.to_owned(),
             is_main: false,
+            danger: false,
             is_sent_from_inside: false,
             confirm: None,
             sends: Sends::ItsText(action.clone()),
@@ -86,6 +88,7 @@ impl Typed {
             initial: initial.clone(),
             button: button.label.clone(),
             is_main: button.primary,
+            danger: button.danger,
             is_sent_from_inside: false,
             confirm: button.confirm.clone(),
             sends: Sends::TextAnd(action.clone()),
@@ -215,13 +218,22 @@ impl Shell {
             }
             shell.acts(action.clone(), None, &clicked, window, cx);
         };
-        self.once_sure(typed.confirm.as_deref(), &typed.button, sends, window, cx);
+        self.once_sure(
+            typed.confirm.as_deref(),
+            typed.danger,
+            &typed.button,
+            sends,
+            window,
+            cx,
+        );
     }
 
+    #[expect(clippy::too_many_arguments, reason = "action confirmation context")]
     pub(super) fn acts_once_sure(
         &mut self,
         action: Value,
         confirm: Option<&str>,
+        danger: bool,
         button: &str,
         clicked: &Clicked,
         window: &mut Window,
@@ -231,18 +243,30 @@ impl Shell {
         let acts = move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             shell.acts(action.clone(), None, &clicked, window, cx);
         };
-        self.once_sure(confirm, button, acts, window, cx);
+        self.once_sure(confirm, danger, button, acts, window, cx);
     }
 
     fn once_sure(
         &mut self,
         confirm: Option<&str>,
+        danger: bool,
         button: &str,
         run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match confirm {
+            Some(question) if danger => {
+                self.confirm_removal(
+                    question.to_owned(),
+                    "",
+                    vec![],
+                    button,
+                    then(run),
+                    window,
+                    cx,
+                );
+            }
             Some(question) => {
                 self.confirm(question.to_owned(), "", button, then(run), window, cx);
             }

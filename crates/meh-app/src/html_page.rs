@@ -309,8 +309,10 @@ impl HtmlView {
         });
     }
 
-    pub fn set_covered(&self, is_covered: bool, cx: &mut Context<Self>) {
-        self.with_host(cx, |host| host.set_covered(is_covered));
+    pub fn set_covered(&self, is_covered: bool, scrim: Option<String>, cx: &mut Context<Self>) {
+        self.with_host(cx, |host| {
+            host.set_covered_with_scrim(is_covered, scrim.clone())
+        });
     }
 
     pub fn pause(&mut self, cx: &mut Context<Self>) {

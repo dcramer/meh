@@ -904,6 +904,8 @@ struct ArtifactPage: View {
             ArtifactExtensionSheet(artifactId: artifactId, item: item) {
                 openExtension = nil
             }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .onAppear { gateway.artifact.open(thread: thread, artifact: artifactId) }
         .onDisappear { gateway.artifact.closePanel() }

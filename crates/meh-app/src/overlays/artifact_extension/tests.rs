@@ -112,7 +112,7 @@ fn artifact_extension_modal_occludes_webviews_runs_actions_and_dismisses() {
         until(cx, "unpublished share view", |cx| {
             let view = loaded_view(shell.read(cx))?;
             format!("{view:?}")
-                .contains("Publish & copy link")
+                .contains("Publish publicly")
                 .then_some(())
         })
         .await;
@@ -198,7 +198,8 @@ fn artifact_extension_modal_occludes_webviews_runs_actions_and_dismisses() {
             shell.run_artifact_extension_action(
                 json!({ "does": "publish", "about": { "include_state": true } }),
                 None,
-                "Publish & copy link".to_owned(),
+                false,
+                "Publish publicly".to_owned(),
                 seen,
                 window,
                 cx,
@@ -206,7 +207,7 @@ fn artifact_extension_modal_occludes_webviews_runs_actions_and_dismisses() {
         });
         until(cx, "published share view", |cx| {
             let view = loaded_view(shell.read(cx))?;
-            format!("{view:?}").contains("Copy link").then_some(())
+            format!("{view:?}").contains("CopyField").then_some(())
         })
         .await;
         draws(2, window, cx).await;
@@ -216,14 +217,15 @@ fn artifact_extension_modal_occludes_webviews_runs_actions_and_dismisses() {
             shell.run_artifact_extension_action(
                 json!({ "does": "unpublish" }),
                 Some("Take down this public link?".to_owned()),
+                true,
                 "Unpublish".to_owned(),
                 seen,
                 window,
                 cx,
             );
             assert!(
-                matches!(shell.over, Some(Overlay::Dialog(_))),
-                "confirm dialog should open in overlay stack above modal"
+                matches!(shell.over, Some(Overlay::Dialog(ref d)) if d.removes),
+                "destructive confirm dialog should open with removal styling in overlay stack above modal"
             );
             assert!(
                 shell.has_artifact_extension_dialog(),
@@ -245,6 +247,7 @@ fn artifact_extension_modal_occludes_webviews_runs_actions_and_dismisses() {
             shell.run_artifact_extension_action(
                 json!({ "does": "unpublish" }),
                 Some("Take down this public link?".to_owned()),
+                true,
                 "Unpublish".to_owned(),
                 seen,
                 window,
@@ -255,7 +258,7 @@ fn artifact_extension_modal_occludes_webviews_runs_actions_and_dismisses() {
         until(cx, "unpublished view after unpublish", |cx| {
             let view = loaded_view(shell.read(cx))?;
             format!("{view:?}")
-                .contains("Publish & copy link")
+                .contains("Publish publicly")
                 .then_some(())
         })
         .await;
@@ -341,6 +344,7 @@ fn artifact_extension_modal_occludes_webviews_runs_actions_and_dismisses() {
             shell.run_artifact_extension_action(
                 json!({ "does": "unpublish" }),
                 Some("Take down this public link?".to_owned()),
+                true,
                 "Unpublish".to_owned(),
                 seen,
                 window,

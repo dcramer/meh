@@ -83,6 +83,7 @@ pub(crate) trait ViewHost {
         &self,
         action: Value,
         confirm: Option<String>,
+        danger: bool,
         label: String,
         clicked: Clicked,
     ) -> ClickFn;
@@ -267,6 +268,7 @@ impl ViewHost for ShellViewHost<'_> {
         &self,
         action: Value,
         confirm: Option<String>,
+        danger: bool,
         label: String,
         clicked: Clicked,
     ) -> ClickFn {
@@ -278,6 +280,7 @@ impl ViewHost for ShellViewHost<'_> {
                     shell.acts_once_sure(
                         action.clone(),
                         confirm.as_deref(),
+                        danger,
                         &label,
                         &clicked,
                         window,

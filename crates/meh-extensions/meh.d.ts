@@ -245,6 +245,9 @@ declare module "meh" {
     heading(text: string): View;
     text(text: string): View;
     quiet(text: string): View;
+    status(label: string, more?: { tone?: Tone; detail?: string }): View;
+    notice(text: string, more?: { tone?: Tone; title?: string }): View;
+    copy_field(value: string, more?: { label?: string; open?: string; primary?: boolean }): View;
     markdown(text: string | null | undefined): View;
     facts(facts: Record<string, string>, more?: { code?: string[] }): View;
     rows<At>(rows: Row<At>[], more?: { find?: string; total_ms?: number }): View;
@@ -263,8 +266,8 @@ declare module "meh" {
     nothing(title: string, text?: string): View;
     pick(label: string, choices: Choice<Plain>[], more?: { chosen?: Plain; does?: string; none?: string; create?: Choice<Plain>; detail?: string }): View;
     buttons(...buttons: Many<Button>[]): View;
-    button(label: string, does: string, more?: { about?: Plain; primary?: boolean; confirm?: string; ask?: undefined }): Button;
-    button(label: string, does: string, more?: { about?: Plain; primary?: boolean; confirm?: string; ask?: Asks }): AskingButton;
+    button(label: string, does: string, more?: { about?: Plain; primary?: boolean; danger?: boolean; quiet?: boolean; confirm?: string; ask?: undefined }): Button;
+    button(label: string, does: string, more?: { about?: Plain; primary?: boolean; danger?: boolean; quiet?: boolean; confirm?: string; ask?: Asks }): AskingButton;
     link(label: string, url: string): Button;
     copy(label: string, text: string, more?: { primary?: boolean }): Button;
     prompt(label: string, text: string, more?: { source?: string; primary?: boolean }): Button;

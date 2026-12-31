@@ -12,6 +12,60 @@ impl View {
             Self::Column { children } => lines(children.iter().map(Self::to_plain_text)),
             Self::Heading { text } => format!("\n## {text}"),
             Self::Text { text } | Self::Quiet { text } | Self::Markdown { text } => text.clone(),
+            Self::Status {
+                label,
+                tone: its_tone,
+                detail,
+            } => {
+                let about = [
+                    its_tone.map(tone).unwrap_or_default().to_owned(),
+                    detail.clone().unwrap_or_default(),
+                ];
+                beside(label, &about)
+            }
+            Self::Notice {
+                text,
+                tone: its_tone,
+                title,
+            } => {
+                let head = title.as_deref().unwrap_or_default();
+                let tone_str = its_tone.map(tone).filter(|t| !t.is_empty());
+                if head.is_empty() {
+                    if text.is_empty() {
+                        return String::new();
+                    }
+                    return match tone_str {
+                        Some(t) => format!("({t}) {text}"),
+                        None => text.clone(),
+                    };
+                }
+                let first = match tone_str {
+                    Some(t) => format!("{head} ({t})"),
+                    None => head.to_owned(),
+                };
+                lines([first, text.clone()])
+            }
+            Self::CopyField {
+                value, label, open, ..
+            } => {
+                let mut parts = Vec::new();
+                if let Some(label) = label.as_deref().filter(|s| !s.is_empty()) {
+                    if value.is_empty() {
+                        parts.push(label.to_owned());
+                    } else {
+                        parts.push(format!("{label}: {value}"));
+                    }
+                } else if !value.is_empty() {
+                    parts.push(value.clone());
+                }
+                if !value.is_empty() {
+                    parts.push("[Copy]".to_owned());
+                }
+                if open.as_deref().is_some_and(|u| !u.is_empty()) {
+                    parts.push("[Open]".to_owned());
+                }
+                parts.join(" ")
+            }
             Self::Facts { rows, .. } => {
                 lines(rows.iter().map(|(name, value)| format!("{name}: {value}")))
             }
@@ -397,6 +451,36 @@ mod tests {
         assert_eq!(
             words(waterfall),
             "- db.query (SELECT 1, 120 ms at +10 ms of 500 ms)"
+        );
+    }
+
+    #[test]
+    fn status_notice_and_copy_field_render_clean_plain_text() {
+        assert_eq!(
+            words(
+                json!({"view": "status", "label": "Public · v2", "tone": "good", "detail": "Expires Jan 30"})
+            ),
+            "Public · v2 (good, Expires Jan 30)"
+        );
+        assert_eq!(
+            words(json!({"view": "notice", "text": "", "tone": "warn"})),
+            ""
+        );
+        assert_eq!(
+            words(
+                json!({"view": "notice", "title": "Outdated", "text": "v3 ready", "tone": "warn"})
+            ),
+            "Outdated (warn)\nv3 ready"
+        );
+        assert_eq!(
+            words(json!({"view": "copy_field", "label": "Link", "value": ""})),
+            "Link"
+        );
+        assert_eq!(
+            words(
+                json!({"view": "copy_field", "value": "https://a.dev/s/1", "open": "https://a.dev/s/1"})
+            ),
+            "https://a.dev/s/1 [Copy] [Open]"
         );
     }
 }

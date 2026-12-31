@@ -102,7 +102,7 @@ private extension PanelButton {
         guard let action, typed?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != true else { return }
         let click = on.click(action, typed: typed)
         if let confirm {
-            on.asks(PanelQuestion(words: confirm, button: label, click: click, taken: taken, failed: failed))
+            on.asks(PanelQuestion(words: confirm, button: label, danger: danger, click: click, taken: taken, failed: failed))
         } else {
             click.goes(through: gateway, taken: taken, failed: failed)
         }
@@ -117,14 +117,50 @@ struct PanelButtonView: View {
     var taken: @MainActor () -> Void = {}
     var failed: (@MainActor (String) -> Void)? = nil
     @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
     @Environment(\.openURL) private var openURL
 
     private var isLocal: Bool { button.link != nil || button.copy != nil || button.prompt != nil || button.destination != nil }
 
     var body: some View {
-        PlainButton(words: button.label, isMain: button.primary, isWide: isWide, action: press)
-            .disabled(!isLocal && gateway.looks.clicking == on.place)
-            .allowsHitTesting(isLocal || !on.waits)
+        Button(action: press) {
+            Text(button.label)
+                .multilineTextAlignment(.center)
+                .lineLimitIfUsual()
+                .font(.sans(Size.control, fontWeight))
+                .foregroundStyle(foreground)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: isWide ? .infinity : nil)
+                .holdsText()
+                .background(background, in: RoundedRectangle(cornerRadius: Rounded.control))
+        }
+        .buttonStyle(Press(whenOff: 0.5))
+        .named(button.label)
+        .disabled(!isLocal && gateway.looks.clicking == on.place)
+        .allowsHitTesting(isLocal || !on.waits)
+    }
+
+    private var fontWeight: Font.Weight {
+        if button.primary { return isWide ? .semibold : .medium }
+        if button.danger { return .medium }
+        return .regular
+    }
+
+    private var foreground: Color {
+        if button.danger && button.primary { return look.ink }
+        if button.danger { return look.failed }
+        if button.primary { return look.ink }
+        if button.quiet { return look.quiet }
+        return look.text
+    }
+
+    private var background: Color {
+        if button.danger && button.primary { return look.failed }
+        if button.danger && button.quiet { return .clear }
+        if button.danger { return look.failed.opacity(0.11) }
+        if button.primary { return look.text }
+        if button.quiet { return .clear }
+        return look.raise2
     }
 
     private func press() {
@@ -151,7 +187,9 @@ struct AsksPanelQuestion: ViewModifier {
         let isAsking = Binding(get: { question != nil }, set: { if !$0 { question = nil } })
         content
             .alert(question?.words ?? "", isPresented: isAsking, presenting: question) { asked in
-                Button(asked.button) { asked.click.goes(through: gateway, taken: asked.taken, failed: asked.failed) }
+                Button(asked.button, role: asked.danger ? .destructive : nil) {
+                    asked.click.goes(through: gateway, taken: asked.taken, failed: asked.failed)
+                }
                 Button("Cancel", role: .cancel) {}
             }
     }

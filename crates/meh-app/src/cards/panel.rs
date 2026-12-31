@@ -775,6 +775,7 @@ impl PanelView {
                 let confirm = CardEvent::Confirm {
                     question,
                     button: CONTINUE.to_owned(),
+                    danger: false,
                     reply: RefCell::new(Some(sure)),
                 };
                 emit_from_page(frame.clone(), request, confirm, cx);
@@ -976,6 +977,7 @@ impl PanelView {
         cx.emit(CardEvent::Confirm {
             question,
             button: act.button,
+            danger: act.danger,
             reply: RefCell::new(Some(sure)),
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -1034,6 +1036,7 @@ impl PanelView {
                     action,
                     said,
                     confirm: None,
+                    danger: typed.danger,
                     button: typed.button.clone(),
                     clicked,
                 },
@@ -1046,6 +1049,7 @@ impl PanelView {
         cx.emit(CardEvent::Confirm {
             question: confirm,
             button: typed.button.clone(),
+            danger: typed.danger,
             reply: RefCell::new(Some(sure)),
         });
         let thread = self.thread;
@@ -1237,6 +1241,7 @@ struct PanelAct {
     action: Value,
     said: Option<Posted>,
     confirm: Option<String>,
+    danger: bool,
     button: String,
     clicked: Clicked,
 }
@@ -1375,6 +1380,7 @@ impl ViewHost for PanelViewHost<'_> {
         &self,
         action: Value,
         confirm: Option<String>,
+        danger: bool,
         label: String,
         clicked: Clicked,
     ) -> ClickFn {
@@ -1388,6 +1394,7 @@ impl ViewHost for PanelViewHost<'_> {
                             action: action.clone(),
                             said: None,
                             confirm: confirm.clone(),
+                            danger,
                             button: label.clone(),
                             clicked: clicked.clone(),
                         },
@@ -1439,6 +1446,7 @@ impl ViewHost for PanelViewHost<'_> {
                                                 action,
                                                 said: None,
                                                 confirm: None,
+                                                danger: false,
                                                 button: String::new(),
                                                 clicked,
                                             },
@@ -1859,10 +1867,10 @@ impl OpenCard for PanelCard {
         })
     }
 
-    fn set_covered(&mut self, is_covered: bool, cx: &mut App) {
+    fn set_covered(&mut self, is_covered: bool, scrim: Option<String>, cx: &mut App) {
         if let Some((html, _)) = &self.entity.read(cx).html {
             let html = html.clone();
-            html.update(cx, |html, cx| html.set_covered(is_covered, cx));
+            html.update(cx, |html, cx| html.set_covered(is_covered, scrim, cx));
         }
     }
 

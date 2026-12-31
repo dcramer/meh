@@ -139,7 +139,7 @@ async function detectLiveWarnings(artifact: Artifact): Promise<string[]> {
   }
   if (found.size === 0) return [];
   return [
-    `Uses live Meh APIs (${Array.from(found).sort().join(", ")}) which are unavailable in public snapshots.`,
+    `Uses live meh APIs (${Array.from(found).sort().join(", ")}) which aren't available in public snapshots.`,
   ];
 }
 
@@ -161,52 +161,52 @@ const artifactPanel: ArtifactPanel<At> = {
     if (active) {
       const outdated = isOutdated(artifact, active);
       const versionChanged = artifact.version !== active.published_version;
+      const dataLabel = active.included_state ? "Data included" : "Data excluded";
+      const detail = `${dataLabel} · Expires ${formatDate(active.expires_at_ms)}`;
       const status = outdated
-        ? versionChanged
-          ? `v${active.published_version} (v${artifact.version} has unpublished changes)`
-          : `v${active.published_version} (unpublished data changes)`
-        : `Public (v${active.published_version})`;
-      const facts: Record<string, string> = {
-        Status: status,
-        Link: active.url,
-        Data: active.included_state ? "Included" : "Excluded",
-        Expires: formatDate(active.expires_at_ms),
-      };
-      const updateLabel = versionChanged ? `Update link to v${artifact.version}` : "Update link";
-      const primaryRow = outdated
+        ? ui.status(`Outdated · v${active.published_version}`, { tone: "warn", detail })
+        : ui.status(`Public · v${active.published_version}`, { tone: "good", detail });
+      const linkBar = ui.copy_field(active.url, {
+        open: active.url,
+        primary: !outdated,
+      });
+      const outdatedNotice = outdated
+        ? ui.notice(
+            versionChanged
+              ? `v${artifact.version} ready · published link is v${active.published_version}`
+              : `Saved data changed · published link is v${active.published_version}`,
+            { tone: "warn" },
+          )
+        : null;
+      const footer = outdated
         ? ui.buttons(
-            ui.button(updateLabel, "update", {
+            ui.button("Unpublish", "unpublish", {
+              danger: true,
+              confirm: "Take down this public link? Changes propagate within about a minute.",
+            }),
+            ui.button("New link", "publish", {
+              about: { include_state: active.included_state },
+              quiet: true,
+            }),
+            ui.button("Update link", "update", {
               about: { include_state: active.included_state },
               primary: true,
             }),
-            ui.copy("Copy link", active.url),
-            ui.link("Open", active.url),
           )
         : ui.buttons(
-            ui.copy("Copy link", active.url, { primary: true }),
-            ui.link("Open", active.url),
-          );
-      const secondaryRow = outdated
-        ? ui.buttons(
-            ui.button("Publish as new link", "publish", {
-              about: { include_state: active.included_state },
-            }),
             ui.button("Unpublish", "unpublish", {
+              danger: true,
               confirm: "Take down this public link? Changes propagate within about a minute.",
             }),
-          )
-        : ui.buttons(
+            ui.button("New link", "publish", {
+              about: { include_state: active.included_state },
+              quiet: true,
+            }),
             ui.button("Extend 30 days", "update", {
               about: { include_state: active.included_state },
             }),
-            ui.button("Publish as new link", "publish", {
-              about: { include_state: active.included_state },
-            }),
-            ui.button("Unpublish", "unpublish", {
-              confirm: "Take down this public link? Changes propagate within about a minute.",
-            }),
           );
-      return ui.column(ui.facts(facts, { code: ["Link"] }), primaryRow, secondaryRow);
+      return ui.column(status, linkBar, outdatedNotice, footer);
     }
 
     const includeState = typeof at?.include_state === "boolean" ? at.include_state : true;
@@ -217,9 +217,9 @@ const artifactPanel: ArtifactPanel<At> = {
 
     return ui.column(
       ui.quiet(
-        `Anyone with the secret link on ${host} can view a static snapshot of this artifact (v${artifact.version}). Links expire after 30 days.`,
+        `Anyone with the secret link on ${host} can view a static snapshot for 30 days.`,
       ),
-      warnings.length > 0 ? ui.quiet(`Note: ${warnings.join(" ")}`) : null,
+      warnings.length > 0 ? ui.notice(warnings.join(" "), { tone: "warn" }) : null,
       hasState
         ? ui.pick(
             "Data",
@@ -231,7 +231,7 @@ const artifactPanel: ArtifactPanel<At> = {
           )
         : null,
       ui.buttons(
-        ui.button("Publish & copy link", "publish", {
+        ui.button("Publish publicly", "publish", {
           about: { include_state: includeState },
           primary: true,
         }),

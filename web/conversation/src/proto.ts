@@ -244,7 +244,7 @@ export type FrameCommand =
   | { "type": "set_theme", theme: Theme, background: string }
   | { "type": "load", document: number, url: string, title: string, swap: boolean, allow_forms?: boolean }
   | { "type": "post", document: number, message: string }
-  | { "type": "set_covered", is_covered: boolean }
+  | { "type": "set_covered", is_covered: boolean, scrim?: string }
   | { "type": "focus" };
 
 export type FrameEvent =

@@ -72,6 +72,26 @@ pub(crate) fn render_view<H: ViewHost>(
         View::Quiet { text } => ui::quiet(text.clone(), cx)
             .line_height(relative(1.5))
             .into_any_element(),
+        View::Status {
+            label,
+            tone,
+            detail,
+        } => render_status(label, *tone, detail.as_deref(), cx),
+        View::Notice { text, tone, title } => render_notice(text, *tone, title.as_deref(), cx),
+        View::CopyField {
+            value,
+            label,
+            open,
+            primary,
+        } => render_copy_field(
+            host,
+            value,
+            label.as_deref(),
+            open.as_deref(),
+            *primary,
+            &key,
+            cx,
+        ),
         View::Facts { rows, code } => div()
             .flex()
             .flex_col()
@@ -259,8 +279,14 @@ pub(crate) fn render_view_button<H: ViewHost>(
     key: String,
     cx: &App,
 ) -> Stateful<Div> {
-    let weight = if button.primary {
+    let weight = if button.danger && button.primary {
+        Weight::Danger
+    } else if button.danger {
+        Weight::SubtleDanger
+    } else if button.primary {
         Weight::Main
+    } else if button.quiet {
+        Weight::Quiet
     } else {
         Weight::Plain
     };
@@ -274,22 +300,268 @@ pub(crate) fn render_view_button<H: ViewHost>(
         Does::Action(action) => host.on_act(
             action.clone(),
             button.confirm.clone(),
+            button.danger,
             button.label.clone(),
             clicked,
         ),
         Does::Unknown => Box::new(|_: &ClickEvent, _: &mut Window, _: &mut App| {}),
     };
+    let quiet_text = look(cx).quiet;
     ui::button(
         SharedString::from(format!("does-{key}")),
         button.label.clone(),
         weight,
         cx,
     )
+    .when(button.quiet && !button.primary && !button.danger, |btn| {
+        btn.text_color(quiet_text)
+    })
     .min_w_0()
     .max_w_full()
     .children(ui_inspector::room(button.label.clone().into()))
     .when(waits, |button| button.opacity(0.6))
     .on_click(move |event, window, cx| click(event, window, cx))
+}
+
+fn render_status(label: &str, tone: Option<Tone>, detail: Option<&str>, cx: &App) -> AnyElement {
+    let detail = detail.filter(|s| !s.is_empty());
+    if label.is_empty() && detail.is_none() {
+        return div().into_any_element();
+    }
+    let look = look(cx);
+    let known_tone = tone.filter(|t| *t != Tone::Unknown);
+    let pill = (!label.is_empty()).then(|| {
+        let bg = match known_tone {
+            Some(t) => look
+                .ink
+                .blend(charts::tone_colour(t, &look).opacity(if look.dark { 0.16 } else { 0.11 })),
+            None => look.raise,
+        };
+        let fg = if known_tone.is_some() {
+            look.text
+        } else {
+            look.quiet
+        };
+        div()
+            .flex()
+            .flex_none()
+            .min_w_0()
+            .max_w_full()
+            .items_center()
+            .gap(px(6.))
+            .h(px(22.))
+            .px(px(9.))
+            .rounded_full()
+            .bg(bg)
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(fg)
+            .children(tone_dot(tone, &look))
+            .child(div().min_w_0().truncate().child(label.to_owned()))
+    });
+    let detail_el = detail.map(|text| {
+        div()
+            .min_w_0()
+            .text_size(px(12.5))
+            .line_height(px(18.))
+            .text_color(look.quiet)
+            .child(text.to_owned())
+    });
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(10.))
+        .children(pill)
+        .children(detail_el)
+        .into_any_element()
+}
+
+fn render_notice(text: &str, tone: Option<Tone>, title: Option<&str>, cx: &App) -> AnyElement {
+    let title = title.filter(|s| !s.is_empty());
+    if text.is_empty() && title.is_none() {
+        return div().into_any_element();
+    }
+    let look = look(cx);
+    let alpha = if look.dark { 0.13 } else { 0.10 };
+    let (bg, icon_name, icon_colour) = match tone.filter(|t| *t != Tone::Unknown) {
+        Some(Tone::Warn) => (
+            look.ink.blend(look.needs_you.opacity(alpha)),
+            meh_client::icons::WARNING,
+            look.needs_you,
+        ),
+        Some(Tone::Bad) => (
+            look.ink.blend(look.failed.opacity(alpha)),
+            "circle-alert",
+            look.failed,
+        ),
+        Some(Tone::Good) => (
+            look.ink.blend(look.added.opacity(alpha)),
+            "circle-check",
+            look.added,
+        ),
+        None | Some(Tone::Unknown) => (look.raise, "info", look.quiet),
+    };
+    let text_colour = if title.is_some() {
+        look.quiet
+    } else {
+        look.text
+    };
+    div()
+        .flex()
+        .items_start()
+        .gap(px(9.))
+        .px(px(12.))
+        .py(px(9.))
+        .rounded(px(8.))
+        .bg(bg)
+        .child(
+            div()
+                .flex_none()
+                .pt(px(2.))
+                .child(ui::icon(icon_name).size(px(14.)).text_color(icon_colour)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .flex_col()
+                .gap(px(2.))
+                .children(title.map(|t| {
+                    div()
+                        .text_size(px(12.5))
+                        .line_height(px(18.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(look.text)
+                        .child(t.to_owned())
+                }))
+                .when(!text.is_empty(), |col| {
+                    col.child(
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(18.))
+                            .text_color(text_colour)
+                            .child(text.to_owned()),
+                    )
+                }),
+        )
+        .into_any_element()
+}
+
+fn render_copy_field<H: ViewHost>(
+    host: &H,
+    value: &str,
+    label: Option<&str>,
+    open: Option<&str>,
+    primary: bool,
+    key: &str,
+    cx: &App,
+) -> AnyElement {
+    let look = look(cx);
+    let holes = host.holes();
+    let label = label.filter(|s| !s.is_empty());
+    let open = open.filter(|s| {
+        let lower = s.to_ascii_lowercase();
+        lower.starts_with("https://") || lower.starts_with("http://")
+    });
+    let has_value = !value.is_empty();
+    let copy_click = host.on_copy(value.to_owned());
+    let copy_fg = if primary { look.ink } else { look.text };
+    let copy_bg = if primary {
+        look.text
+    } else {
+        crate::theme::button_ground(&look)
+    };
+    let copy_hover_bg = crate::theme::button_pointed_at(&look);
+    let copy_btn = div()
+        .id(SharedString::from(format!("copy-field-copy-{key}")))
+        .role(Role::Button)
+        .named("Copy")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(5.))
+        .h(px(28.))
+        .px(px(10.))
+        .rounded(px(6.))
+        .text_size(px(13.))
+        .bg(copy_bg)
+        .text_color(copy_fg)
+        .font_weight(if primary {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .when(has_value, |btn| {
+            btn.tab_index(0)
+                .cursor_pointer()
+                .active(|style| style.opacity(ui::PRESSED))
+                .when(primary, |btn| {
+                    btn.ring_outside(&look).hover(|style| style.opacity(0.9))
+                })
+                .when(!primary, |btn| {
+                    btn.ring(look.focus)
+                        .hover(move |style| style.bg(copy_hover_bg))
+                })
+                .on_click(move |event, window, cx| copy_click(event, window, cx))
+        })
+        .when(!has_value, |btn| {
+            btn.opacity(0.45).children(ui_inspector::off(true))
+        })
+        .child(ui::icon("copy").size(px(13.)).text_color(copy_fg))
+        .child("Copy");
+
+    let open_btn = open.map(|url| {
+        let open_click = host.on_open_link(url.to_owned());
+        ui::icon_button(
+            SharedString::from(format!("copy-field-open-{key}")),
+            "external-link",
+            "Open",
+            &holes,
+            cx,
+        )
+        .on_click(move |event, window, cx| open_click(event, window, cx))
+    });
+
+    let value_el = div()
+        .id(SharedString::from(format!("copy-field-value-{key}")))
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .font_family(crate::theme::MONO)
+        .text_size(px(12.5))
+        .line_height(px(20.))
+        .text_color(if has_value { look.text } else { look.quiet })
+        .when(has_value, |el| {
+            el.tooltip(ui::tip(value.to_owned(), &holes))
+        })
+        .child(value.to_owned());
+
+    let well = div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .pl(px(12.))
+        .pr(px(5.))
+        .py(px(5.))
+        .rounded(px(8.))
+        .bg(look.raise_2)
+        .child(value_el)
+        .child(copy_btn)
+        .children(open_btn);
+
+    match label {
+        Some(label) => div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(ui::label(label.to_owned(), cx))
+            .child(well)
+            .into_any_element(),
+        None => well.into_any_element(),
+    }
 }
 
 fn render_as_a_row<H: ViewHost>(

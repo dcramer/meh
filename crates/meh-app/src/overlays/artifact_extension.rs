@@ -5,7 +5,7 @@ use crate::{
     panel::{
         host::{ClickFn, Clicked, InputsInView, LinkFn, RunFn, Seen, TypedSubscription, ViewHost},
         prompts::Typed,
-        view::render_view,
+        view::{render_view, render_view_button},
     },
     question::{BadgeTone, dialog_badge},
     shell::{At, Shell},
@@ -27,7 +27,7 @@ use meh_client::{
 use meh_link::api::views::{ClickInArtifact, Inside, LookAtArtifact, Looked, Saw};
 use meh_proto::{
     id::ArtifactId,
-    ui::{PageDestination, PromptTarget, html_page::sanitize_prompt},
+    ui::{Button, PageDestination, PromptTarget, View, html_page::sanitize_prompt},
 };
 use serde_json::Value;
 use std::{collections::BTreeMap, rc::Rc, sync::Arc};
@@ -35,10 +35,24 @@ use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
-const WIDTH: Pixels = px(540.);
+const WIDTH: Pixels = px(500.);
 const MAX_HEIGHT: Pixels = px(600.);
 const MARGIN_X: Pixels = px(32.);
 const MARGIN_Y: Pixels = px(48.);
+
+fn split_dialog_footer(view: &View) -> (Option<View>, Option<Vec<Button>>) {
+    if let View::Column { children } = view
+        && let Some((View::Buttons { buttons }, rest)) = children.split_last()
+        && !buttons.is_empty()
+        && buttons.iter().all(|b| b.ask.is_none())
+    {
+        let body = (!rest.is_empty()).then(|| View::Column {
+            children: rest.to_vec(),
+        });
+        return (body, Some(buttons.clone()));
+    }
+    (Some(view.clone()), None)
+}
 
 pub struct ArtifactExtensionDialog {
     pub opened: usize,
@@ -216,6 +230,7 @@ impl ViewHost for ArtifactExtensionHost<'_> {
         &self,
         action: Value,
         confirm: Option<String>,
+        danger: bool,
         label: String,
         clicked: Clicked,
     ) -> ClickFn {
@@ -230,8 +245,9 @@ impl ViewHost for ArtifactExtensionHost<'_> {
             );
             entity.update(cx, |shell, cx| {
                 if !shell.is_artifact_extension_waiting(cx) {
-                    shell
-                        .run_artifact_extension_action(action, confirm, label, clicked, window, cx);
+                    shell.run_artifact_extension_action(
+                        action, confirm, danger, label, clicked, window, cx,
+                    );
                 }
             });
         })
@@ -479,10 +495,15 @@ impl Shell {
             })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "action dispatch needs all context"
+    )]
     pub(crate) fn run_artifact_extension_action(
         &mut self,
         action: Value,
         confirm: Option<String>,
+        danger: bool,
         button: String,
         clicked: Clicked,
         window: &mut Window,
@@ -508,22 +529,20 @@ impl Shell {
             } else {
                 button
             };
-            self.confirm(
-                question,
-                "",
-                &button,
-                then(move |shell, window, cx| {
-                    let is_same = shell
-                        .artifact_extension
-                        .as_ref()
-                        .is_some_and(|dialog| dialog.opened == opened);
-                    if is_same {
-                        shell.run_artifact_action(&run, window, cx);
-                    }
-                }),
-                window,
-                cx,
-            );
+            let run_after = then(move |shell, window, cx| {
+                let is_same = shell
+                    .artifact_extension
+                    .as_ref()
+                    .is_some_and(|dialog| dialog.opened == opened);
+                if is_same {
+                    shell.run_artifact_action(&run, window, cx);
+                }
+            });
+            if danger {
+                self.confirm_removal(question, "", vec![], &button, run_after, window, cx);
+            } else {
+                self.confirm(question, "", &button, run_after, window, cx);
+            }
         } else {
             self.run_artifact_action(&run, window, cx);
         }
@@ -549,6 +568,7 @@ impl Shell {
                 self.run_artifact_extension_action(
                     action,
                     None,
+                    false,
                     String::new(),
                     clicked,
                     window,
@@ -591,6 +611,7 @@ impl Shell {
         self.run_artifact_extension_action(
             action,
             typed.confirm.clone(),
+            typed.danger,
             typed.button.clone(),
             clicked,
             window,
@@ -696,51 +717,113 @@ impl Shell {
                     .child(close),
             );
 
-        let body_content: AnyElement = if let Some(looked) = looked {
-            match &looked.is {
-                Saw::View(view) => {
-                    let view = (**view).clone();
-                    let entity = cx.entity();
-                    let mut host = ArtifactExtensionHost {
-                        shell: self,
-                        entity,
-                    };
-                    let key = format!("artifact-ext-{extension}");
-                    render_view(&mut host, &view, key, window, cx)
+        let (body_content, footer): (Option<AnyElement>, Option<AnyElement>) =
+            if let Some(looked) = looked {
+                match &looked.is {
+                    Saw::View(view) => {
+                        let (body_view, footer_buttons) = split_dialog_footer(view);
+                        let entity = cx.entity();
+                        let mut host = ArtifactExtensionHost {
+                            shell: self,
+                            entity,
+                        };
+                        let key = format!("artifact-ext-{extension}");
+                        let body_el = body_view
+                            .map(|body| render_view(&mut host, &body, key.clone(), window, cx));
+                        let footer_el = footer_buttons.map(|buttons| {
+                            let footer_bg = look.pop.blend(look.ink.opacity(0.45));
+                            let mut left = Vec::new();
+                            let mut right = Vec::new();
+                            for (at, button) in buttons.iter().enumerate() {
+                                let btn_key = format!("{key}.footer.{at}");
+                                let el = render_view_button(&host, button, btn_key, cx);
+                                if button.danger && !button.primary {
+                                    left.push(el.into_any_element());
+                                } else {
+                                    right.push(el.into_any_element());
+                                }
+                            }
+                            let has_left = !left.is_empty();
+                            let row = div()
+                                .flex()
+                                .flex_wrap()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(8.))
+                                .px(px(20.))
+                                .py(px(12.))
+                                .border_t_1()
+                                .border_color(look.line)
+                                .bg(footer_bg);
+                            if has_left {
+                                row.justify_between()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_none()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .ml(px(-ui::BUTTON_SIDES))
+                                            .children(left),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_none()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .children(right),
+                                    )
+                                    .into_any_element()
+                            } else {
+                                row.justify_end().children(right).into_any_element()
+                            }
+                        });
+                        (body_el, footer_el)
+                    }
+                    Saw::Failed(why) => (Some(ui::trouble_line(why, cx).into_any_element()), None),
                 }
-                Saw::Failed(why) => ui::trouble_line(why, cx).into_any_element(),
-            }
-        } else if let Some(why) = error {
-            ui::trouble_line(&why, cx).into_any_element()
-        } else if is_loading {
-            div()
-                .py(px(12.))
-                .child(ui::busy("Loading", cx))
-                .into_any_element()
-        } else {
-            div().into_any_element()
-        };
+            } else if let Some(why) = error {
+                (Some(ui::trouble_line(&why, cx).into_any_element()), None)
+            } else if is_loading {
+                (
+                    Some(
+                        div()
+                            .py(px(12.))
+                            .child(ui::busy("Loading", cx))
+                            .into_any_element(),
+                    ),
+                    None,
+                )
+            } else {
+                (None, None)
+            };
 
         let focus = self.artifact_extension.as_ref()?.focus.clone();
         let size = window.viewport_size();
         let width = WIDTH.min((size.width - MARGIN_X).max(px(280.)));
         let max_height = MAX_HEIGHT.min((size.height - MARGIN_Y).max(px(200.)));
 
-        let body = div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .flex_col()
-            .px(px(20.))
-            .py(px(16.))
-            .child(dialog_body(
-                "artifact-extension-body",
-                vec![body_content],
-                &scroll,
-                cx,
-            ));
+        let body = body_content.map(|content| {
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .flex_col()
+                .px(px(20.))
+                .py(px(16.))
+                .child(dialog_body(
+                    "artifact-extension-body",
+                    vec![content],
+                    &scroll,
+                    cx,
+                ))
+        });
 
         let box_ = ui::popup(cx)
+            .shadow(ui::modal_shadow(cx))
             .focus_trap("artifact-extension-dialog", &focus)
             .key_context("Dialog")
             .role(Role::Dialog)
@@ -750,7 +833,8 @@ impl Shell {
             .p_0()
             .overflow_hidden()
             .child(header)
-            .child(body)
+            .children(body)
+            .children(footer)
             .on_mouse_down_out(cx.listener(|shell, _, window, cx| {
                 if shell.over.is_none() {
                     shell.close_artifact_extension_dialog(window, cx);

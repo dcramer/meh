@@ -356,6 +356,8 @@ impl Widget {
                             Some(Button {
                                 does: Does::Link(url),
                                 primary: false,
+                                danger: false,
+                                quiet: false,
                                 confirm: None,
                                 ask: None,
                                 ..
@@ -403,10 +405,12 @@ impl Widget {
                         label,
                         does,
                         primary,
+                        danger,
+                        quiet,
                         confirm,
                         ask,
                     } = buttons.into_iter().next().unwrap();
-                    if primary || confirm.is_some() || ask.is_some() {
+                    if primary || danger || quiet || confirm.is_some() || ask.is_some() {
                         return Err("a widget can only have a plain ui.link".to_owned());
                     }
                     let Does::Link(url) = does else {
@@ -551,7 +555,7 @@ fn flatten(view: View, depth: usize, out: &mut Vec<View>) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::{Html, PageDestination, PromptTarget, RowTiming};
+    use crate::ui::{Html, PageDestination, RowTiming};
     use serde_json::json;
 
     #[test]
@@ -581,13 +585,7 @@ mod tests {
                         detail: "http.server".to_owned(),
                         indent: 1,
                         says: "1.2 s".to_owned(),
-                        buttons: vec![Button {
-                            label: "Open".to_owned(),
-                            does: Does::Link("https://sentry.io/issues/4812".to_owned()),
-                            primary: false,
-                            confirm: None,
-                            ask: None,
-                        }],
+                        buttons: vec![Button::link("Open", "https://sentry.io/issues/4812")],
                         ..Row::default()
                     }],
                     find: None,
@@ -597,13 +595,10 @@ mod tests {
                     text: "Last seen 2m ago".to_owned(),
                 },
                 View::Buttons {
-                    buttons: vec![Button {
-                        label: "Open in Sentry".to_owned(),
-                        does: Does::Link("https://sentry.io/issues/4812".to_owned()),
-                        primary: false,
-                        confirm: None,
-                        ask: None,
-                    }],
+                    buttons: vec![Button::link(
+                        "Open in Sentry",
+                        "https://sentry.io/issues/4812",
+                    )],
                 },
             ],
         };
@@ -668,43 +663,16 @@ mod tests {
                 text: "[x](file:///etc/passwd)".to_owned(),
             },
             View::Buttons {
-                buttons: vec![Button {
-                    label: "Run".to_owned(),
-                    does: Does::Action(json!({"does": "go"})),
-                    primary: false,
-                    confirm: None,
-                    ask: None,
-                }],
+                buttons: vec![Button::new("Run", json!({"does": "go"}))],
             },
             View::Buttons {
-                buttons: vec![Button {
-                    label: "Ask".to_owned(),
-                    does: Does::Prompt(PromptTarget {
-                        text: "hi".to_owned(),
-                        source: None,
-                    }),
-                    primary: false,
-                    confirm: None,
-                    ask: None,
-                }],
+                buttons: vec![Button::prompt("Ask", "hi")],
             },
             View::Buttons {
-                buttons: vec![Button {
-                    label: "Bad link".to_owned(),
-                    does: Does::Link("javascript:alert(1)".to_owned()),
-                    primary: false,
-                    confirm: None,
-                    ask: None,
-                }],
+                buttons: vec![Button::link("Bad link", "javascript:alert(1)")],
             },
             View::Buttons {
-                buttons: vec![Button {
-                    label: "Http link".to_owned(),
-                    does: Does::Link("http://sentry.io/issues/1".to_owned()),
-                    primary: false,
-                    confirm: None,
-                    ask: None,
-                }],
+                buttons: vec![Button::link("Http link", "http://sentry.io/issues/1")],
             },
             View::Rows {
                 rows: vec![Row {
@@ -740,6 +708,8 @@ mod tests {
                         at: json!(null),
                     }),
                     primary: false,
+                    danger: false,
+                    quiet: false,
                     confirm: None,
                     ask: None,
                 }],
@@ -779,13 +749,7 @@ mod tests {
             View::Rows {
                 rows: vec![Row {
                     title: "a".to_owned(),
-                    buttons: vec![Button {
-                        label: "Run".to_owned(),
-                        does: Does::Action(json!({"does": "go"})),
-                        primary: false,
-                        confirm: None,
-                        ask: None,
-                    }],
+                    buttons: vec![Button::new("Run", json!({"does": "go"}))],
                     ..Row::default()
                 }],
                 find: None,
@@ -794,13 +758,7 @@ mod tests {
             View::Rows {
                 rows: vec![Row {
                     title: "a".to_owned(),
-                    buttons: vec![Button {
-                        label: "Bad".to_owned(),
-                        does: Does::Link("http://sentry.io/1".to_owned()),
-                        primary: false,
-                        confirm: None,
-                        ask: None,
-                    }],
+                    buttons: vec![Button::link("Bad", "http://sentry.io/1")],
                     ..Row::default()
                 }],
                 find: None,

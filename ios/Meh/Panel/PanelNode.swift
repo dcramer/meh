@@ -70,8 +70,29 @@ struct PanelButton: Decodable, Equatable, Sendable {
     let prompt: PanelPrompt?
     let destination: String?
     let primary: Bool
+    let danger: Bool
+    let quiet: Bool
     let confirm: String?
     let ask: Ask?
+
+    private enum CodingKeys: String, CodingKey {
+        case label, action, link, copy, prompt, destination, primary, danger, quiet, confirm, ask
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        action = try c.decodeIfPresent(String.self, forKey: .action)
+        link = try c.decodeIfPresent(String.self, forKey: .link)
+        copy = try c.decodeIfPresent(String.self, forKey: .copy)
+        prompt = try c.decodeIfPresent(PanelPrompt.self, forKey: .prompt)
+        destination = try c.decodeIfPresent(String.self, forKey: .destination)
+        primary = try c.decodeIfPresent(Bool.self, forKey: .primary) ?? false
+        danger = try c.decodeIfPresent(Bool.self, forKey: .danger) ?? false
+        quiet = try c.decodeIfPresent(Bool.self, forKey: .quiet) ?? false
+        confirm = try c.decodeIfPresent(String.self, forKey: .confirm)
+        ask = try c.decodeIfPresent(Ask.self, forKey: .ask)
+    }
 }
 
 struct PanelStat: Decodable, Equatable, Sendable {
@@ -259,6 +280,9 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
     case heading(String)
     case text(String)
     case quiet(String)
+    case status(label: String, tone: PanelTone?, detail: String?)
+    case notice(text: String, tone: PanelTone?, title: String?)
+    case copyField(value: String, label: String?, open: String?, primary: Bool)
     case markdown(text: String, blocks: [MarkdownBlock]?)
     case facts(rows: [[String]], code: [String])
     case rows(rows: [PanelRow], find: String?, totalMs: Double?, timingTicks: [String])
@@ -283,7 +307,7 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case view, children, text, blocks, rows, code, find, totalMs, timingTicks, path, line, buttons, label, values, first, last, percent, title, button, name, mark, most, shares, stats, head, thing
+        case view, children, text, blocks, rows, code, find, totalMs, timingTicks, path, line, buttons, label, values, first, last, percent, title, button, name, mark, most, shares, stats, head, thing, tone, detail, value, open, primary
     }
 
     init(from decoder: Decoder) throws {
@@ -297,6 +321,25 @@ indirect enum PanelNode: Decodable, Equatable, Sendable {
             self = .text(try c.decodeIfPresent(String.self, forKey: .text) ?? "")
         case "quiet":
             self = .quiet(try c.decodeIfPresent(String.self, forKey: .text) ?? "")
+        case "status":
+            self = .status(
+                label: try c.decodeIfPresent(String.self, forKey: .label) ?? "",
+                tone: try c.decodeIfPresent(PanelTone.self, forKey: .tone),
+                detail: try c.decodeIfPresent(String.self, forKey: .detail)
+            )
+        case "notice":
+            self = .notice(
+                text: try c.decodeIfPresent(String.self, forKey: .text) ?? "",
+                tone: try c.decodeIfPresent(PanelTone.self, forKey: .tone),
+                title: try c.decodeIfPresent(String.self, forKey: .title)
+            )
+        case "copy_field":
+            self = .copyField(
+                value: try c.decodeIfPresent(String.self, forKey: .value) ?? "",
+                label: try c.decodeIfPresent(String.self, forKey: .label),
+                open: try c.decodeIfPresent(String.self, forKey: .open),
+                primary: try c.decodeIfPresent(Bool.self, forKey: .primary) ?? false
+            )
         case "markdown":
             self = .markdown(
                 text: try c.decodeIfPresent(String.self, forKey: .text) ?? "",

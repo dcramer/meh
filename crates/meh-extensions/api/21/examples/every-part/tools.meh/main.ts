@@ -58,6 +58,7 @@ const words = (typed = ""): View => {
   const buttons: Button[] = [
     ui.button("Send it", "sends", { about: "cart.ts", primary: true, confirm: "Send it now?" }),
     ui.button("Rename it", "renames", { about: "cart.ts", ask: name }),
+    ui.button("Remove it", "sends", { about: "cart.ts", danger: true, quiet: true }),
     ui.link("Read more", "https://acme.dev/more"),
     ui.copy("Copy link", "https://acme.dev/more"),
     ui.prompt("Investigate", "Look into cart.ts latency", { source: "acme/shop", primary: false }),
@@ -76,6 +77,9 @@ const words = (typed = ""): View => {
         typed !== "" && ui.quiet(`Looking for ${typed}`),
         ui.markdown("**Bold** <!-- unseen --> words"),
         ui.text(visible("Only <b>what's</b> shown")),
+        ui.status("Public · v2", { tone: "good", detail: "Expires Jan 30, 2027" }),
+        ui.notice("v3 ready · published link is v2", { tone: "warn", title: "Outdated" }),
+        ui.copy_field("https://acme.dev/s/abc", { label: "Link", open: "https://acme.dev/s/abc", primary: true }),
         ui.facts({ Branch: "main", Tests: "12" }, { code: ["Branch"] }),
         ui.pick("Days", choices, { chosen: 7 }),
         ui.pick("Keep for", choices, { does: "picks", none: "Off", create: { label: "New one", value: 0 }, detail: "For how long" }),

@@ -117,6 +117,9 @@
         "copy": {
           "type": "string"
         },
+        "danger": {
+          "type": "boolean"
+        },
         "destination": {
           "$ref": "#/definitions/PageDestination"
         },
@@ -132,6 +135,9 @@
         },
         "prompt": {
           "$ref": "#/definitions/PromptTarget"
+        },
+        "quiet": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -762,6 +768,101 @@
           "required": [
             "view",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "label": {
+              "type": "string"
+            },
+            "tone": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Tone"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "view": {
+              "const": "status",
+              "type": "string"
+            }
+          },
+          "required": [
+            "view",
+            "label"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tone": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Tone"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "view": {
+              "const": "notice",
+              "type": "string"
+            }
+          },
+          "required": [
+            "view",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "open": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "primary": {
+              "type": "boolean"
+            },
+            "value": {
+              "type": "string"
+            },
+            "view": {
+              "const": "copy_field",
+              "type": "string"
+            }
+          },
+          "required": [
+            "view",
+            "value"
           ],
           "type": "object"
         },

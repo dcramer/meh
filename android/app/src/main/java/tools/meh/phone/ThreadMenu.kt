@@ -213,6 +213,7 @@ fun ConfirmAction(
     dismiss: () -> Unit,
     confirm: () -> Unit,
     confirmEnabled: Boolean = true,
+    danger: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
@@ -237,7 +238,7 @@ fun ConfirmAction(
                     Box(
                         Modifier.heightIn(min = Size.row)
                             .alpha(if (confirmEnabled) 1f else 0.5f)
-                            .background(look.text, RoundedCornerShape(Rounded.control))
+                            .background(if (danger) look.failed else look.text, RoundedCornerShape(Rounded.control))
                             .press(enabled = confirmEnabled, action = confirm).padding(horizontal = 14.dp),
                         Alignment.Center
                     ) {

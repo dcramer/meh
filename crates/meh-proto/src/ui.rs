@@ -41,6 +41,29 @@ pub enum View {
     Quiet {
         text: String,
     },
+    Status {
+        label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tone: Option<Tone>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
+    Notice {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tone: Option<Tone>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+    },
+    CopyField {
+        value: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        open: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        primary: bool,
+    },
     Markdown {
         text: String,
     },
@@ -374,6 +397,10 @@ pub struct Button {
     pub does: Does,
     #[serde(default)]
     pub primary: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub danger: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -388,6 +415,14 @@ impl<'de> Deserialize<'de> for Button {
             .ok_or_else(|| serde::de::Error::missing_field("label"))
             .and_then(|v| String::deserialize(v).map_err(serde::de::Error::custom))?;
         let primary = match map.remove("primary") {
+            Some(v) => bool::deserialize(v).map_err(serde::de::Error::custom)?,
+            None => false,
+        };
+        let danger = match map.remove("danger") {
+            Some(v) => bool::deserialize(v).map_err(serde::de::Error::custom)?,
+            None => false,
+        };
+        let quiet = match map.remove("quiet") {
             Some(v) => bool::deserialize(v).map_err(serde::de::Error::custom)?,
             None => false,
         };
@@ -426,6 +461,8 @@ impl<'de> Deserialize<'de> for Button {
             label,
             does,
             primary,
+            danger,
+            quiet,
             confirm,
             ask,
         })
@@ -570,6 +607,7 @@ impl View {
             "each series in ui.chart needs a finite non-negative number or null for every label";
         const CHART_MARKERS: &str = "ui.chart takes at most 12 markers within its labels";
         const COPY_TOO_LONG: &str = "ui.copy text must be non-empty and at most 16 KiB";
+        const COPY_FIELD_TOO_LONG: &str = "ui.copy_field value can be 16 KiB at most";
         let asks = |button: &Button| button.ask.is_some();
         let button_mistake = |button: &Button| match &button.does {
             Does::Prompt(prompt) => prompt.mistake(),
@@ -663,6 +701,9 @@ impl View {
             Self::Table { head, rows } => {
                 let is_even = rows.iter().all(|row| row.len() == head.len());
                 (!is_even || !(2..=5).contains(&head.len())).then_some(COLUMNS)
+            }
+            Self::CopyField { value, .. } if value.len() > MAX_COPY_BYTES => {
+                Some(COPY_FIELD_TOO_LONG)
             }
             _ => None,
         }
@@ -861,6 +902,14 @@ impl View {
         let keep = |button: &Button| !matches!(button.does, Does::Copy(_));
         match self {
             Self::Column { children } => children.iter_mut().for_each(Self::strip_copies),
+            Self::CopyField { value, label, .. } => {
+                let text = match label.as_deref().filter(|s| !s.is_empty()) {
+                    Some(l) if !value.is_empty() => format!("{l}: {value}"),
+                    Some(l) => l.to_owned(),
+                    None => value.clone(),
+                };
+                *self = Self::Text { text };
+            }
             Self::Buttons { buttons } => buttons.retain(keep),
             Self::Nothing { button, .. } => {
                 button.take_if(|button| !keep(button));
@@ -908,6 +957,8 @@ impl Button {
             label: label.into(),
             does: Does::Action(action),
             primary: false,
+            danger: false,
+            quiet: false,
             confirm: None,
             ask: None,
         }
@@ -918,6 +969,8 @@ impl Button {
             label: label.into(),
             does: Does::Link(url.into()),
             primary: false,
+            danger: false,
+            quiet: false,
             confirm: None,
             ask: None,
         }
@@ -931,6 +984,8 @@ impl Button {
                 source: None,
             }),
             primary: false,
+            danger: false,
+            quiet: false,
             confirm: None,
             ask: None,
         }
@@ -939,6 +994,20 @@ impl Button {
     pub fn primary(self) -> Self {
         Self {
             primary: true,
+            ..self
+        }
+    }
+
+    pub fn danger(self) -> Self {
+        Self {
+            danger: true,
+            ..self
+        }
+    }
+
+    pub fn quiet(self) -> Self {
+        Self {
+            quiet: true,
             ..self
         }
     }
@@ -1381,6 +1450,8 @@ mod tests {
                 source: Some("acme/api".into()),
             }),
             primary: true,
+            danger: false,
+            quiet: false,
             confirm: None,
             ask: None,
         };
@@ -1591,6 +1662,8 @@ mod tests {
                             label: "Go".into(),
                             does: Does::Destination(dest.clone()),
                             primary: false,
+                            danger: false,
+                            quiet: false,
                             confirm: None,
                             ask: None,
                         },
@@ -1607,6 +1680,8 @@ mod tests {
                                 at: Value::Null,
                             }),
                             primary: true,
+                            danger: false,
+                            quiet: false,
                             confirm: None,
                             ask: None,
                         },

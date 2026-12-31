@@ -53,6 +53,9 @@ export const ui = {
   heading: (text) => view("heading")({ text }),
   text: (text) => view("text")({ text }),
   quiet: (text) => view("quiet")({ text }),
+  status: (label, { tone, detail } = {}) => view("status")({ label, tone, detail }),
+  notice: (text, { tone, title } = {}) => view("notice")({ text, tone, title }),
+  copy_field: (value, { label, open, primary } = {}) => view("copy_field")({ value, label, open, primary }),
   markdown: (text) => view("markdown")({ text: visible(text) }),
   facts: (facts, { code } = {}) => view("facts")({ rows: Object.entries(facts), ...(code ? { code } : {}) }),
   rows: (rows, { find, total_ms } = {}) => {

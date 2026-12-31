@@ -64,7 +64,7 @@ private fun OnPanel.presses(
     val click = click(button.str("action"))
     if (typed != null) click.put("typed", typed)
     val confirm = button.str("confirm")
-    if (confirm.isNotEmpty()) return asks(Question(confirm, button.str("label"), click, taken, failed))
+    if (confirm.isNotEmpty()) return asks(Question(confirm, button.str("label"), click, taken, failed, danger = button.bool("danger")))
     gateway.clicks(click, taken, failed)
 }
 
@@ -114,16 +114,37 @@ fun PanelButton(
     if (link.isEmpty() && copy.isEmpty() && !hasPrompt && !hasDestination && button.str("action").isEmpty()) return
     val isLocal = link.isNotEmpty() || copy.isNotEmpty() || hasPrompt || hasDestination
     val primary = button.bool("primary")
+    val danger = button.bool("danger")
+    val quiet = button.bool("quiet")
     val isOn = isLocal || !on.isBusy
+    val bg = when {
+        danger && primary -> look.failed
+        danger && quiet -> androidx.compose.ui.graphics.Color.Transparent
+        danger -> look.failed.copy(alpha = 0.11f)
+        primary -> look.text
+        quiet -> androidx.compose.ui.graphics.Color.Transparent
+        else -> look.raise2
+    }
+    val fg = when {
+        danger && primary -> look.ink
+        danger -> look.failed
+        primary -> look.ink
+        quiet -> look.quiet
+        else -> look.text
+    }
     Box(
         Modifier.alpha(if (isOn) 1f else 0.5f).then(if (isWide) Modifier.fillMaxWidth() else Modifier).heightIn(min = Size.row.grown)
-            .background(if (primary) look.text else look.raise2, RoundedCornerShape(Rounded.control))
+            .background(bg, RoundedCornerShape(Rounded.control))
             .press(isOn && (isLocal || !on.waits), press).padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        val weight = if (isWide && primary) FontWeight.SemiBold else FontWeight.Normal
+        val weight = when {
+            primary -> if (isWide) FontWeight.SemiBold else FontWeight.Medium
+            danger -> FontWeight.Medium
+            else -> FontWeight.Normal
+        }
         Text(
-            button.str("label"), color = if (primary) look.ink else look.text, style = Type.sans(Size.control, weight),
+            button.str("label"), color = fg, style = Type.sans(Size.control, weight),
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
     }

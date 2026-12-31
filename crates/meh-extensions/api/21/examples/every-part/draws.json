@@ -334,6 +334,25 @@
           "text": "Only what's shown"
         },
         {
+          "view": "status",
+          "label": "Public · v2",
+          "tone": "good",
+          "detail": "Expires Jan 30, 2027"
+        },
+        {
+          "view": "notice",
+          "text": "v3 ready · published link is v2",
+          "tone": "warn",
+          "title": "Outdated"
+        },
+        {
+          "view": "copy_field",
+          "value": "https://acme.dev/s/abc",
+          "label": "Link",
+          "open": "https://acme.dev/s/abc",
+          "primary": true
+        },
+        {
           "view": "facts",
           "rows": [
             [
@@ -344,6 +363,9 @@
               "Tests",
               "12"
             ]
+          ],
+          "code": [
+            "Branch"
           ]
         },
         {
@@ -405,6 +427,16 @@
                 "label": "Name",
                 "initial": "cart"
               }
+            },
+            {
+              "label": "Remove it",
+              "action": {
+                "does": "sends",
+                "about": "cart.ts"
+              },
+              "primary": false,
+              "danger": true,
+              "quiet": true
             },
             {
               "label": "Read more",
@@ -538,6 +570,25 @@
           "text": "Only what's shown"
         },
         {
+          "view": "status",
+          "label": "Public · v2",
+          "tone": "good",
+          "detail": "Expires Jan 30, 2027"
+        },
+        {
+          "view": "notice",
+          "text": "v3 ready · published link is v2",
+          "tone": "warn",
+          "title": "Outdated"
+        },
+        {
+          "view": "copy_field",
+          "value": "https://acme.dev/s/abc",
+          "label": "Link",
+          "open": "https://acme.dev/s/abc",
+          "primary": true
+        },
+        {
           "view": "facts",
           "rows": [
             [
@@ -548,6 +599,9 @@
               "Tests",
               "12"
             ]
+          ],
+          "code": [
+            "Branch"
           ]
         },
         {
@@ -609,6 +663,16 @@
                 "label": "Name",
                 "initial": "cart"
               }
+            },
+            {
+              "label": "Remove it",
+              "action": {
+                "does": "sends",
+                "about": "cart.ts"
+              },
+              "primary": false,
+              "danger": true,
+              "quiet": true
             },
             {
               "label": "Read more",

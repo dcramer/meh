@@ -1,10 +1,12 @@
 package tools.meh.phone
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -75,7 +77,8 @@ class Question(
     val button: String,
     val click: JSONObject,
     val taken: () -> Unit,
-    val failed: ((String) -> Unit)? = null
+    val failed: ((String) -> Unit)? = null,
+    val danger: Boolean = false
 )
 
 @Composable
@@ -83,7 +86,7 @@ fun QuestionDialog(gateway: Gateway, question: Question, close: () -> Unit) {
     ConfirmAction(question.words, question.button, close, {
         close()
         gateway.clicks(question.click, question.taken, question.failed)
-    }) {}
+    }, danger = question.danger) {}
 }
 
 @Composable
@@ -187,6 +190,9 @@ fun PanelNode(on: OnPanel, node: JSONObject) {
         "heading" -> Text(text, Modifier.semantics { heading() }, style = Type.heading, color = look.text)
         "text" -> Text(text, style = Type.reading, color = look.text)
         "quiet" -> Text(text, style = Type.besideTitle, color = look.quiet)
+        "status" -> PanelStatus(node)
+        "notice" -> PanelNotice(node)
+        "copy_field" -> PanelCopyField(on, node)
         "markdown" -> PanelMarkdown(on.gateway, node)
         "rows" -> {
             var typed by rememberSaveable { mutableStateOf("") }
@@ -326,4 +332,142 @@ private fun between(before: String, next: String): Dp = when {
     before == "heading" -> 12.dp
     next == "quiet" -> 10.dp
     else -> 14.dp
+}
+
+@Composable
+private fun PanelStatus(node: JSONObject) {
+    val look = LocalLook.current
+    val label = node.str("label")
+    val detail = node.str("detail")
+    if (label.isEmpty() && detail.isEmpty()) return
+    val accent = when (node.str("tone")) {
+        "good" -> look.added
+        "warn" -> look.needsYou
+        "bad" -> look.failed
+        else -> null
+    }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically
+    ) {
+        if (label.isNotEmpty()) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(accent?.copy(alpha = 0.14f) ?: look.raise)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (accent != null) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(accent))
+                }
+                Text(
+                    label,
+                    style = Type.sans(Size.note, FontWeight.Medium),
+                    color = if (accent != null) look.text else look.quiet,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (detail.isNotEmpty()) {
+            Text(detail, style = Type.note, color = look.quiet)
+        }
+    }
+}
+
+@Composable
+private fun PanelNotice(node: JSONObject) {
+    val look = LocalLook.current
+    val text = node.str("text")
+    val title = node.str("title")
+    if (text.isEmpty() && title.isEmpty()) return
+    val (bg, iconName, iconColor) = when (node.str("tone")) {
+        "warn" -> Triple(look.needsYou.copy(alpha = 0.12f), Icons.warning, look.needsYou)
+        "bad" -> Triple(look.failed.copy(alpha = 0.12f), "circle-alert", look.failed)
+        "good" -> Triple(look.added.copy(alpha = 0.12f), "circle-check", look.added)
+        else -> Triple(look.raise, "info", look.quiet)
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Rounded.card))
+            .background(bg)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(Modifier.padding(top = 2.dp)) {
+            Icon(iconName, 15.dp, iconColor)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (title.isNotEmpty()) {
+                Text(title, style = Type.sans(Size.note, FontWeight.SemiBold), color = look.text)
+            }
+            if (text.isNotEmpty()) {
+                Text(text, style = Type.note, color = if (title.isNotEmpty()) look.quiet else look.text)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanelCopyField(on: OnPanel, node: JSONObject) {
+    val look = LocalLook.current
+    val value = node.str("value")
+    val label = node.str("label")
+    val open = node.str("open")
+    val primary = node.bool("primary")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (label.isNotEmpty()) {
+            Text(label, style = Type.sans(Size.note, FontWeight.SemiBold), color = look.quiet)
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(Rounded.card))
+                .background(look.raise2)
+                .padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                value,
+                Modifier.weight(1f).padding(start = 8.dp),
+                style = Type.code,
+                color = if (value.isEmpty()) look.quiet else look.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(Rounded.control))
+                    .background(if (primary) look.text else look.raise)
+                    .press(value.isNotEmpty()) {
+                        val clipboard = on.gateway.context.getSystemService(android.content.ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Copied", value))
+                        on.gateway.toast("done", "Copied")
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                val fg = if (primary) look.ink else look.text
+                Icon("copy", 13.dp, fg)
+                Text(
+                    "Copy",
+                    style = Type.sans(Size.note, if (primary) FontWeight.SemiBold else FontWeight.Medium),
+                    color = fg
+                )
+            }
+            val openLower = open.lowercase()
+            if (openLower.startsWith("https://") || openLower.startsWith("http://")) {
+                IconButton("external-link", "Open") {
+                    on.gateway.ask("open_link", "url" to open)
+                }
+            }
+        }
+    }
 }
