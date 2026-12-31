@@ -53,11 +53,9 @@ Needs a yes
   RemoveProject
   RemoveRepository
   RenameProfile
-  SetHeardAs
   SetProjectIcon
   SetSkills
   SetUpExtension
-  SetWord
   StartProject
   TurnOption
   UpdateAgent
@@ -267,3 +265,7 @@ How clients work
   UpdateItself
   WaitForViews
   WriteToAccount
+
+Direct
+  SetHeardAs
+  SetWord

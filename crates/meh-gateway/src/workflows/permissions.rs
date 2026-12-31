@@ -8,6 +8,7 @@ mod signed_in;
 mod skills_finder;
 #[cfg(any(test, feature = "test"))]
 pub(crate) mod tests;
+pub(crate) mod vocabulary;
 
 #[cfg(test)]
 pub use changes::CHANGES;

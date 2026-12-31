@@ -14,6 +14,8 @@ mod skills_finder;
 mod skills_of_connectors;
 #[cfg(test)]
 mod state_machine;
+#[cfg(test)]
+mod words_set;
 
 use super::{approve_permission, changes::Change, get_permission};
 #[cfg(test)]

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 #[derive(Debug, PartialEq)]
 enum Needs {
+    Direct,
     AYes,
     ThePerson,
     Nothing,
@@ -12,6 +13,7 @@ enum Needs {
 
 fn needs(change: &Change) -> Needs {
     match change {
+        Change::Word { .. } | Change::HeardAs { .. } => Needs::Direct,
         Change::Name { .. }
         | Change::SetUpWorktrees { .. }
         | Change::ProjectChoice { .. }
@@ -22,8 +24,6 @@ fn needs(change: &Change) -> Needs {
         | Change::WantAgent { .. }
         | Change::AddSkills { .. }
         | Change::RemoveSkills { .. }
-        | Change::Word { .. }
-        | Change::HeardAs { .. }
         | Change::AutomaticUpdates { .. }
         | Change::ProjectIcon { .. }
         | Change::UseInProject { on: false, .. } => Needs::AYes,
@@ -50,6 +50,13 @@ fn needs(change: &Change) -> Needs {
 fn what_gives_rights_is_never_a_change_for_agents() {
     assert_eq!(needs(&Change::PushRelay { on: true }), Needs::ThePerson);
     assert_eq!(needs(&Change::AutomaticUpdates { on: true }), Needs::AYes);
+    assert_eq!(
+        needs(&Change::Word {
+            word: "Cramer".into(),
+            on: true
+        }),
+        Needs::Direct
+    );
     assert_eq!(needs(&Change::FromAnOlderApp {}), Needs::Nothing);
 }
 

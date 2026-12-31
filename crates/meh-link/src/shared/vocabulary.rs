@@ -3,9 +3,9 @@ use crate::text_sanitize::on_one_line;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-const MOST_WORDS: usize = 200;
-const MOST_HEARD_AS: usize = 20;
-const LONGEST: usize = 60;
+pub const MOST_WORDS: usize = 200;
+pub const MOST_HEARD_AS: usize = 20;
+pub const LONGEST: usize = 60;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

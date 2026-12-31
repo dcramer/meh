@@ -36,6 +36,7 @@ const AUTOMATION_WAITING: &str =
 const ANOTHER_PERMISSION_WAITING: &str =
     "this thread already has another permission waiting for approval";
 const IS_ARCHIVED: &str = "this thread is archived";
+const SPACE_DELETING: &str = "that space is being deleted";
 const THEY_WERE_ASKED: &str = "They've been asked, with a button in this thread, and may answer much later. Only that button counts, not a yes in a message. You'll hear how it went, so do something else or end your turn.";
 const NEEDS_A_NEWER_GATEWAY: &str = "An earlier request of yours is kept, but the gateway needs a newer meh to go on with it. Don't ask for anything else: do something else or end your turn.";
 const TOOLS_COME_AFTER_THIS_TURN: &str = "If you don't have its tools, meh starts you again with them after this turn, before the next message.";
@@ -114,7 +115,7 @@ fn known(view: &mut View, thread: ThreadId, call: &str) -> Result<Option<Permiss
     Ok(request.map(|its| answer(view, &its, call)))
 }
 
-fn may_ask(view: &View, thread: ThreadId, allows_spaces: bool) -> Result<ThreadTarget> {
+fn may_ask_base(view: &View, thread: ThreadId) -> Result<ThreadTarget> {
     view.still_works()?;
     let listed = view.index().threads.get(&thread);
     let listed = listed.ok_or(GatewayError::NoThread)?;
@@ -124,10 +125,29 @@ fn may_ask(view: &View, thread: ThreadId, allows_spaces: bool) -> Result<ThreadT
     if listed.is_hidden_automation() {
         return Err(refused(FROM_UNATTENDED));
     }
-    if is_subthread(view, thread)? {
+    if let ThreadTarget::Space(space) = listed.target
+        && view
+            .index()
+            .spaces
+            .get(&space)
+            .is_some_and(|its| its.deleting)
+    {
+        return Err(refused(SPACE_DELETING));
+    }
+    Ok(listed.target)
+}
+
+fn may_ask(
+    view: &View,
+    thread: ThreadId,
+    allows_spaces: bool,
+    allows_subthreads: bool,
+) -> Result<ThreadTarget> {
+    let target = may_ask_base(view, thread)?;
+    if !allows_subthreads && is_subthread(view, thread)? {
         return Err(refused(FROM_A_SUBTHREAD));
     }
-    match listed.target {
+    match target {
         ThreadTarget::Space(_) if !allows_spaces => Err(refused(NOT_IN_A_PROJECT)),
         target @ (ThreadTarget::Project(_) | ThreadTarget::Chat(_) | ThreadTarget::Space(_)) => {
             Ok(target)
@@ -145,23 +165,32 @@ pub async fn ask(gateway: &Gateway, asked: worker_rpc::Permission) -> Result<Per
     if call.is_empty() || call.len() > LONGEST_CALL {
         return Err(refused(NO_CALL));
     }
-    let target = gateway.with(|core| {
+    let existing = gateway.with(|core| -> Result<_> {
         let mut view = core.view();
         match known(&mut view, thread, &call)? {
             Some(answer) => Ok(Err(answer)),
-            None => may_ask(&view, thread, false).map(Ok),
+            None => {
+                may_ask_base(&view, thread)?;
+                Ok(Ok(()))
+            }
         }
     })?;
-    let target = match target {
-        Ok(target) => target,
-        Err(answer) => return Ok(answer),
-    };
+    if let Err(answer) = existing {
+        return Ok(answer);
+    }
     let change = change_called(&change).ok_or_else(|| refused("there's no change of that name"))?;
+    let allows_spaces = change.allows_spaces();
+    let allows_subthreads = change.allows_subthreads();
+    let target =
+        gateway.with(|core| may_ask(&core.view(), thread, allows_spaces, allows_subthreads))?;
     let look = Look::new(gateway.clone());
     match change.leads(look, AskedBy { thread, target }, with).await? {
         Leads::Answers(text) => Ok(answered(text)),
+        Leads::IsDone(outcome) if outcome.awaits.is_none() && !outcome.renews_agent => {
+            Ok(answered(sentence(&outcome.says)))
+        }
         Leads::IsDone(outcome) => gateway.with(|core| {
-            may_ask(&core.view(), thread, false)?;
+            may_ask(&core.view(), thread, allows_spaces, allows_subthreads)?;
             is_done_already(core, thread, outcome)
         }),
         Leads::Asks(action) => gateway.with(|core| asks(core, (thread, call), action, false)),
@@ -190,7 +219,7 @@ fn asks(
     if let Some(answer) = known(&mut view, thread, &call)? {
         return Ok(answer);
     }
-    may_ask(&view, thread, allows_spaces)?;
+    may_ask(&view, thread, allows_spaces, false)?;
     let mut open = view.read(|db| of_thread(db, thread))?;
     open.retain(StoredRequest::is_open);
     if open.iter().any(is_unreadable) {

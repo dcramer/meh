@@ -1,7 +1,7 @@
 use super::{
     execute::{CarriedOut, carry_out},
     repository_look::{LookForRepository, install},
-    skills_finder,
+    skills_finder, vocabulary,
 };
 use crate::{
     Gateway, GatewayError, Result, Step, View,
@@ -60,6 +60,8 @@ pub struct Change {
     pub name: &'static str,
     pub about: &'static str,
     pub values: &'static [(&'static str, &'static str)],
+    allows_spaces: bool,
+    allows_subthreads: bool,
     kinds: Vec<ActionKind>,
     finds: Finds,
 }
@@ -107,9 +109,50 @@ impl Change {
             name,
             about,
             values,
+            allows_spaces: false,
+            allows_subthreads: false,
             kinds: vec![ActionKind::of::<A>()],
             finds: Box::new(finds),
         }
+    }
+
+    pub fn direct<W, F>(
+        (name, about): (&'static str, &'static str),
+        values: &'static [(&'static str, &'static str)],
+        finds: impl Fn(Look, AskedBy, W) -> F + Send + Sync + 'static,
+    ) -> Self
+    where
+        W: DeserializeOwned,
+        F: Future<Output = Result<Leads>> + Send + 'static,
+    {
+        let finds = move |look, by, with| -> Running<Result<Leads>> {
+            match serde_json::from_value::<W>(with) {
+                Ok(with) => Box::pin(finds(look, by, with)),
+                Err(error) => Box::pin(async move { Err(unreadable(&error)) }),
+            }
+        };
+        Self {
+            name,
+            about,
+            values,
+            allows_spaces: true,
+            allows_subthreads: true,
+            kinds: vec![],
+            finds: Box::new(finds),
+        }
+    }
+
+    pub fn allows_spaces(&self) -> bool {
+        self.allows_spaces
+    }
+
+    pub fn allows_subthreads(&self) -> bool {
+        self.allows_subthreads
+    }
+
+    #[cfg(test)]
+    pub fn is_direct(&self) -> bool {
+        self.kinds.is_empty()
     }
 
     pub fn or<A: GuardedAction>(mut self) -> Self {
@@ -176,6 +219,24 @@ fn all() -> Vec<Change> {
         skills_finder::add,
     )
         .or::<LookForRepository>(),
+        Change::direct(
+            (
+                "words_set",
+                "Add or remove speech-to-text words and heard_as overrides across all devices. Applies immediately without asking",
+            ),
+            &[
+                (
+                    "add",
+                    "List of { word, heard_as?: [string] } entries to add (words up to 60 chars, 200 words max, 20 overrides per word)",
+                ),
+                ("remove_words", "List of words to remove"),
+                (
+                    "remove_heard_as",
+                    "List of { word, heard_as: [string] } overrides to remove",
+                ),
+            ],
+            vocabulary::set,
+        ),
     ];
     #[cfg(any(test, feature = "test"))]
     let ours = ours.into_iter().chain(super::tests::changes()).collect();

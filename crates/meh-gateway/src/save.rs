@@ -600,7 +600,7 @@ impl Core {
         Ok(())
     }
 
-    pub(super) fn save_by<T>(
+    pub(crate) fn save_by<T>(
         &mut self,
         by: Option<DeviceId>,
         during: While,
