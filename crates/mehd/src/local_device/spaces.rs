@@ -451,10 +451,15 @@ impl LocalDevice {
         thread: ThreadId,
         patch: meh_spaces::SpaceUpdatePatch,
     ) -> Result<meh_spaces::SpaceUpdateOutcome, String> {
-        let before_rev = {
+        let (before_rev, before_brief) = {
             let known = self.0.spaces.known.lock().unwrap();
-            known.get(&space).map(|its| its.inputs.inputs_rev)
+            let its = known.get(&space);
+            (
+                its.map(|its| its.inputs.inputs_rev),
+                its.map(|its| its.inputs.brief.clone()),
+            )
         };
+        let requested_brief = patch.brief.clone();
         let requested_inputs_change = patch.name.is_some()
             || patch.brief.is_some()
             || !patch.link_projects.is_empty()
@@ -490,7 +495,16 @@ impl LocalDevice {
             .await
             .map_err(crate::panels::extension::not_from_the_gateway)
             .map_err(error_string)?;
-        let rev_bumped = before_rev != Some(updated.inputs.inputs_rev);
+        let updated_rev = updated.inputs.inputs_rev;
+        let rev_bumped = before_rev != Some(updated_rev);
+        let this_call_bumped = updated
+            .inputs_updated
+            .unwrap_or(requested_inputs_change && rev_bumped);
+        let brief_updated = updated.brief_updated.unwrap_or_else(|| {
+            requested_brief
+                .as_deref()
+                .is_some_and(|now| before_brief.as_deref() != Some(now))
+        });
         let linked_projects: Vec<String> = {
             let state = self.state();
             updated
@@ -504,13 +518,21 @@ impl LocalDevice {
         let mut note = None;
         if updated.summary.owner_device_id == self.own() {
             match self.apply_newer_space_inputs(space, updated.inputs).await {
-                Ok(applied) if rev_bumped && applied => {
+                Ok(applied) if this_call_bumped && applied => {
                     let local_device = self.clone();
                     let prepared =
                         meh_telemetry::blocking(move || local_device.prepare_space(space)).await;
                     match prepared.map_err(error_string).and_then(|res| res) {
                         Ok(prepared) => {
                             agents_md_updated = true;
+                            if thread == updated.summary.thread_id {
+                                log_error(
+                                    "couldn't note space inputs seen after space_update",
+                                    self.worker()
+                                        .note_space_inputs_seen(thread, updated_rev)
+                                        .await,
+                                );
+                            }
                             if prepared.are_overridden {
                                 note = Some(
                                     "AGENTS.override.md exists in this folder and may override \
@@ -541,7 +563,7 @@ impl LocalDevice {
                     ));
                 }
             }
-        } else if requested_inputs_change {
+        } else if this_call_bumped {
             note = Some(
                 "Saved on gateway; any AGENTS.md changes will refresh on the Space's owner device."
                     .to_owned(),
@@ -551,6 +573,7 @@ impl LocalDevice {
             space,
             summary: updated.summary,
             linked_projects,
+            brief_updated,
             agents_md_updated,
             note,
         })

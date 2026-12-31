@@ -127,9 +127,9 @@ Subthreads run on whichever online worker [placement](/docs/placement/) picks, o
 Space names.
 
 **Linked projects** do not restrict which projects in the group a Space can reach. Instead, linking projects highlights them
-in the Space's generated `AGENTS.md`, shows them as project chips in desktop Overview, lists them in the Space subtitle, and
-lets the Space access and share interactive artifacts with those projects. A Space with zero linked projects still works as a
-general coordinator using Chat subthreads and any projects in its group.
+in the Space's generated `AGENTS.md`, shows them as project chips in Overview on desktop and mobile, lists them in the Space
+subtitle, and lets the Space access and share interactive artifacts with those projects. A Space with zero linked projects still
+works as a general coordinator using Chat subthreads and any projects in its group.
 
 The Space's generated instructions steer its agent to manage subthreads as ongoing topics rather than one-off throwaways.
 When follow-up work belongs to an open topic, the coordinator sends another message to that subthread with `thread_send`
@@ -163,8 +163,9 @@ offline. Large memory files can be read in chunks.
 **`space_file_read`** reads a UTF-8 text or Markdown file from `files/` by relative path, in chunks if the file is large.
 Binary files are refused, and reading requires the owner device to be online.
 
-**`space_update`** lets the Space or its subthreads rename the Space, replace its Brief, link or unlink projects in the same
-group, or change its icon. Changes to the name, Brief, or linked projects rewrite `AGENTS.md` right away when `space_update`
+**`space_update`** lets the Space or an unsandboxed subthread rename the Space, replace its Brief, link or unlink projects in
+the same group, or change its icon (sandboxed subthreads and unattended automation runs can read Space context and files, but
+cannot call `space_update`). Changes to the name, Brief, or linked projects rewrite `AGENTS.md` right away when `space_update`
 runs on the owner device, or before the Space's next turn when called from a subthread on another worker. `space_update`
 never edits `MEMORY.md`; the coordinator edits `MEMORY.md` directly on disk.
 
@@ -190,11 +191,11 @@ icon, linked projects, and group when the owner device isn't tied to one, or to 
 
 On iPhone, iPad, and Android, you can create new Spaces (from the New thread screen, Jump to anything, or long-pressing the
 new-thread button) and promote open top-level threads or Chats to Spaces with the same prefilled draft flow. You can also read
-and message the Space conversation, switch between Summary and Transcript view, archive or restore a started Space, inspect its
-Brief and `MEMORY.md` rendered as Markdown with snapshot timestamps when offline, browse `files/`, open and interact with its
-Space artifacts from Overview or the sidebar, and see its owner device and linked projects. Configuring a Space (renaming it or
-changing its icon, group, or linked projects), editing its Brief or `MEMORY.md` directly in the UI, and deleting a Space stay on
-desktop.
+and message the Space conversation, switch between Summary and Transcript view, archive or restore a started Space, see clipped
+Markdown previews of the Brief and `MEMORY.md` and linked project chips in Overview, inspect the full Brief and `MEMORY.md`
+rendered as Markdown with snapshot timestamps when offline, browse `files/`, open and interact with its Space artifacts from
+Overview or the sidebar, and see its owner device. Configuring a Space (renaming it or changing its icon, group, or linked
+projects), editing its Brief or `MEMORY.md` directly in the UI, and deleting a Space stay on desktop.
 
 ## Archiving and deleting
 

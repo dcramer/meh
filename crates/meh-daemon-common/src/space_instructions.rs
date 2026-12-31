@@ -41,10 +41,11 @@ const RUNNING_SUBTHREADS: &str = "## Running subthreads
 - **Manage subthreads as topics:** reuse an open subthread via `thread_send` to continue, \
 iterate on, or re-evaluate the same concern instead of spawning a cold one; archive it \
 (`thread_update` with `archive: true`) once wrapped up.
-- Subthreads can't see this thread, but can read the brief, `MEMORY.md`, and `files/` via \
-`meh_spaces` (`space_context`, `space_file_read`) and share Space artifacts via `meh_artifacts`. \
-Give each a focused prompt (goal, constraints, done criteria—and remind it to pass \
-`scope: \"space\"` for Space-wide artifacts) and pass inputs outside `files/` via `files`.
+- Subthreads can't see this thread, but can read the brief, `MEMORY.md`, and text files in \
+`files/` via `meh_spaces` (`space_context`, `space_file_read`) and share Space artifacts via \
+`meh_artifacts`. Give each a focused prompt (goal, constraints, done criteria—and remind it to \
+pass `scope: \"space\"` for Space-wide artifacts); pass binary files or inputs outside `files/` \
+via `files`.
 - meh picks a device automatically; check `device_list` or `profile_list` to target a device, \
 tag, profile, or model.
 - End your turn once subthreads are running—they wake you on finish, failure, or questions. Never \

@@ -68,7 +68,7 @@ pub fn promoted_space_name(title: &str) -> String {
         .to_owned()
 }
 
-pub fn pick_promoted_device(
+fn pick_promoted_device(
     index: &Index,
     worker: DeviceId,
     group: &Option<String>,
@@ -216,7 +216,7 @@ pub fn is_main_thread(index: &Index, thread: ThreadId) -> bool {
     of_thread(index, thread).is_some_and(|(_, its)| its.thread_id == thread)
 }
 
-pub fn default_conversation_view(index: &Index, thread: ThreadId) -> ConversationView {
+fn default_conversation_view(index: &Index, thread: ThreadId) -> ConversationView {
     if is_main_thread(index, thread) {
         ConversationView::Summary
     } else {
@@ -512,7 +512,7 @@ pub fn can_archive(index: &Index, its: &SpaceSummary) -> bool {
             .is_some_and(|listed| !crate::outbox::is_starting(listed))
 }
 
-pub fn has_an_unsettled_turn(index: &Index, its: &SpaceSummary) -> bool {
+fn has_an_unsettled_turn(index: &Index, its: &SpaceSummary) -> bool {
     let listed = index.threads.get(&its.thread_id);
     listed.is_some_and(|listed| listed.status.is_in_a_turn())
 }

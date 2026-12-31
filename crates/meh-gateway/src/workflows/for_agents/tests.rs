@@ -552,6 +552,43 @@ fn space_access_allows_space_root_and_descendants_across_devices_and_rejects_unr
         .threads
         .insert(sandboxed_child, Listed::new(remote, project, sandboxed));
 
+    let hidden_auto = ThreadId::made_at(113);
+    let mut listed_hidden_auto = Listed::new(remote, project, summary(profile));
+    listed_hidden_auto.automation = Some(meh_link::api::automations::ListedAutomation {
+        id: meh_proto::id::AutomationId::made_at(1),
+        run: meh_proto::id::AutomationRunId::made_at(2),
+        owner: ThreadTarget::Space(space_a),
+        promoted: false,
+    });
+    index.threads.insert(hidden_auto, listed_hidden_auto);
+
+    let promoted_auto = ThreadId::made_at(114);
+    let mut promoted_summary = summary(profile);
+    promoted_summary.parent = Some(space_a_root);
+    let mut listed_promoted_auto = Listed::new(remote, project, promoted_summary);
+    listed_promoted_auto.automation = Some(meh_link::api::automations::ListedAutomation {
+        id: meh_proto::id::AutomationId::made_at(1),
+        run: meh_proto::id::AutomationRunId::made_at(3),
+        owner: ThreadTarget::Space(space_a),
+        promoted: true,
+    });
+    index.threads.insert(promoted_auto, listed_promoted_auto);
+
+    let promoted_sandboxed_auto = ThreadId::made_at(115);
+    let mut promoted_sandboxed_summary = summary(profile);
+    promoted_sandboxed_summary.parent = Some(space_a_root);
+    promoted_sandboxed_summary.is_sandboxed = true;
+    let mut listed_promoted_sandboxed = Listed::new(remote, project, promoted_sandboxed_summary);
+    listed_promoted_sandboxed.automation = Some(meh_link::api::automations::ListedAutomation {
+        id: meh_proto::id::AutomationId::made_at(1),
+        run: meh_proto::id::AutomationRunId::made_at(4),
+        owner: ThreadTarget::Space(space_a),
+        promoted: true,
+    });
+    index
+        .threads
+        .insert(promoted_sandboxed_auto, listed_promoted_sandboxed);
+
     let requests = |space: SpaceId, thread: ThreadId| -> [WorkerRequest; 3] {
         [
             worker_rpc::ReadSpaceContext {
@@ -586,8 +623,8 @@ fn space_access_allows_space_root_and_descendants_across_devices_and_rejects_unr
         (owner, space_a_root),
         (owner, child_on_owner),
         (remote, child_on_remote),
-        (remote, sandboxed_child),
         (third, grandchild_on_third),
+        (remote, promoted_auto),
     ] {
         for req in requests(space_a, thread) {
             assert!(
@@ -595,6 +632,27 @@ fn space_access_allows_space_root_and_descendants_across_devices_and_rejects_unr
                 "expected allow for device={device} thread={thread} req={req:?}"
             );
         }
+    }
+
+    for (device, thread, expected_err) in [
+        (remote, sandboxed_child, "sandboxed"),
+        (remote, hidden_auto, "unattended"),
+        (remote, promoted_sandboxed_auto, "sandboxed"),
+    ] {
+        let [read_ctx, read_file, update] = requests(space_a, thread);
+        for req in [read_ctx, read_file] {
+            assert!(
+                authorization::may_ask(&index, device, &req).is_ok(),
+                "expected read allow for device={device} thread={thread} req={req:?}"
+            );
+        }
+        let err = authorization::may_ask(&index, device, &update)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains(expected_err),
+            "expected {expected_err:?} in {err:?} for thread={thread}"
+        );
     }
 
     for (device, space, thread, why) in [

@@ -380,6 +380,7 @@ enum Command {
         tool_call: Option<SavedToolCall>,
     },
     SaveToolCall(SavedToolCall),
+    NoteSpaceInputsSeen(u64),
     WaitSaved {
         run_id: RunId,
         seq: u64,
@@ -423,7 +424,8 @@ impl Command {
             | Self::Renew
             | Self::SaveOutcome(_)
             | Self::FinishOutcome { .. }
-            | Self::Expire { .. } => Some(Ok(())),
+            | Self::Expire { .. }
+            | Self::NoteSpaceInputsSeen(_) => Some(Ok(())),
             _ => Some(Err(ThreadValidationError::Expired.into())),
         }
     }
@@ -987,6 +989,10 @@ impl Worker {
 
     pub async fn save_tool_call(&self, thread: ThreadId, tool_call: SavedToolCall) -> Result<()> {
         self.ask(thread, Command::SaveToolCall(tool_call)).await
+    }
+
+    pub async fn note_space_inputs_seen(&self, thread: ThreadId, rev: u64) -> Result<()> {
+        self.ask(thread, Command::NoteSpaceInputsSeen(rev)).await
     }
 
     pub fn delete_tool_call(&self, thread: ThreadId, id: &str) -> Result<()> {

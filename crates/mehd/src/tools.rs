@@ -1731,6 +1731,23 @@ async fn ask_spaces_server(
     let Some(space) = local_device.resolve_space_for(thread).await else {
         return Err(Refusal::from("meh_spaces is only available in a Space"));
     };
+    if method == "tools/call"
+        && params.get("name").and_then(Value::as_str) == Some(meh_spaces::SPACE_UPDATE_TOOL)
+    {
+        let worker = local_device.worker();
+        if worker.is_unattended(thread) {
+            return Ok(json!({
+                "content": [in_text("an unattended automation run cannot update a space")],
+                "isError": true,
+            }));
+        }
+        if worker.is_sandboxed(thread).unwrap_or(true) {
+            return Ok(json!({
+                "content": [in_text("a sandboxed thread cannot update a space")],
+                "isError": true,
+            }));
+        }
+    }
     let host = SpaceToolHost {
         local_device: local_device.clone(),
         thread,

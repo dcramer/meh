@@ -2,7 +2,7 @@ use crate::{
     Gateway, Keep, Result, Step, While,
     components::{automations, spaces},
     shared::access::Caller,
-    workflows::for_agents::may_access_space,
+    workflows::for_agents::may_update_space,
 };
 use meh_daemon_common::icon_drawing::draw_upload;
 use meh_link::{
@@ -134,11 +134,11 @@ pub async fn update_space_for_agent(
             if let Some(brief) = &brief
                 && brief.len() > MAX_BRIEF_BYTES
             {
-                return Err(RpcError::from("that brief is too long").into());
+                return Err(RpcError::from(spaces::BRIEF_TOO_LARGE).into());
             }
             gateway.with(|core| {
                 let view = core.view();
-                may_access_space(view.index(), device, thread, space)?;
+                may_update_space(view.index(), device, thread, space)?;
                 let before = spaces::find_editable(&view, space)?;
                 if has_links {
                     valid_links(&view.index().state, before.group.as_ref(), &link_projects)?;
@@ -156,7 +156,7 @@ pub async fn update_space_for_agent(
     gateway.with(|core| {
         let before = {
             let view = core.view();
-            may_access_space(view.index(), device, thread, space)?;
+            may_update_space(view.index(), device, thread, space)?;
             spaces::find_editable(&view, space)?
         };
         core.save_by(Some(device), While::ItsTheGateway, Keep::ForSure, |step| {
@@ -223,6 +223,7 @@ pub async fn update_space_for_agent(
             if !uploaded && has_image(&before) && !has_image(&next) {
                 spaces::set_icon(step, space, None)?;
             }
+            let inputs_updated = next.inputs_rev != before.inputs_rev;
             let brief = spaces::brief(step.tx(), space)?;
             let inputs = SpaceInputs {
                 name: next.name.clone(),
@@ -233,6 +234,8 @@ pub async fn update_space_for_agent(
             Ok(UpdatedSpace {
                 summary: next,
                 inputs,
+                brief_updated: Some(brief_changed),
+                inputs_updated: Some(inputs_updated),
             })
         })
     })

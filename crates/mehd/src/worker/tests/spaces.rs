@@ -46,7 +46,7 @@ impl Bench {
 }
 
 #[tokio::test]
-async fn an_agent_hears_once_that_what_the_person_set_changed() {
+async fn an_agent_hears_once_that_space_settings_changed() {
     let mut bench = Bench::new();
     let (thread, inputs) = bench.space().await;
     assert!(bench.worker.is_space(thread) && bench.worker.is_plain_folder(thread));
@@ -57,15 +57,49 @@ async fn an_agent_hears_once_that_what_the_person_set_changed() {
     bench.started().await;
     let heard = bench.last_heard();
     assert!(
-        heard.contains("AGENTS.md") && heard.contains("two"),
+        heard.contains("Space settings changed")
+            && heard.contains("AGENTS.md")
+            && heard.contains("two"),
         "{heard}"
     );
+    assert!(!heard.contains("the person"), "{heard}");
     bench.finish().await;
     bench.restart();
     bench.prepares_spaces(&inputs);
     bench.tell(thread, "three").await;
     bench.started().await;
     assert_eq!(bench.last_heard(), "send three");
+}
+
+#[tokio::test]
+async fn a_coordinator_skips_the_change_notice_for_its_own_update() {
+    let mut bench = Bench::new();
+    let (thread, inputs) = bench.space().await;
+    bench
+        .worker
+        .note_space_inputs_seen(thread, 2)
+        .await
+        .unwrap();
+    inputs.rev.store(2, Ordering::SeqCst);
+    bench.finish().await;
+    bench.tell(thread, "two").await;
+    bench.started().await;
+    assert_eq!(bench.last_heard(), "send two");
+
+    bench
+        .worker
+        .note_space_inputs_seen(thread, 4)
+        .await
+        .unwrap();
+    inputs.rev.store(4, Ordering::SeqCst);
+    bench.finish().await;
+    bench.tell(thread, "three").await;
+    bench.started().await;
+    let heard = bench.last_heard();
+    assert!(
+        heard.contains("Space settings changed") && heard.contains("three"),
+        "{heard}"
+    );
 }
 
 #[tokio::test]

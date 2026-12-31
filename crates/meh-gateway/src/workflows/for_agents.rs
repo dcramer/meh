@@ -4,7 +4,7 @@ pub(crate) mod authorization;
 mod tests;
 
 pub use agent_gateway::AgentGateway;
-pub(crate) use authorization::may_access_space;
+pub(crate) use authorization::{may_access_space, may_update_space};
 
 use super::{
     threads::{is_below_another_project, starts_in_others},

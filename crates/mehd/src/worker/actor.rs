@@ -824,6 +824,16 @@ impl Actor {
                 tool_calls: vec![tool_call],
                 ..Change::default()
             })?,
+            Command::NoteSpaceInputsSeen(rev) => {
+                let mut local = self.next_local();
+                if local.told_of_space.inputs_rev + 1 == rev {
+                    local.told_of_space.inputs_rev = rev;
+                    self.commit(Change {
+                        local: Some(local),
+                        ..Change::default()
+                    })?;
+                }
+            }
             Command::Pin(pinned) => {
                 let mut local = self.next_local();
                 let cleared_unattended = pinned && local.unattended;

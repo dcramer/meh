@@ -1286,6 +1286,187 @@ async fn meh_spaces_mcp_server_is_only_registered_on_space_threads_and_updates_e
         .as_ref()
         .and_then(|icon| icon.base.image.as_ref());
     assert_eq!(gateway_icon.map(|icon| icon.sum.as_str()), Some(sum));
+
+    let same_brief = soon(tools.ask_server(
+        space_thread,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/call".to_owned(),
+        json!({
+            "name": "space_update",
+            "arguments": {"brief": "Ship the v2 API on Friday."},
+        }),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(same_brief["isError"], false, "{same_brief}");
+    let same_brief_body: Value =
+        serde_json::from_str(same_brief["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        same_brief_body.get("brief_updated"),
+        None,
+        "{same_brief_body}"
+    );
+    assert_eq!(same_brief_body["agents_md_updated"], false);
+    assert_eq!(
+        worker.local(space_thread).unwrap().told_of_space.inputs_rev,
+        rev_after
+    );
+
+    let current_brief = app.ask(GetSpaceBrief { space: s.space }).await.unwrap();
+    app.ask(PutSpaceBrief {
+        space: s.space,
+        text: "Updated externally by person.".into(),
+        expected_hash: current_brief.content_hash,
+    })
+    .await
+    .unwrap();
+    let rev_external = s.remote.net.gateway.index().spaces[&s.space].inputs_rev;
+    assert_eq!(rev_external, rev_after + 1);
+
+    let icon_only = soon(tools.ask_server(
+        space_thread,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/call".to_owned(),
+        json!({
+            "name": "space_update",
+            "arguments": {"icon": {"tint": 1, "glyph": "sparkles"}},
+        }),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(icon_only["isError"], false, "{icon_only}");
+    let icon_only_body: Value =
+        serde_json::from_str(icon_only["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(icon_only_body["agents_md_updated"], false);
+    assert_eq!(
+        worker.local(space_thread).unwrap().told_of_space.inputs_rev,
+        rev_after
+    );
+
+    let auto_thread = ThreadId::made_at(201);
+    let auto_dir = s.remote.net.dir.join("auto-run");
+    fs::create_dir_all(&auto_dir).unwrap();
+    worker
+        .create(mehd::worker::NewThread {
+            id: auto_thread,
+            title: Some("Nightly check".into()),
+            target: s.remote.project.into(),
+            profile: s.remote.profile,
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+            repo: auto_dir,
+            is_chat: false,
+            opens: Some(mehd::habitat::HabitatLocation::Folder),
+            root: PathBuf::new(),
+            from: String::new(),
+            sandbox: None,
+            parent: None,
+            sender: None,
+            artifact: None,
+            message: Some(MessageId::made_at(201)),
+            content: vec![Block::text("Check status")],
+            device: None,
+            setup: Default::default(),
+            notes: Default::default(),
+            not_fetched: None,
+            automation: Some(meh_link::api::automations::AutomationRunContext {
+                automation: meh_proto::id::AutomationId::made_at(1),
+                run: meh_proto::id::AutomationRunId::made_at(1),
+                owner: s.space.into(),
+                unattended: true,
+            }),
+        })
+        .await
+        .unwrap();
+    let sandbox_thread = ThreadId::made_at(202);
+    let sandbox_dir = s.remote.net.dir.join("sandbox-child");
+    fs::create_dir_all(&sandbox_dir).unwrap();
+    let sandbox_instance = mehd::habitat::SandboxInstance {
+        layout: mehd::habitat::sandbox::layout::SandboxLayout::for_thread(
+            &sandbox_dir,
+            sandbox_thread,
+        ),
+        store: sandbox_dir.clone(),
+        repository: String::new(),
+    };
+    worker
+        .create(mehd::worker::NewThread {
+            id: sandbox_thread,
+            title: Some("Sandboxed subthread".into()),
+            target: s.remote.project.into(),
+            profile: s.remote.profile,
+            choice: ModelChoice {
+                model: "m".into(),
+                effort: None,
+            },
+            repo: sandbox_dir,
+            is_chat: false,
+            opens: Some(mehd::habitat::HabitatLocation::Sandbox(sandbox_instance)),
+            root: PathBuf::new(),
+            from: String::new(),
+            sandbox: None,
+            parent: Some(space_thread),
+            sender: None,
+            artifact: None,
+            message: Some(MessageId::made_at(202)),
+            content: vec![Block::text("Inspect")],
+            device: None,
+            setup: Default::default(),
+            notes: Default::default(),
+            not_fetched: None,
+            automation: None,
+        })
+        .await
+        .unwrap();
+    settled(worker).await;
+    meh_testing::until(
+        async || {
+            s.remote
+                .net
+                .gateway
+                .index()
+                .threads
+                .contains_key(&sandbox_thread)
+        },
+        |ready| *ready,
+    )
+    .await;
+
+    for (restricted, expected_err) in [(auto_thread, "unattended"), (sandbox_thread, "sandboxed")] {
+        let refused = soon(tools.ask_server(
+            restricted,
+            CallContext::default(),
+            SPACES.to_owned(),
+            "tools/call".to_owned(),
+            json!({
+                "name": "space_update",
+                "arguments": {"brief": "Should be blocked"},
+            }),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(refused["isError"], true, "{refused}");
+        let err_text = refused["content"][0]["text"].as_str().unwrap();
+        assert!(
+            err_text.contains(expected_err),
+            "expected {expected_err:?} in {err_text:?}"
+        );
+    }
+
+    let sandbox_ctx = soon(tools.ask_server(
+        sandbox_thread,
+        CallContext::default(),
+        SPACES.to_owned(),
+        "tools/call".to_owned(),
+        json!({"name": "space_context", "arguments": {}}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(sandbox_ctx["isError"], false, "{sandbox_ctx}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

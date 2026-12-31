@@ -224,6 +224,7 @@ impl SpaceHost for FakeHost {
             }
             let mut state = self.state.lock().unwrap();
             let mut bumped = false;
+            let mut brief_updated = false;
             if let Some(name) = &patch.name
                 && state.summary.name != *name
             {
@@ -234,6 +235,7 @@ impl SpaceHost for FakeHost {
                 && state.brief != *brief
             {
                 state.brief.clone_from(brief);
+                brief_updated = true;
                 bumped = true;
             }
             let before_links = state.summary.linked_projects.clone();
@@ -278,6 +280,7 @@ impl SpaceHost for FakeHost {
                 space: self.space,
                 summary: state.summary.clone(),
                 linked_projects,
+                brief_updated,
                 agents_md_updated: bumped,
                 note: None,
             })
@@ -411,6 +414,7 @@ async fn tools_list_exposes_uniform_toolset_and_eager_claude_meta() {
     assert!(!props.contains_key("delete"));
     assert!(!props.contains_key("device"));
     assert!(!props.contains_key("group"));
+    assert_eq!(props["icon"]["type"], json!(["object", "null"]));
     let icon_props = props["icon"]["properties"].as_object().unwrap();
     assert!(icon_props.contains_key("image"));
     assert_eq!(icon_props["glyph"]["enum"], json!(GLYPHS));
@@ -829,6 +833,26 @@ async fn space_update_dispatches_valid_updates_and_returns_summary() {
         host.state.lock().unwrap().patches.last().unwrap().icon,
         Some(SpaceIconPatch::Reset)
     );
+
+    let unchanged_brief = handle_request(
+        &host,
+        "tools/call",
+        json!({
+            "name": SPACE_UPDATE_TOOL,
+            "arguments": {"brief": "Ship the v2 API on Friday."},
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(unchanged_brief["isError"], false, "{unchanged_brief}");
+    let unchanged_body: Value =
+        serde_json::from_str(unchanged_brief["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(
+        unchanged_body.get("brief_updated").is_none(),
+        "{unchanged_body}"
+    );
+    assert_eq!(unchanged_body["agents_md_updated"], false);
+    assert_eq!(unchanged_body["inputs_rev"], 2);
 }
 
 #[tokio::test]

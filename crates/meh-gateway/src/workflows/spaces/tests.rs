@@ -1376,6 +1376,29 @@ async fn an_agent_in_a_space_updates_only_its_own_space_with_same_group_projects
         );
     }
 
+    let sandboxed_child = ThreadId::made_at(56);
+    let mut sandboxed_summary = summary(office.profile);
+    sandboxed_summary.parent = Some(space_thread);
+    sandboxed_summary.is_sandboxed = true;
+    office.lists(
+        &office.far,
+        sandboxed_child,
+        office.api.into(),
+        sandboxed_summary,
+    );
+    let refused = office
+        .asks(
+            office.far.id,
+            worker_rpc::UpdateSpace {
+                thread: sandboxed_child,
+                brief: Some("Injected from sandbox".into()),
+                ..base()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.words.contains("sandboxed"), "{refused}");
+
     let subthread_updated: UpdatedSpace = serde_json::from_value(
         office
             .asks(
@@ -1391,6 +1414,29 @@ async fn an_agent_in_a_space_updates_only_its_own_space_with_same_group_projects
     )
     .unwrap();
     assert_eq!(subthread_updated.inputs.brief, "Updated from subthread");
+    assert_eq!(subthread_updated.brief_updated, Some(true));
+    assert_eq!(subthread_updated.inputs_updated, Some(true));
+
+    let unchanged_brief: UpdatedSpace = serde_json::from_value(
+        office
+            .asks(
+                office.far.id,
+                worker_rpc::UpdateSpace {
+                    thread: child_thread,
+                    brief: Some("Updated from subthread".into()),
+                    ..base()
+                },
+            )
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(unchanged_brief.brief_updated, Some(false));
+    assert_eq!(unchanged_brief.inputs_updated, Some(false));
+    assert_eq!(
+        unchanged_brief.summary.inputs_rev,
+        subthread_updated.summary.inputs_rev
+    );
 
     let refused = office
         .asks(
@@ -1491,6 +1537,7 @@ async fn an_agent_in_a_space_updates_only_its_own_space_with_same_group_projects
         .map(|image| image.sum.clone())
         .expect("uploaded icon image metadata");
     assert_eq!(uploaded.summary.inputs_rev, rev_before);
+    assert_eq!(uploaded.inputs_updated, Some(false));
     assert!(
         office
             .gateway

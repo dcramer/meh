@@ -35,6 +35,8 @@ const ARTIFACT_NOT_FOUND: &str = "artifact not found";
 const PROMOTE_NOT_ALLOWED: &str = "an artifact can only be promoted to an owning space or project";
 const UNATTENDED_NO_FANOUT: &str =
     "an unattended automation run cannot start, send to, or adopt other threads";
+const UNATTENDED_NO_SPACE_UPDATE: &str = "an unattended automation run cannot update a space";
+const SANDBOXED_NO_SPACE_UPDATE: &str = "a sandboxed thread cannot update a space";
 const AUTOMATIONS_DISABLED: &str = "automations are turned off";
 const NOT_AN_AUTOMATION_COORDINATOR: &str =
     "only a top-level coordinator thread may manage automations for this scope";
@@ -216,8 +218,21 @@ impl Rights<'_> {
         Ok(space)
     }
 
+    fn may_update_space_from(
+        &self,
+        caller_thread: ThreadId,
+        space_id: SpaceId,
+    ) -> Result<&meh_link::api::SpaceSummary> {
+        let space = self.may_access_space(caller_thread, space_id)?;
+        if let Some(listed) = self.index.threads.get(&caller_thread) {
+            only_if(!listed.is_hidden_automation(), UNATTENDED_NO_SPACE_UPDATE)?;
+            only_if(!listed.summary.is_sandboxed, SANDBOXED_NO_SPACE_UPDATE)?;
+        }
+        Ok(space)
+    }
+
     fn may_update_space(&self, asked: &worker_rpc::UpdateSpace) -> Result<()> {
-        let space = self.may_access_space(asked.thread, asked.space)?;
+        let space = self.may_update_space_from(asked.thread, asked.space)?;
         meh_link::api::spaces::valid_links(
             &self.index.state,
             space.group.as_ref(),
@@ -632,5 +647,16 @@ pub(crate) fn may_access_space(
 ) -> Result<()> {
     Rights { index, device }
         .may_access_space(thread, space)
+        .map(|_| ())
+}
+
+pub(crate) fn may_update_space(
+    index: &Index,
+    device: DeviceId,
+    thread: ThreadId,
+    space: SpaceId,
+) -> Result<()> {
+    Rights { index, device }
+        .may_update_space_from(thread, space)
         .map(|_| ())
 }

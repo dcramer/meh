@@ -71,6 +71,7 @@ pub struct SpaceUpdateOutcome {
     pub space: SpaceId,
     pub summary: SpaceSummary,
     pub linked_projects: Vec<String>,
+    pub brief_updated: bool,
     pub agents_md_updated: bool,
     pub note: Option<String>,
 }

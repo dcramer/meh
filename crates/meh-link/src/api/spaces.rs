@@ -209,6 +209,10 @@ pub struct UpdatedSpace {
     pub summary: SpaceSummary,
     #[serde(default)]
     pub inputs: SpaceInputs,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_updated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs_updated: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

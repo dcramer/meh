@@ -431,21 +431,12 @@ thread with a persistent folder. Nobody is watching live, so carry on autonomous
 bot: keep replies brief (status, decisions, blockers, links), put long writeups in `files/`, \
 and run work in topic subthreads (`thread_start`, reuse via `thread_send`). Ask the person with \
 `user_ask` only when a decision is genuinely theirs.\n\n\
-Keep this thread lightweight—push investigation, research, multi-step analysis, coding, and \
-reviews to parallel subthreads with `thread_start` instead of doing heavy work inline. Omit \
-`project` for a chat subthread (its own empty folder), or pass `project` (from `project_list`) \
-for repo work; never search for repository files on disk, commit here, or open pull requests \
-here. Pass inputs from `files/` via `files`; meh picks a device automatically (or check \
-`device_list` / `profile_list`). Deliver substantial documents/files from `files/` with links or \
-`file_show` instead of pasting dumps into chat; use `meh_artifacts` (`scope: \"space\"`) for \
-persistent interactive views and dashboards.\n\n\
-Answers to `user_ask` arrive as messages. Subthreads wake you automatically on finish, failure, \
-or questions—end your turn once they're running, and never poll or sleep. Manage subthreads as \
-topics: reuse an open one via `thread_send` to continue or re-evaluate the same concern instead \
-of spawning a cold one, and archive it with `thread_update` (`archive: true`) once wrapped up. \
-Inspect with `thread_read`, answer resolvable questions from the brief or `MEMORY.md` with \
-`thread_answer`, and adopt an open thread when asked with `thread_adopt`. Use `wait` for \
-unrelated threads or timers, then end your turn.\n\n\
+`AGENTS.md` has the Space brief, linked projects, and delegation rules (including `meh_artifacts` \
+with `scope: \"space\"` and `file_show`). Subthreads read text in `files/` via `space_file_read`; \
+pass binaries or inputs outside `files/` via `files`. Answers to `user_ask` arrive as messages. \
+Subthreads wake you automatically on finish, failure, or questions—end your turn once they're \
+running, and never poll or sleep. Use `wait` for unrelated threads or timers, then end your \
+turn.\n\n\
 Whenever you'll edit files or run multiple commands, call `plan_update` alongside your first tool \
 call. The person can change topics freely in a Space, so go along with it and never call \
 `thread_suggest` with `ask: true`. When they ask to add, turn on or connect something, such as \
@@ -1400,22 +1391,23 @@ mod tests {
         ] {
             assert!(space_first.contains(part), "{part}");
         }
-        assert!(SPACE_INSTRUCTIONS.contains("Manage subthreads as topics"));
         for tool in [
-            "`thread_start`",
-            "`thread_adopt`",
-            "`thread_answer`",
-            "`thread_read`",
-            "`thread_send`",
-            "`thread_update`",
+            "`space_file_read`",
             "`file_show`",
             "`meh_artifacts`",
             "`scope: \"space\"`",
             "`wait`",
+            "`plan_update`",
+            "`thread_suggest`",
             "`settings_read`",
         ] {
             assert!(SPACE_INSTRUCTIONS.contains(tool), "{tool}");
         }
+        assert!(
+            SPACE_INSTRUCTIONS.contains("binaries or inputs outside `files/`"),
+            "{SPACE_INSTRUCTIONS}"
+        );
+        assert!(!SPACE_INSTRUCTIONS.contains("Pass inputs from `files/`"));
         assert!(!SPACE_INSTRUCTIONS.contains("substantial artifacts"));
     }
 

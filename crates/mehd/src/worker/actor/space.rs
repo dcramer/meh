@@ -5,8 +5,8 @@ use crate::{
 };
 use meh_proto::event::EventKind;
 
-const INSTRUCTIONS_CHANGED: &str = "What the person set for this Space changed: its name, brief or \
-linked projects. meh updated `AGENTS.md` in this folder, so read it again before you go on.";
+const INSTRUCTIONS_CHANGED: &str = "Space settings changed (name, brief, or linked projects). \
+meh updated `AGENTS.md` in this folder, so read it again before you go on.";
 const OVERRIDDEN: &str = "This space's folder has an AGENTS.override.md, so an agent may read that \
 instead of the brief. Delete or rename it if that isn't what you want.";
 

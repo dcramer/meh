@@ -64,6 +64,7 @@ Its agents ask through it, so its key can ask the same without them. `workflows/
 - **GitHub's `gh` can do all that the sign-in can,** in any repository. So a device in a group gets none from meh until
   GitHub is turned on for that group or one of its projects.
 - **For the panel, it changes a pull request only right after a client clicked exactly that,** once.
+- **For a Space, it reads context or files only for that Space, its subthreads, or its automation runs in the same group,** and updates a Space only from an unsandboxed, non-unattended Space thread or subthread.
 
 When it joins, it brings its history. A profile counts if it signs in by itself, never one whose key the gateway has. A
 project it brings later is listed without a repository until a client adds that.

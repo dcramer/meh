@@ -44,7 +44,7 @@ pub fn definition(meta: Option<Map<String, Value>>) -> Value {
                 "description": "Project names, repos (owner/name), or IDs to unlink from this Space (subtractive)",
             },
             "icon": {
-                "type": "object",
+                "type": ["object", "null"],
                 "additionalProperties": false,
                 "description": "Update the Space icon (replaces any existing custom icon; set tint, 1-2 letter label, or built-in glyph, upload a custom image via image path, or set reset: true / null to restore the default icon)",
                 "properties": {
@@ -283,7 +283,6 @@ pub async fn execute(host: &dyn SpaceHost, arguments: Value) -> Result<String, S
     } else {
         (BTreeSet::new(), BTreeSet::new())
     };
-    let brief_updated = input.brief.is_some();
     let patch = SpaceUpdatePatch {
         name,
         brief: input.brief,
@@ -307,7 +306,7 @@ pub async fn execute(host: &dyn SpaceHost, arguments: Value) -> Result<String, S
         group: outcome.summary.group,
         linked_projects,
         icon: outcome.summary.icon,
-        brief_updated,
+        brief_updated: outcome.brief_updated,
         inputs_rev: outcome.summary.inputs_rev,
         agents_md_updated: outcome.agents_md_updated,
         note: outcome.note,
