@@ -307,7 +307,7 @@ fn space_finding_cards_work_on_mobile_and_hide_desktop_only_actions() {
     for perm in perm_rows {
         assert_eq!(
             perm["canReview"], false,
-            "approvals must remain desktop-only on mobile"
+            "phone defaults to admin off for automation approvals"
         );
     }
 

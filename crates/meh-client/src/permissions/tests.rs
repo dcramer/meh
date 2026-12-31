@@ -2,6 +2,7 @@ use super::*;
 use meh_link::{
     api::permissions::{Question, RequestedSkill},
     keys::DeviceKey,
+    pairing::DeviceKind,
 };
 use serde_json::{Value, json};
 
@@ -29,22 +30,19 @@ fn answers(kind: DeviceKind, change: Value) -> (bool, bool, Option<String>) {
 }
 
 #[test]
-fn only_the_desktop_app_reviews_and_others_say_where() {
+fn any_client_reviews_when_it_has_the_required_scopes() {
     let elsewhere = || Some(WHERE.to_owned());
+    let turned_off = || Some(APPROVE_ELSEWHERE.to_owned());
     let newer = || Some(NEEDS_A_NEWER_APP.to_owned());
     let (app, phone) = (DeviceKind::App, DeviceKind::Phone);
     for (kind, change, expected) in [
         (app, json!({}), (true, true, None)),
-        (phone, json!({}), (false, true, elsewhere())),
-        (
-            phone,
-            json!({"scopes": ["manage"]}),
-            (false, true, elsewhere()),
-        ),
+        (phone, json!({}), (false, true, turned_off())),
+        (phone, json!({"scopes": ["manage"]}), (true, true, None)),
         (
             phone,
             json!({"scopes": ["manage"], "format": FORMAT + 1}),
-            (false, true, elsewhere()),
+            (false, true, newer()),
         ),
         (app, json!({"format": FORMAT + 1}), (false, true, newer())),
         (app, json!({"scopes": ["moon"]}), (false, true, elsewhere())),
@@ -61,6 +59,31 @@ fn only_the_desktop_app_reviews_and_others_say_where() {
     ] {
         assert_eq!(answers(kind, change.clone()), expected, "{kind:?} {change}");
     }
+
+    let (mut index, phone_id, id) = index_with(phone, json!({}));
+    index
+        .state
+        .devices
+        .get_mut(&phone_id)
+        .unwrap()
+        .turn(Scope::Admin, true);
+    let r = row(&index, Some(phone_id), id).unwrap();
+    assert_eq!(
+        (r.can_review, r.can_decline, r.where_to_answer),
+        (true, true, None)
+    );
+
+    index
+        .state
+        .devices
+        .get_mut(&phone_id)
+        .unwrap()
+        .turn(Scope::Operate, false);
+    let r = row(&index, Some(phone_id), id).unwrap();
+    assert_eq!(
+        (r.can_review, r.can_decline, r.where_to_answer),
+        (false, false, turned_off())
+    );
 }
 
 #[test]
@@ -294,10 +317,33 @@ fn awaited_rows_respect_live_state_scopes_and_device_kind() {
     let phone_rows = awaited_rows(&index, Some(phone), thread, |_| None);
     assert_eq!(phone_rows.len(), 2);
     assert!(phone_rows[0].can_act, "mobile can sign in");
-    assert!(!phone_rows[1].can_act, "mobile cannot add a key");
+    assert!(!phone_rows[1].can_act, "phone defaults to admin off");
+    assert_eq!(phone_rows[1].elsewhere.as_deref(), Some(ADD_KEY_ELSEWHERE));
+
+    index
+        .state
+        .devices
+        .get_mut(&phone)
+        .unwrap()
+        .turn(Scope::Admin, true);
+    let phone_admin_rows = awaited_rows(&index, Some(phone), thread, |_| None);
+    assert!(
+        phone_admin_rows[1].can_act,
+        "phone with admin can add a key"
+    );
+    assert_eq!(phone_admin_rows[1].elsewhere, None);
+
+    index
+        .state
+        .devices
+        .get_mut(&phone)
+        .unwrap()
+        .turn(Scope::Manage, false);
+    let phone_no_manage = awaited_rows(&index, Some(phone), thread, |_| None);
+    assert!(!phone_no_manage[0].can_act);
     assert_eq!(
-        phone_rows[1].elsewhere.as_deref(),
-        Some("Add a key in the desktop app.")
+        phone_no_manage[0].elsewhere.as_deref(),
+        Some(SIGN_IN_ELSEWHERE)
     );
 
     index.connectors.insert(

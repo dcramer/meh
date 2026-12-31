@@ -16,6 +16,7 @@ mod notification_reply;
 mod notifications;
 mod paired;
 mod panel;
+mod permissions;
 mod phone;
 mod profiles;
 mod screens;

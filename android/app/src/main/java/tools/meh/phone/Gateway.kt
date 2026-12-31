@@ -146,6 +146,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val canCreateSpace get() = state.bool("can_create_space")
     var spaceForm by mutableStateOf<JSONObject?>(null)
         private set
+    var permissionSheet by mutableStateOf<JSONObject?>(null)
+        private set
     var start by mutableStateOf<JSONObject?>(null)
         private set
     var models by mutableStateOf(JSONObject())
@@ -358,6 +360,21 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     fun closeSpaceForm() = ask("close_space_form")
 
     fun createSpace() = ask("create_space")
+
+    fun closePermissionSheet() = ask("close_permission_sheet")
+
+    fun togglePermissionSkill(id: String) = ask("toggle_permission_skill", "id" to id)
+
+    fun approvePermissionSheet() = ask("approve_permission_sheet")
+
+    fun declinePermissionSheet() = ask("decline_permission_sheet")
+
+    fun retryPermissionSheet() = ask("retry_permission_sheet")
+
+    fun submitConnectorKey(header: String, secret: String) =
+        ask("submit_connector_key", "header" to header, "secret" to secret)
+
+    fun startConnectSignIn() = ask("start_connect_sign_in")
 
     fun signInService(owner: String) = ask("sign_in_service", "owner" to owner)
 
@@ -756,6 +773,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "agent_sign_in" -> agentSignIn = event
             "start" -> start = event
             "space_form" -> spaceForm = event.obj("form")
+            "permission_sheet" -> permissionSheet = event.obj("sheet")
             "models" -> {
                 val menus = event.rows("menus")
                 val threads = event.obj("threads") ?: return
@@ -937,6 +955,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         screens = null
         state = JSONObject()
         spaceForm = null
+        permissionSheet = null
         start = null
         models = JSONObject()
         syncNote = null

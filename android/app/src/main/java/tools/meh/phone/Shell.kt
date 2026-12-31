@@ -161,6 +161,9 @@ fun Shell(gateway: Gateway) {
         gateway.spaceForm?.let { form ->
             SpaceFormSheet(gateway, form)
         }
+        gateway.permissionSheet?.let { sheet ->
+            PermissionSheet(gateway, sheet)
+        }
         LaunchedEffect(gateway.hasPages) {
             if (!gateway.hasPages) showsPages = false
         }
@@ -184,8 +187,9 @@ fun Shell(gateway: Gateway) {
             val three = maxWidth >= 1080.dp
             val hasPagesSheet = showsPages && gateway.hasPages
             val hasSpaceSheet = gateway.spaceForm != null
+            val hasPermissionSheet = gateway.permissionSheet != null
             val isAway = phone && (trail.atThreads || trail.panel != null) || !phone && trail.expanded
-            val covered = isAway || card.showsAll || gateway.showsUsage != null || hasPagesSheet || hasSpaceSheet
+            val covered = isAway || card.showsAll || gateway.showsUsage != null || hasPagesSheet || hasSpaceSheet || hasPermissionSheet
             val hasModalPanel = phone && trail.panel != null
             val hasCoveringSheet = gateway.coveringSheets > 0 || card.showsAll
             val toastsVisible = !hasCoveringSheet
@@ -382,7 +386,7 @@ private fun SidePanel(gateway: Gateway, card: ThreadCard, trail: Trail, wide: Bo
     val thread = trail.thread ?: return
     val expand: (() -> Unit)? = if (wide) ({ trail.expanded = !trail.expanded }) else null
     val showMessage = { if (wide) trail.expanded = false else trail.closePanel() }
-    val covered = !wide && trail.atThreads || card.showsAll || gateway.showsUsage != null || showsPages || gateway.spaceForm != null
+    val covered = !wide && trail.atThreads || card.showsAll || gateway.showsUsage != null || showsPages || gateway.spaceForm != null || gateway.permissionSheet != null
     CompositionLocalProvider(LocalCovered provides covered) {
         PanelPane(gateway, thread, trail, expand, isModal = !wide, showMessage)
     }

@@ -12,8 +12,8 @@ use gpui_kit::{component::input::InputState, prelude::FluentBuilder as _, *};
 use meh_client::{
     automations, connectors,
     permissions::{
-        self, AwaitedSignInKind, NEEDS_A_NEWER_APP, PermissionRow, PermissionStage,
-        awaited_auth_kind, awaited_host, awaited_key_header, awaited_required_key, awaited_rows,
+        self, AwaitedSignInKind, NEEDS_A_NEWER_APP, PermissionRow, awaited_auth_kind, awaited_host,
+        awaited_key_header, awaited_required_key, awaited_rows,
     },
     skills::details::Which,
 };
@@ -33,9 +33,11 @@ use meh_proto::id::{ConnectorId, PermissionId, ThreadId};
 use std::{collections::BTreeSet, time::Instant};
 
 #[cfg(all(test, target_os = "linux"))]
+use meh_client::permissions::IS_ANSWERED;
+
+#[cfg(all(test, target_os = "linux"))]
 mod tests;
 
-const IS_ANSWERED: &str = "This doesn't wait for an answer any more.";
 const HAS_CHANGED: &str = "This changed while it was open, so look at it again.";
 const COULDNT: &str = "Couldn't allow that";
 
@@ -83,27 +85,17 @@ impl ConnectStep {
     }
 
     pub fn subtitle(&self) -> String {
-        let (host, scope, what) = match self {
-            Self::SignIn { host, scope, .. } => (host.as_deref(), scope.as_deref(), "an account"),
-            Self::Key { host, scope, .. } => (host.as_deref(), scope.as_deref(), "an API key"),
-        };
-        match (host, scope) {
-            (Some(host), Some(scope)) if scope.to_ascii_lowercase().starts_with("chats") => {
-                format!("{host} requires {what} before {scope} can call its tools.")
-            }
-            (Some(host), Some(scope)) => {
-                format!("{host} requires {what} before threads in {scope} can call its tools.")
-            }
-            (Some(host), None) => {
-                format!("{host} requires {what} before agents can call its tools.")
-            }
-            (None, Some(scope)) if scope.to_ascii_lowercase().starts_with("chats") => {
-                format!("Requires {what} before {scope} can call its tools.")
-            }
-            (None, Some(scope)) => {
-                format!("Requires {what} before threads in {scope} can call its tools.")
-            }
-            (None, None) => format!("Requires {what} before agents can call its tools."),
+        match self {
+            Self::SignIn { host, scope, .. } => permissions::connect_subtitle(
+                host.as_deref(),
+                scope.as_deref(),
+                AwaitedSignInKind::SignIn,
+            ),
+            Self::Key { host, scope, .. } => permissions::connect_subtitle(
+                host.as_deref(),
+                scope.as_deref(),
+                AwaitedSignInKind::Key,
+            ),
         }
     }
 
@@ -235,22 +227,7 @@ impl Review {
 }
 
 fn why_over(row: Option<&PermissionRow>) -> String {
-    let Some(row) = row else {
-        return IS_ANSWERED.to_owned();
-    };
-    let elsewhere = row.where_to_answer.as_deref();
-    match (row.stage, elsewhere) {
-        (PermissionStage::Waiting, Some(words)) => sentence(words),
-        (PermissionStage::Waiting, None) => IS_ANSWERED.to_owned(),
-        _ => {
-            let words = [&row.says, &row.title];
-            let words = words.into_iter().filter(|words| !words.is_empty());
-            words
-                .map(|words| sentence(words))
-                .collect::<Vec<_>>()
-                .join(" ")
-        }
-    }
+    permissions::why_over(row)
 }
 
 impl Overlay {

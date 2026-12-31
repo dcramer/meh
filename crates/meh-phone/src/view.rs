@@ -1077,6 +1077,7 @@ mod tests {
             .chain(devices)
             .chain(pull_requests)
             .chain(meh_link::api::spaces::GLYPHS)
+            .chain(meh_link::api::permissions::ICONS)
             .chain([SpacePanel::Brief, SpacePanel::Memory, SpacePanel::Files].map(SpacePanel::icon))
             .chain(agents.iter().map(String::as_str))
             .collect();

@@ -202,7 +202,7 @@ fn a_permission_names_what_needs_you_and_never_offers_notification_answers() {
     assert!(row.can_decline && !row.can_review);
     assert_eq!(
         row.where_to_answer.as_deref(),
-        Some("Review it in the desktop app.")
+        Some(meh_client::permissions::APPROVE_ELSEWHERE)
     );
 
     let view = viewed(&mut bench);

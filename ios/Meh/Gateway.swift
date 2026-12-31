@@ -566,6 +566,7 @@ final class Gateway {
     var canOperate = true
     var canCreateSpace = false
     var spaceForm: SpaceFormState?
+    var permissionSheet: PermissionSheetState?
     var words: [SpeechWord] = []
     var profiles: [ProfileInfo] = []
     var connectors: [ConnectorInfo] = []
@@ -1147,6 +1148,7 @@ final class Gateway {
         case "models": models = Self.read(ThreadModels.self, from: data)?.each ?? [:]
         case "start": start = Self.read(StartChoices.self, from: data)
         case "space_form": spaceForm = Self.read(SpaceFormHeard.self, from: data)?.form
+        case "permission_sheet": permissionSheet = Self.read(PermissionSheetHeard.self, from: data)?.sheet
         case "page":
             if let js = said["js"] as? String { pages.object(forKey: (said["of"] as? String ?? "") as NSString)?.run(js) }
         case "reload_page":
@@ -1385,6 +1387,7 @@ final class Gateway {
         canOperate = true
         canCreateSpace = false
         spaceForm = nil
+        permissionSheet = nil
         start = nil
         models = [:]
         news = nil
@@ -1548,6 +1551,34 @@ final class Gateway {
 
     func createSpace() {
         tell(["ask": "create_space"])
+    }
+
+    func closePermissionSheet() {
+        tell(["ask": "close_permission_sheet"])
+    }
+
+    func togglePermissionSkill(_ id: String) {
+        tell(["ask": "toggle_permission_skill", "id": id])
+    }
+
+    func approvePermissionSheet() {
+        tell(["ask": "approve_permission_sheet"])
+    }
+
+    func declinePermissionSheet() {
+        tell(["ask": "decline_permission_sheet"])
+    }
+
+    func retryPermissionSheet() {
+        tell(["ask": "retry_permission_sheet"])
+    }
+
+    func submitConnectorKey(header: String, secret: String) {
+        tell(["ask": "submit_connector_key", "header": header, "secret": secret])
+    }
+
+    func startConnectSignIn() {
+        tell(["ask": "start_connect_sign_in"])
     }
 
     func signInService(_ owner: String) {

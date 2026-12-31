@@ -1,15 +1,14 @@
-use crate::connectors;
+use crate::{automations, connectors, formatting::sentence};
 use meh_link::{
     api::{
         Index, Scope,
-        automations::AutomationApprovalEdit,
+        automations::{AutomationApprovalEdit, AutomationQuestion, AutomationQuestionKind},
         connectors::{Act as ConnectorAct, CANT_SIGN_IN, WayIn},
         permissions::{
             ApprovePermission, AwaitedAuth, AwaitedSignIn, FORMAT, MayApprove, PermissionQuestion,
             PermissionRequest, PermissionState, Question,
         },
     },
-    pairing::DeviceKind,
     shared::{Device, ProjectAccess, ToolOwner},
 };
 use meh_proto::{
@@ -23,6 +22,10 @@ use std::collections::BTreeSet;
 mod tests;
 
 pub const NEEDS_A_NEWER_APP: &str = "Update meh to answer.";
+pub const APPROVE_ELSEWHERE: &str = "Approve this on a device that has permission.";
+pub const SIGN_IN_ELSEWHERE: &str = "Sign in on a device that has permission.";
+pub const ADD_KEY_ELSEWHERE: &str = "Add a key on a device that has permission.";
+pub const IS_ANSWERED: &str = "This doesn't wait for an answer any more.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -83,30 +86,30 @@ impl PermissionRow {
             asked_ms: _,
         } = request;
         let is_waiting = *state == PermissionState::Waiting;
-        let has = |scope| app.is_some_and(|app| app.may(scope));
-        let can_decline = is_waiting && has(Scope::Operate);
-        let has_the_dialog = app.is_some_and(|app| app.kind == DeviceKind::App);
-        let scope_result = request.may_approve(has);
-        let has_scope_off = app.is_some_and(|device| {
-            request.scopes.iter().any(|name| {
-                Scope::ALL
-                    .iter()
-                    .find(|scope| scope.name() == name)
-                    .is_some_and(|scope| device.has_off(*scope))
-            })
-        });
-        let may_approve = match scope_result {
-            MayApprove::Yes | MayApprove::NeedsANewerApp if !has_the_dialog => {
-                MayApprove::Elsewhere
-            }
-            may_approve => may_approve,
+        let has = |scope| app.is_some_and(|app| app.suspended.is_none() && app.may(scope));
+        let has_operate = has(Scope::Operate);
+        let can_decline = is_waiting && has_operate;
+        let operate_off =
+            app.is_some_and(|device| device.suspended.is_none() && device.has_off(Scope::Operate));
+        let may_approve = if is_waiting && operate_off {
+            MayApprove::Elsewhere
+        } else {
+            request.may_approve(has)
         };
+        let has_scope_off = app.is_some_and(|device| {
+            device.suspended.is_none()
+                && (device.has_off(Scope::Operate)
+                    || request.scopes.iter().any(|name| {
+                        Scope::ALL
+                            .iter()
+                            .find(|scope| scope.name() == name)
+                            .is_some_and(|scope| device.has_off(*scope))
+                    }))
+        });
         let where_to_answer = match may_approve {
             MayApprove::Yes | MayApprove::NotNow => None,
             MayApprove::NeedsANewerApp => Some(NEEDS_A_NEWER_APP.to_owned()),
-            MayApprove::Elsewhere if has_the_dialog && has_scope_off => {
-                Some("That's turned off for this device.".to_owned())
-            }
+            MayApprove::Elsewhere if has_scope_off => Some(APPROVE_ELSEWHERE.to_owned()),
             MayApprove::Elsewhere => Some(where_to_answer.clone()),
         };
         let stage = PermissionStage::from(*state);
@@ -293,8 +296,7 @@ pub fn awaited_rows(
         return vec![];
     };
     let app = device(index, app);
-    let has = |scope| app.is_some_and(|app| app.may(scope));
-    let is_desktop = app.is_some_and(|app| app.kind == DeviceKind::App);
+    let has = |scope| app.is_some_and(|app| app.suspended.is_none() && app.may(scope));
     entries
         .iter()
         .filter_map(|entry| {
@@ -310,21 +312,15 @@ pub fn awaited_rows(
                     } else if has(Scope::Manage) {
                         (true, None)
                     } else {
-                        (
-                            false,
-                            Some("You don't have permission to sign in.".to_owned()),
-                        )
+                        (false, Some(SIGN_IN_ELSEWHERE.to_owned()))
                     };
                     (format!("Sign in to {name}"), "Sign in", can_act, elsewhere)
                 }
                 AwaitedSignInKind::Key => {
-                    let can_act = is_desktop && has(Scope::Admin);
-                    let elsewhere = if can_act {
-                        None
-                    } else if is_desktop {
-                        Some("You don't have permission to add a key.".to_owned())
+                    let (can_act, elsewhere) = if has(Scope::Admin) {
+                        (true, None)
                     } else {
-                        Some("Add a key in the desktop app.".to_owned())
+                        (false, Some(ADD_KEY_ELSEWHERE.to_owned()))
                     };
                     (
                         format!("Add a key for {name}"),
@@ -356,4 +352,93 @@ pub fn awaited_rows(
             })
         })
         .collect()
+}
+
+pub fn connect_subtitle(
+    host: Option<&str>,
+    scope: Option<&str>,
+    kind: AwaitedSignInKind,
+) -> String {
+    let what = match kind {
+        AwaitedSignInKind::SignIn => "an account",
+        AwaitedSignInKind::Key => "an API key",
+    };
+    match (host, scope) {
+        (Some(host), Some(scope)) if scope.to_ascii_lowercase().starts_with("chats") => {
+            format!("{host} requires {what} before {scope} can call its tools.")
+        }
+        (Some(host), Some(scope)) => {
+            format!("{host} requires {what} before threads in {scope} can call its tools.")
+        }
+        (Some(host), None) => {
+            format!("{host} requires {what} before agents can call its tools.")
+        }
+        (None, Some(scope)) if scope.to_ascii_lowercase().starts_with("chats") => {
+            format!("Requires {what} before {scope} can call its tools.")
+        }
+        (None, Some(scope)) => {
+            format!("Requires {what} before threads in {scope} can call its tools.")
+        }
+        (None, None) => format!("Requires {what} before agents can call its tools."),
+    }
+}
+
+pub fn why_over(row: Option<&PermissionRow>) -> String {
+    let Some(row) = row else {
+        return IS_ANSWERED.to_owned();
+    };
+    let elsewhere = row.where_to_answer.as_deref();
+    match (row.stage, elsewhere) {
+        (PermissionStage::Waiting, Some(words)) => sentence(words),
+        (PermissionStage::Waiting, None) => IS_ANSWERED.to_owned(),
+        _ => {
+            let words = [&row.says, &row.title];
+            let words = words.into_iter().filter(|words| !words.is_empty());
+            words
+                .map(|words| sentence(words))
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+    }
+}
+
+pub fn automation_summary(
+    index: &Index,
+    asked: &AutomationQuestion,
+) -> (String, Vec<(&'static str, String)>) {
+    let owner = automations::owner_name(index, asked.owner);
+    let kicker = match &asked.kind {
+        AutomationQuestionKind::Update { .. } => format!("{owner} wants to update an automation"),
+        _ => format!("{owner} wants to schedule an automation"),
+    };
+    let tz = asked.envelope.timezone.as_str();
+    let mut facts = vec![
+        (
+            "Schedule",
+            automations::describe_cadence(&asked.schedule, tz),
+        ),
+        (
+            "Reports",
+            automations::describe_report_mode(asked.envelope.report_mode).to_owned(),
+        ),
+    ];
+    if let Some(hours) = &asked.active_hours {
+        facts.push((
+            "Active hours",
+            automations::describe_active_hours(hours, tz),
+        ));
+    }
+    facts.push(("Target", owner));
+    if let Some(profile_id) = asked.envelope.profile
+        && let Some(profile) = index.state.profiles.get(&profile_id)
+    {
+        let value = match asked.envelope.model.as_deref() {
+            Some(model) if !model.is_empty() => format!("{} · {model}", profile.name),
+            _ => profile.name.clone(),
+        };
+        facts.push(("Profile", value));
+    } else if let Some(model) = asked.envelope.model.as_deref().filter(|s| !s.is_empty()) {
+        facts.push(("Model", model.to_owned()));
+    }
+    (kicker, facts)
 }

@@ -528,6 +528,25 @@ pub enum Ask {
     },
     UpdateSpaceForm(SpaceFormUpdate),
     CloseSpaceForm,
+    ClosePermissionSheet,
+    TogglePermissionSkill {
+        id: String,
+    },
+    ApprovePermissionSheet,
+    DeclinePermissionSheet,
+    RetryPermissionSheet,
+    SubmitConnectorKey {
+        #[serde(default)]
+        header: String,
+        secret: String,
+    },
+    StartConnectSignIn,
+    ReadRequestedSkill {
+        permission: meh_proto::id::PermissionId,
+        id: String,
+        name: String,
+        sum: String,
+    },
     CreateSpace,
 }
 
@@ -642,6 +661,7 @@ impl Ask {
             | Self::List(_)
             | Self::ListAway
             | Self::CloseThing
+            | Self::ClosePermissionSheet
             | Self::StopSaving { .. }
             | Self::Unwatch { .. } => WhileLocked::Works,
             Self::PageSaid {
@@ -756,6 +776,13 @@ impl Ask {
             | Self::OpenSpaceForm { .. }
             | Self::UpdateSpaceForm(_)
             | Self::CloseSpaceForm
+            | Self::TogglePermissionSkill { .. }
+            | Self::ApprovePermissionSheet
+            | Self::DeclinePermissionSheet
+            | Self::RetryPermissionSheet
+            | Self::SubmitConnectorKey { .. }
+            | Self::StartConnectSignIn
+            | Self::ReadRequestedSkill { .. }
             | Self::CreateSpace
             | Self::TurnScope { .. }
             | Self::SettleQuestion { .. }

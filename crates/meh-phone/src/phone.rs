@@ -27,6 +27,7 @@ use crate::{
         expanded_item::{Large, ShownId},
         html_page::HtmlView,
     },
+    permissions::PermissionSheet,
     profiles,
     screens::{
         Eye, Screens, Which, locked,
@@ -132,7 +133,7 @@ pub struct Phone {
 }
 
 const LEFT: &str = "This phone left its gateway";
-pub(super) const DOESNT_MANAGE: &str = "Sign in on your computer";
+pub(super) const DOESNT_MANAGE: &str = "That's turned off for this device.";
 const ON_YOUR_COMPUTER: &str = "Open that in meh on your computer";
 const ISNT_PAIRED: &str = "This phone isn't paired with a gateway yet";
 const ISNT_THERE: &str = "That isn't open any more";
@@ -203,6 +204,16 @@ enum Done {
         Result<meh_link::api::artifacts::ReadArtifactReply, ClientError>,
     ),
     ArtifactDeleted(u64, meh_proto::id::ArtifactId, Result<(), ClientError>),
+    PermissionRead(
+        u64,
+        u64,
+        Result<meh_link::api::permissions::PermissionQuestion, String>,
+    ),
+    PermissionApproved(
+        u64,
+        Result<meh_link::api::permissions::ApprovalAnswer, String>,
+    ),
+    ConnectorKeySaved(u64, Result<(), String>),
     ArtifactInspectEvent(
         u64,
         meh_proto::id::ArtifactId,
@@ -407,6 +418,7 @@ struct Actor {
     board: ClientState,
     starting: Starting,
     space_form: SpaceForm,
+    permission_sheet: PermissionSheet,
     models: Models,
     looking: Looking,
     usage: Usage,
@@ -527,6 +539,7 @@ impl Actor {
             board,
             starting: Starting::default(),
             space_form: SpaceForm::default(),
+            permission_sheet: PermissionSheet::default(),
             models: Models::default(),
             looking: Looking::default(),
             usage: Usage::default(),
@@ -913,6 +926,7 @@ impl Actor {
         let space_form = self.space_form.news(&self.board.index, self.can_operate());
         let models = self.models.news(&self.board);
         self.tell_each(starting.into_iter().chain(space_form).chain(models));
+        self.sync_permission_sheet();
         let usage = self.usage.news(&self.board.index, is_looked_at, now_ms());
         let load = self.load.news(&self.board, is_looked_at, now_ms());
         let key = self.keys.news(&self.board, is_looked_at, now_ms());
@@ -1099,6 +1113,25 @@ impl Actor {
                 self.hand_over_saved();
             }
             Done::Forgot(id) => self.forgot(id),
+            Done::PermissionRead(session_id, load_id, result) => {
+                self.permission_sheet.loaded(session_id, load_id, result);
+                self.tell_permission_sheet();
+            }
+            Done::PermissionApproved(session_id, result) => {
+                if let Some(why) = self
+                    .permission_sheet
+                    .approved(&self.board, session_id, result)
+                {
+                    self.toast_failed("Couldn't allow that", &why);
+                }
+                self.sync_permission_sheet();
+            }
+            Done::ConnectorKeySaved(session_id, result) => {
+                if let Some(why) = self.permission_sheet.key_saved(session_id, result) {
+                    self.toast_failed("Couldn't save key", &why);
+                }
+                self.tell_permission_sheet();
+            }
         }
     }
 
@@ -2065,6 +2098,119 @@ impl Actor {
                 self.space_form.close();
                 self.tell_space_form();
             }
+            Ask::ClosePermissionSheet => {
+                self.permission_sheet.close();
+                self.tell_permission_sheet();
+            }
+            Ask::TogglePermissionSkill { id: skill_id } => {
+                self.permission_sheet.toggle_skill(&skill_id);
+                self.tell_permission_sheet();
+            }
+            Ask::ApprovePermissionSheet => {
+                if let Some((session_id, approve)) =
+                    self.permission_sheet.begin_approve(&self.board)
+                {
+                    self.tell_permission_sheet();
+                    let Some(link) = self.board.link.clone() else {
+                        let _ = self.permission_sheet.approved(
+                            &self.board,
+                            session_id,
+                            Err("Not connected to your gateway.".into()),
+                        );
+                        self.tell_permission_sheet();
+                        return;
+                    };
+                    let done = self.done.clone();
+                    self.runtime.spawn(async move {
+                        let result = link
+                            .tell(approve)
+                            .await
+                            .map_err(|error| paired::words(&error));
+                        let _ = done.send(Done::PermissionApproved(session_id, result));
+                    });
+                } else {
+                    self.tell_permission_sheet();
+                }
+            }
+            Ask::DeclinePermissionSheet => {
+                if let Some(permission) = self.permission_sheet.decline_target() {
+                    let _ = self.board.decline_permission(permission);
+                }
+                self.permission_sheet.close();
+                self.tell_permission_sheet();
+            }
+            Ask::RetryPermissionSheet => {
+                if let Some((session_id, load_id, permission)) = self.permission_sheet.begin_retry()
+                {
+                    self.tell_permission_sheet();
+                    self.load_permission(session_id, load_id, permission);
+                }
+            }
+            Ask::SubmitConnectorKey { header, secret } => {
+                match self
+                    .permission_sheet
+                    .begin_save_key(&self.board, header, secret)
+                {
+                    Ok((session_id, asked)) => {
+                        self.tell_permission_sheet();
+                        let Some(link) = self.board.link.clone() else {
+                            let _ = self.permission_sheet.key_saved(
+                                session_id,
+                                Err("Not connected to your gateway.".into()),
+                            );
+                            self.tell_permission_sheet();
+                            return;
+                        };
+                        let done = self.done.clone();
+                        self.runtime.spawn(async move {
+                            let result = link
+                                .tell(asked)
+                                .await
+                                .map_err(|error| paired::words(&error));
+                            let _ = done.send(Done::ConnectorKeySaved(session_id, result));
+                        });
+                    }
+                    Err(why) => {
+                        self.permission_sheet.set_connect_trouble(why);
+                        self.tell_permission_sheet();
+                    }
+                }
+            }
+            Ask::StartConnectSignIn => {
+                if !self.manages() {
+                    self.permission_sheet
+                        .set_connect_trouble(meh_client::permissions::SIGN_IN_ELSEWHERE.into());
+                    self.tell_permission_sheet();
+                    return;
+                }
+                if let Some(owner) = self.permission_sheet.connect_sign_in_owner() {
+                    self.permission_sheet.close();
+                    self.tell_permission_sheet();
+                    let page = self.sign_ins.opens_its_page(&mut self.board, owner);
+                    self.tell_each(page);
+                    self.dirty = true;
+                }
+            }
+            Ask::ReadRequestedSkill {
+                permission,
+                id: skill_id,
+                name,
+                sum,
+            } => {
+                return self.asking(id, |link| {
+                    let asked = link.ask(meh_link::api::permissions::ReadRequestedSkill {
+                        permission,
+                        id: skill_id,
+                        sum,
+                    });
+                    async move {
+                        Ok(crate::permissions::requested_skill_review(
+                            &name,
+                            &asked.await?,
+                        ))
+                    }
+                });
+            }
             Ask::CreateSpace => {
                 let can_operate = self.can_operate();
                 match self.space_form.begin_submit(&self.board.index, can_operate) {
@@ -2095,6 +2241,82 @@ impl Actor {
 
     fn tell_space_form(&mut self) {
         let said = self.space_form.news(&self.board.index, self.can_operate());
+        self.tell_each(said);
+    }
+
+    pub(super) fn open_permission_review(
+        &mut self,
+        thread: ThreadId,
+        permission: meh_proto::id::PermissionId,
+    ) {
+        match self
+            .permission_sheet
+            .open_review(&self.board, thread, permission)
+        {
+            Ok((session_id, load_id)) => {
+                self.tell_permission_sheet();
+                self.load_permission(session_id, load_id, permission);
+            }
+            Err(why) => self.toast_cant(&why),
+        }
+    }
+
+    pub(super) fn open_connect_key(
+        &mut self,
+        thread: ThreadId,
+        owner: meh_link::shared::ToolOwner,
+    ) {
+        match self.permission_sheet.open_connect(
+            &self.board,
+            thread,
+            owner,
+            meh_client::permissions::AwaitedSignInKind::Key,
+        ) {
+            Ok(_) => self.tell_permission_sheet(),
+            Err(why) => self.toast_cant(&why),
+        }
+    }
+
+    fn load_permission(
+        &mut self,
+        session_id: u64,
+        load_id: u64,
+        permission: meh_proto::id::PermissionId,
+    ) {
+        let Some(link) = self.board.link.clone() else {
+            self.permission_sheet.loaded(
+                session_id,
+                load_id,
+                Err("Not connected to your gateway.".into()),
+            );
+            self.tell_permission_sheet();
+            return;
+        };
+        let done = self.done.clone();
+        self.runtime.spawn(async move {
+            let result = link
+                .ask(meh_link::api::permissions::GetPermission { permission })
+                .await
+                .map_err(|error| paired::words(&error));
+            let _ = done.send(Done::PermissionRead(session_id, load_id, result));
+        });
+    }
+
+    fn sync_permission_sheet(&mut self) {
+        let online = !self.is_disconnected();
+        let reload = self.permission_sheet.sync(&self.board, online);
+        self.tell_permission_sheet();
+        if let Some((session_id, load_id, permission)) = reload {
+            self.load_permission(session_id, load_id, permission);
+        }
+    }
+
+    fn tell_permission_sheet(&mut self) {
+        let said = self.permission_sheet.news(&self.board, |owner| {
+            self.board
+                .is_doing(|its: &meh_client::actions::SignsIn| its.connector == owner)
+                .then(|| "Finish in your browser".to_owned())
+        });
         self.tell_each(said);
     }
 

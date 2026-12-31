@@ -335,8 +335,8 @@ impl Actor {
                 self.dirty = true;
                 self.page.shows(&self.board);
             }
-            Wants::ConnectAwaited(_, AwaitedSignInKind::Key) => {
-                self.toast_cant("Add a key in the desktop app.");
+            Wants::ConnectAwaited(owner, AwaitedSignInKind::Key) => {
+                self.open_connect_key(thread, owner);
             }
             Wants::CancelAwaited(owner) => {
                 let closed = self.sign_ins.stop_connector(&mut self.board, owner);
@@ -344,11 +344,10 @@ impl Actor {
                 self.dirty = true;
                 self.page.shows(&self.board);
             }
-            Wants::Released(_)
-            | Wants::Closable
-            | Wants::System { .. }
-            | Wants::Entered
-            | Wants::ReviewPermission(_) => {}
+            Wants::ReviewPermission(permission) => {
+                self.open_permission_review(thread, permission);
+            }
+            Wants::Released(_) | Wants::Closable | Wants::System { .. } | Wants::Entered => {}
         }
     }
 
