@@ -830,7 +830,10 @@ fn space_overview_includes_brief_and_memory_previews() {
 
     let pantry = its.overview_until("Pantry", |said| {
         let docs = &said["space"]["documents"];
-        docs[0]["message"] == "No brief yet." && docs[1]["message"].is_string()
+        let is_loaded = docs[1]["message"]
+            .as_str()
+            .is_some_and(|it| it != "Loading…");
+        docs[0]["message"] == "No brief yet." && is_loaded
     });
     let pantry_docs = pantry["space"]["documents"].as_array().expect("documents");
     assert_eq!(pantry_docs[0]["blocks"], Value::Null);
