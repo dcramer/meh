@@ -144,6 +144,7 @@ pub struct Client {
     windows: HashMap<String, String>,
     waiting: BTreeMap<i64, Waiting>,
     requests: i64,
+    is_closed: bool,
 }
 
 fn patch<T: Default>(kept: &mut T, news: MaybeUndefined<T>) {
@@ -189,6 +190,7 @@ impl Client {
             windows: HashMap::new(),
             waiting: BTreeMap::new(),
             requests: 0,
+            is_closed: false,
         }
     }
 
@@ -223,7 +225,11 @@ impl Client {
     }
 
     pub fn was_not_delivered(&mut self, id: i64) {
-        self.waiting.remove(&id);
+        if let Some(Waiting::Prompt { withdrawn, .. }) = self.waiting.remove(&id)
+            && let Some(tell) = withdrawn
+        {
+            let _ = tell.send(GivenBack::Back);
+        }
     }
 
     pub fn withdraws(&mut self, handover: &str) -> Option<(i64, oneshot::Receiver<GivenBack>)> {
@@ -243,8 +249,25 @@ impl Client {
         })
     }
 
+    pub fn is_withdrawn(&self, id: i64) -> bool {
+        let waiting = self.waiting.get(&id);
+        matches!(
+            waiting,
+            Some(Waiting::Prompt {
+                withdrawn: Some(_),
+                ..
+            })
+        )
+    }
+
     pub fn closes(&mut self) {
-        self.waiting.clear();
+        self.is_closed = true;
+        self.waiting
+            .retain(|_, waiting| matches!(waiting, Waiting::Answer(_)));
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.is_closed
     }
 
     pub fn work(&self, task: &str) -> Option<&BackgroundWork> {

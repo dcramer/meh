@@ -1,4 +1,4 @@
-use crate::{Client, FromAgent, content::to_acp};
+use crate::{Client, FromAgent, Message, content::to_acp};
 use agent_client_protocol_schema::v2::{
     AgentResponse, BackgroundWork, CancelRequestNotification, CancelSessionNotification,
     CancelTerminalRequest, CancelToolCallRequest, ClientNotification, ClientRequest,
@@ -36,7 +36,7 @@ pub struct AcpAgent<C> {
     client: Arc<Mutex<Client>>,
     session: String,
     capabilities: Capabilities,
-    chosen: tokio::sync::Mutex<ModelChoice>,
+    chosen: tokio::sync::Mutex<Chosen>,
 }
 
 impl<C: Connection> AcpAgent<C> {
@@ -52,7 +52,10 @@ impl<C: Connection> AcpAgent<C> {
             client,
             session,
             capabilities,
-            chosen: tokio::sync::Mutex::new(choice),
+            chosen: tokio::sync::Mutex::new(Chosen {
+                set: choice.clone(),
+                taken: choice,
+            }),
         }
     }
 
@@ -67,36 +70,81 @@ impl<C: Connection> AcpAgent<C> {
         answer.map_err(|error| error.message)
     }
 
-    async fn prompt(&self, handover: &str, content: &[Block]) -> Result<(), NotSent> {
+    async fn prompt(
+        &self,
+        handover: &str,
+        content: &[Block],
+        choice: Option<&ModelChoice>,
+    ) -> Result<(), NotSent> {
         let content = content.iter().filter_map(to_acp).collect();
         let key = IdempotencyKey::new(handover);
         let key = key.map_err(|error| NotSent::Refused(error.to_string()))?;
         let request = PromptRequest::new(self.session.clone(), content).idempotency_key(key);
-        let id = self.client.lock().unwrap().hands_over(handover);
+        let mut waits = Undelivered {
+            client: &self.client,
+            id: Some(self.client.lock().unwrap().hands_over(handover)),
+        };
+        let mut chosen = self.chosen.lock().await;
+        let choice = choice.unwrap_or(&chosen.taken).clone();
+        self.choose(&mut chosen.set, &choice).await?;
+        let Some(id) = waits.leaves() else {
+            return Err(NotSent::Refused("it was taken back".to_owned()));
+        };
         let request = ToAgent::Request(id, ClientRequest::PromptRequest(Box::new(request)));
         let delivered = self.connection.deliver(request).await;
-        if delivered.is_err() {
-            self.client.lock().unwrap().was_not_delivered(id);
+        match delivered {
+            Ok(()) => chosen.taken = choice,
+            Err(_) => self.client.lock().unwrap().was_not_delivered(id),
         }
         delivered
     }
 
-    async fn choose(&self, choice: &ModelChoice) -> Result<(), NotSent> {
-        let mut chosen = self.chosen.lock().await;
-        let effort = |choice: &ModelChoice| choice.effort.clone();
-        let effort = |choice| effort(choice).unwrap_or_else(|| DEFAULT.to_owned());
-        let options = [
-            (MODEL, chosen.model.clone(), choice.model.clone()),
-            (EFFORT, effort(&chosen), effort(choice)),
-        ];
-        for (option, _, now) in options.into_iter().filter(|(_, before, now)| before != now) {
-            let value = SessionConfigOptionValue::Id { value: now.into() };
-            let request = SetSessionConfigOptionRequest::new(self.session.clone(), option, value);
-            let request = ClientRequest::SetSessionConfigOptionRequest(Box::new(request));
-            self.ask(request).await.map_err(NotSent::Refused)?;
+    async fn choose(&self, set: &mut ModelChoice, choice: &ModelChoice) -> Result<(), NotSent> {
+        if set.model != choice.model {
+            self.set_option(MODEL, choice.model.clone()).await?;
+            set.model.clone_from(&choice.model);
         }
-        chosen.clone_from(choice);
+        if set.effort != choice.effort {
+            let effort = choice.effort.clone();
+            let effort = effort.unwrap_or_else(|| DEFAULT.to_owned());
+            self.set_option(EFFORT, effort).await?;
+            set.effort.clone_from(&choice.effort);
+        }
         Ok(())
+    }
+
+    async fn set_option(&self, option: &'static str, value: String) -> Result<(), NotSent> {
+        let value = SessionConfigOptionValue::Id {
+            value: value.into(),
+        };
+        let request = SetSessionConfigOptionRequest::new(self.session.clone(), option, value);
+        let request = ClientRequest::SetSessionConfigOptionRequest(Box::new(request));
+        self.ask(request).await.map(drop).map_err(NotSent::Refused)
+    }
+}
+
+struct Chosen {
+    set: ModelChoice,
+    taken: ModelChoice,
+}
+
+struct Undelivered<'a> {
+    client: &'a Mutex<Client>,
+    id: Option<i64>,
+}
+
+impl Undelivered<'_> {
+    fn leaves(&mut self) -> Option<i64> {
+        let is_wanted = |id: &i64| !self.client.lock().unwrap().is_withdrawn(*id);
+        self.id.take_if(|id| is_wanted(id))
+    }
+}
+
+impl Drop for Undelivered<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = self.id {
+            self.client.lock().unwrap().was_not_delivered(id);
+        }
     }
 }
 
@@ -115,14 +163,11 @@ impl<C: Connection> LiveAgent for AcpAgent<C> {
         content: &'a [Block],
         choice: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent> {
-        Box::pin(async move {
-            self.choose(choice).await?;
-            self.prompt(handover, content).await
-        })
+        Box::pin(self.prompt(handover, content, Some(choice)))
     }
 
     fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent> {
-        Box::pin(self.prompt(handover, content))
+        Box::pin(self.prompt(handover, content, None))
     }
 
     fn move_to_background(&self) -> Reply<'_, bool> {
@@ -142,9 +187,15 @@ impl<C: Connection> LiveAgent for AcpAgent<C> {
 
     fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, GivenBack> {
         Box::pin(async move {
-            let withdrawn = self.client.lock().unwrap().withdraws(handover);
+            let (withdrawn, is_closed) = {
+                let mut client = self.client.lock().unwrap();
+                (client.withdraws(handover), client.is_closed())
+            };
             let Some((id, given)) = withdrawn else {
-                return Ok(GivenBack::Read);
+                return match is_closed {
+                    true => Err(STOPPED.to_owned()),
+                    false => Ok(GivenBack::Read),
+                };
             };
             let cancel = CancelRequestNotification::new(RequestId::Number(id));
             let delivered = self.connection.deliver(ToAgent::Cancel(cancel)).await;
@@ -189,7 +240,10 @@ impl<C: Connection> LiveAgent for AcpAgent<C> {
                     let request = CancelToolCallRequest::new(session, its.tool_call_id);
                     ClientRequest::CancelToolCallRequest(Box::new(request))
                 }
-                _ => return Err("that doesn't run anymore".to_owned()),
+                _ => {
+                    let request = CancelToolCallRequest::new(session, task.to_owned());
+                    ClientRequest::CancelToolCallRequest(Box::new(request))
+                }
             };
             self.ask(request).await.map(drop)
         })
@@ -248,10 +302,19 @@ pub async fn serve(
             None => break,
         }
     }
-    let mut client = client.lock().unwrap();
-    client.closes();
-    if client.in_turn() {
+    let was_in_turn = {
+        let mut client = client.lock().unwrap();
+        client.closes();
+        client.in_turn()
+    };
+    if was_in_turn {
         let error = error.unwrap_or_else(|| "The agent stopped unexpectedly".to_owned());
         let _ = outputs.send(Output::CutOff(error));
+    }
+    drop(outputs);
+    while let Some(late) = stream.recv().await {
+        if let FromAgent::Message(message @ Message::Response { .. }) = late {
+            client.lock().unwrap().read(message, now_ms());
+        }
     }
 }

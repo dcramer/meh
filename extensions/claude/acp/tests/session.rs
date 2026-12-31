@@ -285,40 +285,44 @@ async fn a_whole_session_makes_the_same_of_each_recording() {
 
 #[tokio::test]
 async fn a_message_is_only_heard_once_claude_has_read_it() {
-    let mut session = starts(By::Acp, None).await;
-    let params = session.sends("h-1").await;
-    assert_eq!(params["handover"], "h-1");
-    assert_eq!(params["content"][0]["text"], "Build it.");
-    assert_eq!(session.next().await, BEGAN);
-    all_is_quiet().await;
-    assert!(session.is_quiet(), "taking it isn't reading it");
-    assert!(session.agent.may_begin_what_it_hasnt_read());
-    session.node.reads("h-1").await;
-    assert_eq!(session.next().await, heard("h-1"));
-    assert!(!session.agent.may_begin_what_it_hasnt_read());
+    for by in [By::Today, By::Acp] {
+        let mut session = starts(by, None).await;
+        let params = session.sends("h-1").await;
+        assert_eq!(params["handover"], "h-1");
+        assert_eq!(params["content"][0]["text"], "Build it.");
+        assert_eq!(session.next().await, BEGAN);
+        all_is_quiet().await;
+        assert!(session.is_quiet(), "taking it isn't reading it");
+        assert!(session.agent.may_begin_what_it_hasnt_read());
+        session.node.reads("h-1").await;
+        assert_eq!(session.next().await, heard("h-1"));
+        assert!(!session.agent.may_begin_what_it_hasnt_read());
+    }
 }
 
 #[tokio::test]
 async fn a_message_claude_refuses_or_never_got_begins_no_turn() {
-    for (code, expected) in [
-        (Some(-32001), NotSent::Stopped),
-        (None, NotSent::Refused("no".into())),
-    ] {
-        let mut session = starts(By::Acp, None).await;
-        let (content, choice) = (text("Build it."), choice("sonnet"));
-        let refuses = async {
-            let send = session.node.hears("send").await;
-            let error = json!({"code": code, "message": "no"});
-            session
-                .node
-                .write(json!({"id": send["id"], "error": error}))
-                .await;
-        };
-        let sent = session.agent.send("h-1", &content, &choice);
-        assert_eq!(tokio::join!(sent, refuses).0, Err(expected));
-        all_is_quiet().await;
-        assert!(session.is_quiet());
-        assert!(!session.agent.may_begin_what_it_hasnt_read());
+    for by in [By::Today, By::Acp] {
+        for (code, expected) in [
+            (Some(-32001), NotSent::Stopped),
+            (None, NotSent::Refused("no".into())),
+        ] {
+            let mut session = starts(by, None).await;
+            let (content, choice) = (text("Build it."), choice("sonnet"));
+            let refuses = async {
+                let send = session.node.hears("send").await;
+                let error = json!({"code": code, "message": "no"});
+                session
+                    .node
+                    .write(json!({"id": send["id"], "error": error}))
+                    .await;
+            };
+            let sent = session.agent.send("h-1", &content, &choice);
+            assert_eq!(tokio::join!(sent, refuses).0, Err(expected));
+            all_is_quiet().await;
+            assert!(session.is_quiet());
+            assert!(!session.agent.may_begin_what_it_hasnt_read());
+        }
     }
 }
 
@@ -482,53 +486,61 @@ async fn claude_ending_in_a_turn_cuts_it_off_and_leaves_nobody_waiting() {
 
 #[tokio::test]
 async fn a_model_and_an_effort_go_along_with_the_next_message() {
-    let mut session = starts(By::Acp, None).await;
-    let params = session.sends("h-1").await;
-    assert_eq!(
-        (&params["model"], &params["effort"]),
-        (&json!("sonnet"), &Value::Null)
-    );
-    session.node.reads("h-1").await;
-    session.node.ends_its_turn().await;
-    while !is_over(&session.next().await) {}
-    let chosen = ModelChoice {
-        model: "opus".into(),
-        effort: Some("high".into()),
-    };
-    let content = text("Again.");
-    let sent = session.agent.send("h-2", &content, &chosen);
-    let (sent, params) = tokio::join!(sent, session.node.takes("send", json!({})));
-    sent.unwrap();
-    assert_eq!(
-        (&params["model"], &params["effort"]),
-        (&json!("opus"), &json!("high"))
-    );
+    for by in [By::Today, By::Acp] {
+        let mut session = starts(by, None).await;
+        let params = session.sends("h-1").await;
+        assert_eq!(
+            (&params["model"], &params["effort"]),
+            (&json!("sonnet"), &Value::Null)
+        );
+        session.node.reads("h-1").await;
+        session.node.ends_its_turn().await;
+        while !is_over(&session.next().await) {}
+        let chosen = ModelChoice {
+            model: "opus".into(),
+            effort: Some("high".into()),
+        };
+        let content = text("Again.");
+        let sent = session.agent.send("h-2", &content, &chosen);
+        let (sent, params) = tokio::join!(sent, session.node.takes("send", json!({})));
+        sent.unwrap();
+        assert_eq!(
+            (&params["model"], &params["effort"]),
+            (&json!("opus"), &json!("high"))
+        );
+    }
 }
 
 #[tokio::test]
 async fn what_runs_is_moved_to_the_background_and_stopped_whatever_it_is() {
-    let mut session = Session::is_at_work(By::Acp).await;
-    for has_moved in [true, false] {
-        let moves = session
-            .node
-            .takes("move_to_background", json!({"has_moved": has_moved}));
-        let (moved, _) = tokio::join!(session.agent.move_to_background(), moves);
-        assert_eq!(moved, Ok(has_moved));
-    }
-    let tasks = json!([
-        {"task_id": "b1", "task_type": "local_bash", "description": "Test"},
-        {"task_id": "a1", "task_type": "local_agent", "description": "Look"},
-        {"task_id": "w1", "task_type": "local_workflow", "description": "Count"},
-    ]);
-    let changed = json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks});
-    session.node.says(changed).await;
-    let Output::Event(EventKind::Background { tasks }) = session.next().await else {
-        panic!("nothing runs")
-    };
-    for BackgroundTask { id, .. } in tasks {
+    for by in [By::Today, By::Acp] {
+        let mut session = Session::is_at_work(by).await;
+        for has_moved in [true, false] {
+            let moves = session
+                .node
+                .takes("move_to_background", json!({"has_moved": has_moved}));
+            let (moved, _) = tokio::join!(session.agent.move_to_background(), moves);
+            assert_eq!(moved, Ok(has_moved));
+        }
+        let tasks = json!([
+            {"task_id": "b1", "task_type": "local_bash", "description": "Test"},
+            {"task_id": "a1", "task_type": "local_agent", "description": "Look"},
+            {"task_id": "w1", "task_type": "local_workflow", "description": "Count"},
+        ]);
+        let changed =
+            json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks});
+        session.node.says(changed).await;
+        let Output::Event(EventKind::Background { tasks }) = session.next().await else {
+            panic!("nothing runs")
+        };
+        for BackgroundTask { id, .. } in tasks {
+            let stops = session.node.takes("stop_task", json!({}));
+            let (stopped, params) = tokio::join!(session.agent.stop_task(&id), stops);
+            assert_eq!((stopped, &params["task"]), (Ok(()), &json!(id)));
+        }
         let stops = session.node.takes("stop_task", json!({}));
-        let (stopped, params) = tokio::join!(session.agent.stop_task(&id), stops);
-        assert_eq!((stopped, &params["task"]), (Ok(()), &json!(id)));
+        let (stopped, params) = tokio::join!(session.agent.stop_task("unlisted"), stops);
+        assert_eq!((stopped, &params["task"]), (Ok(()), &json!("unlisted")));
     }
 }
 
@@ -563,6 +575,166 @@ async fn output_of_a_command_in_the_background_is_shown_as_it_comes() {
         said.push(its);
     }
     assert_eq!(said[0], said[1]);
+}
+
+#[tokio::test]
+async fn a_session_closes_though_claude_says_so_before_it_answers() {
+    for by in [By::Today, By::Acp] {
+        let mut session = starts(by, None).await;
+        let stops = async {
+            let node = &mut session.node;
+            let stop = node.hears("stop").await;
+            node.notes("closed", json!({"run": 0})).await;
+            all_is_quiet().await;
+            node.write(json!({"id": stop["id"], "result": {}})).await;
+        };
+        let (closed, ()) = tokio::join!(session.agent.close(), stops);
+        assert_eq!(closed, Ok(()), "{by:?}");
+        assert!(session.outputs.recv().await.is_none());
+    }
+}
+
+#[tokio::test]
+async fn whoever_asks_once_claude_has_ended_hears_so_at_once() {
+    for by in [By::Today, By::Acp] {
+        let mut session = Session::is_at_work(by).await;
+        session.node.notes("closed", json!({"run": 0})).await;
+        assert!(matches!(session.next().await, Output::CutOff(_)));
+        assert!(session.outputs.recv().await.is_none());
+        let refuses = async {
+            loop {
+                let line = session.node.heard.next_line().await.unwrap().unwrap();
+                let asked: Value = serde_json::from_str(&line).unwrap();
+                let error = json!({"code": -32001, "message": "that thread is not running"});
+                let answer = json!({"id": asked["id"], "error": error});
+                session.node.write(answer).await;
+            }
+        };
+        let agent = &session.agent;
+        let asks = async {
+            assert!(agent.stop_task("b1").await.is_err());
+            assert!(agent.move_to_background().await.is_err());
+            assert!(agent.give_back("h-1").await.is_err());
+            assert!(agent.close().await.is_err());
+            let content = text("Again.");
+            let sent = agent.send("h-2", &content, &choice("opus")).await;
+            assert_eq!(sent, Err(NotSent::Stopped), "{by:?}");
+        };
+        tokio::select! {
+            () = asks => {}
+            () = refuses => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_model_chosen_while_claude_goes_on_by_itself_isnt_lost() {
+    for by in [By::Today, By::Acp] {
+        let mut session = Session::is_at_work(by).await;
+        let content = text("Again.");
+        let chosen = choice("opus");
+        let sent = session.agent.send("h-2", &content, &chosen);
+        let (sent, params) = tokio::join!(sent, session.node.takes("send", json!({})));
+        sent.unwrap();
+        assert_eq!(params["model"], "opus");
+    }
+}
+
+#[tokio::test]
+async fn a_steer_leaves_the_model_alone_after_a_message_with_another_was_refused() {
+    for by in [By::Today, By::Acp] {
+        let mut session = Session::is_at_work(by).await;
+        let (content, chosen) = (text("Again."), choice("opus"));
+        let refuses = async {
+            let send = session.node.hears("send").await;
+            assert_eq!(send["params"]["model"], "opus");
+            let answer = json!({"id": send["id"], "error": {"message": "no"}});
+            session.node.write(answer).await;
+        };
+        let sent = session.agent.send("h-2", &content, &chosen);
+        assert!(tokio::join!(sent, refuses).0.is_err());
+        assert!(session.steers("h-3").await["model"].is_null());
+
+        let sent = session.agent.send("h-2", &content, &chosen);
+        let (sent, params) = tokio::join!(sent, session.node.takes("send", json!({})));
+        sent.unwrap();
+        assert_eq!(params["model"], "opus");
+    }
+}
+
+#[tokio::test]
+async fn a_message_taken_back_behind_another_never_leaves() {
+    let mut session = starts(By::Acp, None).await;
+    let (content, choice) = (text("Build it."), choice("sonnet"));
+    let agent = &session.agent;
+    let node = &mut session.node;
+    let mut first = agent.send("h-1", &content, &choice);
+    let send = tokio::select! {
+        _ = &mut first => panic!("nobody took it yet"),
+        send = node.hears("send") => send,
+    };
+    let second = agent.steer("h-2", &content);
+    let takes = async {
+        all_is_quiet().await;
+        node.write(json!({"id": send["id"], "result": {}})).await;
+    };
+    let (first, second, given, ()) = tokio::join!(first, second, agent.give_back("h-2"), takes);
+    assert_eq!((first, given), (Ok(()), Ok(GivenBack::Back)));
+    assert!(second.is_err());
+}
+
+#[tokio::test]
+async fn known_difference_a_message_with_the_same_model_joins_a_turn_claude_began() {
+    for (by, method) in [(By::Today, "send"), (By::Acp, "steer")] {
+        let mut session = Session::is_at_work(by).await;
+        let (content, choice) = (text("Again."), choice("sonnet"));
+        let sent = session.agent.send("h-2", &content, &choice);
+        let (sent, _) = tokio::join!(sent, session.node.takes(method, json!({})));
+        sent.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_message_that_never_left_is_dropped_or_comes_back() {
+    for is_taken_back in [false, true] {
+        let mut session = starts(By::Acp, Some(SESSION)).await;
+        let (content, choice) = (text("Build it."), choice("sonnet"));
+        let mut sent = session.agent.send("h-1", &content, &choice);
+        let looks = tokio::select! {
+            _ = &mut sent => panic!("it doesn't know yet"),
+            looks = session.node.hears("what_it_heard") => looks,
+        };
+        assert!(session.agent.may_begin_what_it_hasnt_read());
+        if is_taken_back {
+            assert_eq!(session.agent.give_back("h-1").await, Ok(GivenBack::Back));
+            let answer = json!({"has": [], "would_show_the_rest": true});
+            let answer = json!({"id": looks["id"], "result": answer});
+            session.node.write(answer).await;
+            assert!(sent.await.is_err());
+        } else {
+            drop(sent);
+            assert_eq!(session.next().await, Output::Dropped("h-1".into()));
+        }
+        all_is_quiet().await;
+        assert!(session.is_quiet());
+        assert!(!session.agent.may_begin_what_it_hasnt_read());
+    }
+}
+
+#[tokio::test]
+async fn a_message_goes_out_though_nobody_can_say_what_claude_had_heard() {
+    let mut session = starts(By::Acp, Some(SESSION)).await;
+    let (content, choice) = (text("Build it."), choice("sonnet"));
+    let sent = session.agent.send("h-1", &content, &choice);
+    let takes = async {
+        let node = &mut session.node;
+        let looks = node.hears("what_it_heard").await;
+        let error = json!({"message": "it took too long"});
+        node.write(json!({"id": looks["id"], "error": error})).await;
+        node.takes("send", json!({})).await
+    };
+    tokio::join!(sent, takes).0.unwrap();
+    assert_eq!(session.next().await, BEGAN);
 }
 
 async fn both(messages: &[Value]) -> [Vec<Output>; 2] {

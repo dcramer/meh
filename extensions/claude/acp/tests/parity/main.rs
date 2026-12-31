@@ -2,8 +2,9 @@ mod fuzz;
 mod replay;
 
 use meh_harness::{Output, fuzz_helpers as odd};
-use meh_proto::event::{EventKind, Live};
-use replay::{Case, cases, compare};
+use meh_proto::event::EventKind;
+use replay::{BEGAN_MS, Case, Rest, cases, compare};
+use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
 
 fn lines(outputs: &[Output]) -> Vec<String> {
@@ -25,23 +26,19 @@ fn lines(outputs: &[Output]) -> Vec<String> {
 }
 
 fn set_known_differences_aside(outputs: &mut Vec<Output>) {
-    let has_plans = |output: &mut Output| matches!(output, Output::HasNoPlans(_));
     let has_ended = |output: &mut Output| matches!(output, Output::Event(EventKind::Background { tasks }) if tasks.is_empty());
     let mut listings = outputs.iter().rev();
     let last =
         listings.find(|output| matches!(output, Output::Event(EventKind::Background { .. })));
     let still_runs =
         matches!(last, Some(Output::Event(EventKind::Background { tasks })) if !tasks.is_empty());
+    let has_plans = |output: &mut Output| matches!(output, Output::HasNoPlans(_));
     let plans: Vec<_> = outputs.extract_if(.., has_plans).collect();
     let ends: Vec<_> = outputs.extract_if(.., has_ended).collect();
     let mut limits = None;
-    let mut workflow = None;
     outputs.retain_mut(|output| {
         if let Output::Heard { is_saved, .. } = output {
             *is_saved = false;
-        }
-        if let Output::Live(Live::Workflow { .. }) = output {
-            return workflow.replace(output.clone()).as_ref() != Some(output);
         }
         let Output::Quota(readings) = output else {
             return true;
@@ -75,10 +72,14 @@ fn difference(case: &Case, without: &str) -> Vec<String> {
     let (before, after) = (lines(&compared.before), lines(&compared.after));
     let mut out = vec![];
     let [today, acp] = compared.rests;
-    let is_known = |at: usize| case.is_odd && acp[at];
-    let mut differs = (0..today.len()).filter(|at| today[*at] != acp[*at]);
-    if let Some(at) = differs.find(|at| !is_known(*at)) {
-        out.push(format!("- can_rest: {} after message {at}", today[at]));
+    let rests_alike = |today: &Rest, acp: &Rest| {
+        let is_early = case.is_odd && acp.can_rest && today.waits_a_moment;
+        today.jobs == acp.jobs && (today.can_rest == acp.can_rest || is_early)
+    };
+    let mut differs = (0..today.len()).filter(|at| !rests_alike(&today[*at], &acp[*at]));
+    if let Some(at) = differs.next() {
+        out.push(format!("- {:?} after message {at}", today[at]));
+        out.push(format!("+ {:?} after message {at}", acp[at]));
     }
     let (mut i, mut j) = (0, 0);
     while i < before.len() || j < after.len() {
@@ -173,4 +174,78 @@ fn acp_makes_the_same_of_odd_conversations() {
     let many = differences.len();
     let some: BTreeMap<_, _> = differences.into_iter().take(8).collect();
     assert!(some.is_empty(), "{many} differ\n{}", say(&some));
+}
+
+fn synthetic(steps: Vec<Value>) -> Case {
+    Case {
+        name: "synthetic".into(),
+        is_recorded: false,
+        is_odd: false,
+        steps,
+    }
+}
+
+#[test]
+fn known_difference_an_unchanged_limit_keeps_the_time_it_was_first_told() {
+    let limits = |five_hour: f64, now_ms: u64| {
+        let window = |used: f64| json!({"utilization": used, "resetsAt": 1_899_999_999});
+        let windows = json!({"five_hour": window(five_hour), "seven_day": window(0.5)});
+        let info = json!({"status": "allowed", "unifiedWindows": windows});
+        let message = json!({"type": "rate_limit_event", "rate_limit_info": info});
+        json!({"message": message, "now_ms": now_ms})
+    };
+    let case = synthetic(vec![limits(0.1, BEGAN_MS), limits(0.2, BEGAN_MS + 9)]);
+    let compared = compare(&case, "");
+    let times = |outputs: &[Output]| {
+        let Some(Output::Quota(readings)) = outputs.last() else {
+            panic!("it told no limits")
+        };
+        let times = readings
+            .iter()
+            .map(|it| (it.window.clone(), it.as_of_ms - BEGAN_MS));
+        times.collect::<BTreeMap<_, _>>()
+    };
+    let of = |hours, week| BTreeMap::from([("5-hour".into(), hours), ("week".into(), week)]);
+    assert_eq!(times(&compared.before), of(9, 9));
+    assert_eq!(times(&compared.after), of(9, 0));
+}
+
+#[test]
+fn known_difference_work_that_ended_is_told_with_the_turn_that_comes_and_goes_at_once() {
+    let tasks = |tasks: Value| {
+        json!({"message": {"type": "system",
+        "subtype": "background_tasks_changed", "tasks": tasks}, "now_ms": BEGAN_MS})
+    };
+    let case = synthetic(vec![
+        tasks(json!([{"task_id": "b1", "description": "Test"}])),
+        tasks(json!([])),
+        json!({"message": {"type": "result", "subtype": "success"}, "now_ms": BEGAN_MS}),
+    ]);
+    let compared = compare(&case, "");
+    let has_ended = |outputs: &[Output]| {
+        let ended = |it: &Output| matches!(it, Output::Event(EventKind::Background { tasks }) if tasks.is_empty());
+        outputs.iter().any(ended)
+    };
+    assert!(!has_ended(&compared.before) && has_ended(&compared.after));
+    let can_rest = compared.rests.map(|its| its.last().unwrap().can_rest);
+    assert_eq!(can_rest, [false, true]);
+}
+
+#[test]
+fn known_difference_what_was_planned_on_disk_is_told_as_soon_as_a_turn_begins() {
+    let planned = json!([{"id": "c1", "prompt": "Look again", "on_disk": true}]);
+    let case = synthetic(vec![
+        json!({"handed": "h-1"}),
+        json!({"on_disk": planned}),
+        json!({"begin_after": 0}),
+        json!({"message": {"type": "user", "uuid": "h-1", "isReplay": true}, "now_ms": BEGAN_MS}),
+    ]);
+    let compared = compare(&case, "");
+    let plans_come_before_its_heard = |outputs: &[Output]| {
+        let at = |is: fn(&Output) -> bool| outputs.iter().position(is).unwrap();
+        at(|it| matches!(it, Output::HasNoPlans(false)))
+            < at(|it| matches!(it, Output::Heard { .. }))
+    };
+    assert!(!plans_come_before_its_heard(&compared.before));
+    assert!(plans_come_before_its_heard(&compared.after));
 }

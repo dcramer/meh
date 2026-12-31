@@ -247,11 +247,7 @@ impl Adapter {
 
     pub fn gave_back(&mut self, key: &str) -> Vec<Message> {
         for held in self.held.extract_if(.., |held| held.key == key) {
-            let result = Err(Error::new(-32800, "Request cancelled"));
-            self.out.push(Message::Response {
-                id: held.request,
-                result: Box::new(result),
-            });
+            self.out.push(cancelled(held.request));
         }
         self.said()
     }
@@ -806,12 +802,13 @@ impl Adapter {
         }
     }
 
-    pub fn jobs(&self) -> &[Job] {
-        &self.jobs
+    pub fn jobs(&self) -> Vec<Job> {
+        let runs = |job: &&Job| self.tasks.iter().any(|task| task.id == job.task);
+        self.jobs.iter().filter(runs).cloned().collect()
     }
 
     pub fn has_something_to_look_at(&self) -> bool {
-        !self.jobs.is_empty() || !self.workflows.is_empty()
+        !self.jobs().is_empty() || !self.workflows.is_empty()
     }
 
     pub fn looks(&mut self, tails: Vec<(String, Tail)>) -> Vec<Message> {
@@ -1196,6 +1193,14 @@ impl Adapter {
         for again in self.wake_ups.iter_mut().filter(|it| was_due(it)) {
             again.at_ms = None;
         }
+    }
+}
+
+pub fn cancelled(request: i64) -> Message {
+    let result = Err(Error::new(-32800, "Request cancelled"));
+    Message::Response {
+        id: request,
+        result: Box::new(result),
     }
 }
 

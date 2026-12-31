@@ -3,7 +3,7 @@ use agent_client_protocol_schema::v2::{
     UpdateSessionNotification,
 };
 use meh_acp_client::{Client, Message};
-use meh_claude::translator::Translator;
+use meh_claude::{background::Job, translator::Translator};
 use meh_claude_acp::{Adapter, SessionStart};
 use meh_harness::Output;
 use meh_proto::{event::Live, event::workflow::Workflow, usage_totals::UsageTotals};
@@ -57,6 +57,28 @@ pub fn cases() -> Vec<Case> {
     cases
 }
 
+fn is_no_repeat(output: &Output) -> bool {
+    !matches!(output, Output::Live(Live::Workflow { .. }))
+}
+
+#[derive(Clone, Debug)]
+pub struct Rest {
+    pub can_rest: bool,
+    pub waits_a_moment: bool,
+    pub jobs: Vec<String>,
+}
+
+impl Rest {
+    fn new(can_rest: bool, waits_a_moment: bool, jobs: &[Job]) -> Self {
+        let jobs = jobs.iter().map(|job| job.task.clone()).collect();
+        Self {
+            can_rest,
+            waits_a_moment,
+            jobs,
+        }
+    }
+}
+
 struct Both {
     today: Translator,
     before: Vec<Output>,
@@ -69,7 +91,7 @@ struct Both {
     ids: HashMap<String, i64>,
     counted: UsageTotals,
     has_no_plans: bool,
-    rests: [Vec<bool>; 2],
+    rests: [Vec<Rest>; 2],
 }
 
 impl Both {
@@ -138,8 +160,7 @@ impl Both {
             }
             let before = self.after.len();
             let ticked = self.client.tick(at);
-            let is_new = |it: &Output| !matches!(it, Output::Live(Live::Workflow { .. }));
-            self.after.extend(ticked.into_iter().filter(is_new));
+            self.after.extend(ticked.into_iter().filter(is_no_repeat));
             if self.adapter.deadline().is_some_and(|due| due <= at) {
                 let said = self.adapter.tick(at);
                 self.now_ms = self.now_ms.max(at);
@@ -182,8 +203,16 @@ impl Both {
         }
         assert_eq!(self.today.in_turn(), self.adapter.in_turn());
         assert_eq!(self.today.in_turn(), self.client.in_turn());
-        self.rests[0].push(self.today.can_rest());
-        self.rests[1].push(self.client.can_rest());
+        self.rests[0].push(Rest::new(
+            self.today.can_rest(),
+            self.today.may_go_on(),
+            &self.today.jobs(),
+        ));
+        self.rests[1].push(Rest::new(
+            self.client.can_rest(),
+            false,
+            &self.adapter.jobs(),
+        ));
     }
 
     fn hands(&mut self, handover: &str) {
@@ -233,7 +262,7 @@ impl Both {
             self.before.extend(self.today.did_not_go_on());
             if !self.client.in_turn() {
                 let ticked = self.client.tick(self.now_ms + GOES_ON_WITHIN_MS);
-                self.after.extend(ticked);
+                self.after.extend(ticked.into_iter().filter(is_no_repeat));
             }
         } else if let Some(planned) = step.get("plans") {
             self.plans(planned);
@@ -313,7 +342,7 @@ impl Both {
 pub struct Compared {
     pub before: Vec<Output>,
     pub after: Vec<Output>,
-    pub rests: [Vec<bool>; 2],
+    pub rests: [Vec<Rest>; 2],
 }
 
 pub fn compare(case: &Case, without: &str) -> Compared {
@@ -327,7 +356,7 @@ pub fn compare(case: &Case, without: &str) -> Compared {
         without,
     );
     let (mut before, mut after) = (vec![], vec![]);
-    let mut rests: [Vec<bool>; 2] = Default::default();
+    let mut rests: [Vec<Rest>; 2] = Default::default();
     let mut asked = vec![];
     for step in &case.steps {
         if !case.is_recorded {

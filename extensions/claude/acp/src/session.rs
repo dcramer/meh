@@ -1,4 +1,4 @@
-use crate::adapter::{Adapter, SessionStart};
+use crate::adapter::{Adapter, SessionStart, cancelled};
 use agent_client_protocol_schema::v2::{
     AgentResponse, CancelTerminalResponse, CancelToolCallResponse, ClientNotification,
     ClientRequest, CloseSessionResponse, Error, ErrorCode, ExtRequest, ExtResponse, PromptRequest,
@@ -30,6 +30,7 @@ use meh_harness::{
 use meh_proto::event::ModelChoice;
 use serde_json::{Value, json, value::to_raw_value};
 use std::{
+    collections::HashSet,
     path::Path,
     sync::{Arc, Mutex},
     time::Duration,
@@ -100,8 +101,10 @@ pub async fn start(
     let connection = Claude(Arc::new(Shared {
         native,
         adapter: adapter.clone(),
-        stream: stream.downgrade(),
+        stream: stream.clone(),
         choice: Mutex::new(spec.choice.clone()),
+        sent_choice: Mutex::new(spec.choice.clone()),
+        arriving: Mutex::default(),
         prompting: tokio::sync::Mutex::new(()),
         resumed,
     }));
@@ -164,10 +167,38 @@ impl Resumed {
 struct Shared {
     native: Arc<Native>,
     adapter: Arc<Mutex<Adapter>>,
-    stream: mpsc::WeakUnboundedSender<FromAgent>,
+    stream: mpsc::UnboundedSender<FromAgent>,
     choice: Mutex<ModelChoice>,
+    sent_choice: Mutex<ModelChoice>,
+    arriving: Mutex<HashSet<i64>>,
     prompting: tokio::sync::Mutex<()>,
     resumed: Option<Resumed>,
+}
+
+struct Arriving<'a> {
+    shared: &'a Shared,
+    request: i64,
+}
+
+impl<'a> Arriving<'a> {
+    fn new(shared: &'a Shared, request: i64) -> Self {
+        shared.arriving.lock().unwrap().insert(request);
+        Self { shared, request }
+    }
+
+    fn has_arrived(&self) -> Result<(), NotSent> {
+        let is_wanted = self.shared.arriving.lock().unwrap().remove(&self.request);
+        let taken_back = || NotSent::Refused("it was taken back".to_owned());
+        is_wanted.then_some(()).ok_or_else(taken_back)
+    }
+}
+
+impl Drop for Arriving<'_> {
+    fn drop(&mut self) {
+        if self.shared.arriving.lock().unwrap().remove(&self.request) {
+            self.shared.say(vec![cancelled(self.request)]);
+        }
+    }
 }
 
 struct Claude(Arc<Shared>);
@@ -190,6 +221,10 @@ impl Connection for Claude {
                     let RequestId::Number(request) = cancel.request_id else {
                         return Ok(());
                     };
+                    if claude.arriving.lock().unwrap().remove(&request) {
+                        claude.say(vec![cancelled(request)]);
+                        return Ok(());
+                    }
                     let key = claude.adapter.lock().unwrap().key_of(request);
                     match key {
                         Some(key) => claude.give_back(&key).await,
@@ -211,12 +246,11 @@ fn refused(error: impl ToString) -> Error {
 
 impl Shared {
     fn say(&self, messages: Vec<Message>) {
-        if let Some(stream) = self.stream.upgrade() {
-            send(&stream, messages);
-        }
+        send(&self.stream, messages);
     }
 
     async fn prompt(&self, id: i64, prompt: PromptRequest) -> Result<(), NotSent> {
+        let arriving = Arriving::new(self, id);
         let _one_at_a_time = self.prompting.lock().await;
         let key = prompt.idempotency_key.map(|key| key.to_string());
         let is_new = key.is_none();
@@ -227,6 +261,8 @@ impl Shared {
                 (adapter.is_holding(&key), adapter.has_inserted(&key))
             };
             if is_held {
+                arriving.has_arrived()?;
+                self.sends_its_choice();
                 let mut adapter = self.adapter.lock().unwrap();
                 adapter.holds(id, &key, prompt.prompt);
                 return Ok(());
@@ -234,11 +270,13 @@ impl Shared {
             let resumed = self.resumed.as_ref().filter(|_| !is_inserted);
             is_inserted
                 || match resumed {
-                    Some(resumed) => resumed.has(&key).await?,
+                    Some(resumed) => resumed.has(&key).await.unwrap_or(false),
                     None => false,
                 }
         };
         if is_known {
+            arriving.has_arrived()?;
+            self.sends_its_choice();
             let said = self.adapter.lock().unwrap().was_inserted_before(id, &key);
             self.say(said);
             return Ok(());
@@ -247,16 +285,18 @@ impl Shared {
         let skills = its_skills(self.native.peer.clone(), self.native.run);
         let blocks = as_it_reads_them(&blocks, skills, spelled).await;
         let content = input(blocks.into_owned());
+        arriving.has_arrived()?;
+        let choice = self.choice.lock().unwrap().clone();
+        let is_same_choice = *self.sent_choice.lock().unwrap() == choice;
         let (steers, turns) = {
             let mut adapter = self.adapter.lock().unwrap();
             adapter.holds(id, &key, prompt.prompt);
-            (adapter.in_turn(), adapter.turns())
+            (adapter.in_turn() && is_same_choice, adapter.turns())
         };
         let mut params = json!({"handover": key, "content": content});
         let method = if steers {
             "steer"
         } else {
-            let choice = self.choice.lock().unwrap();
             params["model"] = json!(choice.model);
             params["effort"] = json!(choice.effort);
             "send"
@@ -267,12 +307,18 @@ impl Shared {
             adapter.didnt_get(&key);
             return Err(error);
         }
+        self.sent_choice.lock().unwrap().clone_from(&choice);
         let said = match steers {
             true => vec![],
             false => adapter.begin_after(turns),
         };
         self.say(said);
         Ok(())
+    }
+
+    fn sends_its_choice(&self) {
+        let choice = self.choice.lock().unwrap().clone();
+        *self.sent_choice.lock().unwrap() = choice;
     }
 
     async fn give_back(&self, key: &str) -> Result<(), NotSent> {
@@ -391,7 +437,7 @@ async fn pump(
             biased;
             note = notes.recv() => note,
             _ = looks.tick(), if has_something => {
-                let jobs = adapter.lock().unwrap().jobs().to_vec();
+                let jobs = adapter.lock().unwrap().jobs();
                 let tails = look(&mut logs, &jobs).await;
                 send(&stream, adapter.lock().unwrap().looks(tails));
                 continue;
