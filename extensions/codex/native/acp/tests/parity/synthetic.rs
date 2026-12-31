@@ -149,6 +149,17 @@ fn spawn(id: &str, helper: Option<&str>, status: &str) -> Value {
         "prompt": "Look around", "receiverThreadIds": receivers})
 }
 
+fn two_questions(id: &str) -> Value {
+    let params = json!({"threadId": "main", "turnId": "t1", "questions": [
+        {"id": "a", "question": format!("{id} a")}, {"id": "b", "question": format!("{id} b")}]});
+    json!({"codex": {"id": id, "method": "item/tool/requestUserInput", "params": params}})
+}
+
+fn command(id: &str, status: &str) -> Value {
+    json!({"id": id, "type": "commandExecution", "command": "npm run dev", "cwd": "/work",
+        "processId": "7", "status": status})
+}
+
 pub fn synthetic() -> Vec<Case> {
     let spent = json!({"message": "Limit", "codexErrorInfo": "usageLimitExceeded"});
     let refused = json!({"message": "Slow down",
@@ -163,10 +174,6 @@ pub fn synthetic() -> Vec<Case> {
             {"const": "pdf", "title": "Document"}, {"const": "html", "title": "Web"}
         ], "default": "html"}
     });
-    let command = |id: &str, status: &str| {
-        json!({"id": id, "type": "commandExecution", "command": "npm run dev", "cwd": "/work",
-            "processId": "7", "status": status})
-    };
     vec![
         on_plan(in_turn(
             "a_plan_that_is_used_up_says_when_it_goes_on",
@@ -226,6 +233,25 @@ pub fn synthetic() -> Vec<Case> {
                 answers("Skip"),
                 resolved(json!(17)),
                 over("completed"),
+            ],
+        ),
+        in_turn(
+            "an_answer_as_the_turn_fails_with_a_command_left",
+            vec![
+                item(command("c1", "inProgress")),
+                native("open"),
+                answers("yes"),
+                over("failed"),
+            ],
+        ),
+        in_turn(
+            "a_steer_whose_turn_ends_while_it_is_prepared",
+            vec![
+                json!({"meh": {"id": 3, "method": "turn/steer", "params": {
+                    "clientUserMessageId": "h-2", "input": [{"type": "text", "text": "/deploy now"}]}},
+                    "holds_skills": true}),
+                over("interrupted"),
+                json!({"answers_skills": true}),
             ],
         ),
         in_turn(
@@ -486,6 +512,9 @@ pub fn odd_questions(seeds: std::ops::Range<u64>) -> Vec<Case> {
         let mut dice = odd::dice(seed ^ 0xa5c);
         let mut steps = sends(2, "h-1").to_vec();
         steps.push(began());
+        if dice.random_bool(0.3) {
+            steps.push(item(command("c1", "inProgress")));
+        }
         let (mut asked, mut is_interrupting) = (0, false);
         for _ in 0..dice.random_range(3..18) {
             let step = match dice.random_range(0..if is_interrupting { 7 } else { 12 }) {
@@ -495,7 +524,10 @@ pub fn odd_questions(seeds: std::ops::Range<u64>) -> Vec<Case> {
                 }
                 2 | 3 => {
                     asked += 1;
-                    native(&format!("n{asked}"))
+                    match dice.random_bool(0.3) {
+                        true => two_questions(&format!("n{asked}")),
+                        false => native(&format!("n{asked}")),
+                    }
                 }
                 4 => resolved(json!(dice.random_range(0..=asked))),
                 5 => item(json!({"id": "u", "type": "userMessage"})),
@@ -564,4 +596,58 @@ pub fn a_step_told_twice() -> Case {
         "a_step_told_twice",
         vec![item(search.clone()), item(search)],
     )
+}
+
+pub fn an_answer_to_half_a_request() -> Case {
+    in_turn(
+        "an_answer_to_half_a_request",
+        vec![
+            native("one"),
+            two_questions("two"),
+            answers("yes"),
+            answers("yes"),
+            resolved(json!("one")),
+            asks_to_interrupt(),
+            interrupted(true),
+            over("interrupted"),
+        ],
+    )
+}
+
+pub fn a_choice_of_numbers() -> Case {
+    let size = json!({"size": {"type": "integer", "enum": [1, 2]}});
+    in_turn(
+        "a_choice_of_numbers",
+        vec![form(json!(1), size, json!(["size"]))],
+    )
+}
+
+pub fn a_declined_form_whose_turn_goes_on() -> Case {
+    in_turn(
+        "a_declined_form_whose_turn_goes_on",
+        vec![
+            publish(json!(1)),
+            dismisses(),
+            asks_to_interrupt(),
+            interrupted(false),
+            over("completed"),
+        ],
+    )
+}
+
+pub fn a_turn_that_ends_twice() -> Case {
+    in_turn(
+        "a_turn_that_ends_twice",
+        vec![over("completed"), over("completed")],
+    )
+}
+
+pub fn a_number_at(kind: &str, limits: Value, answer: &str) -> Case {
+    let mut number = limits;
+    number["type"] = json!(kind);
+    let steps = vec![
+        form(json!(1), json!({"n": number}), json!(["n"])),
+        answers(answer),
+    ];
+    in_turn(&format!("{kind} {answer}"), steps)
 }

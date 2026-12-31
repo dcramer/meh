@@ -293,6 +293,7 @@ impl Adapter {
             if is_main && method == "item/started" {
                 self.inserts(&params["item"]);
             }
+            let is_unanswered = self.questions.is_open();
             if is_main {
                 self.questions_move_on(method, params);
             }
@@ -311,7 +312,8 @@ impl Adapter {
             if method.starts_with("item/") {
                 self.terminal(&params["item"], method == "item/completed");
             }
-            self.tells_its_background(was_in_turn && self.state.turn.is_none());
+            let turn_ends = was_in_turn && self.state.turn.is_none();
+            self.tells_its_background(turn_ends, is_unanswered);
         }
         self.reads(method, params, now_ms);
         self.said()
@@ -792,7 +794,7 @@ impl Adapter {
         self.tells_a_spawn(&step, Some(helper));
     }
 
-    fn tells_its_background(&mut self, turn_ends: bool) {
+    fn tells_its_background(&mut self, turn_ends: bool, is_unanswered: bool) {
         let started_by = &self.started_by;
         self.state
             .update_background(|helper| started_by.get(helper));
@@ -808,6 +810,10 @@ impl Adapter {
         if self.state.last_finished.is_some() && listed != self.listed {
             self.listed = listed;
             match turn_ends {
+                true if is_unanswered => {
+                    let waits = RequiresActionStateUpdate::new();
+                    self.tells_state(StateUpdate::RequiresAction(waits));
+                }
                 true => self.tells_state(StateUpdate::Running(RunningStateUpdate::new())),
                 false => self.tells_its_state(),
             }

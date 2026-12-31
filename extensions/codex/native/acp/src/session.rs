@@ -8,6 +8,7 @@ use meh_acp_client::{
     AcpAgent, Client, Connection, DEFAULT, EFFORT, FromAgent, MODEL, Message, ToAgent,
     content::from_acp,
 };
+use meh_acp_extensions::{JoinsTurn, MetaExtension};
 use meh_codex::{
     Started,
     session::{self, Opened, Options, Personal, SessionError},
@@ -101,7 +102,6 @@ pub async fn start_through(
         adapter: adapter.clone(),
         stream: stream.clone(),
         choice: Mutex::new(options.choice.clone()),
-        sent_choice: Mutex::new(options.choice.clone()),
     }));
     let client = Client::new(thread, options.folder, Default::default(), true);
     tokio::spawn(pump(peer, incoming, adapter, stream));
@@ -131,7 +131,6 @@ struct Shared {
     adapter: Arc<Mutex<Adapter>>,
     stream: mpsc::UnboundedSender<FromAgent>,
     choice: Mutex<ModelChoice>,
-    sent_choice: Mutex<ModelChoice>,
 }
 
 impl Connection for Codex {
@@ -171,18 +170,19 @@ impl Shared {
         let blocks: Vec<_> = prompt.prompt.iter().filter_map(from_acp).collect();
         let skills = session::its_skills(&self.peer, &self.folder, &self.personal);
         let input = session::input(&blocks, skills).await;
+        let joins = JoinsTurn::from_meta(prompt.meta.as_ref()).is_some();
         let choice = self.choice.lock().unwrap().clone();
-        let is_same_choice = *self.sent_choice.lock().unwrap() == choice;
         let mut params = json!({"threadId": self.thread, "input": input,
             "clientUserMessageId": key});
         let method = {
             let mut adapter = self.adapter.lock().unwrap();
-            let turn = adapter.state().turn.clone().filter(|_| is_same_choice);
+            let turn = adapter.state().turn.clone().filter(|_| joins);
             let method = match &turn {
                 Some(turn) => {
                     params["expectedTurnId"] = json!(turn);
                     "turn/steer"
                 }
+                None if joins => return Err(SessionError::NotRunning.into()),
                 None => {
                     params["model"] = json!(chosen(&choice.model));
                     params["effort"] = json!(choice.effort);
@@ -199,7 +199,6 @@ impl Shared {
                 return Err(SessionError::from(error).into());
             }
         };
-        *self.sent_choice.lock().unwrap() = choice;
         if let Some(turn) = reply["turn"]["id"].as_str() {
             let mut adapter = self.adapter.lock().unwrap();
             send(&self.stream, adapter.turn_takes(&key, turn));

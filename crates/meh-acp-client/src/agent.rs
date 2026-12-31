@@ -5,7 +5,7 @@ use agent_client_protocol_schema::v2::{
     ClientResponse, CloseSessionRequest, Error, IdempotencyKey, PromptRequest, RequestId,
     SessionConfigOptionValue, SetSessionConfigOptionRequest,
 };
-use meh_acp_extensions::{MoveToBackground, MovedToBackground};
+use meh_acp_extensions::{JoinsTurn, MetaExtension, MoveToBackground, MovedToBackground};
 use meh_harness::{Capabilities, GivenBack, LiveAgent, NotSent, Output, Reply, Work, now_ms};
 use meh_proto::{content::Block, event::ModelChoice, id::QuestionId};
 use std::{
@@ -120,7 +120,10 @@ impl<C: Connection + 'static> AcpAgent<C> {
         let content = content.iter().filter_map(to_acp).collect();
         let key = IdempotencyKey::new(handover);
         let key = key.map_err(|error| NotSent::Refused(error.to_string()))?;
-        let request = PromptRequest::new(self.session.clone(), content).idempotency_key(key);
+        let joins = choice.is_none().then(|| JoinsTurn {}.to_meta());
+        let request = PromptRequest::new(self.session.clone(), content)
+            .idempotency_key(key)
+            .meta(joins);
         let mut waits = Undelivered {
             client: &self.client,
             id: Some(self.client.lock().unwrap().hands_over(handover)),
@@ -208,13 +211,7 @@ impl<C: Connection + 'static> LiveAgent for AcpAgent<C> {
     }
 
     fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent> {
-        Box::pin(async move {
-            let is_over = !self.client.lock().unwrap().in_turn();
-            if is_over && !self.connection.begins_what_it_holds() {
-                return Err(NotSent::Refused("nothing is running".to_owned()));
-            }
-            self.prompt(handover, content, None).await
-        })
+        Box::pin(self.prompt(handover, content, None))
     }
 
     fn move_to_background(&self) -> Reply<'_, bool> {

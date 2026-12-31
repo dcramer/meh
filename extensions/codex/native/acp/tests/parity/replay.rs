@@ -187,6 +187,8 @@ struct Codex {
     to_agent: Option<WriteHalf<DuplexStream>>,
     from_agent: mpsc::UnboundedReceiver<Value>,
     waiting: Vec<(String, Value)>,
+    holds_skills: bool,
+    held: Vec<Value>,
     thread: String,
 }
 
@@ -205,6 +207,8 @@ impl Codex {
             to_agent: Some(writer),
             from_agent,
             waiting: vec![],
+            holds_skills: false,
+            held: vec![],
             thread: thread.to_owned(),
         };
         (codex, ours)
@@ -237,7 +241,10 @@ impl Codex {
                 let method = message["method"].as_str().unwrap_or_default().to_owned();
                 if let Some(result) = self.setup_reply(&method) {
                     let reply = json!({"id": message["id"], "result": result});
-                    self.write(&reply).await;
+                    match self.holds_skills && method == "skills/list" {
+                        true => self.held.push(reply),
+                        false => self.write(&reply).await,
+                    }
                 } else if method != "initialized" {
                     let fields = message.as_object_mut().unwrap();
                     fields.remove("jsonrpc");
@@ -400,6 +407,14 @@ impl Player<'_> {
     async fn step(&mut self, line: &Value) {
         self.passes(line["at_ms"].as_u64().unwrap_or(self.at_ms))
             .await;
+        if let Some(codex) = &mut self.codex {
+            codex.holds_skills |= line["holds_skills"] == true;
+            if line["answers_skills"] == true {
+                for reply in std::mem::take(&mut codex.held) {
+                    codex.write(&reply).await;
+                }
+            }
+        }
         if let Some(meh) = line.get("meh") {
             self.asks(meh).await;
         } else if let Some(message) = line.get("codex") {

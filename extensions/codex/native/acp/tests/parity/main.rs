@@ -4,7 +4,7 @@ mod synthetic;
 use meh_harness::{Output, fuzz_helpers as odd};
 use meh_proto::event::{EventKind, Live, Step};
 use replay::{By, Case, Played, play, recordings};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
@@ -14,8 +14,10 @@ use std::{
     thread,
 };
 use synthetic::{
-    a_reading_that_doesnt_change, a_step_told_twice, an_answer_while_it_is_being_interrupted,
-    odd_conversations, odd_questions, synthetic, two_answers_of_which_it_takes_one,
+    a_choice_of_numbers, a_declined_form_whose_turn_goes_on, a_number_at,
+    a_reading_that_doesnt_change, a_step_told_twice, a_turn_that_ends_twice,
+    an_answer_to_half_a_request, an_answer_while_it_is_being_interrupted, odd_conversations,
+    odd_questions, synthetic, two_answers_of_which_it_takes_one,
 };
 
 fn lines(outputs: &[Output]) -> Vec<String> {
@@ -186,7 +188,11 @@ fn set_known_differences_aside(outputs: &mut Vec<Output>) {
             Output::Live(Live::Background { last_output_ms, .. }) => {
                 *last_output_ms = last_output_ms.map(|_| 0);
             }
-            Output::Event(EventKind::Step(Step { mcp, tool, .. })) if mcp.is_some() => *tool = None,
+            Output::Event(EventKind::Step(Step { subject, tool, .. }))
+                if (tool.as_ref()).is_some_and(|it| it == subject || it.starts_with("mcp__")) =>
+            {
+                *tool = None;
+            }
             _ => {}
         }
     }
@@ -360,23 +366,80 @@ fn known_difference_a_tool_of_an_mcp_server_is_named_as_claude_names_it() {
     assert!(before.contains("linear.find") && after.contains("mcp__linear__find"));
 }
 
+fn settled(played: &Played) -> Vec<bool> {
+    let is_heard = |it: &Output| match it {
+        Output::Heard { is_saved, .. } => Some(*is_saved),
+        Output::Dropped(handover) if handover != "h-1" => Some(false),
+        _ => None,
+    };
+    played.outputs.iter().filter_map(is_heard).collect()
+}
+
 #[test]
 fn known_difference_answers_are_heard_together() {
-    let settled = |played: &Played| {
-        let is_heard = |it: &Output| match it {
-            Output::Heard { is_saved, .. } => Some(*is_saved),
-            Output::Dropped(handover) if handover != "h-1" => Some(false),
+    let played = both(&two_answers_of_which_it_takes_one());
+    let [before, after] = played.each_ref().map(settled);
+    assert_eq!((before, after), (vec![true, false], vec![false, false]));
+    let played = both(&an_answer_to_half_a_request());
+    let [before, after] = played.each_ref().map(settled);
+    assert_eq!((before, after), (vec![true, false], vec![false, false]));
+}
+
+#[test]
+fn known_difference_a_form_you_declined_isnt_said_again() {
+    let played = both(&a_declined_form_whose_turn_goes_on());
+    assert_eq!(played.each_ref().map(settled), [vec![false], vec![true]]);
+}
+
+#[test]
+fn known_difference_a_turn_that_ends_twice_is_told_once() {
+    let ends = |played: &Played| {
+        let is_end = |it: &&Output| matches!(it, Output::Event(EventKind::TurnFinished { .. }));
+        played.outputs.iter().filter(is_end).count()
+    };
+    let played = both(&a_turn_that_ends_twice());
+    assert_eq!(played.each_ref().map(ends), [2, 1]);
+}
+
+#[test]
+fn a_number_out_of_bounds_is_asked_again() {
+    let limits = json!({"minimum": 1.0, "maximum": 3.0});
+    let around = json!({"exclusiveMinimum": 0, "exclusiveMaximum": 4});
+    let sent = |played: &Played| played.sent.iter().any(|sent| sent["result"].is_object());
+    for kind in ["integer", "number"] {
+        for limits in [&limits, &around] {
+            for (answer, is_sent) in [("99", false), ("-5", false), ("2", true), ("3", true)] {
+                let played = both(&a_number_at(kind, limits.clone(), answer));
+                assert_eq!(
+                    played.each_ref().map(sent),
+                    [is_sent; 2],
+                    "{kind} {limits} {answer}"
+                );
+            }
+        }
+    }
+    let played = both(&a_number_at("integer", around, "4"));
+    assert_eq!(played.each_ref().map(sent), [false; 2]);
+}
+
+#[test]
+fn known_difference_a_fraction_may_be_the_limit_itself() {
+    let sent = |played: &Played| played.sent.iter().any(|sent| sent["result"].is_object());
+    let played = both(&a_number_at("number", json!({"exclusiveMinimum": 0}), "0"));
+    assert_eq!(played.each_ref().map(sent), [false, true]);
+}
+
+#[test]
+fn known_difference_a_choice_of_numbers_has_no_choices() {
+    let choices = |played: &Played| {
+        let choices = |it: &Output| match it {
+            Output::FormQuestion(EventKind::Asked { choices, .. }) => Some(choices.len()),
             _ => None,
         };
-        played
-            .outputs
-            .iter()
-            .filter_map(is_heard)
-            .collect::<Vec<_>>()
+        played.outputs.iter().find_map(choices)
     };
-    let [before, after] = both(&two_answers_of_which_it_takes_one());
-    assert_eq!(settled(&before), [true, false]);
-    assert_eq!(settled(&after), [false, false]);
+    let played = both(&a_choice_of_numbers());
+    assert_eq!(played.each_ref().map(choices), [Some(2), Some(0)]);
 }
 
 #[test]

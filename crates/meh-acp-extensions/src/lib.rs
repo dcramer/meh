@@ -74,6 +74,13 @@ impl MetaExtension for AgentQuestion {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinsTurn {}
+
+impl MetaExtension for JoinsTurn {
+    const KEY: &str = "tools.meh/joinsTurn";
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeftRunning {}
 
 impl MetaExtension for LeftRunning {
