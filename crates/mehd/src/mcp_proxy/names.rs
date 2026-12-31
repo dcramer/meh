@@ -50,6 +50,25 @@ pub fn in_one_server(
     short
 }
 
+fn as_identifier(name: &str) -> String {
+    let is_kept = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    name.chars()
+        .map(|c| if is_kept(c) { c } else { '_' })
+        .collect()
+}
+
+pub fn find_listed<'a>(
+    listed: impl Iterator<Item = &'a str> + Clone,
+    reported: &str,
+) -> Option<&'a str> {
+    if let Some(exact) = listed.clone().find(|name| *name == reported) {
+        return Some(exact);
+    }
+    let mut alike = listed.filter(|name| as_identifier(name) == reported);
+    let only = alike.next()?;
+    alike.next().is_none().then_some(only)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

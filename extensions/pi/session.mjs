@@ -89,6 +89,7 @@ export class Session {
   #choice = {};
   #provider = 'meh';
   #windows = new Map();
+  #servers = [];
   #thought = new ThoughtLine();
 
   constructor(say, asks) {
@@ -106,6 +107,7 @@ export class Session {
         .filter((model) => Number.isSafeInteger(model.context) && model.context > 0)
         .map((model) => [model.id, model.context]),
     );
+    this.#servers = (asked.servers ?? []).map(({ name }) => name);
     this.#settings = settingsFor(id, asked, { registerInExtension: true });
     const own = ['mcp', 'tool-search'].flatMap((name) => ['-e', `builtin:${name}`]);
     const its = join(folder, ITS_PROJECTS);
@@ -288,12 +290,12 @@ export class Session {
       tool_execution_start: () => {
         this.#toolBegan.set(it.toolCallId, Date.now());
         this.#args.set(it.toolCallId, it.args);
-        this.#say('step', stepOf(it, 'running'));
+        this.#say('step', stepOf(it, 'running', this.#servers));
       },
       tool_execution_end: () => {
         const args = this.#args.get(it.toolCallId);
         this.#args.delete(it.toolCallId);
-        this.#say('step', stepOf({ ...it, args }, 'done'));
+        this.#say('step', stepOf({ ...it, args }, 'done', this.#servers));
       },
       auto_retry_start: () => this.#say('retries', { why: inWords(it.errorMessage) }),
       compaction_start: () => {

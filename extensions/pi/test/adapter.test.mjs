@@ -41,6 +41,15 @@ const asMessagesSays = (response, model, text) => {
   response.end();
 };
 
+const mcpCall = ({ messages, tools = [] }, person) => {
+  const wanted = /^use (.*)/.exec(wordsOf(person))?.[1];
+  if (!wanted) return null;
+  const called = messages.slice(messages.lastIndexOf(person)).flatMap(({ tool_calls = [] }) => tool_calls.map((call) => call.function.name));
+  const name = tools.map((tool) => tool.function.name).find((name) => name.startsWith(wanted));
+  if (name) return called.includes(name) ? null : { name, arguments: {} };
+  return called.length ? null : { name: 'tool_search', arguments: { query: wanted, limit: 20 } };
+};
+
 const answers = async (request, response) => {
   let body = '';
   for await (const part of request) body += part;
@@ -58,9 +67,10 @@ const answers = async (request, response) => {
   const usage = { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110, prompt_tokens_details: { cached_tokens: 40 }, ...billed?.openrouter };
   const people = said.messages.filter((message) => message.role === 'user');
   const command = /^run (.*)/.exec(wordsOf(people.at(-1)))?.[1];
-  if (command && said.messages.at(-1).role !== 'tool') {
-    const call = { name: 'bash', arguments: JSON.stringify({ command }) };
-    send({ role: 'assistant', tool_calls: [{ index: 0, id: `call_${asked.length}`, type: 'function', function: call }] });
+  const call = command && said.messages.at(-1).role !== 'tool' ? { name: 'bash', arguments: { command } } : mcpCall(said, people.at(-1));
+  if (call) {
+    const its = { ...call, arguments: JSON.stringify(call.arguments) };
+    send({ role: 'assistant', tool_calls: [{ index: 0, id: `call_${asked.length}`, type: 'function', function: its }] });
     send({}, 'tool_calls', { usage });
   } else {
     send({ role: 'assistant', content: `heard ${people.length}` });
@@ -128,6 +138,22 @@ class Adapter {
   }
 }
 
+const MCP_SERVER = `import { createInterface } from 'node:readline';
+const inputSchema = { type: 'object' };
+const methods = {
+  initialize: () => ({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'pretend', version: '1' } }),
+  'tools/list': () => ({ tools: process.argv.slice(2).map((name) => ({ name, inputSchema })) }),
+  'tools/call': ({ name }) => (name.startsWith('breaks') ? null : { content: [{ type: 'text', text: 'called ' + name }] }),
+};
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  const result = methods[method]?.(params);
+  console.log(JSON.stringify({ jsonrpc: '2.0', id, ...(result ? { result } : { error: { code: -32603, message: 'it broke' } }) }));
+});
+`;
+const mcpServer = (name, tools) => ({ name, command: process.execPath, args: [join(folder, 'mcp-server.mjs'), ...tools], environment: {} });
+
 const choice = { model: 'acme/one' };
 const say = (message, text) => ({ message, content: [{ type: 'text', text }], choice });
 const start = (more = {}) => ({
@@ -170,6 +196,7 @@ before(async () => {
   skill('work/project/.agents/skills', 'of-the-repository');
   skill('.agents/skills', 'of-the-person');
   skill('.pi/agent/skills', 'of-the-person-in-pi');
+  writeFileSync(join(folder, 'mcp-server.mjs'), MCP_SERVER);
   fakePi = join(folder, 'fake-pi.mjs');
   writeFileSync(
     fakePi,
@@ -337,6 +364,44 @@ test('a turn is said whole, and only what is in the repository is read', { skip:
   assert.doesNotMatch(JSON.stringify(said), /ABOVE THE REPOSITORY/);
   assert.match(JSON.stringify(said), /of-the-repository/);
   assert.doesNotMatch(JSON.stringify(said), /of-the-person/);
+  await adapter.close();
+});
+
+const stepsOf = async (adapter, tool) => {
+  const at = adapter.said.length;
+  assert.deepEqual(await turn(adapter, `m${at}`, `use ${tool}`), { how: 'finished' });
+  const steps = adapter.said.slice(at).filter(({ method, params }) => method === 'step' && params.kind !== 'search');
+  for (const { params } of steps) assert.equal(params.subject, params.tool);
+  return steps.map(({ params }) => [params.status, params.tool]);
+};
+
+test('a step names an MCP server and its tool as meh does, not as Pi spells them', { skip: !program }, async () => {
+  const long = `finds-${'everything-'.repeat(6)}there-is`;
+  const { adapter } = await begins({ servers: [mcpServer('ios-simulator', ['take-screenshot', 'files.list', 'a-b', 'a_b', 'breaks-down', long]), mcpServer('my--linear', ['list-issues'])] });
+  const running = (tool) => ['running', tool];
+  assert.deepEqual(await stepsOf(adapter, 'mcp__ios_simulator__take_screenshot'), [running('ios-simulator.take_screenshot'), ['done', 'ios-simulator.take-screenshot']]);
+  assert.deepEqual(await stepsOf(adapter, 'mcp__ios_simulator__files_list'), [running('ios-simulator.files_list'), ['done', 'ios-simulator.files.list']]);
+  assert.deepEqual(await stepsOf(adapter, 'mcp__my__linear__list_issues'), [running('my--linear.list_issues'), ['done', 'my--linear.list-issues']]);
+  assert.deepEqual(await stepsOf(adapter, 'mcp__ios_simulator__breaks_down'), [running('ios-simulator.breaks_down'), ['failed', 'ios-simulator.breaks_down']]);
+  for (const [spelled, tools] of [['a_b_', ['a-b', 'a_b']], ['finds_everything_', [long]]]) {
+    const [[, began], [status, ended]] = await stepsOf(adapter, `mcp__ios_simulator__${spelled}`);
+    assert.match(began, new RegExp(`^ios-simulator\\.${spelled}\\w*[0-9a-f]{8}$`));
+    assert.equal(status, 'done');
+    assert.ok(tools.some((tool) => ended === `ios-simulator.${tool}`), ended);
+  }
+  await adapter.close();
+});
+
+test('a running step claims no MCP server while two could be meant', { skip: !program }, async () => {
+  const servers = [mcpServer('my', ['linear__find']), mcpServer('my--linear', ['list-issues']), mcpServer('team-docs', ['read-page']), mcpServer('team_docs', ['read-page'])];
+  const { adapter } = await begins({ servers });
+  for (const [spelled, tool] of [
+    ['mcp__my__linear__find', 'my.linear__find'],
+    ['mcp__my__linear__list_issues', 'my--linear.list-issues'],
+    ['mcp__team_docs__read_page', 'team-docs.read-page'],
+  ]) {
+    assert.deepEqual(await stepsOf(adapter, spelled), [['running', spelled], ['done', tool]]);
+  }
   await adapter.close();
 });
 

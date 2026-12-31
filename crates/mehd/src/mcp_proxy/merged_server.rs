@@ -359,8 +359,12 @@ impl McpProxy {
                 .get(&(thread, server.to_owned()))
                 .cloned()?;
             let merged = cell.get()?;
-            let resolved = merged.resolve_tool(&json!(tool)).ok()?;
-            resolved.definition?;
+            let visible = merged
+                .tools
+                .iter()
+                .filter(|tool| is_visible_to(&tool.definition, "model"));
+            let name = names::find_listed(visible.map(|tool| &*tool.name), tool)?;
+            let resolved = merged.resolve_tool(&json!(name)).ok()?;
             let original = resolved.original_name.as_str()?.to_owned();
             let config = servers
                 .into_iter()
@@ -376,10 +380,13 @@ impl McpProxy {
             .unwrap()
             .get(&(thread, server.to_owned()))
             .cloned()?;
-        let is_advertised = advertised.tools.iter().any(|definition| {
-            is_visible_to(definition, "model") && definition["name"].as_str() == Some(tool)
-        });
-        is_advertised.then_some((config.source, tool.to_owned()))
+        let visible = advertised
+            .tools
+            .iter()
+            .filter(|definition| is_visible_to(definition, "model"));
+        let visible = visible.filter_map(|definition| definition["name"].as_str());
+        let tool = names::find_listed(visible, tool)?;
+        Some((config.source, tool.to_owned()))
     }
 
     pub(super) fn resolve_tool_resource_server(

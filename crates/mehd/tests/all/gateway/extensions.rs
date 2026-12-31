@@ -1,5 +1,6 @@
 use super::*;
 use crate::runner_updates::pid_is_alive;
+use meh_daemon_common::mcp;
 use meh_link::{
     api::{
         Button, Frame, Input, Open, Picture, Said, Shows,
@@ -429,6 +430,92 @@ async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
     );
     let listed = listed.await.unwrap().to_string();
     assert!(listed.contains("given") && !listed.contains("takes"));
+}
+
+const LISTS_TOOLS: &str = r#"
+import { createInterface } from "node:readline";
+const inputSchema = { type: "object" };
+const answers = {
+  initialize: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "lists", version: "1" } },
+  "tools/list": { tools: process.argv.slice(2).map((name) => ({ name, inputSchema })) },
+};
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (id !== undefined) console.log(JSON.stringify({ jsonrpc: "2.0", id, result: answers[method] ?? {} }));
+});
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_finds_its_tool_also_when_its_agent_spells_it_as_an_identifier() {
+    const SERVER: &str = "ios-simulator";
+    let remote = remote().await;
+    remote.net.works();
+    remote.ready().await;
+    let names = ["take-screenshot", "files.list", "a-b", "a.b", "c-d", "c_d"];
+    let args: Vec<_> = ["${PLUGIN_ROOT}/lists.mjs"]
+        .into_iter()
+        .chain(names)
+        .collect();
+    let servers = json!({"mcpServers": {SERVER: {"command": "node", "args": args}}}).to_string();
+    let its_api = json!({"tools.meh": {"api": 11, "name": "Simulator", "icon": "box"}});
+    let manifest = json!({"name": "simulator", "description": "A phone", "extensions": its_api});
+    let simulator = Package {
+        files: [
+            (SERVERS.to_owned(), servers.into()),
+            ("lists.mjs".to_owned(), LISTS_TOOLS.into()),
+        ]
+        .into(),
+        ..Package::new(manifest.to_string(), "")
+    };
+    let connector = Asks::Connector {
+        id: ConnectorId::made_at(1),
+        name: "Google Drive".into(),
+        server: McpServer::Command {
+            command: "sh".into(),
+            args: ["-c", mcp::TEST_MCP_SERVER_SCRIPT, "sh", "old", "heard"]
+                .map(str::to_owned)
+                .into(),
+            secrets: vec![],
+        },
+    };
+    change(&remote.app, [Asks::Extension(simulator), connector]).await;
+    let thread = remote.start("One").await;
+    let local_device = &remote.local_device;
+    let mcp_proxy = local_device.mcp_proxy();
+    let served = async || local_device.mcp_servers(thread);
+    let both = |all: &Vec<String>| {
+        [SERVER, CONNECTORS]
+            .iter()
+            .all(|it| all.iter().any(|name| name == it))
+    };
+    meh_testing::until(served, both).await;
+    for server in [SERVER, CONNECTORS] {
+        let listed =
+            mcp_proxy.handle_agent_request(local_device, thread, server, "tools/list", json!({}));
+        listed.await.unwrap();
+    }
+
+    let found = |server: &str, tool: &str| {
+        let its = mcp_proxy.resolve_tool_source(local_device, thread, server, tool);
+        its.map(|(_, tool)| tool)
+    };
+    let all = [
+        (SERVER, "take-screenshot", Some("take-screenshot")),
+        (SERVER, "take_screenshot", Some("take-screenshot")),
+        (SERVER, "files_list", Some("files.list")),
+        (SERVER, "a_b", None),
+        (SERVER, "c_d", Some("c_d")),
+        (SERVER, "take_screen", None),
+        ("ios_simulator", "take_screenshot", None),
+        (CONNECTORS, "google-drive_find", Some("find")),
+        (CONNECTORS, "google_drive_find", Some("find")),
+        (CONNECTORS, "google_drive_fin", None),
+    ];
+    let expected = all.map(|(server, tool, its)| (server, tool, its.map(str::to_owned)));
+    assert_eq!(
+        all.map(|(server, tool, _)| (server, tool, found(server, tool))),
+        expected
+    );
 }
 
 async fn panel_read(remote: &Remote, thread: ThreadId, panel: &str) -> Value {
