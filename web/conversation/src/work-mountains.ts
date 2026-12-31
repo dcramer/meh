@@ -66,6 +66,7 @@ export class WorkMountains {
   #groups: { item: Group; rev: number }[] = [];
   #from = 0;
   #index = 0;
+  #pointerX: number | null = null;
 
   constructor() {
     const node = this.el;
@@ -73,8 +74,8 @@ export class WorkMountains {
     node.setAttribute("role", "slider");
     node.setAttribute("aria-valuemin", "1");
     const point = (event: PointerEvent) => {
-      const box = node.getBoundingClientRect();
-      const i = Math.floor((event.clientX - box.left) * this.#data.bins.length / box.width);
+      this.#pointerX = event.clientX;
+      const i = this.#peakAt(event.clientX);
       if (i !== this.#index || this.#tip.hidden) this.#inspect(i);
     };
     node.onpointerdown = (event) => {
@@ -98,10 +99,16 @@ export class WorkMountains {
       };
       const index = keys[event.key];
       if (index === undefined) return;
+      this.#pointerX = null;
       event.preventDefault();
       event.stopPropagation();
       this.#inspect(index);
     };
+  }
+
+  #peakAt(x: number) {
+    const box = this.el.getBoundingClientRect();
+    return box.width ? Math.floor((x - box.left) * this.#data.bins.length / box.width) : 0;
   }
 
   show(stretch: Stretch, news: boolean) {
@@ -133,7 +140,7 @@ export class WorkMountains {
       this.el.style.setProperty("--peaks", String(bins.length));
       this.el.setAttribute("aria-valuemax", String(bins.length));
     }
-    const selection = before.span ? this.#index : Math.max(0, bins.length - 1);
+    const selection = this.#pointerX !== null ? this.#peakAt(this.#pointerX) : before.span ? this.#index : bins.length - 1;
     this.#inspect(selection, !this.#tip.hidden);
   }
 
@@ -151,13 +158,14 @@ export class WorkMountains {
     this.el.setAttribute("aria-valuenow", String(i + 1));
     this.el.setAttribute("aria-valuetext", [when, what].filter(Boolean).join(", "));
     if (!show) return;
-    this.#hide();
+    this.el.querySelector(".inspected")?.classList.remove("inspected");
     this.el.children[i]?.classList.add("inspected");
     this.#tip.replaceChildren(el("span", {}, when), what);
     this.#tip.hidden = false;
   }
 
   #hide() {
+    this.#pointerX = null;
     this.el.querySelector(".inspected")?.classList.remove("inspected");
     this.#tip.hidden = true;
     this.#tip.replaceChildren();

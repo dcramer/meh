@@ -311,3 +311,19 @@ test("a miniature shows the total until inspection brings the actual times", asy
   assert.equal(await tab.run(`return ${fold(-2)}.getAttribute("aria-expanded")`), "false");
   assert.equal(await tab.run(`return ${ridge}.getAnimations({subtree: true}).length`), 0);
 });
+
+test("loading the timeline keeps the inspection under a stationary pointer", async () => {
+  const { tab } = await open();
+  const ridge = `${fold(-2)}.parentElement.querySelector(".mountains")`;
+  await tab.run(`
+    const node = ${ridge};
+    const clientX = node.getBoundingClientRect().left + 2;
+    node.dispatchEvent(new PointerEvent("pointerenter", { clientX }));
+    node.dispatchEvent(new PointerEvent("pointermove", { clientX }));
+    ${frame}
+  `);
+  const [seq] = await asked(tab);
+  assert.ok(seq);
+  await brings(tab, seq, first + 1, second);
+  assert.equal(await tab.run(`return ${ridge}.firstElementChild.matches(".inspected")`), true);
+});
