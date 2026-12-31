@@ -1,4 +1,6 @@
 use super::*;
+use meh_daemon_common::update::rollback::Trial;
+use meh_link::release::Version;
 use meh_proto::artifact::{FileEdit, StateOp};
 use meh_testing::TestDir;
 use serde_json::json;
@@ -279,6 +281,12 @@ fn worker_store_same_device_move_relocates_editable_dir_and_delete_cleans_up() {
     assert!(!new_dir.exists());
     assert!(!store.artifact_ids().contains(&aid));
     assert!(store.delete(aid).unwrap().is_none());
+
+    let own = home.0.join("mehd");
+    fs::write(&own, "the old one").unwrap();
+    rollback::begin_trial(&home, &own, Version::own(), "its sum").unwrap();
+    assert_eq!(store.gc_blobs().unwrap(), 0);
+    Trial::resume(&home).unwrap().pass(&home).unwrap();
     assert!(store.gc_blobs().unwrap() >= 1);
 }
 

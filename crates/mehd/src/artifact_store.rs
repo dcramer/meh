@@ -8,6 +8,7 @@ use meh_daemon_common::{
     blocking_mutex::BlockingMutex,
     home::Home,
     migrate::{Step, migrate},
+    update::rollback,
 };
 use meh_link::{
     api::artifacts::{
@@ -1696,6 +1697,9 @@ impl WorkerArtifactStore {
     }
 
     pub fn gc_blobs(&self) -> Result<usize, String> {
+        if rollback::is_on_trial(&self.home) {
+            return Ok(0);
+        }
         let guard_gc = self.blobs.lock_gc();
         let referenced = {
             let guard = self.inner.lock();
