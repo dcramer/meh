@@ -94,6 +94,7 @@ fn could_change_any(news: &News) -> bool {
         | News::LastHere { .. }
         | News::SlowMove { .. }
         | News::PanelsOpened { .. }
+        | News::ThreadOrder { .. }
         | News::PagesUnread { .. }
         | News::Automation { .. }
         | News::AutomationFinding { .. }
