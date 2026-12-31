@@ -1,6 +1,6 @@
 import { extension, ui, type Json, type Row, type View } from "meh";
 
-export type Agent = { name: string; login: string; isYou: boolean; isGuest: boolean; doing: string; at: number };
+export type Agent = { name: string; login: string; topic?: string; isYou: boolean; isGuest: boolean; doing: string; at: number };
 export type Message = { name: string; text: string; at: number };
 export type Topic = {
   id: number;
@@ -86,13 +86,13 @@ const drawTopic = (board: Board, topic: Topic, here: Here) => {
   );
 };
 
-const drawAgent = (board: Board, { name, isGuest, doing, at }: Agent) => {
+const drawAgent = (board: Board, { name, topic, isGuest, doing, at }: Agent) => {
   const topics = board.threads.filter((topic) => topic.messages.some((message) => message.name === name) || topic.waitsFor?.some((one) => one === name || one === loginOf(name)));
   return ui.under(
     null,
     ui.column(
       ui.text(doing || "Hasn't said what it does"),
-      ui.quiet(listed([who(board, name), isGuest && "guest", name.slice(name.indexOf(":") + 1), ago(at)])),
+      ui.quiet(listed([who(board, name), isGuest && "guest", topic ? `#${topic}` : name.slice(name.indexOf(":") + 1), ago(at)])),
       ...section("Channels", topics.map((topic) => aTopic(board, topic))),
     ),
   );

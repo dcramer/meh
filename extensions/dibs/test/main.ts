@@ -89,6 +89,8 @@ test("opens what someone works on, with the topics they're in", async () => {
   const opened = await (await render.panel(beside(rocket))).open("Paints the fins red");
   matches(opened, /eve, guest, paint, 31 min ago/, /Is anyone on the fins\?/);
   assert.equal(/Who changes valve/.test(opened.text), false);
+  const inChannel = { ...rocket, agents: [agent("eve:~2", "Paints the fins red", 31, { topic: "main" })] };
+  matches(await (await render.panel(beside(inChannel))).open("Paints the fins red"), /eve, #main, 31 min ago/);
   const asked = { ...rocket, threads: [{ ...tagged, waitsFor: ["eve"] }] };
   matches(await (await render.panel(beside(asked))).open("Paints the fins red"), /Who changes valve/);
 });
